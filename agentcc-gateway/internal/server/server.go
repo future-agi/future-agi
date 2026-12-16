@@ -562,6 +562,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 		for k, v := range metadata {
 			rc.Metadata[k] = v
 		}
+		stripEdgeRevalidation(rc.Metadata)
 		if keyID, subOrgID, keyHash, ok := async.SubmitterFromContext(ctx); ok && authKeyStore != nil {
 			ident := (&auth.APIKey{
 				ID:       keyID,
@@ -578,6 +579,14 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 		}
 		rc.CustomMetadataKeys = append(rc.CustomMetadataKeys[:0], async.CallerMetadataKeysFromContext(ctx)...)
 
+		handlers.peekKeyOrgID(rc)
+		orgID, orgCfg := handlers.resolveOrgConfig(rc)
+		if orgID != "" {
+			rc.Metadata["org_id"] = orgID
+		}
+		handlers.applyOrgRoutingOverrides(orgCfg, rc)
+		handlers.applyOrgModelMapOverrides(orgCfg, rc)
+
 		var provider providers.Provider
 		if handlers.orgProvidersOnly(ctx, rc) {
 			// The queuing key is limited to its org's own providers, so the job
@@ -586,22 +595,41 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 			// credits plugin in engine.Process below checks its balance first.
 			p, upstreamModel, err := handlers.queuedOrgProvider(ctx, rc, req.Model)
 			if err != nil {
+				models.AddContextLogSecrets(ctx, rc.LogSecrets()...)
 				rc.Release()
 				return nil, nil, err
+			}
+			// Keep rc.Model as the requested model so policy plugins key on
+			// the same model on async and sync; send only the wire name upstream.
+			if upstreamModel != req.Model {
+				queued := *req
+				queued.Model = upstreamModel
+				rc.Request = &queued
+			}
+			provider = p
+		} else if rc.Metadata["provider_locked"] == "true" {
+			lockTarget := rc.Metadata["provider_lock_target"]
+			p, err := handlers.resolveLockedProvider(ctx, rc, orgID, orgCfg, lockTarget)
+			if err != nil {
+				rc.Release()
+				return nil, nil, err
+			}
+			rc.Provider = lockTarget
+			provider = p
+		} else {
+			p, upstreamModel, err := handlers.resolveProviderOrgFirst(ctx, rc, orgID, orgCfg, req.Model)
+			if err != nil {
+				rc.Release()
+				return nil, nil, err
+			}
+			if shouldApplyOrgProviderOverride(rc) {
+				p = handlers.applyOrgProviderOverride(orgID, orgCfg, rc.Provider, p)
 			}
 			if upstreamModel != req.Model {
 				queued := *req
 				queued.Model = upstreamModel
-				rc.Model, rc.Request = upstreamModel, &queued
+				rc.Request = &queued
 			}
-			provider = p
-		} else {
-			p, err := registry.Resolve(req.Model)
-			if err != nil {
-				rc.Release()
-				return nil, nil, fmt.Errorf("no provider for model %q: %w", req.Model, err)
-			}
-			rc.Provider = p.ID()
 			provider = p
 		}
 
@@ -617,7 +645,8 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 			return nil
 		}
 
-		err := engine.Process(ctx, rc, providerCall)
+		err := handlers.engine.Process(ctx, rc, providerCall)
+		models.AddContextLogSecrets(ctx, rc.LogSecrets()...)
 		meta := make(map[string]string, len(rc.Metadata))
 		for k, v := range rc.Metadata {
 			meta[k] = v
@@ -1127,6 +1156,26 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 			cfg.Routing.Scheduled.WorkerCount,
 			cfg.OrgProviders.AllowPrivateURLs,
 		)
+		s.scheduler.SetSecretProvider(func(job *scheduled.ScheduledJob) []string {
+			if job == nil {
+				return nil
+			}
+			var secrets []string
+			if handlers.tenantStore != nil && job.Submitter.OrgID != "" {
+				if orgCfg := handlers.tenantStore.Get(job.Submitter.OrgID); orgCfg != nil {
+					secrets = append(secrets, orgCfg.ProviderSecrets()...)
+				}
+			}
+			for name, val := range job.Headers {
+				if val == "" {
+					continue
+				}
+				if strings.EqualFold(name, "Authorization") || strings.EqualFold(name, "X-Api-Key") {
+					secrets = append(secrets, val)
+				}
+			}
+			return secrets
+		})
 		slog.Info("scheduled completions enabled", "workers", cfg.Routing.Scheduled.WorkerCount)
 	}
 	handler = enforceCallerMetadataLimits(cfg.Server.MaxRequestBodySize)(handler)
@@ -1470,7 +1519,11 @@ func (s *Server) SetStateStoreDurability(report *redisstate.DurabilityReport) {
 // ("control_plane": "pre-733", auth.KeyStore.ControlPlanePre733) until the
 // first 733 answer latches 733 key semantics, so ops can see it.
 // Liveness (/healthz, /livez) does not wait.
+// Every 503 it answers carries Retry-After, as the early listener's does
+// while the connector catalog loads, so a caller can tell a gateway that is
+// starting from one that failed (OME-1643).
 func (s *Server) readyHandler(w http.ResponseWriter, r *http.Request) {
+	w = notReadyRetryAfter{w}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	report := s.stateStoreDurability.Load()
@@ -1578,6 +1631,20 @@ func (s *Server) readyHandler(w http.ResponseWriter, r *http.Request) {
 		}
 		writeBody(http.StatusOK, body)
 	}
+}
+
+// readyzRetryAfter is the Retry-After, in seconds, of a not-ready /readyz:
+// the same as the early listener's (startup_listener.go).
+const readyzRetryAfter = "1"
+
+// notReadyRetryAfter adds Retry-After to a 503 that does not set one.
+type notReadyRetryAfter struct{ http.ResponseWriter }
+
+func (w notReadyRetryAfter) WriteHeader(code int) {
+	if code == http.StatusServiceUnavailable && w.Header().Get("Retry-After") == "" {
+		w.Header().Set("Retry-After", readyzRetryAfter)
+	}
+	w.ResponseWriter.WriteHeader(code)
 }
 
 // OnConfigReload registers fn to run with the new config after a reload is
@@ -2386,4 +2453,11 @@ func (s *Server) releaseRegistries() {
 		}
 		globalRoutings.Delete(s.handlers)
 	}
+}
+
+func logMCPConnectError(serverID string, err error, secrets ...string) {
+	slog.Error("failed to connect to MCP server",
+		"server", serverID,
+		"error", models.RedactSecrets(err.Error(), secrets...),
+	)
 }

@@ -29,6 +29,8 @@ import {
 } from "../../components/gateway-test-request";
 import { GATEWAY_MONO } from "../../utils/fonts";
 import { buildModelQuickstartSnippets, ProviderLogoBadge } from "./providerBrand";
+import GatewayEndpointAlert from "./GatewayEndpointAlert";
+import { isPlaceholderEndpoint, resolveModelEndpoint } from "./endpointResolver";
 
 const STARTER_PROMPTS = [
   {
@@ -596,12 +598,33 @@ ResponsePane.propTypes = {
   testId: PropTypes.string,
 };
 
-function ViewApiModal({ open, onClose, modelId, baseUrl, prompt, system, temperature, maxTokens, onUseRequest }) {
+function ViewApiModal({
+  open,
+  onClose,
+  modelId,
+  baseUrl,
+  endpoint: endpointProp,
+  reportedBaseUrl,
+  hosted,
+  deploymentModeConfirmed,
+  prompt,
+  system,
+  temperature,
+  maxTokens,
+  onUseRequest,
+}) {
   const [lang, setLang] = useState("curl");
   const [copied, setCopied] = useState(false);
+  const resolvedEndpoint = resolveModelEndpoint({
+    endpoint: endpointProp,
+    baseUrl,
+    hosted,
+    deploymentModeConfirmed,
+  });
+  const showEndpointHint = isPlaceholderEndpoint(resolvedEndpoint);
   const snippets = buildModelQuickstartSnippets({
     modelId,
-    baseUrl,
+    baseUrl: resolvedEndpoint.url,
     prompt: prompt || STARTER_PROMPTS[0].prompt,
     systemPrompt: system,
     temperature,
@@ -664,6 +687,16 @@ function ViewApiModal({ open, onClose, modelId, baseUrl, prompt, system, tempera
         >
           {current.code}
         </Box>
+        {showEndpointHint && (
+          <Box sx={{ mt: 1.25 }}>
+            <GatewayEndpointAlert
+              endpoint={resolvedEndpoint}
+              reportedBaseUrl={reportedBaseUrl ?? baseUrl}
+              deploymentModeConfirmed={deploymentModeConfirmed}
+              testId="view-api-endpoint-note"
+            />
+          </Box>
+        )}
         <Typography
           typography="s3"
           color="text.secondary"
@@ -717,6 +750,10 @@ ViewApiModal.propTypes = {
   onClose: PropTypes.func.isRequired,
   modelId: PropTypes.string.isRequired,
   baseUrl: PropTypes.string,
+  endpoint: PropTypes.object,
+  reportedBaseUrl: PropTypes.string,
+  hosted: PropTypes.bool,
+  deploymentModeConfirmed: PropTypes.bool,
   prompt: PropTypes.string,
   system: PropTypes.string,
   temperature: PropTypes.number,
@@ -728,6 +765,10 @@ export default function ModelTryIt({
   row,
   gatewayId,
   baseUrl,
+  endpoint,
+  reportedBaseUrl,
+  hosted,
+  deploymentModeConfirmed,
   state,
   onStateChange,
   onOpenApi,
@@ -1235,6 +1276,10 @@ export default function ModelTryIt({
         onClose={() => setApiModalOpen(false)}
         modelId={row.id}
         baseUrl={baseUrl}
+        endpoint={endpoint}
+        reportedBaseUrl={reportedBaseUrl}
+        hosted={hosted}
+        deploymentModeConfirmed={deploymentModeConfirmed}
         prompt={current.prompt}
         system={current.system}
         temperature={current.temperature}
@@ -1249,6 +1294,10 @@ ModelTryIt.propTypes = {
   row: PropTypes.object.isRequired,
   gatewayId: PropTypes.string,
   baseUrl: PropTypes.string,
+  endpoint: PropTypes.object,
+  reportedBaseUrl: PropTypes.string,
+  hosted: PropTypes.bool,
+  deploymentModeConfirmed: PropTypes.bool,
   state: PropTypes.object,
   onStateChange: PropTypes.func,
   onOpenApi: PropTypes.func,

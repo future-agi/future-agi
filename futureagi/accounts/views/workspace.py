@@ -44,7 +44,6 @@ from accounts.services.workspace_membership import (
     workspace_role_and_level,
 )
 from accounts.utils import (
-    generate_password,
     lock_account_and_membership,
     resolve_org,
     resolve_org_role,
@@ -399,7 +398,11 @@ class WorkspaceManagementView(APIView):
     )
     @transaction.atomic
     def post(self, request, *args, **kwargs):
-        """Create a new workspace"""
+        """Create a new workspace.
+
+        Requires an active Admin or Owner organization membership; an account without an active Admin/Owner membership or legacy admin
+        role in the resolved organization fails closed with HTTP 403.
+        """
         if kwargs.get("workspace_id"):
             return self._gm.bad_request(
                 "Workspace detail POST is not supported; use /accounts/workspaces/ to create a workspace"
@@ -516,6 +519,21 @@ class WorkspaceManagementView(APIView):
             if workspace_invite_has_deactivated_account(emails):
                 return self._gm.bad_request(get_error_message("CANNOT_INVITE_ADDRESS"))
 
+            # Lock every user row found by requested email (including accounts
+            # in other organizations) in canonical pk order before the org lock.
+            normalized_emails = sorted(
+                {e.strip().lower() for e in emails if isinstance(e, str) and e.strip()}
+            )
+            if normalized_emails:
+                email_q = Q()
+                for normalized_email in normalized_emails:
+                    email_q |= Q(email__iexact=normalized_email)
+                list(
+                    User.objects.select_for_update(no_key=True)
+                    .filter(email_q)
+                    .order_by("pk")
+                )
+
             # Create new workspace under a per-org row lock so concurrent
             # requests cannot race past the active workspace plan limit.
             with transaction.atomic():
@@ -552,9 +570,13 @@ class WorkspaceManagementView(APIView):
             failed_users = []
             other_org_users: list[dict[str, str]] = []
             pending_emails: list[tuple[str, str, dict, list[str], str]] = []
+            seen_emails: set[str] = set()
             for email in emails:
                 # Addresses are stored lower-case, as the other invite paths do.
                 email = email.strip().lower()
+                if email in seen_emails:
+                    continue
+                seen_emails.add(email)
                 try:
                     # Find user by email in the organization. Two accounts
                     # that differ only by case are never resolved by picking
@@ -694,7 +716,6 @@ class WorkspaceManagementView(APIView):
                             name = " ".join(word.capitalize() for word in name.split())
 
                             # Generate password for new user
-                            password = generate_password()
 
                             # Determine organization role
                             if role in organization_level_roles:
@@ -718,7 +739,7 @@ class WorkspaceManagementView(APIView):
                                 )
 
                                 # Set password
-                                new_member.set_password(password)
+                                new_member.set_unusable_password()
                                 new_member.save()
 
                                 # Add user to workspace
@@ -745,7 +766,6 @@ class WorkspaceManagementView(APIView):
                                         "workspace_name": workspace.name,
                                         "invited_by": user.name,
                                         "email": email,
-                                        "password": password,
                                         "app_url": settings.APP_URL,
                                         "ssl": ssl_context,
                                         "uid": str(uidb64),
@@ -919,6 +939,30 @@ class WorkspaceManagementView(APIView):
         if workspace.is_default:
             return self._gm.bad_request("Cannot delete default workspace")
 
+        # The workspace's gateway keys are revoked first, each recorded as soon as
+        # the gateway confirms it, so none keeps working once the workspace is gone.
+        # When the gateway does not confirm one, nothing below runs and the delete
+        # can be retried.
+        from django.utils import timezone
+
+        from agentcc.services.auth_bridge import retire_workspace_keys
+        from agentcc.services.gateway_client import GatewayClientError
+
+        delete_started_at = timezone.now()
+        confirmed_key_ids: set[object] = set()
+        try:
+            retire_workspace_keys(workspace, confirmed_ids=confirmed_key_ids)
+        except GatewayClientError as e:
+            logger.warning(
+                "workspace_delete_gateway_keys_not_revoked",
+                workspace_id=str(workspace.id),
+                status_code=e.status_code,
+            )
+            return self._gm.bad_request(
+                "The workspace's gateway keys could not be revoked, so the "
+                "workspace was not deleted. Try again."
+            )
+
         # Both writes land together or not at all, so a failure part way never
         # leaves active memberships in an inactive workspace. Lock affected
         # members in deterministic ascending id order (matching member-removal
@@ -1036,6 +1080,24 @@ class WorkspaceManagementView(APIView):
             WorkspaceMembership.no_workspace_objects.filter(
                 workspace=locked_workspace
             ).update(is_active=False)
+
+        # Revoke any keys stored while the delete ran; keys already confirmed in
+        # the first pass are skipped, and each late key is attempted on the
+        # gateway and marked revoked locally.
+        try:
+            retire_workspace_keys(
+                workspace,
+                resend_revoked=False,
+                resend_revoked_since=delete_started_at,
+                skip_revoked_ids=confirmed_key_ids,
+                continue_on_error=True,
+            )
+        except GatewayClientError as e:
+            logger.warning(
+                "workspace_delete_late_gateway_key_not_revoked",
+                workspace_id=str(workspace.id),
+                status_code=e.status_code,
+            )
 
         return self._gm.success_response({"message": "Workspace deleted successfully"})
 
@@ -1440,9 +1502,6 @@ class WorkspaceMembershipView(APIView):
                                     word.capitalize() for word in name.split()
                                 )
 
-                                # Generate password for new user
-                                password = generate_password()
-
                                 # Determine organization role
                                 if user_role in organization_level_roles:
                                     # Role is organization-level, use it for org role
@@ -1466,8 +1525,8 @@ class WorkspaceMembershipView(APIView):
                                         },
                                     )
 
-                                    # Set password
-                                    target_user.set_password(password)
+                                    # Account has no usable password until the invitee sets one via the link
+                                    target_user.set_unusable_password()
                                     target_user.save()
 
                                 uidb64 = urlsafe_base64_encode(
@@ -1487,7 +1546,6 @@ class WorkspaceMembershipView(APIView):
                                             "workspace_name": workspace.name,
                                             "invited_by": user.name,
                                             "email": user_email,
-                                            "password": password,
                                             "app_url": settings.APP_URL,
                                             "ssl": ssl_context,
                                             "uid": str(uidb64),

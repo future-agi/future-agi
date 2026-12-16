@@ -12,6 +12,7 @@ from uuid import UUID
 
 from asgiref.sync import async_to_sync, sync_to_async
 from django.conf import settings
+from django.http import StreamingHttpResponse
 from django.http.request import validate_host
 from django.urls import Resolver404, get_resolver, resolve
 from jsonschema.exceptions import ValidationError
@@ -20,10 +21,15 @@ from rest_framework.response import Response
 from rest_framework.test import APIRequestFactory, force_authenticate
 
 from accounts.authentication import APIKeyAuthentication, workspace_write_denied
+from accounts.permissions import RefusesSupportSession
 from mcp_server.generated_registry import GeneratedTool, registry
 from mcp_server.request_headers import validate_header_mapping
 from mcp_server.response_limits import ResponseTooLargeError, bounded_response
-from mcp_server.usage_helpers import is_redacted_param, redact_params
+from mcp_server.usage_helpers import (
+    ARGUMENT_ERROR_PREFIX,
+    is_redacted_param,
+    redact_params,
+)
 from tfc.middleware.workspace_context import (
     clear_workspace_context,
     get_current_organization,
@@ -48,7 +54,11 @@ def ensure_urlconf_loaded() -> None:
     whose first request is an MCP call would pin those querysets to one tenant.
     A context marked ``no_workspace_access`` would pin them to no rows.
     """
-    if get_current_workspace() is not None or no_workspace_access_bound():
+    if (
+        get_current_workspace() is not None
+        or get_current_organization() is not None
+        or no_workspace_access_bound()
+    ):
         raise RuntimeError("URLconf must be loaded before a workspace is bound")
     # Accessing the patterns imports the root URLconf and every included module.
     _ = get_resolver().url_patterns
@@ -66,7 +76,7 @@ def load_urlconf_outside_workspace() -> None:
         get_current_user(),
         no_workspace_access_bound(),
     )
-    if saved[0] is None and not saved[3]:
+    if saved[0] is None and saved[1] is None and not saved[3]:
         ensure_urlconf_loaded()
         return
     clear_workspace_context()
@@ -303,25 +313,85 @@ def _receipt_counts(rows: Any) -> dict | None:
             return None
         group = counts.setdefault(outcome, {"count": 0, "codes": {}})
         group["count"] += 1
+        codes = group["codes"]
         code = row.get("code")
-        if code is not None:
-            codes = group["codes"]
-            if (
-                not isinstance(code, str)
-                or len(code) > 64
-                or (code not in codes and len(codes) >= 16)
-            ):
-                code = "other"
-            codes[code] = codes.get(code, 0) + 1
+        if code is None or (isinstance(code, str) and not code.strip()):
+            bucket = "unspecified"
+        elif (
+            not isinstance(code, str)
+            or len(code) > 64
+            or (code not in codes and len(codes) >= 16)
+        ):
+            bucket = "other"
+        else:
+            bucket = code
+        codes[bucket] = codes.get(bucket, 0) + 1
     return counts
 
 
+def _oversized_cancel_receipt(
+    tool: GeneratedTool,
+    data: dict[str, Any],
+    receipt: dict[str, Any],
+    meta: dict[str, Any],
+    status: int,
+) -> dict[str, Any]:
+    job = data.get("job")
+    if isinstance(job, dict):
+        job_fields = _receipt_fields(job, "job_id", "run_id")
+        if job_fields:
+            receipt["job"] = job_fields
+    job_status = data.get("status")
+    status_fields = (
+        _receipt_fields(job_status, "state", "cancel_status")
+        if isinstance(job_status, dict)
+        else {}
+    )
+    if status_fields:
+        receipt["status"] = status_fields
+    state = status_fields.get("state")
+    cancel_state = status_fields.get("cancel_status")
+    if 200 <= status < 300 and isinstance(state, str) and state:
+        if state == "canceled" and cancel_state not in (
+            "cleanup_failed",
+            "unconfirmed",
+        ):
+            message = "Build cancellation completed."
+        elif state == "canceled":
+            message = (
+                f"Build canceled; cleanup status is {cancel_state}. "
+                f"Check {_verification_read(tool)} for details."
+            )
+        elif cancel_state == "confirmed":
+            message = "Build cancellation completed."
+        elif isinstance(cancel_state, str) and cancel_state:
+            message = (
+                "Build cancellation requested; check "
+                f"{_verification_read(tool)} for cleanup status."
+            )
+        else:
+            message = (
+                "Response exceeded the MCP size limit. Use the API for full content."
+            )
+        meta["message"] = message
+        return receipt
+    raise APIExecutionError(
+        "Response exceeded the MCP size limit. The write may or may not have "
+        f"applied. Check {_verification_read(tool)} before retrying; use the "
+        "API if the full resource exceeds the MCP limit.",
+        status_code=413,
+        data=receipt,
+    )
+
+
 def _oversized_write_receipt(tool: GeneratedTool, result: Any, status: int) -> dict:
-    data = result if isinstance(result, dict) else {}
+    data: dict[str, Any] = result if isinstance(result, dict) else {}
     ids = (k for k in data if isinstance(k, str) and len(k) <= 64 and k.endswith("_id"))
     receipt = _receipt_fields(data, "id", "status", "state", *islice(ids, 8))
     meta: dict[str, Any] = {"truncated": True, "http_status": status}
     receipt["_mcp"] = meta
+    if tool.name == "cancel_environment_build":
+        return _oversized_cancel_receipt(tool, data, receipt, meta, status)
     counts = _receipt_counts(data.get("receipts"))
     if counts is not None:
         receipt["receipt_counts"] = counts
@@ -378,6 +448,8 @@ class MCPRequestContext:
     Django request resolves the tenant exactly as the REST API would for it.
     ``oauth_scopes`` is the set of tool groups an OAuth access token was granted;
     ``None`` means the caller did not authenticate with an OAuth token.
+    ``support_session`` is ``True`` when the caller is acting through a session
+    started by support rather than the user's own sign-in.
     """
 
     user: Any
@@ -385,6 +457,7 @@ class MCPRequestContext:
     workspace: Any
     api_key: Any = None
     oauth_scopes: frozenset[str] | None = None
+    support_session: bool = False
 
 
 class DjangoAPIExecutor:
@@ -422,11 +495,24 @@ class DjangoAPIExecutor:
         arguments: dict[str, Any],
         context: MCPRequestContext,
     ) -> Any:
+        if (
+            context is not None
+            and context.support_session
+            and not tool.annotations.get("readOnlyHint")
+        ):
+            raise APIExecutionError(
+                RefusesSupportSession.message,
+                status_code=403,
+                data={
+                    "code": "support_session",
+                    "detail": RefusesSupportSession.message,
+                },
+            )
         try:
             tool.validator.validate(arguments)
         except ValidationError as exc:
             raise APIExecutionError(
-                f"Invalid tool arguments: {_argument_error(exc)}", status_code=400
+                f"{ARGUMENT_ERROR_PREFIX}{_argument_error(exc)}", status_code=400
             ) from exc
         method = tool.request["method"].upper()
         annotation_detail = tool.name == "get_annotation_item_detail"
@@ -597,6 +683,7 @@ class DjangoAPIExecutor:
                     return await response
 
                 response = async_to_sync(await_response)()
+            _refuse_streaming_response(response)
 
         result = self._normalize_response(tool, response, arguments)
         try:
@@ -619,22 +706,34 @@ class DjangoAPIExecutor:
     @staticmethod
     def _is_queue_member_for_item(context, arguments) -> bool:
         """Allow a queue member's read to proceed to the view's item checks."""
-        from model_hub.models.annotation_queues import QueueItem
+        from model_hub.models.annotation_queues import AnnotationQueue, QueueItem
+        from tfc.utils.base_model import workspace_scope_q
 
-        try:
-            item_id = UUID(arguments["id"])
-        except ValueError:
+        if (
+            context.organization is None
+            or context.workspace is None
+            or context.workspace.organization_id != context.organization.id
+        ):
             return False
-        return QueueItem.objects.filter(
+        try:
+            item_id = UUID(str(arguments["id"]))
+            queue_id = UUID(str(arguments["queue_id"]))
+        except (KeyError, TypeError, ValueError):
+            return False
+        visible_queues = AnnotationQueue.no_workspace_objects.filter(
+            workspace_scope_q(AnnotationQueue, context.workspace),
+            pk=queue_id,
+            organization=context.organization,
+            deleted=False,
+            queue_annotators__user=context.user,
+            queue_annotators__deleted=False,
+        )
+        return QueueItem.no_workspace_objects.filter(
+            workspace_scope_q(QueueItem, context.workspace),
             pk=item_id,
             organization=context.organization,
-            workspace=context.workspace,
-            queue_id=arguments["queue_id"],
-            queue__organization=context.organization,
-            queue__workspace=context.workspace,
-            queue__deleted=False,
-            queue__queue_annotators__user=context.user,
-            queue__queue_annotators__deleted=False,
+            queue_id__in=visible_queues.values("id"),
+            deleted=False,
         ).exists()
 
     @staticmethod
@@ -693,6 +792,7 @@ class DjangoAPIExecutor:
     def _normalize_response(
         tool: GeneratedTool, response: Any, arguments: dict[str, Any] | None = None
     ) -> Any:
+        _refuse_streaming_response(response)
         if isinstance(response, Response):
             data = response.data
             status_code = response.status_code
@@ -726,6 +826,20 @@ class DjangoAPIExecutor:
         for dotted in tool.response.get("omit", []):
             _omit_path(data, dotted.split("."))
         return _mcp_pagination(tool, data, arguments)
+
+
+def _refuse_streaming_response(response: Any) -> None:
+    """Refuse streaming HTTP responses at runtime inside MCP tool execution."""
+    if isinstance(response, StreamingHttpResponse) or (
+        getattr(response, "streaming", False) is True
+    ):
+        close = getattr(response, "close", None)
+        if callable(close):
+            close()
+        raise APIExecutionError(
+            "Streaming responses are not supported through MCP tool execution.",
+            status_code=406,
+        )
 
 
 def _omit_path(target: Any, parts: list[str]) -> None:

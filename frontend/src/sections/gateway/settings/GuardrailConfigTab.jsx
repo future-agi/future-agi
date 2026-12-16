@@ -266,7 +266,7 @@ export const MODEL_GUARDRAIL_CHECKS = [
         key: "base_url",
         label: "Base URL",
         type: "text",
-        placeholder: "https://api.futureagi.com",
+        placeholder: "Leave empty to use this platform",
         helperText:
           "Leave empty to use this platform. Otherwise only this platform's own API URL or https://api.futureagi.com is accepted.",
       },
@@ -998,6 +998,17 @@ const GuardrailConfigTab = ({
   };
 
   const handleToggleCheck = (checkName, enabled, meta) => {
+    // A built-in check that cannot run without its settings (no topics, no
+    // scripts, no keywords) opens them instead of being turned on as it is.
+    if (
+      enabled &&
+      !meta?.provider &&
+      meta?.fields &&
+      needsSetup(meta, checks[checkName] || {})
+    ) {
+      handleEdit(checkName, meta);
+      return;
+    }
     const existing = checks[checkName] || {
       action: "block",
       confidence_threshold: 0.8,
