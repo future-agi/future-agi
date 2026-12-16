@@ -69603,9 +69603,16 @@ export const SimulateApiHarnessBenchmarksListResponse = zod.object({
       test_only: zod.boolean(),
       rl_allowed: zod.boolean(),
       rl_message: zod.string().min(1),
-      access_status: zod.enum(["available", "needs_access"]),
+      access_status: zod.enum(["available", "needs_access", "coming_soon"]),
       access_label: zod.string().min(1),
       access_note: zod.string().min(1),
+      license_spdx: zod.string().optional(),
+      license_label: zod.string().optional(),
+      commercial_use: zod.boolean().optional(),
+      backed_task_count: zod.number().optional(),
+      evaluation_only: zod.boolean().optional(),
+      module: zod.string().optional(),
+      attribution: zod.string().optional(),
       default_runtime_config: zod.record(zod.string(), zod.string()),
       upstream_runtime_config: zod.record(zod.string(), zod.string()),
       known_failure_task: zod.string().min(1),
@@ -103525,6 +103532,15 @@ export const SimulateApiHarnessReleasesCatalogueResponse = zod.object({
           .optional(),
         benchmark_release: zod.record(zod.string(), zod.string()).optional(),
       }),
+      license_spdx: zod.string().optional(),
+      license_label: zod.string().optional(),
+      commercial_use: zod.boolean().optional(),
+      backed_task_count: zod.number().optional(),
+      upstream_total_tasks: zod.number().optional(),
+      evaluation_only: zod.boolean().optional(),
+      domain: zod.string().optional(),
+      module: zod.string().optional(),
+      attribution: zod.string().optional(),
     }),
   ),
   total: zod.number(),
@@ -103810,6 +103826,15 @@ export const SimulateApiHarnessReleasesCatalogueOpenEnvironmentsResponse =
           .optional(),
         benchmark_release: zod.record(zod.string(), zod.string()).optional(),
       }),
+      license_spdx: zod.string().optional(),
+      license_label: zod.string().optional(),
+      commercial_use: zod.boolean().optional(),
+      backed_task_count: zod.number().optional(),
+      upstream_total_tasks: zod.number().optional(),
+      evaluation_only: zod.boolean().optional(),
+      domain: zod.string().optional(),
+      module: zod.string().optional(),
+      attribution: zod.string().optional(),
     }),
     created: zod.boolean(),
   });
@@ -108178,6 +108203,15 @@ export const SimulateApiRlUiReadySupportListResponse = zod.object({
   }),
   world_runtime: zod.union([zod.string(), zod.null()]).optional(),
   unserved: zod.record(zod.string(), zod.string().min(1)).optional(),
+  license_spdx: zod.union([zod.string(), zod.null()]).optional(),
+  license_label: zod.union([zod.string(), zod.null()]).optional(),
+  commercial_use: zod.union([zod.boolean(), zod.null()]).optional(),
+  backed_task_count: zod.union([zod.number(), zod.null()]).optional(),
+  upstream_total_tasks: zod.union([zod.number(), zod.null()]).optional(),
+  evaluation_only: zod.union([zod.boolean(), zod.null()]).optional(),
+  domain: zod.union([zod.string(), zod.null()]).optional(),
+  module: zod.union([zod.string(), zod.null()]).optional(),
+  attribution: zod.union([zod.string(), zod.null()]).optional(),
 });
 
 /**
@@ -109031,6 +109065,15 @@ export const SimulateApiRlUiSupportListResponse = zod.object({
   }),
   world_runtime: zod.union([zod.string(), zod.null()]).optional(),
   unserved: zod.record(zod.string(), zod.string().min(1)).optional(),
+  license_spdx: zod.union([zod.string(), zod.null()]).optional(),
+  license_label: zod.union([zod.string(), zod.null()]).optional(),
+  commercial_use: zod.union([zod.boolean(), zod.null()]).optional(),
+  backed_task_count: zod.union([zod.number(), zod.null()]).optional(),
+  upstream_total_tasks: zod.union([zod.number(), zod.null()]).optional(),
+  evaluation_only: zod.union([zod.boolean(), zod.null()]).optional(),
+  domain: zod.union([zod.string(), zod.null()]).optional(),
+  module: zod.union([zod.string(), zod.null()]).optional(),
+  attribution: zod.union([zod.string(), zod.null()]).optional(),
 });
 
 /**
@@ -169035,4 +169078,84 @@ export const WorkspaceConfigStateListResponse = zod.object({
       )
       .optional(),
   }),
+});
+
+/**
+ * Mounted at ``usage/retention-policy/`` (and self-hosted ``usage/v2/retention/``).
+On Cloud deployments, ``GET`` delegates to the billed ``ee.cloud``
+``RetentionV2View`` and unbilled ``PATCH`` mutations are refused so every
+retention write goes through the billed ``/usage/v2/retention/update/`` path.
+ * @summary GET / PATCH organization data retention policy & gateway log storage mode.
+ */
+
+export const UsageV2RetentionPartialUpdateBody = zod.object({
+  data_type: zod.string().min(1).optional(),
+  stream: zod.string().min(1).optional(),
+  category: zod.string().min(1).optional(),
+  days: zod.number().min(1).optional(),
+  retention_days: zod.looseObject({}).optional(),
+  traces: zod.number().min(1).optional(),
+  gateway_logs: zod.number().min(1).optional(),
+  eval_results: zod.number().min(1).optional(),
+  simulation_recordings: zod.number().min(1).optional(),
+  sim_recordings: zod.number().min(1).optional(),
+  gateway_log_storage_mode: zod.string().min(1).optional(),
+  log_storage_mode: zod.string().min(1).optional(),
+  confirm_shortening: zod.boolean().optional(),
+});
+
+export const UsageV2RetentionPartialUpdateResponse = zod.object({
+  data_type: zod.string().min(1).optional(),
+  stream: zod.string().min(1).optional(),
+  category: zod.string().min(1).optional(),
+  days: zod.number().min(1).optional(),
+  retention_days: zod.looseObject({}).optional(),
+  traces: zod.number().min(1).optional(),
+  gateway_logs: zod.number().min(1).optional(),
+  eval_results: zod.number().min(1).optional(),
+  simulation_recordings: zod.number().min(1).optional(),
+  sim_recordings: zod.number().min(1).optional(),
+  gateway_log_storage_mode: zod.string().min(1).optional(),
+  log_storage_mode: zod.string().min(1).optional(),
+  confirm_shortening: zod.boolean().optional(),
+});
+
+/**
+ * POST ``/usage/v2/retention/preview/`` — live incremental cost & shortening preview.
+ */
+
+export const UsageV2RetentionPreviewCreateBody = zod.object({
+  data_type: zod.string().min(1).optional(),
+  stream: zod.string().min(1).optional(),
+  category: zod.string().min(1).optional(),
+  days: zod.number().min(1).optional(),
+  retention_days: zod.looseObject({}).optional(),
+  traces: zod.number().min(1).optional(),
+  gateway_logs: zod.number().min(1).optional(),
+  eval_results: zod.number().min(1).optional(),
+  simulation_recordings: zod.number().min(1).optional(),
+  sim_recordings: zod.number().min(1).optional(),
+  gateway_log_storage_mode: zod.string().min(1).optional(),
+  log_storage_mode: zod.string().min(1).optional(),
+  confirm_shortening: zod.boolean().optional(),
+});
+
+/**
+ * POST ``/usage/v2/retention/update/`` — persist variable retention & log storage update.
+ */
+
+export const UsageV2RetentionUpdateCreateBody = zod.object({
+  data_type: zod.string().min(1).optional(),
+  stream: zod.string().min(1).optional(),
+  category: zod.string().min(1).optional(),
+  days: zod.number().min(1).optional(),
+  retention_days: zod.looseObject({}).optional(),
+  traces: zod.number().min(1).optional(),
+  gateway_logs: zod.number().min(1).optional(),
+  eval_results: zod.number().min(1).optional(),
+  simulation_recordings: zod.number().min(1).optional(),
+  sim_recordings: zod.number().min(1).optional(),
+  gateway_log_storage_mode: zod.string().min(1).optional(),
+  log_storage_mode: zod.string().min(1).optional(),
+  confirm_shortening: zod.boolean().optional(),
 });

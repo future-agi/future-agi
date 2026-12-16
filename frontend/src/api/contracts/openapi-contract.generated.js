@@ -72257,6 +72257,75 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/usage/v2/retention/": {
+      get: {
+        operationId: "usage_v2_retention_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      patch: {
+        operationId: "usage_v2_retention_partial_update",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: {
+          $ref: "#/definitions/RetentionPolicyUpdateRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/RetentionPolicyUpdateRequest",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/usage/v2/retention/preview/": {
+      post: {
+        operationId: "usage_v2_retention_preview_create",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: {
+          $ref: "#/definitions/RetentionPolicyUpdateRequest",
+        },
+        queryParameters: {},
+        responses: {
+          201: {
+            $ref: "#/definitions/RetentionPolicyUpdateRequest",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/usage/v2/retention/update/": {
+      post: {
+        operationId: "usage_v2_retention_update_create",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: {
+          $ref: "#/definitions/RetentionPolicyUpdateRequest",
+        },
+        queryParameters: {},
+        responses: {
+          201: {
+            $ref: "#/definitions/RetentionPolicyUpdateRequest",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/usage/v2/stripe-webhook/": {
       post: {
         operationId: "usage_v2_stripe-webhook_create",
@@ -121492,6 +121561,51 @@ export const OPENAPI_CONTRACT = Object.freeze({
             minLength: 1,
           },
         },
+        license_spdx: {
+          title: "License spdx",
+          type: "string",
+          "x-nullable": true,
+        },
+        license_label: {
+          title: "License label",
+          type: "string",
+          "x-nullable": true,
+        },
+        commercial_use: {
+          title: "Commercial use",
+          type: "boolean",
+          "x-nullable": true,
+        },
+        backed_task_count: {
+          title: "Backed task count",
+          type: "integer",
+          "x-nullable": true,
+        },
+        upstream_total_tasks: {
+          title: "Upstream total tasks",
+          type: "integer",
+          "x-nullable": true,
+        },
+        evaluation_only: {
+          title: "Evaluation only",
+          type: "boolean",
+          "x-nullable": true,
+        },
+        domain: {
+          title: "Domain",
+          type: "string",
+          "x-nullable": true,
+        },
+        module: {
+          title: "Module",
+          type: "string",
+          "x-nullable": true,
+        },
+        attribution: {
+          title: "Attribution",
+          type: "string",
+          "x-nullable": true,
+        },
       },
     },
     RlUiWorkspaceRunList: {
@@ -158732,7 +158846,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         access_status: {
           title: "Access status",
           type: "string",
-          enum: ["available", "needs_access"],
+          enum: ["available", "needs_access", "coming_soon"],
         },
         access_label: {
           title: "Access label",
@@ -158743,6 +158857,41 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Access note",
           type: "string",
           minLength: 1,
+          "x-nullable": true,
+        },
+        license_spdx: {
+          title: "License spdx",
+          type: "string",
+          "x-nullable": true,
+        },
+        license_label: {
+          title: "License label",
+          type: "string",
+          "x-nullable": true,
+        },
+        commercial_use: {
+          title: "Commercial use",
+          type: "boolean",
+          "x-nullable": true,
+        },
+        backed_task_count: {
+          title: "Backed task count",
+          type: "integer",
+          "x-nullable": true,
+        },
+        evaluation_only: {
+          title: "Evaluation only",
+          type: "boolean",
+          "x-nullable": true,
+        },
+        module: {
+          title: "Module",
+          type: "string",
+          "x-nullable": true,
+        },
+        attribution: {
+          title: "Attribution",
+          type: "string",
           "x-nullable": true,
         },
         default_runtime_config: {
@@ -159960,6 +160109,51 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         release: {
           $ref: "#/definitions/HarnessRelease",
+        },
+        license_spdx: {
+          title: "License spdx",
+          type: "string",
+          "x-nullable": true,
+        },
+        license_label: {
+          title: "License label",
+          type: "string",
+          "x-nullable": true,
+        },
+        commercial_use: {
+          title: "Commercial use",
+          type: "boolean",
+          "x-nullable": true,
+        },
+        backed_task_count: {
+          title: "Backed task count",
+          type: "integer",
+          "x-nullable": true,
+        },
+        upstream_total_tasks: {
+          title: "Upstream total tasks",
+          type: "integer",
+          "x-nullable": true,
+        },
+        evaluation_only: {
+          title: "Evaluation only",
+          type: "boolean",
+          "x-nullable": true,
+        },
+        domain: {
+          title: "Domain",
+          type: "string",
+          "x-nullable": true,
+        },
+        module: {
+          title: "Module",
+          type: "string",
+          "x-nullable": true,
+        },
+        attribution: {
+          title: "Attribution",
+          type: "string",
+          "x-nullable": true,
         },
       },
     },

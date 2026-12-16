@@ -32076,6 +32076,7 @@ export type HarnessBenchmarkCatalogEntryApiAccessStatus =
 export const HarnessBenchmarkCatalogEntryApiAccessStatus = {
   available: "available",
   needs_access: "needs_access",
+  coming_soon: "coming_soon",
 } as const;
 
 export interface HarnessBenchmarkSubsetPresetApi {
@@ -32166,6 +32167,13 @@ export interface HarnessBenchmarkCatalogEntryApi {
   access_label: string;
   /** @minLength 1 */
   access_note: string;
+  license_spdx?: string;
+  license_label?: string;
+  commercial_use?: boolean;
+  backed_task_count?: number;
+  evaluation_only?: boolean;
+  module?: string;
+  attribution?: string;
   default_runtime_config: HarnessBenchmarkCatalogEntryApiDefaultRuntimeConfig;
   upstream_runtime_config: HarnessBenchmarkCatalogEntryApiUpstreamRuntimeConfig;
   /** @minLength 1 */
@@ -43245,6 +43253,15 @@ export interface HarnessCatalogueEntryApi {
   system: boolean;
   created_at: string;
   release: HarnessReleaseApi;
+  license_spdx?: string;
+  license_label?: string;
+  commercial_use?: boolean;
+  backed_task_count?: number;
+  upstream_total_tasks?: number;
+  evaluation_only?: boolean;
+  domain?: string;
+  module?: string;
+  attribution?: string;
 }
 
 export interface HarnessCatalogueFacetOptionApi {
@@ -45800,6 +45817,15 @@ export interface RlUiSupportApi {
   held_out: RlUiHeldOutSupportApi;
   world_runtime?: string | null;
   unserved?: RlUiSupportApiUnserved;
+  license_spdx?: string | null;
+  license_label?: string | null;
+  commercial_use?: boolean | null;
+  backed_task_count?: number | null;
+  upstream_total_tasks?: number | null;
+  evaluation_only?: boolean | null;
+  domain?: string | null;
+  module?: string | null;
+  attribution?: string | null;
 }
 
 export interface RlUiWorkspaceRunRowApi {
