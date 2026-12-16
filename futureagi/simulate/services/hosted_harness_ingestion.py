@@ -1173,7 +1173,7 @@ def _store_event(
         ):
             # Keep the event on record without replacing a cancellation, a
             # platform refusal, or the outcome of a non-call job.
-            return
+            return None, []
         kept = platform_set_failure(attempt)
         guest_failure_raw = payload.get("failure")
         if isinstance(guest_failure_raw, dict):

@@ -472,15 +472,15 @@ async def record_hosted_harness_launch_failure(
             elif (
                 input.cycle_start is not None and launch_cycle(job) != input.cycle_start
             ):
-                try:
+                from django.core.exceptions import ValidationError
+
+                with contextlib.suppress(ValueError, ValidationError):
                     release_slot(
                         input.slot_id,
                         reason="superseded",
                         fence_expired=True,
                         allow_active=False,
                     )
-                except Exception:  # noqa: BLE001 - best-effort slot release on superseded launch
-                    pass
                 return HostedHarnessLaunchRecoveryOutput(state="superseded")
             elif job.state in {
                 HostedHarnessJob.State.COMPLETED,
