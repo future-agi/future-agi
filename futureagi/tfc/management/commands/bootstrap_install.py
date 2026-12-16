@@ -41,10 +41,13 @@ the seeds run every time; with nothing to apply they finish in seconds.
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import io
 import json
 import os
 import re
 import socket
+import sys
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -150,6 +153,28 @@ def wait_tcp(
             sleep(1)
 
 
+class _TeeLines(io.TextIOBase):
+    """Writes through to ``target`` and keeps the lines, so a step can quote
+    the reason a CLI printed in its own error."""
+
+    def __init__(self, target) -> None:
+        self.target = target
+        self.lines: list[str] = []
+        self._partial = ""
+
+    def writable(self) -> bool:
+        return True
+
+    def write(self, text: str) -> int:
+        self.target.write(text)
+        *done, self._partial = (self._partial + text).split("\n")
+        self.lines.extend(line.strip() for line in done)
+        return len(text)
+
+    def flush(self) -> None:
+        self.target.flush()
+
+
 def run_cli(main, argv: list[str]) -> int:
     """Run a module's CLI entry point in this process and return its exit code."""
     try:
@@ -243,9 +268,28 @@ def migrate_and_seed(log: Callable[[str], None]) -> None:
         raise
     except Exception as exc:  # non-fatal, as in entrypoint.sh
         log(f"createcachetable failed (continuing): {exc}")
+    migration_history(log)
     call("migrate", log, interactive=False, verbosity=1)
     call("seed_system_evals", log)
     ready_environments(log)
+
+
+def migration_history(log: Callable[[str], None]) -> None:
+    """Stop before migrate when the database carries migrations this build
+    does not have (another release line, or a downgrade): migrate would report
+    nothing to apply and later steps would fail on a schema they do not know."""
+    from django.db import connections
+
+    from tfc.migration_guard import OVERRIDE_ENV, check_migration_history
+
+    refusal, unknown = check_migration_history(connections["default"])
+    if refusal:
+        raise BootstrapError(refusal)
+    if unknown:
+        log(
+            f"{len(unknown)} applied migration(s) unknown to this build, "
+            f"continuing because {OVERRIDE_ENV} is set"
+        )
 
 
 def ready_environments(log: Callable[[str], None]) -> None:
@@ -266,10 +310,28 @@ def clickhouse_native_schema(log: Callable[[str], None], timeout: int) -> None:
 
     log("ClickHouse native schema ...")
     started = time.monotonic()
-    if run_cli(
-        oss_cdc_install.main,
-        ["--phase", "native", "--apply", "--timeout", str(timeout)],
-    ):
+    stderr = _TeeLines(sys.stderr)
+    with contextlib.redirect_stderr(stderr):
+        failed = run_cli(
+            oss_cdc_install.main,
+            ["--phase", "native", "--apply", "--timeout", str(timeout)],
+        )
+    if failed:
+        mismatch = next(
+            (
+                line
+                for line in stderr.lines
+                if line.startswith(oss_cdc_install.SCHEMA_MISMATCH_PREFIX)
+            ),
+            None,
+        )
+        if mismatch:
+            raise BootstrapError(
+                f"{mismatch}. The ClickHouse tables in CH_DATABASE do not match "
+                "what this build expects; nothing was changed. If you moved to "
+                "another release line or an older build, restore the pre-upgrade "
+                "backup or install the build that created these tables."
+            )
         raise BootstrapError(
             "ClickHouse native schema install failed (see above). Check CH_HOST, "
             "CH_PORT, CH_HTTP_PORT, CH_DATABASE and that the ClickHouse user may "

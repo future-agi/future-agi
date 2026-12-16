@@ -616,6 +616,8 @@ Standalone the app image `futureagi/standalone:local` from those four
 - The frontend build is memory-hungry: give Docker 8 GB while building. Expect
   the first build to take a while; later builds reuse Docker's cache.
 - After `git pull`, run `./bin/install --from-source` again to rebuild.
+- Switching an existing install to another branch is a move between release
+  lines; see [Upgrading](#upgrading) for what the startup checks.
 - A later `./bin/install` without the flag keeps using the `local` images. To
   go back to published images, empty `FUTURE_AGI_VERSION` (and, in
   Distributed, the three tags above) in `.env` and re-run `./bin/install`.
@@ -1286,6 +1288,23 @@ checked-out `docker-compose.yml`, so it gets the new release this way (a
 Distributed one with empty keys follows `:latest`); one whose version keys are
 set, by you or by `./bin/update`, keeps running those versions until you change
 the keys (or use `./bin/update`, below).
+
+Upgrade forward only, to a build that contains the one you run. Moving an
+existing database to another release line (for example from `dev` to a
+release branch) or back to an older build leaves migrations in the database
+that the new build does not have, and ClickHouse tables it may not expect. The
+startup refuses such a database instead of running on it: the installer stops
+with `Unknown applied Django migrations` (or `ClickHouse schema mismatch`) and
+the names involved. Restore the backup you took before the upgrade, or install
+the build that created those migrations. Set `FI_ALLOW_UNKNOWN_MIGRATIONS=1`
+in `.env` only if you have reconciled the schema yourself.
+
+Scheduled jobs that the previous build created and this build no longer runs
+are paused, not deleted, on start (the note on each says why). A later build
+with this check resumes them when it runs their job again. A build without
+it does not: after rolling back to one, resume each with
+`docker compose exec app python manage.py register_temporal_schedules --unpause <id>`
+(the start log lists the paused ids).
 
 When you upgrade from an earlier release, note these changes:
 

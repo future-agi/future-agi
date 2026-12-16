@@ -662,3 +662,39 @@ def test_main_sanitizes_driver_error_and_never_retries(monkeypatch, capsys):
         and "secret" not in out.err
         and "customer-value" not in out.err
     )
+
+
+def _main_with_error(monkeypatch, error):
+    monkeypatch.setattr(
+        cli.Config, "from_env", Mock(return_value=cli.Config.from_env({}))
+    )
+    monkeypatch.setattr(cli, "_wall_clock_limit", lambda *_: nullcontext())
+    monkeypatch.setattr(cli, "run", Mock(side_effect=error))
+    return cli.main(["--phase", "native", "--apply"])
+
+
+def test_main_prints_the_schema_mismatch_reason(monkeypatch, capsys):
+    error = cli.native.NativeSchemaMismatch(
+        "spans: incompatible native table contract "
+        "(spans: missing/unexpected columns ['qa_extra'])"
+    )
+    assert _main_with_error(monkeypatch, error) == 1
+    err = capsys.readouterr().err
+    assert err.startswith(cli.SCHEMA_MISMATCH_PREFIX)
+    assert "spans:" in err and "['qa_extra']" in err
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        cli.native.NativeBootstrapError(
+            "native CREATE failed at spans; partial state retained, no retry"
+        ),
+        cli.core.BootstrapError("complete PostgreSQL source schema required"),
+    ],
+)
+def test_main_never_calls_other_failures_a_schema_mismatch(monkeypatch, capsys, error):
+    assert _main_with_error(monkeypatch, error) == 1
+    err = capsys.readouterr().err
+    assert cli.SCHEMA_MISMATCH_PREFIX not in err
+    assert str(error) in err

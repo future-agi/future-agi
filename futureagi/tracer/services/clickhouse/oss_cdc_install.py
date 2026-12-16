@@ -44,6 +44,10 @@ from tracer.services.clickhouse.v2.apply_schema_rewriter import (
 )
 from tracer.services.clickhouse.v2.schema_topology import is_hosted_production
 
+# Starts the stderr line main() prints when the ClickHouse objects do not
+# match what this build expects; bootstrap_install repeats that line.
+SCHEMA_MISMATCH_PREFIX = "ClickHouse schema mismatch:"
+
 
 class InstallError(ValueError):
     """Safe-to-display configuration or operation error, without connection data."""
@@ -600,6 +604,17 @@ def main(argv=None):
         return 0 if result["ready"] else 1
     except InstallError as error:
         print(str(error), file=sys.stderr)
+    except native.NativeSchemaMismatch as error:
+        # Fixed text plus object and column names, never driver output.
+        print(f"{SCHEMA_MISMATCH_PREFIX} {error}", file=sys.stderr)
+    except (native.NativeBootstrapError, core.BootstrapError) as error:
+        # Also fixed, credential-free text (a failed CREATE, a timeout during
+        # inspection); not a mismatch, so the caller keeps its own hint.
+        print(
+            f"CDC setup failed ({type(error).__name__}: {error}); no automatic "
+            "retry or cleanup. Check source/mirror/native prerequisites.",
+            file=sys.stderr,
+        )
     except Exception as error:
         # Driver responses/default expressions can contain credentials or data.
         print(

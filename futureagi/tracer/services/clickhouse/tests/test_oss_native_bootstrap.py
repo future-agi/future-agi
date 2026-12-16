@@ -367,6 +367,18 @@ def test_other_environment_release_shapes_still_fail_inspection(column, shape):
     assert not client.writes
 
 
+def test_incompatible_table_names_the_unexpected_column():
+    client = MemoryClient(complete=True)
+    client.columns["spans"]["qa_extra"] = ("String", "", "")
+    with pytest.raises(native.NativeSchemaMismatch) as exc:
+        native.inspect_native(client, database=DATABASE)
+    assert str(exc.value) == (
+        "spans: incompatible native table contract "
+        "(spans: missing/unexpected columns ['qa_extra'])"
+    )
+    assert not client.writes
+
+
 @pytest.mark.parametrize(
     "missing",
     ["spans_per_session_mv", "trace_count_rollup", "end_user_id_remap", "traces"],
@@ -600,6 +612,8 @@ def test_uncertain_create_stops_without_retry_or_cleanup():
         native.NativeBootstrapError, match="partial state retained, no retry"
     ) as exc:
         native.bootstrap_native(client, database=DATABASE)
+    # A failed write is not reported as a pre-existing schema mismatch.
+    assert not isinstance(exc.value, native.NativeSchemaMismatch)
     assert len(client.writes) == 6
     assert set(client.tables) == set(DEFAULT_NAMES[:5])
     assert "secret-password" not in "".join(traceback.format_exception(exc.value))

@@ -107,6 +107,7 @@ from tfc.temporal.schedules.manager import (  # noqa: E402  # Async + sync wrapp
     a_describe_schedule,
     a_list_schedules,
     a_pause_schedule,
+    a_reconcile_stale_schedules,
     a_register_schedules,
     a_schedule_exists,
     a_trigger_schedule,
@@ -155,6 +156,7 @@ __all__ = [
     "a_describe_schedule",
     "a_list_schedules",
     "a_create_or_update_schedule",
+    "a_reconcile_stale_schedules",
     "a_register_schedules",
     # Sync wrappers
     "schedule_exists",

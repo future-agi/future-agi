@@ -241,6 +241,7 @@ def test_migrate_and_seed_order_and_prompt_label_hook(
         "django.db.models.signals.post_migrate.connect",
         lambda receiver, sender=None, dispatch_uid=None: connected.append(dispatch_uid),
     )
+    monkeypatch.setattr(command, "migration_history", lambda log: None)
     logged: list[str] = []
 
     command.migrate_and_seed(logged.append)
@@ -1228,3 +1229,50 @@ def test_a_password_the_validators_reject_fails_the_job_with_guidance() -> None:
             lambda line: None, env={**ADMIN_ENV, "FAGI_ADMIN_PASSWORD": "password"}
         )
     assert not User.objects.filter(email__iexact="owner@example.com").exists()
+
+
+def test_clickhouse_schema_mismatch_names_the_mismatch_not_the_connection(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from tracer.services.clickhouse import oss_cdc_install
+
+    reason = (
+        f"{oss_cdc_install.SCHEMA_MISMATCH_PREFIX} spans: incompatible native "
+        "table contract (spans: missing/unexpected columns ['qa_extra'])"
+    )
+
+    def fake_main(argv):
+        print(reason, file=sys.stderr)
+        return 1
+
+    monkeypatch.setattr(oss_cdc_install, "main", fake_main)
+
+    with pytest.raises(command.BootstrapError) as exc:
+        command.clickhouse_native_schema(lambda _: None, 42)
+
+    message = str(exc.value)
+    assert message.startswith(reason)
+    assert "do not match what this build expects" in message
+    assert "CH_HOST" not in message
+    # The installer's own line still reaches the container log.
+    assert reason in capsys.readouterr().err
+
+
+def test_clickhouse_write_failure_keeps_the_connection_hint(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tracer.services.clickhouse import oss_cdc_install
+
+    def fake_main(argv):
+        print(
+            "CDC setup failed (NativeBootstrapError: native CREATE failed at "
+            "spans; partial state retained, no retry); no automatic retry",
+            file=sys.stderr,
+        )
+        return 1
+
+    monkeypatch.setattr(oss_cdc_install, "main", fake_main)
+
+    with pytest.raises(command.BootstrapError, match="Check CH_HOST") as exc:
+        command.clickhouse_native_schema(lambda _: None, 42)
+    assert "do not match" not in str(exc.value)

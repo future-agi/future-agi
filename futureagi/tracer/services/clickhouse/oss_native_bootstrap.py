@@ -109,6 +109,12 @@ class NativeBootstrapError(ValueError):
     """Fail closed; errors intentionally omit transport payloads/credentials."""
 
 
+class NativeSchemaMismatch(NativeBootstrapError):
+    """An existing ClickHouse object does not match this build's contract.
+
+    Raised only by inspection, before any write, so nothing was changed."""
+
+
 def _clean(sql):
     # Preserve raw strings/identifier spelling, unlike token-joining SQL.
     return core._TOKEN.sub(
@@ -315,7 +321,7 @@ def _identity(sql, name, kind, database):
     tokens = core._tokens(sql)
     prefix = ("CREATE", *kind.split())
     if tokens[: len(prefix)] != prefix:
-        raise NativeBootstrapError(f"{name}: incompatible CREATE kind")
+        raise NativeSchemaMismatch(f"{name}: incompatible CREATE kind")
     rest = tokens[len(prefix) :]
     if rest[:3] == ("IF", "NOT", "EXISTS"):
         rest = rest[3:]
@@ -323,7 +329,7 @@ def _identity(sql, name, kind, database):
         return rest[3:]
     if rest[:1] == (name,) and rest[1:2] != (".",):
         return rest[1:]
-    raise NativeBootstrapError(f"{name}: incompatible CREATE identity")
+    raise NativeSchemaMismatch(f"{name}: incompatible CREATE identity")
 
 
 def _mv_select(sql):
@@ -343,11 +349,11 @@ def _mv_select(sql):
 
 def _check_mv(client, name, row, ddl, database):
     if row[0] != "MaterializedView":
-        raise NativeBootstrapError(f"{name}: expected MaterializedView")
+        raise NativeSchemaMismatch(f"{name}: expected MaterializedView")
     rest = _identity(row[-1], name, "MATERIALIZED VIEW", database)
     target = name.removesuffix("_mv")
     if rest[:4] != ("TO", database, ".", target) or rest[4:5] not in (("(",), ("AS",)):
-        raise NativeBootstrapError(f"{name}: incompatible MV destination")
+        raise NativeSchemaMismatch(f"{name}: incompatible MV destination")
     actual, expected = _mv_select(row[-1]), _mv_select(ddl)
     if actual != expected:
         rows = _rows(
@@ -361,7 +367,7 @@ def _check_mv(client, name, row, ddl, database):
             or any(not isinstance(x, str) or not x for x in rows[0])
             or rows[0][0] != rows[0][1]
         ):
-            raise NativeBootstrapError(f"{name}: incompatible MV SELECT")
+            raise NativeSchemaMismatch(f"{name}: incompatible MV SELECT")
 
 
 def _inspect(client, database, definitions):
@@ -406,7 +412,7 @@ def _inspect(client, database, definitions):
         ddl = definitions[name]
         if name.endswith("_mv"):
             if "spans" not in tables or name.removesuffix("_mv") not in tables:
-                raise NativeBootstrapError(f"{name}: missing native MV prerequisite")
+                raise NativeSchemaMismatch(f"{name}: missing native MV prerequisite")
             _check_mv(client, name, row, ddl, database)
         elif name.endswith("_dict"):
             source = {
@@ -415,13 +421,15 @@ def _inspect(client, database, definitions):
                 "trace_sessions_dict": "trace_sessions",
             }[name]
             if source not in tables:
-                raise NativeBootstrapError(f"{name}: missing native dictionary source")
+                raise NativeSchemaMismatch(f"{name}: missing native dictionary source")
             _identity(row[-1], name, "DICTIONARY", database)
             try:
                 core._check_dependent(name, row, ddl)
-            except core.BootstrapError:
-                raise NativeBootstrapError(
-                    f"{name}: incompatible native dictionary"
+            except core.BootstrapError as detail:
+                # core's messages name only objects and columns, never data or
+                # credentials, so the operator sees what does not match.
+                raise NativeSchemaMismatch(
+                    f"{name}: incompatible native dictionary ({detail})"
                 ) from None
         else:
             _identity(row[-1], name, "TABLE", database)
@@ -429,9 +437,9 @@ def _inspect(client, database, definitions):
                 core._check_table(
                     name, row, columns[name], {}, ddl, database=database, native=True
                 )
-            except core.BootstrapError:
-                raise NativeBootstrapError(
-                    f"{name}: incompatible native table contract"
+            except core.BootstrapError as detail:
+                raise NativeSchemaMismatch(
+                    f"{name}: incompatible native table contract ({detail})"
                 ) from None
     # Do not start partial initialization over retained rows (including tombstones).
     if missing:
@@ -526,6 +534,17 @@ def inspect_native(
         ) from None
 
 
+def _reinspect(client, database, definitions):
+    """_inspect after a write: a mismatch found now is not a pre-existing
+    one, and the state is no longer untouched."""
+    try:
+        return _inspect(client, database, definitions)
+    except NativeSchemaMismatch as exc:
+        raise NativeBootstrapError(
+            f"{exc} after a write; partial state retained, no retry"
+        ) from None
+
+
 def _stale_dictionaries(client, database, definitions, ch_user, ch_password):
     rows = _rows(
         client, _TABLES_SQL, {"database": database, "names": tuple(definitions)}, 7
@@ -565,7 +584,7 @@ def _update_dictionary_credentials(client, database, definitions, ch_user, ch_pa
                 "retained, no retry"
             ) from None
     if stale and (
-        _inspect(client, database, definitions)
+        _reinspect(client, database, definitions)
         or _stale_dictionaries(client, database, definitions, ch_user, ch_password)
     ):
         raise NativeBootstrapError(
@@ -614,11 +633,11 @@ def bootstrap_native(
             # Empty-server preflight cannot infer SELECT types before spans
             # exists. Verify that newly materialized prerequisite and all target
             # mappings before attaching any rollup/MV to future inserts.
-            if name == "spans" and "spans" in _inspect(client, database, definitions):
+            if name == "spans" and "spans" in _reinspect(client, database, definitions):
                 raise NativeBootstrapError(
                     "spans CREATE not visible; no rollup/MV creation attempted"
                 )
-        if missing and _inspect(client, database, definitions):
+        if missing and _reinspect(client, database, definitions):
             raise NativeBootstrapError(
                 "native postflight incomplete; partial state retained"
             )

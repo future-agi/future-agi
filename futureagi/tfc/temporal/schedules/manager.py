@@ -794,6 +794,128 @@ async def a_register_schedules(
     logger.info("all_schedules_registered")
 
 
+# =============================================================================
+# Schedules a different build left behind
+# =============================================================================
+#
+# Registration never deletes a schedule it does not define (cleanup_orphans is
+# an explicit opt-in). After an upgrade, a schedule the previous build created
+# can name a TaskRunner activity this build does not have, and the worker then
+# fails it with NotFoundError on every tick. Such schedules are paused with
+# STALE_PAUSE_NOTE, never deleted, so a rollback finds them as they were. A
+# later registration un-pauses every schedule carrying that note whose activity
+# the running build does have, so rolling back and forward again (or an older
+# pod registering during a rollout) never leaves a schedule paused for good.
+# An operator's own pause carries a different note and is never touched.
+
+STALE_PAUSE_NOTE = "Paused by register_temporal_schedules"
+
+
+async def _task_runner_activity(client: Client, schedule: Schedule) -> str | None:
+    """The activity a TaskRunnerWorkflow schedule runs, or None for any other
+    schedule or an argument that cannot be read."""
+    from temporalio.api.common.v1 import Payload
+    from temporalio.converter import DataConverter
+
+    action = getattr(schedule, "action", None)
+    if getattr(action, "workflow", None) != TaskRunnerWorkflow.__name__:
+        return None
+    args = list(getattr(action, "args", None) or ())
+    if not args:
+        return None
+    first = args[0]
+    if isinstance(first, Payload):
+        # describe() returns the action's arguments still encoded.
+        converter = getattr(client, "data_converter", None)
+        if not isinstance(converter, DataConverter):
+            converter = DataConverter.default
+        try:
+            # Runs the payload codec, then the payload converter.
+            first = (await converter.decode([first]))[0]
+        except Exception:  # noqa: BLE001 - unreadable argument: leave it alone
+            return None
+    if isinstance(first, TaskRunnerInput):
+        name = first.activity_name
+    elif isinstance(first, dict):
+        name = first.get("activity_name")
+    else:
+        return None
+    return name if isinstance(name, str) and name else None
+
+
+async def a_reconcile_stale_schedules(
+    client: Client,
+    schedules: list[ScheduleConfig],
+    *,
+    registered_activities: set[str] | None = None,
+) -> tuple[list[str], list[str]]:
+    """Pause schedules outside ``schedules`` whose TaskRunner activity this
+    build does not register, and un-pause schedules this function paused
+    earlier whose activity it does register.
+
+    Returns (paused ids, un-paused ids). Best effort per schedule: a schedule
+    that cannot be read or changed is logged and skipped, so registration
+    itself never fails here.
+    """
+    if registered_activities is None:
+        from tfc.temporal.common.registry import _import_temporal_activity_modules
+        from tfc.temporal.drop_in.decorator import _ACTIVITY_REGISTRY
+
+        _import_temporal_activity_modules()
+        registered_activities = set(_ACTIVITY_REGISTRY)
+
+    defined = {config.schedule_id: config for config in schedules}
+    paused: list[str] = []
+    resumed: list[str] = []
+    for schedule_id in await a_list_schedules(client):
+        config = defined.get(schedule_id)
+        try:
+            description = await a_describe_schedule(client, schedule_id)
+            live = description.schedule
+            state = live.state
+            activity = await _task_runner_activity(client, live)
+            if state.paused:
+                if not (state.note or "").startswith(STALE_PAUSE_NOTE):
+                    continue
+                if config is not None:
+                    wanted = not config.paused
+                else:
+                    wanted = activity is not None and activity in registered_activities
+                if wanted:
+                    await a_unpause_schedule(
+                        client,
+                        schedule_id,
+                        note="Un-paused by register_temporal_schedules: "
+                        "this build runs its activity",
+                    )
+                    logger.info("stale_schedule_unpaused", schedule_id=schedule_id)
+                    resumed.append(schedule_id)
+                continue
+            if (
+                config is not None
+                or activity is None
+                or activity in registered_activities
+            ):
+                continue
+            await a_pause_schedule(
+                client,
+                schedule_id,
+                note=f"{STALE_PAUSE_NOTE}: activity '{activity}' is not "
+                "registered in this build",
+            )
+            logger.warning(
+                "stale_schedule_paused", schedule_id=schedule_id, activity=activity
+            )
+            paused.append(schedule_id)
+        except Exception as exc:  # noqa: BLE001 - best effort per schedule
+            logger.warning(
+                "stale_schedule_check_failed",
+                schedule_id=schedule_id,
+                error=str(exc),
+            )
+    return paused, resumed
+
+
 @async_to_sync
 async def register_schedules(
     client: Client,
@@ -828,6 +950,8 @@ __all__ = [
     "a_list_schedules",
     "a_create_or_update_schedule",
     "a_register_schedules",
+    "a_reconcile_stale_schedules",
+    "STALE_PAUSE_NOTE",
     "a_cleanup_orphaned_schedules",
     # Sync wrappers
     "schedule_exists",

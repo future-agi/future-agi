@@ -33,6 +33,7 @@ from tfc.temporal.schedules import (
     a_describe_schedule,
     a_list_schedules,
     a_pause_schedule,
+    a_reconcile_stale_schedules,
     a_register_schedules,
     a_trigger_schedule,
     a_unpause_schedule,
@@ -162,6 +163,25 @@ class Command(BaseCommand):
             schedules,
             cleanup_orphans=options["cleanup_orphans"],
         )
+
+        if not options["model_hub_only"]:
+            # Only the full set can tell which schedules this build defines.
+            paused, resumed = await a_reconcile_stale_schedules(client, schedules)
+            if paused:
+                self.stdout.write(
+                    self.style.WARNING(
+                        f"Paused {len(paused)} schedule(s) whose activity this "
+                        f"build does not register: {', '.join(paused)}. A build "
+                        "without this check does not resume them: after rolling "
+                        "back to one, run register_temporal_schedules --unpause "
+                        "<id> for each"
+                    )
+                )
+            if resumed:
+                self.stdout.write(
+                    f"Un-paused {len(resumed)} schedule(s) an earlier "
+                    f"registration paused: {', '.join(resumed)}"
+                )
 
         self.stdout.write(
             self.style.SUCCESS(f"Successfully registered {len(schedules)} schedules")
