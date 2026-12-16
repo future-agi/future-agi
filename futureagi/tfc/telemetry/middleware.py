@@ -108,6 +108,17 @@ SENSITIVE_BODY_PATH_PREFIXES = (
     # definition.
     "/tracer/alerts/",
     "/tracer/user-alerts/",
+    # Authentication token, password reset, and two-factor routes carry session
+    # or recovery credentials in request and response bodies.
+    "/accounts/token/",
+    "/accounts/password-reset-confirm/",
+    "/accounts/change-password/",
+    "/accounts/2fa/",
+    # Cloud billing webhook aliases carry signed event payloads and customer
+    # billing details; exclude request and response bodies before reading.
+    "/usage/webhook/",
+    "/usage/v2/stripe-webhook/",
+    "/usage/webhooks/stripe/",
 )
 # Collection paths whose bodies are never recorded, matched as the path itself
 # only: the list and query actions routed below each one are still recorded.
@@ -317,6 +328,7 @@ def _mask_sensitive(data: Any, depth: int = 0) -> Any:
         "credential_values",
         "webhook",
         "routing_key",
+        "refresh",
     }
     masked: dict[str, Any] = {}
 
