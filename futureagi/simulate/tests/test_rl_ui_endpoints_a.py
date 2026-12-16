@@ -1333,6 +1333,8 @@ def test_log_not_kept_attempt_filters_pagination_and_train_eval_exclusion(
             "result",
             "reward",
             "reward_version",
+            "weighted_reward",
+            "weighted_reward_definition",
             "credits",
             "round",
             "checkpoint",

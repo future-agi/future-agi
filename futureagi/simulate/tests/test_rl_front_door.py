@@ -2448,6 +2448,10 @@ class TestWeightedRewardOptIn:
     ):
         before = RlSession.no_workspace_objects.count()
         monkeypatch.setattr(
+            "simulate.services.rl_built.cua_rl_refusal",
+            lambda *a, **k: None,
+        )
+        monkeypatch.setattr(
             "simulate.services.browser_surface.detect_surface_kind",
             lambda *a, **k: "browser",
         )
@@ -2461,14 +2465,14 @@ class TestWeightedRewardOptIn:
         assert resp.json()["error"] == "weighted_reward_invalid"
         assert RlSession.no_workspace_objects.count() == before
 
-        key_resp = trainer.post(f"{BASE}/check_key", {"env_name": ENV}, format="json")
+        key_resp = trainer.get(f"{BASE}/check_key", {"env_name": ENV})
         assert key_resp.status_code == 200
         assert key_resp.json()["environment"]["weighted_rewards"] == []
 
     def test_check_key_advertises_weighted_rewards_for_chat_environment(
         self, trainer, lock, provider
     ):
-        key_resp = trainer.post(f"{BASE}/check_key", {"env_name": ENV}, format="json")
+        key_resp = trainer.get(f"{BASE}/check_key", {"env_name": ENV})
         assert key_resp.status_code == 200
         assert key_resp.json()["environment"]["weighted_rewards"] == [
             rl_sessions.WEIGHTED_REWARD_V1

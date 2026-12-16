@@ -2982,7 +2982,7 @@ def test_attempts_and_attempt_detail_serialize_weighted_reward_and_null(
         grading={"graded": True, "ended": "end_conversation"},
     )
 
-    attempts_resp = signed_in_client.get(_ui_url(env.id, f"runs/tr_{tr.id}/attempts/"))
+    attempts_resp = signed_in_client.get(_ui_url(env.id, f"attempts/?run=tr_{tr.id}"))
     assert attempts_resp.status_code == 200
     attempts_body = attempts_resp.json()
     assert RlUiAttemptListSerializer(data=attempts_body).is_valid()
