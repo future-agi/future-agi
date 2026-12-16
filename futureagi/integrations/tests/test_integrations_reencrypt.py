@@ -558,6 +558,34 @@ class TestIntegrationsReencryptLifecycle:
             f"EncryptedDeliveryField columns missing from reencrypt.DELIVERY_COLUMNS: {missing_delivery}"
         )
 
+        from simulate.models.agent_definition import AgentDefinition
+        from simulate.models.fields import EncryptedTokenField
+
+        # EncryptedTokenField decrypts on ORM read, so its columns must go
+        # through the raw SQL TOKEN_COLUMNS path, never the ORM COLUMNS path.
+        token_registered = {
+            (model, col) for model, cols in reencrypt.TOKEN_COLUMNS for col in cols
+        }
+        token_discovered = {
+            (model, col)
+            for model, cols in reencrypt.discover_token_columns()
+            for col in cols
+        }
+        assert (AgentDefinition, "api_key") in token_registered
+        missing_token = []
+        for model in apps.get_models():
+            if model._meta.abstract or model._meta.proxy:
+                continue
+            for field in model._meta.local_fields:
+                if isinstance(field, EncryptedTokenField):
+                    if (model, field.name) not in token_registered:
+                        missing_token.append(f"{model._meta.label}.{field.name}")
+                    assert (model, field.name) in token_discovered
+                    assert (model, field.name) not in discovered
+        assert missing_token == [], (
+            f"EncryptedTokenField columns missing from reencrypt.TOKEN_COLUMNS: {missing_token}"
+        )
+
         json_registered = {
             (model, col, key)
             for model, col, keys in reencrypt.JSON_KEY_COLUMNS
@@ -1160,3 +1188,85 @@ def test_real_db_reencrypt_rotates_model_hub_credentials_and_retires_old_key(set
         "deep": [{"token": "sk-rot-cm-list-dict"}],
         "enabled": True,
     }
+
+
+@pytest.mark.django_db
+def test_real_db_reencrypt_rotates_agent_definition_api_key(settings):
+    """EncryptedTokenField AgentDefinition.api_key is counted and rotated at the
+    SQL level, so retiring the old key keeps every agent API key readable."""
+    from django.db import connection
+
+    from accounts.models.organization import Organization
+    from simulate.models.agent_definition import AgentDefinition
+
+    key_a = Fernet.generate_key().decode()
+    key_b = Fernet.generate_key().decode()
+    _configure_keys(settings, "keys_list", key_a)
+    settings.INTEGRATION_ENCRYPTION_KEY_EPHEMERAL = False
+
+    org = Organization.objects.create(name=f"ReencryptAgent-{uuid.uuid4().hex[:8]}")
+
+    def _agent(api_key):
+        return AgentDefinition.objects.create(
+            agent_name=f"rotate-agent-{uuid.uuid4().hex[:6]}",
+            inbound=True,
+            description="reencrypt test agent",
+            organization=org,
+            api_key=api_key,
+        )
+
+    table = AgentDefinition._meta.db_table
+    column = AgentDefinition._meta.get_field("api_key").column
+    col_key = f"{table}.api_key"
+
+    def _raw(agent):
+        with connection.cursor() as cursor:
+            cursor.execute(
+                f'SELECT "{column}" FROM "{table}" WHERE "id" = %s', [agent.pk]
+            )
+            return cursor.fetchone()[0]
+
+    def _set_raw(agent, value):
+        with connection.cursor() as cursor:
+            cursor.execute(
+                f'UPDATE "{table}" SET "{column}" = %s WHERE "id" = %s',
+                [value, agent.pk],
+            )
+
+    encrypted = _agent("vapi-secret-key-1")
+    stored_a = _raw(encrypted)
+    assert stored_a.startswith(reencrypt.ENC_PREFIX)
+    legacy = _agent(None)
+    _set_raw(legacy, "legacy-plaintext-key")
+    empty = _agent(None)
+    broken = _agent(None)
+    _set_raw(broken, reencrypt.ENC_PREFIX + "not-a-fernet-token")
+
+    _configure_keys(settings, "keys_list", key_b, key_a)
+    dry = reencrypt.run(dry_run=True)
+    assert dry["remaining_by_column"][col_key] == 1
+    assert dry["undecryptable_by_column"][col_key] == 1
+    assert _raw(encrypted) == stored_a
+
+    res = reencrypt.run()
+    assert res["migrated"] == 1
+    assert res["remaining"] == 0
+    assert res["remaining_by_column"][col_key] == 0
+    assert res["undecryptable_by_column"][col_key] == 1
+
+    stored_b = _raw(encrypted)
+    assert stored_b.startswith(reencrypt.ENC_PREFIX)
+    assert stored_b != stored_a
+    assert CredentialManager.on_newest_key(
+        stored_b[len(reencrypt.ENC_PREFIX) :].encode()
+    )
+    assert _raw(legacy) == "legacy-plaintext-key"
+    assert _raw(empty) is None
+    assert _raw(broken) == reencrypt.ENC_PREFIX + "not-a-fernet-token"
+
+    # Retire key_a: the rotated key still reads back as plaintext.
+    _configure_keys(settings, "keys_list", key_b)
+    encrypted.refresh_from_db()
+    assert encrypted.api_key == "vapi-secret-key-1"
+    again = reencrypt.run(dry_run=True)
+    assert again["remaining_by_column"][col_key] == 0

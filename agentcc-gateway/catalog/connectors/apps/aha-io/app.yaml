@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "aha-io"
-version: "1.0.0"
+version: "1.0.1"
 name: "Aha!"
 description: "Product strategy suite for initiatives, release roadmaps, features, and ideas."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://www.aha.io/api"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://www.aha.io/api"
