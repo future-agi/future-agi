@@ -111,8 +111,9 @@ def test_every_group_sits_apart_at_its_place_in_the_design():
         cy = sum(y for _, y in mine) / len(mine)
         nearest = min(
             names,
-            key=lambda other: (places[other][0] - cx) ** 2
-            + (places[other][1] - cy) ** 2,
+            key=lambda other: (
+                (places[other][0] - cx) ** 2 + (places[other][1] - cy) ** 2
+            ),
         )
         assert nearest == name
 
