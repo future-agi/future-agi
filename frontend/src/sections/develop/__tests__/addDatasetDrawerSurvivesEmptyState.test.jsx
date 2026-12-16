@@ -14,8 +14,9 @@ import DevelopView from "src/sections/develop/DevelopView";
 
 const list = vi.hoisted(() => ({ current: null }));
 
-vi.mock("src/sections/develop/hooks/useDatasetsList", () => ({
-  useDatasetsList: () => list.current,
+vi.mock("src/sections/develop/hooks/useDatasetListQuery", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useDatasetListQuery: () => list.current,
 }));
 
 vi.mock("src/auth/hooks", () => ({
@@ -100,12 +101,12 @@ describe("Add dataset drawer across the loading and empty layouts", () => {
     list.current = { data: undefined, isLoading: true };
   });
 
-  it("keeps the upload dialog open when the list resolves to no datasets", () => {
+  it("keeps the upload dialog open when the list resolves to no datasets", async () => {
     const { rerender } = render(page());
 
-    fireEvent.click(screen.getByRole("button", { name: "Add Dataset" }));
+    fireEvent.click(screen.getByRole("button", { name: "New dataset" }));
     fireEvent.click(
-      screen.getByRole("button", { name: "Upload a file (JSON, CSV)" }),
+      await screen.findByRole("button", { name: "Upload a file (JSON, CSV)" }),
     );
     expect(
       screen.queryByRole("dialog", { name: "Upload a File" }),
@@ -115,7 +116,7 @@ describe("Add dataset drawer across the loading and empty layouts", () => {
     rerender(page());
 
     expect(
-      screen.queryByRole("heading", { name: "No datasets yet" }),
+      screen.queryByRole("heading", { name: "Add your first dataset" }),
     ).not.toBeNull();
     expect(
       screen.queryByRole("dialog", { name: "Upload a File" }),

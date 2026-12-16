@@ -369,7 +369,14 @@ def is_provider_auth_error(exception: BaseException) -> bool:
             continue
         if isinstance(exc, AuthenticationError):
             return True
+        if getattr(exc, "_redacted_provider_auth_error", None) is not None:
+            return True
         if getattr(exc, "status_code", None) in _AUTH_STATUS_CODES:
+            return True
+        if (
+            getattr(getattr(exc, "response", None), "status_code", None)
+            in _AUTH_STATUS_CODES
+        ):
             return True
         if not backend_key_errors and _AUTH_MESSAGE_RE.search(str(exc)):
             return True
