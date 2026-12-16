@@ -4,8 +4,10 @@ ClickHouse Client for Analytics Backend
 Provides connection management and query execution for ClickHouse.
 """
 
+import hashlib
 import logging
 import queue
+import re
 import threading
 import time
 from contextlib import contextmanager, nullcontext
@@ -32,6 +34,32 @@ from tracer.services.clickhouse.server_readonly import (
 from tracer.services.clickhouse.skill_bounds import bind_outer_skill_bounds
 
 _TOO_MANY_SIMULTANEOUS_QUERIES_CODE = 202
+_SQL_LINE_COMMENT_RE = re.compile(r"--[^\n]*")
+_SQL_BLOCK_COMMENT_RE = re.compile(r"/\*[\s\S]*?\*/")
+_SQL_STRING_LITERAL_RE = re.compile(r"'(?:\\.|''|[^'\\])*'")
+_SQL_NUMBER_LITERAL_RE = re.compile(r"\b\d+(?:\.\d+)?\b")
+_SQL_WHITESPACE_RE = re.compile(r"\s+")
+_SQL_TABLE_RE = re.compile(
+    r"\b(?:from|join|into)\s+`?([a-zA-Z_][a-zA-Z0-9_.]*)`?",
+    re.IGNORECASE,
+)
+
+
+def _query_log_metadata(query: str) -> dict[str, Any]:
+    """Return a stable fingerprint and table list for logging without SQL literals."""
+    stripped = _SQL_BLOCK_COMMENT_RE.sub(" ", query)
+    stripped = _SQL_LINE_COMMENT_RE.sub(" ", stripped)
+    without_literals = _SQL_STRING_LITERAL_RE.sub("?", stripped)
+    tables = sorted(
+        {match.group(1) for match in _SQL_TABLE_RE.finditer(without_literals)}
+    )
+    normalized = _SQL_NUMBER_LITERAL_RE.sub("?", without_literals)
+    normalized = _SQL_WHITESPACE_RE.sub(" ", normalized).strip().lower()
+    fingerprint = hashlib.sha256(normalized.encode("utf-8")).hexdigest()[:16]
+    return {
+        "query_fingerprint": fingerprint,
+        "query_tables": tables,
+    }
 _READ_ADMISSION_RETRY_DELAYS_SECONDS = tuple(
     delay_ms / 1_000
     for delay_ms in (
@@ -389,9 +417,10 @@ class ClickHouseClient:
             settings = None
         client = self._get_client()
         t_start = time.monotonic()
+        query_meta = _query_log_metadata(query)
 
         try:
-            logger.debug("Executing ClickHouse query", query=query[:200])
+            logger.debug("Executing ClickHouse query", **query_meta)
             result = client.execute(
                 query,
                 bind_outer_skill_bounds(query, params or {}),
@@ -409,7 +438,7 @@ class ClickHouseClient:
             )
             logger.info(
                 "ClickHouse query completed",
-                query=query[:200],
+                **query_meta,
                 query_time_ms=round(query_time_ms, 2),
                 rows_returned=rows_returned,
                 backend="clickhouse",
@@ -422,7 +451,7 @@ class ClickHouseClient:
             logger.error(
                 "ClickHouse query failed",
                 error=str(e),
-                query=query[:200],
+                **query_meta,
                 query_time_ms=round(query_time_ms, 2),
                 backend="clickhouse",
             )
@@ -580,6 +609,7 @@ class ClickHouseClient:
         t_start = time.monotonic()
         admission_acquired = False
         client = None
+        query_meta = _query_log_metadata(query)
 
         admission = (
             self._retained_lookup_admission if retained_lookup else self._read_admission
@@ -600,7 +630,7 @@ class ClickHouseClient:
             if not retained_lookup:
                 logger.debug(
                     "Executing ClickHouse read query",
-                    query=query[:200],
+                    **query_meta,
                     timeout_ms=timeout_ms,
                 )
             params = bind_outer_skill_bounds(query, params or {})
@@ -679,7 +709,7 @@ class ClickHouseClient:
             if not retained_lookup:
                 logger.info(
                     "ClickHouse read query completed",
-                    query=query[:200],
+                    **query_meta,
                     query_time_ms=round(query_time_ms, 2),
                     rows_returned=rows_returned,
                     read_rows=read_rows,
@@ -704,7 +734,7 @@ class ClickHouseClient:
                 logger.error(
                     "ClickHouse read query failed",
                     error=str(e),
-                    query=query[:200],
+                    **query_meta,
                     query_time_ms=round(query_time_ms, 2),
                     backend="clickhouse",
                 )
@@ -905,7 +935,11 @@ class ClickHouseClient:
             )
 
         except CHError as e:
-            logger.error("ClickHouse query failed", error=str(e), query=query[:200])
+            logger.error(
+                "ClickHouse query failed",
+                error=str(e),
+                **_query_log_metadata(query),
+            )
             raise
 
     def insert(
