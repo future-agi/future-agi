@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "hyperproof"
-version: "1.0.0"
+version: "1.0.1"
 name: "Hyperproof"
 description: "Compliance operations and continuous control monitoring across SOC 2, ISO 27001, NIST, and PCI."
 vendor:
@@ -23,7 +23,8 @@ tags:
 docsUrl: "https://developer.hyperproof.app/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.hyperproof.app/"

@@ -30,7 +30,7 @@ func (p *stubFallbackOutcomeProvider) ChatCompletionStream(ctx context.Context, 
 func (p *stubFallbackOutcomeProvider) Embedding(ctx context.Context, req *models.EmbeddingRequest) (*models.EmbeddingResponse, error) {
 	return nil, nil
 }
-func (p *stubFallbackOutcomeProvider) Models() []string { return []string{"gpt-4o", "gpt-4o-mini"} }
+func (p *stubFallbackOutcomeProvider) Models() []string { return []string{"grok-4.5", "gpt-4o-mini"} }
 func (p *stubFallbackOutcomeProvider) HealthCheck(ctx context.Context) error { return nil }
 func (p *stubFallbackOutcomeProvider) Close() error { return nil }
 
@@ -56,14 +56,16 @@ func TestRunNonStreamRecordsPooled401And5xxBeforeModelFallback(t *testing.T) {
 				Scope:            accountpool.ScopePersonal,
 				Label:            "Revoked Pooled Account",
 				OAuthAccessToken: "oa-test-revoked-token-1234",
-				Models:           []string{"gpt-4o"},
+				Models:           []string{"grok-4.5"},
 			})
 			if err != nil {
 				t.Fatalf("CreateAccount: %v", err)
 			}
 
+			// The pooled account's own instance, as selectAccountPoolProvider
+			// builds it: only its outcome is recorded on the account.
 			pooledProv := &stubFallbackOutcomeProvider{
-				name: "xai",
+				name: "xai_org_" + poolProviderCacheOrg(caller.WorkspaceID, acct.ID, "oa-test-revoked-token-1234"),
 				fn: func(ctx context.Context, req *models.ChatCompletionRequest) (*models.ChatCompletionResponse, error) {
 					return nil, &models.APIError{
 						Status:         tc.status,
@@ -88,7 +90,7 @@ func TestRunNonStreamRecordsPooled401And5xxBeforeModelFallback(t *testing.T) {
 
 			h.registry.RegisterProvider("fallback-openai", fallbackProv, []string{"gpt-4o-mini"})
 			h.modelFallbacks.Store(routing.NewModelFallbacks(map[string][]string{
-				"gpt-4o": {"gpt-4o-mini"},
+				"grok-4.5": {"gpt-4o-mini"},
 			}))
 			h.failover.Store(routing.NewFailover(config.FailoverConfig{
 				Enabled:       true,
@@ -98,10 +100,11 @@ func TestRunNonStreamRecordsPooled401And5xxBeforeModelFallback(t *testing.T) {
 
 			rc := models.AcquireRequestContext()
 			defer rc.Release()
-			rc.Request = &models.ChatCompletionRequest{Model: "gpt-4o"}
-			rc.Model = "gpt-4o"
+			rc.Request = &models.ChatCompletionRequest{Model: "grok-4.5"}
+			rc.Model = "grok-4.5"
 			rc.Provider = "xai"
 			rc.Metadata["account_pool_id"] = acct.ID
+			rc.Metadata["account_pool_workspace_id"] = caller.WorkspaceID
 			rc.Metadata["key_type"] = "internal"
 
 			_, err = h.runNonStream(context.Background(), rc, pooledProv, nil)
@@ -123,7 +126,7 @@ func TestRunNonStreamRecordsPooled401And5xxBeforeModelFallback(t *testing.T) {
 				if !view.ReauthRequired || view.Status != accountpool.StatusReauthRequired {
 					t.Fatalf("expected account marked reauth_required, got reauth=%v status=%s", view.ReauthRequired, view.Status)
 				}
-				if _, selErr := mgr.Select(context.Background(), caller, accountpool.SelectRequest{Provider: "xai", Model: "gpt-4o"}); selErr == nil {
+				if _, selErr := mgr.Select(context.Background(), caller, accountpool.SelectRequest{Provider: "xai", Model: "grok-4.5"}); selErr == nil {
 					t.Fatal("expected revoked account not to be picked again by Select")
 				}
 			}

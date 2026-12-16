@@ -447,6 +447,8 @@ function ConnectorsListPanel({
   onSelect,
   onCreateClick,
   loading,
+  loadState,
+  onRetry,
 }) {
   const [search, setSearch] = useState("");
 
@@ -551,6 +553,26 @@ function ConnectorsListPanel({
           </Box>
         )}
 
+        {!loading && loadState && (
+          // A failed or partial load must not read as a complete list: the
+          // empty block below would otherwise say no connectors exist.
+          <Alert
+            severity={loadState === "failed" ? "error" : "warning"}
+            sx={{ mx: 0.5, my: 1, typography: "s3" }}
+            action={
+              onRetry ? (
+                <Button color="inherit" size="small" onClick={onRetry}>
+                  Retry
+                </Button>
+              ) : undefined
+            }
+          >
+            {loadState === "failed"
+              ? "Connectors could not be loaded."
+              : "Some connectors could not be loaded, so this list may be incomplete."}
+          </Alert>
+        )}
+
         {!loading &&
           categoryOrder.map((cat) => {
             const items = grouped[cat];
@@ -639,7 +661,7 @@ function ConnectorsListPanel({
             );
           })}
 
-        {!loading && Object.keys(grouped).length === 0 && (
+        {!loading && !loadState && Object.keys(grouped).length === 0 && (
           <Box sx={{ textAlign: "center", py: 4, px: 2 }}>
             <Iconify
               icon="solar:widget-linear"
@@ -675,6 +697,8 @@ ConnectorsListPanel.propTypes = {
   onSelect: PropTypes.func.isRequired,
   onCreateClick: PropTypes.func.isRequired,
   loading: PropTypes.bool,
+  loadState: PropTypes.oneOf([null, "failed", "partial"]),
+  onRetry: PropTypes.func,
 };
 
 // ---------------------------------------------------------------------------
@@ -698,6 +722,8 @@ function SkillDetailPanel({
     icon: "solar:star-linear",
     instructions: "",
     trigger_phrases: [],
+    tool_names: [],
+    example_trajectories: [],
   });
   const [phraseInput, setPhraseInput] = useState("");
   const [saving, setSaving] = useState(false);
@@ -711,6 +737,10 @@ function SkillDetailPanel({
         icon: skill.icon || "solar:star-linear",
         instructions: skill.instructions || "",
         trigger_phrases: skill.trigger_phrases || [],
+        tool_names: Array.isArray(skill.tool_names) ? skill.tool_names : [],
+        example_trajectories: Array.isArray(skill.example_trajectories)
+          ? skill.example_trajectories
+          : [],
       });
     } else if (isEditing && !skill) {
       setForm({
@@ -719,6 +749,8 @@ function SkillDetailPanel({
         icon: "solar:star-linear",
         instructions: "",
         trigger_phrases: [],
+        tool_names: [],
+        example_trajectories: [],
       });
     }
     setError(null);
@@ -762,7 +794,9 @@ function SkillDetailPanel({
         "../hooks/useFalconAPI"
       );
       if (skill?.id && !skill.is_builtin && !skill.is_system) {
-        await updateSkill(skill.id, form);
+        const { example_trajectories: _omitTrajectories, ...updatePayload } =
+          form;
+        await updateSkill(skill.id, updatePayload);
       } else {
         await createSkill(form);
       }
@@ -1243,6 +1277,8 @@ SkillDetailPanel.propTypes = {
     icon: PropTypes.string,
     instructions: PropTypes.string,
     trigger_phrases: PropTypes.arrayOf(PropTypes.string),
+    tool_names: PropTypes.arrayOf(PropTypes.string),
+    example_trajectories: PropTypes.arrayOf(PropTypes.object),
     is_builtin: PropTypes.bool,
     is_system: PropTypes.bool,
     created_by_display: PropTypes.string,
@@ -1286,8 +1322,6 @@ function ConnectorDetailPanel({
     name: "",
     server_url: "",
     api_key: "",
-    oauth_client_id: "",
-    oauth_client_secret: "",
   });
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -1299,18 +1333,13 @@ function ConnectorDetailPanel({
         name: connector.name || "",
         server_url: connector.server_url || connector.serverUrl || "",
         api_key: "",
-        oauth_client_id:
-          connector.oauth_client_id || connector.oauthClientId || "",
-        oauth_client_secret: "",
       });
-      setShowAdvanced(!!(connector.oauth_client_id || connector.oauthClientId));
+      setShowAdvanced(false);
     } else if (isEditing) {
       setForm({
         name: "",
         server_url: "",
         api_key: "",
-        oauth_client_id: "",
-        oauth_client_secret: "",
       });
       setShowAdvanced(false);
     }
@@ -1335,8 +1364,6 @@ function ConnectorDetailPanel({
       const payload = { ...form };
       // Don't send empty optional fields
       if (!payload.api_key) delete payload.api_key;
-      if (!payload.oauth_client_id) delete payload.oauth_client_id;
-      if (!payload.oauth_client_secret) delete payload.oauth_client_secret;
 
       let result;
       if (connector?.id) {
@@ -1545,31 +1572,14 @@ function ConnectorDetailPanel({
         </ButtonBase>
 
         {showAdvanced && (
-          <>
-            <TextField
-              fullWidth
-              placeholder="OAuth Client ID (optional)"
-              value={form.oauth_client_id}
-              onChange={handleChange("oauth_client_id")}
-              sx={inputSx}
-            />
-            <TextField
-              fullWidth
-              placeholder="OAuth Client Secret (optional)"
-              type="password"
-              value={form.oauth_client_secret}
-              onChange={handleChange("oauth_client_secret")}
-              sx={inputSx}
-            />
-            <TextField
-              fullWidth
-              placeholder="API Key / Bearer Token (optional)"
-              type="password"
-              value={form.api_key}
-              onChange={handleChange("api_key")}
-              sx={inputSx}
-            />
-          </>
+          <TextField
+            fullWidth
+            placeholder="API Key / Bearer Token (optional)"
+            type="password"
+            value={form.api_key}
+            onChange={handleChange("api_key")}
+            sx={inputSx}
+          />
         )}
 
         {/* Trust warning */}
@@ -2139,6 +2149,9 @@ export default function CustomizePanel() {
   });
   const [loadingSkills, setLoadingSkills] = useState(false);
   const [loadingConnectors, setLoadingConnectors] = useState(false);
+  // null when the last list read was complete; "partial" when a source
+  // failed but rows came back; "failed" when the read failed outright.
+  const [connectorsLoadState, setConnectorsLoadState] = useState(null);
   const [isEditingSkill, setIsEditingSkill] = useState(false);
   const [isEditingConnector, setIsEditingConnector] = useState(false);
   // Sign-in failures worth showing on a connector, keyed by connector id: a
@@ -2196,8 +2209,9 @@ export default function CustomizePanel() {
       const data = await fetchConnectors();
       const results = data.results || data || [];
       setConnectors(Array.isArray(results) ? results : []);
+      setConnectorsLoadState(data?.partial === true ? "partial" : null);
     } catch {
-      // silent
+      setConnectorsLoadState("failed");
     } finally {
       setLoadingConnectors(false);
     }
@@ -2586,6 +2600,8 @@ export default function CustomizePanel() {
             onSelect={handleSelectItem}
             onCreateClick={handleCreateConnector}
             loading={loadingConnectors}
+            loadState={connectorsLoadState}
+            onRetry={loadConnectors}
           />
         )}
 

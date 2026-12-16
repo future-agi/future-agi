@@ -31,7 +31,9 @@ func r7SwServer(t *testing.T, reg *metrics.Registry, mutate func(*config.Config)
 	var calls atomic.Int32
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		io.Copy(io.Discard, r.Body)
-		if r.Header.Get("Authorization") != "" { // not the registry's connectivity check
+		// The registry's start-up connectivity check (GET /v1/models, with
+		// the configured key) is not a call any switch lets through.
+		if r.Method != http.MethodGet || r.URL.Path != "/v1/models" {
 			calls.Add(1)
 		}
 		w.Header().Set("Content-Type", "application/json")

@@ -1,5 +1,9 @@
 from rest_framework import serializers
 
+from model_hub.constants import (
+    DEFAULT_DATASET_COLUMN_CONCURRENCY,
+    MAX_DATASET_COLUMN_CONCURRENCY,
+)
 from model_hub.models.api_key import ApiKey
 from tfc.utils.serializer_fields import JsonValueField, StringOrObjectField
 
@@ -117,7 +121,11 @@ class LitellmSerializer(serializers.Serializer):
     dataset_id = serializers.CharField(max_length=255)
     model = serializers.CharField(max_length=255)
     name = serializers.CharField(max_length=255)
-    concurrency = serializers.IntegerField(default=5)
+    concurrency = serializers.IntegerField(
+        default=DEFAULT_DATASET_COLUMN_CONCURRENCY,
+        min_value=1,
+        max_value=MAX_DATASET_COLUMN_CONCURRENCY,
+    )
     messages = serializers.ListField(
         child=serializers.DictField(child=serializers.CharField()),
         help_text="List of messages with format [{'role': 'user/assistant', 'content': 'text'}]",
