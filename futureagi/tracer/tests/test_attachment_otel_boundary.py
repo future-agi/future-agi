@@ -323,6 +323,9 @@ def _real_voice_detail(reader):
         evals=(),
         annotations=(),
         eval_unavailable=False,
+        # The doubles are every stored row of the trace, so no stored-row
+        # evidence read (or organization lookup) starts.
+        has_unserved_span_rows=False,
     )
     view = TraceView()
     view.attachment_reader = reader

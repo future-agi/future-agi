@@ -8,6 +8,9 @@ from django.core.exceptions import ImproperlyConfigured
 REDIS_BACKEND = "django_redis.cache.RedisCache"
 REDIS_CLIENT = "django_redis.client.DefaultClient"
 REDIS_FACTORY = "django_redis.pool.ConnectionFactory"
+# The deployment's signed cache serializer. django_redis stores integers raw,
+# never through the serializer, so the counters stay atomic Redis integers.
+SIGNED_SERIALIZER = "tfc.utils.redis_serializer.SignedSafeCacheSerializer"
 
 
 def verify_admission_cache(settings: LazySettings) -> None:
@@ -37,6 +40,7 @@ def verify_admission_cache(settings: LazySettings) -> None:
         and bool(url.hostname)
         and isinstance(options, dict)
         and options.get("CLIENT_CLASS", REDIS_CLIENT) == REDIS_CLIENT
+        and options.get("SERIALIZER", SIGNED_SERIALIZER) == SIGNED_SERIALIZER
         and not options.get(
             "IGNORE_EXCEPTIONS",
             getattr(settings, "DJANGO_REDIS_IGNORE_EXCEPTIONS", False),
@@ -51,6 +55,7 @@ def verify_admission_cache(settings: LazySettings) -> None:
             "SOCKET_CONNECT_TIMEOUT",
             "SOCKET_TIMEOUT",
             "PASSWORD",
+            "SERIALIZER",
         }
     )
     if not supported:

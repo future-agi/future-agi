@@ -25,6 +25,7 @@ from tracer.services.attachments import playback, storage
 from tracer.services.attachments.cache_config import (
     REDIS_BACKEND,
     REDIS_CLIENT,
+    SIGNED_SERIALIZER,
     verify_admission_cache,
 )
 from tracer.services.attachments.contract import AttachmentError
@@ -195,6 +196,17 @@ def test_global_redis_overrides_cannot_hide_unsupported_behavior(settings, name,
         verify_admission_cache(settings)
     assert "do-not-print" not in str(error.value)
     assert "fixture.invalid" not in str(error.value)
+
+
+def test_the_deployment_signed_serializer_keeps_counters_atomic(settings):
+    config = redis_config()
+    config["OPTIONS"]["SERIALIZER"] = SIGNED_SERIALIZER
+    settings.CACHES = {"default": config}
+    settings.FI_ATTACHMENTS_ENABLED = True
+    verify_admission_cache(settings)
+    cache = caches["default"]
+    assert cache.add("serializer-probe", 1, timeout=120)
+    assert cache.incr("serializer-probe") == 2
 
 
 @pytest.fixture
