@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "ez-texting"
-version: "1.0.0"
+version: "1.0.1"
 name: "EZ Texting"
 description: "Business bulk SMS and MMS communication API for group alerts, media files, and reminders."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developers.eztexting.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.eztexting.com/"
