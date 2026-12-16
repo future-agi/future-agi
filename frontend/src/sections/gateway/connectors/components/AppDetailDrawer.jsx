@@ -2054,6 +2054,65 @@ export default function AppDetailDrawer({
                 {intro}
               </Typography>
             </Box>
+            {Array.isArray(app.connectionMethods) &&
+              app.connectionMethods.length > 1 && (
+                <Box
+                  data-testid="drawer-connection-methods"
+                  sx={{
+                    p: 1.5,
+                    borderRadius: 1.25,
+                    border: "1px solid",
+                    borderColor: "divider",
+                    bgcolor: "background.default",
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 1,
+                  }}
+                >
+                  <Typography
+                    component="h3"
+                    typography="s3"
+                    fontWeight="fontWeightMedium"
+                    color="text.secondary"
+                  >
+                    Connection methods ({app.connectionMethods.length})
+                  </Typography>
+                  {app.connectionMethods.map((method) => (
+                    <Box
+                      key={method.id}
+                      data-testid={`drawer-connection-method-${method.id}`}
+                      sx={{
+                        display: "flex",
+                        alignItems: "flex-start",
+                        justifyContent: "space-between",
+                        gap: 1,
+                        pt: 0.75,
+                        borderTop: "1px solid",
+                        borderColor: "divider",
+                      }}
+                    >
+                      <Box sx={{ minWidth: 0, flex: 1 }}>
+                        <Typography
+                          typography="s2"
+                          fontWeight={600}
+                          color="text.primary"
+                        >
+                          {method.name}
+                        </Typography>
+                        <Typography typography="s3" color="text.secondary">
+                          {[method.auth, method.runtime]
+                            .filter(Boolean)
+                            .join(" · ")}
+                        </Typography>
+                      </Box>
+                      <GatewayStatusChip
+                        tone={method.ready ? "healthy" : "neutral"}
+                        label={method.ready ? "Ready" : "Unavailable"}
+                      />
+                    </Box>
+                  ))}
+                </Box>
+              )}
             {(overviewStatus === APP_STATUS.CONNECTED || isAppConnected(app)) &&
               canManage && (
                 <Box

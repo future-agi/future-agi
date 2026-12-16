@@ -64,9 +64,10 @@ import {
   currentProvider,
   effectiveTier,
   filterApps,
+  groupCatalogVariants,
   confirmedAppCount,
   suggestAppName,
-  summarizeCatalogCounts,
+  summarizeCatalogVariantCounts,
   totalCatalogTools,
 } from "./catalog-model";
 import AppDetailDrawer from "./components/AppDetailDrawer";
@@ -181,14 +182,24 @@ const formatHubSubtitle = (catalogCounts) => {
   if (!catalogCounts || catalogCounts.total <= 0) {
     return "Connect SaaS apps and custom MCP servers, bundle safe toolkits for your agents, test tools live, and enforce guardrails, approvals, and audit logs.";
   }
+  const unique = catalogCounts.uniqueApps || catalogCounts.total;
+  const appNoun = unique === 1 ? "unique app" : "unique apps";
+  const methods = catalogCounts.connectionMethods || 0;
+  const readyMethods = catalogCounts.readyConnectionMethods || 0;
+  const methodNoun =
+    methods === 1 ? "connection method" : "connection methods";
+  const methodSegment =
+    methods > 0
+      ? ` across ${methods.toLocaleString()} ${methodNoun}${readyMethods > 0 && readyMethods < methods ? ` (${readyMethods.toLocaleString()} ready)` : ""}`
+      : "";
   const verifiedSegment =
     catalogCounts.verified > 0
-      ? `${catalogCounts.verified.toLocaleString()} verified, `
+      ? `, ${catalogCounts.verified.toLocaleString()} verified`
       : "";
-  if (catalogCounts.connectable > 0 && catalogCounts.connectable < catalogCounts.total) {
-    return `Connect ${catalogCounts.connectable.toLocaleString()} ready SaaS apps (${verifiedSegment}${catalogCounts.total.toLocaleString()} catalog-listed) and custom MCP servers, bundle safe toolkits for your agents, test tools live, and enforce guardrails, approvals, and audit logs.`;
+  if (catalogCounts.connectable > 0 && catalogCounts.connectable < unique) {
+    return `Connect ${catalogCounts.connectable.toLocaleString()} ready of ${unique.toLocaleString()} ${appNoun}${methodSegment}${verifiedSegment}, plus custom MCP servers, bundle safe toolkits for your agents, test tools live, and enforce guardrails, approvals, and audit logs.`;
   }
-  return `Connect ${catalogCounts.total.toLocaleString()} catalog-listed SaaS apps (${verifiedSegment}unreviewed unless marked Verified) and custom MCP servers, bundle safe toolkits for your agents, test tools live, and enforce guardrails, approvals, and audit logs.`;
+  return `Connect ${unique.toLocaleString()} ${appNoun}${methodSegment}${verifiedSegment} and custom MCP servers, bundle safe toolkits for your agents, test tools live, and enforce guardrails, approvals, and audit logs.`;
 };
 
 const INITIAL_FACETS = {
@@ -813,13 +824,15 @@ export default function IntegrationsSection() {
   const apps = useMemo(
     () =>
       catalog
-        ? connectableApps(mergedRawApps, {
-            ownAppStorable,
-            upstreamOAuth,
-            k2Apps,
-            oauthSetupOnly: !oauthCatalogVisible,
-            managedInstantEnabled,
-          })
+        ? groupCatalogVariants(
+            connectableApps(mergedRawApps, {
+              ownAppStorable,
+              upstreamOAuth,
+              k2Apps,
+              oauthSetupOnly: !oauthCatalogVisible,
+              managedInstantEnabled,
+            }),
+          )
         : [],
     [
       mergedRawApps,
@@ -995,8 +1008,11 @@ export default function IntegrationsSection() {
     }
     return byServer;
   }, [data, holds]);
+  const isAppHeld = (app) =>
+    heldAppIds.has(app.id) ||
+    Boolean(app.variantIds?.some((id) => heldAppIds.has(id)));
   const confirmed = (app) =>
-    !heldAppIds.has(app.id) && readinessByApp.get(app.id)?.confirmed === true;
+    !isAppHeld(app) && readinessByApp.get(app.id)?.confirmed === true;
   const hasUncheckedSaved = apps.some(
     (app) =>
       !heldAppIds.has(app.id) &&
@@ -1091,7 +1107,10 @@ export default function IntegrationsSection() {
   const hasSavedConnections = [...readinessByApp.values()].some((entry) =>
     entry.methods.some((method) => method.savedSetup),
   );
-  const openApp = apps.find((app) => app.id === linkedId) || null;
+  const openApp =
+    apps.find(
+      (app) => app.id === linkedId || app.variantIds?.includes(linkedId),
+    ) || null;
   const fallbackHold =
     !openApp &&
     (holds.find((hold) => hold.appSlug === linkedId) ||
@@ -1416,7 +1435,7 @@ export default function IntegrationsSection() {
   );
   const totalTools = useMemo(() => totalCatalogTools(apps), [apps]);
   const catalogCounts = useMemo(
-    () => (showFilters ? summarizeCatalogCounts(apps) : null),
+    () => (showFilters ? summarizeCatalogVariantCounts(apps) : null),
     [apps, showFilters],
   );
   const tierShared =
@@ -1898,7 +1917,10 @@ export default function IntegrationsSection() {
       {showFilters && hasNativeCatalog && (
         <MarketplaceMetricsStrip
           totalApps={apps.length}
+          uniqueApps={catalogCounts?.uniqueApps ?? apps.length}
           connectableApps={catalogCounts?.connectable ?? apps.length}
+          connectionMethods={catalogCounts?.connectionMethods ?? 0}
+          readyConnectionMethods={catalogCounts?.readyConnectionMethods ?? 0}
           verifiedCount={catalogCounts?.verified ?? 0}
           totalTools={totalTools}
           connectedCount={connectedCount}
