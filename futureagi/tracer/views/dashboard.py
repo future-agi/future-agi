@@ -6930,7 +6930,10 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
             ):
                 for index, result in zip(indices, results, strict=True):
                     results_by_index[trace_indices[index]] = result
-            trace_results = [results_by_index[idx] for idx in trace_indices]
+            present_trace_indices = [
+                idx for idx in trace_indices if idx in results_by_index
+            ]
+            trace_results = [results_by_index[idx] for idx in present_trace_indices]
             gate_breakdowns_fn = getattr(trace_builder, "gate_breakdown_results", None)
             if (
                 trace_results
@@ -6948,7 +6951,7 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
                     deadline=read_deadline,
                 )
                 for idx, gated_result in zip(
-                    trace_indices, gated_trace_results, strict=True
+                    present_trace_indices, gated_trace_results, strict=True
                 ):
                     results_by_index[idx] = gated_result
                 trace_breakdowns_gated = True

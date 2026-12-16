@@ -1399,15 +1399,10 @@ def read_session_message_filter_values(
     }
     if search:
         params["filter_value_search"] = search
-    query_timeout_ms = (
-        deadline.remaining_ms(FILTER_VALUE_READ_TIMEOUT_MS)
-        if deadline is not None
-        else FILTER_VALUE_READ_TIMEOUT_MS
-    )
     result = analytics.execute_ch_query(
         query,
         params,
-        timeout_ms=query_timeout_ms,
+        timeout_ms=FILTER_VALUE_READ_TIMEOUT_MS,
         settings={
             **FILTER_VALUE_READ_SETTINGS,
             "max_result_rows": int(page_size) + 1,
