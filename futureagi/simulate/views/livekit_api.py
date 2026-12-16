@@ -1577,6 +1577,19 @@ async def _handle_room_started(event) -> None:
         )
 
 
+def _room_finished_already_recorded(
+    livekit_data: object, event_room_sid: str
+) -> bool:
+    if not isinstance(livekit_data, dict):
+        return False
+    if not livekit_data.get("room_finished_recorded"):
+        return False
+    recorded_sid = str(livekit_data.get("room_finished_sid") or "").strip()
+    if recorded_sid and event_room_sid and recorded_sid != event_room_sid:
+        return False
+    return True
+
+
 async def _handle_room_finished(event) -> None:
     """Update lifecycle fields and signal Temporal that the call ended.
 
@@ -1616,6 +1629,14 @@ async def _handle_room_finished(event) -> None:
         )
         return
 
+    if _room_finished_already_recorded(lk_data, event_room_sid):
+        logger.info(
+            "livekit_webhook_room_finished_duplicate",
+            call_id=call_id,
+            event_room_sid=event_room_sid,
+        )
+        return
+
     # Use agent worker's ended_reason if already written, otherwise default
     ended_reason = config.get("ended_reason", "") or "call_completed"
 
@@ -1642,17 +1663,31 @@ async def _handle_room_finished(event) -> None:
         else:
             duration_seconds = 0
 
-    # Update lifecycle
-    update_kwargs = {
+    # Update lifecycle once per room completion so provider retries do not
+    # overwrite the first completion timestamps or re-signal Temporal.
+    room_finished_marker: dict[str, Any] = {"room_finished_recorded": True}
+    if event_room_sid:
+        room_finished_marker["room_finished_sid"] = event_room_sid
+    update_kwargs: dict[str, Any] = {
         "completed_at": now,
         "ended_at": now,
         "duration_seconds": duration_seconds,
         "ended_reason": ended_reason,
+        "provider_call_data": {ProviderChoices.LIVEKIT: room_finished_marker},
+        "skip_if_room_finished": True,
+        "room_finished_sid": event_room_sid,
     }
     if started_at:
         update_kwargs["started_at"] = started_at
 
-    await CallExecutionRepository.update_lifecycle(call_id, **update_kwargs)
+    updated = await CallExecutionRepository.update_lifecycle(call_id, **update_kwargs)
+    if not updated:
+        logger.info(
+            "livekit_webhook_room_finished_duplicate",
+            call_id=call_id,
+            event_room_sid=event_room_sid,
+        )
+        return
 
     logger.info(
         "livekit_webhook_room_finished_ok",
