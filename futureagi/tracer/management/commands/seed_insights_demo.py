@@ -51,8 +51,16 @@ grouping they are read in. The vectors are synthetic but sit near their
 group's own direction, so similar units gather; the release's refund
 failures sit tightly together. After the commit the map's own layout job
 (``ee.agenthub.topics.map_job``, the PCA and t-SNE the nightly run uses) lays
-each grouping out, so the conversation map draws at once. ``--map-units 0``
-writes no vectors and lays out nothing.
+each grouping out, so the conversation map draws at once. The layout starts
+from the design's arrangement of the groups (as if it were the night
+before's), so they keep their places and stay apart; the units read in about
+the last hour are drawn hollow, as the 10-minute placer leaves them.
+``--map-units 0`` writes no vectors and lays out nothing.
+
+The catch-all "Other" topic's units hold three suggestions per project:
+possible new topics in the Review queue, each with its daily counts, quotes
+and the topic it sits next to. With map vectors their units gather near the
+suggestion's centre, so the map carves each one's island out of Other.
 
 Two steps stay with the operator, and the command prints both: the
 observed-catalog backfill that lists the new attribute keys in the filter
@@ -148,9 +156,28 @@ TIGHT_SPREAD = 0.25
 SUB_WEIGHT = 0.4
 PAIR_WEIGHT = 0.3
 RELEASE_WEIGHT = 0.6
-# Units in no "What the AI did" group are spread out, as Other is.
+# Units in no "What the AI did" group are spread out, as Other is; so are
+# the units of the catch-all "Other" topic of "What users want".
 OTHER_WEIGHT = 0.3
 OTHER_SPREAD = 1.2
+# A suggestion's units sit near their own direction, pulled this much towards
+# the topic the suggestion sits next to.
+SUGGESTION_PULL = 0.35
+# Where each grouping's layout starts (``write_map_priors``): the design's
+# arrangement of the groups, in map units. A group's units start this far
+# around its place (the smallest group's, plus the largest's extra), and
+# Other's much further.
+PRIOR_VERSION = "seed-prior"
+PRIOR_SCALE = (0.92, 0.64, 0.9)
+PRIOR_SPREAD = (0.25, 0.6)
+PRIOR_OTHER_SPREAD = 2.6
+# A feeling's units start nearer the place of what they asked for.
+PRIOR_FEEL_PULL = 0.22
+PRIOR_BOX = (9.8, 9.8, 2.9)
+# The units read in about the last hour are drawn hollow, as the 10-minute
+# placer leaves them: at most this share of a grouping's units.
+RECENT_WINDOW = timedelta(minutes=50)
+RECENT_SHARE = 0.015
 MEASURE = "resolution_rate"
 # A weekday rhythm for the 14 days, oldest first.
 DAY_SHAPE = (
@@ -1695,6 +1722,313 @@ DID_SPECS = {
 }
 
 
+# ── Suggestions and the map's arrangement ───────────────────────────────────
+@dataclass(frozen=True)
+class SuggestionSpec:
+    """A possible new topic in the Review queue: units of the catch-all topic
+    that ask for one new thing. ``daily`` is its units on each of the 14 days
+    at full size; ``merge_into`` the want topic it sits next to ("" for
+    none)."""
+
+    key: str
+    name: str
+    description: str
+    daily: tuple
+    quotes: tuple
+    merge_into: str
+
+
+def _days(*counts) -> tuple:
+    """14 daily counts: zeros, then ``counts`` up to the last day."""
+    return (0,) * (DAYS - len(counts)) + tuple(counts)
+
+
+SUGGESTIONS = {
+    "support": (
+        SuggestionSpec(
+            "price-match",
+            "Price match request",
+            "Asking to match a lower price seen elsewhere.",
+            _days(150, 200, 230, 290, 310),
+            (
+                "Target has this for $20 less, can you match it?",
+                "Do you price match Amazon?",
+            ),
+            "promo-code",
+        ),
+        SuggestionSpec(
+            "damaged-item",
+            "Order arrived damaged",
+            "Items that arrived broken or damaged.",
+            _days(90, 110, 120, 130, 140, 130, 140),
+            (
+                "The box was crushed and the lamp is broken.",
+                "My mug arrived in pieces.",
+            ),
+            "return-item",
+        ),
+        SuggestionSpec(
+            "loyalty-points",
+            "Loyalty points balance",
+            "Checking or using loyalty points.",
+            _days(90, 100, 110, 110),
+            (
+                "How many points do I have?",
+                "My points did not show up after my order.",
+            ),
+            "gift-cards",
+        ),
+    ),
+    "coding": (
+        SuggestionSpec(
+            "monorepo-setup",
+            "Set up a monorepo",
+            "Moving packages into one workspace.",
+            _days(60, 70, 80, 90, 110, 110),
+            (
+                "Move these three packages into a pnpm workspace.",
+                "Set up Turborepo for this repo.",
+            ),
+            "refactor",
+        ),
+        SuggestionSpec(
+            "perf-fix",
+            "Make this faster",
+            "Performance fixes for slow code paths.",
+            _days(60, 70, 80, 80, 90),
+            (
+                "This endpoint takes 4 seconds, speed it up.",
+                "Why is this query slow?",
+            ),
+            "explain",
+        ),
+        SuggestionSpec(
+            "i18n",
+            "Add translations",
+            "Adding or fixing translated strings.",
+            _days(40, 50, 50, 50),
+            (
+                "Add Spanish strings for the checkout page.",
+                "Extract these strings into i18n files.",
+            ),
+            "",
+        ),
+    ),
+    "voice": (
+        SuggestionSpec(
+            "flu-shot",
+            "Flu shot booking",
+            "Booking a flu shot or asking about walk-ins.",
+            _days(40, 50, 50, 50, 60, 60),
+            (
+                "Can I get a flu shot without an appointment?",
+                "Do you have flu shots this week?",
+            ),
+            "book",
+        ),
+        SuggestionSpec(
+            "records",
+            "Medical records request",
+            "Asking for copies of records.",
+            _days(20, 30, 30, 30, 30),
+            (
+                "I need my records sent to a new doctor.",
+                "How do I get my lab results on paper?",
+            ),
+            "",
+        ),
+        SuggestionSpec(
+            "directions",
+            "Directions from transit",
+            "How to get to a clinic by bus or train.",
+            _days(30, 30, 30),
+            (
+                "Which bus stops near Lakeview?",
+                "Is there parking or should I take the train?",
+            ),
+            "hours",
+        ),
+    ),
+}
+
+# The design's arrangement of each grouping's groups (x, y, z), by group key:
+# a want topic ("sug:<key>" for a suggestion), a falls-short topic, a feeling
+# or a "What the AI did" group; "other" is Other. In "What the AI did" what
+# worked sits left, what failed quietly right, loops top, dead ends
+# bottom-right and hand-overs bottom-left.
+_FEEL_PLACES = {
+    "satisfied": (-6, 0, 0),
+    "neutral": (-1, 4, 0),
+    "confused": (3, -3, 0.5),
+    "frustrated": (7, 2, 0),
+}
+MAP_PLACES = {
+    "support": {
+        "want": {
+            "track-order": (-6, 3, 0),
+            "return-item": (-3, 6.5, -1),
+            "change-address": (-9.5, 7.5, 1),
+            "shipping-costs": (-4, -0.5, 1),
+            "product-questions": (-7.5, -3.5, 0),
+            "warranty": (-4, -6, -1),
+            "refund-status": (4, 3, 0.5),
+            "update-payment": (7, -1, -1),
+            "promo-code": (8, 5, 1),
+            "gift-cards": (9.5, 1.5, 0),
+            "login": (2, -6, 0),
+            "cancel-sub": (5.5, -5.5, 1.5),
+            "talk-human": (-1, -9, -1),
+            "other": (0.5, 0.5, -2),
+            "sug:price-match": (10, 8, 0),
+            "sug:damaged-item": (-5.5, 9, 0.5),
+            "sug:loyalty-points": (10.5, -2, 1),
+        },
+        "short": {
+            "tool-failed": (6.5, 1.5, 0.5),
+            "timeout": (7.5, -3.5, -0.5),
+            "wrong-order": (3.5, -2, 1),
+            "repeated": (-5, 6, 0),
+            "asked-again": (-1.5, 7.5, 0.5),
+            "ignored-human": (-8, 2.5, -0.5),
+            "wrong-policy": (-3.5, -7, 0.5),
+            "no-tool": (-7.5, -4, 0),
+            "other": (0, 0, -2),
+        },
+        "feel": _FEEL_PLACES,
+        "did": {
+            "lookup-answer": (-7, 2.5, 0),
+            "kb-answer": (-5.5, -2.5, 0.5),
+            "said-done-pending": (7.5, 2.5, 0.5),
+            "retry-done": (7, -1.5, -0.5),
+            "discount-loop": (3, 7.5, 0.5),
+            "repeat-reply": (-0.5, 8, 0),
+            "asked-again": (1, 5, -0.5),
+            "cant-no-next": (6, -6.5, 0),
+            "old-policy": (2.5, -7.5, 0.5),
+            "kept-answering": (-2, -8, 0),
+            "handoff-1": (-5, -6.5, 0.5),
+            "other": (0, 0, -2),
+        },
+    },
+    "coding": {
+        "want": {
+            "fix-test": (-5, 2, 0),
+            "unit-tests": (-7.5, -1.5, 0.5),
+            "fix-ci": (-3, 6.5, 1),
+            "add-endpoint": (4, 3, 0),
+            "db-migration": (7.5, 6, -1),
+            "upgrade-dep": (6, -3, 0.5),
+            "refactor": (1, -5.5, -0.5),
+            "explain": (-3, -7, 0),
+            "other": (0, 0.5, -2),
+            "sug:monorepo-setup": (3.5, -8.5, 1),
+            "sug:perf-fix": (-6, -9, 0),
+            "sug:i18n": (-0.5, 3.5, 2.5),
+        },
+        "short": {
+            "fake-api": (6.5, 2, 0.5),
+            "tests-unverified": (6, -3, -0.5),
+            "lint-loop": (-4, 6.5, 0),
+            "stopped": (-7.5, 3, 0.5),
+            "wrong-file": (-4.5, -6, 0),
+            "context": (-8, -3, -0.5),
+            "other": (0.5, 0, -2),
+        },
+        "feel": _FEEL_PLACES,
+        "did": {
+            "read-edit-test": (-6.5, 2, 0),
+            "explain-only": (-5.5, -3, 0.5),
+            "made-up-api": (7.5, 2.5, 0.5),
+            "tests-unrun": (7, -1.5, -0.5),
+            "lint-loop": (1, 7.5, 0),
+            "wrong-file": (2.5, -6, 0),
+            "context-full": (5.5, -5, 0.5),
+            "stopped": (4.5, -8.5, -0.5),
+            "handed-back": (-3, -7.5, 0),
+            "other": (0, 0, -2),
+        },
+    },
+    "voice": {
+        "want": {
+            "book": (-4, 2, 0),
+            "reschedule": (-1, 5.5, 0.5),
+            "cancel": (2.5, 7, -0.5),
+            "hours": (-7, -3, 0),
+            "refill": (6, -2, 1),
+            "nurse": (4.5, -6.5, 0),
+            "billing": (7.5, 5.5, -1),
+            "insurance": (9.5, 2, 0.5),
+            "other": (0, -1, -2),
+            "sug:flu-shot": (-6.5, 5.5, 1),
+            "sug:records": (2, -9, 0),
+            "sug:directions": (-9.5, -6.5, 0.5),
+        },
+        "short": {
+            "misheard": (-5, 4, 0.5),
+            "talked-over": (-1.5, 7.5, 0),
+            "asked-twice": (-7.5, 0, -0.5),
+            "silence": (6.5, 3, 0),
+            "hung-up": (7, -2.5, 0.5),
+            "transfer-no-context": (-0.5, -7.5, 0),
+            "other": (0.5, 0, -2),
+        },
+        "feel": _FEEL_PLACES,
+        "did": {
+            "calendar-booked": (-7, 1.5, 0),
+            "info-answer": (-5, -3.5, 0.5),
+            "readback-no": (0, 7.5, 0.5),
+            "talked-over": (3.5, 5.5, 0),
+            "asked-twice": (-3, 6, -0.5),
+            "silent-wait": (5, -5, 0),
+            "hung-up": (7.5, -7, 0.5),
+            "transfer-no-reason": (-2, -7.5, 0),
+            "transfer-1": (-5.5, -7.5, -0.5),
+            "other": (0, 0, -2),
+        },
+    },
+}
+
+
+def map_place(project_key: str, lens: str, group: str) -> tuple[float, float, float]:
+    """Where ``group`` of ``lens`` sits in the design, in map units."""
+    table = MAP_PLACES.get(project_key, {}).get(lens, {})
+    place = table.get(group) or table.get("other") or (0.0, 0.0, 0.0)
+    return (
+        place[0] * PRIOR_SCALE[0],
+        place[1] * PRIOR_SCALE[1],
+        place[2] * PRIOR_SCALE[2],
+    )
+
+
+def map_spread(size: int, largest: int) -> float:
+    """How far a group of ``size`` units starts around its place, against
+    the grouping's largest group: bigger groups take more room."""
+    least, extra = PRIOR_SPREAD
+    return least + extra * math.sqrt(size / max(1, largest))
+
+
+def map_prior(
+    project_key: str, lens: str, group: str, index: int, spread: float, pull=None
+) -> tuple[float, float, float]:
+    """Where unit ``index`` of ``group`` starts the layout of ``lens``: near
+    its group's place, ``spread`` away on average (Other much further), and
+    for a feeling a little towards ``pull`` (what the unit asked for). From
+    the unit's own stream, so it draws nothing from the seed's."""
+    x, y, z = map_place(project_key, lens, group)
+    if pull is not None:
+        x += PRIOR_FEEL_PULL * pull[0]
+        y += PRIOR_FEEL_PULL * pull[1]
+    if group == "other":
+        spread = PRIOR_OTHER_SPREAD
+    stream = random.Random(f"{SEED_MARK}:{project_key}:prior:{lens}:{index}")
+    box_x, box_y, box_z = PRIOR_BOX
+    return (
+        max(-box_x, min(box_x, x + stream.gauss(0.0, spread))),
+        max(-box_y, min(box_y, y + stream.gauss(0.0, spread))),
+        max(-box_z, min(box_z, z + stream.gauss(0.0, spread / 2))),
+    )
+
+
 # ── Ids and small helpers ───────────────────────────────────────────────────
 def seed_id(*parts) -> uuid.UUID:
     """A fixed id for one seeded row, from the parts that name it."""
@@ -1935,6 +2269,19 @@ class ProjectSeed:
         self.map_share = 0.0
         self.directions: dict[tuple, list[float]] = {}
         self.did = DID_SPECS[spec.key]
+        # The suggestions the catch-all topic's units hold: each one's units
+        # a day at this size, how many each day has so far, and the first
+        # unit this week that said each of its quotes.
+        factor = spec.fraction * scale
+        self.suggestions = SUGGESTIONS.get(spec.key, ())
+        self.suggestion_days = {
+            s.key: [round(n * factor) for n in s.daily] for s in self.suggestions
+        }
+        self.suggestion_taken: Counter = Counter()
+        self.suggestion_quotes: dict[tuple[str, int], str] = {}
+        # Each unit with map vectors: (index, fact id, unit id, read at,
+        # {grouping: its group}), for where the map's layout starts.
+        self.map_rows: list[tuple] = []
         # What the explanation of the release reads: per day, the release
         # topic's units and resolved units, on and off the release; per
         # channel, the units and values before and after it.
@@ -1966,6 +2313,9 @@ class ProjectSeed:
             enabled_at=enabled_at,
             last_swept_at=self.timeline.end,
             last_refit_at=refit,
+            # The model the map vectors and the suggestions' centres name,
+            # so the map carves each suggestion's island out of Other.
+            embed_model=EMBED_MODEL if self.map_units else "",
         )
         TopicTaxonomyVersion.no_workspace_objects.bulk_create(
             [
@@ -2113,13 +2463,28 @@ class ProjectSeed:
             self.directions[key] = found
         return found
 
-    def _embeddings(self, i, topic, sub, short, feeling, did, release_failure):
+    def _suggestion_centre(self, suggestion: SuggestionSpec) -> list[float]:
+        """The unit-length direction a suggestion's units sit near: its own,
+        pulled a little towards the topic it sits next to."""
+        centre = list(self._direction("suggestion", suggestion.key))
+        if suggestion.merge_into:
+            target = self._direction("want", suggestion.merge_into)
+            centre = [
+                a + SUGGESTION_PULL * b for a, b in zip(centre, target, strict=True)
+            ]
+        norm = math.sqrt(sum(value * value for value in centre)) or 1.0
+        return [round(value / norm, 4) for value in centre]
+
+    def _embeddings(
+        self, i, topic, sub, short, feeling, did, release_failure, suggestion=None
+    ):
         """``{lens: vector}`` for one unit, in every grouping it is read in.
         Each sits near its group's direction, with a little of its want topic
         in the paired groupings. The release's failures sit close together
         near their own direction, so they show as one tight part: in its
         topic, and in the falls-short and what-the-AI-did groups of the
-        failure it brought."""
+        failure it brought. The catch-all topic's units are spread out, as
+        Other is, except a suggestion's, which sit near its centre."""
         stream = random.Random(f"{SEED_MARK}:{self.spec.key}:vector:{i}")
         release = self.spec.release
         its_failure = bool(
@@ -2135,10 +2500,19 @@ class ProjectSeed:
                 parts.append((RELEASE_WEIGHT, self._direction("release", lens)))
             return map_vector(stream, parts, TIGHT_SPREAD if tight else SPREAD)
 
-        parts = [(1.0, want)]
-        if sub is not None:
-            parts.append((SUB_WEIGHT, self._direction("sub", topic.key, sub)))
-        vectors = {"want": vector("want", parts, release_failure)}
+        if suggestion is not None:
+            parts = [(1.0, self._direction("suggestion", suggestion.key))]
+            if suggestion.merge_into:
+                pull = self._direction("want", suggestion.merge_into)
+                parts.append((SUGGESTION_PULL, pull))
+            vectors = {"want": map_vector(stream, parts, SPREAD)}
+        elif topic.absorb:
+            vectors = {"want": map_vector(stream, [(OTHER_WEIGHT, want)], OTHER_SPREAD)}
+        else:
+            parts = [(1.0, want)]
+            if sub is not None:
+                parts.append((SUB_WEIGHT, self._direction("sub", topic.key, sub)))
+            vectors = {"want": vector("want", parts, release_failure)}
         if short is not None:
             parts = [(1.0, self._direction("short", short.key)), (PAIR_WEIGHT, want)]
             vectors["short"] = vector("short", parts, its_failure)
@@ -2168,6 +2542,72 @@ class ProjectSeed:
             table = tuple(accumulate(weights))
             self.short_cache[key] = table
         return self.rng.choices(self.spec.short, cum_weights=table)[0]
+
+    def _suggestion_items(self) -> None:
+        """The Review queue's suggestions: one open item for each suggestion
+        with units this week, with its daily counts, its quotes (each from
+        the first unit this week that said it) and the topic it sits next
+        to. With map vectors, its centre and model too, so the map carves its
+        island out of Other."""
+        items = []
+        for suggestion in self.suggestions:
+            daily = [self.suggestion_taken[(suggestion.key, k)] for k in range(DAYS)]
+            sessions = sum(daily[WEEK:])
+            if not sessions:
+                continue
+            first = next(k for k, n in enumerate(daily) if n)
+            target = self.topic_ids.get(("want", suggestion.merge_into))
+            mapped = bool(self.map_share)
+            items.append(
+                TopicReviewItem(
+                    id=seed_id(self.project.id, "suggestion", suggestion.key),
+                    project=self.project,
+                    lens="want",
+                    proposed_name=suggestion.name,
+                    description=suggestion.description,
+                    sessions=sessions,
+                    first_seen=self.timeline.day_start(first),
+                    daily=daily,
+                    quotes=[
+                        {
+                            "quote": quote,
+                            "session_id": self.suggestion_quotes.get(
+                                (suggestion.key, n), ""
+                            ),
+                        }
+                        for n, quote in enumerate(suggestion.quotes)
+                    ],
+                    centroid=self._suggestion_centre(suggestion) if mapped else [],
+                    embed_model=EMBED_MODEL if mapped else "",
+                    merge_suggestion_id=target,
+                )
+            )
+        TopicReviewItem.no_workspace_objects.bulk_create(items)
+        self.counts["suggestions"] = len(items)
+
+    def _map_row(
+        self, i, fact_pk, unit_id, read_at, topic, suggestion, short, feeling, did
+    ):
+        """Keeps a unit with map vectors and its group in each grouping it
+        has a vector for, for where the map's layout starts."""
+        want = "other" if topic.absorb else topic.key
+        if suggestion is not None:
+            want = f"sug:{suggestion.key}"
+        groups = {"want": want, "feel": feeling, DID: did or "other"}
+        if short is not None:
+            groups["short"] = short.key
+        self.map_rows.append((i, fact_pk, unit_id, read_at, groups))
+
+    def _suggestion(self, k: int) -> SuggestionSpec | None:
+        """The suggestion the next unit of the catch-all topic on day ``k``
+        asks for, while one has units left that day; None after. Counts
+        only, so it draws nothing from ``rng``."""
+        for suggestion in self.suggestions:
+            key = (suggestion.key, k)
+            if self.suggestion_taken[key] < self.suggestion_days[suggestion.key][k]:
+                self.suggestion_taken[key] += 1
+                return suggestion
+        return None
 
     def _unit(self, k: int, topic: TopicSpec, bucket: str, on_release: bool) -> None:
         spec, rng, timeline = self.spec, self.rng, self.timeline
@@ -2225,6 +2665,15 @@ class ProjectSeed:
                 sub = rng.choices(range(len(subs)), weights=weights)[0]
 
         ask = rng.choice(topic.asks)
+        # A unit of the catch-all topic may ask for a suggestion's one new
+        # thing: it says one of the suggestion's quotes (drawn after ``ask``,
+        # so the stream stays as it was).
+        suggestion = self._suggestion(k) if topic.absorb else None
+        if suggestion is not None:
+            said = self.suggestion_taken[(suggestion.key, k)] % len(suggestion.quotes)
+            ask = suggestion.quotes[said]
+            if k >= WEEK:
+                self.suggestion_quotes.setdefault((suggestion.key, said), unit_id)
         steps = rng.randint(4, 9) if failed else rng.randint(2, 5)
         turns = steps
         broke_turn = (2 if turns < 6 else 3) if failed else None
@@ -2252,6 +2701,8 @@ class ProjectSeed:
                 pushback = topic.pushback
                 failure_mode = topic.failure
                 summary = topic.failure_summary or summary
+        if suggestion is not None:
+            summary = f"{suggestion.name}: {spec.outcome_words[b]}"
         quotes = [{"quote": ask, "turn": 1}]
         if failed:
             quotes.append({"quote": reply, "turn": broke_turn})
@@ -2284,13 +2735,15 @@ class ProjectSeed:
         # stream, so neither moves a draw of ``rng``.
         did = self.did.pick(topic.key, short.key if short else "", bucket)
         embeddings: dict = {}
+        fact_pk = seed_id(pid, "fact", i)
         if self.map_share and map_position(spec.key, i) < self.map_share:
             embeddings = self._embeddings(
-                i, topic, sub, short, feeling, did, release_failure
+                i, topic, sub, short, feeling, did, release_failure, suggestion
             )
             self.counts["map_units"] += 1
-
-        fact_pk = seed_id(pid, "fact", i)
+            self._map_row(
+                i, fact_pk, unit_id, read_at, topic, suggestion, short, feeling, did
+            )
         want_pk = seed_id(pid, "assignment", "want", i)
         self.facts.append(
             TopicSessionFact(
@@ -2534,6 +2987,7 @@ class ProjectSeed:
                 for bucket, on_release in plans[topic.key][k]:
                     self._unit(k, topic, bucket, on_release)
         self._flush()
+        self._suggestion_items()
         self._root_causes()
         if self.spec.release is not None:
             self._marker()
@@ -3337,18 +3791,97 @@ def lay_out_maps(seeds) -> list[str]:
             continue
         parts: list[str] = []
         for lens in MAP_LENSES:
+            write_map_priors(seed, lens)
             try:
                 result = map_job.layout_lens(seed.project.id, lens)
             except Exception as exc:  # noqa: BLE001 - the map is optional
                 parts.append(f"{lens} not laid out ({type(exc).__name__})")
                 continue
+            finally:
+                clear_map_priors(seed, lens)
             if result.get("skipped"):
                 parts.append(f"{lens} not laid out ({result['skipped']})")
                 continue
             dots = int(result.get("points") or 0) + int(result.get("placed") or 0)
-            parts.append(f"{lens} {dots:,} units")
+            recent = mark_recent_map_points(seed, lens, result.get("layout_version"))
+            parts.append(f"{lens} {dots:,} units ({recent:,} recent)")
         lines.append(f"Map of {seed.spec.name}: {', '.join(parts)}.")
     return lines
+
+
+def write_map_priors(seed, lens: str) -> int:
+    """Writes where each unit of ``lens`` starts the map's layout, as the
+    night before's layout would: the design's arrangement of the groups
+    (``MAP_PLACES``), each group's units around its place. The layout job
+    starts its t-SNE from these positions and turns its result onto them,
+    so the groups keep the design's places and stay apart in the top-down
+    view; the positions it writes are its own. Returns how many it wrote."""
+    rows = [row for row in seed.map_rows if lens in row[4]]
+    if not rows:
+        return 0
+    sizes = Counter(row[4][lens] for row in rows)
+    largest = max(sizes.values())
+    points = []
+    for index, fact_pk, unit_id, _, groups in rows:
+        group = groups[lens]
+        pull = None
+        if lens == "feel":
+            pull = map_place(seed.spec.key, "want", groups["want"])
+        spread = map_spread(sizes[group], largest)
+        x, y, z = map_prior(seed.spec.key, lens, group, index, spread, pull)
+        points.append(
+            TopicMapPoint(
+                id=seed_id(seed.project.id, "map-prior", lens, index),
+                project_id=seed.project.id,
+                lens=lens,
+                fact_id=fact_pk,
+                unit_id=unit_id,
+                x=x,
+                y=y,
+                z=z,
+                placed=False,
+                layout_version=PRIOR_VERSION,
+            )
+        )
+    TopicMapPoint.no_workspace_objects.bulk_create(points, batch_size=seed.batch)
+    return len(points)
+
+
+def clear_map_priors(seed, lens: str) -> None:
+    """Takes out the starting positions the layout did not replace."""
+    TopicMapPoint._base_manager.filter(
+        project_id=seed.project.id, lens=lens, layout_version=PRIOR_VERSION
+    ).delete()
+
+
+def mark_recent_map_points(seed, lens: str, version) -> int:
+    """Draws the units read in about the last hour hollow, as the 10-minute
+    placer leaves them after the nightly layout: the layout is dated just
+    before the newest units (at most ``RECENT_SHARE`` of the grouping's
+    units, read in the last ``RECENT_WINDOW``) and only those are flagged
+    placed. Returns how many."""
+    if not version:
+        return 0
+    rows = sorted(
+        ((row[3], row[1]) for row in seed.map_rows if lens in row[4]),
+        key=lambda pair: pair[0],
+        reverse=True,
+    )
+    since = seed.timeline.end - RECENT_WINDOW
+    newest = [
+        pair for pair in rows[: int(len(rows) * RECENT_SHARE)] if pair[0] >= since
+    ]
+    points = TopicMapPoint.no_workspace_objects.filter(
+        project_id=seed.project.id, lens=lens, layout_version=version
+    )
+    points.update(placed=False)
+    if not newest:
+        return 0
+    points.filter(fact_id__in=[fact_pk for _, fact_pk in newest]).update(placed=True)
+    TopicMapLayout.no_workspace_objects.filter(
+        project_id=seed.project.id, lens=lens, layout_version=version
+    ).update(computed_at=newest[-1][0] - timedelta(seconds=1))
+    return len(newest)
 
 
 def _end(value) -> datetime:
