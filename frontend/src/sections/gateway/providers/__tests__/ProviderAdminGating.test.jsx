@@ -115,27 +115,35 @@ describe("Providers", () => {
 
   it.each(NOT_ADMIN_LEVELS)(
     "%s reads a provider with Edit and Remove disabled",
-    (_who, level) => {
+    async (_who, level) => {
+      const user = userEvent.setup();
       mockOrgLevel = level;
       renderPage();
       expect(screen.getByText("api.openai.com/v1")).toBeInTheDocument();
-      expectAdminOnly(
-        screen.getByRole("button", { name: "Edit provider openai" }),
+      await user.click(
+        screen.getByRole("button", { name: "More actions for provider openai" }),
       );
       expectAdminOnly(
-        screen.getByRole("button", { name: "Remove provider openai" }),
+        screen.getByRole("menuitem", { name: "Edit provider openai" }),
+      );
+      expectAdminOnly(
+        screen.getByRole("menuitem", { name: "Remove provider openai" }),
       );
     },
   );
 
-  it.each(ADMIN_LEVELS)("%s can edit and remove a provider", (_who, level) => {
+  it.each(ADMIN_LEVELS)("%s can edit and remove a provider", async (_who, level) => {
+    const user = userEvent.setup();
     mockOrgLevel = level;
     renderPage();
-    expectEditable(
-      screen.getByRole("button", { name: "Edit provider openai" }),
+    await user.click(
+      screen.getByRole("button", { name: "More actions for provider openai" }),
     );
     expectEditable(
-      screen.getByRole("button", { name: "Remove provider openai" }),
+      screen.getByRole("menuitem", { name: "Edit provider openai" }),
+    );
+    expectEditable(
+      screen.getByRole("menuitem", { name: "Remove provider openai" }),
     );
   });
 });

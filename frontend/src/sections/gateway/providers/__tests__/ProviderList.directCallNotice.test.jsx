@@ -25,7 +25,7 @@ const list = (rows) => (
 describe("Providers list: direct provider calls", () => {
   it("warns that Prompts and Evals calls bypass the gateway", () => {
     render(list([{ ...row, status: "healthy", models: ["gpt-4o"] }]));
-    expect(screen.getByText("Prompts")).toBeInTheDocument();
+    expect(screen.getByTestId("provider-meta-openai")).toHaveTextContent("Prompts");
     const notice = screen.getByTestId("providers-direct-call-notice");
     expect(notice).toHaveTextContent(DIRECT_PROVIDER_CALL_NOTICE);
   });

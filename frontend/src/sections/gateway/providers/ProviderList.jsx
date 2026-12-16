@@ -1,9 +1,14 @@
 import React, { useCallback, useMemo, useState } from "react";
 import PropTypes from "prop-types";
+import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
-import Button from "@mui/material/Button";
 import CircularProgress from "@mui/material/CircularProgress";
+import Divider from "@mui/material/Divider";
 import IconButton from "@mui/material/IconButton";
+import ListItemIcon from "@mui/material/ListItemIcon";
+import ListItemText from "@mui/material/ListItemText";
+import Menu from "@mui/material/Menu";
+import MenuItem from "@mui/material/MenuItem";
 import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
 import { alpha, useTheme } from "@mui/material/styles";
@@ -12,6 +17,10 @@ import { enqueueSnackbar } from "notistack";
 import axios, { endpoints } from "src/utils/axios";
 import { useResponsive } from "src/hooks/use-responsive";
 import { typography } from "src/theme/typography";
+import {
+  ROW_HEIGHT as ROW_HEIGHTS,
+  TABLE_HEADER_HEIGHT,
+} from "src/theme/sizes";
 import { DIRECT_PROVIDER_CALL_NOTICE } from "src/components/custom-model-dropdown/KeysHelper";
 
 import {
@@ -47,8 +56,10 @@ import {
   formatErrorRate,
   formatLatency,
   formatRecentFailures,
+  isQuietValue,
   matchesProviderSearch,
   PROVIDER_STATUS,
+  PROVIDER_STATUS_RULE_SHORT,
   providerStatusRule,
 } from "./provider-rows";
 import { GATEWAY_MONO } from "../utils/fonts";
@@ -69,10 +80,12 @@ function keyPreviewFor(row) {
   return "Encrypted key";
 }
 
-// Provider brand logo, name, masked key preview, and shared surface badges.
+// Provider brand logo, name, and one meta line: the masked key preview and the
+// surfaces that share the key, as plain text joined with " · " (the design
+// system's table: no boxes in cells, the status badge is the only filled
+// element).
 function ProviderCell({ data }) {
   const theme = useTheme();
-  const isDark = theme.palette.mode === "dark";
   const brand = providerBrandFor(data.name, data.apiFormat);
   const src = providerBrandSrc(brand, theme.palette.mode);
   const preview = keyPreviewFor(data);
@@ -82,23 +95,22 @@ function ProviderCell({ data }) {
       sx={{
         display: "flex",
         alignItems: "center",
-        gap: 1.25,
+        gap: 1,
         minWidth: 0,
         height: "100%",
-        py: 0.75,
       }}
     >
       {src ? (
         <LogoMark
           name={data.displayName}
           src={src}
-          size={30}
+          size={28}
           framed
           surface={!brand?.darkSrc ? theme.palette.common.white : undefined}
           initials={brand?.initials}
         />
       ) : (
-        <LogoMark name={data.displayName} size={30} framed />
+        <LogoMark name={data.displayName} size={28} framed />
       )}
       <Box
         sx={{
@@ -106,60 +118,34 @@ function ProviderCell({ data }) {
           flex: 1,
           display: "flex",
           flexDirection: "column",
-          gap: 0.35,
-          lineHeight: 1.2,
+          lineHeight: 1.3,
         }}
       >
-        <Box sx={{ display: "flex", alignItems: "center", gap: 0.75, minWidth: 0 }}>
-          <Typography
-            typography="s1"
-            fontWeight="fontWeightMedium"
-            noWrap
-            title={data.displayName}
-          >
-            {data.displayName}
-          </Typography>
-          <Typography
+        <Typography
+          typography="s1"
+          fontWeight="fontWeightMedium"
+          color="text.primary"
+          noWrap
+          title={data.displayName}
+        >
+          {data.displayName}
+        </Typography>
+        <Typography
+          typography="s3"
+          color="text.tertiary"
+          noWrap
+          data-testid={`provider-meta-${data.name}`}
+        >
+          <Box
             component="span"
-            sx={{
-              fontFamily: GATEWAY_MONO,
-              fontSize: 11,
-              color: "text.secondary",
-              px: 0.65,
-              py: 0.1,
-              borderRadius: 0.75,
-              bgcolor: isDark
-                ? alpha(theme.palette.common.white, 0.06)
-                : alpha(theme.palette.grey[500], 0.1),
-              flexShrink: 0,
-            }}
+            data-testid={`provider-key-${data.name}`}
+            sx={{ fontFamily: GATEWAY_MONO }}
           >
             {preview}
-          </Typography>
-        </Box>
-        <Box sx={{ display: "flex", alignItems: "center", gap: 0.5, overflow: "hidden" }}>
-          {SHARED_BYOK_SURFACES.map((surface) => (
-            <Box
-              key={surface}
-              component="span"
-              sx={{
-                fontSize: 11,
-                fontWeight: 600,
-                lineHeight: 1.35,
-                px: 0.6,
-                py: 0.05,
-                borderRadius: 99,
-                color: "text.secondary",
-                bgcolor: isDark
-                  ? alpha(theme.palette.common.white, 0.05)
-                  : alpha(theme.palette.grey[500], 0.08),
-                flexShrink: 0,
-              }}
-            >
-              {surface}
-            </Box>
-          ))}
-        </Box>
+          </Box>
+          {" · "}
+          {SHARED_BYOK_SURFACES.join(" · ")}
+        </Typography>
       </Box>
     </Box>
   );
@@ -236,68 +222,105 @@ StatusCell.propTypes = {
   context: PropTypes.object,
 };
 
-// Live Test, Details, Edit and Remove controls on each provider row.
+// Every row action in the row's "⋯" menu (the design system's table): Test
+// connection, View details, Edit and Remove, Remove last after a divider.
+// The row click opens details too.
 function ActionsCell({ data, context }) {
-  const stop = (fn) => (event) => {
-    event.stopPropagation();
-    fn(data);
-  };
+  const [anchorEl, setAnchorEl] = useState(null);
   const { canWrite, testingId, onTest, onOpen, onEdit, onRemove } = context;
   const testing = testingId === data.name;
 
-  const adminIcon = (label, icon, onClick) => {
-    const button = (
-      <IconButton
-        size="small"
+  const pick = (fn) => (event) => {
+    event.stopPropagation();
+    setAnchorEl(null);
+    fn(data);
+  };
+
+  // MUI's MenuList clones its direct child for focus, so an item is the
+  // menu's own child whenever it can be used (as Reload config is).
+  const adminItem = (label, icon, onClick, danger = false) => {
+    const item = (
+      <MenuItem
+        component="button"
+        type="button"
         aria-label={`${label} provider ${data.name}`}
-        onClick={stop(onClick)}
+        onClick={pick(onClick)}
         disabled={!canWrite}
+        sx={{ width: "100%", ...(danger && { color: "error.main" }) }}
       >
-        <FaIcon name={icon} />
-      </IconButton>
+        <ListItemIcon sx={danger ? { color: "error.main" } : undefined}>
+          <FaIcon name={icon} />
+        </ListItemIcon>
+        <ListItemText>{label}</ListItemText>
+      </MenuItem>
     );
     return canWrite ? (
-      <Tooltip title={label}>{button}</Tooltip>
+      item
     ) : (
-      <GatewayAdminOnly allowed={false}>{button}</GatewayAdminOnly>
+      <GatewayAdminOnly allowed={false} display="block">
+        {item}
+      </GatewayAdminOnly>
     );
   };
 
   return (
-    <Box
-      sx={{ display: "flex", alignItems: "center", height: "100%", gap: 0.5 }}
-    >
-      <Tooltip title="Verify live provider connectivity">
-        <Button
+    <Box sx={{ display: "flex", alignItems: "center", height: "100%" }}>
+      <Tooltip title={testing ? "Testing connection…" : "More actions"}>
+        <IconButton
           size="small"
-          variant="outlined"
-          color="inherit"
+          aria-label={`More actions for provider ${data.name}`}
+          aria-haspopup="menu"
+          aria-expanded={Boolean(anchorEl)}
+          aria-busy={testing || undefined}
+          onClick={(event) => {
+            event.stopPropagation();
+            setAnchorEl(event.currentTarget);
+          }}
+        >
+          {testing ? <CircularProgress size={14} /> : <FaIcon name="more" />}
+        </IconButton>
+      </Tooltip>
+      <Menu
+        anchorEl={anchorEl}
+        open={Boolean(anchorEl)}
+        onClose={(event) => {
+          event?.stopPropagation?.();
+          setAnchorEl(null);
+        }}
+        onClick={(event) => event.stopPropagation()}
+        anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
+        transformOrigin={{ vertical: "top", horizontal: "right" }}
+      >
+        <MenuItem
+          component="button"
+          type="button"
           aria-label={`Test provider ${data.name}`}
           data-testid={`test-provider-${data.name}`}
           disabled={testing}
-          onClick={stop(onTest)}
-          sx={{
-            minWidth: 0,
-            px: 1,
-            py: 0.25,
-            lineHeight: 1.4,
-            borderColor: "divider",
-          }}
+          onClick={pick(onTest)}
+          sx={{ width: "100%" }}
         >
-          {testing ? <CircularProgress size={12} /> : "Test"}
-        </Button>
-      </Tooltip>
-      <Tooltip title="Details">
-        <IconButton
-          size="small"
+          <ListItemIcon>
+            <FaIcon name="check" />
+          </ListItemIcon>
+          <ListItemText>Test connection</ListItemText>
+        </MenuItem>
+        <MenuItem
+          component="button"
+          type="button"
           aria-label={`Details for provider ${data.name}`}
-          onClick={stop(onOpen)}
+          onClick={pick(onOpen)}
+          sx={{ width: "100%" }}
         >
-          <GatewayIcon name="external" size={14} />
-        </IconButton>
-      </Tooltip>
-      {adminIcon("Edit", "edit", onEdit)}
-      {adminIcon("Remove", "delete", onRemove)}
+          <ListItemIcon>
+            <GatewayIcon name="external" size={14} />
+          </ListItemIcon>
+          <ListItemText>View details</ListItemText>
+        </MenuItem>
+        {adminItem("Edit", "edit", onEdit)}
+        <Divider />
+        {adminItem("Remove", "delete", onRemove, true)}
+      </Menu>
     </Box>
   );
 }
@@ -314,7 +337,12 @@ ActionsCell.propTypes = {
   }).isRequired,
 };
 
-const NUMERIC = { type: "rightAligned", maxWidth: 160, minWidth: 86 };
+// The design system's two-line row (src/theme/sizes.js), and plain-text
+// cells line-height'd to it so their text sits on the same centre line as
+// the rendered cells (logo, status, actions).
+const ROW_HEIGHT = ROW_HEIGHTS.twoLine;
+const TEXT_CELL = { lineHeight: `${ROW_HEIGHT - 2}px` };
+const NUMERIC = { type: "rightAligned", maxWidth: 124, minWidth: 86 };
 
 export default function ProviderList({
   rows,
@@ -408,14 +436,32 @@ export default function ProviderList({
     [testingId],
   );
 
-  const columnDefs = useMemo(
-    () => [
+  const theme = useTheme();
+  const columnDefs = useMemo(() => {
+    // Values in the table's secondary text (the theme's cell colour); values
+    // that measure nothing (0, a dash, No calls) in tertiary, so rows with
+    // real traffic stand out.
+    const quiet = theme.palette.text.tertiary || theme.palette.text.disabled;
+    const text = (base = {}, { figures = false } = {}) => ({
+      cellStyle: (params) => {
+        const shown = params.colDef?.valueFormatter
+          ? params.colDef.valueFormatter(params)
+          : params.value;
+        return {
+          ...TEXT_CELL,
+          ...base,
+          ...(figures && isQuietValue(shown) && { color: quiet }),
+        };
+      },
+    });
+    const figures = text({}, { figures: true });
+    return [
       {
         colId: "provider",
         headerName: "Provider",
         field: "displayName",
         cellRenderer: ProviderCell,
-        minWidth: 260,
+        minWidth: 344,
         flex: 2,
       },
       {
@@ -423,16 +469,17 @@ export default function ProviderList({
         headerName: "Status (24 h)",
         field: "status",
         cellRenderer: StatusCell,
-        minWidth: 140,
-        flex: 1.1,
+        minWidth: 156,
+        flex: 0.8,
       },
       {
         colId: "endpoint",
         headerName: "Endpoint",
         valueGetter: ({ data }) => endpointLabel(data?.baseUrl),
-        minWidth: 140,
-        flex: 1.3,
-        cellStyle: MONO_CELL,
+        tooltipValueGetter: ({ value }) => value,
+        minWidth: 220,
+        flex: 1.6,
+        ...text(MONO_CELL),
       },
       {
         colId: "format",
@@ -441,6 +488,7 @@ export default function ProviderList({
         valueFormatter: ({ value }) => apiFormatLabel(value),
         minWidth: 92,
         maxWidth: 118,
+        ...text(),
       },
       {
         colId: "models",
@@ -449,6 +497,7 @@ export default function ProviderList({
         ...NUMERIC,
         minWidth: 74,
         maxWidth: 92,
+        ...figures,
       },
       {
         colId: "requests",
@@ -456,7 +505,9 @@ export default function ProviderList({
         field: "requests",
         valueFormatter: ({ value }) => formatCount(value),
         ...NUMERIC,
-        minWidth: 116,
+        minWidth: 120,
+        maxWidth: 136,
+        ...figures,
       },
       {
         colId: "latency",
@@ -464,7 +515,8 @@ export default function ProviderList({
         field: "avgLatencyMs",
         valueFormatter: ({ value }) => formatLatency(value),
         ...NUMERIC,
-        minWidth: 98,
+        minWidth: 96,
+        ...figures,
       },
       {
         colId: "errors",
@@ -473,16 +525,18 @@ export default function ProviderList({
         valueFormatter: ({ value }) => formatErrorRate(value),
         ...NUMERIC,
         minWidth: 90,
+        ...figures,
       },
       {
         colId: "recentFailures",
-        headerName: "Recent failures (5 min)",
+        headerName: "Failures (5 min)",
         headerTooltip:
-          "Your organization's own calls to this provider in the last 5 minutes.",
+          "Recent failures: your organization's own calls to this provider in the last 5 minutes.",
         valueGetter: ({ data }) =>
           formatRecentFailures(data?.recentFailures, data?.recentCalls),
-        minWidth: 138,
-        flex: 1,
+        minWidth: 124,
+        maxWidth: 150,
+        ...figures,
       },
       {
         colId: "actions",
@@ -490,16 +544,15 @@ export default function ProviderList({
         cellRenderer: ActionsCell,
         sortable: false,
         resizable: false,
-        width: 176,
-        minWidth: 176,
-        maxWidth: 176,
+        width: 56,
+        minWidth: 56,
+        maxWidth: 56,
         flex: 0,
         cellStyle: { paddingLeft: "12px" },
         pinned: isPhone ? undefined : "right",
       },
-    ],
-    [isPhone],
-  );
+    ];
+  }, [isPhone, theme]);
 
   const gridContext = useMemo(
     () => ({
@@ -572,16 +625,34 @@ export default function ProviderList({
               </Typography>
             }
           />
-          <Typography typography="s2" color="text.secondary">
-            {providerStatusRule({ managedOffered })}
-          </Typography>
-          <Typography
-            typography="s2"
-            color="text.secondary"
+          <Box
+            sx={{ display: "flex", alignItems: "center", gap: 0.5, mt: -1 }}
+          >
+            <Typography
+              typography="s2"
+              color="text.secondary"
+              data-testid="providers-status-rule-short"
+            >
+              {PROVIDER_STATUS_RULE_SHORT}
+            </Typography>
+            <Tooltip title={providerStatusRule({ managedOffered })}>
+              <IconButton
+                size="small"
+                aria-label="How status is measured"
+                data-testid="providers-status-rule"
+                sx={{ color: "text.secondary" }}
+              >
+                <FaIcon name="info" size={14} />
+              </IconButton>
+            </Tooltip>
+          </Box>
+          <Alert
+            severity="info"
             data-testid="providers-direct-call-notice"
+            sx={{ py: 0.25, typography: "s2" }}
           >
             {DIRECT_PROVIDER_CALL_NOTICE}
-          </Typography>
+          </Alert>
           {stacked && loading ? (
             <StackedCardsSkeleton />
           ) : stacked && !loading && shown && shown.length > 0 ? (
@@ -601,13 +672,16 @@ export default function ProviderList({
               loading={loading}
               columnDefs={columnDefs}
               context={gridContext}
-              stateKey="gateway-providers-v2"
+              stateKey="gateway-providers-v3"
               getRowId={(p) => p.data.id}
               onRowClicked={(event) => {
                 if (fromControl(event)) return;
                 setOpenId(event.data.id);
               }}
-              rowHeight={68}
+              rowHeight={ROW_HEIGHT}
+              headerHeight={TABLE_HEADER_HEIGHT.default}
+              domLayout="autoHeight"
+              height="auto"
               rowStyle={{ cursor: "pointer" }}
               emptyState={{
                 variant: "no-results",

@@ -390,6 +390,17 @@ export default function ProviderManagementSection() {
         </Alert>
       )}
 
+      {/* The headline counts sit above the table they summarise. */}
+      {tab === 0 && !failed && hasRows && (
+        <ByokOverviewStrip
+          show="kpis"
+          rows={rows}
+          existingProviders={existingProviders}
+          canEdit={canEdit}
+          onQuickConnect={handleQuickConnect}
+        />
+      )}
+
       {tab === 0 &&
         (failed ? (
           <GatewayEmptyState
@@ -417,6 +428,7 @@ export default function ProviderManagementSection() {
 
       {tab === 0 && !failed && (
         <ByokOverviewStrip
+          show="popular"
           rows={rows}
           existingProviders={existingProviders}
           canEdit={canEdit}

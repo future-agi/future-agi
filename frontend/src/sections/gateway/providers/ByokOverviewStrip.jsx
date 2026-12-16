@@ -7,6 +7,7 @@ import { alpha, useTheme } from "@mui/material/styles";
 
 import { LogoMark } from "../components/frame";
 import { GatewayIcon } from "../shell/gateway-icons";
+import { providerStatusBreakdown } from "./provider-rows";
 import {
   POPULAR_BYOK_PROVIDERS,
   PROVIDER_BRANDS,
@@ -99,11 +100,14 @@ KpiCard.propTypes = {
  * Unified BYOK overview strip: 4 compact KPI cards + 1-click Popular Providers
  * Quick-Connect strip with real offline brand SVGs.
  */
+// `show`: "kpis" for the summary cards alone (above the list), "popular"
+// for the empty-state Popular providers strip alone, "all" for both.
 export default function ByokOverviewStrip({
   rows,
   existingProviders,
   canEdit,
   onQuickConnect,
+  show = "all",
 }) {
   const theme = useTheme();
   const isDark = theme.palette.mode === "dark";
@@ -120,20 +124,21 @@ export default function ByokOverviewStrip({
     return keys;
   }, [existingProviders, rows]);
 
-  const { connectedCount, totalModels, healthyCount } = useMemo(() => {
+  const { connectedCount, totalModels, breakdown } = useMemo(() => {
     const list = Array.isArray(rows) ? rows : [];
     const modelSet = new Set();
-    let healthy = 0;
     list.forEach((row) => {
       (row.models || []).forEach((m) => modelSet.add(`${row.name}:${m}`));
-      if (row.status === "healthy" || row.status === "too_few") healthy += 1;
     });
     return {
       connectedCount: list.length,
       totalModels: modelSet.size,
-      healthyCount: healthy,
+      breakdown: providerStatusBreakdown(list),
     };
   }, [rows]);
+  const showKpis = show !== "popular";
+  const showPopular = show !== "kpis" && connectedCount === 0;
+  if (!showKpis && !showPopular) return null;
 
   const isProviderConnected = (presetId) => {
     if (presetId === "custom") return false;
@@ -149,6 +154,7 @@ export default function ByokOverviewStrip({
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
       {/* Compact live KPI summary cards */}
+      {showKpis && (
       <Box
         data-testid="byok-kpi-strip"
         sx={{
@@ -166,7 +172,7 @@ export default function ByokOverviewStrip({
           detail={
             connectedCount === 0
               ? "Add your first BYOK key"
-              : `${healthyCount} active in gateway`
+              : breakdown
           }
           icon="providers"
           accent={theme.palette.primary.main}
@@ -181,9 +187,10 @@ export default function ByokOverviewStrip({
         />
 
       </Box>
+      )}
 
       {/* 1-Click Popular Providers Quick-Connect Strip (empty state only) */}
-      {connectedCount === 0 && (
+      {showPopular && (
       <Box
         data-testid="byok-popular-strip"
         sx={{
@@ -407,4 +414,5 @@ ByokOverviewStrip.propTypes = {
   existingProviders: PropTypes.object,
   canEdit: PropTypes.bool,
   onQuickConnect: PropTypes.func.isRequired,
+  show: PropTypes.oneOf(["all", "kpis", "popular"]),
 };

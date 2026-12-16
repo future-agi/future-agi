@@ -11,13 +11,13 @@ const DASH = "—";
 // last 24 hours (views/gateway.py providers): Unhealthy at 50% failed or
 // more, Degraded at 10% or more, counted from 5 requests. Under 5 requests
 // the read still answers healthy; the console reads that as "Too few
-// requests", in neutral, never a Healthy claim. A provider the config push
+// requests", in neutral (an outlined ring), never a Healthy claim. A provider the config push
 // leaves out (pushed: false) reads "Not pushed", never a health status.
 export const MIN_STATUS_REQUESTS = 5;
 
 export const PROVIDER_STATUS = Object.freeze({
   healthy: { label: "Healthy", tone: "healthy" },
-  too_few: { label: "Too few requests", tone: "neutral" },
+  too_few: { label: "Too few requests", tone: "idle" },
   degraded: { label: "Degraded", tone: "warning" },
   unhealthy: { label: "Unhealthy", tone: "error" },
   not_pushed: { label: "Not pushed", tone: "error" },
@@ -37,6 +37,11 @@ export function providerStatusRule({ managedOffered = true } = {}) {
     "The gateway's circuit breakers belong to the operator's providers and are not shown here."
   );
 }
+
+// The rule's thresholds in one line, always shown above the list; the full
+// rule (what is and is not counted) is on hover.
+export const PROVIDER_STATUS_RULE_SHORT =
+  "Unhealthy at 50% failed or more, Degraded at 10% or more, counted from 5 requests; fewer read as Too few requests.";
 
 // The status key for one provider's entry in the providers read; with no
 // entry it is unknown.
@@ -156,6 +161,13 @@ export function formatRecentFailures(failures, calls) {
   return `${formatCount(failures)} of ${formatCount(calls)} calls`;
 }
 
+// A cell value that says "nothing measured" (0, a dash, No calls): drawn
+// muted so the rows with real traffic stand out.
+const QUIET_VALUES = new Set([0, "0", DASH, "No calls"]);
+export function isQuietValue(value) {
+  return QUIET_VALUES.has(value);
+}
+
 export function formatSeconds(value) {
   if (value == null || value === "") return DASH;
   const n = Number(value);
@@ -168,4 +180,29 @@ export function matchesProviderSearch(row, query) {
   return [row.name, row.displayName, row.baseUrl, row.apiFormat, ...row.models]
     .filter(Boolean)
     .some((text) => String(text).toLowerCase().includes(q));
+}
+
+// Status order for the Connected Providers breakdown: what needs a look
+// first, then the rest.
+const STATUS_ORDER = [
+  "unhealthy",
+  "degraded",
+  "not_pushed",
+  "healthy",
+  "too_few",
+  "unknown",
+];
+
+// "1 degraded · 1 healthy · 5 too few requests": the providers by status,
+// non-zero counts only. The card's figure is the count; this line says how
+// those providers are doing.
+export function providerStatusBreakdown(rows) {
+  const counts = {};
+  (rows || []).forEach((row) => {
+    const key = PROVIDER_STATUS[row?.status] ? row.status : "unknown";
+    counts[key] = (counts[key] || 0) + 1;
+  });
+  return STATUS_ORDER.filter((key) => counts[key])
+    .map((key) => `${counts[key]} ${PROVIDER_STATUS[key].label.toLowerCase()}`)
+    .join(" · ");
 }
