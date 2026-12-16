@@ -195,6 +195,8 @@ def test_cluster_rca_logical_reads_preserve_trace_id_bloom_index():
     projection = "SELECT DISTINCT toString(trace_id)"
     assert projection in trace_search
     assert "toString(trace_id)" not in span_search
+    # The span page orders by the start_time column, not the toString() alias.
+    assert "ORDER BY trace_id, spans.start_time" in span_search
     assert "toString(trace_id)" not in trace_search.replace(projection, "", 1)
     for sql in (span_search, trace_search):
         assert sql.startswith(cluster_rca_spans._RCA_TRACE_SCOPE_CTE)

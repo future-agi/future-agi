@@ -26,7 +26,8 @@ The score locators (``span_locators_for_queue_item``, used by annotation
 submit and import) need only a span's trace and project ids: a span whose
 content read fails is located from an identity-only read, or falls back as on
 any other ClickHouse error, while a content read of the same span still
-raises.
+raises. Import reads only the locators; submit first reads the span's
+SpanNotes target, which stays strict.
 """
 
 import uuid

@@ -387,7 +387,9 @@ func TestEmitStorageBatchCountsBilledRecordsOnly(t *testing.T) {
 		t.Fatalf("counter %q after a duplicate; want 14000", got)
 	}
 
-	// A refused write counts nothing, even though its claim was set.
+	// A refused write counts nothing, even though its claim was set. The
+	// stream already exists, and miniredis will not turn it into a string.
+	mr.Del(usageStreamKey)
 	refuseUsageXAdds(t, rdb, mr)
 	if res := u.EmitStorageBatch(ctx, []StorageUsageRecord{rec("trace-d", testClaim(), deduped)}); res[0].Err == nil {
 		t.Fatalf("refused write reported success: %+v", res[0])

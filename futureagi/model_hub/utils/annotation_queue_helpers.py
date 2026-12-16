@@ -365,7 +365,9 @@ def span_locators_for_queue_item(
     Only the span's identity is needed here, so the source resolution is an
     identity-only read: a span whose trajectory content cannot be read is
     still located from its project and trace ids, and a failed read falls back
-    as a ClickHouse error does. It never fails the score write."""
+    as a ClickHouse error does. This lookup never fails the score write; a
+    caller that reads the span's content first (submit's SpanNotes target)
+    stays strict."""
     if item is None:
         return None, None
     tracer_project_id = getattr(
