@@ -24,8 +24,14 @@ vi.mock("notistack", async (importOriginal) => ({
   enqueueSnackbar: vi.fn(),
 }));
 vi.mock("src/components/iconify", () => ({ default: () => null }));
+// The trace drawer says which topic it was handed, as the session one does.
 vi.mock("src/components/traceDetail/TraceDetailDrawerV2", () => ({
-  default: () => null,
+  // eslint-disable-next-line react/prop-types
+  default: ({ topic }) => (
+    <div role="dialog" aria-label="Trace">
+      {topic ? `Topic: ${topic.name} at ${topic.href}` : "No topic"}
+    </div>
+  ),
 }));
 vi.mock("src/hooks/useCapabilities", async (importOriginal) => ({
   ...(await importOriginal()),
@@ -290,6 +296,47 @@ describe("a session opened from its answer, in the hub", () => {
       expect.stringContaining("assignments/lookup"),
       { project_id: "project-1", unit_ids: ["s1"], lenses: ["want"] },
       expect.anything(),
+    );
+  });
+
+  it("shows a trace's topic in the trace drawer too", async () => {
+    http.get.mockImplementation((url) =>
+      url.includes("instant-eval/rows")
+        ? ok({
+            rows: [
+              {
+                id: "t1",
+                time: "2026-11-30T10:00:00Z",
+                excerpt: "Upgrade the redis client",
+                user_id: "user-1",
+                answers: {
+                  [CONFIG]: { answer: "No", confidence: 0.9, status: "done" },
+                },
+              },
+            ],
+            total: 1,
+            next_cursor: null,
+          })
+        : ok({}),
+    );
+    http.post.mockImplementation((url, body) =>
+      url.includes("assignments/lookup")
+        ? ok({
+            topics: {
+              [body.unit_ids[0]]: [
+                { lens: "want", topic_id: "t-9", name: "Upgrade a dependency" },
+              ],
+            },
+          })
+        : ok({}),
+    );
+    renderRun(runOf({ unit: "traces" }));
+    fireEvent.click(await screen.findByText("Upgrade the redis client"));
+    const drawer = await screen.findByRole("dialog", { name: "Trace" });
+    await waitFor(() =>
+      expect(drawer).toHaveTextContent(
+        "Topic: Upgrade a dependency at /dashboard/insights/project-1/topics/want/t-9",
+      ),
     );
   });
 });
