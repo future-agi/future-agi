@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -434,7 +435,9 @@ func (h *mcpOrgCreditsHolder) enqueuePending(item pendingMCPSettlement) {
 	}
 	persisted := false
 	if h.pendingStore != nil {
-		persisted = h.savePendingRedis(h.baseContext(), item)
+		// Detach cancellation from baseCtx so shutdown-drain settle/void failures
+		// still persist to Redis after syncCancelBg() fires before srv.Shutdown.
+		persisted = h.savePendingRedis(context.WithoutCancel(h.baseContext()), item)
 	}
 
 	h.pendingMu.Lock()
@@ -590,8 +593,19 @@ const (
 	pendingOutcomeKeep
 )
 
+func isTransientUnavailableErr(err error) bool {
+	return errors.Is(err, billing.ErrUnavailable) ||
+		errors.Is(err, redisstate.ErrCircuitOpen) ||
+		errors.Is(err, context.DeadlineExceeded) ||
+		errors.Is(err, context.Canceled)
+}
+
+func (h *mcpOrgCreditsHolder) ageExceeded(item pendingMCPSettlement, now time.Time) bool {
+	return !item.firstSeenAt.IsZero() && now.Sub(item.firstSeenAt) >= h.effectiveMaxAge()
+}
+
 func (h *mcpOrgCreditsHolder) boundExceededReason(item pendingMCPSettlement, now time.Time) string {
-	if !item.firstSeenAt.IsZero() && now.Sub(item.firstSeenAt) >= h.effectiveMaxAge() {
+	if h.ageExceeded(item, now) {
 		return "max_age"
 	}
 	if item.attempts >= h.effectiveMaxAttempts() {
@@ -694,8 +708,11 @@ func (h *mcpOrgCreditsHolder) quarantineCorruptEntry(ctx context.Context, field,
 }
 
 func (h *mcpOrgCreditsHolder) processPendingItem(ctx context.Context, field string, item pendingMCPSettlement, now time.Time) (pendingProcessOutcome, pendingMCPSettlement) {
-	if reason := h.boundExceededReason(item, now); reason != "" {
-		if h.deadLetterItem(ctx, field, item, reason, now) {
+	// Always enforce the age bound before replaying so a lost-reply settle can
+	// never replay past billing.SettledMarkerTTL. Allow at least one replay try
+	// for max_attempts entries so an outage recovery still settles cleanly.
+	if h.ageExceeded(item, now) {
+		if h.deadLetterItem(ctx, field, item, "max_age", now) {
 			return pendingOutcomeDeadLettered, item
 		}
 		return pendingOutcomeKeep, item
@@ -712,7 +729,11 @@ func (h *mcpOrgCreditsHolder) processPendingItem(ctx context.Context, field stri
 	}
 	op := itemOp(item.void)
 	h.recordSettlementFailure(op, "retry")
-	item.attempts++
+	// Transient unavailability (circuit open, Redis down, context deadline) is
+	// bounded by the 24h age cap rather than spending retry attempts.
+	if !isTransientUnavailableErr(err) {
+		item.attempts++
+	}
 	item.lastError = err.Error()
 	if reason := h.boundExceededReason(item, now); reason != "" {
 		if h.deadLetterItem(ctx, field, item, reason, now) {
@@ -720,7 +741,11 @@ func (h *mcpOrgCreditsHolder) processPendingItem(ctx context.Context, field stri
 		}
 		return pendingOutcomeKeep, item
 	}
-	item.nextRetryAt = now.Add(h.backoffForAttempt(item.attempts))
+	backoffAttempt := item.attempts
+	if backoffAttempt <= 0 {
+		backoffAttempt = 1
+	}
+	item.nextRetryAt = now.Add(h.backoffForAttempt(backoffAttempt))
 	return pendingOutcomeKeep, item
 }
 
