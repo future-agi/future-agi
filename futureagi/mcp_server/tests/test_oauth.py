@@ -970,7 +970,22 @@ class TestOAuthCodeRedirectBindingAndCleanup:
             REMOTE_ADDR="198.51.100.8",
         )
         assert empty.status_code == 400
-        assert empty.json()["error"] == "invalid_grant"
+        assert empty.json()["error"] == "invalid_request"
+
+        mismatched = APIClient().post(
+            "/mcp/oauth/token/",
+            {
+                "grant_type": "authorization_code",
+                "code": "redir-code-1",
+                "client_id": "redir-1",
+                "client_secret": "redir-secret",
+                "redirect_uri": "https://other.example/callback",
+            },
+            format="json",
+            REMOTE_ADDR="198.51.100.8",
+        )
+        assert mismatched.status_code == 400
+        assert mismatched.json()["error"] == "invalid_grant"
 
         matched = _post_code_exchange(
             "redir-code-1", "redir-1", "redir-secret", remote_addr="198.51.100.8"
