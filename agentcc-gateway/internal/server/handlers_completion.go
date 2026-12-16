@@ -610,7 +610,7 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 		}
 		held.discard()
 		hold.drain(nil)
-		sseWriter.WriteError(apiErr)
+		sseWriter.WriteError(rc.RedactAPIErrorForCaller(apiErr))
 		return true
 	}
 
@@ -671,22 +671,23 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 		// Recorded before the post-plugins run, so the request log sees the
 		// upstream's failure rather than a 200.
 		rc.AddError(apiErr)
+		callerErr := rc.RedactAPIErrorForCaller(apiErr)
 		if held != nil {
 			usage := finalizeStream(false)
 			if refuseHeld() {
 				return
 			}
 			writeHeld(usage)
-			sseWriter.WriteError(apiErr)
+			sseWriter.WriteError(callerErr)
 			return
 		}
 		if !hold.pending() {
-			sseWriter.WriteError(apiErr)
+			sseWriter.WriteError(callerErr)
 			finalizeStream(false)
 			return
 		}
 		writeHeld(finalizeStream(false))
-		sseWriter.WriteError(apiErr)
+		sseWriter.WriteError(callerErr)
 	}
 
 	// endCut ends a stream whose request context ended (the client
@@ -712,7 +713,7 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 		}
 		writeHeld(usage)
 		if cutErr != nil {
-			sseWriter.WriteError(cutErr)
+			sseWriter.WriteError(rc.RedactAPIErrorForCaller(cutErr))
 		}
 	}
 
@@ -751,7 +752,7 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 				if !refuseHeld() {
 					writeHeld(usage)
 					if apiErr := withheldAnswerError(rc); apiErr != nil {
-						sseWriter.WriteError(apiErr)
+						sseWriter.WriteError(rc.RedactAPIErrorForCaller(apiErr))
 					}
 				}
 				// A client that asked for usage, or for the gateway's
