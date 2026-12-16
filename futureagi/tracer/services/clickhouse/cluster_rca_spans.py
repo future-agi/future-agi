@@ -321,7 +321,7 @@ def search_spans_in_traces(
         "q": query_text,
     }
     raw_rows = _execute_read(
-        f"SELECT {cols} {base} ORDER BY trace_id, start_time "
+        f"SELECT {cols} {base} ORDER BY trace_id, spans.start_time "
         "LIMIT 1 BY id LIMIT %(limit)s",
         {**count_params, "limit": limit},
         none_on_error=True,
