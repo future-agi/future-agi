@@ -255,13 +255,51 @@ def _build_apicall_output(result, run_warnings):
 
 
 def _report_eval_failure(error):
-    """A refusal of an input too large to grade is the input's size, not a
-    bug: one coded warning, no printed stack. Anything else logs its class and
-    frame locations only."""
+    """Log expected input, config, and user-script eval failures at WARNING.
+
+    Unexpected failures continue logging their class and sanitized frame
+    locations at ERROR without echoing raw exception text.
+    """
+    from agentic_eval.core_evals.fi_utils.exceptions import (
+        CodeEvalUserScriptError,
+        EvalConfigError,
+    )
+    from agentic_eval.core_evals.run_prompt.litellm_models import (
+        MissingProviderKeyError,
+        UnavailableModelError,
+    )
+    from model_hub.services.provider_key_auth import ProviderKeyRejectedError
+
     if input_too_large_refusal(error) is not None:
         logger.warning(
             "eval_input_too_large_not_sent", error_code=INPUT_TOO_LARGE_NOT_SENT
         )
+        return
+    if isinstance(error, UnavailableModelError):
+        logger.warning(
+            "evaluation_configuration_invalid",
+            error_type=type(error).__name__,
+            model=error.model_name,
+        )
+        return
+    if isinstance(
+        error,
+        (EvalConfigError, MissingProviderKeyError, ProviderKeyRejectedError),
+    ):
+        logger.warning(
+            "evaluation_configuration_invalid", error_type=type(error).__name__
+        )
+        return
+    if isinstance(error, CodeEvalUserScriptError):
+        logger.warning(
+            "evaluation_user_code_failed",
+            error_type=type(error).__name__,
+            fault_category=error.fault_category,
+            language=error.language,
+        )
+        return
+    if isinstance(error, EvalInputError):
+        logger.warning("evaluation_input_invalid", error_type=type(error).__name__)
         return
     _log_failure_class("evaluation_run_failed", error)
 
