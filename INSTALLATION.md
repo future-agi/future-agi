@@ -1473,9 +1473,16 @@ docker compose pull
 docker compose up -d
 ```
 
-Downtime is about the time the app (or backend) takes to restart. To roll
-back, set the bumped variable(s) to the previous tag and re-run the same two
-commands. To pin an exact image digest, use a `docker-compose.override.yml`,
+Downtime is about the time the app (or backend) takes to restart. In
+Standalone, the LLM gateway (port 8090) does not wait for the app's
+migrations: within seconds of the container starting, it answers `503` with a
+`Retry-After` header while it loads its connector catalog, and for keys made
+in the app until the API is up. That holds for the first 5 minutes after the
+gateway starts; after that, while the API is still not up, such a key gets
+`401` instead. Clients that retry on `503` ride out a
+restart; only while the container itself is stopped do connections fail. To
+roll back, set the bumped variable(s) to the previous tag and re-run the same
+two commands. To pin an exact image digest, use a `docker-compose.override.yml`,
 never `FUTURE_AGI_VERSION`; see [Verifying an image](https://docs.futureagi.com/docs/self-hosting/images#verifying-an-image).
 
 ### Automatic updates (opt-in)
