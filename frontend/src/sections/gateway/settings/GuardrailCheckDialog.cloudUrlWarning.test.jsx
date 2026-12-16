@@ -21,7 +21,7 @@ const FUTUREAGI_META = {
   ],
 };
 
-describe("OME-1802: GuardrailCheckDialog selfhost cloud Base URL warning", () => {
+describe("GuardrailCheckDialog selfhost cloud Base URL warning", () => {
   it("opens Base URL empty and shows selfhost-cloud-base-url-warning when cloud URL is typed", () => {
     const onSave = vi.fn();
     render(

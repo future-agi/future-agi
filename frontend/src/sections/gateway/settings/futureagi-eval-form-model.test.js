@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { isCloudFutureAgiBaseUrl } from "./guardrailChecks";
 
-describe("OME-1802: futureagi-eval form model", () => {
+describe("futureagi-eval form model", () => {
   it("flags Future AGI Cloud URLs and permits empty or self-hosted URLs", () => {
     expect(isCloudFutureAgiBaseUrl("https://api.futureagi.com")).toBe(true);
     expect(isCloudFutureAgiBaseUrl("https://api.futureagi.com/v1")).toBe(true);

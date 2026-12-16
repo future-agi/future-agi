@@ -22,7 +22,7 @@ vi.mock("../providers/hooks/useGatewayConfig", () => ({
   }),
 }));
 
-describe("OME-1851: PII remediation saves config.remediation in Rules/Settings editors", () => {
+describe("PII remediation saves config.remediation in Rules/Settings editors", () => {
   it("saves config.remediation=mask from GuardrailCheckDialog while preserving existing entities", () => {
     const onSave = vi.fn();
     const piiMeta = GUARDRAIL_CHECKS.find((c) => c.name === "pii-detection");

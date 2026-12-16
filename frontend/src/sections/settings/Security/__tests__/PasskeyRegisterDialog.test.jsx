@@ -25,7 +25,7 @@ vi.mock("src/utils/axios", () => ({
 
 import PasskeyRegisterDialog from "../PasskeyRegisterDialog";
 
-describe("OME-1984: PasskeyRegisterDialog error display", () => {
+describe("PasskeyRegisterDialog error display", () => {
   beforeEach(() => {
     enqueueSnackbarMock.mockReset();
     axiosPostMock.mockReset();

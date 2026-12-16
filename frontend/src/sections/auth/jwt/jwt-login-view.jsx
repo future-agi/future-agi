@@ -122,6 +122,7 @@ export default function JwtLoginView() {
     isCloud,
     accountExists,
     publicSignupOpen,
+    oauthProviders = { google: true, github: true },
     isSuccess: modeConfirmed,
   } = useDeploymentMode();
   const showSocial = !(modeConfirmed && isOSS);
@@ -614,11 +615,17 @@ export default function JwtLoginView() {
   const noAccount = errorMsg === NO_ACCOUNT;
   const showPasskey = browserSupportsWebAuthn();
   const showSso = showSocial;
-  // Google and GitHub go when a Marketplace refusal is held; the rest fill
-  // the row. On OSS/self-hosted installs where social sign-in is off, passkey
-  // sign-in still stays available whenever the browser supports WebAuthn.
+  const showGoogle = showSocialSignIn && oauthProviders.google;
+  const showGithub = showSocialSignIn && oauthProviders.github;
+  // Google and GitHub go when unconfigured or a Marketplace refusal is held;
+  // the remaining providers fill the row. On OSS/self-hosted installs where
+  // social sign-in is off, passkey sign-in still stays available whenever the
+  // browser supports WebAuthn.
   const providerCount =
-    (showSocialSignIn ? 2 : 0) + (showSso ? 1 : 0) + (showPasskey ? 1 : 0);
+    (showGoogle ? 1 : 0) +
+    (showGithub ? 1 : 0) +
+    (showSso ? 1 : 0) +
+    (showPasskey ? 1 : 0);
   const providerGrid =
     providerCount === 3
       ? "sg-grid3"
@@ -629,7 +636,7 @@ export default function JwtLoginView() {
   const renderProviders = (showSocial || showPasskey) && (
     <>
       <div className={providerGrid}>
-        {showSocialSignIn && (
+        {showGoogle && (
           <Provider
             icon={Ic.google(16)}
             label="Google"
@@ -640,7 +647,7 @@ export default function JwtLoginView() {
             onClick={() => handleServiceProvider("google")}
           />
         )}
-        {showSocialSignIn && (
+        {showGithub && (
           <Provider
             icon={Ic.github(16)}
             label="GitHub"

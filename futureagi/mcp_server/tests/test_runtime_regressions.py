@@ -636,6 +636,7 @@ def test_viewer_rest_get_does_not_create_a_first_draft(user, workspace):
     response = client.get(f"/model-hub/prompt-templates/{template.id}/")
 
     assert response.status_code == 403, response.data
+    assert response.data.get("code") == "no_saved_version"
     assert not _versions(template).exists()
 
 
