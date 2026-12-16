@@ -778,6 +778,10 @@ async def test_recording_rehost_uploads_audio_after_dns_recovers():
             httpcore.AnyIOBackend, "connect_tcp", return_value=_audio_stream()
         ) as connect,
         patch("asyncio.sleep"),
+        patch(
+            "tfc.utils.storage_client._storage_endpoint_addresses",
+            return_value=set(),
+        ),
         patch("tfc.utils.storage.detect_audio_format", return_value="wav"),
         patch("tfc.utils.storage.upload_audio_to_s3", return_value=stored) as upload,
     ):
