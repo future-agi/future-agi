@@ -227,6 +227,29 @@ def filter_available_source_ids_for_annotation(
     return available_ids, unavailable_count, message, previews_by_id
 
 
+def _organization_pk(value):
+    if value is None:
+        return None
+    return getattr(value, "pk", None) or getattr(value, "id", None) or value
+
+
+def _object_organization(obj):
+    if obj is None:
+        return None
+    org_id = getattr(obj, "organization_id", None)
+    if org_id is not None:
+        return org_id
+    return getattr(obj, "organization", None)
+
+
+def _matches_organization(actual_org, expected_org) -> bool:
+    actual_id = _organization_pk(actual_org)
+    expected_id = _organization_pk(expected_org)
+    if actual_id is None or expected_id is None:
+        return False
+    return str(actual_id) == str(expected_id)
+
+
 def source_project(source_obj, organization=None):
     """Return the PG ``Project`` for *source_obj*, or ``None``.
 
@@ -239,6 +262,10 @@ def source_project(source_obj, organization=None):
     """
     project = getattr(source_obj, "project", None)
     if project is not None:
+        if organization is not None:
+            project_org = _object_organization(project)
+            if not _matches_organization(project_org, organization):
+                return None
         return project
     project_id = getattr(source_obj, "project_id", None)
     if not project_id or organization is None:
@@ -255,6 +282,21 @@ _TRACER_SOURCE_TYPES = frozenset(
         QueueItemSourceType.TRACE_SESSION.value,
     }
 )
+
+
+def resolve_source_organization_and_workspace(
+    source_type, source_obj, organization=None
+):
+    """Return ``(organization, workspace)`` for a PG or CH source object."""
+    source_org = _get_source_organization(source_obj)
+    source_workspace = _get_source_workspace(source_obj)
+    if source_org is None and source_type in _TRACER_SOURCE_TYPES:
+        project = source_project(source_obj, organization)
+        if project is not None:
+            source_org = getattr(project, "organization", None)
+            if source_workspace is None:
+                source_workspace = getattr(project, "workspace", None)
+    return source_org, source_workspace
 
 
 def tracer_project_id_for_source(source_type, source_obj):
@@ -416,13 +458,25 @@ def _resolve_default_queue_scope(source_type, source_obj, organization=None):
         dataset = getattr(source_obj, "dataset", None)
         if not dataset:
             return None, None
+        if organization is not None:
+            dataset_org = _object_organization(dataset)
+            if not _matches_organization(dataset_org, organization):
+                return None, None
         return {"dataset": dataset}, getattr(dataset, "name", None) or str(dataset)
     if source_type == QueueItemSourceType.CALL_EXECUTION.value:
+        if organization is not None:
+            source_org = _get_source_organization(source_obj)
+            if not _matches_organization(source_org, organization):
+                return None, None
         agent_def = getattr(
             getattr(source_obj, "test_execution", None), "agent_definition", None
         )
         if not agent_def:
             return None, None
+        if organization is not None:
+            agent_org = _object_organization(agent_def)
+            if not _matches_organization(agent_org, organization):
+                return None, None
         scope_name = (
             getattr(agent_def, "name", None)
             or getattr(agent_def, "agent_name", None)
@@ -449,6 +503,21 @@ def resolve_default_queue_for_source(source_type, source_obj, organization, user
         AnnotationQueue,
         AnnotationQueueStatusChoices,
     )
+
+    if organization is None:
+        return None
+
+    source_org, source_workspace = resolve_source_organization_and_workspace(
+        source_type, source_obj, organization=organization
+    )
+    if not _matches_organization(source_org, organization):
+        logger.warning(
+            "default_queue_source_org_mismatch",
+            source_type=source_type,
+            expected_org=str(_organization_pk(organization)),
+            actual_org=str(_organization_pk(source_org)) if source_org else None,
+        )
+        return None
 
     lookup, scope_name = _resolve_default_queue_scope(
         source_type, source_obj, organization=organization
@@ -483,9 +552,16 @@ def resolve_default_queue_for_source(source_type, source_obj, organization, user
         _ensure_default_queue_member_can_manage(archived, user)
         return archived
 
-    workspace = None
     scope_obj = next(iter(lookup.values()))
     workspace = getattr(scope_obj, "workspace", None)
+    if workspace is not None:
+        ws_org = _object_organization(workspace)
+        if not _matches_organization(ws_org, organization):
+            workspace = None
+    if workspace is None and source_workspace is not None:
+        ws_org = _object_organization(source_workspace)
+        if _matches_organization(ws_org, organization):
+            workspace = source_workspace
 
     queue = AnnotationQueue.objects.create(
         is_default=True,
@@ -570,6 +646,21 @@ def resolve_default_queue_item_for_source(source_type, source_obj, organization,
     """
     from model_hub.models.annotation_queues import QueueItem
     from model_hub.models.choices import QueueItemStatus
+
+    if organization is None:
+        return None
+
+    source_org, _ = resolve_source_organization_and_workspace(
+        source_type, source_obj, organization=organization
+    )
+    if not _matches_organization(source_org, organization):
+        logger.warning(
+            "default_queue_item_source_org_mismatch",
+            source_type=source_type,
+            expected_org=str(_organization_pk(organization)),
+            actual_org=str(_organization_pk(source_org)) if source_org else None,
+        )
+        return None
 
     queue = resolve_default_queue_for_source(
         source_type, source_obj, organization, user
@@ -1715,6 +1806,50 @@ class CollectorSourceCache:
         return self._sessions.get(str(session_id)) if session_id else None
 
 
+def dataset_row_matches_item_scope(item, row) -> bool:
+    """Whether *row*'s dataset belongs to *item*'s organization and workspace."""
+    try:
+        dataset = getattr(row, "dataset", None)
+    except ObjectDoesNotExist:
+        return False
+    if dataset is None:
+        return False
+
+    item_org_id = getattr(item, "organization_id", None)
+    dataset_org_id = getattr(dataset, "organization_id", None)
+    if dataset_org_id is None:
+        dataset_org = getattr(dataset, "organization", None)
+        dataset_org_id = getattr(dataset_org, "pk", None)
+    if (
+        item_org_id is None
+        or dataset_org_id is None
+        or str(dataset_org_id) != str(item_org_id)
+    ):
+        return False
+
+    item_ws_id = getattr(item, "workspace_id", None)
+    item_ws = None
+    if item_ws_id is None and getattr(item, "queue_id", None) is not None:
+        queue = getattr(item, "queue", None)
+        if queue is not None:
+            item_ws_id = getattr(queue, "workspace_id", None)
+            if item_ws_id is not None:
+                item_ws = getattr(queue, "workspace", None)
+    if item_ws_id is None:
+        return True
+
+    dataset_ws_id = getattr(dataset, "workspace_id", None)
+    if dataset_ws_id is None:
+        dataset_ws = getattr(dataset, "workspace", None)
+        dataset_ws_id = getattr(dataset_ws, "pk", None)
+    if dataset_ws_id is not None:
+        return str(dataset_ws_id) == str(item_ws_id)
+
+    if item_ws is None:
+        item_ws = getattr(item, "workspace", None)
+    return bool(getattr(item_ws, "is_default", False))
+
+
 def dataset_cells_by_row(items):
     """Batch the dataset-row cell read for a render/export page: ``{row_id(str): [Cell]}``.
 
@@ -1777,7 +1912,13 @@ _PG_SOURCE_SELECT_RELATED = {
 
 
 def resolve_source_objects_bulk(
-    items_data, *, project_id=None, organization=None, workspace=None
+    items_data,
+    *,
+    project_id=None,
+    organization=None,
+    workspace=None,
+    raise_on_error: bool = False,
+    failed_types: set[str] | None = None,
 ):
     """Batch sibling of :func:`resolve_source_object` for the enumerated add path.
 
@@ -1793,7 +1934,11 @@ def resolve_source_objects_bulk(
     the N+1. The tenant is gated against that project **once** here (fail closed); a
     scoped read then only returns that project's rows, so no per-row project check is
     needed. When *project_id* is absent (or not the caller's), the CH kinds fall back to
-    the per-item resolver (bounded — a point read per id). PG kinds resolve regardless."""
+    the per-item resolver (bounded — a point read per id). PG kinds resolve regardless.
+
+    When *failed_types* is supplied (and *raise_on_error* is False), a store read
+    failure logs ``ch_bulk_resolve_failed`` and records the affected ``source_type``
+    in *failed_types* so the caller can distinguish an outage from a missing source."""
     from collections import defaultdict
 
     ids_by_type: dict[str, list[str]] = defaultdict(list)
@@ -1824,6 +1969,8 @@ def resolve_source_objects_bulk(
                     project_id=project_id if ch_scope_ok else None,
                     organization=organization,
                     workspace=workspace,
+                    raise_on_error=raise_on_error,
+                    failed_types=failed_types,
                 )
             )
         else:
@@ -1838,16 +1985,34 @@ def resolve_source_objects_bulk(
     return resolved
 
 
-def _resolve_ch_sources_bulk(source_type, ids, *, project_id, organization, workspace):
+def _resolve_ch_sources_bulk(
+    source_type,
+    ids,
+    *,
+    project_id,
+    organization,
+    workspace,
+    raise_on_error: bool = False,
+    failed_types: set[str] | None = None,
+):
     """Resolve CH-native sources (trace / observation_span / trace_session) for the add
     path → ``{(source_type, str(id)): source_obj}``. With *project_id* (already tenant-
     gated by the caller): one scoped, LEAN batch read — the only shape that stays under
     the gateway timeout at scale. Without it: per-item fallback via
     :func:`resolve_source_object` (bounded — a point read per id, never a full scan).
-    FAIL OPEN on CH errors is inherited from the batch helpers (a miss ⇒ the id is
-    absent ⇒ the caller reports it as an add error)."""
+    When *failed_types* is passed, store read failures still log
+    ``ch_bulk_resolve_failed`` and record *source_type* in *failed_types* so callers
+    can return a retryable error instead of reporting the sources as not found."""
     if not ids:
         return {}
+
+    from tracer.services.clickhouse.v2.span_reader import UnscopedSpanReadError
+
+    log_source_type = {
+        QueueItemSourceType.TRACE.value: "trace",
+        QueueItemSourceType.OBSERVATION_SPAN.value: "span",
+        QueueItemSourceType.TRACE_SESSION.value: "session",
+    }.get(source_type, str(source_type))
 
     if not project_id:
         if len(ids) > _CH_BULK_FALLBACK_WARN:
@@ -1858,49 +2023,95 @@ def _resolve_ch_sources_bulk(source_type, ids, *, project_id, organization, work
             )
         resolved = {}
         for source_id in ids:
-            obj = resolve_source_object(
-                source_type,
-                source_id,
-                organization=organization,
-                workspace=workspace,
-            )
+            try:
+                obj = resolve_source_object(
+                    source_type,
+                    source_id,
+                    organization=organization,
+                    workspace=workspace,
+                )
+            except UnscopedSpanReadError:
+                raise
+            except Exception as exc:
+                if raise_on_error:
+                    raise
+                _ch_batch_read_failed(
+                    exc,
+                    raise_on_error=False,
+                    source_type=log_source_type,
+                    count=len(ids),
+                    caller="add_items",
+                )
+                if failed_types is not None:
+                    failed_types.add(source_type)
+                return {}
             if obj is not None:
                 resolved[(source_type, str(source_id))] = obj
         return resolved
 
     pid = str(project_id)
-    if source_type == QueueItemSourceType.TRACE.value:
-        roots = _batch_ch_trace_roots(ids, project_id=pid, caller="add_items")
-        return {
-            (source_type, str(trace_id)): _CHTraceSource(trace_id, root)
-            for trace_id, root in roots.items()
-            if root is not None
-        }
-    if source_type == QueueItemSourceType.OBSERVATION_SPAN.value:
-        spans = _batch_ch_spans(
-            ids,
-            project_id=pid,
-            include_heavy=False,
-            caller="add_items",
-            reject_ambiguous_ids=True,
-        )
-        return {(source_type, str(span_id)): span for span_id, span in spans.items()}
-    if source_type == QueueItemSourceType.TRACE_SESSION.value:
-        fields_by_id = _batch_ch_session_fields(ids, project_id=pid, caller="add_items")
-        resolved = {}
-        for session_id, fields in fields_by_id.items():
-            if not fields:
-                continue
-            session_pid = fields.get("project_id")
-            resolved[(source_type, str(session_id))] = _CHTraceSessionSource(
-                id=str(session_id),
-                project_id=str(session_pid) if session_pid else None,
-                name=fields.get("display_name")
-                or fields.get("external_session_id")
-                or "",
-                first_seen=fields.get("first_seen"),
+    strict_read = raise_on_error or failed_types is not None
+    try:
+        if source_type == QueueItemSourceType.TRACE.value:
+            roots = _batch_ch_trace_roots(
+                ids,
+                project_id=pid,
+                caller="add_items",
+                raise_on_error=strict_read,
             )
-        return resolved
+            return {
+                (source_type, str(trace_id)): _CHTraceSource(trace_id, root)
+                for trace_id, root in roots.items()
+                if root is not None
+            }
+        if source_type == QueueItemSourceType.OBSERVATION_SPAN.value:
+            spans = _batch_ch_spans(
+                ids,
+                project_id=pid,
+                include_heavy=False,
+                caller="add_items",
+                reject_ambiguous_ids=True,
+                raise_on_error=strict_read,
+            )
+            return {
+                (source_type, str(span_id)): span for span_id, span in spans.items()
+            }
+        if source_type == QueueItemSourceType.TRACE_SESSION.value:
+            fields_by_id = _batch_ch_session_fields(
+                ids,
+                project_id=pid,
+                caller="add_items",
+                raise_on_error=strict_read,
+            )
+            resolved = {}
+            for session_id, fields in fields_by_id.items():
+                if not fields:
+                    continue
+                session_pid = fields.get("project_id")
+                resolved[(source_type, str(session_id))] = _CHTraceSessionSource(
+                    id=str(session_id),
+                    project_id=str(session_pid) if session_pid else None,
+                    name=fields.get("display_name")
+                    or fields.get("external_session_id")
+                    or "",
+                    first_seen=fields.get("first_seen"),
+                )
+            return resolved
+    except UnscopedSpanReadError:
+        raise
+    except Exception as exc:
+        if raise_on_error:
+            raise
+        _ch_batch_read_failed(
+            exc,
+            raise_on_error=False,
+            source_type=log_source_type,
+            count=len(ids),
+            caller="add_items",
+        )
+        if failed_types is not None:
+            failed_types.add(source_type)
+        return {}
     return {}
 
 
@@ -2184,7 +2395,7 @@ def resolve_source_preview(item, *, ch_cache=None):
     try:
         if item.source_type == QueueItemSourceType.DATASET_ROW.value:
             row = item.dataset_row
-            if not row:
+            if not row or not dataset_row_matches_item_scope(item, row):
                 return {"type": "dataset_row", "deleted": True}
             return {
                 "type": "dataset_row",
@@ -3025,7 +3236,7 @@ def resolve_source_content(
     try:
         if item.source_type == QueueItemSourceType.DATASET_ROW.value:
             row = item.dataset_row
-            if not row:
+            if not row or not dataset_row_matches_item_scope(item, row):
                 return {"type": "dataset_row", "deleted": True}
             data = {
                 "type": "dataset_row",
@@ -4273,11 +4484,24 @@ def _filter_dataset_cells(cells, filter_type, filter_op, filter_value, column_ty
 def _resolve_dataset_rule_ids(rule, filters, dataset_id, cap):
     from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 
-    dataset = Dataset.objects.get(
-        id=dataset_id,
-        organization=rule.organization,
-        deleted=False,
-    )
+    queue = getattr(rule, "queue", None)
+    workspace_id = getattr(queue, "workspace_id", None)
+    if queue is not None and workspace_id:
+        workspace_q = Q(workspace=queue.workspace)
+        if getattr(queue.workspace, "is_default", False):
+            workspace_q |= Q(workspace__isnull=True)
+        dataset = Dataset.objects.get(
+            workspace_q,
+            id=dataset_id,
+            organization=rule.organization,
+            deleted=False,
+        )
+    else:
+        dataset = Dataset.objects.get(
+            id=dataset_id,
+            organization=rule.organization,
+            deleted=False,
+        )
     rows = Row.objects.filter(dataset=dataset, deleted=False)
     columns = {
         str(col.id): col
@@ -4739,7 +4963,10 @@ def _source_organization_q(source_type, model, organization):
     same owner the per-item check and the filtered selection use.
     """
     if source_type == QueueItemSourceType.CALL_EXECUTION.value:
-        return Q(test_execution__run_test__organization=organization)
+        return Q(
+            test_execution__run_test__organization=organization,
+            test_execution__run_test__deleted=False,
+        )
     if hasattr(model, "organization"):
         return Q(organization=organization)
     if hasattr(model, "project"):
@@ -4779,6 +5006,18 @@ def filter_call_executions_to_workspace(qs, workspace):
     if getattr(workspace, "is_default", False):
         workspace_q |= Q(_source_workspace_id__isnull=True)
     return qs.filter(workspace_q)
+
+
+def filter_dataset_rows_to_workspace(qs, workspace):
+    """Keep the dataset rows the per-item add would accept for ``workspace``.
+
+    A row's workspace is its dataset's workspace. It must equal ``workspace``;
+    a dataset with no workspace is kept only when ``workspace`` is the default one.
+    """
+    workspace_q = Q(dataset__workspace=workspace)
+    if getattr(workspace, "is_default", False):
+        workspace_q |= Q(dataset__workspace__isnull=True)
+    return qs.filter(workspace_q, dataset__deleted=False)
 
 
 def _evaluate_rule_inner(rule, dry_run, user, cap):
@@ -4828,6 +5067,8 @@ def _evaluate_rule_inner(rule, dry_run, user, cap):
             )
     if queue.workspace_id and rule.source_type == "call_execution":
         qs = filter_call_executions_to_workspace(qs, queue.workspace)
+    if queue.workspace_id and rule.source_type == "dataset_row":
+        qs = filter_dataset_rows_to_workspace(qs, queue.workspace)
 
     # High-water mark for scheduled rules: each tick rescans only rows newer
     # than the last run, with one interval of overlap to absorb clock skew +

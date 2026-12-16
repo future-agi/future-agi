@@ -1,4 +1,5 @@
 import structlog
+from django.db.models import Q
 
 from accounts.models.organization_invite import InviteStatus, OrganizationInvite
 from accounts.models.organization_membership import (
@@ -93,6 +94,32 @@ def list_workspace_members(
         "page": page,
         "limit": limit,
     }
+
+
+def org_member_user_ids(organization):
+    """Ids of the users who are members of ``organization`` (an instance or id).
+
+    Matches ``User.get_membership_level(organization) is not None``: an active,
+    non-deleted membership of the organization, or, for an account with no
+    membership row of any state (deleted rows included) for that organization,
+    the legacy ``User.organization`` link. A removed member, whose row is
+    inactive or deleted, is not a member whatever ``User.organization`` still
+    says. ``None`` has no members.
+    """
+    from accounts.models.user import User
+
+    org_id = getattr(organization, "pk", organization)
+    if org_id is None:
+        return User.objects.none().values("id")
+    active = OrganizationMembership.no_workspace_objects.filter(
+        organization_id=org_id, is_active=True
+    ).values("user_id")
+    with_any_row = OrganizationMembership._base_manager.filter(
+        organization_id=org_id
+    ).values("user_id")
+    return User.objects.filter(
+        Q(id__in=active) | (Q(organization_id=org_id) & ~Q(id__in=with_any_row))
+    ).values("id")
 
 
 def seats_still_in_organization(ws_memberships, organization):

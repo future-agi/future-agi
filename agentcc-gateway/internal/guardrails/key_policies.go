@@ -305,11 +305,12 @@ const passThroughNote = " (client's body was forwarded unchanged on this pass-th
 // stage goes into the body the handler sends: the client's body is passed
 // through to the provider (rc.PassThrough with no rc.Request: /v1/responses,
 // native /v1/messages and GenAI, and the routes the handler sends from their
-// own type, such as embeddings), and the policy's checks read a projection
-// of it, not the request the provider gets. Native /v1/completions keeps its
-// earlier contract: its chat view holds the prompt but not the suffix.
+// own type, such as embeddings, and native /v1/completions, whose chat
+// request (rc.Request) the provider never gets: it gets the prompt and suffix
+// it was built from), and the policy's checks read a projection of it, not
+// the request the provider gets.
 func keyPolicyWritesWire(rc *models.RequestContext, stage Stage) bool {
-	return stage == StagePre && rc.PassThrough != nil && rc.Request == nil
+	return stage == StagePre && rc.PassThrough != nil && (rc.Request == nil || rc.GuardrailInspectionOnly)
 }
 
 // wireRewriter says whether g is a check whose rewrite of the request

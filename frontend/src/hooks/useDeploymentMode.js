@@ -11,7 +11,8 @@
 import { useQuery } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
 import { paths } from "src/routes/paths";
-import { safeInAppPath } from "src/utils/safeInAppPath";
+import { resolvePostLoginTarget } from "src/utils/postLoginTarget";
+import { isOmegaConsoleEnabled } from "src/sections/omega/shell/flags";
 
 // The one definition of the deployment-info entry: every observer of the key
 // (this hook, useSdkUrls) caches the same response and reads it the same way.
@@ -35,6 +36,10 @@ export function useDeploymentMode() {
     budgetNoticesDelivered: data?.budget_notices_delivered === true,
     accountExists: data?.account_exists === true,
     publicSignupOpen: data?.public_signup_open === true,
+    oauthProviders: {
+      google: data?.oauth_providers?.google !== false,
+      github: data?.oauth_providers?.github !== false,
+    },
     isCloud: mode === "cloud",
     isOSS: mode === "oss",
     isEE: mode === "ee",
@@ -46,7 +51,9 @@ export function useDeploymentMode() {
 export function usePostLoginPath() {
   const { isOSS } = useDeploymentMode();
 
-  const returnTo = safeInAppPath(localStorage.getItem("redirectUrl"));
+  const stored = localStorage.getItem("redirectUrl");
+  const returnTo = resolvePostLoginTarget(stored, { isOSS });
   if (returnTo) return returnTo;
+  if (isOmegaConsoleEnabled()) return paths.dashboard.omegaLanding;
   return isOSS ? paths.dashboard.getstarted : paths.dashboard.falconAI;
 }

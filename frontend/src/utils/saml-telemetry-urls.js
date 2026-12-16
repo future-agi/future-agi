@@ -582,8 +582,31 @@ const UNICODE_ESCAPED_SIG =
 const FRAGMENT_K_LEFTOVER =
   /(?:#|%23|%2523|\\u0023|%5cu0023)k(?:=|%3d|%253d|\\u003d|%5cu003d)(?:(?!\\u0026|%5cu0026|%(?:25)?26)[^&#\s"'<>\\])*/gi;
 
+// Decode numeric HTML character references (decimal `&#63` / `&#63;` and
+// hexadecimal `&#x3f` / `&#x3f;`), including forms without a trailing `;`,
+// for printable ASCII characters so obfuscated URL delimiters (`?`, `&`, `/`,
+// `#`, `=`, `@`, `%`) are normalized before URL/token reduction.
+const NUMERIC_HTML_ENTITY = /&#(?:x([0-9a-f]+)|(\d+));?/gi;
+
+function decodeNumericHtmlEntities(value) {
+  if (typeof value !== "string" || !value.includes("&#")) return value;
+  return value.replace(NUMERIC_HTML_ENTITY, (match, hex, dec) => {
+    const code = hex ? parseInt(hex, 16) : parseInt(dec, 10);
+    if (!Number.isFinite(code) || code < 0x20 || code > 0x7e) return match;
+    return String.fromCharCode(code);
+  });
+}
+
+// A `data:` URL (including media type parameters with optional whitespace
+// such as `; charset=utf-8` or `; base64`) can carry inline user payloads in
+// span descriptions, breadcrumbs, or error text. Replace the full `data:` URL
+// with FILTERED while preserving any leading HTTP method or surrounding text.
+const DATA_URL_IN_TEXT =
+  /\bdata:(?:[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+)?(?:\s*;\s*[a-z0-9!#$&^_.+-]+(?:=[^\s,;'"`()]*)?)*\s*,[^\s"'`]*/gi;
+
 const scrubAddressParts = (text) => {
   let result = text
+    .replace(DATA_URL_IN_TEXT, FILTERED)
     .replace(USER_INFO, "$1$2")
     .replace(USER_INFO_JSON_AT, "$1$2")
     .replace(USER_INFO_PERCENT_AT, "$1$2")
@@ -608,7 +631,11 @@ const scrubAddressParts = (text) => {
  * are not recorded. A value that is not a string is returned unchanged.
  */
 export function scrubProtocolUrl(value) {
-  const result = scrubSignInUrl(value);
+  if (typeof value !== "string") return value;
+  const normalized = value.includes("&#")
+    ? decodeNumericHtmlEntities(value)
+    : value;
+  const result = scrubSignInUrl(normalized);
   if (typeof result !== "string" || result === FILTERED) return result;
   return scrubAddressParts(scrubPageParams(result));
 }
@@ -988,15 +1015,20 @@ const REPLAY_URL_FIELDS = [
 const CONSOLE_STRING_LIMIT = 4096;
 // Console formatting can join URLs without whitespace. Stop at list/query
 // delimiters or a new scheme rather than parsing the list as a single URL.
+// Keep `[` and `]` inside path filenames so a bracketed filename does not
+// truncate the URL match early.
 const CONSOLE_URL =
-  /(?:https?:\/\/|\/)(?:(?!https?:\/\/)[^\s"'<>`,;|()[\]{}?#&=])*/gi;
+  /(?:https?:\/\/|\/)(?:(?!https?:\/\/)[^\s"'<>`,;|(){}?#&=])*/gi;
 
 function shouldDropConsoleString(value) {
   if (typeof value !== "string") return false;
   if (value.length > CONSOLE_STRING_LIMIT) return true;
-  if (isBlockedReplayUrl(value)) return true;
+  const normalized = value.includes("&#")
+    ? decodeNumericHtmlEntities(value)
+    : value;
+  if (isBlockedReplayUrl(normalized)) return true;
   let candidates = 0;
-  for (const [url] of value.matchAll(CONSOLE_URL)) {
+  for (const [url] of normalized.matchAll(CONSOLE_URL)) {
     if (++candidates > 20 || isBlockedReplayUrl(url)) return true;
     // Without a delimiter a second root-relative path is ambiguous.
     if (/\/(?:auth(?:\/|$)|shared\/[^/])/i.test(decodeOnce(url))) return true;
