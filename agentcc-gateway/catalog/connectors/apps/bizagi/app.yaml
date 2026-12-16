@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "bizagi"
-version: "1.0.0"
+version: "1.0.1"
 name: "Bizagi"
 description: "Low-code BPMN process automation engine orchestrating enterprise cases and tasks."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://help.bizagi.com"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://help.bizagi.com"

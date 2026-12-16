@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "azure-cloud-mcp"
-version: "1.0.0"
+version: "1.0.1"
 name: "Microsoft Azure MCP Server"
 description: "Microsoft Azure remote MCP server for inspecting subscriptions, resource groups, AKS, and storage."
 vendor:
@@ -23,7 +23,8 @@ tags:
 docsUrl: "https://learn.microsoft.com/en-us/azure/developer/azure-mcp-server/"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://learn.microsoft.com/en-us/azure/developer/azure-mcp-server/"
