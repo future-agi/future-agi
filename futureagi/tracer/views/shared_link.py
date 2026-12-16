@@ -153,16 +153,29 @@ class SharedLinkViewSet(BaseModelViewSetMixin, ModelViewSet):
         organization = get_request_organization(request)
         workspace = getattr(request, "workspace", None)
 
-        if (
-            organization is None
-            or reads_no_workspace_rows(request)
-            or not _shared_resource_exists(
-                data["resource_type"],
-                data["resource_id"],
-                organization,
-                workspace,
+        trace_project_id = None
+        if data["resource_type"] == ResourceType.TRACE.value:
+            if organization is not None and not reads_no_workspace_rows(request):
+                try:
+                    trace_project_id = _get_shared_trace_project_id(
+                        data["resource_id"], organization, workspace
+                    )
+                except (TypeError, ValueError, ValidationError):
+                    trace_project_id = None
+            resource_exists = trace_project_id is not None
+        else:
+            resource_exists = (
+                organization is not None
+                and not reads_no_workspace_rows(request)
+                and _shared_resource_exists(
+                    data["resource_type"],
+                    data["resource_id"],
+                    organization,
+                    workspace,
+                )
             )
-        ):
+
+        if not resource_exists:
             return self._gm.not_found("Shared resource not found")
 
         if data.get(
@@ -177,6 +190,7 @@ class SharedLinkViewSet(BaseModelViewSetMixin, ModelViewSet):
         link = SharedLink.objects.create(
             resource_type=data["resource_type"],
             resource_id=data["resource_id"],
+            trace_project_id=trace_project_id,
             access_type=data.get("access_type", AccessType.RESTRICTED),
             expires_at=data.get("expires_at"),
             created_by=request.user,
@@ -666,11 +680,28 @@ def _resolve_resource(link):
             # One wall for the reads of the link, as the trace detail keeps one
             # for its own: the version evidence read takes what is left of it.
             read_deadline = ReadDeadline.start(TRACE_DETAIL_DEADLINE_MS)
-            project_id = _get_shared_trace_project_id(
-                trace_id,
-                link.organization,
-                link.workspace,
-            )
+            if link.trace_project_id is not None:
+                project_id = _resolve_bound_shared_trace_project_id(
+                    trace_id,
+                    link.trace_project_id,
+                    link.organization,
+                    link.workspace,
+                )
+            else:
+                project_id = _get_shared_trace_project_id(
+                    trace_id,
+                    link.organization,
+                    link.workspace,
+                )
+                if project_id:
+                    try:
+                        bound_uuid = uuid.UUID(str(project_id))
+                    except (TypeError, ValueError):
+                        bound_uuid = None
+                    if bound_uuid is not None:
+                        SharedLink.objects.filter(
+                            pk=link.pk, trace_project_id__isnull=True
+                        ).update(trace_project_id=bound_uuid)
             if not project_id:
                 return None
 
@@ -1060,6 +1091,35 @@ def _get_shared_trace_project_id(resource_id, organization, workspace):
         str(row["project_id"]) for row in rows if not row.get("latest_is_deleted")
     }
     return live_projects.pop() if len(live_projects) == 1 else None
+
+
+def _resolve_bound_shared_trace_project_id(
+    resource_id, pinned_project_id, organization, workspace
+):
+    """Return ``pinned_project_id`` if it is in scope and holds live spans."""
+    from tracer.models.project import Project
+    from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
+    from tracer.services.clickhouse.v2.trace_detail_reads import (
+        TraceDetailReadBuilder,
+    )
+
+    trace_id = str(uuid.UUID(str(resource_id)))
+    pinned_str = str(uuid.UUID(str(pinned_project_id)))
+    in_scope = (
+        Project.no_workspace_objects.filter(id=pinned_str, organization=organization)
+        .filter(_workspace_scope_q(workspace, "workspace"))
+        .exists()
+    )
+    if not in_scope:
+        return None
+    query, params = TraceDetailReadBuilder(
+        project_ids=[pinned_str], trace_id=trace_id
+    ).build_identity_query()
+    rows = V2AnalyticsQueryService().execute_ch_query(query, params).data or []
+    live_projects = {
+        str(row["project_id"]) for row in rows if not row.get("latest_is_deleted")
+    }
+    return pinned_str if pinned_str in live_projects else None
 
 
 def _shared_trace_version_evidence(project_id, trace_id, deadline):
