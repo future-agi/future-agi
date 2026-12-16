@@ -34,6 +34,7 @@ from agentcc.services.url_safety import (
 )
 from agentcc.views.provider_credential import (
     AgentccProviderCredentialViewSet,
+    ModelListing,
     _join_api_endpoint,
 )
 from conftest import WorkspaceAwareAPIClient
@@ -48,6 +49,12 @@ _PUSH_TARGET = (
 _GATEWAY_PUSH_TARGET = (
     "agentcc.views.gateway.AgentccGatewayViewSet._push_current_config"
 )
+
+
+def _partial_listing(ids):
+    listing = ModelListing(ids)
+    listing.complete = False
+    return listing
 
 
 def _service_account_json(indent=None):
@@ -232,6 +239,52 @@ class TestAgentccProviderCredentialOrganizationIsolation:
             "google",
             None,
         )
+
+    @pytest.mark.parametrize(
+        "listing, stored",
+        [
+            (ModelListing(["gpt-6", "gpt-6-sol"]), True),
+            (_partial_listing(["gpt-6"]), False),
+            (http_requests.HTTPError("listing failed"), False),
+        ],
+    )
+    def test_fetch_models_stores_only_a_complete_listing(
+        self, secondary_org_context, secondary_org_client, listing, stored
+    ):
+        org_b, _ = secondary_org_context
+        cred = AgentccProviderCredential.no_workspace_objects.create(
+            organization=org_b,
+            provider_name="openai",
+            display_name="Org B OpenAI",
+            encrypted_credentials=CredentialManager.encrypt({"api_key": "sk-org-b"}),
+            base_url="https://api.org-b.example/v1",
+            api_format="openai",
+            extra_config={"discovered_models": ["gpt-5"]},
+        )
+        fetch = (
+            {"side_effect": listing}
+            if isinstance(listing, Exception)
+            else {"return_value": listing}
+        )
+        with patch(
+            "agentcc.views.provider_credential.AgentccProviderCredentialViewSet._fetch_models_from_provider",
+            **fetch,
+        ):
+            response = secondary_org_client.post(
+                "/agentcc/provider-credentials/fetch_models/",
+                {"provider_name": "openai"},
+                format="json",
+            )
+
+        cred.refresh_from_db()
+        if stored:
+            assert response.status_code == 200, response.json()
+            assert cred.extra_config["discovered_models"] == ["gpt-6", "gpt-6-sol"]
+            assert cred.extra_config["models_catalog_authoritative"] is True
+        else:
+            # A partial or failed listing never replaces the stored catalog,
+            # so bundled ids it would hide stay choosable.
+            assert cred.extra_config == {"discovered_models": ["gpt-5"]}
 
     def test_fetch_models_returns_bad_request_when_saved_credential_cannot_decrypt(
         self, secondary_org_context, secondary_org_client

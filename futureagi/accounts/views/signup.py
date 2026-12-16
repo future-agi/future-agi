@@ -1360,8 +1360,8 @@ def reset_password_confirm(request, uidb64, token):
         if auth_token_obj.auth_origin == "saml":
             return _gm.forbidden_response("Invalid token.")
 
-        if new_password != repeat_password:
-            return _gm.bad_request("Passwords do not match.")
+        if str(user_id) != str(user.id):
+            return _gm.forbidden_response("Invalid token.")
 
         lifetime = timedelta(minutes=PASSWORD_RESET_TOKEN_EXPIRATION_MINUTES)
         if (
@@ -1371,8 +1371,8 @@ def reset_password_confirm(request, uidb64, token):
         ):
             return _gm.forbidden_response("Token has expired.")
 
-        if str(user_id) != str(user.id):
-            return _gm.forbidden_response("Invalid token.")
+        if new_password != repeat_password:
+            return _gm.bad_request("Passwords do not match.")
 
         with transaction.atomic():
             # Recheck the account under the same user-first lock used by pair
@@ -1385,6 +1385,14 @@ def reset_password_confirm(request, uidb64, token):
             if not user.is_active or _signs_in_with_sso(user):
                 AuthToken.objects.filter(id=auth_token_obj.id).update(is_active=False)
                 return _gm.forbidden_response("Invalid token.")
+
+            if not AuthToken.objects.filter(
+                id=auth_token_obj.id,
+                user=user,
+                is_active=True,
+                last_used_at__gt=timezone.now() - lifetime,
+            ).exists():
+                return _gm.forbidden_response("Token has expired.")
 
             try:
                 validate_password(new_password, user=user)

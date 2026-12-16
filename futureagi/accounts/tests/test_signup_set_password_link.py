@@ -279,6 +279,53 @@ class TestWelcomeLinkSetsThePassword:
         user.refresh_from_db()
         assert check_password(NEW_PASSWORD, user.password)
 
+    @pytest.mark.parametrize(
+        "new_password, repeat_password",
+        [
+            ("Different-Pass-1!", "Mismatch-Pass-2!"),
+            ("short", "short"),
+            (NEW_PASSWORD, NEW_PASSWORD),
+        ],
+    )
+    def test_expired_setup_link_is_rejected_before_password_checks(
+        self,
+        api_client,
+        django_capture_on_commit_callbacks,
+        new_password,
+        repeat_password,
+    ):
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        from accounts.models.auth_token import AuthToken
+        from accounts.views.signup import PASSWORD_RESET_TOKEN_EXPIRATION_MINUTES
+
+        user, _ = _signup_without_password(
+            "expired-link-owner@example.com", django_capture_on_commit_callbacks
+        )
+        mail.outbox = []
+        _send_welcome(user)
+        uidb64, token = LINK_RE.search(mail.outbox[0].alternatives[0][0]).groups()
+
+        AuthToken.objects.filter(user=user).update(
+            last_used_at=timezone.now()
+            - timedelta(minutes=PASSWORD_RESET_TOKEN_EXPIRATION_MINUTES + 1)
+        )
+
+        with patch(
+            "accounts.views.signup.check_password",
+            side_effect=AssertionError("password check ran on expired link"),
+        ):
+            response = api_client.post(
+                f"/accounts/password-reset-confirm/{uidb64}/{token}/",
+                {"new_password": new_password, "repeat_password": repeat_password},
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_403_FORBIDDEN
+        assert "expired" in response.content.decode().lower()
+
 
 @pytest.mark.django_db
 def test_gcp_marketplace_signup_has_unusable_password_and_ids_only():
