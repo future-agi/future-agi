@@ -124,7 +124,7 @@ def _configured_levels(organization_id):
     ).first()
     if config is None:
         return False, 0, {}
-    budgets = BudgetsConfig._normalize_input_aliases(config.budgets or {})
+    budgets = BudgetsConfig._normalize_input_aliases(config.budgets or {})  # type: ignore[operator]
     if not isinstance(budgets, dict):
         return False, 0, {}
     revision = budgets.get("policy_revision")
@@ -135,7 +135,7 @@ def _configured_levels(organization_id):
         for identity, cap in caps.items() if isinstance(caps, dict) else ():
             if not isinstance(cap, dict):
                 continue
-            cap = AdmissionCapConfig._normalize_input_aliases(dict(cap))
+            cap = AdmissionCapConfig._normalize_input_aliases(dict(cap))  # type: ignore[operator]
             activated = cap.get("activated_at")
             levels[prefix + str(identity)] = (
                 usd_to_micros(cap.get("limit")),

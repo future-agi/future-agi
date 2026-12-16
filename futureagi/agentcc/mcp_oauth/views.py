@@ -50,7 +50,7 @@ def _no_frames(response):
 
 class _Redirect(HttpResponseRedirect):
     # A client's redirect URI may use its own app scheme (cursor://, vscode://).
-    allowed_schemes = None
+    allowed_schemes: list[str] = []
 
     def __init__(self, url):
         self.allowed_schemes = [url.split(":", 1)[0]]

@@ -3,4 +3,4 @@
 Stage, promote and abort. Included ahead of the router in agentcc/urls.py.
 """
 
-urlpatterns = []
+urlpatterns: list = []

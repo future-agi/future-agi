@@ -148,7 +148,7 @@ class _SIEMView(APIView):
 
 
 def _counts(organization):
-    counts = {}
+    counts: dict = {}
     rows = (
         AgentccSIEMDelivery.objects.filter(
             organization=organization, status__in=[Status.PENDING, Status.DEAD_LETTER]
@@ -295,7 +295,7 @@ class SIEMDeliveryListView(_SIEMView):
 
 
 class _SIEMDeliveryActionView(_SIEMView):
-    operation = None
+    operation: str = ""
 
     def _act(self, request, pk):
         delivery = self._delivery(request, pk)

@@ -16,6 +16,9 @@ on that one thread in order. Django closes the response there too
 when the browser leaves mid-read, the close runs as soon as that read returns.
 """
 
+from collections.abc import Iterator
+from typing import cast
+
 from asgiref.sync import sync_to_async
 from django.http import StreamingHttpResponse
 
@@ -37,7 +40,7 @@ class EventStreamResponse(StreamingHttpResponse):
         self["X-Accel-Buffering"] = "no"
 
     async def __aiter__(self):
-        pieces = iter(self.streaming_content)
+        pieces = iter(cast(Iterator[bytes], self.streaming_content))
         read = sync_to_async(_next_piece, thread_sensitive=True)
         try:
             while (piece := await read(pieces)) is not _END:

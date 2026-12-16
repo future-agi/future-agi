@@ -4,4 +4,4 @@ Billing summary and margin, agents, failures, health series, reports and runs.
 Included ahead of the router in agentcc/urls.py.
 """
 
-urlpatterns = []
+urlpatterns: list = []

@@ -87,10 +87,13 @@ class AgentccManagedModelsViewSet(ViewSet):
                 balance_usd=credits.get("balance_usd"),
             )
         except GatewayClientError as e:
+            # .code is the managed error code of the Omega 1.0 gateway client
+            # error, which this branch's GatewayClientError does not have yet.
+            code = e.code  # type: ignore[attr-defined]
             logger.info(
-                "managed_models_unavailable", code=e.code, status_code=e.status_code
+                "managed_models_unavailable", code=code, status_code=e.status_code
             )
-            if not (e.status_code == 404 and e.code == "managed_models_disabled"):
+            if not (e.status_code == 404 and code == "managed_models_disabled"):
                 return _gateway_error_response(e)
         return self._gm.success_response(result)
 
@@ -118,7 +121,8 @@ class AgentccManagedModelsViewSet(ViewSet):
                 # no managed providers. That answer is not cached, so the
                 # catalog comes back with the status; an unreachable gateway
                 # stays an error the console retries.
-                if e.status_code == 404 and e.code == "managed_models_disabled":
+                code = e.code  # type: ignore[attr-defined]
+                if e.status_code == 404 and code == "managed_models_disabled":
                     return self._gm.success_response(disabled_catalog())
                 return _gateway_error_response(e)
             if isinstance(data, dict) and "markup_percent" in data:

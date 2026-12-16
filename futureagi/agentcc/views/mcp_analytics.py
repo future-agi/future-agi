@@ -12,6 +12,7 @@ import math
 import statistics
 from collections import Counter, defaultdict
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 from django.db.models import Q
 from django.utils import timezone
@@ -31,6 +32,7 @@ from agentcc.services.attribution_enrichment import (
     resolve_users,
     user_info_for,
 )
+from tfc.utils.api_errors import build_error_envelope
 
 _RECENT_CALLS_LIMIT = 50
 _GUARDRAIL_DENIED_BY = frozenset({"guardrail", "policy", "dlp"})
@@ -42,10 +44,8 @@ _ERROR_OUTCOMES = frozenset({"error", "is_error", "timeout", "cancelled"})
 
 
 def _error_response(http_status, code, message):
-    resp = Response(
-        {"error": {"code": code, "message": message}},
-        status=http_status,
-    )
+    body = build_error_envelope(message, status_code=http_status, code=code)
+    resp = Response(body, status=http_status)
     resp["Cache-Control"] = "no-store"
     return resp
 
@@ -347,7 +347,7 @@ def _build_time_buckets(matched, range_key, now):
         slots = [end_slot - step * (count - 1 - i) for i in range(count)]
         label_fmt = "%b %d"
 
-    buckets_map = {
+    buckets_map: dict[datetime, dict[str, Any]] = {
         slot: {
             "calls": 0,
             "success": 0,
@@ -577,7 +577,7 @@ class MCPAnalyticsView(APIView):
         summary_users = set()
         summary_keys = set()
 
-        app_buckets = defaultdict(
+        app_buckets: defaultdict[Any, dict[str, Any]] = defaultdict(
             lambda: {
                 "name": "",
                 "scope": "workspace",
@@ -591,7 +591,7 @@ class MCPAnalyticsView(APIView):
                 "api_keys": set(),
             }
         )
-        user_buckets = defaultdict(
+        user_buckets: defaultdict[Any, dict[str, Any]] = defaultdict(
             lambda: {
                 "calls": 0,
                 "success": 0,
@@ -602,7 +602,7 @@ class MCPAnalyticsView(APIView):
                 "last_called_at": None,
             }
         )
-        key_buckets = defaultdict(
+        key_buckets: defaultdict[Any, dict[str, Any]] = defaultdict(
             lambda: {
                 "calls": 0,
                 "success": 0,
@@ -613,7 +613,7 @@ class MCPAnalyticsView(APIView):
                 "last_called_at": None,
             }
         )
-        client_buckets = defaultdict(
+        client_buckets: defaultdict[Any, dict[str, Any]] = defaultdict(
             lambda: {
                 "calls": 0,
                 "success": 0,

@@ -42,6 +42,7 @@ def _bound(raw, flag):
     if moment is None and day is None:
         raise CommandError(f"{flag} takes an ISO date or datetime, got {raw!r}")
     if moment is None:
+        assert day is not None
         moment = datetime.combine(day, datetime.min.time())
     return moment if moment.tzinfo else moment.replace(tzinfo=UTC)
 

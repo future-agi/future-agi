@@ -12,6 +12,7 @@ the push is retried on the next issue after a short pause, and
 
 import json
 import secrets
+from typing import cast
 
 import jwt
 import structlog
@@ -38,9 +39,9 @@ PRIVATE_MEMBERS = {"d", "p", "q", "dp", "dq", "qi", "k", "oth"}
 
 
 def _public_jwk(private_key, kid: str) -> dict:
-    jwk = ECAlgorithm.to_jwk(private_key.public_key())
-    jwk = json.loads(jwk) if isinstance(jwk, str) else dict(jwk)
-    jwk = {k: v for k, v in jwk.items() if k not in PRIVATE_MEMBERS}
+    raw = ECAlgorithm.to_jwk(private_key.public_key())
+    parsed: dict = json.loads(raw) if isinstance(raw, str) else dict(raw)
+    jwk = {k: v for k, v in parsed.items() if k not in PRIVATE_MEMBERS}
     jwk.update({"kid": kid, "use": "sig", "alg": config.SIGNING_ALG})
     return jwk
 
@@ -114,8 +115,11 @@ def push_payload() -> dict:
 
 def sign(claims: dict) -> str:
     key = ensure_active_key()
-    private_key = serialization.load_pem_private_key(
-        decrypt_token(key.encrypted_private).encode(), password=None
+    private_key = cast(
+        ec.EllipticCurvePrivateKey,
+        serialization.load_pem_private_key(
+            decrypt_token(key.encrypted_private).encode(), password=None
+        ),
     )
     return jwt.encode(
         claims, private_key, algorithm=config.SIGNING_ALG, headers={"kid": key.kid}
