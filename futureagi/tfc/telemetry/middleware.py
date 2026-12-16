@@ -224,6 +224,12 @@ def _parse_json_body(body: bytes, max_size: int = DEFAULT_MAX_BODY_SIZE) -> dict
         return None
 
 
+def _mask_body(body: Any) -> Any:
+    if isinstance(body, list):
+        return [_mask_sensitive(item, 0) for item in body[:DEFAULT_MAX_ITEMS]]
+    return _mask_sensitive(body)
+
+
 def _mask_sensitive(data: Any, depth: int = 0) -> Any:
     """Recursively mask sensitive fields and credential URLs in captured bodies."""
     if isinstance(data, str):
@@ -238,7 +244,6 @@ def _mask_sensitive(data: Any, depth: int = 0) -> Any:
 
     if not isinstance(data, dict):
         return data
-
     if depth > 3:
         return {"__truncated__": True}
 
@@ -253,13 +258,16 @@ def _mask_sensitive(data: Any, depth: int = 0) -> Any:
         "apikey",
         "authorization",
         "_values",
+        "email",
+        "full_name",
+        "fullname",
     }
-    masked = {}
+    masked: dict[str, Any] = {}
 
     for key, value in data.items():
-        key_lower = key.lower()
-        if key_lower in ("env", "environment") or any(
-            s in key_lower for s in sensitive
+        normalized_key = key.lower().replace("-", "_")
+        if normalized_key in ("env", "environment") or any(
+            s in normalized_key for s in sensitive
         ):
             masked[key] = "[REDACTED]"
         elif isinstance(value, (dict, list, str)):
@@ -278,7 +286,7 @@ class OTelContextMiddleware:
     - Request body (JSON/form data)
     - Query parameters
     - Headers (safe ones only)
-    - User context (id, email, org)
+    - User context (id, org)
     - Response body (on errors)
     - Timing information
     """
@@ -417,8 +425,7 @@ class OTelContextMiddleware:
         if "application/json" in content_type:
             body = _parse_json_body(request.body, self.max_body_size)
             if body:
-                body = _mask_sensitive(body)
-                span.set_attribute("http.request.body", _safe_json(body))
+                span.set_attribute("http.request.body", _safe_json(_mask_body(body)))
 
         elif (
             "application/x-www-form-urlencoded" in content_type
@@ -481,7 +488,7 @@ class OTelContextMiddleware:
         if "application/json" in content_type:
             body = _parse_json_body(response.content, self.max_body_size)
             if body:
-                span.set_attribute("http.response.body", _safe_json(body))
+                span.set_attribute("http.response.body", _safe_json(_mask_body(body)))
         elif is_error:
             # For errors, capture text
             try:
@@ -500,9 +507,6 @@ class OTelContextMiddleware:
         user = request.user
 
         span.set_attribute("enduser.id", str(user.id))
-
-        if hasattr(user, "email") and user.email:
-            span.set_attribute("enduser.email", user.email)
 
         # Organization context
         org_id = None
@@ -524,16 +528,12 @@ class OTelContextMiddleware:
         # Also set via helper for consistency
         set_user_context(
             user_id=user.id,
-            user_email=getattr(user, "email", None),
             organization_id=org_id,
             organization_name=org_name,
         )
 
-        # Bind to structlog
-        structlog.contextvars.bind_contextvars(
-            user_id=str(user.id),
-            user_email=getattr(user, "email", None),
-        )
+        # Bind to structlog (account id only, never email)
+        structlog.contextvars.bind_contextvars(user_id=str(user.id))
 
     def _extract_headers(self, request: HttpRequest) -> dict:
         """Extract safe headers from request."""
