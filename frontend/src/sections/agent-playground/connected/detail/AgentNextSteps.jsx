@@ -437,7 +437,11 @@ export default function AgentNextSteps({ agent }) {
         : project.hasTraces !== false));
   const provider = agent.source ?? agent.provider;
   const envs = environments.data ?? [];
-  const envDone = agent.environmentCount > 0;
+  const envCount = environments.data ? envs.length : agent.environmentCount;
+  const envDone = environments.data
+    ? envs.some((e) => e.status === "ready" || e.lastRun)
+    : agent.environmentCount > 0;
+  const envPending = !envDone && envCount > 0;
   const busy = link.isPending || observability.isPending;
 
   useEffect(() => {
@@ -690,31 +694,40 @@ export default function AgentNextSteps({ agent }) {
 
   // One primary button for the whole card: the first undone step with an action.
   const primaryStep =
-    !tracesDone && traces?.action ? "traces" : !envDone ? "environment" : null;
+    !tracesDone && traces?.action
+      ? "traces"
+      : !envDone && !envPending
+        ? "environment"
+        : null;
 
-  const environment = envDone
+  const viewEnvironments = () =>
+    navigate(`${agentDetailPath(agent.id, "environments")}${search}`);
+
+  const environment = envPending
     ? {
-        title: envs.length
-          ? `${envs[0].name}${envs.length > 1 ? ` +${envs.length - 1} more` : ""}`
-          : `${agent.environmentCount} environment${agent.environmentCount === 1 ? "" : "s"}`,
-        body: "Environment · scenarios run against simulated tools, data and callers",
-        action: {
-          label: "View environments",
-          onClick: () =>
-            navigate(`${agentDetailPath(agent.id, "environments")}${search}`),
-        },
+        title: `${envCount} environment${envCount === 1 ? "" : "s"} not ready yet`,
+        body: "Environment · approve or finish building it before scenarios can run",
+        action: { label: "Review environments", onClick: viewEnvironments },
       }
-    : {
-        title: "Build an environment",
-        body: "Run scenarios against simulated tools, data and callers, and let Epoch try fixes.",
-        actionNode: (
-          <BuildEnvironmentButton
-            agent={agent}
-            canEdit={canEditRole}
-            primary={primaryStep === "environment"}
-          />
-        ),
-      };
+    : envDone
+      ? {
+          title: envs.length
+            ? `${envs[0].name}${envs.length > 1 ? ` +${envs.length - 1} more` : ""}`
+            : `${agent.environmentCount} environment${agent.environmentCount === 1 ? "" : "s"}`,
+          body: "Environment · scenarios run against simulated tools, data and callers",
+          action: { label: "View environments", onClick: viewEnvironments },
+        }
+      : {
+          title: "Build an environment",
+          body: "Run scenarios against simulated tools, data and callers, and let Epoch try fixes.",
+          actionNode: (
+            <BuildEnvironmentButton
+              agent={agent}
+              canEdit={canEditRole}
+              primary={primaryStep === "environment"}
+            />
+          ),
+        };
 
   const copy = confirming && CONFIRM[confirming];
 
