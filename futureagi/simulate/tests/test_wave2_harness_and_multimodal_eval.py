@@ -407,9 +407,23 @@ def test_d6_skips_benchmark_run_repeats_when_policy_endpoint_set() -> None:
         id="env-1",
         organization_id="org-1",
         workspace_id="ws-1",
-        payload={},
+        payload={"metadata": {"authoring_object_key": "snap/key.tar.gz"}},
+        environment_id=None,
+        state=hosted_harness.HostedHarnessJob.State.COMPLETED,
+        run_test=None,
+        run_test_id="rt-1",
+        stage_outputs=[],
     )
     with (
+        patch.object(
+            hosted_harness.HostedHarnessJob.no_workspace_objects,
+            "filter",
+            return_value=MagicMock(first=MagicMock(return_value=None)),
+        ),
+        patch(
+            "simulate.services.harness_usage.resolve_run_limit",
+            return_value=None,
+        ),
         patch(
             "simulate.services.public_benchmarks.enforce_benchmark_run_repeats"
         ) as mock_enforce,
@@ -424,6 +438,7 @@ def test_d6_skips_benchmark_run_repeats_when_policy_endpoint_set() -> None:
                 env,
                 scenario_keys=["t1"],
                 trials=1,
+                idempotency_key="idem-d6",
                 extra_metadata={
                     "policy_endpoint": {"base_url": "https://t.example/v1"}
                 },
@@ -458,7 +473,6 @@ def test_evaluation_harnesses_sorted_canonically_for_order_insensitive_dedupe() 
         test_keys=["t1", "t2", "t3"],
         release={},
     )
-    req = SimpleNamespace(headers={})
     for names in (["codex", "opencode"], ["opencode", "codex"]):
         body = {
             "mode": rl_evaluations.HOSTED_AGENT,
@@ -500,7 +514,12 @@ def test_evaluation_harnesses_sorted_canonically_for_order_insensitive_dedupe() 
         ):
             mock_atomic.return_value.__enter__.return_value = None
             mock_atomic.return_value.__exit__.return_value = False
-            ev, created = rl_evaluations.start_evaluation(req, body)
+            ev, created = rl_evaluations.start_evaluation(
+                body,
+                organization=target.organization,
+                workspace=target.workspace,
+                api_key=SimpleNamespace(id="key-1"),
+            )
         assert ev is existing_eval
         assert created is False
 
@@ -523,11 +542,12 @@ def test_hosted_counts_prefers_assigned_harness_over_unknown_reported() -> None:
                 }
             }
         },
-        executions=MagicMock(),
+        scenario_executions=MagicMock(),
     )
     exec_row = SimpleNamespace(
         scenario_key="t1",
-        trial_index=0,
+        source_scenario=SimpleNamespace(scenario_key="t1"),
+        trial_index=1,
         receipt=SimpleNamespace(
             status="passed",
             body={
@@ -543,7 +563,7 @@ def test_hosted_counts_prefers_assigned_harness_over_unknown_reported() -> None:
             },
         ),
     )
-    run.executions.select_related.return_value.order_by.return_value = [exec_row]
+    run.scenario_executions.select_related.return_value = [exec_row]
     evaluation = SimpleNamespace(
         run=run,
         harnesses=["codex"],
@@ -552,7 +572,7 @@ def test_hosted_counts_prefers_assigned_harness_over_unknown_reported() -> None:
         state="completed",
         locked_version_id=None,
     )
-    counts = rl_evaluations._hosted_counts(evaluation, live=False)
+    counts = rl_evaluations._hosted_counts(evaluation)
     assert len(counts.harness_episodes) == 1
     assert counts.harness_episodes[0]["harness"] == "codex"
 

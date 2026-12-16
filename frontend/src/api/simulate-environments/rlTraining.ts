@@ -1,13 +1,45 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiPath } from "src/api/contracts/api-surface";
+import type {
+  RlUiAttemptListApi,
+  RlUiAttemptRowApi,
+  RlUiByRoundApi,
+  RlUiCompareApi,
+  RlUiCompareCountsApi,
+  RlUiCompareHeadlineApi,
+  RlUiCompareHeldOutApi,
+  RlUiCompareRunApi,
+  RlUiHeldOutApi,
+  RlUiHeldOutListApi,
+  RlUiHeldOutStartRequestApi,
+  RlUiHeldOutSummaryApi,
+  RlUiLockRefApi,
+  RlUiRunDetailApi,
+  RlUiRunHeldOutItemApi,
+  RlUiRunListApi,
+  RlUiRunRowApi,
+  RlUiRunTilesApi,
+} from "src/generated/api-contracts/api.schemas";
 import axiosInstance from "src/utils/axios";
 
-export interface RlUiLockRef {
-  id: string;
-  label: string;
-  locked_at: string;
-  unlocked_at: string | null;
-}
+export type RlUiLockRef = RlUiLockRefApi;
+export type RlUiHeldOutSummary = RlUiHeldOutSummaryApi;
+export type RlUiRunRow = RlUiRunRowApi;
+export type RlUiRunListResponse = RlUiRunListApi;
+export type RlUiByRoundRow = RlUiByRoundApi;
+export type RlUiRunTiles = RlUiRunTilesApi;
+export type RlUiRunHeldOutItem = RlUiRunHeldOutItemApi;
+export type RlUiRunDetailResponse = RlUiRunDetailApi;
+export type RlUiHeldOutItem = RlUiHeldOutApi;
+export type RlUiHeldOutListResponse = RlUiHeldOutListApi;
+export type RlUiHeldOutStartPayload = RlUiHeldOutStartRequestApi;
+export type RlUiCompareHeldOut = RlUiCompareHeldOutApi;
+export type RlUiCompareRun = RlUiCompareRunApi;
+export type RlUiCompareHeadline = RlUiCompareHeadlineApi;
+export type RlUiCompareCounts = RlUiCompareCountsApi;
+export type RlUiCompareResponse = RlUiCompareApi;
+export type RlUiAttemptRow = RlUiAttemptRowApi;
+export type RlUiAttemptListResponse = RlUiAttemptListApi;
 
 export interface RlUiPerHarnessStats {
   graded: number;
@@ -17,206 +49,6 @@ export interface RlUiPerHarnessStats {
   pass_rate: number | null;
   pass_rate_wilson_95: [number, number] | null;
   mean_tool_calls: number | null;
-}
-
-export interface RlUiHeldOutSummary {
-  evaluation_id: string;
-  lock: string | null;
-  state: string;
-  checkpoint: string;
-  pass_rate: number | null;
-  ci95: [number, number] | null;
-  coverage_too_low: boolean;
-  harnesses?: string[];
-  per_harness?: Record<string, RlUiPerHarnessStats> | null;
-}
-
-export interface RlUiRunRow {
-  run_ref: string;
-  kind: string;
-  trains: "model" | "agent" | string;
-  name: string;
-  state: string;
-  lock: RlUiLockRef | null;
-  rounds: number;
-  last_checkpoint: string | null;
-  attempts: number;
-  scored: number;
-  passed: number;
-  not_scored: number;
-  training_pass_rate: number | null;
-  trend: number[];
-  credits: string | null;
-  credits_partial: boolean;
-  held_out: RlUiHeldOutSummary | null;
-  started_at: string;
-  ended_at: string | null;
-}
-
-export interface RlUiRunListResponse {
-  count: number;
-  named_count: number;
-  page: number;
-  page_size: number;
-  results: RlUiRunRow[];
-}
-
-export interface RlUiByRoundRow {
-  round: number | null;
-  date: string | null;
-  attempts: number;
-  scored: number;
-  passed: number;
-  pass_rate: number | null;
-  checkpoint: string | null;
-}
-
-export interface RlUiRunTiles {
-  training_pass_rate: number | null;
-  attempts: number;
-  not_scored: number;
-  credits: string | null;
-  credits_partial: boolean;
-}
-
-export interface RlUiRunHeldOutItem {
-  evaluation_id: string;
-  lock: string | null;
-  checkpoint: string;
-  state: string;
-  pass_rate: number | null;
-  ci95: [number, number] | null;
-  coverage_too_low: boolean;
-  harnesses?: string[];
-  per_harness?: Record<string, RlUiPerHarnessStats> | null;
-}
-
-export interface RlUiRunDetailResponse {
-  run_ref: string;
-  kind: string;
-  trains: "model" | "agent" | string;
-  name: string;
-  state: string;
-  lock: RlUiLockRef | null;
-  tiles: RlUiRunTiles;
-  by_round: RlUiByRoundRow[];
-  held_out: RlUiRunHeldOutItem[];
-}
-
-export interface RlUiHeldOutItem {
-  evaluation_id: string;
-  lock: string | null;
-  checkpoint: string;
-  trains: "model" | "agent" | string;
-  run_ref: string | null;
-  state: string;
-  auto_started: boolean;
-  total: number;
-  graded: number;
-  running: number;
-  waiting: number;
-  ungraded: number;
-  eta_seconds: number | null;
-  pass_rate: number | null;
-  ci95: [number, number] | null;
-  coverage_too_low: boolean;
-  harnesses?: string[];
-  per_harness?: Record<string, RlUiPerHarnessStats> | null;
-  mean_reward?: number | null;
-  started_at: string;
-  ended_at: string | null;
-}
-
-export interface RlUiHeldOutListResponse {
-  count: number;
-  page: number;
-  page_size: number;
-  results: RlUiHeldOutItem[];
-}
-
-export interface RlUiHeldOutStartPayload {
-  checkpoint: string;
-  trains: "model" | "agent";
-  trials?: number;
-  run_ref?: string | null;
-  policy: {
-    base_url: string;
-    api_key: string;
-    model?: string;
-  };
-  agent_prompt?: string;
-}
-
-export interface RlUiCompareHeldOut {
-  checkpoint: string;
-  pass_rate: number | null;
-  ci95: [number, number] | null;
-}
-
-export interface RlUiCompareRun {
-  run_ref: string;
-  name: string;
-  held_out: RlUiCompareHeldOut | null;
-  training_pass_rate: number | null;
-}
-
-export interface RlUiCompareHeadline {
-  basis: string;
-  baseline: string;
-  delta: number | null;
-  verdict: string;
-  training: {
-    delta: number | null;
-    verdict: string;
-  };
-}
-
-export interface RlUiCompareCounts {
-  better: number;
-  worse: number;
-  same: number;
-  too_few: number;
-}
-
-export interface RlUiCompareResponse {
-  runs: RlUiCompareRun[];
-  headline: RlUiCompareHeadline;
-  counts: RlUiCompareCounts;
-  scenarios: Array<{
-    scenario: string;
-    title: string;
-    by_run: Array<{
-      run_ref: string;
-      pass_rate: number | null;
-      scored: number;
-    }>;
-  }>;
-}
-
-export interface RlUiAttemptRow {
-  attempt_ref: string;
-  kind: string;
-  number: number;
-  round: number | null;
-  checkpoint: string | null;
-  scenario: string;
-  title: string;
-  result: string;
-  reward: number | null;
-  status: string;
-  not_scored_reason: string | null;
-  steps: number;
-  credits: string | null;
-  opened_at: string | null;
-  finished_at: string | null;
-  harness?: string | null;
-}
-
-export interface RlUiAttemptListResponse {
-  count: number;
-  page: number;
-  page_size: number;
-  results: RlUiAttemptRow[];
 }
 
 export async function getRlTrainingRuns(

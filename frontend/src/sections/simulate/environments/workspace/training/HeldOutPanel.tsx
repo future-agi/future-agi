@@ -38,7 +38,7 @@ function formatPct(value: number | null | undefined): string {
   return `${(value * 100).toFixed(1)}%`;
 }
 
-function formatCi(ci95: [number, number] | null | undefined): string {
+function formatCi(ci95: number[] | null | undefined): string {
   if (!ci95 || ci95.length !== 2) return "—";
   return `${formatPct(ci95[0])} – ${formatPct(ci95[1])}`;
 }
@@ -94,7 +94,7 @@ export default function HeldOutPanel({
         checkpoint: checkpoint.trim(),
         trains,
         trials,
-        run_ref: runRef,
+        ...(runRef ? { run_ref: runRef } : {}),
         policy: {
           base_url: baseUrl.trim(),
           api_key: apiKey.trim(),

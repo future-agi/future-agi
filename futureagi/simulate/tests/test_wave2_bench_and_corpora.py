@@ -1458,15 +1458,16 @@ def test_byo_view_refuses_api_key_nondict_json_oversized_upload_and_name_shadow(
     assert resp_list.status_code == 400
 
     # 3. Case-insensitive system name shadowing refused with 409
-    HarnessEnvironmentRelease.no_workspace_objects.create(
-        organization=None,
-        name="Retail",
-        digest="sha256:" + "9" * 64,
-        object_key="releases/sys_retail.tar.gz",
-        manifest={"name": "Retail"},
-        tools=[],
-        policy={},
-    )
+    with harness_releases.owned_by_organization(None):
+        HarnessEnvironmentRelease.no_workspace_objects.create(
+            organization=None,
+            name="Retail",
+            digest="sha256:" + "9" * 64,
+            object_key="releases/sys_retail.tar.gz",
+            manifest={"name": "Retail"},
+            tools=[],
+            policy={},
+        )
     bundle_dir = tmp_path / "shadow_bundle"
     env_manifest = _make_sealed_env(bundle_dir / "environment", name="retail")
     _make_sealed_corpus_suite(

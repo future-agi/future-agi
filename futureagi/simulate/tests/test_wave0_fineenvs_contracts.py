@@ -97,12 +97,14 @@ def test_harness_corpus_source_license_and_soft_delete_constraints(
         name="fleurs_asr",
         digest="a" * 64,
         organization=organization,
+        manifest={},
     )
     suite_rel = HarnessSuiteRelease.objects.create(
         name="fleurs_asr",
         digest="b" * 64,
         environment=env_rel,
         organization=organization,
+        manifest={},
     )
 
     # Non-commercial without acknowledgement -> CheckConstraint blocks insert

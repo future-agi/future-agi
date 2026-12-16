@@ -39223,6 +39223,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
               type: "string",
             },
           },
+          error: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
         },
         responses: {
           400: {
@@ -39248,6 +39254,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
             },
           },
           state: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+          error: {
             required: false,
             schema: {
               type: "string",
@@ -39755,6 +39767,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
           400: {
             $ref: "#/definitions/SDKErrorResponse",
           },
+          404: {
+            $ref: "#/definitions/SDKErrorResponse",
+          },
+          429: {
+            $ref: "#/definitions/SDKErrorResponse",
+          },
           500: {
             $ref: "#/definitions/SDKErrorResponse",
           },
@@ -39776,6 +39794,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/SDKCICDEvaluationRunAcceptedResponse",
           },
           400: {
+            $ref: "#/definitions/SDKErrorResponse",
+          },
+          404: {
             $ref: "#/definitions/SDKErrorResponse",
           },
           500: {
@@ -43218,6 +43239,37 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
           503: {
             $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/harness-corpora/": {
+      post: {
+        operationId: "simulate_api_harness-corpora_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/HarnessCorpusRegisterRequest",
+        },
+        queryParameters: {},
+        responses: {
+          201: {
+            $ref: "#/definitions/HarnessCorpusRegisterResponse",
+          },
+          400: {
+            $ref: "#/definitions/RlAccessError",
+          },
+          403: {
+            $ref: "#/definitions/RlAccessError",
+          },
+          404: {
+            $ref: "#/definitions/RlAccessError",
+          },
+          409: {
+            $ref: "#/definitions/RlAccessError",
           },
           default: {
             $ref: "#/definitions/ManagementAPIErrorResponse",
@@ -76859,7 +76911,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
         description: {
           title: "Description",
           type: "string",
-          "x-nullable": true,
         },
         provider: {
           title: "Provider",
@@ -79936,7 +79987,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
         description: {
           title: "Description",
           type: "string",
-          "x-nullable": true,
         },
         provider: {
           title: "Provider",
@@ -84082,6 +84132,17 @@ export const OPENAPI_CONTRACT = Object.freeze({
           items: {
             $ref: "#/definitions/CICDEvaluationItem",
           },
+        },
+        thresholds: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/CICDThreshold",
+          },
+        },
+        baseline_version: {
+          title: "Baseline version",
+          type: "string",
+          minLength: 1,
         },
       },
     },
@@ -100993,6 +101054,83 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Size",
           type: "integer",
           minimum: 0,
+        },
+      },
+    },
+    HarnessCorpusRegisterRequest: {
+      required: ["provider", "bucket"],
+      type: "object",
+      properties: {
+        provider: {
+          title: "Provider",
+          type: "string",
+          enum: ["s3", "gcs", "minio", "hf"],
+        },
+        bucket: {
+          title: "Bucket",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+        endpoint: {
+          title: "Endpoint",
+          type: "string",
+          default: "",
+          maxLength: 2048,
+        },
+        region: {
+          title: "Region",
+          type: "string",
+          default: "",
+          maxLength: 64,
+        },
+        prefix: {
+          title: "Prefix",
+          type: "string",
+          default: "",
+          maxLength: 1024,
+        },
+        archive: {
+          title: "Archive",
+          type: "string",
+          readOnly: true,
+          "x-nullable": true,
+          format: "uri",
+        },
+        archive_b64: {
+          title: "Archive b64",
+          type: "string",
+          default: "",
+        },
+        credentials: {
+          title: "Credentials",
+          type: "object",
+          "x-nullable": true,
+        },
+        license_acknowledgement: {
+          title: "License acknowledgement",
+          type: "object",
+          "x-nullable": true,
+        },
+      },
+    },
+    HarnessCorpusRegisterResponse: {
+      required: ["environment", "suite", "source", "env_name"],
+      type: "object",
+      properties: {
+        environment: {
+          $ref: "#/definitions/HarnessCorpusReleaseRef",
+        },
+        suite: {
+          $ref: "#/definitions/HarnessCorpusReleaseRef",
+        },
+        source: {
+          $ref: "#/definitions/HarnessCorpusSourceSummary",
+        },
+        env_name: {
+          title: "Env name",
+          type: "string",
+          minLength: 1,
         },
       },
     },
@@ -120375,6 +120513,27 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
           "x-nullable": true,
         },
+        mean_reward: {
+          title: "Mean reward",
+          type: "number",
+          "x-nullable": true,
+        },
+        harnesses: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+          default: [],
+        },
+        per_harness: {
+          title: "Per harness",
+          type: "object",
+          additionalProperties: {
+            $ref: "#/definitions/RlEvaluationPerHarness",
+          },
+          "x-nullable": true,
+        },
         coverage_too_low: {
           title: "Coverage too low",
           type: "boolean",
@@ -120442,6 +120601,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Agent prompt",
           type: "string",
           maxLength: 8000,
+        },
+        harness: {
+          $ref: "#/definitions/RlHarness",
         },
       },
     },
@@ -120679,6 +120841,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
         policy: {
           $ref: "#/definitions/RlPolicy",
         },
+        harness: {
+          $ref: "#/definitions/RlHarness",
+        },
         training_run: {
           title: "Training run",
           type: "string",
@@ -120862,6 +121027,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Has log",
           type: "boolean",
         },
+        harness: {
+          title: "Harness",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
       },
     },
     RlUiAttemptList: {
@@ -121028,6 +121199,26 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Coverage too low",
           type: "boolean",
         },
+        harnesses: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        per_harness: {
+          title: "Per harness",
+          type: "object",
+          additionalProperties: {
+            $ref: "#/definitions/RlEvaluationPerHarness",
+          },
+          "x-nullable": true,
+        },
+        mean_reward: {
+          title: "Mean reward",
+          type: "number",
+          "x-nullable": true,
+        },
         started_at: {
           title: "Started at",
           type: "string",
@@ -121099,6 +121290,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Agent prompt",
           type: "string",
           maxLength: 8000,
+        },
+        harness: {
+          $ref: "#/definitions/RlHarness",
         },
       },
     },
@@ -121284,6 +121478,19 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         held_out: {
           $ref: "#/definitions/RlUiHeldOutSupport",
+        },
+        world_runtime: {
+          title: "World runtime",
+          type: "string",
+          "x-nullable": true,
+        },
+        unserved: {
+          title: "Unserved",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            minLength: 1,
+          },
         },
       },
     },
@@ -145356,6 +145563,33 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    CICDThreshold: {
+      required: ["eval_template"],
+      type: "object",
+      properties: {
+        eval_template: {
+          title: "Eval template",
+          type: "string",
+          minLength: 1,
+        },
+        min_pass_rate: {
+          title: "Min pass rate",
+          type: "number",
+          maximum: 100,
+          minimum: 0,
+        },
+        min_average_score: {
+          title: "Min average score",
+          type: "number",
+          minimum: 0,
+        },
+        max_regression: {
+          title: "Max regression",
+          type: "number",
+          minimum: 0,
+        },
+      },
+    },
     CallExecutionErrorLocalizerTask: {
       required: ["task_id", "eval_config_id", "status", "eval_result"],
       type: "object",
@@ -160584,6 +160818,70 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    HarnessCorpusReleaseRef: {
+      required: ["id", "name", "digest"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        digest: {
+          title: "Digest",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
+    HarnessCorpusSourceSummary: {
+      required: [
+        "id",
+        "provider",
+        "bucket",
+        "license_spdx",
+        "commercial_use",
+        "acknowledged_at",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        provider: {
+          title: "Provider",
+          type: "string",
+          minLength: 1,
+        },
+        bucket: {
+          title: "Bucket",
+          type: "string",
+          minLength: 1,
+        },
+        license_spdx: {
+          title: "License spdx",
+          type: "string",
+          minLength: 1,
+        },
+        commercial_use: {
+          title: "Commercial use",
+          type: "boolean",
+        },
+        acknowledged_at: {
+          title: "Acknowledged at",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
+    },
     HarnessDesignSourceSelection: {
       type: "object",
       properties: {
@@ -164557,6 +164855,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           maxLength: 128,
           minLength: 1,
+        },
+        cli_harness: {
+          $ref: "#/definitions/HarnessCliHarness",
         },
       },
       "x-nullable": true,
@@ -174444,6 +174745,53 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    RlEvaluationPerHarness: {
+      required: [
+        "graded",
+        "passed",
+        "failed",
+        "ungraded",
+        "pass_rate",
+        "pass_rate_wilson_95",
+        "mean_tool_calls",
+      ],
+      type: "object",
+      properties: {
+        graded: {
+          title: "Graded",
+          type: "integer",
+        },
+        passed: {
+          title: "Passed",
+          type: "integer",
+        },
+        failed: {
+          title: "Failed",
+          type: "integer",
+        },
+        ungraded: {
+          title: "Ungraded",
+          type: "integer",
+        },
+        pass_rate: {
+          title: "Pass rate",
+          type: "number",
+          "x-nullable": true,
+        },
+        pass_rate_wilson_95: {
+          type: "array",
+          items: {
+            type: "number",
+          },
+          "x-nullable": true,
+        },
+        mean_tool_calls: {
+          title: "Mean tool calls",
+          type: "number",
+          "x-nullable": true,
+        },
+      },
+    },
     RlEvaluationPerTask: {
       required: ["task_id", "trials", "passed", "failed", "ungraded"],
       type: "object",
@@ -174504,6 +174852,41 @@ export const OPENAPI_CONTRACT = Object.freeze({
           maxLength: 200,
         },
       },
+    },
+    RlHarness: {
+      required: ["names"],
+      type: "object",
+      properties: {
+        names: {
+          type: "array",
+          items: {
+            type: "string",
+            enum: ["opencode", "claude-code", "codex", "mini-swe-agent"],
+          },
+        },
+        max_calls: {
+          title: "Max calls",
+          type: "integer",
+          default: 17,
+          maximum: 100,
+          minimum: 1,
+        },
+        timeout_seconds: {
+          title: "Timeout seconds",
+          type: "integer",
+          default: 600,
+          maximum: 1800,
+          minimum: 60,
+        },
+        context_tokens: {
+          title: "Context tokens",
+          type: "integer",
+          default: 131072,
+          maximum: 1048576,
+          minimum: 8192,
+        },
+      },
+      "x-nullable": true,
     },
     RlPolicyView: {
       required: ["base_url"],
@@ -174601,6 +174984,23 @@ export const OPENAPI_CONTRACT = Object.freeze({
         policy_calls: {
           title: "Policy calls",
           type: "integer",
+          "x-nullable": true,
+        },
+        harness: {
+          title: "Harness",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        tool_calls: {
+          title: "Tool calls",
+          type: "integer",
+          "x-nullable": true,
+        },
+        stop_reason: {
+          title: "Stop reason",
+          type: "string",
+          minLength: 1,
           "x-nullable": true,
         },
       },
@@ -174796,6 +175196,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Finished at",
           type: "string",
           format: "date-time",
+          "x-nullable": true,
+        },
+        harness: {
+          title: "Harness",
+          type: "string",
+          minLength: 1,
           "x-nullable": true,
         },
       },
@@ -175146,6 +175552,21 @@ export const OPENAPI_CONTRACT = Object.freeze({
         coverage_too_low: {
           title: "Coverage too low",
           type: "boolean",
+        },
+        harnesses: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        per_harness: {
+          title: "Per harness",
+          type: "object",
+          additionalProperties: {
+            $ref: "#/definitions/RlEvaluationPerHarness",
+          },
+          "x-nullable": true,
         },
       },
     },
@@ -204345,6 +204766,58 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    HarnessCliHarness: {
+      required: ["harness"],
+      type: "object",
+      properties: {
+        harness: {
+          title: "Harness",
+          type: "string",
+          maxLength: 64,
+          minLength: 1,
+        },
+        version: {
+          title: "Version",
+          type: "string",
+          maxLength: 128,
+          "x-nullable": true,
+        },
+        stop_reason: {
+          title: "Stop reason",
+          type: "string",
+          enum: ["completed", "call_limit", "timeout", "exited_nonzero"],
+          "x-nullable": true,
+        },
+        exit_code: {
+          title: "Exit code",
+          type: "integer",
+          "x-nullable": true,
+        },
+        tool_calls: {
+          title: "Tool calls",
+          type: "integer",
+          minimum: 0,
+          "x-nullable": true,
+        },
+        dropped_tools: {
+          type: "array",
+          items: {
+            type: "string",
+            maxLength: 128,
+            minLength: 1,
+          },
+          default: [],
+        },
+        transcript_artifact: {
+          title: "Transcript artifact",
+          type: "string",
+          pattern: "^sha256:[0-9a-f]{64}$",
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
+      "x-nullable": true,
+    },
     HarnessTargetMetrics: {
       required: ["provider"],
       type: "object",
@@ -209162,6 +209635,21 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Coverage too low",
           type: "boolean",
         },
+        harnesses: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        per_harness: {
+          title: "Per harness",
+          type: "object",
+          additionalProperties: {
+            $ref: "#/definitions/RlEvaluationPerHarness",
+          },
+          "x-nullable": true,
+        },
       },
       "x-nullable": true,
     },
@@ -210838,6 +211326,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
             type: "string",
             "x-nullable": true,
           },
+        },
+        verdict: {
+          $ref: "#/definitions/SDKCICDVerdict",
         },
       },
     },
@@ -223971,6 +224462,52 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    SDKCICDVerdict: {
+      required: [
+        "status",
+        "passed",
+        "checks",
+        "baseline_version",
+        "baseline_found",
+        "baseline_diff",
+      ],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "string",
+          enum: ["pass", "fail", "neutral"],
+        },
+        passed: {
+          title: "Passed",
+          type: "boolean",
+        },
+        checks: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/SDKCICDVerdictCheck",
+          },
+        },
+        baseline_version: {
+          title: "Baseline version",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        baseline_found: {
+          title: "Baseline found",
+          type: "boolean",
+          "x-nullable": true,
+        },
+        baseline_diff: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/SDKCICDBaselineDiff",
+          },
+          "x-nullable": true,
+        },
+      },
+    },
     SamplingBalanceCategory: {
       required: [
         "value",
@@ -226390,6 +226927,119 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    SDKCICDBaselineDiff: {
+      required: ["eval_template"],
+      type: "object",
+      properties: {
+        eval_template: {
+          title: "Eval template",
+          type: "string",
+          minLength: 1,
+        },
+        value: {
+          title: "Value",
+          type: "number",
+          "x-nullable": true,
+        },
+        baseline_value: {
+          title: "Baseline value",
+          type: "number",
+          "x-nullable": true,
+        },
+        delta: {
+          title: "Delta",
+          type: "number",
+          "x-nullable": true,
+        },
+        choices: {
+          title: "Choices",
+          type: "object",
+          additionalProperties: {
+            $ref: "#/definitions/SDKCICDBaselineDiffChoice",
+          },
+        },
+      },
+      "x-nullable": true,
+    },
+    SDKCICDVerdictCheck: {
+      required: [
+        "eval_template",
+        "metric",
+        "value",
+        "min_value",
+        "completed_count",
+        "usable_count",
+        "failed_count",
+        "baseline_value",
+        "delta",
+        "max_regression",
+        "passed",
+        "reasons",
+      ],
+      type: "object",
+      properties: {
+        eval_template: {
+          title: "Eval template",
+          type: "string",
+          minLength: 1,
+        },
+        metric: {
+          title: "Metric",
+          type: "string",
+          enum: ["pass_rate", "average_score"],
+          "x-nullable": true,
+        },
+        value: {
+          title: "Value",
+          type: "number",
+          "x-nullable": true,
+        },
+        min_value: {
+          title: "Min value",
+          type: "number",
+          "x-nullable": true,
+        },
+        completed_count: {
+          title: "Completed count",
+          type: "integer",
+        },
+        usable_count: {
+          title: "Usable count",
+          type: "integer",
+          "x-nullable": true,
+        },
+        failed_count: {
+          title: "Failed count",
+          type: "integer",
+        },
+        baseline_value: {
+          title: "Baseline value",
+          type: "number",
+          "x-nullable": true,
+        },
+        delta: {
+          title: "Delta",
+          type: "number",
+          "x-nullable": true,
+        },
+        max_regression: {
+          title: "Max regression",
+          type: "number",
+          "x-nullable": true,
+        },
+        passed: {
+          title: "Passed",
+          type: "boolean",
+        },
+        reasons: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+      },
+    },
     SkillsHubV11AttemptSummary: {
       required: [
         "id",
@@ -226789,6 +227439,27 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
       "x-nullable": true,
+    },
+    SDKCICDBaselineDiffChoice: {
+      required: ["value", "baseline_value", "delta"],
+      type: "object",
+      properties: {
+        value: {
+          title: "Value",
+          type: "number",
+          "x-nullable": true,
+        },
+        baseline_value: {
+          title: "Baseline value",
+          type: "number",
+          "x-nullable": true,
+        },
+        delta: {
+          title: "Delta",
+          type: "number",
+          "x-nullable": true,
+        },
+      },
     },
   },
 });

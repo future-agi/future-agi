@@ -2273,7 +2273,9 @@ export const AccountsWorkspacesListResponse = zod.object({
 });
 
 /**
- * Create a new workspace
+ * Requires an active Admin or Owner organization membership; an account without an active Admin/Owner membership or legacy admin
+role in the resolved organization fails closed with HTTP 403.
+ * @summary Create a new workspace.
  */
 export const AccountsWorkspacesCreateParams = zod.object({
   workspace_id: zod.string(),
@@ -55904,6 +55906,7 @@ export const Saml2AuthAcsCreateBody = zod.object({
 export const Saml2AuthAuthCallbackListQueryParams = zod.object({
   code: zod.string().optional(),
   state: zod.string().optional(),
+  error: zod.string().optional(),
 });
 
 export const Saml2AuthAuthReadParams = zod.object({
@@ -55913,6 +55916,7 @@ export const Saml2AuthAuthReadParams = zod.object({
 export const Saml2AuthAuthReadQueryParams = zod.object({
   code: zod.string().optional(),
   state: zod.string().optional(),
+  error: zod.string().optional(),
 });
 
 export const Saml2AuthCompleteListQueryParams = zod.object({
@@ -56182,6 +56186,48 @@ export const SdkApiV1EvaluatePipelineListResponse = zod.object({
           project: zod.string().min(1),
           version: zod.string().min(1),
           results_summary: zod.record(zod.string(), zod.string()),
+          verdict: zod
+            .object({
+              status: zod.enum(["pass", "fail", "neutral"]),
+              passed: zod.boolean(),
+              checks: zod.array(
+                zod.object({
+                  eval_template: zod.string().min(1),
+                  metric: zod.enum(["pass_rate", "average_score"]),
+                  value: zod.number(),
+                  min_value: zod.number(),
+                  completed_count: zod.number(),
+                  usable_count: zod.number(),
+                  failed_count: zod.number(),
+                  baseline_value: zod.number(),
+                  delta: zod.number(),
+                  max_regression: zod.number(),
+                  passed: zod.boolean(),
+                  reasons: zod.array(zod.string().min(1)),
+                }),
+              ),
+              baseline_version: zod.string().min(1),
+              baseline_found: zod.boolean(),
+              baseline_diff: zod.array(
+                zod.object({
+                  eval_template: zod.string().min(1),
+                  value: zod.number().optional(),
+                  baseline_value: zod.number().optional(),
+                  delta: zod.number().optional(),
+                  choices: zod
+                    .record(
+                      zod.string(),
+                      zod.object({
+                        value: zod.number(),
+                        baseline_value: zod.number(),
+                        delta: zod.number(),
+                      }),
+                    )
+                    .optional(),
+                }),
+              ),
+            })
+            .optional(),
         }),
       )
       .optional(),
@@ -56189,6 +56235,12 @@ export const SdkApiV1EvaluatePipelineListResponse = zod.object({
 });
 
 export const sdkApiV1EvaluatePipelineCreateBodyEvalDataItemConfigDefault = {};
+export const sdkApiV1EvaluatePipelineCreateBodyThresholdsItemMinPassRateMin = 0;
+export const sdkApiV1EvaluatePipelineCreateBodyThresholdsItemMinPassRateMax = 100;
+
+export const sdkApiV1EvaluatePipelineCreateBodyThresholdsItemMinAverageScoreMin = 0;
+
+export const sdkApiV1EvaluatePipelineCreateBodyThresholdsItemMaxRegressionMin = 0;
 
 export const SdkApiV1EvaluatePipelineCreateBody = zod.object({
   project_name: zod.string().min(1),
@@ -56203,6 +56255,29 @@ export const SdkApiV1EvaluatePipelineCreateBody = zod.object({
         .default(sdkApiV1EvaluatePipelineCreateBodyEvalDataItemConfigDefault),
     }),
   ),
+  thresholds: zod
+    .array(
+      zod.object({
+        eval_template: zod.string().min(1),
+        min_pass_rate: zod
+          .number()
+          .min(sdkApiV1EvaluatePipelineCreateBodyThresholdsItemMinPassRateMin)
+          .max(sdkApiV1EvaluatePipelineCreateBodyThresholdsItemMinPassRateMax)
+          .optional(),
+        min_average_score: zod
+          .number()
+          .min(
+            sdkApiV1EvaluatePipelineCreateBodyThresholdsItemMinAverageScoreMin,
+          )
+          .optional(),
+        max_regression: zod
+          .number()
+          .min(sdkApiV1EvaluatePipelineCreateBodyThresholdsItemMaxRegressionMin)
+          .optional(),
+      }),
+    )
+    .optional(),
+  baseline_version: zod.string().min(1).optional(),
 });
 
 export const SdkApiV1EvaluatePipelineCreateResponse = zod.object({
@@ -58457,7 +58532,7 @@ export const SimulateAgentDefinitionsVersionsCreateCreateBody = zod.object({
     .max(simulateAgentDefinitionsVersionsCreateCreateBodyAgentNameMax)
     .optional(),
   agent_type: zod.enum(["voice", "text"]).optional(),
-  description: zod.union([zod.string(), zod.null()]).optional(),
+  description: zod.string().optional(),
   provider: zod.union([zod.string(), zod.null()]).optional(),
   api_key: zod.union([zod.string(), zod.null()]).optional(),
   assistant_id: zod.union([zod.string(), zod.null()]).optional(),
@@ -69894,6 +69969,46 @@ export const SimulateApiHarnessBenchmarksImportsParityFixParams = zod.object({
 
 export const SimulateApiHarnessBenchmarksImportsParityFixBody = zod.object({
   action: zod.enum(["raise_limit_to_match", "match_upstream_config"]),
+});
+
+/**
+ * Requires a signed-in user (never an API key alone) so license acknowledgements are
+attributable to a person.
+ * @summary Register a customer's BYO corpus release + bucket source (gated on RL_BYO_CORPORA).
+ */
+export const simulateApiHarnessCorporaCreateBodyBucketMax = 255;
+
+export const simulateApiHarnessCorporaCreateBodyEndpointDefault = ``;
+export const simulateApiHarnessCorporaCreateBodyEndpointMax = 2048;
+
+export const simulateApiHarnessCorporaCreateBodyRegionDefault = ``;
+export const simulateApiHarnessCorporaCreateBodyRegionMax = 64;
+
+export const simulateApiHarnessCorporaCreateBodyPrefixDefault = ``;
+export const simulateApiHarnessCorporaCreateBodyPrefixMax = 1024;
+
+export const simulateApiHarnessCorporaCreateBodyArchiveB64Default = ``;
+
+export const SimulateApiHarnessCorporaCreateBody = zod.object({
+  provider: zod.enum(["s3", "gcs", "minio", "hf"]),
+  bucket: zod.string().min(1).max(simulateApiHarnessCorporaCreateBodyBucketMax),
+  endpoint: zod
+    .string()
+    .max(simulateApiHarnessCorporaCreateBodyEndpointMax)
+    .default(simulateApiHarnessCorporaCreateBodyEndpointDefault),
+  region: zod
+    .string()
+    .max(simulateApiHarnessCorporaCreateBodyRegionMax)
+    .default(simulateApiHarnessCorporaCreateBodyRegionDefault),
+  prefix: zod
+    .string()
+    .max(simulateApiHarnessCorporaCreateBodyPrefixMax)
+    .default(simulateApiHarnessCorporaCreateBodyPrefixDefault),
+  archive_b64: zod
+    .string()
+    .default(simulateApiHarnessCorporaCreateBodyArchiveB64Default),
+  credentials: zod.looseObject({}).optional(),
+  license_acknowledgement: zod.looseObject({}).optional(),
 });
 
 /**
@@ -104671,6 +104786,19 @@ export const simulateApiHarnessAttemptsResultsBodyCallPolicyAttemptedCallsMin = 
 
 export const simulateApiHarnessAttemptsResultsBodyCallRewardDefinitionMax = 128;
 
+export const simulateApiHarnessAttemptsResultsBodyCallCliHarnessHarnessMax = 64;
+
+export const simulateApiHarnessAttemptsResultsBodyCallCliHarnessVersionMax = 128;
+
+export const simulateApiHarnessAttemptsResultsBodyCallCliHarnessToolCallsMin = 0;
+
+export const simulateApiHarnessAttemptsResultsBodyCallCliHarnessDroppedToolsItemMax = 128;
+
+export const simulateApiHarnessAttemptsResultsBodyCallCliHarnessDroppedToolsDefault =
+  [];
+
+export const simulateApiHarnessAttemptsResultsBodyCallCliHarnessTranscriptArtifactRegExp =
+  new RegExp("^sha256:[0-9a-f]{64}$");
 export const simulateApiHarnessAttemptsResultsBodyFailureStageMax = 64;
 
 export const simulateApiHarnessAttemptsResultsBodyFailureCodeMax = 128;
@@ -104883,6 +105011,45 @@ export const SimulateApiHarnessAttemptsResultsBody = zod.object({
       .string()
       .min(1)
       .max(simulateApiHarnessAttemptsResultsBodyCallRewardDefinitionMax)
+      .optional(),
+    cli_harness: zod
+      .object({
+        harness: zod
+          .string()
+          .min(1)
+          .max(simulateApiHarnessAttemptsResultsBodyCallCliHarnessHarnessMax),
+        version: zod
+          .string()
+          .max(simulateApiHarnessAttemptsResultsBodyCallCliHarnessVersionMax)
+          .optional(),
+        stop_reason: zod
+          .enum(["completed", "call_limit", "timeout", "exited_nonzero"])
+          .optional(),
+        exit_code: zod.number().optional(),
+        tool_calls: zod
+          .number()
+          .min(simulateApiHarnessAttemptsResultsBodyCallCliHarnessToolCallsMin)
+          .optional(),
+        dropped_tools: zod
+          .array(
+            zod
+              .string()
+              .min(1)
+              .max(
+                simulateApiHarnessAttemptsResultsBodyCallCliHarnessDroppedToolsItemMax,
+              ),
+          )
+          .default(
+            simulateApiHarnessAttemptsResultsBodyCallCliHarnessDroppedToolsDefault,
+          ),
+        transcript_artifact: zod
+          .string()
+          .min(1)
+          .regex(
+            simulateApiHarnessAttemptsResultsBodyCallCliHarnessTranscriptArtifactRegExp,
+          )
+          .optional(),
+      })
       .optional(),
   }),
   failure: zod.object({
@@ -107343,6 +107510,7 @@ export const SimulateApiRlUiReadyAttemptsListResponse = zod.object({
       credits: zod.string().min(1),
       opened_at: zod.iso.datetime({ offset: true }),
       finished_at: zod.iso.datetime({ offset: true }),
+      harness: zod.string().min(1).optional(),
     }),
   ),
 });
@@ -107388,6 +107556,7 @@ export const SimulateApiRlUiReadyAttemptsReadResponse = zod.object({
   ),
   not_scored_reason: zod.string().min(1),
   has_log: zod.boolean(),
+  harness: zod.string().min(1).optional(),
 });
 
 /**
@@ -107518,6 +107687,22 @@ export const SimulateApiRlUiReadyHeldOutListResponse = zod.object({
       pass_rate: zod.number(),
       ci95: zod.array(zod.number()),
       coverage_too_low: zod.boolean(),
+      harnesses: zod.array(zod.string().min(1)).optional(),
+      per_harness: zod
+        .record(
+          zod.string(),
+          zod.object({
+            graded: zod.number(),
+            passed: zod.number(),
+            failed: zod.number(),
+            ungraded: zod.number(),
+            pass_rate: zod.number(),
+            pass_rate_wilson_95: zod.array(zod.number()),
+            mean_tool_calls: zod.number(),
+          }),
+        )
+        .optional(),
+      mean_reward: zod.number().optional(),
       started_at: zod.iso.datetime({ offset: true }),
       ended_at: zod.iso.datetime({ offset: true }),
     }),
@@ -107538,6 +107723,17 @@ export const simulateApiRlUiReadyHeldOutCreateBodyPolicyBaseUrlMax = 2048;
 export const simulateApiRlUiReadyHeldOutCreateBodyPolicyModelMax = 200;
 
 export const simulateApiRlUiReadyHeldOutCreateBodyAgentPromptMax = 8000;
+
+export const simulateApiRlUiReadyHeldOutCreateBodyHarnessMaxCallsDefault = 17;
+export const simulateApiRlUiReadyHeldOutCreateBodyHarnessMaxCallsMax = 100;
+
+export const simulateApiRlUiReadyHeldOutCreateBodyHarnessTimeoutSecondsDefault = 600;
+export const simulateApiRlUiReadyHeldOutCreateBodyHarnessTimeoutSecondsMin = 60;
+export const simulateApiRlUiReadyHeldOutCreateBodyHarnessTimeoutSecondsMax = 1800;
+
+export const simulateApiRlUiReadyHeldOutCreateBodyHarnessContextTokensDefault = 131072;
+export const simulateApiRlUiReadyHeldOutCreateBodyHarnessContextTokensMin = 8192;
+export const simulateApiRlUiReadyHeldOutCreateBodyHarnessContextTokensMax = 1048576;
 
 export const SimulateApiRlUiReadyHeldOutCreateBody = zod.object({
   checkpoint: zod
@@ -107566,6 +107762,32 @@ export const SimulateApiRlUiReadyHeldOutCreateBody = zod.object({
     .string()
     .max(simulateApiRlUiReadyHeldOutCreateBodyAgentPromptMax)
     .optional(),
+  harness: zod
+    .object({
+      names: zod.array(
+        zod.enum(["opencode", "claude-code", "codex", "mini-swe-agent"]),
+      ),
+      max_calls: zod
+        .number()
+        .min(1)
+        .max(simulateApiRlUiReadyHeldOutCreateBodyHarnessMaxCallsMax)
+        .default(simulateApiRlUiReadyHeldOutCreateBodyHarnessMaxCallsDefault),
+      timeout_seconds: zod
+        .number()
+        .min(simulateApiRlUiReadyHeldOutCreateBodyHarnessTimeoutSecondsMin)
+        .max(simulateApiRlUiReadyHeldOutCreateBodyHarnessTimeoutSecondsMax)
+        .default(
+          simulateApiRlUiReadyHeldOutCreateBodyHarnessTimeoutSecondsDefault,
+        ),
+      context_tokens: zod
+        .number()
+        .min(simulateApiRlUiReadyHeldOutCreateBodyHarnessContextTokensMin)
+        .max(simulateApiRlUiReadyHeldOutCreateBodyHarnessContextTokensMax)
+        .default(
+          simulateApiRlUiReadyHeldOutCreateBodyHarnessContextTokensDefault,
+        ),
+    })
+    .optional(),
 });
 
 export const SimulateApiRlUiReadyHeldOutReadParams = zod.object({
@@ -107590,6 +107812,22 @@ export const SimulateApiRlUiReadyHeldOutReadResponse = zod.object({
   pass_rate: zod.number(),
   ci95: zod.array(zod.number()),
   coverage_too_low: zod.boolean(),
+  harnesses: zod.array(zod.string().min(1)).optional(),
+  per_harness: zod
+    .record(
+      zod.string(),
+      zod.object({
+        graded: zod.number(),
+        passed: zod.number(),
+        failed: zod.number(),
+        ungraded: zod.number(),
+        pass_rate: zod.number(),
+        pass_rate_wilson_95: zod.array(zod.number()),
+        mean_tool_calls: zod.number(),
+      }),
+    )
+    .optional(),
+  mean_reward: zod.number().optional(),
   started_at: zod.iso.datetime({ offset: true }),
   ended_at: zod.iso.datetime({ offset: true }),
 });
@@ -107686,6 +107924,21 @@ export const SimulateApiRlUiReadyRunsListResponse = zod.object({
         pass_rate: zod.number(),
         ci95: zod.array(zod.number()),
         coverage_too_low: zod.boolean(),
+        harnesses: zod.array(zod.string().min(1)).optional(),
+        per_harness: zod
+          .record(
+            zod.string(),
+            zod.object({
+              graded: zod.number(),
+              passed: zod.number(),
+              failed: zod.number(),
+              ungraded: zod.number(),
+              pass_rate: zod.number(),
+              pass_rate_wilson_95: zod.array(zod.number()),
+              mean_tool_calls: zod.number(),
+            }),
+          )
+          .optional(),
       }),
       started_at: zod.iso.datetime({ offset: true }),
       ended_at: zod.iso.datetime({ offset: true }),
@@ -107741,6 +107994,21 @@ export const SimulateApiRlUiReadyRunsReadResponse = zod.object({
       pass_rate: zod.number(),
       ci95: zod.array(zod.number()),
       coverage_too_low: zod.boolean(),
+      harnesses: zod.array(zod.string().min(1)).optional(),
+      per_harness: zod
+        .record(
+          zod.string(),
+          zod.object({
+            graded: zod.number(),
+            passed: zod.number(),
+            failed: zod.number(),
+            ungraded: zod.number(),
+            pass_rate: zod.number(),
+            pass_rate_wilson_95: zod.array(zod.number()),
+            mean_tool_calls: zod.number(),
+          }),
+        )
+        .optional(),
     }),
   ),
 });
@@ -107864,6 +108132,8 @@ export const SimulateApiRlUiReadySupportListResponse = zod.object({
     reason_code: zod.string().min(1),
     reason: zod.string().min(1),
   }),
+  world_runtime: zod.string().optional(),
+  unserved: zod.record(zod.string(), zod.string().min(1)).optional(),
 });
 
 /**
@@ -107933,6 +108203,21 @@ export const SimulateApiRlUiWorkspaceRunsListResponse = zod.object({
           pass_rate: zod.number(),
           ci95: zod.array(zod.number()),
           coverage_too_low: zod.boolean(),
+          harnesses: zod.array(zod.string().min(1)).optional(),
+          per_harness: zod
+            .record(
+              zod.string(),
+              zod.object({
+                graded: zod.number(),
+                passed: zod.number(),
+                failed: zod.number(),
+                ungraded: zod.number(),
+                pass_rate: zod.number(),
+                pass_rate_wilson_95: zod.array(zod.number()),
+                mean_tool_calls: zod.number(),
+              }),
+            )
+            .optional(),
         }),
         started_at: zod.iso.datetime({ offset: true }),
         ended_at: zod.iso.datetime({ offset: true }),
@@ -107984,6 +108269,7 @@ export const SimulateApiRlUiAttemptsListResponse = zod.object({
       credits: zod.string().min(1),
       opened_at: zod.iso.datetime({ offset: true }),
       finished_at: zod.iso.datetime({ offset: true }),
+      harness: zod.string().min(1).optional(),
     }),
   ),
 });
@@ -108029,6 +108315,7 @@ export const SimulateApiRlUiAttemptsReadResponse = zod.object({
   ),
   not_scored_reason: zod.string().min(1),
   has_log: zod.boolean(),
+  harness: zod.string().min(1).optional(),
 });
 
 /**
@@ -108159,6 +108446,22 @@ export const SimulateApiRlUiHeldOutListResponse = zod.object({
       pass_rate: zod.number(),
       ci95: zod.array(zod.number()),
       coverage_too_low: zod.boolean(),
+      harnesses: zod.array(zod.string().min(1)).optional(),
+      per_harness: zod
+        .record(
+          zod.string(),
+          zod.object({
+            graded: zod.number(),
+            passed: zod.number(),
+            failed: zod.number(),
+            ungraded: zod.number(),
+            pass_rate: zod.number(),
+            pass_rate_wilson_95: zod.array(zod.number()),
+            mean_tool_calls: zod.number(),
+          }),
+        )
+        .optional(),
+      mean_reward: zod.number().optional(),
       started_at: zod.iso.datetime({ offset: true }),
       ended_at: zod.iso.datetime({ offset: true }),
     }),
@@ -108179,6 +108482,17 @@ export const simulateApiRlUiHeldOutCreateBodyPolicyBaseUrlMax = 2048;
 export const simulateApiRlUiHeldOutCreateBodyPolicyModelMax = 200;
 
 export const simulateApiRlUiHeldOutCreateBodyAgentPromptMax = 8000;
+
+export const simulateApiRlUiHeldOutCreateBodyHarnessMaxCallsDefault = 17;
+export const simulateApiRlUiHeldOutCreateBodyHarnessMaxCallsMax = 100;
+
+export const simulateApiRlUiHeldOutCreateBodyHarnessTimeoutSecondsDefault = 600;
+export const simulateApiRlUiHeldOutCreateBodyHarnessTimeoutSecondsMin = 60;
+export const simulateApiRlUiHeldOutCreateBodyHarnessTimeoutSecondsMax = 1800;
+
+export const simulateApiRlUiHeldOutCreateBodyHarnessContextTokensDefault = 131072;
+export const simulateApiRlUiHeldOutCreateBodyHarnessContextTokensMin = 8192;
+export const simulateApiRlUiHeldOutCreateBodyHarnessContextTokensMax = 1048576;
 
 export const SimulateApiRlUiHeldOutCreateBody = zod.object({
   checkpoint: zod
@@ -108207,6 +108521,28 @@ export const SimulateApiRlUiHeldOutCreateBody = zod.object({
     .string()
     .max(simulateApiRlUiHeldOutCreateBodyAgentPromptMax)
     .optional(),
+  harness: zod
+    .object({
+      names: zod.array(
+        zod.enum(["opencode", "claude-code", "codex", "mini-swe-agent"]),
+      ),
+      max_calls: zod
+        .number()
+        .min(1)
+        .max(simulateApiRlUiHeldOutCreateBodyHarnessMaxCallsMax)
+        .default(simulateApiRlUiHeldOutCreateBodyHarnessMaxCallsDefault),
+      timeout_seconds: zod
+        .number()
+        .min(simulateApiRlUiHeldOutCreateBodyHarnessTimeoutSecondsMin)
+        .max(simulateApiRlUiHeldOutCreateBodyHarnessTimeoutSecondsMax)
+        .default(simulateApiRlUiHeldOutCreateBodyHarnessTimeoutSecondsDefault),
+      context_tokens: zod
+        .number()
+        .min(simulateApiRlUiHeldOutCreateBodyHarnessContextTokensMin)
+        .max(simulateApiRlUiHeldOutCreateBodyHarnessContextTokensMax)
+        .default(simulateApiRlUiHeldOutCreateBodyHarnessContextTokensDefault),
+    })
+    .optional(),
 });
 
 export const SimulateApiRlUiHeldOutReadParams = zod.object({
@@ -108231,6 +108567,22 @@ export const SimulateApiRlUiHeldOutReadResponse = zod.object({
   pass_rate: zod.number(),
   ci95: zod.array(zod.number()),
   coverage_too_low: zod.boolean(),
+  harnesses: zod.array(zod.string().min(1)).optional(),
+  per_harness: zod
+    .record(
+      zod.string(),
+      zod.object({
+        graded: zod.number(),
+        passed: zod.number(),
+        failed: zod.number(),
+        ungraded: zod.number(),
+        pass_rate: zod.number(),
+        pass_rate_wilson_95: zod.array(zod.number()),
+        mean_tool_calls: zod.number(),
+      }),
+    )
+    .optional(),
+  mean_reward: zod.number().optional(),
   started_at: zod.iso.datetime({ offset: true }),
   ended_at: zod.iso.datetime({ offset: true }),
 });
@@ -108355,6 +108707,21 @@ export const SimulateApiRlUiRunsListResponse = zod.object({
         pass_rate: zod.number(),
         ci95: zod.array(zod.number()),
         coverage_too_low: zod.boolean(),
+        harnesses: zod.array(zod.string().min(1)).optional(),
+        per_harness: zod
+          .record(
+            zod.string(),
+            zod.object({
+              graded: zod.number(),
+              passed: zod.number(),
+              failed: zod.number(),
+              ungraded: zod.number(),
+              pass_rate: zod.number(),
+              pass_rate_wilson_95: zod.array(zod.number()),
+              mean_tool_calls: zod.number(),
+            }),
+          )
+          .optional(),
       }),
       started_at: zod.iso.datetime({ offset: true }),
       ended_at: zod.iso.datetime({ offset: true }),
@@ -108410,6 +108777,21 @@ export const SimulateApiRlUiRunsReadResponse = zod.object({
       pass_rate: zod.number(),
       ci95: zod.array(zod.number()),
       coverage_too_low: zod.boolean(),
+      harnesses: zod.array(zod.string().min(1)).optional(),
+      per_harness: zod
+        .record(
+          zod.string(),
+          zod.object({
+            graded: zod.number(),
+            passed: zod.number(),
+            failed: zod.number(),
+            ungraded: zod.number(),
+            pass_rate: zod.number(),
+            pass_rate_wilson_95: zod.array(zod.number()),
+            mean_tool_calls: zod.number(),
+          }),
+        )
+        .optional(),
     }),
   ),
 });
@@ -108533,6 +108915,8 @@ export const SimulateApiRlUiSupportListResponse = zod.object({
     reason_code: zod.string().min(1),
     reason: zod.string().min(1),
   }),
+  world_runtime: zod.string().optional(),
+  unserved: zod.record(zod.string(), zod.string().min(1)).optional(),
 });
 
 /**
@@ -108548,6 +108932,17 @@ export const simulateApiRlV1EvaluationsCreateBodyTrialsDefault = 1;
 export const simulateApiRlV1EvaluationsCreateBodyTrialsMax = 3;
 
 export const simulateApiRlV1EvaluationsCreateBodyAgentPromptMax = 8000;
+
+export const simulateApiRlV1EvaluationsCreateBodyHarnessMaxCallsDefault = 17;
+export const simulateApiRlV1EvaluationsCreateBodyHarnessMaxCallsMax = 100;
+
+export const simulateApiRlV1EvaluationsCreateBodyHarnessTimeoutSecondsDefault = 600;
+export const simulateApiRlV1EvaluationsCreateBodyHarnessTimeoutSecondsMin = 60;
+export const simulateApiRlV1EvaluationsCreateBodyHarnessTimeoutSecondsMax = 1800;
+
+export const simulateApiRlV1EvaluationsCreateBodyHarnessContextTokensDefault = 131072;
+export const simulateApiRlV1EvaluationsCreateBodyHarnessContextTokensMin = 8192;
+export const simulateApiRlV1EvaluationsCreateBodyHarnessContextTokensMax = 1048576;
 
 export const SimulateApiRlV1EvaluationsCreateBody = zod.object({
   env_name: zod.string().optional(),
@@ -108576,7 +108971,35 @@ export const SimulateApiRlV1EvaluationsCreateBody = zod.object({
     .string()
     .max(simulateApiRlV1EvaluationsCreateBodyAgentPromptMax)
     .optional(),
+  harness: zod
+    .object({
+      names: zod.array(
+        zod.enum(["opencode", "claude-code", "codex", "mini-swe-agent"]),
+      ),
+      max_calls: zod
+        .number()
+        .min(1)
+        .max(simulateApiRlV1EvaluationsCreateBodyHarnessMaxCallsMax)
+        .default(simulateApiRlV1EvaluationsCreateBodyHarnessMaxCallsDefault),
+      timeout_seconds: zod
+        .number()
+        .min(simulateApiRlV1EvaluationsCreateBodyHarnessTimeoutSecondsMin)
+        .max(simulateApiRlV1EvaluationsCreateBodyHarnessTimeoutSecondsMax)
+        .default(
+          simulateApiRlV1EvaluationsCreateBodyHarnessTimeoutSecondsDefault,
+        ),
+      context_tokens: zod
+        .number()
+        .min(simulateApiRlV1EvaluationsCreateBodyHarnessContextTokensMin)
+        .max(simulateApiRlV1EvaluationsCreateBodyHarnessContextTokensMax)
+        .default(
+          simulateApiRlV1EvaluationsCreateBodyHarnessContextTokensDefault,
+        ),
+    })
+    .optional(),
 });
+
+export const simulateApiRlV1EvaluationsCreateResponseHarnessesDefault = [];
 
 export const SimulateApiRlV1EvaluationsCreateResponse = zod.object({
   evaluation_id: zod.guid(),
@@ -108607,6 +109030,24 @@ export const SimulateApiRlV1EvaluationsCreateResponse = zod.object({
   ),
   pass_rate: zod.number(),
   pass_rate_wilson_95: zod.array(zod.number()),
+  mean_reward: zod.number().optional(),
+  harnesses: zod
+    .array(zod.string().min(1))
+    .default(simulateApiRlV1EvaluationsCreateResponseHarnessesDefault),
+  per_harness: zod
+    .record(
+      zod.string(),
+      zod.object({
+        graded: zod.number(),
+        passed: zod.number(),
+        failed: zod.number(),
+        ungraded: zod.number(),
+        pass_rate: zod.number(),
+        pass_rate_wilson_95: zod.array(zod.number()),
+        mean_tool_calls: zod.number(),
+      }),
+    )
+    .optional(),
   coverage_too_low: zod.boolean(),
   limited_validation: zod.boolean(),
   test_exposures: zod.number(),
@@ -108631,6 +109072,8 @@ export const SimulateApiRlV1EvaluationsCreateResponse = zod.object({
 export const SimulateApiRlV1EvaluationsReadParams = zod.object({
   evaluation_id: zod.string(),
 });
+
+export const simulateApiRlV1EvaluationsReadResponseHarnessesDefault = [];
 
 export const SimulateApiRlV1EvaluationsReadResponse = zod.object({
   evaluation_id: zod.guid(),
@@ -108661,6 +109104,24 @@ export const SimulateApiRlV1EvaluationsReadResponse = zod.object({
   ),
   pass_rate: zod.number(),
   pass_rate_wilson_95: zod.array(zod.number()),
+  mean_reward: zod.number().optional(),
+  harnesses: zod
+    .array(zod.string().min(1))
+    .default(simulateApiRlV1EvaluationsReadResponseHarnessesDefault),
+  per_harness: zod
+    .record(
+      zod.string(),
+      zod.object({
+        graded: zod.number(),
+        passed: zod.number(),
+        failed: zod.number(),
+        ungraded: zod.number(),
+        pass_rate: zod.number(),
+        pass_rate_wilson_95: zod.array(zod.number()),
+        mean_tool_calls: zod.number(),
+      }),
+    )
+    .optional(),
   coverage_too_low: zod.boolean(),
   limited_validation: zod.boolean(),
   test_exposures: zod.number(),
@@ -108727,6 +109188,17 @@ export const simulateApiRlV1RunsCreateBodyParallelismMax = 8;
 export const simulateApiRlV1RunsCreateBodyPolicyUrlModeDefault = `header`;
 export const simulateApiRlV1RunsCreateBodyPolicyModelMax = 255;
 
+export const simulateApiRlV1RunsCreateBodyHarnessMaxCallsDefault = 17;
+export const simulateApiRlV1RunsCreateBodyHarnessMaxCallsMax = 100;
+
+export const simulateApiRlV1RunsCreateBodyHarnessTimeoutSecondsDefault = 600;
+export const simulateApiRlV1RunsCreateBodyHarnessTimeoutSecondsMin = 60;
+export const simulateApiRlV1RunsCreateBodyHarnessTimeoutSecondsMax = 1800;
+
+export const simulateApiRlV1RunsCreateBodyHarnessContextTokensDefault = 131072;
+export const simulateApiRlV1RunsCreateBodyHarnessContextTokensMin = 8192;
+export const simulateApiRlV1RunsCreateBodyHarnessContextTokensMax = 1048576;
+
 export const SimulateApiRlV1RunsCreateBody = zod.object({
   env_name: zod.string().optional(),
   task_specs: zod.array(zod.string().min(1)).optional(),
@@ -108757,6 +109229,28 @@ export const SimulateApiRlV1RunsCreateBody = zod.object({
       .max(simulateApiRlV1RunsCreateBodyPolicyModelMax)
       .optional(),
   }),
+  harness: zod
+    .object({
+      names: zod.array(
+        zod.enum(["opencode", "claude-code", "codex", "mini-swe-agent"]),
+      ),
+      max_calls: zod
+        .number()
+        .min(1)
+        .max(simulateApiRlV1RunsCreateBodyHarnessMaxCallsMax)
+        .default(simulateApiRlV1RunsCreateBodyHarnessMaxCallsDefault),
+      timeout_seconds: zod
+        .number()
+        .min(simulateApiRlV1RunsCreateBodyHarnessTimeoutSecondsMin)
+        .max(simulateApiRlV1RunsCreateBodyHarnessTimeoutSecondsMax)
+        .default(simulateApiRlV1RunsCreateBodyHarnessTimeoutSecondsDefault),
+      context_tokens: zod
+        .number()
+        .min(simulateApiRlV1RunsCreateBodyHarnessContextTokensMin)
+        .max(simulateApiRlV1RunsCreateBodyHarnessContextTokensMax)
+        .default(simulateApiRlV1RunsCreateBodyHarnessContextTokensDefault),
+    })
+    .optional(),
   training_run: zod.string().optional(),
   round: zod.number().optional(),
   checkpoint: zod.string().optional(),
@@ -108893,6 +109387,9 @@ export const SimulateApiRlV1RunsEpisodesListResponse = zod.object({
         }),
       ),
       policy_calls: zod.number(),
+      harness: zod.string().min(1).optional(),
+      tool_calls: zod.number().optional(),
+      stop_reason: zod.string().min(1).optional(),
     }),
   ),
   policy: zod.object({
@@ -145817,7 +146314,7 @@ export const TracerInsightsConfigsPartialUpdateResponse = zod.object({
 });
 
 /**
- * Delete a saved report and hide its runs.
+ * Delete a saved report, stop active runs, and hide its runs.
  */
 export const TracerInsightsConfigsDeleteParams = zod.object({
   config_id: zod.string(),

@@ -92,7 +92,7 @@ export default function DocumentLayersPanel({
     : null;
   const rawElements: unknown[] = isArray
     ? documentLayers
-    : Array.isArray(doc?.elements)
+    : doc && Array.isArray(doc.elements)
       ? doc.elements
       : [];
   const elements: DocumentLayerElement[] = rawElements.filter(isPlainRecord) as DocumentLayerElement[];
@@ -102,7 +102,8 @@ export default function DocumentLayersPanel({
     return null;
   }
 
-  const sourceApp = isPlainRecord(doc?.source) ? safeLabel(doc.source.app) : null;
+  const sourceApp =
+    doc && isPlainRecord(doc.source) ? safeLabel(doc.source.app) : null;
   const canvasMeta =
     doc &&
     typeof doc.width === "number" &&

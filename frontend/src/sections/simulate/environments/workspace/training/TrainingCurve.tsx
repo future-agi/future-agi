@@ -35,7 +35,7 @@ interface CurveDatum {
   checkpoint: string | null;
   heldOutPct: number | null;
   heldOutError: [number, number] | null;
-  heldOutCi95: [number, number] | null;
+  heldOutCi95: number[] | null;
 }
 
 function pct(rate: number | null | undefined): number | null {

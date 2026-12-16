@@ -534,13 +534,15 @@ class Playable:
         return [{"key": split, "labels": {}, "start": 0, "count": count}]
 
     def test_tasks(self) -> list[str]:
-        """Held-out test/blind tasks for this playable (lazy corpus blind set or sorted TEST roster)."""
+        """Held-out test/blind tasks for this playable (lazy corpus blind set or sorted TEST roster).
+
+        Unserved test tasks stay in the denominator so held-out evaluations record them as
+        ``ungraded`` / ``task_unservable`` rather than dropping them silently.
+        """
         if isinstance(self.roster, _CorpusRosterProtocol):
             return list(self.roster.blind())
         return sorted(
-            key
-            for key, split in self.roster.items()
-            if split == TaskSplit.TEST and key not in self.unserved
+            key for key, split in self.roster.items() if split == TaskSplit.TEST
         )
 
     def split_counts(self) -> dict[str, int]:
