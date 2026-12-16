@@ -2326,7 +2326,8 @@ def test_preview_run_eval_view_respects_switch_state(
         assert call["eval_class"] is develop_dataset_module.CustomPromptEvaluator
         assert call["futureagi_eval"] is False
         assert call["run_prompt_column"] is False
-        assert call["runner"].user_eval_metric_id == "CustomPromptEvaluator"
+        assert call["runner"].user_eval_metric_id is None
+        assert call["runner"].standalone_eval_type_id == "CustomPromptEvaluator"
         assert call["runner"]._resolved_version == v1
         assert call["runtime_config"]["params"]["threshold"] == 1
     else:
@@ -2335,7 +2336,8 @@ def test_preview_run_eval_view_respects_switch_state(
         assert call["eval_class"] is develop_dataset_module.DeterministicEvaluator
         assert call["futureagi_eval"] is True
         assert call["run_prompt_column"] is True
-        assert call["runner"].user_eval_metric_id == "DeterministicEvaluator"
+        assert call["runner"].user_eval_metric_id is None
+        assert call["runner"].standalone_eval_type_id == "DeterministicEvaluator"
         assert getattr(call["runner"], "_resolved_version", None) is None
         assert call["runtime_config"]["params"]["threshold"] == 15
 
@@ -2449,14 +2451,16 @@ def test_compare_preview_run_eval_view_respects_switch_state(
         assert call["eval_class"] is develop_dataset_module.CustomPromptEvaluator
         assert call["futureagi_eval"] is False
         assert call["run_prompt_column"] is False
-        assert call["runner"].user_eval_metric_id == "CustomPromptEvaluator"
+        assert call["runner"].user_eval_metric_id is None
+        assert call["runner"].standalone_eval_type_id == "CustomPromptEvaluator"
         assert call["runner"]._resolved_version == v1
     else:
         assert not is_template_version_copy(call["eval_template"])
         assert call["eval_class"] is develop_dataset_module.DeterministicEvaluator
         assert call["futureagi_eval"] is True
         assert call["run_prompt_column"] is True
-        assert call["runner"].user_eval_metric_id == "DeterministicEvaluator"
+        assert call["runner"].user_eval_metric_id is None
+        assert call["runner"].standalone_eval_type_id == "DeterministicEvaluator"
         assert getattr(call["runner"], "_resolved_version", None) is None
 
 

@@ -6871,13 +6871,6 @@ class CompositeEvalAdhocExecuteView(APIView):
                     "One or more child template IDs are invalid or not accessible."
                 )
 
-            if req.composite_child_axis:
-                for child in children_by_id.values():
-                    try:
-                        _validate_child_matches_axis(child, req.composite_child_axis)
-                    except ValueError as ve:
-                        return self._gm.bad_request(str(ve))
-
             from model_hub.utils.scoring import (
                 ChoiceScoreOverrideError,
                 validate_child_choice_score_overrides,
@@ -9399,6 +9392,24 @@ class EvalPlayGroundAPIView(APIView):
                 ) and isinstance(top_level_params, dict):
                     runtime_config["params"] = top_level_params
 
+            resolved_version = None
+            if not use_working_copy:
+                from evaluations.engine import instance as eval_instance_module
+                from evaluations.engine.version_switch import (
+                    build_from_version_enabled,
+                )
+                from model_hub.services.eval_template_as_of import (
+                    template_as_of_version,
+                )
+
+                if build_from_version_enabled():
+                    resolved_version = eval_instance_module.resolve_version(
+                        eval_template, organization=org
+                    )
+                    eval_template = template_as_of_version(
+                        eval_template, resolved_version
+                    )
+
             from model_hub.utils.jev_templates import validate_jev_binding
 
             jev_error = validate_jev_binding(
@@ -9457,24 +9468,6 @@ class EvalPlayGroundAPIView(APIView):
                 # call_context sent in the mapping or config; it names no call.
                 mapping = without_call_context_urls(mapping)
                 runtime_config = without_call_context_urls(runtime_config)
-
-            resolved_version = None
-            if not use_working_copy:
-                from evaluations.engine import instance as eval_instance_module
-                from evaluations.engine.version_switch import (
-                    build_from_version_enabled,
-                )
-                from model_hub.services.eval_template_as_of import (
-                    template_as_of_version,
-                )
-
-                if build_from_version_enabled():
-                    resolved_version = eval_instance_module.resolve_version(
-                        eval_template, organization=org
-                    )
-                    eval_template = template_as_of_version(
-                        eval_template, resolved_version
-                    )
 
             try:
                 # Run the evaluation with the provided config

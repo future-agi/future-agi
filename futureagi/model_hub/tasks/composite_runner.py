@@ -31,6 +31,7 @@ import logging
 from typing import Any
 
 from django.db import transaction
+from django.db.models import prefetch_related_objects
 
 try:
     from evaluations.usage_step import log_unreadable_step
@@ -134,17 +135,30 @@ class CompositeEvaluationRunner:
             self.user_eval_metric, self.organization, self.workspace
         )
         self.jury_run = None
+        from evaluations.engine.version_switch import build_from_version_enabled
+
+        # Avoid joining the version table on unpinned composites when the switch is off.
+        build_from_version = build_from_version_enabled()
+        child_related = (
+            ("child", "pinned_version") if build_from_version else ("child",)
+        )
         self.children = (
             saved_links
             if saved_links is not None
             else list(
                 CompositeEvalChild.objects.filter(parent=self.template, deleted=False)
-                .select_related("child", "pinned_version")
+                .select_related(*child_related)
                 .order_by("order")
             )
         )
         if not self.children:
             raise ValueError(f"Composite template {self.template.id} has no children.")
+        if not build_from_version and saved_links is None:
+            pinned_links = [
+                link for link in self.children if link.pinned_version_id is not None
+            ]
+            if pinned_links:
+                prefetch_related_objects(pinned_links, "pinned_version")
         from model_hub.services.external_metrics import (
             ExternalMetricExecutionError,
             is_external_template,
@@ -635,9 +649,11 @@ class CompositeEvaluationRunner:
             if self.jury_run:
                 self.jury_run.status = StatusChoices.COMPLETED
                 self.jury_run.save(update_fields=["status"])
-            UserEvalMetric.objects.filter(
+            updated = UserEvalMetric.objects.filter(
                 id=self.user_eval_metric_id, status=StatusType.RUNNING.value
             ).update(status=StatusType.COMPLETED.value)
+            if updated and self.user_eval_metric is not None:
+                self.user_eval_metric.status = StatusType.COMPLETED.value
         except Exception as e:
             from model_hub.views.utils.evals import failed_evaluation_reason
 

@@ -23,6 +23,7 @@ from model_hub.utils.workspace_scope import scoped_dataset_queryset
 from tfc.constants.roles import OrganizationRoles
 from tfc.routers import primary_required
 from tfc.utils.api_contracts import validated_request
+from tfc.utils.api_errors import build_error_envelope
 from tfc.utils.api_serializers import EmptyRequestSerializer
 
 ERRORS = dict.fromkeys((400, 403, 404, 409), VersionEvaluationErrorSerializer)
@@ -30,7 +31,12 @@ PERMISSIONS = [IsAuthenticated, RequiresOptInKeyScope(SCOPE_EVALUATIONS_RUN)]
 
 
 def _fail(code, status):
-    return Response({"error": {"code": code}}, status=status)
+    return Response(
+        build_error_envelope(
+            code, status_code=status, code=code, extra={"error": {"code": code}}
+        ),
+        status=status,
+    )
 
 
 def _scope(request):

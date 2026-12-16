@@ -30,6 +30,7 @@ from model_hub.services.experiment_spend_cap import (
 from model_hub.services.experiment_spend_cap import (
     assert_run_within_spend_cap as _assert_spend_cap_pure,
 )
+from tfc.utils.api_errors import build_error_envelope
 
 STATE_KEY = "_experiment_v2_submission"
 ADMISSIONS_KEY = "_experiment_v2_admissions"
@@ -2533,10 +2534,9 @@ def submit_transaction(method):
     def wrapped(*args, **kwargs):
         if transaction.get_connection().settings_dict.get("ATOMIC_REQUESTS"):
             return Response(
-                {
-                    "status": False,
-                    "detail": "Experiment submission requires autocommit.",
-                },
+                build_error_envelope(
+                    "Experiment submission requires autocommit.", status_code=503
+                ),
                 status=503,
             )
         with transaction.atomic():
@@ -2552,11 +2552,9 @@ def submit_transaction(method):
                 admitted = admit_submission(result.experiment_id, result.admission_id)
         except SubmissionCancelled as error:
             return Response(
-                {
-                    "status": False,
-                    "code": "experiment_admission_cancelled",
-                    "detail": str(error),
-                },
+                build_error_envelope(
+                    str(error), status_code=409, code="experiment_admission_cancelled"
+                ),
                 status=409,
             )
         except target_admission.AgentTargetNotQualified as error:
@@ -2569,15 +2567,13 @@ def submit_transaction(method):
                 error_type=type(error).__name__,
             )
             return Response(
-                {
-                    "status": False,
-                    "code": "experiment_admission_unconfirmed",
-                    "detail": (
-                        "Configuration saved, but execution admission is unconfirmed. "
-                        "Retry the same submission; do not create another experiment. "
-                        f"experiment_id={result.experiment_id}"
-                    ),
-                },
+                build_error_envelope(
+                    "Configuration saved, but execution admission is unconfirmed. "
+                    "Retry the same submission; do not create another experiment. "
+                    f"experiment_id={result.experiment_id}",
+                    status_code=503,
+                    code="experiment_admission_unconfirmed",
+                ),
                 status=503,
             )
         admitted_workflow_id = (

@@ -164,10 +164,14 @@ def mock_process_row():
 
 
 @pytest.fixture(autouse=True)
-def cleanup_db_connections():
-    """Close stale DB connections after each test."""
+def cleanup_db_connections(request):
+    """Close stale DB connections after each DB-enabled test."""
     yield
-    close_old_connections()
+    if request.node.get_closest_marker("django_db") or any(
+        name in request.fixturenames
+        for name in ("db", "transactional_db", "_django_db_helper")
+    ):
+        close_old_connections()
 
 
 # =============================================================================

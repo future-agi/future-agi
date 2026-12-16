@@ -8,6 +8,7 @@ from model_hub.services.row_generation import (
     append_generated_rows,
 )
 from model_hub.utils.workspace_scope import scoped_dataset_queryset
+from tfc.utils.api_errors import build_error_envelope
 from tfc.utils.general_methods import GeneralMethods
 
 
@@ -15,10 +16,9 @@ def append_generation_response(request, dataset_id, *, regenerate=False):
     try:
         if regenerate and not request.validated_data.get("regenerate"):
             return Response(
-                {
-                    "status": False,
-                    "message": "Use Generate to save a new configuration.",
-                },
+                build_error_envelope(
+                    "Use Generate to save a new configuration.", status_code=400
+                ),
                 status=400,
             )
         result = append_generated_rows(
@@ -30,10 +30,11 @@ def append_generation_response(request, dataset_id, *, regenerate=False):
         )
     except APIException as error:
         return Response(
-            {"status": False, "message": error.detail}, status=error.status_code
+            build_error_envelope(error.detail, status_code=error.status_code),
+            status=error.status_code,
         )
     except GenerationOutputError as error:
-        return Response({"status": False, "message": str(error)}, status=502)
+        return Response(build_error_envelope(str(error), status_code=502), status=502)
     if regenerate:
         return GeneralMethods().success_response(
             {

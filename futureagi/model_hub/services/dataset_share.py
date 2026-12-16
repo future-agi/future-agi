@@ -16,6 +16,7 @@ from model_hub.models.dataset_share import DatasetAccessRecord, WorkspaceSharing
 from model_hub.serializers.dataset_share import LABELS, LEVELS, PERMS
 from tfc.constants.levels import Level
 from tfc.permissions.utils import get_effective_workspace_level
+from tfc.utils.api_errors import build_error_envelope
 
 
 class SharingRefusal(APIException):
@@ -63,7 +64,7 @@ def validation_error(errors):
         return str(value) if value is not None else None
 
     message = first(errors) or "Invalid request."
-    return Response({"status": False, "error": message, "result": message}, status=400)
+    return Response(build_error_envelope(message, status_code=400), status=400)
 
 
 def person(user, email=False):

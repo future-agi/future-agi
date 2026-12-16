@@ -33730,7 +33730,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
             schema: {
               type: "integer",
               minimum: 1,
-              maximum: 5000,
             },
           },
         },
@@ -80767,75 +80766,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
-    "/usage/v2/retention/": {
-      get: {
-        operationId: "usage_v2_retention_list",
-        runtimeRequestValidation: false,
-        runtimeResponseValidation: false,
-        requestBody: null,
-        queryParameters: {},
-        responses: {
-          default: {
-            $ref: "#/definitions/ManagementAPIErrorResponse",
-          },
-        },
-      },
-      patch: {
-        operationId: "usage_v2_retention_partial_update",
-        runtimeRequestValidation: false,
-        runtimeResponseValidation: false,
-        requestBody: {
-          $ref: "#/definitions/RetentionPolicyUpdateRequest",
-        },
-        queryParameters: {},
-        responses: {
-          200: {
-            $ref: "#/definitions/RetentionPolicyUpdateRequest",
-          },
-          default: {
-            $ref: "#/definitions/ManagementAPIErrorResponse",
-          },
-        },
-      },
-    },
-    "/usage/v2/retention/preview/": {
-      post: {
-        operationId: "usage_v2_retention_preview_create",
-        runtimeRequestValidation: false,
-        runtimeResponseValidation: false,
-        requestBody: {
-          $ref: "#/definitions/RetentionPolicyUpdateRequest",
-        },
-        queryParameters: {},
-        responses: {
-          201: {
-            $ref: "#/definitions/RetentionPolicyUpdateRequest",
-          },
-          default: {
-            $ref: "#/definitions/ManagementAPIErrorResponse",
-          },
-        },
-      },
-    },
-    "/usage/v2/retention/update/": {
-      post: {
-        operationId: "usage_v2_retention_update_create",
-        runtimeRequestValidation: false,
-        runtimeResponseValidation: false,
-        requestBody: {
-          $ref: "#/definitions/RetentionPolicyUpdateRequest",
-        },
-        queryParameters: {},
-        responses: {
-          201: {
-            $ref: "#/definitions/RetentionPolicyUpdateRequest",
-          },
-          default: {
-            $ref: "#/definitions/ManagementAPIErrorResponse",
-          },
-        },
-      },
-    },
     "/usage/v2/stripe-webhook/": {
       post: {
         operationId: "usage_v2_stripe-webhook_create",
@@ -97004,7 +96934,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
         model_type: {
           title: "Model type",
           type: "string",
-          default: "GenerativeLLM",
         },
         source: {
           title: "Source",
@@ -127890,7 +127819,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         version: {
           title: "Version",
           type: "string",
-          pattern: "^[A-Za-z0-9._-]{1,64}$",
+          pattern: "^[A-Za-z0-9._-]{1,255}$",
           minLength: 1,
         },
         metrics: {

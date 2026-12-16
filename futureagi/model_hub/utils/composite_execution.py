@@ -246,9 +246,18 @@ def _execute_child(
     from model_hub.views.utils.evals import run_eval_func
 
     try:
-        runtime_config, effective_model = resolve_child_binding(link, config, model)
-        pinned = live_pinned_version(link)
-        pinned_number = pinned.version_number if pinned is not None else None
+        runtime_config, effective_model = resolve_child_binding(
+            link, config, model, child_template=child_template
+        )
+        pinned = _live_pinned_version(link)
+        effective_resolved_version = (
+            pinned if resolved_version is _UNSET else resolved_version
+        )
+        pinned_number = (
+            effective_resolved_version.version_number
+            if effective_resolved_version is not None
+            else None
+        )
         # A link (or jury seat) that names its own model keeps it.
         link_chose_model = bool(
             _link_run_config(link).get("model") or _link_config(link).get("model")
@@ -257,11 +266,6 @@ def _execute_child(
         # a child link's run_config must not create and bill an error-localizer
         # task the caller did not enable on the composite.
         effective_error_localizer = bool(error_localizer)
-        effective_resolved_version = (  # noqa: F841
-            _live_pinned_version(link)
-            if resolved_version is _UNSET
-            else resolved_version
-        )
 
         result = run_eval_func(
             runtime_config,
@@ -278,10 +282,9 @@ def _execute_child(
             trace_context=trace_context,
             session_context=session_context,
             call_context=call_context,
-            # A pinned child ran the snapshot above, so its usage log must be
-            # stamped with the pinned version — not the template default that
-            # run_eval_func would otherwise resolve.
-            resolved_version=pinned,
+            # Stamp the pre-resolved child version (version copy default or
+            # live/off-mode pin) so workers never need an extra version lookup.
+            resolved_version=effective_resolved_version,
             # The engine runs the pinned version's prompt and criteria. A
             # link's own model stays, so a jury seat keeps its judge;
             # otherwise the pinned version's model runs.
@@ -511,6 +514,8 @@ def execute_composite_children_sync(
     - Providing resolved (non-template) mapping values. For dataset-row
       callers that means inputs already pulled from cells.
     """
+    from model_hub.services.eval_template_as_of import is_template_version_copy
+
     if (parent.config or {}).get("jury"):
         from model_hub.services.composite_jury import execute_jury
 
@@ -587,7 +592,11 @@ def execute_composite_children_sync(
             threshold_map[child_key] = resolve_pass_threshold(
                 eval_template=effective_child,
                 runtime_config=link.config or {},
-                resolved_version=live_pinned_version(link),
+                resolved_version=(
+                    None
+                    if is_template_version_copy(effective_child)
+                    else resolved_version
+                ),
             )
         scores_and_weights: list[tuple[float, float]] = []
         child_thresholds: list[float] = []

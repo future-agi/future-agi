@@ -35,6 +35,7 @@ from model_hub.services.dataset_splits import (
     update_saved_split_names,
 )
 from tfc.utils.api_contracts import validated_request
+from tfc.utils.api_errors import build_error_envelope
 
 
 def success(result):
@@ -43,7 +44,7 @@ def success(result):
 
 def duplicate_name():
     return Response(
-        {"status": False, "message": "A split with that name already exists."},
+        build_error_envelope("A split with that name already exists.", status_code=409),
         status=409,
     )
 

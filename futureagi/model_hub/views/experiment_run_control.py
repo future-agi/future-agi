@@ -14,6 +14,7 @@ from model_hub.serializers.experiment_run_control import (
 from model_hub.services.experiment_run_control import run_control
 from model_hub.services.experiment_run_control_gate import ensure_run_control_enabled
 from tfc.utils.api_contracts import validated_request
+from tfc.utils.api_errors import build_error_envelope
 
 logger = structlog.get_logger(__name__)
 
@@ -46,7 +47,9 @@ def control_response(request, experiment_id, stopped=None):
     except Exception:
         logger.exception("Experiment run control is unavailable")
         return Response(
-            {"status": False, "message": "Run control is temporarily unavailable."},
+            build_error_envelope(
+                "Run control is temporarily unavailable.", status_code=503
+            ),
             status=503,
         )
 

@@ -29907,7 +29907,6 @@ export const modelHubDevelopsCreateDatasetFromLocalFileCreateBodyImportOptionsPa
   false;
 export const modelHubDevelopsCreateDatasetFromLocalFileCreateBodyImportOptionsDefault =
   { flatten: false, parse_json: false };
-export const modelHubDevelopsCreateDatasetFromLocalFileCreateBodyModelTypeDefault = `GenerativeLLM`;
 
 export const ModelHubDevelopsCreateDatasetFromLocalFileCreateBody = zod.object({
   import_options: zod
@@ -29930,11 +29929,7 @@ export const ModelHubDevelopsCreateDatasetFromLocalFileCreateBody = zod.object({
       "Optional preview transforms for CSV, JSON and JSONL dialog uploads. Only flatten and parse_json booleans are accepted; both default to false.",
     ),
   new_dataset_name: zod.string().optional(),
-  model_type: zod
-    .string()
-    .default(
-      modelHubDevelopsCreateDatasetFromLocalFileCreateBodyModelTypeDefault,
-    ),
+  model_type: zod.string().optional(),
   source: zod.string().optional(),
   column_roles: zod
     .looseObject({})
@@ -45438,7 +45433,7 @@ export const ModelHubOptimizeDatasetCreateParams = zod.object({
 });
 
 export const modelHubOptimizeDatasetCreateBodyVersionRegExp = new RegExp(
-  "^[A-Za-z0-9._-]{1,64}$",
+  "^[A-Za-z0-9._-]{1,255}$",
 );
 
 export const ModelHubOptimizeDatasetCreateBody = zod.object({
@@ -49350,15 +49345,9 @@ export const ModelHubPromptTemplatesVersionsParams = zod.object({
   id: zod.guid().describe("A UUID string identifying this prompt template."),
 });
 
-export const modelHubPromptTemplatesVersionsQueryLimitMax = 5000;
-
 export const ModelHubPromptTemplatesVersionsQueryParams = zod.object({
   page: zod.number().min(1).optional(),
-  limit: zod
-    .number()
-    .min(1)
-    .max(modelHubPromptTemplatesVersionsQueryLimitMax)
-    .optional(),
+  limit: zod.number().min(1).optional(),
 });
 
 export const modelHubPromptTemplatesVersionsResponseNameMax = 2000;
@@ -184840,86 +184829,6 @@ export const UsageV2RemoveAddonDeleteResponse = zod.object({
   result: zod.object({
     message: zod.string().min(1),
   }),
-});
-
-/**
- * Mounted at ``usage/retention-policy/`` (and self-hosted ``usage/v2/retention/``).
-On Cloud deployments, ``GET`` delegates to the billed ``ee.cloud``
-``RetentionV2View`` and unbilled ``PATCH`` mutations are refused so every
-retention write goes through the billed ``/usage/v2/retention/update/`` path.
- * @summary GET / PATCH organization data retention policy & gateway log storage mode.
- */
-
-export const UsageV2RetentionPartialUpdateBody = zod.object({
-  data_type: zod.string().min(1).optional(),
-  stream: zod.string().min(1).optional(),
-  category: zod.string().min(1).optional(),
-  days: zod.number().min(1).optional(),
-  retention_days: zod.looseObject({}).optional(),
-  traces: zod.number().min(1).optional(),
-  gateway_logs: zod.number().min(1).optional(),
-  eval_results: zod.number().min(1).optional(),
-  simulation_recordings: zod.number().min(1).optional(),
-  sim_recordings: zod.number().min(1).optional(),
-  gateway_log_storage_mode: zod.string().min(1).optional(),
-  log_storage_mode: zod.string().min(1).optional(),
-  confirm_shortening: zod.boolean().optional(),
-});
-
-export const UsageV2RetentionPartialUpdateResponse = zod.object({
-  data_type: zod.string().min(1).optional(),
-  stream: zod.string().min(1).optional(),
-  category: zod.string().min(1).optional(),
-  days: zod.number().min(1).optional(),
-  retention_days: zod.looseObject({}).optional(),
-  traces: zod.number().min(1).optional(),
-  gateway_logs: zod.number().min(1).optional(),
-  eval_results: zod.number().min(1).optional(),
-  simulation_recordings: zod.number().min(1).optional(),
-  sim_recordings: zod.number().min(1).optional(),
-  gateway_log_storage_mode: zod.string().min(1).optional(),
-  log_storage_mode: zod.string().min(1).optional(),
-  confirm_shortening: zod.boolean().optional(),
-});
-
-/**
- * POST ``/usage/v2/retention/preview/`` — live incremental cost & shortening preview.
- */
-
-export const UsageV2RetentionPreviewCreateBody = zod.object({
-  data_type: zod.string().min(1).optional(),
-  stream: zod.string().min(1).optional(),
-  category: zod.string().min(1).optional(),
-  days: zod.number().min(1).optional(),
-  retention_days: zod.looseObject({}).optional(),
-  traces: zod.number().min(1).optional(),
-  gateway_logs: zod.number().min(1).optional(),
-  eval_results: zod.number().min(1).optional(),
-  simulation_recordings: zod.number().min(1).optional(),
-  sim_recordings: zod.number().min(1).optional(),
-  gateway_log_storage_mode: zod.string().min(1).optional(),
-  log_storage_mode: zod.string().min(1).optional(),
-  confirm_shortening: zod.boolean().optional(),
-});
-
-/**
- * POST ``/usage/v2/retention/update/`` — persist variable retention & log storage update.
- */
-
-export const UsageV2RetentionUpdateCreateBody = zod.object({
-  data_type: zod.string().min(1).optional(),
-  stream: zod.string().min(1).optional(),
-  category: zod.string().min(1).optional(),
-  days: zod.number().min(1).optional(),
-  retention_days: zod.looseObject({}).optional(),
-  traces: zod.number().min(1).optional(),
-  gateway_logs: zod.number().min(1).optional(),
-  eval_results: zod.number().min(1).optional(),
-  simulation_recordings: zod.number().min(1).optional(),
-  sim_recordings: zod.number().min(1).optional(),
-  gateway_log_storage_mode: zod.string().min(1).optional(),
-  log_storage_mode: zod.string().min(1).optional(),
-  confirm_shortening: zod.boolean().optional(),
 });
 
 /**

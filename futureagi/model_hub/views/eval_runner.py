@@ -2151,9 +2151,10 @@ class EvaluationRunner:
             # Only selected dataset runs let a saved False override legacy flags.
             if "error_localizer_enabled" in run_config:
                 return bool(run_config["error_localizer_enabled"])
+        effective_template = self.eval_template or (metric.template if metric else None)
         return bool(
             metric.error_localizer
-            or getattr(metric.template, "error_localizer_enabled", False)
+            or getattr(effective_template, "error_localizer_enabled", False)
         )
 
     def _process_eval_result(self, row, mappings, *, selected_row=False):

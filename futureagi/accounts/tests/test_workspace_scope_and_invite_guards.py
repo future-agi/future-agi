@@ -2,6 +2,7 @@
 member inviter attribution, workspace invite batches, and seat role/level parity.
 """
 
+import json
 from datetime import timedelta
 from unittest.mock import patch
 from uuid import uuid4
@@ -407,8 +408,9 @@ def test_dataset_cells_column_config_and_experiment_writes_enforce_workspace_sco
         )
     )
     resp_cell = GetCellDataView.as_view()(req_cell)
-    assert resp_cell.status_code == 200
-    assert resp_cell.data.get("result", {}) == {}
+    # V2 rejects foreign row/column IDs with 404 (partial results remain only for stale/deleted IDs)
+    assert resp_cell.status_code == 404
+    assert "secret-ws-b" not in json.dumps(resp_cell.data)
 
     # 3. AddExperimentEvalView cannot write to ws_b experiment from ws_a
     req_eval = _authed(

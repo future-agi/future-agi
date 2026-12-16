@@ -31,6 +31,7 @@ from model_hub.utils.workspace_scope import scoped_dataset_queryset
 from model_hub.views.experiment_summary import _write_access
 from tfc.routers import primary_required
 from tfc.utils.api_contracts import validated_request
+from tfc.utils.api_errors import build_error_envelope
 
 try:
     from tfc.utils.tenant_scope import caller_workspace
@@ -107,7 +108,9 @@ class DatasetQuickTestsView(PlatformFeatureLimited, APIView):
     def post(self, request, dataset_id):
         if transaction.get_connection().settings_dict.get("ATOMIC_REQUESTS"):
             return Response(
-                {"status": False, "detail": "Quick tests require autocommit."},
+                build_error_envelope(
+                    "Quick tests require autocommit.", status_code=503
+                ),
                 status=503,
             )
         # Every try creates a fresh host experiment and run.
@@ -134,21 +137,25 @@ class DatasetQuickTestsView(PlatformFeatureLimited, APIView):
         except target_admission.AgentTargetNotQualified as error:
             return target_admission.refusal_response(error)
         except ExecutionKeyConflict as error:
-            return Response({"status": False, "detail": str(error)}, status=409)
+            return Response(
+                build_error_envelope(str(error), status_code=409), status=409
+            )
         except (ValueError, DjangoValidationError) as error:
             raise ValidationError(str(error)) from error
         try:
             admit_submission(str(experiment.pk), state["admission_id"])
         except ExecutionKeyConflict as error:
-            return Response({"status": False, "detail": str(error)}, status=409)
+            return Response(
+                build_error_envelope(str(error), status_code=409), status=409
+            )
         except Exception:  # noqa: BLE001
             return Response(
-                {
-                    "status": False,
-                    "code": "experiment_admission_unconfirmed",
-                    "detail": "Quick test admission is unconfirmed. Check the run before trying again.",
-                    "run_id": run_id,
-                },
+                build_error_envelope(
+                    "Quick test admission is unconfirmed. Check the run before trying again.",
+                    status_code=503,
+                    code="experiment_admission_unconfirmed",
+                    extra={"run_id": run_id},
+                ),
                 status=503,
             )
         try:

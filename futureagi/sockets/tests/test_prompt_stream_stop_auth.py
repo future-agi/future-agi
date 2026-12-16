@@ -4,11 +4,18 @@ import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
+import pytest
+
 from sockets.prompt_stream_consumer import (
     TEMPLATE_NOT_FOUND_MESSAGE,
     PromptStreamConsumer,
 )
 from sockets.workspace_access import PERMISSION_DENIED, WorkspaceAccessResult
+
+
+@pytest.fixture(autouse=True)
+def _no_db_cleanup(monkeypatch):
+    monkeypatch.setattr("channels.db.close_old_connections", lambda: None)
 
 
 def _make_consumer(access_result: WorkspaceAccessResult):

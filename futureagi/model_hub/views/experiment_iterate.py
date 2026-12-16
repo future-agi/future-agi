@@ -26,6 +26,7 @@ from model_hub.utils.workspace_scope import scoped_dataset_queryset
 from model_hub.views.experiment_summary import _experiment, _run, _write_access
 from tfc.routers import primary_required
 from tfc.utils.api_contracts import validated_request
+from tfc.utils.api_errors import build_error_envelope
 
 try:
     from tfc.utils.tenant_scope import caller_workspace
@@ -103,7 +104,7 @@ class IterateRunsView(APIView):
     def post(self, request, experiment_id):
         if transaction.get_connection().settings_dict.get("ATOMIC_REQUESTS"):
             return Response(
-                {"status": False, "detail": "Iteration requires autocommit."},
+                build_error_envelope("Iteration requires autocommit.", status_code=503),
                 status=503,
             )
         # This surface currently creates a fresh variant on each POST. Do not
@@ -133,21 +134,25 @@ class IterateRunsView(APIView):
                     caller_workspace(request),
                 )
         except ExecutionKeyConflict as error:
-            return Response({"status": False, "detail": str(error)}, status=409)
+            return Response(
+                build_error_envelope(str(error), status_code=409), status=409
+            )
         except (ValueError, DjangoValidationError) as error:
             raise ValidationError(str(error)) from error
         try:
             admit_submission(str(experiment.pk), state["admission_id"])
         except ExecutionKeyConflict as error:
-            return Response({"status": False, "detail": str(error)}, status=409)
+            return Response(
+                build_error_envelope(str(error), status_code=409), status=409
+            )
         except Exception:  # noqa: BLE001
             return Response(
-                {
-                    "status": False,
-                    "code": "experiment_admission_unconfirmed",
-                    "detail": "Iteration admission is unconfirmed. Check the run before submitting again.",
-                    "run_id": str(child.pk),
-                },
+                build_error_envelope(
+                    "Iteration admission is unconfirmed. Check the run before submitting again.",
+                    status_code=503,
+                    code="experiment_admission_unconfirmed",
+                    extra={"run_id": str(child.pk)},
+                ),
                 status=503,
             )
         return Response(

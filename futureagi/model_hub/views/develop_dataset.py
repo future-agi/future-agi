@@ -8991,10 +8991,12 @@ class DownloadDatasetView(APIView):
     )
     def get(self, request, dataset_id, *args, **kwargs):
         try:
-            # Resolve tenancy before exposing readiness or exported data.
-            dataset = _request_dataset_queryset(request).filter(id=dataset_id).first()
-            if dataset is None:
-                return self._gm.not_found("Dataset not found")
+            dataset = get_object_or_404(
+                _request_dataset_queryset(request), id=dataset_id
+            )
+        except Http404:
+            return self._gm.not_found("Dataset not found")
+        try:
             refusal = dataset_import_refusal(dataset)
             if refusal is not None:
                 return refusal
@@ -15700,6 +15702,14 @@ def run_evaluation_task(evaluation_data):
                             on_failure=partial(lookup_failed.append, True),
                             metric_id=str(metric_id),
                         )
+                        if stamped_version is not None and build_from_version_enabled():
+                            from model_hub.services.eval_template_as_of import (
+                                validate_pinned_version_template,
+                            )
+
+                            validate_pinned_version_template(
+                                stamped_version, getattr(metric, "template_id", None)
+                            )
                         try:
                             from ee.usage.services.metering import check_usage
                         except ImportError:
@@ -19129,6 +19139,21 @@ class ComparePreviewRunEvalView(APIView):
                 id__in=dataset_ids
             ).count() != len(set(dataset_ids)):
                 return self._gm.not_found("Dataset not found")
+
+            resolved_version = None
+            from evaluations.engine import instance as eval_instance_module
+            from evaluations.engine.version_switch import build_from_version_enabled
+            from model_hub.services.eval_template_as_of import template_as_of_version
+
+            if build_from_version_enabled():
+                org_for_resolve = getattr(request, "organization", None) or getattr(
+                    request.user, "organization", None
+                )
+                resolved_version = eval_instance_module.resolve_version(
+                    eval_template, organization=org_for_resolve
+                )
+                eval_template = template_as_of_version(eval_template, resolved_version)
+
             eval_class = globals().get(eval_template.config.get("eval_type_id"))
             responses = []
 
@@ -19142,11 +19167,6 @@ class ComparePreviewRunEvalView(APIView):
                 else False
             )
             eval_id = eval_template.config.get("eval_type_id")
-            from model_hub.models.evals_metric import EvalTemplateVersion
-
-            resolved_version = EvalTemplateVersion.no_workspace_objects.filter(
-                eval_template=eval_template, is_default=True, deleted=False
-            ).first()
             data_config = config.get("config")
             run_prompt_column = eval_template.config.get("run_prompt_column", False)
 

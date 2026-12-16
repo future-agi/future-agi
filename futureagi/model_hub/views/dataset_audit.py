@@ -26,6 +26,7 @@ from model_hub.utils.workspace_scope import (
 )
 from tfc.constants.levels import Level
 from tfc.utils.api_contracts import validated_request
+from tfc.utils.api_errors import build_error_envelope
 from tfc.utils.general_methods import GeneralMethods
 
 _gm = GeneralMethods()
@@ -33,7 +34,7 @@ _gm = GeneralMethods()
 
 def _query_error(errors):
     if "scope" in errors:
-        return Response({"status": False, "error": SCOPE_ERROR}, status=400)
+        return _gm.bad_request(SCOPE_ERROR)
     return _gm.bad_request(errors)
 
 
@@ -105,12 +106,9 @@ class DatasetAuditView(APIView):
             if not _organization_admin(request, organization):
                 message = "Only organization admins can do this."
                 return Response(
-                    {
-                        "status": False,
-                        "code": "permission_denied",
-                        "error": message,
-                        "result": message,
-                    },
+                    build_error_envelope(
+                        message, status_code=403, code="permission_denied"
+                    ),
                     status=403,
                 )
             obj = organization
@@ -127,12 +125,9 @@ class DatasetAuditView(APIView):
             if not _workspace_admin(request, organization, workspace):
                 message = "Only workspace admins can do this."
                 return Response(
-                    {
-                        "status": False,
-                        "code": "permission_denied",
-                        "error": message,
-                        "result": message,
-                    },
+                    build_error_envelope(
+                        message, status_code=403, code="permission_denied"
+                    ),
                     status=403,
                 )
         if obj is None:

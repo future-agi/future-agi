@@ -23986,7 +23986,7 @@ export interface OptimizeDatasetMutationRequestApi {
   environment: OptimizeDatasetMutationRequestApiEnvironment;
   /**
    * @minLength 1
-   * @pattern ^[A-Za-z0-9._-]{1,64}$
+   * @pattern ^[A-Za-z0-9._-]{1,255}$
    */
   version: string;
   metrics: string[];
@@ -80730,7 +80730,6 @@ export type ModelHubPromptTemplatesVersionsParams = {
   page?: number;
   /**
    * @minimum 1
-   * @maximum 5000
    */
   limit?: number;
 };

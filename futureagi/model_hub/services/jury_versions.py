@@ -3,6 +3,7 @@
 from copy import copy, deepcopy
 from uuid import UUID
 
+from django.db import DatabaseError
 from django.db.models import Q
 from rest_framework.exceptions import ValidationError
 
@@ -169,7 +170,18 @@ def resolve_jury_runtime(metric, org, workspace):
             return template, None, None
         require_jury_scope(template, org, workspace)
         return template, None, EvalTemplateVersion.objects.get_default(template)
-    version, uses_jury = select_composite_version(template, selected)
+    try:
+        version, uses_jury = select_composite_version(template, selected)
+    except DatabaseError:
+        from evaluations.engine.version_switch import build_from_version_enabled
+
+        if (
+            not build_from_version_enabled()
+            and not (template.config or {}).get("jury")
+            and not binding_version
+        ):
+            return template, None, None
+        raise
     if not uses_jury:
         return template, None, None
     definition = jury_definition(template, version)

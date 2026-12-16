@@ -22,6 +22,7 @@ from tfc.middleware.workspace_context import (
     get_current_user,
     get_current_workspace,
 )
+from tfc.utils.api_errors import build_error_envelope
 
 SCHEMA_KEYS = {
     "type",
@@ -265,9 +266,15 @@ def validate_rows(schema, rows, types, *, value_decoder=typed_value):
 
 def _refusal(error):
     if isinstance(error, Http404):
-        return Response({"status": False, "message": "Dataset not found."}, status=404)
+        return Response(
+            build_error_envelope(
+                "Dataset not found.", status_code=404, code="not_found"
+            ),
+            status=404,
+        )
     return Response(
-        {"status": False, "message": error.detail}, status=error.status_code
+        build_error_envelope(error.detail, status_code=error.status_code),
+        status=error.status_code,
     )
 
 

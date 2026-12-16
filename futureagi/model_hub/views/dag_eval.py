@@ -42,12 +42,18 @@ from model_hub.services.dag_eval_definition import (
 from model_hub.utils.eval_validators import validate_eval_name
 from model_hub.views.composite_jury import jury_scope
 from tfc.utils.api_contracts import validated_request
+from tfc.utils.api_errors import build_error_envelope
 
 RESPONSES = {**MODEL_HUB_ERROR_RESPONSES, 400: DagErrorResponseSerializer}
 
 
 def invalid(errors):
-    return Response({"errors": errors, "error": " · ".join(errors)}, status=400)
+    return Response(
+        build_error_envelope(
+            " · ".join(errors), status_code=400, extra={"errors": errors}
+        ),
+        status=400,
+    )
 
 
 def scoped_tree(request, template_id, *, lock=False):

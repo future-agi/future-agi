@@ -171,6 +171,7 @@ from model_hub.views.experiment_runner import ExperimentRunner
 from tfc.middleware.workspace_context import get_current_workspace
 from tfc.routers import primary_required
 from tfc.utils.api_contracts import validated_request
+from tfc.utils.api_errors import build_error_envelope
 from tfc.utils.base_viewset import BaseModelViewSetMixin
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.functions import calculate_column_average
@@ -614,6 +615,25 @@ def _readable_eval_template_filter(
     return built_in_filter | (
         Q(**{f"{field_prefix}organization": organization})
         & _request_workspace_filter(request, f"{field_prefix}workspace")
+    )
+
+
+def _experiment_error_response(
+    detail: Any,
+    *,
+    status_code: int = 400,
+    code: str | None = None,
+    extra: dict[str, Any] | None = None,
+) -> Response:
+    """Return a standard error envelope preserving legacy top-level keys."""
+    return Response(
+        build_error_envelope(
+            detail,
+            status_code=status_code,
+            code=code,
+            extra=extra,
+        ),
+        status=status_code,
     )
 
 
@@ -4250,8 +4270,9 @@ class AddExperimentEvalView(APIView):
             if http_run and transaction.get_connection().settings_dict.get(
                 "ATOMIC_REQUESTS"
             ):
-                detail = "Experiment submission requires autocommit."
-                return Response({"status": False, "detail": detail}, status=503)
+                return _experiment_error_response(
+                    "Experiment submission requires autocommit.", status_code=503
+                )
             with transaction.atomic():
                 if http_run:
                     _scoped_dataset_queryset(request, organization).select_for_update(
@@ -5349,7 +5370,7 @@ class ExperimentsTableV2View(APIView):
         except (Http404, _EvalTemplateOutOfScope) as e:
             return self._gm.not_found(str(e))
         except ExecutionKeyConflict as error:
-            return Response({"status": False, "detail": str(error)}, status=409)
+            return _experiment_error_response(str(error), status_code=409)
         except (EvalTemplate.DoesNotExist, ValueError) as e:
             return self._gm.bad_request(str(e))
         except Exception as e:
@@ -5412,9 +5433,8 @@ class ExperimentsTableV2View(APIView):
         )
         workspace = request_workspace(request)
         if workspace is None or not request.user.can_write_to_workspace(workspace):
-            return Response(
-                {"status": False, "detail": "Workspace write permission is required."},
-                status=403,
+            return _experiment_error_response(
+                "Workspace write permission is required.", status_code=403
             )
         try:
             target_admission._experiment_context(str(experiment.pk), request=request)
@@ -5524,7 +5544,7 @@ class ExperimentsTableV2View(APIView):
         except target_admission.AgentTargetNotQualified as error:
             return target_admission.refusal_response(error)
         except ExecutionKeyConflict as error:
-            return Response({"status": False, "detail": str(error)}, status=409)
+            return _experiment_error_response(str(error), status_code=409)
         except (ValueError, ValidationError, DjangoValidationError) as error:
             # A model refusal (UserEvalMetric.save runs full_clean) is Django's
             # ValidationError, not DRF's: say its field and message too.
@@ -7628,21 +7648,16 @@ class ExperimentRerunV2View(APIView):
         )
 
         if transaction.get_connection().settings_dict.get("ATOMIC_REQUESTS"):
-            return Response(
-                {
-                    "status": False,
-                    "detail": "Experiment submission requires autocommit.",
-                },
-                status=503,
+            return _experiment_error_response(
+                "Experiment submission requires autocommit.", status_code=503
             )
         organization = (
             getattr(request, "organization", None) or request.user.organization
         )
         workspace = request_workspace(request)
         if workspace is None or not request.user.can_write_to_workspace(workspace):
-            return Response(
-                {"status": False, "detail": "Workspace write permission is required."},
-                status=403,
+            return _experiment_error_response(
+                "Workspace write permission is required.", status_code=403
             )
         data = {
             "experiment_ids": sorted(experiment_ids),
@@ -7701,7 +7716,7 @@ class ExperimentRerunV2View(APIView):
         except target_admission.AgentTargetNotQualified as error:
             return target_admission.refusal_response(error)
         except ExecutionKeyConflict as error:
-            return Response({"status": False, "detail": str(error)}, status=409)
+            return _experiment_error_response(str(error), status_code=409)
         except ValueError as error:
             return self._gm.bad_request(str(error))
 
@@ -7735,23 +7750,17 @@ class ExperimentRerunV2View(APIView):
                     error_type=type(error).__name__,
                 )
         if unconfirmed:
-            return Response(
-                {
-                    "status": False,
-                    "code": "experiment_admission_unconfirmed",
-                    "detail": "Rerun admission is unconfirmed. Retry the same experiment batch.",
-                },
-                status=503,
+            return _experiment_error_response(
+                "Rerun admission is unconfirmed. Retry the same experiment batch.",
+                status_code=503,
+                code="experiment_admission_unconfirmed",
             )
         if cancelled_ids:
-            return Response(
-                {
-                    "status": False,
-                    "code": "experiment_admission_cancelled",
-                    "detail": "Stopped batch members were not restarted.",
-                    "experiment_ids": cancelled_ids,
-                },
-                status=409,
+            return _experiment_error_response(
+                "Stopped batch members were not restarted.",
+                status_code=409,
+                code="experiment_admission_cancelled",
+                extra={"experiment_ids": cancelled_ids},
             )
         ordered_ids = [str(experiment.id) for experiment in experiments]
         ordered_run_ids = [run_ids_by_exp.get(eid, eid) for eid in ordered_ids]
@@ -8755,21 +8764,16 @@ class ExperimentRerunCellsV2View(APIView):
         )
 
         if transaction.get_connection().settings_dict.get("ATOMIC_REQUESTS"):
-            return Response(
-                {
-                    "status": False,
-                    "detail": "Experiment submission requires autocommit.",
-                },
-                status=503,
+            return _experiment_error_response(
+                "Experiment submission requires autocommit.", status_code=503
             )
         organization = (
             getattr(request, "organization", None) or request.user.organization
         )
         workspace = request_workspace(request)
         if workspace is None or not request.user.can_write_to_workspace(workspace):
-            return Response(
-                {"status": False, "detail": "Workspace write permission is required."},
-                status=403,
+            return _experiment_error_response(
+                "Workspace write permission is required.", status_code=403
             )
         try:
             with transaction.atomic():
@@ -8791,24 +8795,21 @@ class ExperimentRerunCellsV2View(APIView):
         except target_admission.AgentTargetNotQualified as error:
             return target_admission.refusal_response(error)
         except ExecutionKeyConflict as error:
-            return Response({"status": False, "detail": str(error)}, status=409)
+            return _experiment_error_response(str(error), status_code=409)
         except (ValueError, ValidationError) as error:
             return self._gm.bad_request(str(error))
         try:
             admitted = admit_submission(str(experiment_id), submission["admission_id"])
         except ExecutionKeyConflict as error:
-            return Response({"status": False, "detail": str(error)}, status=409)
+            return _experiment_error_response(str(error), status_code=409)
         except target_admission.AgentTargetNotQualified as error:
             return target_admission.refusal_response(error)
         except Exception:
-            return Response(
-                {
-                    "status": False,
-                    "code": "experiment_admission_unconfirmed",
-                    "detail": "HTTP admission is unconfirmed. Recover this request with the same Idempotency-Key. "
-                    + HTTP_SIDE_EFFECT_WARNING,
-                },
-                status=503,
+            return _experiment_error_response(
+                "HTTP admission is unconfirmed. Recover this request with the same Idempotency-Key. "
+                + HTTP_SIDE_EFFECT_WARNING,
+                status_code=503,
+                code="experiment_admission_unconfirmed",
             )
         return self._gm.success_response(
             {
@@ -8840,18 +8841,13 @@ class ExperimentRerunCellsV2View(APIView):
         ).exists():
             return None
         if transaction.get_connection().settings_dict.get("ATOMIC_REQUESTS"):
-            return Response(
-                {
-                    "status": False,
-                    "detail": "Experiment submission requires autocommit.",
-                },
-                status=503,
+            return _experiment_error_response(
+                "Experiment submission requires autocommit.", status_code=503
             )
         workspace = request_workspace(request)
         if workspace is None or not request.user.can_write_to_workspace(workspace):
-            return Response(
-                {"status": False, "detail": "Workspace write permission is required."},
-                status=403,
+            return _experiment_error_response(
+                "Workspace write permission is required.", status_code=403
             )
         try:
             with transaction.atomic():
@@ -8879,13 +8875,8 @@ class ExperimentRerunCellsV2View(APIView):
             still_running = _still_running_answer(data, error)
             if still_running is not None:
                 return still_running
-            return Response(
-                {
-                    "status": False,
-                    "code": "execution_key_conflict",
-                    "detail": str(error),
-                },
-                status=409,
+            return _experiment_error_response(
+                str(error), status_code=409, code="execution_key_conflict"
             )
         except (ValueError, DjangoValidationError) as error:
             still_running = _still_running_answer(data, error)
@@ -8897,13 +8888,8 @@ class ExperimentRerunCellsV2View(APIView):
         try:
             state = admit_submission(str(experiment.id), state["admission_id"])
         except ExecutionKeyConflict as error:
-            return Response(
-                {
-                    "status": False,
-                    "code": "experiment_admission_cancelled",
-                    "detail": str(error),
-                },
-                status=409,
+            return _experiment_error_response(
+                str(error), status_code=409, code="experiment_admission_cancelled"
             )
         except target_admission.AgentTargetNotQualified as error:
             return target_admission.refusal_response(error)
@@ -8913,16 +8899,13 @@ class ExperimentRerunCellsV2View(APIView):
                 experiment_id=str(experiment.id),
                 error_type=type(error).__name__,
             )
-            return Response(
-                {
-                    "status": False,
-                    "code": "experiment_admission_unconfirmed",
-                    "detail": (
-                        "Rerun admission is unconfirmed. Retry the same request "
-                        "with the same Idempotency-Key."
-                    ),
-                },
-                status=503,
+            return _experiment_error_response(
+                (
+                    "Rerun admission is unconfirmed. Retry the same request "
+                    "with the same Idempotency-Key."
+                ),
+                status_code=503,
+                code="experiment_admission_unconfirmed",
             )
         return self._gm.success_response(
             {"message": "Cell rerun has started.", "workflow_id": state["workflow_id"]},
@@ -9118,12 +9101,8 @@ class ExperimentStopV2View(APIView):
             authorized_id, _ = selected_runs(request, experiment_id)
             workspace = request_workspace(request)
             if workspace is None or not request.user.can_write_to_workspace(workspace):
-                return Response(
-                    {
-                        "status": False,
-                        "detail": "Workspace write permission is required.",
-                    },
-                    status=403,
+                return _experiment_error_response(
+                    "Workspace write permission is required.", status_code=403
                 )
             cancelled = cancel_pending_submission(authorized_id)
             if cancelled is not None:
