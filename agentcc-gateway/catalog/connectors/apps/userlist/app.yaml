@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "userlist"
-version: "1.0.0"
+version: "1.0.1"
 name: "Userlist"
 description: "B2B SaaS lifecycle email platform supporting company-level segmentation and trial workflows."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://userlist.com/docs/api/"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://userlist.com/docs/api/"
