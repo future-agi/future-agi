@@ -9,9 +9,11 @@ Utility functions for the EvalOrchestrator.
 
 import json
 from collections import defaultdict
+from contextlib import closing
 from datetime import datetime
 from types import SimpleNamespace
 from typing import Any
+from uuid import UUID
 
 import structlog
 
@@ -549,6 +551,58 @@ def serialize_span_full(span: Any) -> dict:
 # ---------------------------------------------------------------------------
 
 
+def default_feedback_vectors(
+    organization_id: str, eval_template_id: str, workspace_id: str
+):
+    """Select default and legacy feedback before vector ranking.
+
+    Playground vectors carry feedback_id but omit workspace_id. Dropping the
+    workspace predicate alone would include sibling feedback on shared templates.
+    """
+    from django.db.models import Q
+
+    from model_hub.models.evals_metric import Feedback
+    from model_hub.utils.optimization_feedback import DatasetFeedbackVectorDB
+
+    feedback_ids = Feedback.no_workspace_objects.filter(
+        Q(workspace_id=workspace_id) | Q(workspace__isnull=True),
+        organization_id=organization_id,
+        eval_template_id=UUID(str(eval_template_id)),
+        deleted=False,
+    ).values_list("id", flat=True)
+    return DatasetFeedbackVectorDB(feedback_ids)
+
+
+def resolve_mcp_workspace_id(
+    organization_id: Any,
+    workspace: Any = None,
+) -> Any:
+    """Return the workspace id in ``organization_id`` to scope MCP connectors to.
+
+    Prefers an explicit ``workspace`` and otherwise falls back to the active
+    request workspace context. Returns ``None`` when no workspace is bound or
+    when the workspace belongs to another organization so callers fail closed.
+    """
+    if not organization_id:
+        return None
+    target = workspace
+    if target is None:
+        from tfc.middleware.workspace_context import (
+            get_current_workspace,
+            no_workspace_access_bound,
+        )
+
+        if no_workspace_access_bound():
+            return None
+        target = get_current_workspace()
+    if target is None:
+        return None
+    target_org_id = getattr(target, "organization_id", None)
+    if target_org_id is not None and str(target_org_id) != str(organization_id):
+        return None
+    return getattr(target, "id", target)
+
+
 def _caller_has_connector_access(
     connector: Any,
     caller: Any,
@@ -595,6 +649,8 @@ def gather_available_resources(
     kb_id: str | None = None,
     user: Any = None,
     workspace: Any = None,
+    workspace_id: str | None = None,
+    workspace_is_default: bool = False,
 ) -> dict:
     """
     Collect what external resources are connected to this eval.
@@ -606,6 +662,8 @@ def gather_available_resources(
         kb_id:            KnowledgeBaseFile UUID, or None.
         user:             Caller User instance from request context, or None.
         workspace:        Workspace instance from request context, or None.
+        workspace_id:     Workspace UUID from request context, or None.
+        workspace_is_default: Include workspace-less feedback in the default workspace.
 
     Returns:
         {
@@ -643,22 +701,34 @@ def gather_available_resources(
             )
 
     # Feedback examples count
-    if eval_template_id:
+    if eval_template_id and organization_id:
         try:
             from agentic_eval.core.embeddings.embedding_manager import EmbeddingManager
 
-            em = EmbeddingManager()
-            try:
-                count = em.get_feedback_count(
-                    eval_id=eval_template_id,
-                    organization_id=organization_id,
-                    workspace_id=None,
-                )
-                resources["feedback_count"] = count or 0
-            except AttributeError:
-                resources["feedback_count"] = 0
-            finally:
-                em.close()
+            fb_workspace_id = workspace_id or (
+                str(workspace.id)
+                if workspace is not None and getattr(workspace, "id", None) is not None
+                else None
+            )
+            fb_is_default = workspace_is_default or bool(
+                workspace is not None and getattr(workspace, "is_default", False)
+            )
+            if fb_workspace_id and fb_is_default:
+                with closing(
+                    default_feedback_vectors(
+                        organization_id, eval_template_id, fb_workspace_id
+                    )
+                ) as db:
+                    count = len(db.feedback_vector_ids(eval_template_id))
+            else:
+                with closing(EmbeddingManager()) as em:
+                    scope = {"workspace_id": fb_workspace_id} if fb_workspace_id else {}
+                    count = em.get_feedback_count(
+                        eval_id=eval_template_id,
+                        organization_id=organization_id,
+                        **scope,
+                    )
+            resources["feedback_count"] = count or 0
         except Exception as e:
             logger.debug("Could not fetch feedback count", error=str(e))
 
@@ -679,20 +749,15 @@ def gather_available_resources(
             from ee.falcon_ai.mcp_tools import _enabled_tool_schemas
             from ee.falcon_ai.models import MCPConnector
 
-            if workspace is not None or not no_workspace_access_bound():
+            mcp_workspace_id = resolve_mcp_workspace_id(organization_id, workspace)
+            mcp_tools: list[dict[str, Any]] = []
+            if mcp_workspace_id is not None:
                 connectors = MCPConnector.no_workspace_objects.filter(
                     organization_id=organization_id,
+                    workspace_id=mcp_workspace_id,
                     is_active=True,
                     is_verified=True,
                 ).select_related("organization")
-                if workspace is not None:
-                    from model_hub.utils.workspace_scope import workspace_filter
-
-                    connectors = connectors.filter(
-                        workspace_filter(workspace, field_name="workspace")
-                    )
-
-                mcp_tools: list[dict[str, Any]] = []
                 for connector in connectors:
                     if not _caller_has_connector_access(connector, user, workspace):
                         continue
@@ -708,7 +773,7 @@ def gather_available_resources(
                                 "description": tool_schema.get("description", ""),
                             }
                         )
-                resources["mcp_tools"] = mcp_tools
+            resources["mcp_tools"] = mcp_tools
     except Exception as e:
         logger.debug("Could not fetch MCP tools", error=str(e))
 
