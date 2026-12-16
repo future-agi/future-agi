@@ -31,9 +31,9 @@ import {
   labelCandidates,
   lobeRings,
   moveRings,
+  tileDiscs,
 } from "../mapLayers";
 import { mapGroupings } from "../liveModel";
-import { tileDiscs } from "../MapTilePreview";
 
 const theme = createTheme({ palette: palette("light") });
 const colors = mapColors(theme);

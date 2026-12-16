@@ -287,6 +287,39 @@ export function cardSpot(at, size, frame, avoid) {
   return { left: spot[0], top: spot[1] };
 }
 
+// The Explore map tile's box.
+export const TILE = { W: 120, H: 48, PAD: 7 };
+
+/** Discs for the Explore map tile, from the map read's clusters (Other
+ * left out): each group where the map puts it, sized by its sessions. */
+export function tileDiscs(clusters) {
+  const { W, H, PAD } = TILE;
+  const shown = (clusters ?? []).filter(
+    (c) =>
+      c.kind !== "other" &&
+      c.size > 0 &&
+      Array.isArray(c.centroid) &&
+      !c.flags?.merged,
+  );
+  if (!shown.length) return [];
+  const failing = shown
+    .filter((c) => c.lobes?.length)
+    .sort((a, b) => b.size - a.size)[0];
+  const xs = shown.map((c) => c.centroid[0]);
+  const ys = shown.map((c) => c.centroid[1]);
+  const [x0, x1] = [Math.min(...xs), Math.max(...xs)];
+  const [y0, y1] = [Math.min(...ys), Math.max(...ys)];
+  const peak = Math.max(...shown.map((c) => c.size));
+  return shown.map((c) => ({
+    id: c.id,
+    x: PAD + ((c.centroid[0] - x0) / (x1 - x0 || 1)) * (W - 2 * PAD),
+    y: PAD + (1 - (c.centroid[1] - y0) / (y1 - y0 || 1)) * (H - 2 * PAD),
+    r: 2 + 5 * Math.sqrt(c.size / peak),
+    failing: c === failing,
+    suggested: c.kind === "emerging",
+  }));
+}
+
 const disc = (p) => `M${p.x.toFixed(1)},${p.y.toFixed(1)}h0.01`;
 const ring = (p, r) => {
   const x = (p.x - r).toFixed(1);
