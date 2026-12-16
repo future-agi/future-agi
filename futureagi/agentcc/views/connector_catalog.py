@@ -47,10 +47,29 @@ _GATEWAY_FALLBACK_BUNDLE_PATH = (
     / "catalog.json.gz"
 )
 _CACHE_LOCK = threading.Lock()
-_CACHED_KEY: tuple[str, int, int] | None = None
+_CACHED_KEY: tuple[str, int, int, bool | None] | None = None
 _CACHED_BUNDLE: dict[str, Any] | None = None
 
 _ERRORS = dict.fromkeys((400, 401, 403, 404), AgentccErrorResponseSerializer)
+
+
+def _rest_runtime_configured() -> bool | None:
+    """Return whether the REST connectors runtime is known configured/absent.
+
+    ``AGENTCC_CONNECTORS_RUNTIME_URL`` belongs to the Go connectors service and
+    deployments need not pass it to Django, so an unset URL fails open
+    (``None``). Setting ``AGENTCC_REST_RUNTIME_CONFIGURED`` explicitly to a
+    falsy value (for example ``false``) signals that the runtime is absent so
+    REST-only connectors report ``rest_runtime_not_configured``.
+    """
+    if (os.environ.get("AGENTCC_CONNECTORS_RUNTIME_URL") or "").strip():
+        return True
+    explicit = (os.environ.get("AGENTCC_REST_RUNTIME_CONFIGURED") or "").strip().lower()
+    if explicit in {"0", "false", "no", "off"}:
+        return False
+    if explicit in {"1", "true", "yes", "on"}:
+        return True
+    return None
 
 
 def _bundle_path() -> Path:
@@ -89,7 +108,8 @@ def _load_catalog_bundle() -> dict[str, Any]:
             "apps": [],
         }
 
-    key = (str(path), stat.st_mtime_ns, stat.st_size)
+    runtime_configured = _rest_runtime_configured()
+    key = (str(path), stat.st_mtime_ns, stat.st_size, runtime_configured)
     with _CACHE_LOCK:
         if _CACHED_KEY == key and _CACHED_BUNDLE is not None:
             return _CACHED_BUNDLE
@@ -125,7 +145,8 @@ def _load_catalog_bundle() -> dict[str, Any]:
                 **app,
                 "id": app_id,
                 "providers": providers,
-            }
+            },
+            rest_runtime_configured=runtime_configured,
         )
         apps.append(entry)
 
@@ -296,6 +317,7 @@ class ConnectorCatalogListView(_ConnectorCatalogBaseView):
             category=query.get("category") or "",
             page=page_num,
             limit=limit,
+            rest_runtime_configured=_rest_runtime_configured(),
         )
 
         return Response(

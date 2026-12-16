@@ -33,6 +33,7 @@ import {
   appToolCount,
   categoryLabel,
   hasStructuredAuthCapabilities,
+  heldBadgeLabel,
   heldReason,
   isManagedInstantApp,
   currentProvider,
@@ -306,7 +307,7 @@ function RowStatus({ data, narrow = false, readyLabel = false }) {
   const saved = readiness?.methods.some((method) => method.savedSetup);
   const primary = readiness?.primary;
   let label;
-  if (isHeld(data)) label = "Not available in this release";
+  if (isHeld(data)) label = heldBadgeLabel(data);
   else if (status === APP_STATUS.AVAILABLE) {
     label = readyLabel ? "Ready to connect" : "No connection shown";
   } else if (

@@ -40,8 +40,10 @@ import {
   connectChoices,
   categoryLabel,
   currentProvider,
+  heldBadgeLabel,
   heldReason,
   heldNextStep,
+  isRestRuntimeUnconfigured,
   isManagedInstantApp,
   isSignInCredential,
   isSignInServer,
@@ -642,6 +644,9 @@ MethodPreview.propTypes = {
 
 function drawerHeldReason(app) {
   const reason = heldReason(app);
+  if (isRestRuntimeUnconfigured(app)) {
+    return reason;
+  }
   if (
     reason === "Microsoft sign-in is not open in this deployment yet." ||
     reason === "Google sign-in is not open in this deployment yet."
@@ -1948,7 +1953,7 @@ export default function AppDetailDrawer({
               {comingSoon ? (
                 <GatewayStatusChip
                   tone="neutral"
-                  label="Not available in this release"
+                  label={heldBadgeLabel(app)}
                 />
               ) : (
                 <AppStatusChip
@@ -2692,7 +2697,8 @@ function HeldNextStep({
   member,
 }) {
   const alternatives = onOpenApp ? step?.instead || [] : [];
-  if (!alternatives.length && !customAllowed) return null;
+  const hasGuidance = Boolean(step?.text);
+  if (!alternatives.length && !customAllowed && !hasGuidance) return null;
   return (
     <Box
       data-testid="held-next-step"
@@ -2703,6 +2709,22 @@ function HeldNextStep({
         alignItems: "flex-start",
       }}
     >
+      {step?.text && (
+        <Typography typography="s2" color="text.secondary">
+          {step.text}
+        </Typography>
+      )}
+      {step?.docsUrl && (
+        <Link
+          href={step.docsUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          color="text.link"
+          sx={drawerLink}
+        >
+          Connectors runtime docs
+        </Link>
+      )}
       {alternatives.length > 0 && (
         <Typography
           component="h3"
@@ -2761,6 +2783,8 @@ function HeldNextStep({
 }
 HeldNextStep.propTypes = {
   step: PropTypes.shape({
+    text: PropTypes.string,
+    docsUrl: PropTypes.string,
     instead: PropTypes.arrayOf(
       PropTypes.shape({ id: PropTypes.string, name: PropTypes.string }),
     ).isRequired,
