@@ -1266,6 +1266,46 @@ class TestLostProviderRecords:
         run.save(update_fields=["payload"])
         return assembly.prepare_launch(run), run
 
+    def _another_bundle_with_the_records(self, environment, storage, **fields):
+        """A second cached bundle of the environment, sealed with the records its latest one lacks."""
+        latest = _row(environment)
+        files = _files(storage.objects[latest.object_key])
+        files[self.PATH] = json.dumps(
+            {**json.loads(files[self.PATH]), "metadata": self.RECORDS}
+        ).encode()
+        other = _row(environment)
+        other.pk = other.id = uuid.uuid4()
+        other._state.adding = True
+        other.assembly_key = "sha256:" + "e" * 64
+        other.object_key = f"{latest.object_key}.other"
+        for name, value in fields.items():
+            setattr(other, name, value)
+        other.save()
+        storage.objects[other.object_key] = archives.pack_archive(files)
+
+    def test_another_assistant_s_bundle_never_gives_its_records_to_this_agent(
+        self, user, workspace, storage, settings
+    ):
+        environment = self._environment(
+            user, workspace, storage, settings, "asm-records-other", {}, {}
+        )
+        pinned = HarnessAgentVersionRuntime.no_workspace_objects.get(
+            agent_version_id=environment.agent_version_id
+        )
+        self._another_bundle_with_the_records(
+            environment,
+            storage,
+            agent_version=_agent_version(
+                pinned.agent_definition, description="another assistant"
+            ),
+        )
+
+        plan, run = self._provider_launch(environment, "r1")
+
+        # Neither its heal nor a certify of it is given them.
+        assert plan.hit
+        assert assembly._provider_manifest(run) is None
+
     def test_records_only_an_earlier_version_s_bundle_still_holds_are_restored(
         self, user, workspace, storage, settings
     ):
@@ -1277,17 +1317,7 @@ class TestLostProviderRecords:
         # A hit before earlier bundles were read marked it whole.
         latest.certificate = {**(latest.certificate or {}), "provider_checked": True}
         latest.save(update_fields=["certificate"])
-        files = _files(storage.objects[latest.object_key])
-        files[self.PATH] = json.dumps(
-            {**json.loads(files[self.PATH]), "metadata": self.RECORDS}
-        ).encode()
-        earlier = _row(environment)
-        earlier.pk = earlier.id = uuid.uuid4()
-        earlier._state.adding = True
-        earlier.assembly_key = "sha256:" + "e" * 64
-        earlier.object_key = f"{latest.object_key}.earlier"
-        earlier.save()
-        storage.objects[earlier.object_key] = archives.pack_archive(files)
+        self._another_bundle_with_the_records(environment, storage)
 
         plan, run = self._provider_launch(environment, "r1")
 
