@@ -6046,8 +6046,10 @@ class AddDataRowsView(APIView):
                         cell_value_infos = json.dumps({"document_name": name})
                 except Exception as e:
                     logger.error(
-                        f"Error processing {column.data_type} for column "
-                        f"{column.name}: {str(e)}"
+                        "add_rows_cell_media_processing_failed",
+                        data_type=column.data_type,
+                        column_name=column.name,
+                        error=str(e),
                     )
                     cell_value = ""  # Set to empty if upload fails
 
