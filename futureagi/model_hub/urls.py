@@ -19,6 +19,12 @@ from model_hub.views.custom_model import (
     UpdateMetricCustomAIModelView,
 )
 from model_hub.views.dataset_optimization import DatasetOptimizationViewSet
+from model_hub.views.dataset_splits import (
+    DatasetSplitDetailView,
+    DatasetSplitExportView,
+    DatasetSplitMembershipView,
+    DatasetSplitsView,
+)
 from model_hub.views.datasets.add_rows.existing_dataset import AddRowsFromExistingView
 from model_hub.views.datasets.add_rows.huggingface import AddRowsFromHuggingFaceView
 from model_hub.views.datasets.add_rows.synthetic import AddSyntheticData
@@ -234,6 +240,11 @@ from model_hub.views.separate_evals import (
 )
 from model_hub.views.tools import ToolsViewSet
 from model_hub.views.tts_voices import TTSVoiceViewSet
+from model_hub.views.workspace_tags import (
+    ExperimentTagsView,
+    WorkspaceTagDetailView,
+    WorkspaceTagsView,
+)
 
 router = DefaultRouter()
 router.register(r"kb", KnowledgeBaseViewSet, basename="knowledge-base")
@@ -618,6 +629,27 @@ urlpatterns = [
         "datasets/<uuid:dataset_id>/duplicate/",
         DuplicateDatasetView.as_view(),  # noqa: F405
         name="duplicate-dataset",
+    ),
+    # A dataset's live splits, their row membership and a split's export.
+    path(
+        "datasets/<uuid:dataset_id>/splits/",
+        DatasetSplitsView.as_view(),
+        name="dataset-splits",
+    ),
+    path(
+        "datasets/<uuid:dataset_id>/splits/membership/",
+        DatasetSplitMembershipView.as_view(),
+        name="dataset-split-membership",
+    ),
+    path(
+        "datasets/<uuid:dataset_id>/splits/export/",
+        DatasetSplitExportView.as_view(),
+        name="dataset-split-export",
+    ),
+    path(
+        "datasets/<uuid:dataset_id>/splits/<uuid:split_id>/",
+        DatasetSplitDetailView.as_view(),
+        name="dataset-split-detail",
     ),
     path(
         "dataset/<str:dataset_id>/run-prompt-stats/",
@@ -1370,5 +1402,17 @@ urlpatterns = [
         "experiments/v2/<uuid:experiment_id>/feedback/submit-feedback/",
         ExperimentFeedbackSubmitV2View.as_view(),
         name="experiments-v2-feedback-submit",
+    ),
+    # The workspace tag registry and an experiment's tags.
+    path(
+        "experiments/v2/<uuid:experiment_id>/tags/",
+        ExperimentTagsView.as_view(),
+        name="experiment-tags-v2",
+    ),
+    path("tags/", WorkspaceTagsView.as_view(), name="workspace-tags"),
+    path(
+        "tags/<uuid:tag_id>/",
+        WorkspaceTagDetailView.as_view(),
+        name="workspace-tag-detail",
     ),
 ]
