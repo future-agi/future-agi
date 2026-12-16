@@ -3038,7 +3038,9 @@ def test_no_telemetry_is_in_env_before_the_stack_starts(tmp_path: Path) -> None:
     assert "One minimal registration" not in stdout
     assert "Telemetry: off in every container of project futureagi." in stdout
 
-    # .env keeps it: a later run without the flag stays opted out.
+    # .env keeps it: a later run without the flag stays opted out, even with
+    # FUTURE_AGI_ANALYTICS on.
+    environment["FUTURE_AGI_ANALYTICS"] = "true"
     code, stdout, stderr = _run_installer(script, environment, "--skip-user-creation")
     assert code == 0, stderr
     assert RENDER_OFF_LINE.format(keys="FUTURE_AGI_TELEMETRY_DISABLED") in stdout

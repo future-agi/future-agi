@@ -169,8 +169,8 @@ NOTE     The CA bundle {{ $v.global.caBundle.configMap | default $v.global.caBun
 {{- if eq (toString $v.global.airgap) "true" }}
 
 NOTE     Air-gapped: telemetry and the license heartbeat are off{{ if $v.serving.enabled }}, serving runs offline from its
-         pre-seeded volume{{ end }}. One minimal registration attempt remains; offline it fails
-         harmlessly and is retried. Mirror every image first:
+         pre-seeded volume{{ end }}. Telemetry sends nothing, not even a registration.
+         Mirror every image first:
            hack/list-images.sh -- -f your-values.yaml   (from the chart's source, or the
            futureagi-images-<version>.txt release asset), then `oras copy -r` or `crane copy`
            each one, and set global.imageRegistry and global.imagePullSecrets (now {{ $v.global.imageRegistry | default "not set" }}).
