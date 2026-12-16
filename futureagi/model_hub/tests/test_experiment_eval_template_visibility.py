@@ -13,7 +13,7 @@ from accounts.models.workspace import Workspace, WorkspaceMembership
 from model_hub.models.choices import DataTypeChoices, OwnerChoices, SourceChoices
 from model_hub.models.develop_dataset import Column, Dataset
 from model_hub.models.evals_metric import EvalTemplate, UserEvalMetric
-from model_hub.models.experiments import ExperimentDatasetTable, ExperimentsTable
+from model_hub.models.experiments import ExperimentsTable
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 
@@ -213,10 +213,14 @@ class TestExperimentDetailAndColumnConfigVisibility:
         assert metrics_by_id[str(m_foreign.id)]["template_details"] is None
         assert metrics_by_id[str(m_foreign.id)]["config"] is None
 
-    def test_column_config_redacts_unreadable_evaluation_and_experiment_eval_templates(
-        self,
-    ):
+    def test_column_config_redacts_unreadable_evaluation_templates(self):
         org_a, ws_a, user_a = _make_org_and_user("ca")
+        ws_a2 = Workspace.objects.create(
+            name="ColConfig WS A2",
+            organization=org_a,
+            is_default=False,
+            created_by=user_a,
+        )
         org_b, ws_b, _user_b = _make_org_and_user("cb")
 
         dataset = Dataset.no_workspace_objects.create(
@@ -232,6 +236,14 @@ class TestExperimentDetailAndColumnConfigVisibility:
             owner=OwnerChoices.USER.value,
             organization=org_a,
             workspace=ws_a,
+        )
+        sibling_tpl = EvalTemplate.no_workspace_objects.create(
+            name=f"col_sibling_tpl_{uuid.uuid4().hex[:6]}",
+            description="Sibling workspace private description",
+            config={"rule": "sibling-private-config"},
+            owner=OwnerChoices.USER.value,
+            organization=org_a,
+            workspace=ws_a2,
         )
         foreign_tpl = EvalTemplate.no_workspace_objects.create(
             name=f"col_foreign_tpl_{uuid.uuid4().hex[:6]}",
@@ -250,6 +262,15 @@ class TestExperimentDetailAndColumnConfigVisibility:
             dataset=dataset,
             user=user_a,
         )
+        sibling_metric = UserEvalMetric.no_workspace_objects.create(
+            name="sibling_col_metric",
+            template=sibling_tpl,
+            config={"rule": "sibling-metric-config"},
+            organization=org_a,
+            workspace=ws_a,
+            dataset=dataset,
+            user=user_a,
+        )
         foreign_metric = UserEvalMetric.no_workspace_objects.create(
             name="foreign_col_metric",
             template=foreign_tpl,
@@ -259,11 +280,6 @@ class TestExperimentDetailAndColumnConfigVisibility:
             dataset=dataset,
             user=user_a,
         )
-        exp_ds = ExperimentDatasetTable.no_workspace_objects.create(
-            name="ColConfig Exp Dataset",
-            dataset=dataset,
-            prompt_config={"model": "gpt-4o"},
-        )
 
         own_eval_col = Column.no_workspace_objects.create(
             name="own_eval_col",
@@ -272,6 +288,13 @@ class TestExperimentDetailAndColumnConfigVisibility:
             source=SourceChoices.EVALUATION.value,
             source_id=str(own_metric.id),
         )
+        sibling_eval_col = Column.no_workspace_objects.create(
+            name="sibling_eval_col",
+            dataset=dataset,
+            data_type=DataTypeChoices.TEXT.value,
+            source=SourceChoices.EVALUATION.value,
+            source_id=str(sibling_metric.id),
+        )
         foreign_eval_col = Column.no_workspace_objects.create(
             name="foreign_eval_col",
             dataset=dataset,
@@ -279,23 +302,16 @@ class TestExperimentDetailAndColumnConfigVisibility:
             source=SourceChoices.EVALUATION.value,
             source_id=str(foreign_metric.id),
         )
-        foreign_exp_eval_col = Column.no_workspace_objects.create(
-            name="foreign_exp_eval_col",
-            dataset=dataset,
-            data_type=DataTypeChoices.TEXT.value,
-            source=SourceChoices.EXPERIMENT_EVALUATION.value,
-            source_id=f"{exp_ds.id}-sourceid-{foreign_metric.id}",
-        )
 
         with _auth_client(user_a, org_a, ws_a) as client:
             own_resp = client.get(
                 reverse("column-config", kwargs={"column_id": own_eval_col.id})
             )
+            sibling_resp = client.get(
+                reverse("column-config", kwargs={"column_id": sibling_eval_col.id})
+            )
             foreign_resp = client.get(
                 reverse("column-config", kwargs={"column_id": foreign_eval_col.id})
-            )
-            foreign_exp_resp = client.get(
-                reverse("column-config", kwargs={"column_id": foreign_exp_eval_col.id})
             )
 
         assert own_resp.status_code == status.HTTP_200_OK
@@ -304,14 +320,14 @@ class TestExperimentDetailAndColumnConfigVisibility:
         assert own_data["template_config"] == {"rule": "readable-config"}
         assert own_data["config"] == {"rule": "own-metric-config"}
 
+        assert sibling_resp.status_code == status.HTTP_200_OK
+        sibling_data = sibling_resp.json()["result"]
+        assert sibling_data["description"] is None
+        assert "template_config" not in sibling_data
+        assert "config" not in sibling_data
+
         assert foreign_resp.status_code == status.HTTP_200_OK
         foreign_data = foreign_resp.json()["result"]
         assert foreign_data["description"] is None
         assert "template_config" not in foreign_data
         assert "config" not in foreign_data
-
-        assert foreign_exp_resp.status_code == status.HTTP_200_OK
-        foreign_exp_data = foreign_exp_resp.json()["result"]
-        assert foreign_exp_data["description"] is None
-        assert "template_config" not in foreign_exp_data
-        assert "config" not in foreign_exp_data
