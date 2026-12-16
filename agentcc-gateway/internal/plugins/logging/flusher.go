@@ -285,7 +285,10 @@ func NewLogFlusher(webhookURL, webhookSecret string, interval time.Duration, max
 		maxBuffer:     maxBuffer,
 		maxBatchSize:  defaultMaxWebhookBatch,
 		maxConcurrent: defaultMaxConcurrentPosts,
-		client:        &http.Client{Timeout: minBatchTimeout},
+		// The client's timeout is only a ceiling: each send gets its own
+		// deadline from batchContext, scaled by the batch's size. A ceiling
+		// below that deadline would cut every batch off at the ceiling.
+		client: &http.Client{Timeout: maxBatchTimeout},
 	}
 }
 
@@ -1096,7 +1099,9 @@ func (f *LogFlusher) deliverBatch(ctx context.Context, records []TraceRecord) (e
 			}
 			return err
 		}
-		status, code, postErr := f.post(ctx, body)
+		postCtx, cancel := f.batchContext(ctx, len(records)+len(events))
+		status, code, postErr := f.post(postCtx, body)
+		cancel()
 		if postErr == nil && status < 400 {
 			f.forget(records)
 			return nil
@@ -1508,7 +1513,9 @@ func (f *LogFlusher) drainOne(ctx context.Context, lease *logspool.Lease, st log
 	if err != nil {
 		return false
 	}
-	status, code, err := f.post(ctx, body)
+	postCtx, cancel := f.batchContext(ctx, len(st.Batch.Entries)+len(st.Batch.Events))
+	status, code, err := f.post(postCtx, body)
+	cancel()
 	switch {
 	case err == nil && status < 400:
 		return lease.Delivered(ctx, st.ID) == nil
