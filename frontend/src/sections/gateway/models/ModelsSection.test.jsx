@@ -109,6 +109,17 @@ afterEach(async () => {
 describe("ModelsSection without managed models", () => {
   const notOffered = () => responses({ status: true, result: NOT_OFFERED });
 
+  it("opens Your models cleanly when managed-models returns 404", async () => {
+    open(
+      "/dashboard/gateway/models",
+      responses(Object.assign(new Error("Not Found"), { statusCode: 404 })),
+    );
+
+    expect(await heading("Your models")).toBeInTheDocument();
+    expect(screen.queryByText("Couldn't load the model catalog")).toBeNull();
+    expect(catalogRead()).toBe(false);
+  });
+
   it("opens Your models without redirecting or offering a managed catalog", async () => {
     const { location } = open("/dashboard/gateway/models", notOffered());
 

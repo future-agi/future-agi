@@ -21,6 +21,7 @@ import TableBody from "@mui/material/TableBody";
 import TableCell from "@mui/material/TableCell";
 import TableHead from "@mui/material/TableHead";
 import TableRow from "@mui/material/TableRow";
+import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 import useMediaQuery from "@mui/material/useMediaQuery";
 import { useTheme } from "@mui/material/styles";
@@ -41,6 +42,7 @@ import {
   providerBrandFor,
   providerBrandSrc,
 } from "./providerBrands";
+import useAccountPoolPolicy from "./hooks/useAccountPoolPolicy";
 import {
   extractPoolError,
   useAccountPoolModels,
@@ -68,6 +70,8 @@ function normalizeStrategy(rawStrategy) {
   }
   return "cache_sticky_balanced";
 }
+
+const accountDisplayLabel = (acc) => acc?.label || acc?.name || "Connected account";
 
 function normalizeProviderKey(rawProvider) {
   const key = String(rawProvider || "")
@@ -266,7 +270,33 @@ export default function AccountPoolsPanel({
   const [clientDialogOpen, setClientDialogOpen] = useState(false);
   const [busyIds, setBusyIds] = useState(() => new Set());
   const [removeTarget, setRemoveTarget] = useState(null);
+  const [limitsFor, setLimitsFor] = useState(null);
+  const [limits, setLimits] = useState({ daily_token_cap: "", monthly_usd_cap: "" });
+  const [ownerNoticeDismissed, setOwnerNoticeDismissed] = useState(() => {
+    try {
+      return (
+        typeof window !== "undefined" &&
+        window.localStorage?.getItem("agentcc_oauth_only_notice_dismissed") ===
+          "true"
+      );
+    } catch {
+      return false;
+    }
+  });
 
+  const dismissOwnerNotice = () => {
+    setOwnerNoticeDismissed(true);
+    try {
+      window.localStorage?.setItem(
+        "agentcc_oauth_only_notice_dismissed",
+        "true",
+      );
+    } catch {
+      // ignore storage errors in restricted contexts
+    }
+  };
+
+  const { policy: sharingPolicy, setCodexSharing } = useAccountPoolPolicy();
   const poolsQuery = useAccountPools();
   const modelsQuery = useAccountPoolModels();
   const updateAccount = useUpdatePoolAccount();
@@ -406,6 +436,33 @@ export default function AccountPoolsPanel({
           patch: { paused: nextPaused },
         }),
       nextPaused ? "Subscription paused" : "Subscription resumed",
+    );
+  };
+
+  const openLimits = (acc) => {
+    setLimitsFor(acc);
+    setLimits({
+      daily_token_cap: acc?.daily_token_cap ? String(acc.daily_token_cap) : "",
+      monthly_usd_cap: acc?.monthly_usd_cap ? String(acc.monthly_usd_cap) : "",
+    });
+  };
+
+  const handleSaveLimits = () => {
+    if (!limitsFor) return undefined;
+    const target = limitsFor;
+    return run(
+      target.id,
+      async () => {
+        await updateAccount.mutateAsync({
+          id: target.id,
+          patch: {
+            daily_token_cap: Number(limits.daily_token_cap) || 0,
+            monthly_usd_cap: Number(limits.monthly_usd_cap) || 0,
+          },
+        });
+        setLimitsFor(null);
+      },
+      "Limits updated",
     );
   };
 
@@ -607,6 +664,37 @@ export default function AccountPoolsPanel({
                 </Typography>
               }
             />
+
+            <FormControlLabel
+              sx={{ m: 0 }}
+              control={
+                <Switch
+                  size="small"
+                  checked={sharingPolicy?.allow_shared_codex_subscriptions === true}
+                  disabled={!canEdit || isBusy("policy")}
+                  onChange={(e) =>
+                    run(
+                      "policy",
+                      () => setCodexSharing(e.target.checked),
+                      e.target.checked
+                        ? "Codex workspace sharing enabled"
+                        : "Codex workspace sharing disabled",
+                    )
+                  }
+                  inputProps={{
+                    "aria-label":
+                      "Allow sharing one personal Codex (ChatGPT) subscription with the whole workspace",
+                    "data-testid": "codex-sharing-toggle",
+                  }}
+                />
+              }
+              label={
+                <Typography variant="s3" color="text.secondary">
+                  Allow sharing one personal Codex (ChatGPT) subscription with
+                  the whole workspace
+                </Typography>
+              }
+            />
           </Stack>
 
           <Button
@@ -621,6 +709,17 @@ export default function AccountPoolsPanel({
           </Button>
         </Stack>
       </Box>
+
+      {!ownerNoticeDismissed && (
+        <Alert
+          severity="info"
+          onClose={dismissOwnerNotice}
+          data-testid="oauth-only-owner-notice"
+        >
+          Connected Accounts is OAuth-only. Any legacy API-key connections must
+          be configured under Gateway Providers (BYOK).
+        </Alert>
+      )}
 
       {/* Zone 1: Connected Subscriptions (Grouped by Provider, Multi-Account First) */}
       <Stack spacing={1.5} data-testid="connected-subscriptions-zone">
@@ -746,6 +845,7 @@ export default function AccountPoolsPanel({
                         onTogglePause={handleTogglePause}
                         onRemove={handleRemove}
                         onViewUsage={onViewUsage}
+                        onEditLimits={openLimits}
                         onRefreshOAuth={handleRefreshOAuth}
                         onReconnect={handleReconnect}
                       />
@@ -773,6 +873,7 @@ export default function AccountPoolsPanel({
                             onTogglePause={handleTogglePause}
                             onRemove={handleRemove}
                             onViewUsage={onViewUsage}
+                            onEditLimits={openLimits}
                             onRefreshOAuth={handleRefreshOAuth}
                             onReconnect={handleReconnect}
                           />
@@ -1001,6 +1102,46 @@ export default function AccountPoolsPanel({
         health={health}
         models={models}
       />
+
+      <ClosableDialog
+        open={Boolean(limitsFor)}
+        onClose={() => setLimitsFor(null)}
+        fullWidth
+        maxWidth="xs"
+        data-testid="pool-limits-dialog"
+      >
+        <DialogTitle>Limits for {accountDisplayLabel(limitsFor)}</DialogTitle>
+        <DialogContent>
+          <Stack spacing={2} sx={{ pt: 1 }}>
+            <TextField
+              size="small"
+              type="number"
+              label="Daily token limit"
+              helperText="0 or empty means no limit"
+              value={limits.daily_token_cap}
+              onChange={(e) =>
+                setLimits((l) => ({ ...l, daily_token_cap: e.target.value }))
+              }
+            />
+            <TextField
+              size="small"
+              type="number"
+              label="Monthly USD limit"
+              helperText="0 or empty means no limit"
+              value={limits.monthly_usd_cap}
+              onChange={(e) =>
+                setLimits((l) => ({ ...l, monthly_usd_cap: e.target.value }))
+              }
+            />
+          </Stack>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setLimitsFor(null)}>Cancel</Button>
+          <Button variant="contained" onClick={handleSaveLimits}>
+            Save limits
+          </Button>
+        </DialogActions>
+      </ClosableDialog>
 
       <ConfirmDialog
         open={Boolean(removeTarget)}

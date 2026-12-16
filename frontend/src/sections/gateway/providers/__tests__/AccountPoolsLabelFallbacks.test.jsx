@@ -2,7 +2,7 @@ import React from "react";
 import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider } from "@mui/material/styles";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import AccountPoolsPanel from "../AccountPoolsPanel";
 import AccountPoolsAnalyticsTab from "../AccountPoolsAnalyticsTab";
@@ -152,15 +152,61 @@ describe("Connected Accounts label fallbacks", () => {
             cost_usd: 0.0125,
           },
         ],
-        recent_logs: [],
+        recent_logs: [
+          {
+            id: "log_1",
+            request_id: "req_1",
+            account_pool_id: "pool_recent_raw_44",
+            account_label: "",
+            user_id: "usr_recent_raw_55",
+            user_label: "",
+            user_email: "",
+            api_key_id: "key_recent_raw_66",
+            api_key_name: "",
+            model: "gpt-4o-mini",
+            total_tokens: 120,
+            cost_usd: 0.001,
+            latency_ms: 85,
+            status_code: 200,
+          },
+        ],
       },
     });
 
-    const { container } = renderWithProviders(<AccountPoolsAnalyticsTab />);
+    const { container } = renderWithProviders(
+      <AccountPoolsAnalyticsTab selectedAccountId="pool_selected_raw_99" />,
+    );
 
     expect(screen.getByText("Workspace member")).toBeTruthy();
-    expect(container.textContent).not.toContain("pool_raw_abc123");
-    expect(container.textContent).not.toContain("usr_raw_998877");
+
+    fireEvent.click(screen.getByTestId("account-analytics-subtab-api_key"));
+    expect(screen.getByText("API key")).toBeTruthy();
     expect(container.textContent).not.toContain("key_raw_776655");
+
+    fireEvent.click(screen.getByTestId("account-analytics-subtab-account"));
+    expect(container.textContent).not.toContain("pool_raw_abc123");
+
+    fireEvent.click(screen.getByTestId("account-analytics-subtab-recent"));
+    expect(screen.getByTestId("account-analytics-table-recent")).toBeTruthy();
+    expect(screen.getAllByText("Connected account").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText("Workspace member · API key")).toBeTruthy();
+
+    const selectButton = screen.getByRole("combobox", {
+      name: "Filter by connected account",
+    });
+    fireEvent.mouseDown(selectButton);
+    const listboxText = screen.getByRole("listbox").textContent;
+    expect(listboxText).not.toContain("pool_raw_abc123");
+    expect(listboxText).not.toContain("pool_selected_raw_99");
+    expect(listboxText).toContain("Connected account");
+
+    const allText = `${container.textContent}${listboxText}`;
+    expect(allText).not.toContain("pool_raw_abc123");
+    expect(allText).not.toContain("usr_raw_998877");
+    expect(allText).not.toContain("key_raw_776655");
+    expect(allText).not.toContain("pool_recent_raw_44");
+    expect(allText).not.toContain("usr_recent_raw_55");
+    expect(allText).not.toContain("key_recent_raw_66");
+    expect(allText).not.toContain("pool_selected_raw_99");
   });
 });

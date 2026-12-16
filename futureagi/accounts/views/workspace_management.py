@@ -1927,11 +1927,15 @@ class ResendInviteAPIView(APIView):
                 )
                 return self._sent_response(target_user_id, current_workspace)
 
-            # Rotate the password under a row lock and update only the password
-            # column so whole-row saves never overwrite concurrent User.config writes.
+            # Rotate the password under the user-first no-key row lock used by
+            # sign-in token issuance, retiring any prior challenges and tokens
+            # inside the same transaction.
+            from accounts.services.two_factor_challenge import invalidate_challenges
+            from sockets.membership import revalidate_user_sockets
+
             with transaction.atomic():
                 locked_user = (
-                    User.objects.select_for_update(of=("self",))
+                    User.objects.select_for_update(no_key=True)
                     .filter(pk=target_user.pk, organization=organization)
                     .first()
                 )
@@ -1941,10 +1945,42 @@ class ResendInviteAPIView(APIView):
                     or locked_user.is_active
                 ):
                     return self._sent_response(target_user_id, current_workspace)
+                invalidate_challenges(locked_user)
                 new_password = generate_password()
                 locked_user.set_password(new_password)
                 locked_user.save(update_fields=["password"])
+
+                refresh_ids = list(
+                    AuthToken.objects.filter(
+                        user=locked_user,
+                        is_active=True,
+                        auth_type=AuthTokenType.REFRESH.value,
+                    ).values_list("id", flat=True)
+                )
+                AuthToken.objects.filter(id__in=refresh_ids).update(is_active=False)
+
+                access_ids = list(
+                    AuthToken.objects.filter(
+                        user=locked_user,
+                        is_active=True,
+                        auth_type=AuthTokenType.ACCESS.value,
+                    ).values_list("id", flat=True)
+                )
+                AuthToken.objects.filter(id__in=access_ids).update(is_active=False)
+                revalidate_user_sockets(locked_user.pk)
                 target_user = locked_user
+
+            try:
+                for refresh_id in refresh_ids:
+                    cache.delete(f"refresh_token_{refresh_id}")
+                for access_id in access_ids:
+                    cache.delete(f"access_token_{access_id}")
+                invalidate_challenges(target_user)
+            except (OSError, RuntimeError):
+                logger.warning(
+                    "invite_resend_cache_cleanup_failed",
+                    user_id=str(target_user.pk),
+                )
 
             # Send invitation email with workspace context
             try:
@@ -2578,18 +2614,36 @@ class ManageTeamView(APIView):
             team_members_qs = team_members_qs.filter(
                 Q(id__in=in_workspace) | Q(id__in=org_admins)
             )
+        org_rows = OrganizationMembership._base_manager.filter(
+            user_id=OuterRef("pk"), organization=organization
+        )
+        live_rows = org_rows.filter(deleted=False)
         if is_active:
             # Leave out members whose membership here was removed or
             # deactivated. Kept: accounts with an active row and accounts with
             # no row at all (legacy). Invitees who have not joined yet are
             # inactive accounts, listed with is_active=false.
-            org_rows = OrganizationMembership._base_manager.filter(
-                user_id=OuterRef("pk"), organization=organization
-            )
-            live_rows = org_rows.filter(deleted=False)
             team_members_qs = team_members_qs.filter(
                 ~Q(Exists(org_rows)) | Q(Exists(live_rows.filter(is_active=True)))
             )
+        else:
+            # Leave out removed accounts (soft-deleted membership with no live
+            # row) and cancelled invitees (cancelled invite with no pending
+            # invite), while keeping pending never-joined invitees and
+            # deactivated accounts.
+            pending_invites = OrganizationInvite.no_workspace_objects.filter(
+                organization=organization,
+                target_email__iexact=OuterRef("email"),
+                status=InviteStatus.PENDING,
+            )
+            cancelled_invites = OrganizationInvite.no_workspace_objects.filter(
+                organization=organization,
+                target_email__iexact=OuterRef("email"),
+                status=InviteStatus.CANCELLED,
+            )
+            team_members_qs = team_members_qs.filter(
+                ~Q(Exists(org_rows)) | Q(Exists(live_rows))
+            ).exclude(Q(Exists(cancelled_invites)) & ~Q(Exists(pending_invites)))
         if search_query:
             team_members_qs = team_members_qs.filter(
                 Q(name__icontains=search_query) | Q(email__icontains=search_query)

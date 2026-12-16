@@ -381,6 +381,7 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 		if contRefusal != nil {
 			return contRefusal
 		}
+		continuation.providerSecrets = callRC.ProviderSecrets()
 		if background {
 			retriever, ok := targetRP.(providers.ResponsesRetriever)
 			if !ok || h.responsesStore == nil {
@@ -492,7 +493,7 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 		// A failed response's error is the upstream's text, and a 200 body
 		// that is not a response is the upstream's error: it is stored and
 		// served with its URL credentials removed.
-		respBody = redactResponsesBody(respBody)
+		respBody = redactResponsesBodyWithSecrets(respBody, rc.ProviderSecrets()...)
 		stored = h.rememberResponseErr(ctx, respBody, ownerOrgID, continuation, true, false) == nil
 		if !stored {
 			respBody = markResponseNotStored(respBody)
@@ -527,7 +528,7 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 	if !committed {
 		// The commit runs only for a response no plugin recorded an error
 		// on; one served without it is still redacted, and not stored.
-		respBody = markResponseNotStored(redactResponsesBody(respBody))
+		respBody = markResponseNotStored(redactResponsesBodyWithSecrets(respBody, rc.ProviderSecrets()...))
 	}
 	if !stored {
 		w.Header().Set("X-AgentCC-Response-Stored", "false")
@@ -598,6 +599,7 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 		if refusal != nil {
 			return refusal
 		}
+		continuation.providerSecrets = callRC.ProviderSecrets()
 		ttft.begin()
 		s, _, err := targetRP.StreamResponse(dispatchCtx, body)
 		if err != nil {

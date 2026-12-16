@@ -13,7 +13,7 @@ from typing import Any, get_args
 
 import structlog
 from django.db.models import QuerySet
-from django.http import Http404, StreamingHttpResponse
+from django.http import Http404
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from drf_yasg import openapi
@@ -24,6 +24,10 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from accounts.stream_access import (
+    IncrementalStreamingHttpResponse,
+    stream_while_member,
+)
 from simulate.constants.run_outcome import OUTCOME_STATUSES, SCENARIO_RESULTS
 from simulate.constants.run_unfinished import RUN_STATUS_REASON_CHOICES
 from simulate.models import CallExecution, TestExecution
@@ -2042,8 +2046,12 @@ class RunExportV3View(APIView):
         export_format = data.get("format") or "csv"
         queryset = apply_run_call_query(run_calls_queryset(execution), data)
         if export_format == "csv":
-            response = StreamingHttpResponse(
-                _csv_rows_from_queryset(execution, queryset),
+            response = IncrementalStreamingHttpResponse(
+                stream_while_member(
+                    _csv_rows_from_queryset(execution, queryset),
+                    request,
+                    execution.run_test.organization_id,
+                ),
                 content_type="text/csv; charset=utf-8",
                 status=status.HTTP_200_OK,
             )
@@ -2072,8 +2080,12 @@ class RunExportV3View(APIView):
             )
             filename = f"simulation-run-{execution.id}.sft.jsonl"
 
-        response = StreamingHttpResponse(
-            stream,
+        response = IncrementalStreamingHttpResponse(
+            stream_while_member(
+                stream,
+                request,
+                execution.run_test.organization_id,
+            ),
             content_type="application/x-ndjson; charset=utf-8",
             status=status.HTTP_200_OK,
         )

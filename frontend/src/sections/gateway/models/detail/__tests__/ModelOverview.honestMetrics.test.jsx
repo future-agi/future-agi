@@ -18,7 +18,7 @@ vi.mock("../../../components/gateway-test-request", async (importOriginal) => {
   };
 });
 
-describe("ModelOverview honest telemetry and pricing (qa-1210 P0)", () => {
+describe("ModelOverview honest telemetry and pricing", () => {
   beforeEach(() => {
     streamMock.mockReset();
   });

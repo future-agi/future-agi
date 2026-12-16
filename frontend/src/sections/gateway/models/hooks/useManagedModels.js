@@ -36,16 +36,35 @@ export const managedModelsReadVersion = (query) =>
 // and its prepaid credit. The Models pages report a failed read themselves
 // (one error with Try again), so the app-wide toast stays off. `enabled: false`
 // skips the read (the rail reads it on AI Gateway pages only).
+export const NOT_OFFERED_MANAGED_STATUS = Object.freeze({
+  available: false,
+  enabled: false,
+  balance_usd: null,
+  markup_percent: null,
+});
+
+export function isManagedRouteMissing(error) {
+  const status = error?.statusCode ?? error?.response?.status;
+  return status === 404 || status === 501;
+}
+
 export function useManagedModelsStatus({ enabled = true } = {}) {
   return useQuery({
     enabled,
     queryKey: [MANAGED_MODELS_QUERY_KEY],
     queryFn: async () => {
-      const { data } = await axios.get(
-        endpoints.gateway.managedModels,
-        REQUEST_CONFIG,
-      );
-      return data.result;
+      try {
+        const { data } = await axios.get(
+          endpoints.gateway.managedModels,
+          REQUEST_CONFIG,
+        );
+        return data.result;
+      } catch (err) {
+        if (isManagedRouteMissing(err)) {
+          return NOT_OFFERED_MANAGED_STATUS;
+        }
+        throw err;
+      }
     },
     staleTime: 30000,
     meta: { errorHandled: true },

@@ -202,6 +202,9 @@ export default function AddPoolAccountDialog({
   };
 
   const isCodexProvider = selectedProviderMeta.id === "openai";
+  const insecureOrigin =
+    typeof window !== "undefined" && window.location.protocol !== "https:";
+  const httpBlocked = insecureOrigin && !isCodexProvider;
   const usesCustomClientId = Boolean(oauthClientId.trim());
   const isManualCallbackFlow = Boolean(
     oauthSession &&
@@ -533,12 +536,20 @@ export default function AddPoolAccountDialog({
               )}
             </Stack>
 
+            {httpBlocked && (
+              <Alert severity="info" data-testid="oauth-http-warning">
+                Browser sign-in for this provider needs this app to be served over
+                HTTPS on a public hostname. Open the dashboard through its HTTPS
+                URL, or use OpenAI Codex.
+              </Alert>
+            )}
+
             <Button
               variant="contained"
               color="primary"
               fullWidth
               onClick={handleStartOAuth}
-              disabled={busy}
+              disabled={busy || httpBlocked}
               data-testid="pool-start-oauth-btn"
             >
               {startOAuth.isPending
