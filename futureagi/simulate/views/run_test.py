@@ -8874,10 +8874,13 @@ class TestExecutionRerunView(APIView):
         # Each call_and_eval call's closing attempt: its snapshot's id and how it ended, read before the reset.
         closing: dict[Any, tuple[Any, Any]] = {}
         closing_urls: dict[Any, frozenset[str]] = {}
+        recordings_memo: dict[Any, Any] = {}
 
         for call_execution in call_executions:
             try:
-                snapshot = call_snapshot(call_execution)
+                snapshot = call_snapshot(
+                    call_execution, recordings_memo=recordings_memo
+                )
                 snapshots_to_create.append(snapshot)
                 closing[call_execution.id] = (
                     snapshot.id,
@@ -8920,7 +8923,6 @@ class TestExecutionRerunView(APIView):
                         .order_by("id")
                         .values_list("id", "call_metadata")
                     )
-                    recordings_memo: dict[Any, Any] = {}
                     for one in call_executions_to_update:
                         snapshot_id, ending = closing[one.id]
                         raw_metadata = current.get(one.id)

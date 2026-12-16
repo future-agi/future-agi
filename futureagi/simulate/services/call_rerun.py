@@ -205,13 +205,14 @@ def _has_recording_data(call_execution: CallExecution, urls: frozenset[str]) -> 
 
 def _strip_recordings_if_needed(
     call_execution: CallExecution,
+    recordings_memo: dict[Any, Any] | None = None,
 ) -> tuple[bool, frozenset[str]]:
     """Whether recording links must be omitted from rerun state for
     ``call_execution``, and the call's recording URL keys to strip."""
     urls = _snapshot_recording_urls(call_execution)
     if not _has_recording_data(call_execution, urls):
         return False, frozenset()
-    if call_recordings_kept(call_execution):
+    if call_recordings_kept(call_execution, recordings_memo):
         return False, frozenset()
     return True, urls
 
@@ -291,13 +292,19 @@ def _build_call_snapshot(
     return snapshot
 
 
-def call_snapshot(call_execution: CallExecution) -> CallExecutionSnapshot:
+def call_snapshot(
+    call_execution: CallExecution,
+    *,
+    recordings_memo: dict[Any, Any] | None = None,
+) -> CallExecutionSnapshot:
     """The call's whole result as a call-and-eval rerun keeps it, with who spoke each turn. Not saved: single reruns
     save it, bulk reruns create many at once; each then writes `closed_attempt_metadata` by its id.
 
     Recording links are omitted when the call's run keeps no recordings.
     """
-    strip_recordings, urls = _strip_recordings_if_needed(call_execution)
+    strip_recordings, urls = _strip_recordings_if_needed(
+        call_execution, recordings_memo
+    )
     return _build_call_snapshot(
         call_execution,
         strip_recordings=strip_recordings,
