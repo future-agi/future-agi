@@ -197,9 +197,14 @@ export const GROUP_TITLE = {
   [GROUP.MOVED]: "Moved your numbers",
   [GROUP.NO_EFFECT]: "No effect found",
   [GROUP.UNEXPLAINED]: "Not explained",
-  [GROUP.NOISE]: "Normal ups and downs",
+  [GROUP.NOISE]: "Not a real change",
   [GROUP.UNFINISHED]: "In progress or failed",
   [GROUP.HISTORY]: "Saved history",
+};
+
+/** A group title's tooltip, where the design gives one. */
+export const GROUP_TIP = {
+  [GROUP.NOISE]: "Moves inside the normal range",
 };
 
 /** The empty list's title when the week had no change. */
@@ -241,7 +246,7 @@ function movedAt(row, snapshot) {
  * - "Saved history": completed, with its number moving before `since` (the
  *   week's start), by the onset of its snapshot in `snapshots` (by id)
  *   when read, else the end of its window;
- * - "Normal ups and downs": completed this week, with no real change;
+ * - "Not a real change": completed this week, with no real change;
  * - "Moved your numbers": every other completed one, also one whose cause
  *   was not found (the number still moved);
  * - "In progress or failed": still working, or failed;
@@ -270,11 +275,16 @@ export function groupExplanations(rows, since = null, snapshots = null) {
   return groups;
 }
 
-/** The family as the hero's eyebrow says it; noise is its own group. */
+/**
+ * The family as the hero's eyebrow says it; a noise card's grey eyebrow
+ * reads "Normal ups and downs", under the group "Not a real change", as the
+ * design has it.
+ */
 export const FAMILY_WORD = {
   agent: "Your agent changed",
   users: "Your users changed",
   measurement: "How it's measured changed",
+  noise: "Normal ups and downs",
 };
 
 /** A row's eyebrow: what kind of change it found, or "". */

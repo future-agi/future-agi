@@ -284,7 +284,7 @@ const groupHeadings = () =>
 const groupOf = (title) => screen.getByRole("region", { name: title });
 const rowsIn = (title) => within(groupOf(title)).getAllByTestId("why-list-row");
 const UNEXPLAINED = "Not explained";
-const NOISE = "Normal ups and downs";
+const NOISE = "Not a real change";
 const HISTORY = "Saved history";
 const detailReads = (id) =>
   vi.mocked(axios.get).mock.calls.filter(([url]) => url === `${PATH}${id}/`)
@@ -1109,14 +1109,17 @@ describe("What changed this week", () => {
     expect(within(card).queryByTestId("why-card-spark")).toBeNull();
   });
 
-  it("puts noise in grey cards under Normal ups and downs, with no coloured stretch", async () => {
+  it("puts noise in grey cards under Not a real change, with no coloured stretch", async () => {
     renderPage();
     await allRead();
     const [noise] = rowsIn(NOISE);
     expect(noise).toHaveAttribute("data-grey", "true");
     expect(within(noise).getByTestId("why-card-spark")).toBeInTheDocument();
     expect(within(noise).queryByTestId("why-card-spark-change")).toBeNull();
-    expect(within(noise).queryByTestId("why-row-family")).toBeNull();
+    // The grey eyebrow says what kind it is, as the design's card does.
+    expect(within(noise).getByTestId("why-row-family")).toHaveTextContent(
+      "Normal ups and downs",
+    );
   });
 
   it("lists this week's changes no explanation names under Not explained", async () => {

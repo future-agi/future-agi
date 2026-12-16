@@ -58,6 +58,7 @@ import {
   CHANGES_COME_FROM,
   GROUP,
   GROUP_ORDER,
+  GROUP_TIP,
   GROUP_TITLE,
   LIST_CAP,
   NO_CHANGES,
@@ -115,6 +116,7 @@ const FAMILY_ICON = {
   agent: LANE_ICON.agent,
   users: LANE_ICON.traffic,
   measurement: LANE_ICON.eval,
+  noise: "solar:graph-up-linear",
 };
 const WEEKLY_ORIGIN = { from: "weekly-changes" };
 const FALLBACK_ICON = "solar:notes-linear";
@@ -850,9 +852,11 @@ function Group({ group, count, children }) {
       component="span"
       sx={{ display: "inline-flex", alignItems: "baseline", gap: 1 }}
     >
-      <span id={id} role="heading" aria-level={3}>
-        {GROUP_TITLE[group]}
-      </span>
+      <Tooltip title={GROUP_TIP[group] ?? ""} describeChild>
+        <span id={id} role="heading" aria-level={3}>
+          {GROUP_TITLE[group]}
+        </span>
+      </Tooltip>
       <Typography
         component="span"
         variant="s3"

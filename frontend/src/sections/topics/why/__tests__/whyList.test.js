@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   GROUP,
+  GROUP_TIP,
   GROUP_TITLE,
   LIST_POLL_MS,
   familyWord,
@@ -101,8 +102,10 @@ describe("groupExplanations", () => {
     expect(GROUP_TITLE[GROUP.UNFINISHED]).toBe("In progress or failed");
   });
 
-  it("names the noise group for what it holds", () => {
-    expect(GROUP_TITLE[GROUP.NOISE]).toBe("Normal ups and downs");
+  it("names the noise group as the design does, with what it holds in its tip", () => {
+    expect(GROUP_TITLE[GROUP.NOISE]).toBe("Not a real change");
+    expect(GROUP_TIP[GROUP.NOISE]).toBe("Moves inside the normal range");
+    expect(GROUP_TIP[GROUP.MOVED]).toBeUndefined();
   });
 
   it("keeps a completed explanation with no cause found with the moves", () => {
@@ -187,12 +190,13 @@ describe("rowLine", () => {
 });
 
 describe("familyWord", () => {
-  it("names the family for the row's eyebrow, and nothing for noise", () => {
+  it("names the family for the row's eyebrow, noise as the design does", () => {
     expect(familyWord(row())).toBe("Your agent changed");
     expect(familyWord(row({ family: "measurement" }))).toBe(
       "How it's measured changed",
     );
-    expect(familyWord(row({ family: "noise" }))).toBe("");
+    expect(familyWord(row({ family: "noise" }))).toBe("Normal ups and downs");
+    expect(familyWord(row({ family: "other" }))).toBe("");
     expect(familyWord(null)).toBe("");
   });
 });
