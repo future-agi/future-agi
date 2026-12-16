@@ -29,7 +29,10 @@ const KEYS = {
   ],
   list: (params) => ["errorFeed", "list", params],
   stats: (params) => ["errorFeed", "stats", params],
-  detail: (clusterId) => ["errorFeed", "detail", clusterId],
+  detail: (clusterId, projectId) =>
+    projectId
+      ? ["errorFeed", "detail", clusterId, projectId]
+      : ["errorFeed", "detail", clusterId],
   redirect: (clusterId) => ["errorFeed", "redirect", clusterId],
   overview: (clusterId) => ["errorFeed", "overview", clusterId],
   traces: (clusterId, params) => ["errorFeed", "traces", clusterId, params],
@@ -197,12 +200,16 @@ export const useErrorFeedStats = (params, options = {}) => {
  * project_id is optional — backend will find the cluster by cluster_id alone.
  */
 export const useErrorFeedDetail = (clusterId, options = {}) => {
-  const enabled = !!clusterId && (options.enabled ?? true);
+  const { projectId, ...queryOptions } = options;
+  const enabled = !!clusterId && (queryOptions.enabled ?? true);
 
   return useQuery({
-    ...options,
-    queryKey: KEYS.detail(clusterId),
-    queryFn: () => axios.get(endpoints.errorFeed.detail(clusterId)),
+    ...queryOptions,
+    queryKey: KEYS.detail(clusterId, projectId),
+    queryFn: () =>
+      axios.get(endpoints.errorFeed.detail(clusterId), {
+        ...(projectId ? { params: { project_id: projectId } } : {}),
+      }),
     select: (res) => res?.data?.result,
     enabled,
   });
@@ -461,8 +468,9 @@ export const useUpdateErrorFeedIssue = () => {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: ({ clusterId, status, severity, assignee }) =>
+    mutationFn: ({ clusterId, projectId, status, severity, assignee }) =>
       axios.patch(endpoints.errorFeed.update(clusterId), {
+        ...(projectId ? { project_id: projectId } : {}),
         ...(status !== undefined && { status }),
         ...(severity !== undefined && { severity }),
         ...(assignee !== undefined && { assignee }),
@@ -471,7 +479,7 @@ export const useUpdateErrorFeedIssue = () => {
       queryClient.invalidateQueries({ queryKey: ["errorFeed", "list"] });
       queryClient.invalidateQueries({ queryKey: ["errorFeed", "stats"] });
       queryClient.invalidateQueries({
-        queryKey: KEYS.detail(variables.clusterId),
+        queryKey: ["errorFeed", "detail", variables.clusterId],
       });
     },
   });
