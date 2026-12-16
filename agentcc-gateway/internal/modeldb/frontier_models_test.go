@@ -245,15 +245,16 @@ func TestFrontierCatalogDeprecationsAndUnsourcedFallbackIsolation(t *testing.T) 
 		"grok-4":            "2026-05-15",
 		"grok-3":            "2026-05-15",
 		"grok-3-mini":       "2026-02-28",
-		"claude-3-5-sonnet": "2026-02-19",
-		"claude-3-5-haiku":  "2026-07-05",
+		"claude-3-7-sonnet": "2026-02-19",
+		"claude-3-5-sonnet": "2025-10-01",
+		"claude-3-5-haiku":  "2025-10-01",
 		"gemini-2.5-pro":    "2026-10-20",
 	}
 	byID := make(map[string]*ModelInfo)
 	for _, item := range FrontierCatalog() {
 		byID[item.ID] = item
 	}
-	for _, currentID := range []string{"gpt-6-luna", "gpt-5.4", "gpt-5.4-mini", "gpt-6.2-sol", "claude-opus-5-5", "claude-fable-5-2", "claude-mythos-5-2", "gemini-4-argon", "grok-4.7"} {
+	for _, currentID := range []string{"gpt-6-luna", "gpt-6.1-terra", "gpt-5.4", "gpt-5.4-mini", "gpt-6.2-sol", "claude-opus-5-5", "claude-fable-5-2", "claude-mythos-5-2", "gemini-4-argon", "grok-4.7"} {
 		item, ok := byID[currentID]
 		if !ok || !item.Pricing.HasPricing() {
 			t.Errorf("FrontierCatalog[%q] missing or unpriced", currentID)

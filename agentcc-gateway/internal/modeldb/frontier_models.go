@@ -77,6 +77,18 @@ var frontierModelSpecs = []FrontierModelSpec{
 		},
 	},
 	{
+		ID: "gpt-6.1-terra", Provider: "openai",
+		Aliases:           []string{"gpt-6.1-terra-pro"},
+		FallbackProviders: []string{"azure", "openrouter"},
+		MaxInputTokens:    922000, MaxOutputTokens: 128000,
+		InputPerMTok: 1.00, OutputPerMTok: 5.00, CachedInputPerM: 0.05,
+		SourceURL: "https://openai.com/api/pricing/",
+		Capabilities: CapabilityFlags{
+			FunctionCalling: true, ParallelToolCalls: true, Vision: true, PDFInput: true,
+			Streaming: true, ResponseSchema: true, SystemMessages: true, PromptCaching: true, Reasoning: true,
+		},
+	},
+	{
 		ID: "gpt-6-luna", Provider: "openai",
 		Aliases:           []string{"gpt-6-luna-pro"},
 		FallbackProviders: []string{"azure", "openrouter"},
@@ -330,6 +342,8 @@ var frontierModelSpecs = []FrontierModelSpec{
 		FallbackProviders: []string{"bedrock", "vertex", "openrouter"},
 		MaxInputTokens:    200000, MaxOutputTokens: 64000,
 		InputPerMTok: 3.00, OutputPerMTok: 15.00, CachedInputPerM: 0.30,
+		DeprecationDate: "2026-02-19",
+		SourceURL:       "https://docs.anthropic.com/en/docs/about-claude/model-deprecations",
 		Capabilities: CapabilityFlags{
 			FunctionCalling: true, ParallelToolCalls: true, Vision: true, PDFInput: true,
 			Streaming: true, ResponseSchema: true, SystemMessages: true, PromptCaching: true, Reasoning: true,
@@ -341,7 +355,7 @@ var frontierModelSpecs = []FrontierModelSpec{
 		FallbackProviders: []string{"bedrock", "vertex", "openrouter"},
 		MaxInputTokens:    200000, MaxOutputTokens: 8192,
 		InputPerMTok: 3.00, OutputPerMTok: 15.00, CachedInputPerM: 0.30,
-		DeprecationDate: "2026-02-19",
+		DeprecationDate: "2025-10-01",
 		SourceURL:       "https://docs.anthropic.com/en/docs/about-claude/model-deprecations",
 		Capabilities: CapabilityFlags{
 			FunctionCalling: true, ParallelToolCalls: true, Vision: true, PDFInput: true,
@@ -354,7 +368,7 @@ var frontierModelSpecs = []FrontierModelSpec{
 		FallbackProviders: []string{"bedrock", "vertex", "openrouter"},
 		MaxInputTokens:    200000, MaxOutputTokens: 8192,
 		InputPerMTok: 0.80, OutputPerMTok: 4.00, CachedInputPerM: 0.08,
-		DeprecationDate: "2026-07-05",
+		DeprecationDate: "2025-10-01",
 		SourceURL:       "https://docs.anthropic.com/en/docs/about-claude/model-deprecations",
 		Capabilities: CapabilityFlags{
 			FunctionCalling: true, ParallelToolCalls: true, Vision: true,

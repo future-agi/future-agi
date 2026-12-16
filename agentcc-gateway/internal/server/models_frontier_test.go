@@ -131,7 +131,7 @@ func TestListModelsFrontierRetiresOpenAIModelsAndIncludesReplacements(t *testing
 			t.Errorf("frontier catalog %q = %+v (ok=%t), want deprecated=true", retired, m, ok)
 		}
 	}
-	for _, active := range []string{"gpt-6-luna", "gpt-5.4", "gpt-5.4-mini", "gpt-6.2-sol", "grok-4.7"} {
+	for _, active := range []string{"gpt-6-luna", "gpt-6.1-terra", "gpt-5.4", "gpt-5.4-mini", "gpt-6.2-sol", "grok-4.7"} {
 		if m, ok := byID[active]; !ok || m.Deprecated || m.Pricing == nil || m.Pricing.InputPerMTokens <= 0 {
 			t.Errorf("frontier catalog %q = %+v (ok=%t), want non-deprecated with pricing", active, m, ok)
 		}
