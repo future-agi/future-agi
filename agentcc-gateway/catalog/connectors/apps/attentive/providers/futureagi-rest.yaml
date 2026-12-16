@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "attentive"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/attentive/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Attentive API key"
+      help: "API credential from your Attentive developer settings."
+      helpUrl: "https://docs.attentivemobile.com/pages/reference/overview/"
+  verify:
+    tool: "list_sms_subscribers"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.attentivemobile.com/pages/reference/overview/"
+    format: "openapi-3"
+    sha256: "e32b8b5850a6f8f81d4b231520f9a1c247b53d06695e1112d7a3d9d6d878c420"
+    licence: "Vendor API specification at attentive.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.attentivemobile.com/pages/reference/overview/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

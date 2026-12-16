@@ -1,0 +1,28 @@
+schema: "connector-manifest/v1#app"
+id: braintrust
+version: 1.0.1
+name: Braintrust
+description: "Query traces and experiments, manage datasets and prompts, and run evaluations."
+vendor:
+  name: Braintrust
+  domains: [braintrust.dev]
+eeCategory: developer
+group: other
+categories: [developer, observability]
+tags: [tracing, prompts, datasets, evaluations]
+docsUrl: https://docs.braintrust.dev/integrations/developer-tools/mcp
+icon:
+  light: '<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path fill="#000000" d="M0 12.002C0 5.372 5.374-.002 12.001-.002 18.626-.002 24 5.372 24 12.002c0 6.625-5.374 12-11.999 12h-9.98a2.01 2.01 0 0 1-2.013-2.013V12.01zm0 0"/></svg>'
+  dark: '<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path fill="#FFFFFF" d="M0 12.002C0 5.372 5.374-.002 12.001-.002 18.626-.002 24 5.372 24 12.002c0 6.625-5.374 12-11.999 12h-9.98a2.01 2.01 0 0 1-2.013-2.013V12.01zm0 0"/></svg>'
+  color: '#000000'
+  source:
+    url: https://github.com/simple-icons/simple-icons/blob/16.38.1/icons/braintrust.svg
+    license: CC0-1.0
+    version: 16.38.1
+    fetchedAt: 2026-11-22
+defaultProvider: api-key
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://docs.braintrust.dev/integrations/developer-tools/mcp
+    fetchedAt: 2026-11-09

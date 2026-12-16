@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   Box,
   Button,
@@ -9,6 +9,7 @@ import {
 } from "@mui/material";
 
 import Iconify from "src/components/iconify";
+import { useAnyDrawerOpen } from "src/hooks/use-drawer-stack";
 
 import { WORKSPACE_COPY } from "../workspace.constants";
 import RunFromCodeDrawer from "./RunFromCodeDrawer";
@@ -44,6 +45,13 @@ export default function RunSimulationMenu({
 }: RunSimulationMenuProps) {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const [codeOpen, setCodeOpen] = useState(false);
+  const [tooltipOpen, setTooltipOpen] = useState(false);
+  const drawerOpen = useAnyDrawerOpen();
+  useEffect(() => {
+    if (drawerOpen || canRun) {
+      setTooltipOpen(false);
+    }
+  }, [drawerOpen, canRun]);
   const close = () => setAnchor(null);
   const choices: RunChoice[] = [
     {
@@ -73,8 +81,17 @@ export default function RunSimulationMenu({
 
   return (
     <>
-      {/* The theme's tooltip; an empty title shows none while it can run. */}
-      <Tooltip title={canRun ? "" : runBlockedReason ?? ""} arrow>
+      {/* The theme's tooltip; an empty title shows none while it can run or a drawer is open. */}
+      <Tooltip
+        title={canRun || drawerOpen ? "" : runBlockedReason ?? ""}
+        open={!canRun && !drawerOpen && tooltipOpen}
+        onOpen={() => {
+          if (!drawerOpen && !canRun) setTooltipOpen(true);
+        }}
+        onClose={() => setTooltipOpen(false)}
+        disableInteractive
+        arrow
+      >
         <span>
           <Button
             variant="contained"

@@ -90,7 +90,10 @@ def recorder(monkeypatch):
 
     monkeypatch.setattr(
         "simulate.services.test_executor.BranchDeviationAnalyzer",
-        lambda: SimpleNamespace(analyze_call_execution_branch=analyze),
+        lambda: SimpleNamespace(
+            analyze_call_execution_branch=analyze,
+            input_fingerprint_for_call=lambda _call: None,
+        ),
     )
 
     items = [

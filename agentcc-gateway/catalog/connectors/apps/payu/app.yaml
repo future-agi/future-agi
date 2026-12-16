@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "payu"
+version: "1.0.0"
+name: "PayU"
+description: "Global payment processor serving Europe, Latin America, and India with local APMs and cards."
+vendor:
+  name: "PayU"
+  domains:
+    - "payu.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "payments"
+  - "gateway"
+  - "checkout"
+tags:
+  - "payu"
+  - "europe"
+  - "latam"
+  - "blik"
+  - "cards"
+docsUrl: "https://developers.payu.com/europe/docs/get-started/integration-overview/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.payu.com/europe/docs/get-started/integration-overview/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

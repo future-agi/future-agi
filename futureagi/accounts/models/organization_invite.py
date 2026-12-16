@@ -1,5 +1,6 @@
 import uuid
 from datetime import timedelta
+from typing import Any
 
 from django.db import models, transaction
 from django.db.models.functions import Collate, Lower
@@ -7,6 +8,14 @@ from django.utils import timezone
 
 from tfc.constants.levels import INVITE_VALIDITY_DAYS, Level
 from tfc.utils.base_model import BaseModel
+
+# Inviting an existing account writes its waiting OrganizationMembership just
+# after the invite, in the same request, so that row's ``updated_at`` can be a
+# moment past the invite's ``created_at``. Invites sent before the refresh that
+# follows that write (and invites to an account that was inactive then) keep
+# that ordering. A membership change this close to the invite is the invite's
+# own write, not a removal.
+INVITE_OWN_WRITE_GRACE = timedelta(minutes=1)
 
 
 class InviteStatus:
@@ -134,14 +143,73 @@ class OrganizationInvite(BaseModel):
             ),
         )
 
-    def accept(self, user):
+    @classmethod
+    def cancel_pending_for(cls, user, organization) -> int:
+        """Cancel every pending invite for ``user`` in ``organization``."""
+        if user is None or organization is None:
+            return 0
+        return (
+            cls.objects.using("default")
+            .filter(
+                pk__in=cls.pending_for(user)
+                .filter(organization=organization)
+                .values("pk")
+            )
+            .update(status=InviteStatus.CANCELLED)
+        )
+
+    def is_for_removed_membership(self, user, org_membership) -> bool:
+        """Whether ``org_membership`` was removed or deactivated rather than waiting on this invite."""
+        if user is None:
+            return False
+        if user.is_deactivated:
+            return True
+        if org_membership is None:
+            return False
+        if not org_membership.deleted and org_membership.is_active:
+            return False
+        if org_membership.deleted:
+            deleted_at = org_membership.deleted_at or org_membership.updated_at
+            return deleted_at is None or deleted_at >= self.created_at
+        if not user.is_active and not user.ever_activated:
+            return False
+        written_with_invite = (
+            org_membership.updated_at is not None
+            and org_membership.updated_at <= self.created_at + INVITE_OWN_WRITE_GRACE
+        )
+        if org_membership.updated_at and not written_with_invite:
+            return True
+        if (
+            self.accepted_by_id == user.pk
+            and org_membership.invited_by_id == self.invited_by_id
+            and written_with_invite
+        ):
+            return False
+        if user.organization_id == self.organization_id:
+            # The account's own organization: its membership there was turned off.
+            return True
+        return (
+            type(self)
+            .objects.using("default")
+            .filter(
+                organization_id=self.organization_id,
+                accepted_by=user,
+                status=InviteStatus.ACCEPTED,
+            )
+            .exists()
+        )
+
+    def accept(self, user, *, restore_removed=False):
         """
         Atomically:
         1. Create OrganizationMembership (with integer level).
         2. Create WorkspaceMembership for each entry in workspace_access.
         3. Mark this invite as accepted.
 
-        Raises ValueError if the invite is expired or not pending.
+        Raises ValueError if the invite is expired or not pending, or when it
+        would restore a removed or deactivated membership. ``restore_removed``
+        is for an organization Admin's explicit, permission-checked invite of
+        that member; sign-in and the accept links never pass it.
         """
         if self.status != InviteStatus.PENDING:
             raise ValueError("This invite is no longer pending.")
@@ -194,6 +262,12 @@ class OrganizationInvite(BaseModel):
                 .order_by("deleted", "-updated_at")
                 .first()
             )
+            if not restore_removed and self.is_for_removed_membership(
+                user, org_membership
+            ):
+                raise ValueError(
+                    "This invite cannot restore a removed or deactivated membership."
+                )
             if org_membership is None:
                 org_membership = OrganizationMembership(
                     user=user, organization=self.organization
@@ -207,6 +281,7 @@ class OrganizationInvite(BaseModel):
             org_membership.save()
 
             # 2. Create workspace memberships
+            granted_workspaces = []
             for ws_entry in self.workspace_access:
                 ws_id = ws_entry.get("workspace_id")
                 ws_level = ws_entry.get("level", Level.WORKSPACE_VIEWER)
@@ -233,14 +308,161 @@ class OrganizationInvite(BaseModel):
                         "deleted_at": None,
                     },
                 )
+                if workspace.is_active and not workspace.deleted:
+                    granted_workspaces.append(workspace)
 
             # 3. Add to user's invited_organizations M2M
             user.invited_organizations.add(self.organization)
 
-            # 4. Mark invite as accepted, by this account
+            # 4. Persist the invited workspace preference when no valid
+            # preference already exists for this organization.
+            self._persist_invited_workspace_preference(user, granted_workspaces)
+
+            # 5. Mark invite as accepted, by this account
             self.status = InviteStatus.ACCEPTED
             self.accepted_by = user
             self.save(update_fields=["status", "accepted_by"])
+
+            # 5b. Cancel any duplicate pending invite for the same address in
+            # another letter case, clean up ungranted waiting workspace rows,
+            # and record an audit entry for each superseded twin.
+            from accounts.models.audit_log import AuditAction, AuditScope
+            from tfc.utils.audit import log_audit
+
+            pending_twins = list(
+                type(self)
+                .objects.select_for_update()
+                .filter(
+                    organization=self.organization,
+                    target_email__iexact=self.target_email,
+                    status=InviteStatus.PENDING,
+                )
+                .exclude(pk=self.pk)
+                .order_by("pk")
+            )
+            # A twin addressed to another account's exact email belongs to
+            # that account, not to this acceptance.
+            other_account_emails = (
+                set(
+                    User.objects.filter(email__iexact=self.target_email)
+                    .exclude(pk=user.pk)
+                    .values_list("email", flat=True)
+                )
+                if pending_twins
+                else set()
+            )
+            case_twins = [
+                twin
+                for twin in pending_twins
+                if twin.target_email not in other_account_emails
+                and twin.accepted_by_id in (None, user.pk)
+            ]
+            if case_twins:
+                granted_ws_ids = {ws.id for ws in granted_workspaces}
+                now = timezone.now()
+                WorkspaceMembership._base_manager.filter(
+                    user=user,
+                    workspace__organization=self.organization,
+                    is_active=False,
+                    deleted=False,
+                ).exclude(workspace_id__in=granted_ws_ids).update(
+                    deleted=True,
+                    deleted_at=now,
+                )
+                for twin in case_twins:
+                    twin.status = InviteStatus.CANCELLED
+                    twin.save(update_fields=["status"])
+                    log_audit(
+                        organization=self.organization,
+                        action="invite.cancelled",
+                        scope=AuditScope.ORGANIZATION,
+                        target_id=twin.id,
+                        changes={
+                            "email": twin.target_email,
+                            "superseded_by": str(self.id),
+                        },
+                        actor=user,
+                    )
+
+            # 6. Record audit entry for invite acceptance with the accepting user as actor
+
+            log_audit(
+                organization=self.organization,
+                action=AuditAction.INVITE_ACCEPTED,
+                scope=AuditScope.ORGANIZATION,
+                target_id=user.id,
+                changes={
+                    "invite_id": str(self.id),
+                    "email": user.email,
+                    "level": self.level,
+                    "workspace_access": self.workspace_access,
+                },
+                actor=user,
+            )
+
+    def _persist_invited_workspace_preference(self, user, granted_workspaces):
+        """Initialize the user's preferred workspace for this organization from
+        the workspaces granted by this invitation, preserving unrelated org
+        mappings and avoiding overwriting an already-valid preference."""
+        if not granted_workspaces:
+            return
+
+        from accounts.models.workspace import Workspace
+
+        def _is_valid_workspace(ws_id, organization=None):
+            if not ws_id:
+                return False
+            try:
+                qs = Workspace._base_manager.filter(
+                    id=ws_id, is_active=True, deleted=False
+                )
+                if organization is not None:
+                    qs = qs.filter(organization=organization)
+                candidate = qs.first()
+            except (ValueError, TypeError):
+                return False
+            if candidate is None:
+                return False
+            return user.can_access_workspace(candidate)
+
+        config = dict(user.config or {})
+        raw_map = config.get("orgWorkspaceMap")
+        org_ws_map = dict(raw_map) if isinstance(raw_map, dict) else {}
+        org_key = str(self.organization_id)
+
+        # Deterministic selection across multi-workspace invites: prefer an
+        # invited default workspace, else earliest created then lowest id.
+        chosen = sorted(
+            granted_workspaces,
+            key=lambda ws: (not ws.is_default, ws.created_at, str(ws.id)),
+        )[0]
+        chosen_id = str(chosen.id)
+
+        changes: dict[str, Any] = {}
+        existing_org_ws_id = org_ws_map.get(org_key)
+        if not _is_valid_workspace(existing_org_ws_id, organization=self.organization):
+            legacy_id = config.get("currentWorkspaceId") or config.get(
+                "defaultWorkspaceId"
+            )
+            if _is_valid_workspace(legacy_id, organization=self.organization):
+                org_ws_map[org_key] = str(legacy_id)
+                changes["orgWorkspaceMap"] = org_ws_map
+            else:
+                org_ws_map[org_key] = chosen_id
+                changes["orgWorkspaceMap"] = org_ws_map
+                for legacy_key in ("currentWorkspaceId", "defaultWorkspaceId"):
+                    existing_legacy = config.get(legacy_key)
+                    if user.organization_id == self.organization_id:
+                        legacy_valid = _is_valid_workspace(
+                            existing_legacy, organization=self.organization
+                        )
+                    else:
+                        legacy_valid = _is_valid_workspace(existing_legacy)
+                    if not legacy_valid:
+                        changes[legacy_key] = chosen_id
+
+        if changes:
+            user.update_config(**changes)
 
     # ------------------------------------------------------------------
     # Helpers
