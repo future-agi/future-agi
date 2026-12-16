@@ -8,6 +8,9 @@ const AGENT_DETAIL = (agentId: string) => `/simulate/agent-definitions/${agentId
 const AGENT_DELETE = (agentId: string) => `/simulate/agent-definitions/${agentId}/delete/`;
 const AGENT_OPERATIONS = (agentId: string) =>
   `/simulate/api/agent-definition-operations/${agentId}/`;
+// An inbound Vapi agent without an API key needs a contact number, or the
+// edit serializer refuses every later PATCH on it.
+const CONTACT_NUMBER = '+14155551234';
 
 interface AgentPayload {
   id: string;
@@ -90,6 +93,7 @@ test(
         agent_type: 'voice',
         provider: 'vapi',
         assistant_id: assistantId,
+        contact_number: CONTACT_NUMBER,
         commit_message: 'Create Vapi agent with write-only public key',
         languages: ['en'],
         vapi_public_key: firstKey,
