@@ -122,7 +122,7 @@ def discard_stored(objects):
 
 def store_images(items, dataset_id, uploaded=None):
     urls = []
-    created = []
+    created: list = []
     try:
         for item in items:
             if item:

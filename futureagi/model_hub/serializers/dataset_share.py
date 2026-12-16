@@ -38,7 +38,7 @@ class DatasetAccessUpdateSerializer(serializers.Serializer):
             WORKSPACE_CHOICES,
         ),
     )
-    grants = DatasetShareGrantInputSerializer(
+    grants = DatasetShareGrantInputSerializer(  # type: ignore[call-arg]
         many=True,
         required=False,
         max_length=1000,
@@ -91,7 +91,7 @@ class DatasetShareMemberSerializer(DatasetSharePersonSerializer):
 
 class DatasetShareLevelSerializer(serializers.Serializer):
     key = serializers.CharField()
-    label = serializers.CharField()
+    label = serializers.CharField()  # type: ignore[assignment]
     perms = serializers.ListField(child=serializers.CharField())
 
 

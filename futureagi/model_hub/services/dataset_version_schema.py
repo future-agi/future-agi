@@ -167,7 +167,7 @@ def schema_violations(dataset, rows, columns, touched, row_id_map):
             try:
                 values[column.name] = typed_value(value, column.data_type)
             except ValidationError as exc:
-                issues.append(((column.name,), str(exc.detail[0])))
+                issues.append(((column.name,), str(exc.detail[0])))  # type: ignore[index]
         for error in validator.iter_errors(values):
             path = tuple(error.absolute_path)
             if error.validator == "required":

@@ -2,6 +2,7 @@
 
 from datetime import timedelta
 from functools import wraps
+from typing import Any
 from uuid import uuid4
 
 from django.db import transaction
@@ -26,14 +27,15 @@ class SharingRefusal(APIException):
 def fail(status, message, **extra):
     error = SharingRefusal()
     error.status_code = status
-    error.detail = {
+    detail: dict[str, Any] = {
         "status": False,
         "error": message,
         "result": message,
         **extra,
     }
     if status == 403:
-        error.detail["code"] = "permission_denied"
+        detail["code"] = "permission_denied"
+    error.detail = detail
     raise error
 
 

@@ -231,7 +231,7 @@ def project_split_membership(rows, dataset, request, checkpoint):
             raise PermissionDenied(
                 "Dataset split scope does not match the active workspace."
             )
-    by_row = {}
+    by_row: dict[str, list[str]] = {}
     # The parent has already authorized the dataset; bind both sides of each link.
     checkpoint(before_statement=True)
     pairs = (

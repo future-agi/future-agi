@@ -38,7 +38,7 @@ class DatasetRowReadSourceSerializer(serializers.Serializer):
     """Where the row came from. Ids are present only when the source has them."""
 
     type = serializers.ChoiceField(choices=ROW_SOURCE_TYPES)
-    label = serializers.CharField()
+    label = serializers.CharField()  # type: ignore[assignment]
     project_id = serializers.UUIDField(required=False)
     trace_id = serializers.CharField(required=False)
     span_id = serializers.CharField(required=False)
@@ -102,7 +102,7 @@ class DatasetRowReadMetaSerializer(serializers.Serializer):
         allow_null=True,
         help_text="Imported failure context; not trusted source provenance.",
     )
-    source = DatasetRowReadSourceSerializer(required=False)
+    source = DatasetRowReadSourceSerializer(required=False)  # type: ignore[assignment]
     metadata = serializers.DictField(
         child=JsonValueField(allow_null=True),
         required=False,

@@ -26,7 +26,8 @@ the request is refused 503 with ``Retry-After`` rather than let through unlimite
 
 import math
 import os
-from typing import NoReturn
+from collections.abc import Sequence
+from typing import TYPE_CHECKING, NoReturn
 
 from django.conf import settings
 from rest_framework.exceptions import Throttled
@@ -78,7 +79,7 @@ class PlatformFeatureThrottle(AtomicRateThrottle):
     # Budget -> error_codes key of the sentence a refusal shows.
     messages = {ORGANIZATION: "", USER: ""}
     # The budget of each window, in the order windows() returns them.
-    budgets = ()
+    budgets: Sequence[str] = ()
 
     def windows(self, request, view):
         user = getattr(request, "user", None)
@@ -87,20 +88,21 @@ class PlatformFeatureThrottle(AtomicRateThrottle):
         organization_id = getattr(caller_organization(request), "pk", None)
         user_id = getattr(user, "pk", None)
         windows = []
-        self.budgets = []
+        budgets: list[str] = []
+        self.budgets = budgets
         if organization_id is not None:
             # One Redis Cluster slot for both of the organization's windows.
             tag = f"{{o:{organization_id}}}"
             limit, seconds = _rate(*self.organization_rate)
             windows.append(Window(window_key(self.scope, tag, "org"), limit, seconds))
-            self.budgets.append(ORGANIZATION)
+            budgets.append(ORGANIZATION)
         else:
             tag = f"{{u:{user_id}}}"
         if user_id is not None:
             limit, seconds = _rate(*self.user_rate)
             key = window_key(self.scope, tag, "user", str(user_id))
             windows.append(Window(key, limit, seconds))
-            self.budgets.append(USER)
+            budgets.append(USER)
         return windows or None
 
     def refusal(self, wait: float) -> PlatformFeatureThrottled | None:
@@ -118,16 +120,25 @@ class PlatformFeatureThrottle(AtomicRateThrottle):
         )
 
 
-class PlatformFeatureLimited:
+if TYPE_CHECKING:
+    from rest_framework.views import APIView
+
+    _LimitedViewBase = APIView
+else:
+    _LimitedViewBase = object
+
+
+class PlatformFeatureLimited(_LimitedViewBase):
     """View mixin: each POST draws on ``platform_throttle``, and a refusal says which
     budget ran out and when to try again."""
 
-    platform_throttle = None
+    platform_throttle: type[PlatformFeatureThrottle] | None = None
+    _platform_throttle: PlatformFeatureThrottle | None = None
 
     def get_throttles(self) -> list[BaseThrottle]:
         throttles = super().get_throttles()
         self._platform_throttle = None
-        if self.request.method == "POST":
+        if self.request.method == "POST" and self.platform_throttle is not None:
             self._platform_throttle = self.platform_throttle()
             throttles.append(self._platform_throttle)
         return throttles
@@ -198,7 +209,8 @@ class QuickTestThrottle(PlatformFeatureThrottle):
         user_id = getattr(user, "pk", None)
         dataset_id = getattr(view, "kwargs", {}).get("dataset_id")
         windows = []
-        self.budgets = []
+        budgets: list[str] = []
+        self.budgets = budgets
         if user_id is not None:
             limit, seconds = _quick_test_rate(
                 "QUICK_TEST_USER_THROTTLE_RATE", QUICK_TEST_USER_RATE
@@ -206,7 +218,7 @@ class QuickTestThrottle(PlatformFeatureThrottle):
             windows.append(
                 Window(window_key(self.scope, "user", str(user_id)), limit, seconds)
             )
-            self.budgets.append(USER)
+            budgets.append(USER)
         if dataset_id is not None:
             limit, seconds = _quick_test_rate(
                 "QUICK_TEST_DATASET_THROTTLE_RATE", QUICK_TEST_DATASET_RATE
@@ -216,7 +228,7 @@ class QuickTestThrottle(PlatformFeatureThrottle):
                     window_key(self.scope, "dataset", str(dataset_id)), limit, seconds
                 )
             )
-            self.budgets.append(self.DATASET)
+            budgets.append(self.DATASET)
         return windows or None
 
     def refusal(self, wait: float) -> PlatformFeatureThrottled | None:

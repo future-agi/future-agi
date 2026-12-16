@@ -27,7 +27,7 @@ def assign_tag(dataset, version, name, note, actor):
         raise ValidationError("Add a note to move an environment")
     moved_from = tag.version_id if tag else None
     numbers = dict(
-        DatasetVersion.all_objects.filter(
+        DatasetVersion.all_objects.filter(  # type: ignore[misc]
             dataset=dataset,
             id__in=[version.id, moved_from],
         )
