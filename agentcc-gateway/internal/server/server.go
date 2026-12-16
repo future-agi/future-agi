@@ -563,6 +563,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 		for k, v := range metadata {
 			rc.Metadata[k] = v
 		}
+		stripEdgeRevalidation(rc.Metadata)
 		if keyID, subOrgID, keyHash, ok := async.SubmitterFromContext(ctx); ok && authKeyStore != nil {
 			ident := (&auth.APIKey{
 				ID:       keyID,

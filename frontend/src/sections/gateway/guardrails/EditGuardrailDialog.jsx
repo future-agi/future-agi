@@ -14,11 +14,11 @@ import {
 import { enqueueSnackbar } from "notistack";
 import { useUpdateGuardrail } from "../providers/hooks/useGatewayConfig";
 import {
-  CHECK_ACTIONS,
   MASK_ACTION_WARNING,
   PII_REMEDIATION_HELPER,
   PII_REMEDIATION_OPTIONS,
   canonicalCheckName,
+  checkActionsFor,
 } from "../settings/guardrailChecks";
 
 const STAGES = ["pre", "post", "both"];
@@ -135,8 +135,8 @@ const EditGuardrailDialog = ({ open, onClose, guardrail, gatewayId }) => {
           >
             {/* A saved Mask is shown and kept, never offered. */}
             {(action === "mask"
-              ? [...CHECK_ACTIONS, "mask"]
-              : CHECK_ACTIONS
+              ? [...checkActionsFor(guardrail?.name), "mask"]
+              : checkActionsFor(guardrail?.name)
             ).map((item) => (
               <MenuItem key={item} value={item} disabled={item === "mask"}>
                 {item}
