@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useId, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
@@ -68,6 +68,7 @@ function DenyListPanel({ listKey, config, focused, focusItem, canEdit, save }) {
   const { gatewayId } = useGatewayContext();
   const meta = DENY_LISTS[listKey];
   const entries = denyListEntries(config, listKey);
+  const addId = useId();
   const [draft, setDraft] = useState("");
   const [error, setError] = useState(null);
   const [editing, setEditing] = useState(null);
@@ -255,34 +256,48 @@ function DenyListPanel({ listKey, config, focused, focusItem, canEdit, save }) {
           </Stack>
         )}
         {canEdit ? (
-          <Stack direction="row" gap={1} alignItems="flex-start">
-            <TextField
-              size="small"
-              label={`Add a ${meta.entryLabel}`}
-              value={draft}
-              onChange={(event) => {
-                setError(null);
-                setDraft(event.target.value);
-              }}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") {
-                  event.preventDefault();
-                  add();
-                }
-              }}
-              error={Boolean(error)}
-              helperText={error || " "}
-              sx={{ width: 280 }}
-            />
-            <Button
-              variant="outlined"
-              onClick={add}
-              disabled={save.isPending}
-              sx={{ mt: 0.25 }}
+          // The label sits on its own line, so the field and Add share one
+          // row and line up top and bottom.
+          <Box>
+            <Typography
+              component="label"
+              htmlFor={addId}
+              typography="s1"
+              fontWeight="fontWeightMedium"
+              color="text.primary"
+              sx={{ display: "block", mb: 0.75 }}
             >
-              Add
-            </Button>
-          </Stack>
+              {`Add a ${meta.entryLabel}`}
+            </Typography>
+            <Stack direction="row" gap={1} alignItems="flex-start">
+              <TextField
+                id={addId}
+                size="small"
+                value={draft}
+                onChange={(event) => {
+                  setError(null);
+                  setDraft(event.target.value);
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    add();
+                  }
+                }}
+                error={Boolean(error)}
+                helperText={error || " "}
+                sx={{ width: 280 }}
+              />
+              <Button
+                variant="outlined"
+                onClick={add}
+                disabled={save.isPending}
+                sx={{ height: 32, flexShrink: 0 }}
+              >
+                Add
+              </Button>
+            </Stack>
+          </Box>
         ) : (
           <Typography typography="s2" color="text.secondary">
             {gatewayAdminWhere(meta.adminAction, DENY_RULES_PLACE)}
