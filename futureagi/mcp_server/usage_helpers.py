@@ -134,6 +134,22 @@ def is_session_revoked(connection, session_id=None, *, transport="stdio") -> boo
     return False
 
 
+def get_existing_session(connection, session_id, transport="stdio"):
+    """Return an existing non-revoked MCPSession without allocating a new row."""
+    parsed_id = _parse_session_uuid(session_id)
+    if parsed_id is None:
+        return None
+    return (
+        MCPSession.objects.filter(
+            pk=parsed_id,
+            connection=connection,
+            transport=transport,
+        )
+        .exclude(status="revoked")
+        .first()
+    )
+
+
 def get_or_create_session(connection, session_id=None, transport="stdio"):
     """Get or create an MCPSession.
 
