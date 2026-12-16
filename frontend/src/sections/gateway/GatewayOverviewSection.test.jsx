@@ -61,14 +61,14 @@ vi.mock("src/components/code-block", () => ({ default: () => null }));
 vi.mock("./components/GettingStartedCard", () => ({ default: () => null }));
 
 describe("GatewayOverviewSection", () => {
-  it("titles the page AI Gateway and drops the quick links", () => {
+  it("titles the page AI Gateway and keeps the quick links", () => {
     render(<GatewayOverviewSection />);
 
     expect(
       screen.getByRole("heading", { name: "AI Gateway" }),
     ).toBeInTheDocument();
     expect(screen.queryByText("Synthetic gateway")).toBeNull();
-    expect(screen.queryByText("Quick links")).toBeNull();
+    expect(screen.getByText("Quick links")).toBeInTheDocument();
   });
 
   it("shows dashes, not measured zeros, before any traffic", () => {

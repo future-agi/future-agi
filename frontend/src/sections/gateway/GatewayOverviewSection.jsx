@@ -22,6 +22,7 @@ import { useAnalyticsOverview } from "./analytics/hooks/useAnalyticsOverview";
 import { val } from "./utils/analyticsHelpers";
 import { formatCost } from "./utils/formatters";
 import { formatEventTime } from "./utils/eventTime";
+import { GATEWAY_ICONS } from "./constants/gatewayIcons";
 import PageHeader from "src/components/page-header";
 import MetricStrip from "src/components/metric-strip";
 import Section from "src/components/section";
@@ -32,6 +33,49 @@ import SvgColor from "src/components/svg-color";
 import StatusBadge from "src/components/status-badge/StatusBadge";
 import { useDeploymentMode } from "src/hooks/useDeploymentMode";
 import { resolveGatewayQuickstartUrl } from "./utils/gatewayUrl";
+
+const QUICK_LINKS = [
+  {
+    label: "API keys",
+    icon: GATEWAY_ICONS.keys,
+    path: "/dashboard/gateway/keys",
+  },
+  {
+    label: "Providers",
+    icon: GATEWAY_ICONS.providers,
+    path: "/dashboard/gateway/providers",
+  },
+  {
+    label: "Analytics",
+    icon: GATEWAY_ICONS.analytics,
+    path: "/dashboard/gateway/analytics",
+  },
+  {
+    label: "Logs",
+    icon: GATEWAY_ICONS.logs,
+    path: "/dashboard/gateway/logs",
+  },
+  {
+    label: "Guardrails",
+    icon: GATEWAY_ICONS.guardrails,
+    path: "/dashboard/gateway/guardrails",
+  },
+  {
+    label: "Budgets",
+    icon: GATEWAY_ICONS.budgets,
+    path: "/dashboard/gateway/budgets",
+  },
+  {
+    label: "Monitoring",
+    icon: GATEWAY_ICONS.monitoring,
+    path: "/dashboard/gateway/monitoring",
+  },
+  {
+    label: "Settings",
+    icon: GATEWAY_ICONS.settings,
+    path: "/dashboard/gateway/settings",
+  },
+];
 
 const GatewayOverviewSection = () => {
   const navigate = useNavigate();
@@ -181,6 +225,32 @@ const GatewayOverviewSection = () => {
         />
       </Section>
 
+      {/* Until the first request lands: the call to make, against this
+          gateway's own URL. */}
+      {!hasTraffic && (
+        <Section
+          sx={{ mb: 3 }}
+          title="Send your first request"
+          description="Any OpenAI-compatible client works. The overview fills in as requests arrive."
+          actions={
+            <StatusBadge
+              variant="dot"
+              role="info"
+              label="Waiting for the first request"
+            />
+          }
+        >
+          <CodeBlock
+            code={QUICKSTART_GATEWAY.snippets[0].code.replace(
+              "https://gateway.futureagi.com/v1",
+              resolveGatewayQuickstartUrl(gateway.baseUrl, { isCloud }),
+            )}
+          />
+        </Section>
+      )}
+
+      <GettingStartedCard completionState={completionState} />
+
       <MetricStrip
         sx={{ mb: 3 }}
         items={[
@@ -216,8 +286,6 @@ const GatewayOverviewSection = () => {
           },
         ]}
       />
-
-      <GettingStartedCard completionState={completionState} />
 
       <Section
         title="Provider status"
@@ -278,28 +346,51 @@ const GatewayOverviewSection = () => {
         )}
       </Section>
 
-      {/* Until the first request lands: the call to make, against this
-          gateway's own URL. */}
-      {!hasTraffic && (
-        <Section
-          title="Send your first request"
-          description="Any OpenAI-compatible client works. The overview fills in as requests arrive."
-          actions={
-            <StatusBadge
-              variant="dot"
-              role="info"
-              label="Waiting for the first request"
-            />
-          }
+      <Section title="Quick links">
+        <Box
+          sx={{
+            display: "grid",
+            gridTemplateColumns: {
+              xs: "repeat(2, minmax(0, 1fr))",
+              sm: "repeat(4, minmax(0, 1fr))",
+            },
+            gap: 1,
+          }}
         >
-          <CodeBlock
-            code={QUICKSTART_GATEWAY.snippets[0].code.replace(
-              "https://gateway.futureagi.com/v1",
-              resolveGatewayQuickstartUrl(gateway.baseUrl, { isCloud }),
-            )}
-          />
-        </Section>
-      )}
+          {QUICK_LINKS.map((link) => (
+            <Box
+              key={link.path}
+              component="button"
+              type="button"
+              onClick={() => navigate(link.path)}
+              sx={{
+                display: "flex",
+                alignItems: "center",
+                gap: 1,
+                px: 1.5,
+                py: 1,
+                border: "1px solid",
+                borderColor: "divider",
+                borderRadius: "8px",
+                bgcolor: "transparent",
+                color: "text.primary",
+                font: "inherit",
+                fontSize: 12,
+                textAlign: "left",
+                cursor: "pointer",
+                "&:hover": { bgcolor: "action.hover" },
+              }}
+            >
+              <Iconify
+                icon={link.icon}
+                width={16}
+                sx={{ color: "text.secondary", flexShrink: 0 }}
+              />
+              {link.label}
+            </Box>
+          ))}
+        </Box>
+      </Section>
     </Box>
   );
 };
