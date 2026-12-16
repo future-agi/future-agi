@@ -818,7 +818,7 @@ class TestWeightedRewardRecords:
         assert session.grading["weighted_reward"]["value"] == 0.4
         view = rl_sessions.session_view(session)
         assert view["reward"] == 0.0
-        assert view["weighted_reward"] == rl_sessions.WEIGHTED_REWARD_V1
+        assert view["weighted_reward_definition"] == rl_sessions.WEIGHTED_REWARD_V1
         assert view["grading"]["weighted_reward"] == block
 
     def test_session_view_returns_none_when_session_did_not_ask(self, lock):
@@ -832,7 +832,7 @@ class TestWeightedRewardRecords:
             task="t1",
         )
         view = rl_sessions.session_view(session)
-        assert view["weighted_reward"] is None
+        assert view["weighted_reward_definition"] is None
 
     @pytest.mark.parametrize(
         "block",
@@ -893,5 +893,114 @@ class TestWeightedRewardRecords:
         assert session.reward == 0.0
         assert session.grading["weighted_reward"] == block
         view = rl_sessions.session_view(session)
-        assert view["weighted_reward"] == rl_sessions.WEIGHTED_REWARD_V1
+        assert view["weighted_reward_definition"] == rl_sessions.WEIGHTED_REWARD_V1
         assert view["grading"]["weighted_reward"] == block
+
+    def test_record_call_logs_warning_when_opted_in_weighted_reward_unavailable(
+        self, lock, monkeypatch
+    ):
+        warnings = []
+        monkeypatch.setattr(
+            rl_sessions.logger,
+            "warning",
+            lambda event, **kw: warnings.append((event, kw)),
+        )
+        session = RlSession.no_workspace_objects.create(
+            organization=lock.environment.organization,
+            workspace=lock.environment.workspace,
+            locked_version=lock,
+            weighted_reward=rl_sessions.WEIGHTED_REWARD_V1,
+            sandbox_token="t-warn",
+            last_seen_at=timezone.now(),
+            expires_at=timezone.now(),
+            task="t1",
+        )
+        answer = {
+            "ok": True,
+            "output": {
+                "blocks": [],
+                "reward": 0.0,
+                "finished": True,
+                "metadata": {
+                    "futureagi_grading": {
+                        "graded": True,
+                        "status": "failed",
+                        "reward_definition": "futureagi.reward.v2",
+                        "weighted_reward": {
+                            "definition": rl_sessions.WEIGHTED_REWARD_V1,
+                            "value": None,
+                            "reason": "computation_failed",
+                        },
+                    }
+                },
+            },
+        }
+        rl_sessions.record_call(
+            session.id,
+            b'{"name": "end_conversation"}',
+            _sse(("end", json.dumps(answer))),
+        )
+        assert (
+            "rl_weighted_reward_unavailable",
+            {
+                "session_id": str(session.id),
+                "reason": "computation_failed",
+            },
+        ) in warnings
+
+    def test_record_call_strips_subgoal_role_weight_reason_for_ready_locks(
+        self, lock, monkeypatch
+    ):
+        monkeypatch.setattr(rl_sessions, "_allows_failure_sentences", lambda s: False)
+        session = RlSession.no_workspace_objects.create(
+            organization=lock.environment.organization,
+            workspace=lock.environment.workspace,
+            locked_version=lock,
+            weighted_reward=rl_sessions.WEIGHTED_REWARD_V1,
+            sandbox_token="t-ready-strip",
+            last_seen_at=timezone.now(),
+            expires_at=timezone.now(),
+            task="t1",
+        )
+        answer = {
+            "ok": True,
+            "output": {
+                "blocks": [],
+                "reward": 0.0,
+                "finished": True,
+                "metadata": {
+                    "futureagi_grading": {
+                        "graded": True,
+                        "status": "failed",
+                        "reward_definition": "futureagi.reward.v2",
+                        "weighted_reward": {
+                            "definition": rl_sessions.WEIGHTED_REWARD_V1,
+                            "value": 0.25,
+                            "reason": "partial",
+                            "sub_goals": {
+                                "g1": {
+                                    "role": "progress",
+                                    "weight": 2.0,
+                                    "met": True,
+                                    "reason": "secret",
+                                },
+                                "g2": {
+                                    "role": "guard",
+                                    "met": False,
+                                },
+                            },
+                        },
+                    }
+                },
+            },
+        }
+        rl_sessions.record_call(
+            session.id,
+            b'{"name": "end_conversation"}',
+            _sse(("end", json.dumps(answer))),
+        )
+        session.refresh_from_db()
+        assert session.grading["weighted_reward"]["sub_goals"] == {
+            "g1": {"met": True},
+            "g2": {"met": False},
+        }

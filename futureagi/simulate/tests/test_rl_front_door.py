@@ -2426,7 +2426,7 @@ class TestWeightedRewardOptIn:
         )
         assert seen_vetted and "weighted_reward" not in seen_vetted[0]
 
-    def test_create_drops_client_weighted_reward_when_session_did_not_ask(
+    def test_create_refuses_client_weighted_reward_when_session_did_not_ask(
         self, trainer, lock, provider
     ):
         sid = _open(trainer)
@@ -2439,8 +2439,40 @@ class TestWeightedRewardOptIn:
                 "weighted_reward": rl_sessions.WEIGHTED_REWARD_V1,
             },
         )
-        assert created.status_code == 200, created.content
-        assert "weighted_reward" not in provider.server.created
+        assert created.status_code == 400
+        assert created.json()["error"] == "weighted_reward_header_required"
+        assert provider.server is None
+
+    def test_create_session_refuses_weighted_reward_on_cua_surface_and_advertises_empty(
+        self, trainer, lock, provider, monkeypatch
+    ):
+        before = RlSession.no_workspace_objects.count()
+        monkeypatch.setattr(
+            "simulate.services.browser_surface.detect_surface_kind",
+            lambda *a, **k: "browser",
+        )
+        resp = trainer.post(
+            f"{BASE}/create_session",
+            HTTP_X_DEPLOYMENT=ENV,
+            HTTP_X_FI_WEIGHTED_REWARD=rl_sessions.WEIGHTED_REWARD_V1,
+            **STREAM,
+        )
+        assert resp.status_code == 400
+        assert resp.json()["error"] == "weighted_reward_invalid"
+        assert RlSession.no_workspace_objects.count() == before
+
+        key_resp = trainer.post(f"{BASE}/check_key", {"env_name": ENV}, format="json")
+        assert key_resp.status_code == 200
+        assert key_resp.json()["environment"]["weighted_rewards"] == []
+
+    def test_check_key_advertises_weighted_rewards_for_chat_environment(
+        self, trainer, lock, provider
+    ):
+        key_resp = trainer.post(f"{BASE}/check_key", {"env_name": ENV}, format="json")
+        assert key_resp.status_code == 200
+        assert key_resp.json()["environment"]["weighted_rewards"] == [
+            rl_sessions.WEIGHTED_REWARD_V1
+        ]
 
     def test_create_maps_sandbox_unknown_weighted_reward_without_leaking(
         self, trainer, lock, provider, monkeypatch

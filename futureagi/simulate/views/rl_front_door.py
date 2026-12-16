@@ -346,7 +346,9 @@ class CreateView(_OrsView):
         session = rl_sessions.live_session(request, _sid(request))
         playable = rl_sessions.Playable.of_session(session)
         rl_sessions.verify_request_pin(request, playable)
-        vetted = rl_sessions.check_create(_body(request), playable)
+        raw_body = _body(request)
+        rl_sessions.check_create_weighted_reward(session, raw_body)
+        vetted = rl_sessions.check_create(raw_body, playable)
         if not rl_sessions.ensure_booting(session):
             return rl_sessions.starting_response()
         status, content, content_type = rl_sessions.relay_buffered(

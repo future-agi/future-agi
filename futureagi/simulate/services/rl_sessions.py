@@ -974,6 +974,34 @@ def check_create(
     return vetted
 
 
+def check_create_weighted_reward(
+    session: RlSession, body: Mapping[str, object]
+) -> None:
+    """Refuse `/create` if the body carries a weighted_reward that differs from the session opt-in."""
+    asked = body.get("weighted_reward")
+    if asked not in (None, "") and asked != session.weighted_reward:
+        raise _refuse(
+            "weighted_reward_header_required",
+            "Send X-FI-Weighted-Reward on create_session.",
+            400,
+        )
+
+
+def _supports_weighted_reward(playable: Playable) -> bool:
+    if playable.lock is None:
+        return True
+    from simulate.services.browser_surface import detect_surface_kind
+    from simulate.services.hosted_harness import authored_contract_data
+
+    env = playable.lock.environment
+    return (
+        detect_surface_kind(
+            env.payload, contract=authored_contract_data(env), is_payload=True
+        )
+        is None
+    )
+
+
 def create_body(session: RlSession, vetted: Mapping[str, object]) -> dict[str, object]:
     """The `/create` body relayed to the sandbox: the vetted fields, plus the weighted reward a train session
     asked for. Never for a blind evaluation's session."""
@@ -1113,6 +1141,16 @@ def open_session_for(
     require_admissions_open()
     require_chat_environment(playable.lock)
     require_rl_usage(playable.lock, organization.id)
+    if (
+        weighted_reward
+        and test_evaluation is None
+        and not _supports_weighted_reward(playable)
+    ):
+        raise _refuse(
+            "weighted_reward_invalid",
+            "Weighted reward is not supported for browser or desktop environments.",
+            400,
+        )
     now = timezone.now()
     key = api_key
     if playable.lock is not None:
@@ -3812,8 +3850,34 @@ def record_call(session_id, request_body: bytes, stream: bytes) -> None:
                     obs = dict(obs)
                     obs.pop("sub_goal_reasons", None)
                     grading["observations"] = obs
+                wr = grading.get("weighted_reward")
+                if isinstance(wr, Mapping) and isinstance(wr.get("sub_goals"), Mapping):
+                    wr = dict(wr)
+                    wr["sub_goals"] = {
+                        k: (
+                            {
+                                sk: sv
+                                for sk, sv in v.items()
+                                if sk not in ("role", "weight", "reason")
+                            }
+                            if isinstance(v, Mapping)
+                            else v
+                        )
+                        for k, v in wr["sub_goals"].items()
+                    }
+                    grading["weighted_reward"] = wr
             if session.test_evaluation_id is not None:
                 grading.pop("weighted_reward", None)
+            elif session.weighted_reward:
+                wr = grading.get("weighted_reward")
+                if not isinstance(wr, Mapping) or wr.get("value") is None:
+                    logger.warning(
+                        "rl_weighted_reward_unavailable",
+                        session_id=str(session.id),
+                        reason=(
+                            wr.get("reason") if isinstance(wr, Mapping) else "missing"
+                        ),
+                    )
             billable = bool(grading.get("graded")) or bool(
                 (session.grading or {}).get("customer_spoke")
             )
@@ -4050,6 +4114,11 @@ def check_key(request, env_name: str | None) -> dict[str, Any]:
         "ready": playable.lock is None,
         "release": playable.release_record,
         "reward_version": REWARD_VERSION,
+        "weighted_rewards": (
+            sorted(KNOWN_WEIGHTED_REWARDS)
+            if _supports_weighted_reward(playable)
+            else []
+        ),
     }
     return body
 
@@ -4065,7 +4134,7 @@ def session_view(session: RlSession) -> dict[str, Any]:
         "release": session.release,
         "reward_version": grading.get("reward_definition")
         or (session.release or {}).get("reward_version"),
-        "weighted_reward": session.weighted_reward or None,
+        "weighted_reward_definition": session.weighted_reward or None,
         "status": session.outcome,
         "ended": grading.get("ended"),
         "reward": session.reward
@@ -4246,6 +4315,11 @@ def rl_access(
         "model_env_name": environment_name(environment),
         "base_url": rl_api_base_url(request),
         "reward_version": REWARD_VERSION,
+        "weighted_rewards": (
+            sorted(KNOWN_WEIGHTED_REWARDS)
+            if _supports_weighted_reward(playable)
+            else []
+        ),
     }
     # A session that ended without ever starting an episode (opened to list tasks, say) is no
     # attempt, so the screen leaves it out; the trainer's own sessions list keeps it.

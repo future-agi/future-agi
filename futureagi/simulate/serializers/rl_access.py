@@ -18,6 +18,9 @@ class RlAccessLockSerializer(serializers.Serializer):
     model_env_name = serializers.CharField(allow_null=True, required=False)
     base_url = serializers.CharField()
     reward_version = serializers.CharField(required=False, allow_null=True)
+    weighted_rewards = serializers.ListField(
+        child=serializers.CharField(), required=False
+    )
 
 
 class RlAccessSessionSerializer(serializers.Serializer):
@@ -30,6 +33,7 @@ class RlAccessSessionSerializer(serializers.Serializer):
     split = serializers.CharField(required=False)
     release = serializers.JSONField(required=False, allow_null=True)
     reward_version = serializers.CharField(required=False, allow_null=True)
+    weighted_reward_definition = serializers.CharField(required=False, allow_null=True)
     grading = serializers.JSONField(required=False, allow_null=True)
     status = serializers.CharField(required=False, allow_null=True)
     ended = serializers.CharField(required=False, allow_null=True)
