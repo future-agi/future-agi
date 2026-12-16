@@ -1,0 +1,759 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://api.ionos.com/docs/cloud/v6/",
+    "sha256": "2c642c027b8e96aebbb8c91b6069456ea7cc7d016ef7c6c3782dbb7d289e6f94"
+  },
+  "tools": [
+    {
+      "name": "list_ionos_datacenters",
+      "title": "List IONOS Cloud ionos datacenters",
+      "description": "Retrieve a paginated list of ionos datacenters from IONOS Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/cloudapi/v6/datacenters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ionos datacenters per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ionos.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ionos_datacenter",
+      "title": "Get IONOS Cloud ionos datacenter",
+      "description": "Fetch full details for one IONOS Cloud ionos datacenter by datacenter_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/cloudapi/v6/datacenters/{datacenter_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "datacenter_id": {
+            "type": "string",
+            "description": "IONOS Cloud ionos datacenter identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ionos.com",
+        "required": [
+          "datacenter_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ionos_datacenter",
+      "title": "Create IONOS Cloud ionos datacenter",
+      "description": "Create a new ionos datacenter record in IONOS Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/cloudapi/v6/datacenters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Virtual data center name"
+          },
+          "location": {
+            "type": "string",
+            "description": "Region slug (e.g. de/fra)"
+          },
+          "description": {
+            "type": "string",
+            "description": "VDC description"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ionos.com",
+        "required": [
+          "name",
+          "location"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ionos_datacenter",
+      "title": "Update IONOS Cloud ionos datacenter",
+      "description": "Update fields on an existing IONOS Cloud ionos datacenter.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/cloudapi/v6/datacenters/{datacenter_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "datacenter_id": {
+            "type": "string",
+            "description": "IONOS Cloud ionos datacenter identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Virtual data center name"
+          },
+          "location": {
+            "type": "string",
+            "description": "Region slug (e.g. de/fra)"
+          },
+          "description": {
+            "type": "string",
+            "description": "VDC description"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ionos.com",
+        "required": [
+          "datacenter_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ionos_datacenter",
+      "title": "Delete IONOS Cloud ionos datacenter",
+      "description": "Permanently delete a ionos datacenter from IONOS Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/cloudapi/v6/datacenters/{datacenter_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "datacenter_id": {
+            "type": "string",
+            "description": "IONOS Cloud ionos datacenter identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ionos.com",
+        "required": [
+          "datacenter_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ionos_servers",
+      "title": "List IONOS Cloud ionos servers",
+      "description": "Retrieve a paginated list of ionos servers from IONOS Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/cloudapi/v6/datacenters/{datacenter_id}/servers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "datacenter_id": {
+            "type": "string",
+            "description": "VDC UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ionos servers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ionos.com",
+        "required": [
+          "datacenter_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ionos_server",
+      "title": "Get IONOS Cloud ionos server",
+      "description": "Fetch full details for one IONOS Cloud ionos server by server_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/cloudapi/v6/datacenters/{datacenter_id}/servers/{server_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "datacenter_id": {
+            "type": "string",
+            "description": "VDC UUID"
+          },
+          "server_id": {
+            "type": "string",
+            "description": "IONOS Cloud ionos server identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ionos.com",
+        "required": [
+          "datacenter_id",
+          "server_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ionos_server",
+      "title": "Create IONOS Cloud ionos server",
+      "description": "Create a new ionos server record in IONOS Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/cloudapi/v6/datacenters/{datacenter_id}/servers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "datacenter_id": {
+            "type": "string",
+            "description": "VDC UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Server name"
+          },
+          "cores": {
+            "type": "integer",
+            "description": "vCPU core count"
+          },
+          "ram": {
+            "type": "integer",
+            "description": "RAM in MB"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ionos.com",
+        "required": [
+          "datacenter_id",
+          "name",
+          "cores",
+          "ram"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ionos_server",
+      "title": "Delete IONOS Cloud ionos server",
+      "description": "Permanently delete a ionos server from IONOS Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/cloudapi/v6/datacenters/{datacenter_id}/servers/{server_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "datacenter_id": {
+            "type": "string",
+            "description": "VDC UUID"
+          },
+          "server_id": {
+            "type": "string",
+            "description": "IONOS Cloud ionos server identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ionos.com",
+        "required": [
+          "datacenter_id",
+          "server_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ionos_volumes",
+      "title": "List IONOS Cloud ionos volumes",
+      "description": "Retrieve a paginated list of ionos volumes from IONOS Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/cloudapi/v6/datacenters/{datacenter_id}/volumes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "datacenter_id": {
+            "type": "string",
+            "description": "VDC UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ionos volumes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ionos.com",
+        "required": [
+          "datacenter_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ionos_volume",
+      "title": "Get IONOS Cloud ionos volume",
+      "description": "Fetch full details for one IONOS Cloud ionos volume by volume_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/cloudapi/v6/datacenters/{datacenter_id}/volumes/{volume_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "datacenter_id": {
+            "type": "string",
+            "description": "VDC UUID"
+          },
+          "volume_id": {
+            "type": "string",
+            "description": "IONOS Cloud ionos volume identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ionos.com",
+        "required": [
+          "datacenter_id",
+          "volume_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ionos_volume",
+      "title": "Create IONOS Cloud ionos volume",
+      "description": "Create a new ionos volume record in IONOS Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/cloudapi/v6/datacenters/{datacenter_id}/volumes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "datacenter_id": {
+            "type": "string",
+            "description": "VDC UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Volume name"
+          },
+          "size": {
+            "type": "integer",
+            "description": "Disk size GB"
+          },
+          "type": {
+            "type": "string",
+            "description": "SSD or HDD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ionos.com",
+        "required": [
+          "datacenter_id",
+          "name",
+          "size",
+          "type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ionos_volume",
+      "title": "Delete IONOS Cloud ionos volume",
+      "description": "Permanently delete a ionos volume from IONOS Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/cloudapi/v6/datacenters/{datacenter_id}/volumes/{volume_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "datacenter_id": {
+            "type": "string",
+            "description": "VDC UUID"
+          },
+          "volume_id": {
+            "type": "string",
+            "description": "IONOS Cloud ionos volume identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ionos.com",
+        "required": [
+          "datacenter_id",
+          "volume_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ionos_lans",
+      "title": "List IONOS Cloud ionos lans",
+      "description": "Retrieve a paginated list of ionos lans from IONOS Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/cloudapi/v6/datacenters/{datacenter_id}/lans"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "datacenter_id": {
+            "type": "string",
+            "description": "VDC UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ionos lans per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ionos.com",
+        "required": [
+          "datacenter_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ionos_lan",
+      "title": "Get IONOS Cloud ionos lan",
+      "description": "Fetch full details for one IONOS Cloud ionos lan by lan_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/cloudapi/v6/datacenters/{datacenter_id}/lans/{lan_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "datacenter_id": {
+            "type": "string",
+            "description": "VDC UUID"
+          },
+          "lan_id": {
+            "type": "string",
+            "description": "IONOS Cloud ionos lan identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ionos.com",
+        "required": [
+          "datacenter_id",
+          "lan_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ionos_lan",
+      "title": "Create IONOS Cloud ionos lan",
+      "description": "Create a new ionos lan record in IONOS Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/cloudapi/v6/datacenters/{datacenter_id}/lans"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "datacenter_id": {
+            "type": "string",
+            "description": "VDC UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "LAN name"
+          },
+          "public": {
+            "type": "boolean",
+            "description": "Public internet routing flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ionos.com",
+        "required": [
+          "datacenter_id",
+          "name",
+          "public"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ionos_lan",
+      "title": "Delete IONOS Cloud ionos lan",
+      "description": "Permanently delete a ionos lan from IONOS Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/cloudapi/v6/datacenters/{datacenter_id}/lans/{lan_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "datacenter_id": {
+            "type": "string",
+            "description": "VDC UUID"
+          },
+          "lan_id": {
+            "type": "string",
+            "description": "IONOS Cloud ionos lan identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ionos.com",
+        "required": [
+          "datacenter_id",
+          "lan_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "reboot_ionos_server",
+      "title": "Reboot IONOS Cloud server",
+      "description": "Force reboot a virtual server inside an IONOS virtual data center.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/cloudapi/v6/datacenters/{datacenter_id}/servers/{server_id}/reboot"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "datacenter_id": {
+            "type": "string",
+            "description": "VDC UUID"
+          },
+          "server_id": {
+            "type": "string",
+            "description": "Server UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ionos.com",
+        "required": [
+          "datacenter_id",
+          "server_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ionos_snapshot",
+      "title": "Create IONOS volume snapshot",
+      "description": "Capture a point-in-time snapshot of an IONOS Cloud storage volume.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/cloudapi/v6/datacenters/{datacenter_id}/volumes/{volume_id}/create-snapshot"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "datacenter_id": {
+            "type": "string",
+            "description": "VDC UUID"
+          },
+          "volume_id": {
+            "type": "string",
+            "description": "Volume UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Snapshot name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ionos.com",
+        "required": [
+          "datacenter_id",
+          "volume_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -2,12 +2,13 @@ import React, { Suspense, useLayoutEffect, useMemo } from "react";
 import { initGoogleAnalytics } from "src/utils/googleAnalytics";
 import lazyWithRetry from "src/utils/lazyWithRetry";
 import { registerPreloadRoutes } from "src/routes/preload";
-import { Navigate, useRoutes } from "react-router-dom";
+import { Navigate, useLocation, useRoutes } from "react-router-dom";
 import * as Sentry from "@sentry/react";
 
 import { mainRoutes } from "./main";
 import { authRoutes } from "./auth";
 import { dashboardRoutes } from "./dashboard";
+import { omegaStandaloneRoutes } from "./omega";
 import { useAuthContext } from "src/auth/hooks";
 import { AuthGuard } from "src/auth/guard";
 import { SplashScreen } from "src/components/loading-screen";
@@ -19,6 +20,7 @@ import {
 import SOSLoginPage from "src/pages/SOSLoginPage";
 import { paths } from "src/routes/paths";
 import { isValidationDone } from "src/sections/oss-first-run/ossFlowState";
+import { useOmegaConsole } from "src/sections/omega/shell/useOmegaConsole";
 
 // Lets Sentry name page loads by route pattern rather than raw URL. Wrapped
 // on first render, not at import: the wrapper needs Sentry.init (main.jsx) to
@@ -31,10 +33,25 @@ const OssSetupView = lazyWithRetry(
   () => import("src/sections/oss-first-run/OssSetupView"),
 );
 
+function ConsoleAliasRedirect() {
+  const location = useLocation();
+  const suffix = location.pathname.replace(/^\/console/, "");
+  return (
+    <Navigate
+      to={{
+        pathname: `/dashboard/console${suffix}`,
+        search: location.search,
+        hash: location.hash,
+      }}
+      replace
+    />
+  );
+}
+
 // ----------------------------------------------------------------------
 
 export default function Router() {
-  const { user } = useAuthContext();
+  const { user, authenticated } = useAuthContext();
   const { currentWorkspaceRole } = useWorkspace();
   const {
     isOSS,
@@ -43,16 +60,27 @@ export default function Router() {
     isCloud,
   } = useDeploymentMode();
   const postLoginPath = usePostLoginPath();
+  const { enabled: omegaEnabled, pending: omegaPending } = useOmegaConsole();
 
   const dashboardRoutesArray = useMemo(
-    () => dashboardRoutes(user, currentWorkspaceRole, { isCloud }),
-    [user, currentWorkspaceRole, isCloud],
+    () =>
+      dashboardRoutes(user, currentWorkspaceRole, {
+        isCloud,
+        omega: { enabled: omegaEnabled, pending: omegaPending },
+      }),
+    [user, currentWorkspaceRole, isCloud, omegaEnabled, omegaPending],
   );
   registerPreloadRoutes(dashboardRoutesArray);
 
   // Confirmed read required, or a failed probe sends cloud users to /setup.
+  // Signed-in users already completed authentication and must go to the app.
   let rootTarget = postLoginPath;
-  if (isDeploymentModeConfirmed && isOSS && !isValidationDone()) {
+  if (
+    !authenticated &&
+    isDeploymentModeConfirmed &&
+    isOSS &&
+    !isValidationDone()
+  ) {
     rootTarget = paths.ossSetup;
   }
 
@@ -62,7 +90,11 @@ export default function Router() {
     () => [
       {
         path: "/",
-        element: <Navigate to={rootTarget} replace />,
+        element: omegaPending ? (
+          <SplashScreen />
+        ) : (
+          <Navigate to={rootTarget} replace />
+        ),
       },
       {
         path: paths.ossSetup,
@@ -75,6 +107,18 @@ export default function Router() {
       {
         path: "/sos",
         element: <SOSLoginPage />,
+      },
+      {
+        path: "/setup-org",
+        element: <Navigate to={paths.auth.jwt.setup_org} replace />,
+      },
+      {
+        path: "/console",
+        element: <ConsoleAliasRedirect />,
+      },
+      {
+        path: "/console/*",
+        element: <ConsoleAliasRedirect />,
       },
 
       // MCP OAuth consent (standalone, no dashboard layout, requires auth)
@@ -91,6 +135,12 @@ export default function Router() {
 
       // Auth routes
       ...authRoutes,
+
+      // Standalone Omega routes
+      ...omegaStandaloneRoutes({
+        enabled: omegaEnabled,
+        pending: omegaPending,
+      }),
 
       // Dashboard routes
       ...dashboardRoutesArray,
@@ -111,7 +161,7 @@ export default function Router() {
       // No match 404
       { path: "*", element: <Navigate to="/404" replace /> },
     ],
-    [rootTarget, dashboardRoutesArray],
+    [rootTarget, dashboardRoutesArray, omegaEnabled, omegaPending],
   );
   useSentryRoutes ??= Sentry.wrapUseRoutesV6(useRoutes);
   const element = useSentryRoutes(routes);

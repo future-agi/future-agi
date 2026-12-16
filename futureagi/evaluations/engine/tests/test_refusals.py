@@ -86,6 +86,21 @@ def test_a_cycle_of_causes_ends():
     assert input_too_large_refusal(first) is None
 
 
+def test_an_unrelated_error_raised_while_handling_a_refusal_is_not_classified_as_refusal():
+    refusal = _Refusal("too large")
+    try:
+        try:
+            raise refusal
+        except _Refusal:
+            # Implicit __context__ (no `from`): an unrelated failure during cleanup
+            # must not be misclassified as the refusal itself.
+            raise RuntimeError("cleanup database timeout")  # noqa: B904
+    except RuntimeError as unrelated:
+        assert unrelated.__context__ is refusal
+        assert unrelated.__cause__ is None
+        assert input_too_large_refusal(unrelated) is None
+
+
 @pytest.mark.requires_ee
 def test_the_agent_evaluators_refusal_carries_this_code():
     from ee.evals.llm.agent_evaluator.evaluator import InputTooLargeNotSent

@@ -224,6 +224,43 @@ class TestGatewayClient:
         }
 
     @patch("agentcc.services.gateway_client.httpx.Client")
+    def test_create_key_sends_expires_at_only_when_given(self, mock_client_cls):
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.content = b'{"id":"key_1"}'
+        mock_resp.json.return_value = {"id": "key_1"}
+        mock_client_instance = MagicMock()
+        mock_client_instance.__enter__ = MagicMock(return_value=mock_client_instance)
+        mock_client_instance.__exit__ = MagicMock(return_value=False)
+        mock_client_instance.request.return_value = mock_resp
+        mock_client_cls.return_value = mock_client_instance
+        client = GatewayClient("http://localhost:8080", "token")
+
+        def sent():
+            return mock_client_instance.request.call_args.kwargs["json"]
+
+        # A timezone-aware datetime is sent as its ISO form, offset included.
+        expires = timezone.now() + timedelta(hours=1)
+        client.create_key("expiring", expires_at=expires)
+        assert sent()["expires_at"] == expires.isoformat()
+        assert expires.isoformat().endswith("+00:00")
+
+        # A string is sent as given; the gateway checks it.
+        client.create_key("expiring", expires_at="2099-01-02T03:04:05Z")
+        assert sent()["expires_at"] == "2099-01-02T03:04:05Z"
+
+        # A key with no expiry sends no expires_at field at all.
+        client.create_key("plain")
+        assert sent()["name"] == "plain"
+        assert "expires_at" not in sent()
+
+        # A naive datetime names no instant: refused before anything is sent.
+        mock_client_instance.request.reset_mock()
+        with pytest.raises(ValueError):
+            client.create_key("naive", expires_at=expires.replace(tzinfo=None))
+        mock_client_instance.request.assert_not_called()
+
+    @patch("agentcc.services.gateway_client.httpx.Client")
     def test_import_keys_sends_the_contract_shape(self, mock_client_cls):
         mock_resp = MagicMock()
         mock_resp.status_code = 200
@@ -638,6 +675,43 @@ class TestAuthBridgeKeyIdsAndSync:
         mock_client.import_keys.assert_not_called()
 
     @patch("agentcc.services.auth_bridge.get_gateway_client")
+    def test_sync_never_stores_a_deleted_key_again(
+        self, mock_get_client, organization, workspace
+    ):
+        deleted = AgentccAPIKey.objects.create(
+            gateway_key_id="key_deleted",
+            name="deleted-key",
+            organization=organization,
+            workspace=workspace,
+            key_hash="3" * 64,
+            key_prefix="sk-agentcc-3...",
+        )
+        deleted.delete()
+        mock_client = MagicMock()
+        mock_client.list_keys.return_value = {
+            "data": [
+                {
+                    "id": "key_deleted",
+                    "key_prefix": "sk-agentcc-3...",
+                    "status": "active",
+                    "metadata": {"org_id": str(organization.id)},
+                }
+            ]
+        }
+        mock_get_client.return_value = mock_client
+
+        auth_bridge.sync_keys(org=organization)
+
+        assert not AgentccAPIKey.no_workspace_objects.filter(
+            gateway_key_id="key_deleted"
+        ).exists()
+        assert (
+            AgentccAPIKey._base_manager.filter(gateway_key_id="key_deleted").count()
+            == 1
+        )
+        mock_client.revoke_key.assert_called_once_with("key_deleted")
+
+    @patch("agentcc.services.auth_bridge.get_gateway_client")
     def test_sync_leaves_a_row_alone_when_its_id_was_reissued(
         self, mock_get_client, organization, workspace
     ):
@@ -668,6 +742,92 @@ class TestAuthBridgeKeyIdsAndSync:
         row.refresh_from_db()
         assert row.organization_id == other_org.id
         assert row.name == "other-orgs-key"
+
+    @patch("agentcc.services.auth_bridge.get_gateway_client")
+    def test_sync_stores_the_expiry_of_a_key_only_the_gateway_had(
+        self, mock_get_client, organization, workspace
+    ):
+        org_metadata = {"org_id": str(organization.id)}
+        mock_client = MagicMock()
+        mock_client.list_keys.return_value = {
+            "data": [
+                {
+                    "id": "key_gateway_expiring",
+                    "name": "expiring",
+                    "key_prefix": "sk-agentcc-3...",
+                    "status": "active",
+                    "metadata": org_metadata,
+                    # The gateway writes a key's expiry in RFC 3339, with up
+                    # to nine fractional digits.
+                    "expires_at": "2099-01-02T03:04:05.123456789Z",
+                },
+                {
+                    "id": "key_gateway_plain",
+                    "name": "plain",
+                    "key_prefix": "sk-agentcc-4...",
+                    "status": "active",
+                    "metadata": org_metadata,
+                },
+            ]
+        }
+        mock_get_client.return_value = mock_client
+
+        auth_bridge.sync_keys(org=organization)
+
+        expiring = AgentccAPIKey.no_workspace_objects.get(
+            gateway_key_id="key_gateway_expiring"
+        )
+        assert expiring.expires_at.isoformat() == "2099-01-02T03:04:05.123456+00:00"
+        plain = AgentccAPIKey.no_workspace_objects.get(
+            gateway_key_id="key_gateway_plain"
+        )
+        assert plain.expires_at is None
+
+    @pytest.mark.parametrize(
+        "stored_status, gateway_status",
+        [
+            (AgentccAPIKey.REVOKED, "active"),
+            (AgentccAPIKey.ACTIVE, "revoked"),
+        ],
+    )
+    @patch("agentcc.services.auth_bridge.get_gateway_client")
+    def test_sync_leaves_another_orgs_key_untouched(
+        self, mock_get_client, stored_status, gateway_status, organization
+    ):
+        # Same ID and prefix, so the row reads as the key the gateway lists.
+        other_org = Organization.objects.create(name="Other Organization")
+        row = AgentccAPIKey.objects.create(
+            gateway_key_id="key_other_org",
+            name="other-orgs-key",
+            organization=other_org,
+            workspace=None,
+            key_hash="3" * 64,
+            key_prefix="sk-agentcc-3...",
+            status=stored_status,
+        )
+        mock_client = MagicMock()
+        mock_client.list_keys.return_value = {
+            "data": [
+                {
+                    "id": "key_other_org",
+                    "key_prefix": "sk-agentcc-3...",
+                    "status": gateway_status,
+                    "metadata": {"org_id": str(organization.id)},
+                }
+            ]
+        }
+        mock_get_client.return_value = mock_client
+
+        auth_bridge.sync_keys(org=organization)
+
+        mock_client.revoke_key.assert_not_called()
+        row.refresh_from_db()
+        assert row.organization_id == other_org.id
+        assert row.status == stored_status
+        assert row.name == "other-orgs-key"
+        assert not AgentccAPIKey.no_workspace_objects.filter(
+            organization=organization
+        ).exists()
 
 
 @pytest.mark.integration

@@ -28,6 +28,7 @@ from agentcc.services.config_push import (
     OrgConfigRejected,
     OrgPayloadUnbuildable,
     _assemble_providers,
+    clear_last_bulk_sync,
     measure_org_payload,
     org_left_out_of_last_bulk,
     push_org_config,
@@ -44,7 +45,7 @@ UPDATE_CONFIG_URL = "/agentcc/gateways/default/update-config/"
 ORG_CONFIGS_URL = "/agentcc/org-configs/"
 ROUTING_URL = "/agentcc/routing-policies/"
 BULK_URL = "/agentcc/org-configs/bulk/"
-ADMIN_TOKEN = "agentcc-admin-synthetic"
+ADMIN_TOKEN = "0123456789abcdef0123456789abcdef"
 
 SAVED_URL = "https://api.provider.example/v1"
 SAVED_KEY = "sk-synthetic-saved-0001"
@@ -89,9 +90,9 @@ def dns(provider_dns):
 def no_bulk_record():
     # The record of the last bulk sync is kept in the cache, which outlives
     # one test.
-    remember_last_bulk_unbuilt([])
+    clear_last_bulk_sync()
     yield
-    remember_last_bulk_unbuilt([])
+    clear_last_bulk_sync()
 
 
 def _credential(org, credentials=None, **fields):
@@ -399,6 +400,7 @@ class TestNumbersTheGatewayCannotDecode:
         push.assert_not_called()
 
     @pytest.mark.parametrize("value", [2**63, -(2**63) - 1])
+    @pytest.mark.usefixtures("empty_metadata_properties")
     @patch("agentcc.services.config_push._load_routing_policies", return_value=[])
     @patch("agentcc.services.config_push._load_guardrail_policies", return_value=[])
     @patch("agentcc.services.config_push._assemble_providers", return_value={})
@@ -415,6 +417,7 @@ class TestNumbersTheGatewayCannotDecode:
         assert "rate_limiting.global_rpm" in str(rejected.value)
         assert str(value) not in str(rejected.value)
 
+    @pytest.mark.usefixtures("empty_metadata_properties")
     @patch("agentcc.services.config_push._load_routing_policies", return_value=[])
     @patch("agentcc.services.config_push._load_guardrail_policies", return_value=[])
     @patch("agentcc.services.config_push._assemble_providers", return_value={})
@@ -1319,6 +1322,7 @@ def test_patch_asks_for_the_key_for_a_query_mark_on_the_saved_url(
     assert cred.base_url == "https://api.provider.example"
 
 
+@pytest.mark.usefixtures("empty_metadata_properties")
 @patch("agentcc.services.config_push._load_routing_policies", return_value=[])
 @patch("agentcc.services.config_push._load_guardrail_policies", return_value=[])
 @patch("agentcc.services.config_push._assemble_providers", return_value={})

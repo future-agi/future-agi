@@ -27,7 +27,7 @@ const getKnowledgeTotal = (payload) =>
   payload?.total_rows ?? payload?.totalRows ?? 0;
 
 const KnowledgeBaseData = React.forwardRef(
-  ({ setHasData, setShowHelp, setCreateKnowledgeBase }, _ref) => {
+  ({ isVisible = true, setHasData, setShowHelp, setCreateKnowledgeBase }, _ref) => {
     const navigate = useNavigate();
     const queryClient = useQueryClient();
     const { role } = useAuthContext();
@@ -116,11 +116,7 @@ const KnowledgeBaseData = React.forwardRef(
     }, [isEntitlementBlocked, setHasData]);
 
     const selectedItems = useMemo(
-      () =>
-        Object.keys(rowSelection)
-          .filter((k) => rowSelection[k])
-          .map((k) => items[parseInt(k, 10)])
-          .filter(Boolean),
+      () => items.filter((item) => Boolean(rowSelection[item.id])),
       [rowSelection, items],
     );
 
@@ -142,10 +138,9 @@ const KnowledgeBaseData = React.forwardRef(
     const handleRowSelectionChange = useCallback(
       (newSelection) => {
         setRowSelection(newSelection);
-        const newSelected = Object.keys(newSelection)
-          .filter((k) => newSelection[k])
-          .map((k) => items[parseInt(k, 10)])
-          .filter(Boolean);
+        const newSelected = items.filter((item) =>
+          Boolean(newSelection[item.id]),
+        );
         setSelected(newSelected);
       },
       [items],
@@ -342,22 +337,24 @@ const KnowledgeBaseData = React.forwardRef(
           </Alert>
         )}
 
-        <DataTable
-          columns={columns}
-          data={items}
-          isLoading={isLoading}
-          rowCount={total}
-          rowSelection={rowSelection}
-          onRowSelectionChange={handleRowSelectionChange}
-          onRowClick={handleRowClick}
-          getRowId={(row) => row.id}
-          enableSelection
-          emptyMessage={
-            isEntitlementBlocked
-              ? "Knowledge Base requires an EE license key"
-              : "No knowledge bases found"
-          }
-        />
+        {isVisible && (
+          <DataTable
+            columns={columns}
+            data={items}
+            isLoading={isLoading}
+            rowCount={total}
+            rowSelection={rowSelection}
+            onRowSelectionChange={handleRowSelectionChange}
+            onRowClick={handleRowClick}
+            getRowId={(row) => row.id}
+            enableSelection
+            emptyMessage={
+              isEntitlementBlocked
+                ? "Knowledge Base requires an EE license key"
+                : "No knowledge bases found"
+            }
+          />
+        )}
 
         <DataTablePagination
           page={page}
@@ -395,6 +392,7 @@ export default KnowledgeBaseData;
 KnowledgeBaseData.displayName = "KnowledgeBaseData";
 
 KnowledgeBaseData.propTypes = {
+  isVisible: PropTypes.bool,
   setHasData: PropTypes.func,
   setShowHelp: PropTypes.func,
   setCreateKnowledgeBase: PropTypes.func,

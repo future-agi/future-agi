@@ -1,0 +1,30 @@
+schema: "connector-manifest/v1#app"
+id: "snaptrade"
+version: "1.0.0"
+name: "SnapTrade"
+description: "Retail brokerage API aggregating holdings and routing trades across 20+ brokerages."
+vendor:
+  name: "SnapTrade"
+  domains:
+    - "snaptrade.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "brokerage-aggregation"
+  - "wealth-mgmt"
+  - "fintech"
+tags:
+  - "snaptrade"
+  - "portfolio-sync"
+  - "trade-execution"
+docsUrl: "https://docs.snaptrade.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.snaptrade.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

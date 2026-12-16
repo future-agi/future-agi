@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "bump-sh"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/bump-sh/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Basic "
+      secret: true
+      label: "Bump.sh API key"
+      help: "API credential from your Bump.sh developer settings."
+      helpUrl: "https://docs.bump.sh/help/api-reference/"
+  verify:
+    tool: "list_bump_docs"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.bump.sh/help/api-reference/"
+    format: "openapi-3"
+    sha256: "7395b3cbf4a45d9252b7256a32573a28c068047a0b7c3d75e2741c05c6faec43"
+    licence: "Vendor API specification at bump.sh"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.bump.sh/help/api-reference/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

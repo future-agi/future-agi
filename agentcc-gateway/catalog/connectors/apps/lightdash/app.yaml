@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "lightdash"
+version: "1.0.0"
+name: "Lightdash"
+description: "Open-source dbt-native BI platform for metrics, charts, and Slack deliveries."
+vendor:
+  name: "Lightdash"
+  domains:
+    - "lightdash.com"
+    - "lightdash.cloud"
+eeCategory: "data"
+group: "other"
+categories:
+  - "bi"
+  - "dbt"
+  - "analytics"
+tags:
+  - "lightdash"
+  - "dbt"
+  - "explores"
+  - "charts"
+docsUrl: "https://docs.lightdash.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.lightdash.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

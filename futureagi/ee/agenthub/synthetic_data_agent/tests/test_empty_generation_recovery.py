@@ -11,7 +11,9 @@ from ee.agenthub.synthetic_data_agent.synthetic_data_agent import SyntheticDataA
 @pytest.mark.parametrize(
     "contents", [[], [None]], ids=["transport-retry", "json-repair"]
 )
-def test_empty_generation_can_recover(contents):
+def test_empty_generation_can_recover(contents, monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "test-openai-key")
+
     def reply(texts):
         choices = [SimpleNamespace(message=SimpleNamespace(content=t)) for t in texts]
         return SimpleNamespace(choices=choices)
@@ -29,7 +31,9 @@ def test_empty_generation_can_recover(contents):
         patch.object(SyntheticDataAgent, "should_continue_async", return_value=True),
     ):
         create.side_effect = [reply(contents), reply(['{"1":{"answer":"North"}}'])]
-        agent = SyntheticDataAgent(provider="openai", model_name="gpt-4o")
+        agent = SyntheticDataAgent(
+            provider="openai", model_name="gpt-4o", api_key="test-only-key"
+        )
         params = {"requirements": "", "schema": {"answer": "string"}, "constraints": []}
         result = asyncio.run(agent._generate_data_for_plan_async({}, params, 1))
 

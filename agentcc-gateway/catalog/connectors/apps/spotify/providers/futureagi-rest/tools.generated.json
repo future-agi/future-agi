@@ -1,0 +1,443 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.spotify.com/reference/web-api/open-api-schema.yaml",
+    "sha256": "2d888d731358ae8a97126ffd4117d257305943f06721734abe9af24962bf38c3"
+  },
+  "tools": [
+    {
+      "name": "get_profile",
+      "title": "Get the connected profile",
+      "description": "Return the connected Spotify user's profile: display name, user id, country and product tier, for example {\"id\": \"alice\", \"display_name\": \"Alice\", \"country\": \"US\", \"product\": \"premium\"}. Use it to learn which account is connected.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "scopes": [
+        "user-read-private"
+      ],
+      "operation": {
+        "method": "GET",
+        "path": "/v1/me"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://api.spotify.com"
+      }
+    },
+    {
+      "name": "search",
+      "title": "Search the catalog",
+      "description": "Search Spotify's catalog for tracks, albums, artists, playlists, shows, episodes or audiobooks. q takes plain words or field filters, for example `artist:radiohead track:creep` or `year:1990-1995 genre:jazz`. type is a comma-separated list of item types, for example `track,artist`. Use limit and offset to page.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "scopes": [],
+      "operation": {
+        "method": "GET",
+        "path": "/v1/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "q": {
+            "type": "string",
+            "description": "Search query, for example `artist:radiohead track:creep` or plain words like `blue in green`.",
+            "examples": [
+              "remaster%20track:Doxy%20artist:Miles%20Davis"
+            ]
+          },
+          "type": {
+            "type": "string",
+            "description": "Comma-separated item types to search: album, artist, playlist, track, show, episode, audiobook. Comma-separated values."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Results per type, 1-50 (default 20). Use 10 for a first look.",
+            "default": 5,
+            "minimum": 0,
+            "maximum": 10,
+            "examples": [
+              10
+            ]
+          },
+          "offset": {
+            "type": "integer",
+            "description": "Index of the first result to return, for paging.",
+            "default": 0,
+            "minimum": 0,
+            "maximum": 1000,
+            "examples": [
+              5
+            ]
+          }
+        },
+        "required": [
+          "q",
+          "type"
+        ],
+        "additionalProperties": false,
+        "x-origin": "https://api.spotify.com"
+      },
+      "response": {
+        "maxBytes": 50000
+      }
+    },
+    {
+      "name": "get_track",
+      "title": "Get a track",
+      "description": "Return one track by its Spotify id: name, artists, album, duration and popularity, for example the id 11dFghVXANMlKmJXsNCbNl.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "scopes": [],
+      "operation": {
+        "method": "GET",
+        "path": "/v1/tracks/{id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The Spotify id of the track, the 22 characters after /track/ in its link.",
+            "examples": [
+              "11dFghVXANMlKmJXsNCbNl"
+            ]
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "x-origin": "https://api.spotify.com"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    },
+    {
+      "name": "get_artist",
+      "title": "Get an artist",
+      "description": "Return one artist by its Spotify id: name, genres, followers and popularity, for example the id 0TnOYISbd1XYRBk9myaseg.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "scopes": [],
+      "operation": {
+        "method": "GET",
+        "path": "/v1/artists/{id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The Spotify id of the artist, the 22 characters after /artist/ in its link.",
+            "examples": [
+              "0TnOYISbd1XYRBk9myaseg"
+            ]
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "x-origin": "https://api.spotify.com"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    },
+    {
+      "name": "list_my_playlists",
+      "title": "List my playlists",
+      "description": "List the playlists the connected user owns or follows, including private ones, as ids, names and track counts. Pass an item's id to list_playlist_items to read its tracks. Use limit and offset to page.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "scopes": [
+        "playlist-read-private"
+      ],
+      "operation": {
+        "method": "GET",
+        "path": "/v1/me/playlists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Playlists per page, 1-50 (default 20).",
+            "default": 20,
+            "minimum": 0,
+            "maximum": 50,
+            "examples": [
+              10
+            ]
+          },
+          "offset": {
+            "type": "integer",
+            "description": "Index of the first playlist to return, for paging.",
+            "default": 0,
+            "examples": [
+              5
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spotify.com"
+      },
+      "response": {
+        "maxBytes": 50000
+      }
+    },
+    {
+      "name": "list_playlist_items",
+      "title": "List a playlist's items",
+      "description": "List the tracks and episodes of one playlist by its Spotify id, in playlist order, for example the id 37i9dQZF1DXcBWIGoYBM5M. Use limit and offset to page.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "scopes": [
+        "playlist-read-private"
+      ],
+      "operation": {
+        "method": "GET",
+        "path": "/v1/playlists/{playlist_id}/items"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "playlist_id": {
+            "type": "string",
+            "description": "The Spotify id of the playlist, the 22 characters after /playlist/ in its link.",
+            "examples": [
+              "3cEYpjA9oz9GiPac4AsH4n"
+            ]
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Items per page, 1-50 (default 20).",
+            "default": 20,
+            "minimum": 0,
+            "maximum": 50,
+            "examples": [
+              10
+            ]
+          },
+          "offset": {
+            "type": "integer",
+            "description": "Index of the first item to return, for paging.",
+            "default": 0,
+            "examples": [
+              5
+            ]
+          }
+        },
+        "required": [
+          "playlist_id"
+        ],
+        "additionalProperties": false,
+        "x-origin": "https://api.spotify.com"
+      },
+      "response": {
+        "maxBytes": 50000
+      }
+    },
+    {
+      "name": "list_saved_tracks",
+      "title": "List my saved tracks",
+      "description": "List the tracks in the connected user's library (Liked Songs), most recently saved first, with the time each was saved. Use limit and offset to page.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "scopes": [
+        "user-library-read"
+      ],
+      "operation": {
+        "method": "GET",
+        "path": "/v1/me/tracks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Tracks per page, 1-50 (default 20).",
+            "default": 20,
+            "minimum": 0,
+            "maximum": 50,
+            "examples": [
+              10
+            ]
+          },
+          "offset": {
+            "type": "integer",
+            "description": "Index of the first track to return, for paging.",
+            "default": 0,
+            "examples": [
+              5
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spotify.com"
+      },
+      "response": {
+        "maxBytes": 50000
+      }
+    },
+    {
+      "name": "get_top_items",
+      "title": "Get my top artists or tracks",
+      "description": "Return the connected user's most listened-to artists or tracks. type is `artists` or `tracks`; time_range is `short_term` (about 4 weeks), `medium_term` (about 6 months, the default) or `long_term` (about a year).",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "scopes": [
+        "user-top-read"
+      ],
+      "operation": {
+        "method": "GET",
+        "path": "/v1/me/top/{type}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "artists",
+              "tracks"
+            ],
+            "description": "Which top items to return: artists or tracks."
+          },
+          "time_range": {
+            "type": "string",
+            "description": "short_term (about 4 weeks), medium_term (about 6 months, default) or long_term (about a year).",
+            "default": "medium_term",
+            "examples": [
+              "medium_term"
+            ]
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Items per page, 1-50 (default 20).",
+            "default": 20,
+            "minimum": 0,
+            "maximum": 50,
+            "examples": [
+              10
+            ]
+          },
+          "offset": {
+            "type": "integer",
+            "description": "Index of the first item to return, for paging.",
+            "default": 0,
+            "examples": [
+              5
+            ]
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "additionalProperties": false,
+        "x-origin": "https://api.spotify.com"
+      },
+      "response": {
+        "maxBytes": 50000
+      }
+    },
+    {
+      "name": "get_playback_state",
+      "title": "Get the playback state",
+      "description": "Return the connected user's current playback: the device, whether it is playing, the progress and the track or episode. It returns nothing when no device is active. It only reads; it never plays or pauses.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "scopes": [
+        "user-read-playback-state"
+      ],
+      "operation": {
+        "method": "GET",
+        "path": "/v1/me/player"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://api.spotify.com"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    },
+    {
+      "name": "get_currently_playing",
+      "title": "Get the currently playing item",
+      "description": "Return the track or episode the connected user is playing right now, with its progress. It returns nothing when nothing is playing. It only reads.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "scopes": [
+        "user-read-currently-playing"
+      ],
+      "operation": {
+        "method": "GET",
+        "path": "/v1/me/player/currently-playing"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://api.spotify.com"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    }
+  ]
+}

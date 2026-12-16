@@ -62,6 +62,19 @@ from model_hub.services.experiment_agent_versions import (
 from tfc.middleware.workspace_context import set_workspace_context
 
 
+@pytest.fixture(autouse=True)
+def _mock_experiment_temporal_workflows():
+    """Prevent API tests from initializing the Rust Temporal runtime/bridge."""
+    with (
+        patch("tfc.temporal.experiments.start_experiment_workflow"),
+        patch("tfc.temporal.experiments.start_experiment_v2_workflow"),
+        patch("tfc.temporal.experiments.start_rerun_cells_v2_workflow"),
+        patch("tfc.temporal.experiments.cancel_experiment_workflow"),
+        patch("tfc.temporal.experiments.cancel_all_experiment_workflows"),
+    ):
+        yield
+
+
 @pytest.fixture
 def organization(db):
     return Organization.objects.create(name="Test Organization")
@@ -258,7 +271,10 @@ class TestExperimentsTableView:
             "prompt_config": {"model": "gpt-4", "temperature": 0.7},
         }
 
-        with patch("tfc.temporal.experiments.start_experiment_workflow"):
+        with (
+            patch("tfc.temporal.experiments.start_experiment_workflow"),
+            patch("tfc.temporal.experiments.start_experiment_v2_workflow"),
+        ):
             response = auth_client.post(
                 "/model-hub/experiments/",
                 payload,
@@ -432,7 +448,10 @@ class TestExperimentRerunView:
             "experiment_ids": [str(experiment.id)],
         }
 
-        with patch("tfc.temporal.experiments.start_experiment_workflow"):
+        with (
+            patch("tfc.temporal.experiments.start_experiment_workflow"),
+            patch("tfc.temporal.experiments.start_experiment_v2_workflow"),
+        ):
             response = auth_client.post(
                 "/model-hub/experiments/re-run/",
                 payload,
@@ -459,7 +478,10 @@ class TestExperimentRerunView:
             "experiment_ids": [str(uuid.uuid4())],
         }
 
-        with patch("tfc.temporal.experiments.start_experiment_workflow"):
+        with (
+            patch("tfc.temporal.experiments.start_experiment_workflow"),
+            patch("tfc.temporal.experiments.start_experiment_v2_workflow"),
+        ):
             response = auth_client.post(
                 "/model-hub/experiments/re-run/",
                 payload,
@@ -1679,6 +1701,118 @@ class TestAddExperimentEvalView:
         assert resp.status_code == status.HTTP_400_BAD_REQUEST
         assert bad_id in str(resp.data)
 
+    def test_add_experiment_eval_maps_source_column_to_its_snapshot_copy(
+        self,
+        auth_client,
+        organization,
+        workspace,
+        dataset,
+        output_column,
+        eval_template,
+    ):
+        """A source dataset column the snapshot copied is stored as that copy."""
+        snapshot = Dataset.objects.create(
+            name="Snapshot Dataset 3",
+            organization=organization,
+            workspace=workspace,
+            source=DatasetSourceChoices.EXPERIMENT_SNAPSHOT.value,
+        )
+        snapshot_copy = Column.objects.create(
+            name=output_column.name,
+            dataset=snapshot,
+            data_type=output_column.data_type,
+            source=output_column.source,
+            source_id=str(output_column.id),
+        )
+        exp = ExperimentsTable.objects.create(
+            name="V2 Snapshot Experiment 3",
+            dataset=dataset,
+            snapshot_dataset=snapshot,
+            column=output_column,
+            status=StatusType.COMPLETED.value,
+        )
+        unknown_uuid = str(uuid.uuid4())
+        bad_payload = {
+            "name": "source-col-unknown-eval",
+            "template_id": str(eval_template.id),
+            "config": {
+                "mapping": {"output": str(output_column.id), "context": unknown_uuid}
+            },
+        }
+
+        resp = auth_client.post(
+            f"/model-hub/experiments/{exp.id}/add-eval/", bad_payload, format="json"
+        )
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST
+        assert unknown_uuid in str(resp.data)
+        assert str(output_column.id) not in str(resp.data)
+
+        payload = {
+            "name": "source-col-eval",
+            "template_id": str(eval_template.id),
+            "config": {
+                "mapping": {
+                    "output": str(output_column.id),
+                    "context": "prompt_chain",
+                }
+            },
+        }
+        with patch("model_hub.views.experiments.ExperimentRunner"):
+            resp = auth_client.post(
+                f"/model-hub/experiments/{exp.id}/add-eval/", payload, format="json"
+            )
+
+        assert resp.status_code == status.HTTP_200_OK, resp.data
+        metric = UserEvalMetric.objects.get(
+            name="source-col-eval", source_id=str(exp.id)
+        )
+        assert metric.dataset_id == snapshot.id
+        assert metric.config["mapping"]["output"] == str(snapshot_copy.id)
+        assert metric.config["mapping"]["context"] == "prompt_chain"
+
+    def test_add_experiment_eval_save_as_template_bad_column_saves_no_template(
+        self,
+        auth_client,
+        organization,
+        workspace,
+        dataset,
+        output_column,
+        eval_template,
+    ):
+        """A refused mapping must not leave a save-as-template copy behind,
+        or a retry with the same name fails with EVAL_NAME_EXISTS."""
+        snapshot = Dataset.objects.create(
+            name="Snapshot Dataset 3",
+            organization=organization,
+            workspace=workspace,
+            source=DatasetSourceChoices.BUILD.value,
+        )
+        exp = ExperimentsTable.objects.create(
+            name="V2 Snapshot Experiment 3",
+            dataset=dataset,
+            snapshot_dataset=snapshot,
+            column=output_column,
+            status=StatusType.COMPLETED.value,
+        )
+        resp = auth_client.post(
+            f"/model-hub/experiments/{exp.id}/add-eval/",
+            {
+                "name": "saved-tmpl-bad-col-eval",
+                "template_id": str(eval_template.id),
+                "save_as_template": True,
+                "config": {"mapping": {"output": str(output_column.id)}},
+            },
+            format="json",
+        )
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST
+        assert str(output_column.id) in str(resp.data)
+        assert not EvalTemplate.no_workspace_objects.filter(
+            name="saved-tmpl-bad-col-eval", deleted=False
+        ).exists()
+        assert not UserEvalMetric.objects.filter(
+            name="saved-tmpl-bad-col-eval", source_id=str(exp.id)
+        ).exists()
+
 
 @pytest.fixture
 def own_knowledge_base(db, organization, workspace):
@@ -2212,7 +2346,10 @@ class TestRunAdditionalEvaluationsView:
             "eval_template_ids": [str(eval_metric.id)],
         }
 
-        with patch("tfc.temporal.experiments.start_experiment_workflow"):
+        with (
+            patch("tfc.temporal.experiments.start_experiment_workflow"),
+            patch("tfc.temporal.experiments.start_experiment_v2_workflow"),
+        ):
             response = auth_client.post(
                 f"/model-hub/experiments/{experiment.id}/run-evaluations/",
                 payload,
@@ -2691,7 +2828,12 @@ class TestExperimentReferencedObjectsOrganizationScope:
         }
         with (
             patch("model_hub.views.experiment_runner.ExperimentRunner"),
-            patch("tfc.temporal.experiments.start_experiment_v2_workflow"),
+            # A workflow id, as the real starter returns: a view that puts it in
+            # a JSON response cannot render a bare MagicMock.
+            patch(
+                "tfc.temporal.experiments.start_experiment_v2_workflow",
+                return_value="wf-test",
+            ),
         ):
             return auth_client.post(
                 "/model-hub/experiments/v2/", payload, format="json"
@@ -2700,7 +2842,12 @@ class TestExperimentReferencedObjectsOrganizationScope:
     def _update_v2(self, auth_client, experiment, prompt_entry):
         with (
             patch("model_hub.views.experiment_runner.ExperimentRunner"),
-            patch("tfc.temporal.experiments.start_experiment_v2_workflow"),
+            # A workflow id, as the real starter returns: a view that puts it in
+            # a JSON response cannot render a bare MagicMock.
+            patch(
+                "tfc.temporal.experiments.start_experiment_v2_workflow",
+                return_value="wf-test",
+            ),
         ):
             return auth_client.put(
                 f"/model-hub/experiments/v2/{experiment.id}/",
@@ -2712,7 +2859,12 @@ class TestExperimentReferencedObjectsOrganizationScope:
     def _send_v2(send, path, payload):
         with (
             patch("model_hub.views.experiment_runner.ExperimentRunner"),
-            patch("tfc.temporal.experiments.start_experiment_v2_workflow"),
+            # A workflow id, as the real starter returns: a view that puts it in
+            # a JSON response cannot render a bare MagicMock.
+            patch(
+                "tfc.temporal.experiments.start_experiment_v2_workflow",
+                return_value="wf-test",
+            ),
         ):
             return send(path, payload, format="json")
 

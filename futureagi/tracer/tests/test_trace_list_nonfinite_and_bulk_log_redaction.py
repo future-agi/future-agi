@@ -149,6 +149,7 @@ def test_prototype_trace_list_sanitizes_nonfinite_floats():
     assert "Infinity" not in serialized
 
 
+@pytest.mark.django_db
 def test_bulk_create_observation_span_task_logs_batch_failure_without_span_values():
     """Bulk span ingestion failures must log error codes only, never raw span values."""
     secret_span_value = "SENSITIVE_SPAN_VALUE_XYZ_98765"

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "okendo"
+version: "1.0.0"
+name: "Okendo"
+description: "DTC customer marketing platform powering photo/video reviews, product quizzes, and referrals."
+vendor:
+  name: "Okendo"
+  domains:
+    - "okendo.io"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "ecommerce-reviews"
+  - "quizzes"
+  - "loyalty"
+tags:
+  - "shopify-reviews"
+  - "ugc"
+  - "quizzes"
+  - "referrals"
+docsUrl: "https://developers.okendo.io/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.okendo.io/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

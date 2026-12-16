@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "microsoft-sentinel"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/microsoft-sentinel/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Microsoft Sentinel API key"
+      help: "API credential from your Microsoft Sentinel developer settings."
+      helpUrl: "https://learn.microsoft.com/en-us/rest/api/securityinsights/"
+  verify:
+    tool: "list_sentinel_incidents"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://learn.microsoft.com/en-us/rest/api/securityinsights/"
+    format: "openapi-3"
+    sha256: "3bde4cd85f69c92951b2eaf6ee9b9b0a4a36a8f0e8a6084edc75289c2c4cfe58"
+    licence: "Vendor API specification at microsoft.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://learn.microsoft.com/en-us/rest/api/securityinsights/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

@@ -47,6 +47,7 @@ from simulate.services.run_results_v3 import (
     CALL_ROW_SCENARIO_FIELDS,
     OUTCOME_LABELS,
 )
+from simulate.services.run_results_v3_expressions import _json_text
 from simulate.services.run_results_v3_queries import (
     EVALUATED_OUTCOMES,
     GROUP_FIELDS,
@@ -86,6 +87,7 @@ CALL_VALUE_FIELDS = (
     "ai_interruption_count",
     "result_goal",
     *dict.fromkeys(GROUP_FIELDS.values()),
+    "result_failure_domain",
     "result_environment_error",
     "result_persona_name",
     "result_scenario_name",
@@ -99,7 +101,7 @@ CALL_VALUE_FIELDS = (
     "result_has_step_trajectory",
 )
 # What the cached rows hold; a change to CALL_VALUE_FIELDS bumps it.
-ROWS_SHAPE = "calls:v11"
+ROWS_SHAPE = "calls:v12"
 GRADING_RULES_VERSION = "v5"
 RUN_SUMMARY_SHAPE = f"run-summary:{GRADING_RULES_VERSION}"
 RUN_VERDICTS_SHAPE = f"run-verdicts:v2:{GRADING_RULES_VERSION}"
@@ -154,6 +156,9 @@ def _call_values(
     fields = [field for field in CALL_VALUE_FIELDS if field != "id"]
     queryset = queryset.annotate(
         **scores,
+        result_failure_domain=_json_text(
+            "call_metadata", "hosted_harness_receipt", "failure", "domain"
+        ),
         result_environment_error=F("result_environment_error"),
         # Twin: the same fields in run_results_v3_scan; change both.
         result_scenario_ref=scenario_ref(),
