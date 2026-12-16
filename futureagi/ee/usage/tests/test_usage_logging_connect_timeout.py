@@ -55,10 +55,22 @@ class FakeConnection:
         self.connected = False
 
 
-def _run(connections, *, read_alias="default", create_side_effect=None, billing=False):
+def _run(
+    connections,
+    *,
+    read_alias="default",
+    create_side_effect=None,
+    billing=False,
+    rate_limited=False,
+):
     """Call the logger with ORM statements faked on top of `connections`."""
     call_type = SimpleNamespace(name=CALL_TYPE)
     row = SimpleNamespace(status=APICallStatusChoices.PROCESSING.value)
+    rate_limit_detail = (
+        {"time": "minute", "title": "rate limit", "duration": "60s"}
+        if rate_limited
+        else {}
+    )
 
     def get(**kwargs):
         connections[read_alias].ensure_connection()
@@ -83,12 +95,21 @@ def _run(connections, *, read_alias="default", create_side_effect=None, billing=
             patch.object(
                 usage_entries,
                 "check_if_api_call_is_rate_limited",
-                return_value=(False, {}),
+                return_value=(rate_limited, rate_limit_detail),
             )
         )
         stack.enter_context(patch.object(usage_entries, "router", router))
         stack.enter_context(patch.object(usage_entries, "connections", connections))
         sleep = stack.enter_context(patch.object(usage_entries.time, "sleep"))
+        warning = stack.enter_context(patch.object(usage_entries.logger, "warning"))
+        stack.enter_context(
+            patch.object(
+                usage_entries, "get_error_message", return_value="rate limit alert"
+            )
+        )
+        stack.enter_context(
+            patch.object(usage_entries, "call_websocket", return_value=None)
+        )
         stack.enter_context(
             patch.object(usage_entries.APICallType.objects, "get", side_effect=get)
         )
@@ -115,6 +136,7 @@ def _run(connections, *, read_alias="default", create_side_effect=None, billing=
         create=create_mock,
         deduct=deduct,
         sleep=sleep,
+        warning=warning,
     )
 
 
@@ -206,3 +228,43 @@ def test_failure_during_the_write_is_never_retried():
     assert run.result is None
     run.create.assert_called_once()
     run.sleep.assert_not_called()
+
+
+def test_connect_timeout_retry_handles_rate_limited_branch_once():
+    default = FakeConnection(timeouts=1)
+    run = _run({"default": default}, billing=True, rate_limited=True)
+
+    assert run.result is run.row
+    assert default.close_calls == 1
+    run.sleep.assert_called_once()
+    run.deduct.assert_not_called()
+    run.create.assert_called_once()
+    kwargs = run.create.call_args.kwargs
+    assert kwargs["status"] == APICallStatusChoices.RATE_LIMITED.value
+    assert kwargs["cost"] == 0
+    assert kwargs["deducted_cost"] == 0
+
+
+def test_replica_only_connect_timeout_is_retried_without_closing_primary():
+    replica = FakeConnection(timeouts=1)
+    default = FakeConnection()
+    run = _run({"replica": replica, "default": default}, read_alias="replica")
+
+    assert run.result is run.row
+    assert replica.close_calls == 1
+    assert default.close_calls == 0
+    run.sleep.assert_called_once()
+    run.create.assert_called_once()
+
+
+def test_exhausted_connect_timeout_emits_warning():
+    default = FakeConnection(timeouts=2)
+    run = _run({"default": default})
+
+    assert run.result is None
+    run.warning.assert_called_once_with(
+        "usage_logging_db_connect_timeout",
+        api_call_type=CALL_TYPE,
+        alias="default",
+        attempts=2,
+    )

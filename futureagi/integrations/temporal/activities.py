@@ -208,7 +208,16 @@ def _release_error_notified_at(conn, notified_at):
         )
 
 
-@temporal_activity(time_limit=120, queue="tasks_s")
+# Budgets are checked between connections; one dispatch may run past them. The
+# thread cannot be stopped once Temporal gives up on it, and a retry would run
+# beside it, so these passes do not retry: the next tick reads what is still due.
+POLL_BUDGET_SECONDS = 90
+POLL_TIME_LIMIT_SECONDS = 180
+ERROR_ALERT_BUDGET_SECONDS = 90
+ERROR_ALERT_TIME_LIMIT_SECONDS = 180
+
+
+@temporal_activity(time_limit=POLL_TIME_LIMIT_SECONDS, queue="tasks_s", max_retries=0)
 def poll_active_integrations():
     """Dispatch a sync for every connection that is due: an active one once
     its sync interval has passed, one in Error once its retry delay has passed
@@ -221,14 +230,21 @@ def poll_active_integrations():
     from integrations.services.sync_retry import retry_due
 
     now = datetime.now(UTC)
+    started = time.monotonic()
 
     # Slack and Linear receive alerts and issues; they have nothing to sync.
     scheduled = IntegrationConnection.no_workspace_objects.filter(
         deleted=False
     ).exclude(platform__in=sorted(ACTION_ONLY_PLATFORMS))
-    connections = scheduled.filter(status=ConnectionStatus.ACTIVE).filter(
-        Q(last_synced_at__isnull=True)
-        | Q(last_synced_at__lte=now - timedelta(seconds=60))
+    connections = (
+        scheduled.filter(status=ConnectionStatus.ACTIVE)
+        .filter(
+            Q(last_synced_at__isnull=True)
+            | Q(last_synced_at__lte=now - timedelta(seconds=60))
+        )
+        # Never-synced first, then least recently synced, so a pass cut short by
+        # its budget does not starve the same connections every tick.
+        .order_by(F("last_synced_at").asc(nulls_first=True), "id")
     )
 
     from temporalio.exceptions import WorkflowAlreadyStartedError
@@ -249,6 +265,11 @@ def poll_active_integrations():
 
     dispatched = 0
     for conn in connections:
+        if time.monotonic() - started >= POLL_BUDGET_SECONDS:
+            logger.warning(
+                "poll_active_integrations_budget_reached", dispatched=dispatched
+            )
+            break
         # Check if enough time has passed since last sync
         if conn.last_synced_at:
             elapsed = (now - conn.last_synced_at).total_seconds()
@@ -1507,7 +1528,9 @@ def _retry_on_429(fn, *args, max_retries=3, label="api_call", **kwargs):
                 raise
 
 
-@temporal_activity(time_limit=120, queue="tasks_s")
+@temporal_activity(
+    time_limit=ERROR_ALERT_TIME_LIMIT_SECONDS, queue="tasks_s", max_retries=0
+)
 def check_integration_error_alerts():
     """Send email alerts for connections that have been in error state > 1 hour.
 
@@ -1516,6 +1539,7 @@ def check_integration_error_alerts():
     from integrations.models import ConnectionStatus, IntegrationConnection
     from integrations.services.sync_retry import in_error_since
 
+    started = time.monotonic()
     one_hour_ago = datetime.now(UTC) - timedelta(hours=1)
     twenty_four_hours_ago = datetime.now(UTC) - timedelta(hours=24)
 
@@ -1528,6 +1552,9 @@ def check_integration_error_alerts():
     )
 
     for conn in connections_in_error:
+        if time.monotonic() - started >= ERROR_ALERT_BUDGET_SECONDS:
+            logger.warning("integration_error_alert_budget_reached")
+            break
         if in_error_since(conn) > one_hour_ago:
             continue
         recipients = _reachable_admin_emails(conn)

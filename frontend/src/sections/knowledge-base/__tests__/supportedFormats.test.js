@@ -12,7 +12,7 @@ describe("Knowledge base supported formats", () => {
     expect(KB_SUPPORTED_FORMATS).toEqual(["PDF", "DOCX", "TXT", "MD", "RTF"]);
     expect(KB_SUPPORTED_FORMATS_LABEL).toBe("PDF, DOCX, TXT, MD, RTF");
     expect(KB_SUPPORTED_FORMATS_PROSE).toBe("PDF, DOCX, TXT, MD or RTF");
-    expect(KB_UNSUPPORTED_FILE_MESSAGE).toContain("PDF, DOCX, TXT, MD or RTF");
+    expect(KB_UNSUPPORTED_FILE_MESSAGE).toContain("PDF, DOCX, TXT, MD, or RTF");
 
     const extensions = Object.values(KB_SUPPORTED_ACCEPT).flat();
     expect(extensions).toContain(".pdf");

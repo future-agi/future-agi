@@ -1,5 +1,5 @@
-import { KB_SUPPORTED_FORMATS_PROSE } from "./supportedFormats";
 import { Alert, Box, Button } from "@mui/material";
+import { KB_ONBOARDING_FORMATS_COPY } from "./supportedFormats";
 import React, { useRef, useState } from "react";
 import PageHeadings from "../develop-detail/Common/PageHeadings";
 import EmptyState from "src/components/empty-state";
@@ -67,8 +67,7 @@ const KnowledgeBaseView = () => {
           steps={[
             {
               title: "Upload documents",
-              description:
-                `${KB_SUPPORTED_FORMATS_PROSE}, here or with the SDK.`,
+              description: KB_ONBOARDING_FORMATS_COPY,
             },
             {
               title: "Wait for processing",

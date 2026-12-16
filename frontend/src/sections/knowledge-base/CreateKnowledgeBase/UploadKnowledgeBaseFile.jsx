@@ -1,8 +1,3 @@
-import {
-  KB_SUPPORTED_ACCEPT,
-  KB_SUPPORTED_FORMATS_LABEL,
-  KB_UNSUPPORTED_FILE_MESSAGE,
-} from "../supportedFormats";
 import { Box, Button } from "@mui/material";
 import PropTypes from "prop-types";
 import React from "react";
@@ -10,6 +5,11 @@ import { RHFUpload } from "src/components/hook-form";
 import Iconify from "src/components/iconify";
 import { useController } from "react-hook-form";
 import { useSnackbar } from "src/components/snackbar";
+import {
+  KB_SUPPORTED_ACCEPT,
+  KB_UNSUPPORTED_FILE_MESSAGE,
+  KB_UPLOADER_FORMATS_COPY,
+} from "../supportedFormats";
 
 const MAX_FILE_SIZE = 5 * 1024 * 1024; // 5MB
 
@@ -57,10 +57,7 @@ const UploadKnowledgeBaseFile = ({ control, handleShowSdkInfo, isPending }) => {
           { variant: "error" },
         );
       } else if (isInvalidType) {
-        enqueueSnackbar(
-          KB_UNSUPPORTED_FILE_MESSAGE,
-          { variant: "error" },
-        );
+        enqueueSnackbar(KB_UNSUPPORTED_FILE_MESSAGE, { variant: "error" });
       } else if (isTooLarge) {
         enqueueSnackbar(
           "File size is too large. Please upload a file under 5 MB.",
@@ -105,7 +102,7 @@ const UploadKnowledgeBaseFile = ({ control, handleShowSdkInfo, isPending }) => {
         heading="Choose a file or drag & drop it here"
         description={[
           "Add documents up to 5 MB each (1 GB total storage).",
-          `File formats supported: ${KB_SUPPORTED_FORMATS_LABEL}`,
+          KB_UPLOADER_FORMATS_COPY,
         ]}
         actionButton={
           <Button

@@ -330,6 +330,23 @@ export const getColumnConfig = ({
     !NonEditableColumns.includes(colOriginType) &&
     !["audio", "persona"].includes(colDataType);
 
+  const colDefPayload = {
+    ...eachCol,
+    // Ensure camelCase aliases exist on the plain-object copy, because
+    // downstream cell renderers read `col.dataType` / `col.originType`.
+    dataType: colDataType,
+    originType: colOriginType,
+    isFrozen: colIsFrozen,
+    isVisible: colIsVisible,
+    feedBackClick: setFeedBack,
+    improvementClick: setImprovement,
+    isHoverButtonVisible: true,
+    getWaveSurferInstance: getWaveSurferInstance,
+    storeWaveSurferInstance: storeWaveSurferInstance,
+    removeWaveSurferInstance: removeWaveSurferInstance,
+    updateWaveSurferInstance: updateWaveSurferInstance,
+  };
+
   const baseConfig = {
     field: eachCol?.id,
     headerName: eachCol?.name,
@@ -355,28 +372,16 @@ export const getColumnConfig = ({
     hide: !colIsVisible,
     minWidth: DEFAULT_MIN_WIDTH,
     headerComponent: CustomDevelopDetailColumn,
+    dataType: colDataType,
+    originType: colOriginType,
     headerComponentParams: {
       col: eachCol,
     },
+    col: colDefPayload,
     context: {
       dataType: colDataType,
       originType: colOriginType,
-      col: {
-        ...eachCol,
-        // Ensure camelCase aliases exist on the plain-object copy, because
-        // downstream cell renderers read `col.dataType` / `col.originType`.
-        dataType: colDataType,
-        originType: colOriginType,
-        isFrozen: colIsFrozen,
-        isVisible: colIsVisible,
-        feedBackClick: setFeedBack,
-        improvementClick: setImprovement,
-        isHoverButtonVisible: true,
-        getWaveSurferInstance: getWaveSurferInstance,
-        storeWaveSurferInstance: storeWaveSurferInstance,
-        removeWaveSurferInstance: removeWaveSurferInstance,
-        updateWaveSurferInstance: updateWaveSurferInstance,
-      },
+      col: colDefPayload,
     },
     cellEditor:
       colDataType === "integer"
