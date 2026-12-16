@@ -480,6 +480,10 @@ _RCA_DEV_SEARCH_SCOPE = (
     "PREWHERE project_id = %(pid)s AND is_deleted = 0 "
     "AND trace_id IN %(tids)s"
 )
+# The trace-set scope of the logical text search (rca_traces is its CTE).
+_RCA_LOGICAL_SEARCH_SCOPE = (
+    f"FROM spans WHERE project_id = %(pid)s AND is_deleted = 0 AND {_RCA_TRACE_SCOPE}"
+)
 _RCA_NAME_STATUS_MATCH = (
     "positionCaseInsensitive(name, %(q)s) > 0 "
     "OR positionCaseInsensitive(ifNull(status_message, ''), %(q)s) > 0"
@@ -531,8 +535,7 @@ def _rca_text_search(
     if logical is not None:
         return _RcaTextSearch(
             f"{_RCA_TRACE_SCOPE_CTE} ",
-            "FROM spans WHERE project_id = %(pid)s AND is_deleted = 0 "
-            f"AND {_RCA_TRACE_SCOPE} "
+            f"{_RCA_LOGICAL_SEARCH_SCOPE} "
             f"AND ({logical[0]} OR {logical[1]} OR {_RCA_NAME_STATUS_MATCH})",
             "trace_id, start_time",
             lambda query, params: _execute_logical_read(query, params, surface=surface),
