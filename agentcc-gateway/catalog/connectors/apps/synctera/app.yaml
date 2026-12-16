@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "synctera"
-version: "1.0.0"
+version: "1.0.1"
 name: "Synctera"
 description: "Banking-as-a-Service platform pairing fintechs with sponsor banks for accounts, cards, and lending."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://dev.synctera.com/reference/api-reference"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://dev.synctera.com/reference/api-reference"

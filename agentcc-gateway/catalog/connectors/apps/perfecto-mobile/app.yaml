@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "perfecto-mobile"
-version: "1.0.0"
+version: "1.0.1"
 name: "Perforce Perfecto"
 description: "Automate Perforce Perfecto device reservations, Smart Reporting test runs, and repositories."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://help.perfecto.io/perfecto-help/content/perfecto/automation-testing/public_api.htm"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://help.perfecto.io/perfecto-help/content/perfecto/automation-testing/public_api.htm"
