@@ -1709,6 +1709,15 @@ FINISHED_RUN_STATUSES = (
 )
 
 
+def _is_temporal_workflow_not_found(exc: BaseException) -> bool:
+    """Return True when Temporal reports the target workflow already ended."""
+    try:
+        from temporalio.service import RPCError, RPCStatusCode
+    except ImportError:
+        return False
+    return isinstance(exc, RPCError) and exc.status == RPCStatusCode.NOT_FOUND
+
+
 class TestExecutionCancelView(APIView):
     """
     API View to cancel a test execution
@@ -1877,11 +1886,18 @@ class TestExecutionCancelView(APIView):
                 }
             try:
                 cancel_hosted_harness_gateway_workflow(str(hosted_job.id))
-            except Exception:
-                logger.exception(
-                    "hosted simulation workflow cancellation signal failed job=%s",
-                    hosted_job.id,
-                )
+            except Exception as exc:
+                if _is_temporal_workflow_not_found(exc):
+                    logger.info(
+                        "hosted simulation workflow already ended before cancel signal job=%s",
+                        hosted_job.id,
+                    )
+                else:
+                    logger.warning(
+                        "hosted simulation workflow cancellation signal failed job=%s: %s",
+                        hosted_job.id,
+                        exc,
+                    )
                 from simulate.services.hosted_harness_gateway import (
                     HostedHarnessGateway,
                 )
