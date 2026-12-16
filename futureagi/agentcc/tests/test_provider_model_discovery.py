@@ -199,9 +199,7 @@ class TestAgentccProviderCredentialModelDiscovery:
             patch(
                 "agentcc.views.provider_credential.build_ssrf_safe_session"
             ) as mock_safe_session,
-            patch(
-                "agentcc.views.provider_credential.http_requests.get"
-            ) as mock_get,
+            patch("agentcc.views.provider_credential.http_requests.get") as mock_get,
         ):
             with pytest.raises(ValueError) as exc_info:
                 AgentccProviderCredentialViewSet()._fetch_models_from_provider(
@@ -243,9 +241,7 @@ class TestAgentccProviderCredentialModelDiscovery:
             patch(
                 "agentcc.views.provider_credential.build_ssrf_safe_session"
             ) as mock_safe_session,
-            patch(
-                "agentcc.views.provider_credential.http_requests.get"
-            ) as mock_get,
+            patch("agentcc.views.provider_credential.http_requests.get") as mock_get,
             patch("agentcc.views.provider_credential.logger") as mock_logger,
         ):
             response = AgentccProviderCredentialViewSet().fetch_models(request)
@@ -282,9 +278,7 @@ class TestAgentccProviderCredentialModelDiscovery:
                 "agentcc.views.provider_credential.CredentialManager.decrypt",
                 return_value={"api_key": stored_key},
             ),
-            patch(
-                "agentcc.views.provider_credential.http_requests.get"
-            ) as mock_get,
+            patch("agentcc.views.provider_credential.http_requests.get") as mock_get,
             patch("agentcc.views.provider_credential.logger") as mock_logger,
         ):
             response = view.fetch_models(request)
