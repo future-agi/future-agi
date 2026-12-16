@@ -334,15 +334,16 @@ class AgentccOrgConfigSerializer(serializers.ModelSerializer):
         data["mcp"] = masked_mcp_settings(data.get("mcp"))
         # Legacy aliases must not survive hydration: UI edits use canonical keys.
         # Saved versions are read, never refused, so every version stays loadable.
-        data["guardrails"] = mask_guardrail_config_secrets(
-            normalize_saved_guardrail_settings(data.get("guardrails") or {})
+        normalized_guardrails = normalize_saved_guardrail_settings(
+            data.get("guardrails") or {}
         )
         # Inspect unmasked colliding entries for differing identity/undefined
         # field names (never returning values) before secret masking replaces
         # distinct credentials with the same sentinel.
         unmerged_conflict_fields = collision_unmerged_fields_for_guardrails(
-            data["guardrails"]
+            normalized_guardrails
         )
+        data["guardrails"] = mask_guardrail_config_secrets(normalized_guardrails)
         # The credentials in MCP server URLs and their header values, and those
         # in the A2A, cache, alerting and audit sections, read as the same
         # placeholder, after the normalising above; a save that sends it back
