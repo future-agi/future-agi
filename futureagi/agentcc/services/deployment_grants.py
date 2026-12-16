@@ -515,7 +515,7 @@ def mint(
                     expires_at = min(expires_at, parent.expires_at)
                 owner = _key_owner(org, parent, person)
                 try:
-                    api_key, raw_key = auth_bridge.provision_key(  # type: ignore[call-arg]
+                    api_key, raw_key = auth_bridge.provision_key(
                         name=f"Omega EE grant: {req.deployment}"[:255],
                         owner=EE_OWNER,
                         user=owner,

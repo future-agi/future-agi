@@ -157,7 +157,16 @@ class FakeGateway:
         self.push_fails = False
         self.revoke_status = None
 
-    def create_key(self, name, owner="", models=None, providers=None, metadata=None):
+    def create_key(
+        self,
+        name,
+        owner="",
+        models=None,
+        providers=None,
+        metadata=None,
+        metadata_enforcement="off",
+        expires_at=None,
+    ):
         if self.down:
             raise GatewayClientError("connection refused")
         key_id = "key_" + secrets.token_hex(12)

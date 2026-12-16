@@ -42,6 +42,12 @@ COMMAND = "agentcc_managed_upstream_keys"
 PROVISIONING_KEY = "sk-or-v1-test-provisioning-key-not-a-real-secret"
 Status = AgentccManagedUpstreamKey.Status
 GO_MOD_GO_LINE = re.compile(r"^go (\d+\.\d+(?:\.\d+)?)\s*$", re.MULTILINE)
+# What the go command prints when the Go it may use is older than go.mod's
+# `go` line and the newer toolchain cannot be downloaded or found.
+_NO_TOOLCHAIN = re.compile(
+    r"requires go >= |toolchain not available|go\d+\.\d+(?:\.\d+)?: module "
+    r"lookup disabled by GOPROXY=off"
+)
 
 
 def _build_mockup(go, binary):
@@ -69,6 +75,7 @@ def _build_mockup(go, binary):
         if toolchain and toolchain != os.environ.get("GOTOOLCHAIN"):
             attempts.append((toolchain, f"GOTOOLCHAIN={toolchain}"))
     failures = []
+    missing_toolchain = []
     for toolchain, label in attempts:
         env = {**os.environ, "GOPROXY": "off", "GOFLAGS": "-buildvcs=false"}
         if toolchain:
@@ -84,6 +91,15 @@ def _build_mockup(go, binary):
             return
         stderr = build.stderr.decode(errors="replace").strip()
         failures.append(f"{label} (exit {build.returncode}): {stderr}")
+        missing_toolchain.append(_NO_TOOLCHAIN.search(stderr) is not None)
+    if all(missing_toolchain):
+        # No Go the host has meets go.mod's `go` line, and GOPROXY=off may not
+        # fetch one: Backend CI's runner image has an older Go on PATH and
+        # does not install the gateway's. Only a gateway CI job builds Go.
+        pytest.skip(
+            f"needs Go {go_line or 'from go.mod'} offline to build the mock:\n"
+            + "\n".join(failures)
+        )
     pytest.fail(
         "go build ./cmd/agentcc-mockup failed offline with each Go tried:\n"
         + "\n".join(failures)
@@ -160,10 +176,7 @@ def managed_config(organization):
 @pytest.fixture
 def gateway():
     client = MagicMock()
-    with (
-        patch("agentcc.services.config_push.get_gateway_client", return_value=client),
-        patch("agentcc.services.config_push._ensure_managed_account", MagicMock()),
-    ):
+    with patch("agentcc.services.config_push.get_gateway_client", return_value=client):
         yield client
 
 

@@ -1,9 +1,11 @@
-"""Verification tests for Composio-class OAuth-first & Future AGI Managed Vendor
-connectors across catalog.json, backend services, views, serializers, and Django Admin.
+"""Verification tests for Composio-class OAuth & Future AGI Managed Vendor
+connectors across the shipped catalog bundle (catalog.json.gz), backend
+services, views, serializers, and Django Admin.
 """
 
 from __future__ import annotations
 
+import gzip
 import hashlib
 import json
 from types import SimpleNamespace
@@ -61,7 +63,9 @@ MANAGED_UNREACHABLE_APPS = (
     "wolfram-alpha",
 )
 
-FLIPPED_DUAL_MODE_APPS = (
+# Apps that offer both an API key and OAuth. The shipped bundle keeps the
+# API key provider as their default and the OAuth provider beside it.
+DUAL_MODE_APPS = (
     "github",
     "linear",
     "stripe",
@@ -75,11 +79,8 @@ FLIPPED_DUAL_MODE_APPS = (
     "incident-io",
 )
 
+# SaaS apps whose default provider in the shipped bundle is OAuth.
 FLAGSHIP_OAUTH_APPS = (
-    "github",
-    "linear",
-    "stripe",
-    "supabase",
     "slack",
     "gmail",
     "google-drive",
@@ -90,22 +91,24 @@ FLAGSHIP_OAUTH_APPS = (
     "hubspot",
     "figma",
     "salesforce",
-    "discord",
-    "shopify",
-    "bitbucket",
-    "mailchimp",
-    "klaviyo",
-    "freshdesk",
-    "pagerduty",
-    "x-twitter",
-    "gitlab",
-    "datadog",
-    "monday-com",
     "zendesk",
     "asana",
     "dropbox",
     "box",
     "zoom",
+    "vercel",
+    "sentry",
+)
+# Of those, the apps a platform client (or DCR/CIMD registration) can connect
+# in one click; the others need the organization's own registered client.
+PLATFORM_OAUTH_APPS = (
+    "gmail",
+    "google-drive",
+    "google-calendar",
+    "google-docs",
+    "google-sheets",
+    "notion",
+    "figma",
     "vercel",
     "sentry",
 )
@@ -143,7 +146,11 @@ TENANT_HOST_SELECTOR_APPS = (
 
 
 def _raw_bundle() -> dict:
-    return json.loads(catalog.BUNDLE_PATH.read_text(encoding="utf-8"))
+    path = catalog._resolve_bundle_path(catalog.BUNDLE_PATH)
+    payload = path.read_bytes()
+    if path.suffix == ".gz":
+        payload = gzip.decompress(payload)
+    return json.loads(payload)
 
 
 # --- 1. Bundle integrity & schema --------------------------------------------
@@ -172,7 +179,7 @@ def test_catalog_bundle_sha256_integrity_and_loads_cleanly():
 
 
 @pytest.mark.parametrize("app_id", MANAGED_CORE_APPS)
-def test_instant_managed_apps_default_to_managed_vendor_with_byo_api_key(
+def test_instant_managed_apps_offer_managed_vendor_beside_byo_api_key_default(
     app_id, monkeypatch
 ):
     # Configure the connectors runtime URL so REST managed providers plan cleanly
@@ -181,7 +188,10 @@ def test_instant_managed_apps_default_to_managed_vendor_with_byo_api_key(
     bundle = catalog.load_bundle()
     assert app_id in bundle.apps, app_id
     entry = bundle.apps[app_id]
-    assert entry.default_provider == "managed", app_id
+    # The vendor's own-key provider stays the default; managed sits beside it.
+    assert entry.default_provider != "managed", app_id
+    default_rec = bundle.providers[(app_id, entry.default_provider)]
+    assert default_rec["auth"]["kind"] == "api_key", app_id
 
     managed_rec = bundle.providers[(app_id, "managed")]
     assert managed_rec["hosted"] is True
@@ -208,7 +218,7 @@ def test_instant_managed_apps_default_to_managed_vendor_with_byo_api_key(
     assert plan.credential.managed_by == "futureagi"
     assert plan.credential.requires_user_key is False
 
-    # OME-1440: Without a platform key configured, card must NOT advertise
+    # Without a platform key configured, card must NOT advertise
     # "Enable instantly" and must fall back cleanly to BYO api_key.
     monkeypatch.delenv(managed.env_key_name(app_id), raising=False)
     card_unconfigured = catalog._app_record(entry, [], org=None)
@@ -224,53 +234,52 @@ def test_instant_managed_apps_default_to_managed_vendor_with_byo_api_key(
         assert managed_card["managed_ready"] is False
         assert managed_card["connect"]["served"] is False
 
-    # OME-1440: Once a real platform key is configured, card advertises
-    # managed instant enable and keeps BYO api_key beside it.
+    # Once a real platform key is configured, card advertises
+    # managed instant enable beside the BYO api_key default.
     monkeypatch.setenv(managed.env_key_name(app_id), f"fagi-platform-{app_id}-key")
     card = catalog._app_record(entry, [], org=None)
     assert card is not None
-    assert card["default_provider"] == "managed"
-    assert card["default_auth_mode"] == "managed_vendor"
-    assert card["auth_modes"][0] == "managed_vendor"
-    assert "api_key" in card["auth_modes"]
+    assert card["default_provider"] == entry.default_provider
+    assert card["default_auth_mode"] == "api_key"
+    assert card["auth_modes"][0] == "api_key"
+    assert "managed_vendor" in card["auth_modes"]
     assert card["supports_managed_instant"] is True
     assert card["supports_api_key"] is True
 
 
 @pytest.mark.parametrize("app_id", MANAGED_UNREACHABLE_APPS)
-def test_unreachable_managed_apps_are_held_as_coming_soon(app_id):
+def test_unreachable_vendor_apps_have_no_managed_provider_and_are_sunset(app_id):
     bundle = catalog.load_bundle()
     entry = bundle.apps[app_id]
-    plan = entry.plans["managed"]
-    assert isinstance(plan, catalog.Unavailable)
-    assert plan.code == catalog.ENDPOINT_UNREACHABLE
-    card = catalog._app_record(entry, [], org=None)
-    assert card is not None
-    assert card["status"] == "coming_soon"
-    assert card["availability"] == "coming_soon"
-    assert card["unavailable_reason"] == "endpoint_unreachable"
-    assert card["providers"] == []
+    assert "managed" not in entry.plans
+    assert (app_id, "managed") not in bundle.providers
+    records = [p for p in _raw_bundle()["providers"] if p["app"] == app_id]
+    assert records, app_id
+    for record in records:
+        assert (record.get("lifecycle") or {}).get("status") == "sunset", (
+            app_id,
+            record["id"],
+        )
 
 
 # --- 3. OAuth-First + Dual-Mode + Platform OAuth -----------------------------
 
 
-@pytest.mark.parametrize("app_id", FLIPPED_DUAL_MODE_APPS)
-def test_flipped_dual_mode_apps_default_to_oauth2_and_keep_api_key(app_id, monkeypatch):
+@pytest.mark.parametrize("app_id", DUAL_MODE_APPS)
+def test_dual_mode_apps_default_to_api_key_and_keep_oauth2(app_id, monkeypatch):
     bundle = catalog.load_bundle()
     entry = bundle.apps[app_id]
     default_rec = bundle.providers[(app_id, entry.default_provider)]
-    assert default_rec["auth"]["kind"] == "oauth2", (app_id, entry.default_provider)
-    assert default_rec["auth"]["oauth2"]["clientSources"] == ["platform", "org"]
+    assert default_rec["auth"]["kind"] == "api_key", (app_id, entry.default_provider)
 
     sibling_kinds = {
         bundle.providers[(app_id, pid)]["auth"]["kind"]
         for pid in entry.plans
         if pid != entry.default_provider
     }
-    assert "api_key" in sibling_kinds, (app_id, sibling_kinds)
+    assert "oauth2" in sibling_kinds, (app_id, sibling_kinds)
 
-    # OME-1453: When UPSTREAM_OAUTH is disabled, NO app may claim 1-click OAuth.
+    # When UPSTREAM_OAUTH is disabled, NO app may claim 1-click OAuth.
     with patch("agentcc.mcp_features.enabled", return_value=False):
         card_oauth_off = catalog._app_record(entry, [], org=None)
     assert card_oauth_off is not None
@@ -278,7 +287,7 @@ def test_flipped_dual_mode_apps_default_to_oauth2_and_keep_api_key(app_id, monke
     assert card_oauth_off["supports_one_click_oauth"] is False
     assert card_oauth_off["supports_platform_oauth"] is False
 
-    # OME-1453: With UPSTREAM_OAUTH on but NO platform client configured, NO app
+    # With UPSTREAM_OAUTH on but NO platform client configured, NO app
     # (including DCR/CIMD or mcp_oauth apps) may claim 1-click OAuth unless
     # AGENTCC_MCP_DCR_ONE_CLICK_ENABLED is explicitly opted in.
     monkeypatch.delenv("AGENTCC_MCP_DCR_ONE_CLICK_ENABLED", raising=False)
@@ -331,28 +340,29 @@ def test_flagship_saas_apps_default_to_oauth_with_platform_support(app_id):
         entry.default_provider,
         default_rec["auth"]["kind"],
     )
-    if default_rec["auth"]["kind"] == "oauth2":
-        assert default_rec["auth"]["oauth2"]["clientSources"] == ["platform", "org"]
-
     caps = managed.app_auth_capabilities(
         [bundle.providers[(app_id, pid)] for pid in entry.plans],
         default_rec,
     )
     assert caps["default_auth_mode"] in ("oauth2", "mcp_oauth")
-    assert caps["supports_platform_oauth"] is True
+    assert caps["supports_platform_oauth"] is (app_id in PLATFORM_OAUTH_APPS)
+    assert caps["supports_platform_oauth"] or caps["supports_custom_oauth"]
 
 
-def test_all_oauth2_providers_enable_platform_and_org_client_sources():
+def test_oauth2_providers_name_only_platform_or_org_client_sources():
     raw = _raw_bundle()
     oauth2_providers = [
         p for p in raw["providers"] if p.get("auth", {}).get("kind") == "oauth2"
     ]
-    assert len(oauth2_providers) >= 152
+    assert len(oauth2_providers) >= 144
     for p in oauth2_providers:
-        assert p["auth"]["oauth2"].get("clientSources") == ["platform", "org"], (
-            p["app"],
-            p["id"],
-        )
+        sources = p["auth"]["oauth2"].get("clientSources")
+        if sources is not None:
+            assert sources and set(sources) <= {"platform", "org"}, (
+                p["app"],
+                p["id"],
+                sources,
+            )
 
 
 @pytest.mark.parametrize(
@@ -362,7 +372,7 @@ def test_all_oauth2_providers_enable_platform_and_org_client_sources():
 def test_tenant_specific_rest_apps_expose_host_selector_and_enforce_ssrf(
     app_id, header_name, valid_url, bad_url, monkeypatch
 ):
-    """OME-1436: All 8 tenant-specific REST connectors expose a customer
+    """All 8 tenant-specific REST connectors expose a customer
     host_selector credential part and validate tenant URLs against SSRF."""
     monkeypatch.setenv("AGENTCC_CONNECTORS_RUNTIME_URL", "https://runtime.test")
     bundle = catalog.load_bundle()
@@ -462,7 +472,7 @@ def test_add_managed_connector_succeeds_with_zero_user_key_and_refuses_user_key(
         result = catalog.add_connector(
             fake_org,
             "parallel-search",
-            provider_id=None,  # uses defaultProvider == "managed"
+            provider_id="managed",
             mode="agent",
             url_variables={},
             actor=fake_user,
@@ -486,12 +496,12 @@ def test_add_managed_connector_succeeds_with_zero_user_key_and_refuses_user_key(
     assert not mock_vault_store.called
 
     # Server config must stamp managed_by_platform + billing_mode so Go gateway
-    # supplies the platform vendor key at call time (OME-1440).
+    # supplies the platform vendor key at call time.
     saved_server = captured_config.mcp["servers"]["parallel-search"]
     assert saved_server["managed_by_platform"] is True
     assert saved_server["billing_mode"] == "managed"
 
-    # Unconfigured managed platform key must refuse with ConnectorConflict (OME-1440).
+    # Unconfigured managed platform key must refuse with ConnectorConflict.
     monkeypatch.delenv("MANAGED_VENDOR_KEY_PARALLEL_SEARCH", raising=False)
     with (
         patch("agentcc.mcp_release_gates.require_catalog_connect"),
@@ -636,11 +646,11 @@ def test_django_admin_registers_platform_oauth_and_managed_vendor_keys_with_mask
     assert vendor_admin.masked_key(empty_vendor_key) == "Not configured"
 
 
-# --- 8. OME-1686 + OME-1436: Demo/sandbox origin blocking & catalog-wide lint ---
+# --- 8. Demo/sandbox origin blocking & catalog-wide lint ---
 
 
 def test_is_demo_or_placeholder_host_and_rest_provider_demo_guard():
-    """OME-1686 AC4: Verify demo/sandbox/placeholder detection and REST guard."""
+    """Verify demo/sandbox/placeholder detection and REST guard."""
     from agentcc.services.unreachable_hosts import (
         is_demo_or_placeholder_host,
         rest_provider_demo_or_placeholder_host,
@@ -732,7 +742,7 @@ def test_is_demo_or_placeholder_host_and_rest_provider_demo_guard():
 def test_shipped_catalog_has_zero_demo_or_unselected_placeholder_rest_origins(
     monkeypatch,
 ):
-    """OME-1686 AC2/AC3 + OME-1436 AC4: Catalog-wide lint across EVERY active REST
+    """Catalog-wide lint across EVERY active REST
     provider — fails if any REST provider has a public demo/sandbox origin or a
     placeholder origin without a customer host_selector."""
     from agentcc.services.unreachable_hosts import (

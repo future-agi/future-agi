@@ -250,24 +250,42 @@ class BulkKeyRow:
             setattr(self, field, fields[field])
 
 
-def gateway_key_payload(key):
+def _server_entries(server_metadata) -> dict:
+    """The entries of ``server_metadata`` a key may carry: every one but
+    org_id and user_id, which come only from the key's own organization and
+    user."""
+    return {
+        name: value
+        for name, value in (server_metadata or {}).items()
+        if name not in ("org_id", "user_id")
+    }
+
+
+def gateway_key_payload(key, *, server_metadata=None):
     """A stored key as the gateway loads it by hash (its ``SyncedKey``).
 
     Startup sync pulls these from the bulk endpoint and Sync pushes them; the
-    raw key never leaves Django.
+    raw key never leaves Django. ``server_metadata`` is reserved entries the
+    platform sets on the key from records no tenant can write; they are added
+    to the stored metadata after it is cleaned and never set org_id or
+    user_id.
     """
     # A stored org_id, user_id or reserved name never reaches the gateway:
     # org_id is always the key's own organization and user_id the key's own
     # user, so a sync rebuilds the key with the person it was created for.
-    # The platform's speech marker is the one reserved entry sent, and only
-    # when the stored value is the platform's own for this key.
+    # The platform's speech marker is the one reserved entry sent from the
+    # stored metadata, and only when the stored value is the platform's own
+    # for this key; other reserved entries come only from server_metadata.
     metadata = _stringify_metadata(
-        platform_key_metadata(
-            key.metadata or {},
-            key.organization_id,
-            user_id=key.user_id,
-            speech_relay=platform_speech_relay(key.metadata, key.gateway_key_id),
-        )
+        {
+            **_server_entries(server_metadata),
+            **platform_key_metadata(
+                key.metadata or {},
+                key.organization_id,
+                user_id=key.user_id,
+                speech_relay=platform_speech_relay(key.metadata, key.gateway_key_id),
+            ),
+        }
     )
     return {
         "id": key.gateway_key_id,
@@ -325,10 +343,21 @@ def provision_key(
     metadata=None,
     organization=None,
     metadata_enforcement="off",
+    *,
+    server_metadata=None,
+    expires_at=None,
 ):
     """
     Create an API key on the Go gateway and store the reference locally.
     Returns (AgentccAPIKey, raw_key_string).
+
+    ``server_metadata`` is reserved entries the platform itself sets on a key
+    it mints (an EE agent key's scope and budget): sent to the gateway with
+    the key, after the caller's metadata is cleaned, and never stored on the
+    row, so an edit of the row cannot carry them. ``org_id`` and ``user_id``
+    always come from the key's organization and user, never from it.
+    ``expires_at`` (a timezone-aware datetime, or None for no expiry) is sent
+    to the gateway and stored on the row.
     """
     org = organization or (user.organization if user else None)
 
@@ -349,10 +378,17 @@ def provision_key(
         owner=owner,
         models=models,
         providers=providers,
-        metadata=platform_key_metadata(
-            metadata, org.id if org else None, user_id=user.pk if user else None
-        ),
+        # The caller's metadata has its reserved names dropped, so it cannot
+        # override a server entry, and server_metadata never sets the key's
+        # org_id or user_id.
+        metadata={
+            **_server_entries(server_metadata),
+            **platform_key_metadata(
+                metadata, org.id if org else None, user_id=user.pk if user else None
+            ),
+        },
         metadata_enforcement=metadata_enforcement,
+        expires_at=expires_at,
     )
 
     raw_key = result.get("key", "")
@@ -407,6 +443,9 @@ def provision_key(
                     "metadata": gw_metadata,
                     "metadata_enforcement": metadata_enforcement,
                     "deleted": False,
+                    # A row a racing Sync stored keeps its expiry unless this
+                    # create sets one.
+                    **({"expires_at": expires_at} if expires_at is not None else {}),
                 },
             )
         # A workspace delete revokes its keys, deactivates the workspace, then

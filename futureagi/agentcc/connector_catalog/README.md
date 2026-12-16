@@ -1,6 +1,6 @@
 # Connector catalog bundle (Django copy)
 
-`catalog.json` is a byte-for-byte copy of the connector catalog bundle, `agentcc-gateway/catalog/connectors/dist/catalog.json` (schema `connector-catalog-bundle/v1`), for the Django app to read.
+`catalog.json.gz` is the connector catalog bundle (schema `connector-catalog-bundle/v1`), gzip-compressed, for the Django app to read. `agentcc/services/connector_catalog.py` reads an uncompressed `catalog.json` here when one exists, and this `.gz` file otherwise.
 
 It is generated. Do not edit it. To regenerate it with the gateway's copy, run this from `agentcc-gateway/`:
 

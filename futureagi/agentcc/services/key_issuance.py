@@ -96,7 +96,7 @@ class Issuance:
                 return
             if self.before_import is not None and self.before_import() is not True:
                 raise KeyTransactionUnavailable("Key provisioning unconfirmed")
-            payload = auth_bridge.gateway_key_payload(key, server_metadata={})  # type: ignore[call-arg]
+            payload = auth_bridge.gateway_key_payload(key, server_metadata={})
             gateway = auth_bridge.get_gateway_client()
             if gateway.import_committed_key(payload) is not True:
                 raise KeyTransactionUnavailable("Key provisioning unconfirmed")

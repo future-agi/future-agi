@@ -385,6 +385,52 @@ class TestAuthBridge:
         assert raw_key == "pk-full-raw-key-123"
 
     @patch("agentcc.services.auth_bridge.get_gateway_client")
+    def test_provision_key_sends_server_metadata_and_expiry(
+        self, mock_get_client, organization, workspace, user
+    ):
+        """server_metadata rides on the gateway create but never on the row,
+        and cannot set org_id or user_id; a caller's reserved name cannot
+        override it; expires_at reaches both."""
+        mock_client = MagicMock()
+        mock_client.create_key.return_value = {
+            "id": "gw-server-meta-key",
+            "key": "pk-server-meta-raw-key",
+            "key_prefix": "pk-server",
+        }
+        mock_get_client.return_value = mock_client
+        expires_at = timezone.now() + timedelta(days=7)
+
+        api_key, _ = auth_bridge.provision_key(
+            name="minted-key",
+            user=user,
+            organization=organization,
+            metadata={"env": "prod", "scopes": "all"},
+            server_metadata={
+                "scopes": "mcp",
+                "org_id": "other-org",
+                "user_id": "other-user",
+            },
+            expires_at=expires_at,
+        )
+
+        kwargs = mock_client.create_key.call_args.kwargs
+        assert kwargs["expires_at"] == expires_at
+        assert kwargs["metadata"] == {
+            "env": "prod",
+            "scopes": "mcp",
+            "org_id": str(organization.id),
+            "user_id": str(user.pk),
+        }
+        api_key.refresh_from_db()
+        assert api_key.expires_at == expires_at
+        assert "scopes" not in api_key.metadata
+        payload = auth_bridge.gateway_key_payload(
+            api_key, server_metadata={"scopes": "mcp", "org_id": "x"}
+        )
+        assert payload["metadata"]["scopes"] == "mcp"
+        assert payload["metadata"]["org_id"] == str(organization.id)
+
+    @patch("agentcc.services.auth_bridge.get_gateway_client")
     def test_provision_key_does_not_attach_workspace_from_other_org(
         self, mock_get_client, organization, workspace, user, db
     ):

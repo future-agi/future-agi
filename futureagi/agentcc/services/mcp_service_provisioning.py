@@ -769,7 +769,7 @@ def _provision_locked(org, workspace, budget, expires_at, person=None, count_cap
         if live >= cap:
             raise _CapReached(live, cap)
     try:
-        api_key, raw_key = auth_bridge.provision_key(  # type: ignore[call-arg]
+        api_key, raw_key = auth_bridge.provision_key(
             name=f"Omega EE agent key: {workspace.name}"[:255],
             owner=EE_OWNER,
             user=person,
