@@ -199,6 +199,17 @@ wait_ready() {
         --ch-http-port="$CH_HTTP_PORT" --ch-user="$CH_USERNAME" --ch-database="$CH25_DATABASE" --files "$@"' \
       metrics-schema "${METRICS_SCHEMA_FILES[@]}"
     phase metrics-schema
+    # The in-app gateway starts before the API it syncs from. Until its first
+    # control plane sync and spend seed succeed it answers model calls with
+    # 503, so a flow that registers a custom model right away fails.
+    echo "Waiting for the in-app gateway ..."
+    local gateway_ready body
+    gateway_ready="http://localhost:$(grep '^AGENTCC_GATEWAY_PORT=' "$ENV_FILE" | cut -d= -f2)/readyz"
+    until body=$(curl -fsS "$gateway_ready" 2>/dev/null) && [[ $body != *'"budgets"'* ]]; do
+      ((SECONDS < deadline)) || { echo "in-app gateway not ready in 600s"; exit 1; }
+      sleep 2
+    done
+    phase gateway-ready
   fi
   echo "Waiting for frontend ..."
   until curl -fsS "http://localhost:$(frontend_port)/" >/dev/null 2>&1; do
