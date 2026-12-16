@@ -532,16 +532,10 @@ def validate_model_working(model_name, api_key, provider):
             # Our own fixed message (e.g. an invalid saved Vertex AI location).
             return Exception(str(e))
         logger.warning(f"An error occurred: {str(e)}")
-        status = False
-        try:
-            error_message = str(e).split("litellm.")[1].split("Traceback")[0]
-            status = True
-            return Exception(error_message)
-        except Exception as e:
-            if status:
-                return Exception(error_message)
-            else:
-                return Exception(str(e))
+        message = str(e)
+        if "litellm." in message:
+            message = message.split("litellm.")[1].split("Traceback")[0]
+        return Exception(message)
 
 
 async def send_message_to_channel_async(
