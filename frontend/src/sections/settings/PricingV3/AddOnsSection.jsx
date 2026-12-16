@@ -16,7 +16,6 @@ import {
   DialogContent,
   Stack,
   Typography,
-  alpha,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
 import CustomDialog from "src/sections/develop-detail/Common/CustomDialog/CustomDialog";
@@ -122,13 +121,7 @@ function AddOnCard({
         borderRadius: "12px",
         border: "1px solid",
         borderColor: active ? "primary.main" : "divider",
-        bgcolor: (theme) =>
-          active
-            ? alpha(
-                theme.palette.primary.main,
-                theme.palette.mode === "dark" ? 0.08 : 0.03,
-              )
-            : "background.paper",
+        bgcolor: active ? "action.selected" : "background.paper",
         display: "flex",
         alignItems: "center",
         gap: 2,

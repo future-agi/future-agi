@@ -10,7 +10,10 @@ import PropTypes from "prop-types";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
+import Tab from "@mui/material/Tab";
 import Tooltip from "@mui/material/Tooltip";
+
+import { SegmentedTabs } from "src/components/tabs/tabs";
 import Typography from "@mui/material/Typography";
 import { useNavigate } from "react-router-dom";
 
@@ -885,34 +888,24 @@ function ListBody({ owner, snapshot, updatesAllowed = false }) {
         sx={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0 }}
       >
         {!off && !listError && data && isSandboxRouteEnabled(caps, "images") && (
-          <Box
-            sx={{
-              display: "flex",
-              alignItems: "center",
-              gap: 1,
-              mb: 1.5,
-            }}
+          <SegmentedTabs
+            value={activeSurface}
+            onChange={(_e, next) => next && setActiveSurface(next)}
+            aria-label="Sandboxes surface"
             data-testid="sandboxes-surface-switch"
+            sx={{ mb: 1.5 }}
           >
-            <Button
-              size="small"
-              variant={activeSurface === "fleet" ? "contained" : "outlined"}
-              color={activeSurface === "fleet" ? "primary" : "inherit"}
-              onClick={() => setActiveSurface("fleet")}
+            <Tab
+              value="fleet"
+              label="Fleet"
               data-testid="surface-tab-fleet"
-            >
-              Fleet
-            </Button>
-            <Button
-              size="small"
-              variant={activeSurface === "images" ? "contained" : "outlined"}
-              color={activeSurface === "images" ? "primary" : "inherit"}
-              onClick={() => setActiveSurface("images")}
+            />
+            <Tab
+              value="images"
+              label="Images & templates"
               data-testid="surface-tab-images"
-            >
-              Images & templates
-            </Button>
-          </Box>
+            />
+          </SegmentedTabs>
         )}
         {!off && !creating && visibleCheck && recovery.model?.check.outcome && (
           <RecoveryCheckResult recovery={recovery} />
