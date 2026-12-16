@@ -59,7 +59,7 @@ def _parse_endpoint(raw_endpoint: str) -> tuple[str, bool | None]:
     after it (a trailing slash, a path prefix, a query or fragment) is
     ignored, as it always was. Minio addresses buckets at the endpoint's root,
     and generated object URLs are path-style at the root of MINIO_URL's
-    authority, the shape tfc.utils.storage.is_own_storage_url recognises.
+    authority, a shape own_bucket_path recognises.
     Reject what cannot name a usable authority (an empty host, credentials,
     a scheme other than HTTP(S), a bad port) rather than deferring it to the
     first network request. Never include configuration in the error.
@@ -141,10 +141,13 @@ class _EnvironmentProxyPoolManager(urllib3.PoolManager):
     def urlopen(  # type: ignore[override]  # Match PoolManager; its RequestMethods ancestor has a different positional API.
         self, method: str, url: str, redirect: bool = True, **kw: Any
     ) -> BaseHTTPResponse:
+        # Storage answers are never followed elsewhere: a redirect comes back
+        # to the SDK as the response it is, whatever the caller asked for.
+        del redirect
         proxy = _environment_proxy(url)
         if proxy is None:
-            return super().urlopen(method, url, redirect=redirect, **kw)
-        return self._proxy_manager(proxy).urlopen(method, url, redirect=redirect, **kw)
+            return super().urlopen(method, url, redirect=False, **kw)
+        return self._proxy_manager(proxy).urlopen(method, url, redirect=False, **kw)
 
     def _proxy_manager(self, proxy: str) -> urllib3.ProxyManager:
         if proxy not in self._through:

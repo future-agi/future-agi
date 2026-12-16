@@ -102,6 +102,8 @@ from tracer.serializers.trace_session import (
 )
 from tracer.services.clickhouse.bounded_graph_reads import BoundedGraphReadError
 from tracer.services.clickhouse.filter_value_reads import (
+    gate_end_user_filter_values,
+    gate_session_filter_options,
     read_session_message_filter_values,
 )
 from tracer.services.clickhouse.graph_action_deadline import (
@@ -1642,6 +1644,7 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
 
                 user_map = resolve_end_user_fields(
                     [end_user_id],
+                    project_ids=[project_id],
                     timeout_ms=read_deadline.remaining_ms(1_500),
                     settings=_session_read_settings(max_result_rows=1),
                 )
@@ -1995,9 +1998,27 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                         or value
                     )
                     values.append({"value": value, "label": str(label)})
+                values, complete = gate_session_filter_options(
+                    values,
+                    project_ids=[project_id],
+                    organization=request_organization(request),
+                    deadline=read_deadline,
+                )
+                if not complete:
+                    session_logger.warning(
+                        "session_filter_values_recording_gate_unavailable",
+                        column=column,
+                    )
+                    return self._gm.custom_error_response(
+                        drf_status.HTTP_503_SERVICE_UNAVAILABLE,
+                        "Session filter values are temporarily unavailable. "
+                        "Please retry.",
+                        code="service_unavailable",
+                    )
                 return self._gm.success_response({"values": values, "next": has_more})
 
             if ch_column in ("first_message", "last_message"):
+                session_org = request_organization(request)
                 try:
                     value_read = read_session_message_filter_values(
                         analytics,
@@ -2008,6 +2029,12 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                         search=search,
                         page=page,
                         page_size=page_size,
+                        deadline=read_deadline,
+                        **(
+                            {"organization": session_org}
+                            if session_org is not None
+                            else {}
+                        ),
                     )
                 except Exception as exc:
                     if not is_clickhouse_api_read_unavailable_error(exc):
@@ -2077,12 +2104,33 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
             )
             has_more = len(result.data) > page_size
             page_rows = result.data[:page_size]
-            values = [
+            user_values = [
                 str(row.get("val", "") if isinstance(row, dict) else row[0])
                 for row in page_rows
                 if (row.get("val") if isinstance(row, dict) else row[0])
             ]
-            return self._gm.success_response({"values": values, "next": has_more})
+            if ch_column == "user_id":
+                gated_values, complete = gate_end_user_filter_values(
+                    analytics,
+                    user_values,
+                    project_ids=[project_id],
+                    source_column="user_id",
+                    organization=request_organization(request),
+                    deadline=read_deadline,
+                )
+                if not complete:
+                    session_logger.warning(
+                        "session_user_filter_values_recording_gate_unavailable",
+                        column=column,
+                    )
+                    return self._gm.custom_error_response(
+                        drf_status.HTTP_503_SERVICE_UNAVAILABLE,
+                        "Session filter values are temporarily unavailable. "
+                        "Please retry.",
+                        code="service_unavailable",
+                    )
+                user_values = list(gated_values)
+            return self._gm.success_response({"values": user_values, "next": has_more})
 
         except Exception as exc:
             if is_read_budget_error(exc):
@@ -2994,7 +3042,7 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
              single-user in practice. If it ever matters, make the order total
              on both sides (e.g. argMax over a ``(start_time, id)`` tuple).
           2. Batch-resolve ``{end_user_id -> {user_id, user_id_type,
-             user_id_hash}}`` from ``end_users_dict`` (the curated labels), with
+             user_id_hash}}`` from ``end_users`` (the curated labels), with
              the FK-faithful NULL/'' normalization the reader documents.
 
         Returns ``{session_id -> {user_id, user_id_type, user_id_hash}}``; a
@@ -3160,9 +3208,10 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
         if not session_to_eu:
             return {}
 
-        # Step 2 — end_user_id → curated fields from the CH dict (batch).
+        # Step 2 — end_user_id → curated fields from CH (batch).
         fields_by_eu = resolve_end_user_fields(
             set(session_to_eu.values()),
+            project_ids=proj_list or None,
             timeout_ms=(
                 deadline.remaining_ms(SESSION_LIST_ENRICHMENT_TIMEOUT_MS)
                 if deadline is not None
@@ -3197,16 +3246,16 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
         """Resolve ``{session_id -> display name}`` for a page of session ids.
 
         CH-derived-dimensions cutover (DESIGN §5.2). The display name is
-        ``COALESCE(overlay.display_name, trace_sessions_dict.external_session_id)``:
+        ``COALESCE(overlay.display_name, trace_sessions.external_session_id)``:
         the immutable external session id comes from the CH ``trace_sessions``
-        dict (replacing the old back-fill from PG ``TraceSession.name``), and the
+        table (replacing the old back-fill from PG ``TraceSession.name``), and the
         optional user rename override comes from the PG ``TraceSessionOverlay``
         (the UI-sourced overlay, soft-id linked by ``trace_session_id``).
 
         ``project_ids`` scopes the overlay read defensively (the overlay is
         unique on ``trace_session_id`` so a page's ids can't collide across
         tenants, but scoping keeps the query tenant-bounded). A session absent
-        from both the dict and the overlay → ``None`` (faithful to the old miss).
+        from both CH and the overlay → ``None`` (faithful to the old miss).
         """
         from tracer.models.trace_session import TraceSessionOverlay
         from tracer.services.clickhouse.v2.trace_session_dict_reader import (
@@ -3217,9 +3266,19 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
         if not ids:
             return {}
 
-        # External session id from the CH dict (immutable identity).
+        proj_list = [str(p) for p in (project_ids or []) if p]
+        session_project_map = {
+            str(sid): str(pid)
+            for sid, pid in (project_id_by_session or {}).items()
+            if sid and pid
+        }
+        if not proj_list and session_project_map:
+            proj_list = sorted(set(session_project_map.values()))
+
+        # External session id from CH (immutable identity).
         external_map = resolve_external_session_ids(
             ids,
+            project_ids=proj_list or None,
             timeout_ms=(
                 deadline.remaining_ms(SESSION_LIST_ENRICHMENT_TIMEOUT_MS)
                 if deadline is not None
@@ -3236,14 +3295,6 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
         # trace_session_id; always bound by authorized project(s), and matched
         # against the session's actual project when per-session projects exist.
         display_map: dict[str, str | None] = {}
-        proj_list = [str(p) for p in (project_ids or []) if p]
-        session_project_map = {
-            str(sid): str(pid)
-            for sid, pid in (project_id_by_session or {}).items()
-            if sid and pid
-        }
-        if not proj_list and session_project_map:
-            proj_list = sorted(set(session_project_map.values()))
         if proj_list:
             overlay_qs = TraceSessionOverlay.objects.filter(
                 trace_session_id__in=ids,
