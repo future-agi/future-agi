@@ -134,7 +134,7 @@ def resolve_org_role(user, organization):
     # Fallback: legacy field (only for truly legacy accounts)
     # Users with deactivated memberships should NOT get this fallback.
     if user.organization_id and user.organization_id == organization.id:
-        has_any_membership = OrganizationMembership._base_manager.filter(
+        has_any_membership = OrganizationMembership.all_objects.filter(
             user=user, organization=organization
         ).exists()
         if not has_any_membership:
