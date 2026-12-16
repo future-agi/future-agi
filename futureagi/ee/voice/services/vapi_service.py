@@ -2484,10 +2484,9 @@ class VapiService(VoiceServiceBlueprint):
                 or getattr(our_call_data, "system_phone_number", None)
                 or ""
             )
-            our_customer_number = (
-                getattr(our_call_data, "customer_phone_number", None)
-                or str(vapi_customer(raw_log).get("number") or "")
-            )
+            our_customer_number = getattr(
+                our_call_data, "customer_phone_number", None
+            ) or str(vapi_customer(raw_log).get("number") or "")
             our_phone_norm = self._normalize_phone_number(our_phone_number)
             our_cust_norm = self._normalize_phone_number(our_customer_number)
             if not our_phone_norm or not our_cust_norm:
