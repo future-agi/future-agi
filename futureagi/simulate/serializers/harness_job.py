@@ -474,6 +474,7 @@ PROVIDER_TARGET_CONNECTORS = {
     "retell_chat",
     "phone",
     "livekit",
+    "http",
     CUA_ENDPOINT,
 }
 
@@ -1100,6 +1101,8 @@ class HarnessJobCreateSerializer(serializers.Serializer):
             "agent_source_repository_id",
             "agent_source_seen",
             "attempt_cycle_start",
+            "launch_generation",
+            "dispatch_follow_up",
             "build_agent_version_id",
             "parallelism_clamped",
             "parallelism_warnings",
@@ -1558,7 +1561,7 @@ def missing_provider_credentials(agent, detected_connectors=()):
     # its version's own, whatever its code reads. Kept out of
     # ``CONNECTOR_ALIASES`` so an empty family cannot satisfy ``complete_provider_families`` for
     # every other connector.
-    if connector in ("phone", HOSTED_AGENT, MCP_CLIENT):
+    if connector in ("phone", "http", HOSTED_AGENT, MCP_CLIENT):
         return []
     if connector != "auto":
         return [alias for alias in CONNECTOR_ALIASES[connector] if alias not in present]

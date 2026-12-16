@@ -286,3 +286,13 @@ controller's release using the other controller.
 promise here.** Snapshot authority, operators, external services and retained
 state determine the recovery path. Image/chart signature verification and a
 Helm revision rollback cannot substitute for those facts.
+
+### Trace ingestion retries during rolling upgrades
+
+If a trace batch fails PII scrubbing during a rolling upgrade or rollback,
+its delayed retry (up to 15 minutes) may be picked up by a worker running an
+older image that does not recognize a newly added retry keyword argument. In
+that rare window, the retried batch is dropped rather than stored unredacted.
+Current workers ignore unknown keyword arguments on
+`bulk_create_observation_span_task` so future retry parameters remain
+forward-compatible across rolling deploys.
