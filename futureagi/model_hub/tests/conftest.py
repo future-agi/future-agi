@@ -3,12 +3,21 @@ Conftest for model_hub app tests.
 Provides fixtures specific to model_hub models and test data.
 """
 
+from importlib import import_module
+
 import pytest
 
 from tfc.middleware.workspace_context import (
     clear_workspace_context,
     set_workspace_context,
 )
+
+
+@pytest.fixture(scope="session", autouse=True)
+def load_model_hub_routes():
+    # View classes construct querysets on import. Load them before a test sets
+    # a workspace, so the first request can't bind them to that test's data.
+    import_module("model_hub.urls")
 
 
 @pytest.fixture(autouse=True)

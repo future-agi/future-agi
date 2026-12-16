@@ -7,7 +7,7 @@
   "tools": [
     {
       "name": "list_coder_workspaces",
-      "title": "List Coder coder workspaces",
+      "title": "List Coder workspaces",
       "description": "Retrieve a paginated list of coder workspaces from Coder.",
       "annotations": {
         "readOnlyHint": true,
@@ -39,8 +39,8 @@
     },
     {
       "name": "get_coder_workspace",
-      "title": "Get Coder coder workspace",
-      "description": "Fetch full details for one Coder coder workspace by workspace_id.",
+      "title": "Get Coder workspace",
+      "description": "Fetch full details for one Coder workspace by workspace_id.",
       "annotations": {
         "readOnlyHint": true,
         "destructiveHint": false,
@@ -72,7 +72,7 @@
     },
     {
       "name": "create_coder_workspace",
-      "title": "Create Coder coder workspace",
+      "title": "Create Coder workspace",
       "description": "Create a new coder workspace record in Coder.",
       "annotations": {
         "readOnlyHint": false,
@@ -117,8 +117,8 @@
     },
     {
       "name": "update_coder_workspace",
-      "title": "Update Coder coder workspace",
-      "description": "Update fields on an existing Coder coder workspace.",
+      "title": "Update Coder workspace",
+      "description": "Update fields on an existing Coder workspace.",
       "annotations": {
         "readOnlyHint": false,
         "destructiveHint": false,
@@ -165,7 +165,7 @@
     },
     {
       "name": "delete_coder_workspace",
-      "title": "Delete Coder coder workspace",
+      "title": "Delete Coder workspace",
       "description": "Permanently delete a coder workspace from Coder.",
       "annotations": {
         "readOnlyHint": false,
@@ -198,7 +198,7 @@
     },
     {
       "name": "list_coder_templates",
-      "title": "List Coder coder templates",
+      "title": "List Coder templates",
       "description": "Retrieve a paginated list of coder templates from Coder.",
       "annotations": {
         "readOnlyHint": true,
@@ -237,8 +237,8 @@
     },
     {
       "name": "get_coder_template",
-      "title": "Get Coder coder template",
-      "description": "Fetch full details for one Coder coder template by template_id.",
+      "title": "Get Coder template",
+      "description": "Fetch full details for one Coder template by template_id.",
       "annotations": {
         "readOnlyHint": true,
         "destructiveHint": false,
@@ -275,7 +275,7 @@
     },
     {
       "name": "create_coder_template",
-      "title": "Create Coder coder template",
+      "title": "Create Coder template",
       "description": "Create a new coder template record in Coder.",
       "annotations": {
         "readOnlyHint": false,
@@ -322,8 +322,8 @@
     },
     {
       "name": "update_coder_template",
-      "title": "Update Coder coder template",
-      "description": "Update fields on an existing Coder coder template.",
+      "title": "Update Coder template",
+      "description": "Update fields on an existing Coder template.",
       "annotations": {
         "readOnlyHint": false,
         "destructiveHint": false,
@@ -372,7 +372,7 @@
     },
     {
       "name": "delete_coder_template",
-      "title": "Delete Coder coder template",
+      "title": "Delete Coder template",
       "description": "Permanently delete a coder template from Coder.",
       "annotations": {
         "readOnlyHint": false,
@@ -410,7 +410,7 @@
     },
     {
       "name": "list_coder_provisioners",
-      "title": "List Coder coder provisioners",
+      "title": "List Coder provisioners",
       "description": "Retrieve a paginated list of coder provisioners from Coder.",
       "annotations": {
         "readOnlyHint": true,
@@ -449,8 +449,8 @@
     },
     {
       "name": "get_coder_provisioner",
-      "title": "Get Coder coder provisioner",
-      "description": "Fetch full details for one Coder coder provisioner by daemon_id.",
+      "title": "Get Coder provisioner",
+      "description": "Fetch full details for one Coder provisioner by daemon_id.",
       "annotations": {
         "readOnlyHint": true,
         "destructiveHint": false,
@@ -487,7 +487,7 @@
     },
     {
       "name": "list_coder_audit_logs",
-      "title": "List Coder coder audit logs",
+      "title": "List Coder audit logs",
       "description": "Retrieve a paginated list of coder audit logs from Coder.",
       "annotations": {
         "readOnlyHint": true,
@@ -519,8 +519,8 @@
     },
     {
       "name": "get_coder_audit_log",
-      "title": "Get Coder coder audit log",
-      "description": "Fetch full details for one Coder coder audit log by audit_id.",
+      "title": "Get Coder audit log",
+      "description": "Fetch full details for one Coder audit log by audit_id.",
       "annotations": {
         "readOnlyHint": true,
         "destructiveHint": false,
