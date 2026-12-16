@@ -1323,3 +1323,34 @@ def test_migration_guard_allows_known_rename_0113_to_0114(
 
     assert "migrate" in ran
     assert not any("WARNING:" in line for line in logs)
+
+
+@pytest.mark.django_db
+def test_migration_guard_allows_historical_v167_v168_accounts_migrations(
+    local_operator, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from django.db.migrations.recorder import MigrationRecorder
+
+    MigrationRecorder.Migration.objects.create(
+        app="accounts", name="0039_launch_waitlist"
+    )
+    MigrationRecorder.Migration.objects.create(
+        app="accounts", name="0044_merge_0039_launch_waitlist_and_0043"
+    )
+    monkeypatch.delenv(command.ALLOW_UNKNOWN_MIGRATIONS, raising=False)
+    logs: list[str] = []
+
+    assert command.unknown_applied_migrations() == []
+    assert command.ensure_known_migrations(logs.append) == []
+    assert logs == []
+
+    # Unallowlisted missing migrations are still refused alongside historical rows.
+    MigrationRecorder.Migration.objects.create(
+        app="model_hub", name="9999_ghost_future_migration"
+    )
+    with pytest.raises(command.BootstrapError) as caught:
+        command.ensure_known_migrations(logs.append)
+    message = str(caught.value)
+    assert "model_hub/9999_ghost_future_migration" in message
+    assert "0039_launch_waitlist" not in message
+    assert "0044_merge_0039_launch_waitlist_and_0043" not in message

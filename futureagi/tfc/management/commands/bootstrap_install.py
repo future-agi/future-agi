@@ -70,6 +70,14 @@ KNOWN_RENAMES: dict[tuple[str, str], tuple[str, str]] = {
         "0114_backfill_eval_version_is_default",
     ),
 }
+# Historical migrations shipped in v1.67.0/v1.68.0 whose files are not yet on
+# dev; allowlist them so upgrades from v1.67.0/v1.68.0 succeed cleanly.
+KNOWN_HISTORICAL_MIGRATIONS: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("accounts", "0039_launch_waitlist"),
+        ("accounts", "0044_merge_0039_launch_waitlist_and_0043"),
+    }
+)
 
 
 class BootstrapError(CommandError):
@@ -238,8 +246,9 @@ def _is_allowlisted_migration(
     name: str,
     on_disk: set[tuple[str, str]],
     renames: Mapping[tuple[str, str], tuple[str, str]],
+    historical: frozenset[tuple[str, str]] = KNOWN_HISTORICAL_MIGRATIONS,
 ) -> bool:
-    if (app, name) in on_disk:
+    if (app, name) in on_disk or (app, name) in historical:
         return True
     renamed_to = renames.get((app, name))
     return renamed_to is not None and renamed_to in on_disk
