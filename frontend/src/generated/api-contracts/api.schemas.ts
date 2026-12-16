@@ -3069,6 +3069,149 @@ export interface AgentccListResultResponseApi {
   result: AgentccListResultResponseApiResultItem[];
 }
 
+export interface MCPAnalyticsSummaryApi {
+  total_calls: number;
+  success_rate: number;
+  p50_latency_ms: number;
+  p95_latency_ms: number;
+  guardrail_blocks: number;
+  errors: number;
+  error_count: number;
+  unique_users: number;
+  unique_api_keys: number;
+  active_connectors: number;
+  estimated_spend_usd: number;
+  byo_calls: number;
+  managed_oauth_calls: number;
+}
+
+export interface MCPAnalyticsBucketApi {
+  /** @minLength 1 */
+  ts: string;
+  /** @minLength 1 */
+  label: string;
+  total_calls: number;
+  success_calls: number;
+  errors: number;
+  guardrail_blocks: number;
+  p50_latency_ms: number;
+  p95_latency_ms: number;
+}
+
+export interface MCPAnalyticsAppApi {
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  scope: string;
+  calls: number;
+  success_rate: number;
+  p50_latency_ms: number;
+  p95_latency_ms: number;
+  guardrail_blocks: number;
+  errors: number;
+  top_tool: string;
+  unique_users: number;
+  unique_api_keys: number;
+}
+
+export interface MCPAnalyticsClientApi {
+  /** @minLength 1 */
+  client_id: string;
+  /** @minLength 1 */
+  name: string;
+  calls: number;
+  success_rate: number;
+  errors: number;
+  guardrail_blocks: number;
+  p50_latency_ms: number;
+  p95_latency_ms: number;
+}
+
+export interface MCPAnalyticsUserApi {
+  /** @minLength 1 */
+  user_id: string;
+  email: string;
+  display_name: string;
+  calls: number;
+  success_rate: number;
+  errors: number;
+  guardrail_blocks: number;
+  top_connector: string;
+  top_tool: string;
+  last_called_at: string;
+}
+
+export interface MCPAnalyticsApiKeyApi {
+  /** @minLength 1 */
+  api_key_id: string;
+  key_name: string;
+  key_prefix: string;
+  calls: number;
+  success_rate: number;
+  errors: number;
+  guardrail_blocks: number;
+  top_connector: string;
+  top_tool: string;
+  last_called_at: string;
+}
+
+export interface MCPAnalyticsRecentCallApi {
+  id: number;
+  created_at: string;
+  /** @minLength 1 */
+  connector_id: string;
+  /** @minLength 1 */
+  connector_name: string;
+  tool_name: string;
+  api_key_id: string;
+  api_key_name: string;
+  user_id: string;
+  user_email: string;
+  /** @minLength 1 */
+  status: string;
+  /** @minLength 1 */
+  decision: string;
+  latency_ms: number;
+  error_code: string;
+}
+
+export interface MCPAnalyticsResponseApi {
+  /** @minLength 1 */
+  source: string;
+  /** @minLength 1 */
+  range: string;
+  /** @minLength 1 */
+  scope: string;
+  gateway_id?: string;
+  summary: MCPAnalyticsSummaryApi;
+  buckets: MCPAnalyticsBucketApi[];
+  apps: MCPAnalyticsAppApi[];
+  top_apps: MCPAnalyticsAppApi[];
+  top_clients: MCPAnalyticsClientApi[];
+  by_user: MCPAnalyticsUserApi[];
+  by_api_key: MCPAnalyticsApiKeyApi[];
+  recent_calls: MCPAnalyticsRecentCallApi[];
+}
+
+export type ApiErrorObjectApiDetail = {
+  [key: string]: { [key: string]: unknown };
+};
+
+export interface ApiErrorObjectApi {
+  code?: string;
+  message?: string;
+  detail?: ApiErrorObjectApiDetail;
+}
+
+export interface MCPAnalyticsErrorResponseApi {
+  type?: string;
+  code?: string;
+  detail: string;
+  error?: ApiErrorObjectApi;
+}
+
 export interface GatewayDetailResponseApi {
   status: boolean;
   result: GatewaySummaryResultApi;
@@ -64391,16 +64534,6 @@ export type UserAlertMonitorEntitlementResponseApiUpgradeCta = {
   [key: string]: unknown;
 };
 
-export type ApiErrorObjectApiDetail = {
-  [key: string]: { [key: string]: unknown };
-};
-
-export interface ApiErrorObjectApi {
-  code?: string;
-  message?: string;
-  detail?: ApiErrorObjectApiDetail;
-}
-
 export interface UserAlertMonitorEntitlementResponseApi {
   status?: boolean;
   type?: UserAlertMonitorEntitlementResponseApiType;
@@ -67932,6 +68065,24 @@ export type AgentccEmailAlertsList200 = {
   results: AgentccEmailAlertApi[];
 };
 
+export type AgentccGatewaysMcpAnalyticsListParams = {
+  /**
+   * Time window: one of 24h, 7d, 30d.
+   * @minLength 1
+   */
+  range?: string;
+  /**
+   * Credential scope filter: one of all, personal, workspace.
+   * @minLength 1
+   */
+  scope?: string;
+  connector_id?: string;
+  server_id?: string;
+  api_key_id?: string;
+  user_id?: string;
+  gateway_id?: string;
+};
+
 export type AgentccGuardrailConfigsPiiEntitiesParams = {
   /**
    * A page number within the paginated result set.
@@ -68018,6 +68169,24 @@ export type AgentccMcpRegistryListParams = {
    * @maximum 200
    */
   limit?: number;
+};
+
+export type AgentccMcpAnalyticsListParams = {
+  /**
+   * Time window: one of 24h, 7d, 30d.
+   * @minLength 1
+   */
+  range?: string;
+  /**
+   * Credential scope filter: one of all, personal, workspace.
+   * @minLength 1
+   */
+  scope?: string;
+  connector_id?: string;
+  server_id?: string;
+  api_key_id?: string;
+  user_id?: string;
+  gateway_id?: string;
 };
 
 export type AgentccOrgConfigsListParams = {

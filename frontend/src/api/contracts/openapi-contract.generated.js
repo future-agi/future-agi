@@ -6323,6 +6323,79 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/agentcc/gateways/{gateway_id}/mcp-analytics/": {
+      get: {
+        operationId: "agentcc_gateways_mcp-analytics_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          range: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              default: "7d",
+            },
+          },
+          scope: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              default: "all",
+            },
+          },
+          connector_id: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+          server_id: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+          api_key_id: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+          user_id: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+          gateway_id: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/MCPAnalyticsResponse",
+          },
+          400: {
+            $ref: "#/definitions/MCPAnalyticsErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/MCPAnalyticsErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/MCPAnalyticsErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/agentcc/gateways/{id}/": {
       get: {
         operationId: "agentcc_gateways_read",
@@ -7455,6 +7528,79 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
           404: {
             $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/mcp/analytics/": {
+      get: {
+        operationId: "agentcc_mcp_analytics_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          range: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              default: "7d",
+            },
+          },
+          scope: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              default: "all",
+            },
+          },
+          connector_id: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+          server_id: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+          api_key_id: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+          user_id: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+          gateway_id: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/MCPAnalyticsResponse",
+          },
+          400: {
+            $ref: "#/definitions/MCPAnalyticsErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/MCPAnalyticsErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/MCPAnalyticsErrorResponse",
           },
           default: {
             $ref: "#/definitions/ManagementAPIErrorResponse",
@@ -111781,6 +111927,111 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    MCPAnalyticsErrorResponse: {
+      required: ["detail"],
+      type: "object",
+      properties: {
+        type: {
+          title: "Type",
+          type: "string",
+          "x-nullable": true,
+        },
+        code: {
+          title: "Code",
+          type: "string",
+          "x-nullable": true,
+        },
+        detail: {
+          title: "Detail",
+          type: "string",
+        },
+        error: {
+          $ref: "#/definitions/ApiErrorObject",
+        },
+      },
+    },
+    MCPAnalyticsResponse: {
+      required: [
+        "source",
+        "range",
+        "scope",
+        "summary",
+        "buckets",
+        "apps",
+        "top_apps",
+        "top_clients",
+        "by_user",
+        "by_api_key",
+        "recent_calls",
+      ],
+      type: "object",
+      properties: {
+        source: {
+          title: "Source",
+          type: "string",
+          minLength: 1,
+        },
+        range: {
+          title: "Range",
+          type: "string",
+          minLength: 1,
+        },
+        scope: {
+          title: "Scope",
+          type: "string",
+          minLength: 1,
+        },
+        gateway_id: {
+          title: "Gateway id",
+          type: "string",
+        },
+        summary: {
+          $ref: "#/definitions/MCPAnalyticsSummary",
+        },
+        buckets: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/MCPAnalyticsBucket",
+          },
+        },
+        apps: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/MCPAnalyticsApp",
+          },
+        },
+        top_apps: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/MCPAnalyticsApp",
+          },
+        },
+        top_clients: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/MCPAnalyticsClient",
+          },
+        },
+        by_user: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/MCPAnalyticsUser",
+          },
+        },
+        by_api_key: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/MCPAnalyticsApiKey",
+          },
+        },
+        recent_calls: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/MCPAnalyticsRecentCall",
+          },
+        },
+      },
+    },
     MCPAnalyticsSummaryResponse: {
       required: ["result"],
       type: "object",
@@ -168832,6 +169083,466 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    ApiErrorObject: {
+      type: "object",
+      properties: {
+        code: {
+          title: "Code",
+          type: "string",
+          "x-nullable": true,
+        },
+        message: {
+          title: "Message",
+          type: "string",
+          "x-nullable": true,
+        },
+        detail: {
+          title: "Detail",
+          type: "object",
+          additionalProperties: {
+            type: "object",
+            "x-json-value": true,
+            description: "Any valid JSON value.",
+          },
+        },
+      },
+    },
+    MCPAnalyticsApiKey: {
+      required: [
+        "api_key_id",
+        "key_name",
+        "key_prefix",
+        "calls",
+        "success_rate",
+        "errors",
+        "guardrail_blocks",
+        "top_connector",
+        "top_tool",
+        "last_called_at",
+      ],
+      type: "object",
+      properties: {
+        api_key_id: {
+          title: "Api key id",
+          type: "string",
+          minLength: 1,
+        },
+        key_name: {
+          title: "Key name",
+          type: "string",
+        },
+        key_prefix: {
+          title: "Key prefix",
+          type: "string",
+        },
+        calls: {
+          title: "Calls",
+          type: "integer",
+        },
+        success_rate: {
+          title: "Success rate",
+          type: "number",
+        },
+        errors: {
+          title: "Errors",
+          type: "integer",
+        },
+        guardrail_blocks: {
+          title: "Guardrail blocks",
+          type: "integer",
+        },
+        top_connector: {
+          title: "Top connector",
+          type: "string",
+        },
+        top_tool: {
+          title: "Top tool",
+          type: "string",
+        },
+        last_called_at: {
+          title: "Last called at",
+          type: "string",
+          "x-nullable": true,
+        },
+      },
+    },
+    MCPAnalyticsApp: {
+      required: [
+        "id",
+        "name",
+        "scope",
+        "calls",
+        "success_rate",
+        "p50_latency_ms",
+        "p95_latency_ms",
+        "guardrail_blocks",
+        "errors",
+        "top_tool",
+        "unique_users",
+        "unique_api_keys",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        scope: {
+          title: "Scope",
+          type: "string",
+          minLength: 1,
+        },
+        calls: {
+          title: "Calls",
+          type: "integer",
+        },
+        success_rate: {
+          title: "Success rate",
+          type: "number",
+        },
+        p50_latency_ms: {
+          title: "P50 latency ms",
+          type: "integer",
+        },
+        p95_latency_ms: {
+          title: "P95 latency ms",
+          type: "integer",
+        },
+        guardrail_blocks: {
+          title: "Guardrail blocks",
+          type: "integer",
+        },
+        errors: {
+          title: "Errors",
+          type: "integer",
+        },
+        top_tool: {
+          title: "Top tool",
+          type: "string",
+        },
+        unique_users: {
+          title: "Unique users",
+          type: "integer",
+        },
+        unique_api_keys: {
+          title: "Unique api keys",
+          type: "integer",
+        },
+      },
+    },
+    MCPAnalyticsBucket: {
+      required: [
+        "ts",
+        "label",
+        "total_calls",
+        "success_calls",
+        "errors",
+        "guardrail_blocks",
+        "p50_latency_ms",
+        "p95_latency_ms",
+      ],
+      type: "object",
+      properties: {
+        ts: {
+          title: "Ts",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        label: {
+          title: "Label",
+          type: "string",
+          minLength: 1,
+        },
+        total_calls: {
+          title: "Total calls",
+          type: "integer",
+        },
+        success_calls: {
+          title: "Success calls",
+          type: "integer",
+        },
+        errors: {
+          title: "Errors",
+          type: "integer",
+        },
+        guardrail_blocks: {
+          title: "Guardrail blocks",
+          type: "integer",
+        },
+        p50_latency_ms: {
+          title: "P50 latency ms",
+          type: "integer",
+        },
+        p95_latency_ms: {
+          title: "P95 latency ms",
+          type: "integer",
+        },
+      },
+    },
+    MCPAnalyticsClient: {
+      required: [
+        "client_id",
+        "name",
+        "calls",
+        "success_rate",
+        "errors",
+        "guardrail_blocks",
+        "p50_latency_ms",
+        "p95_latency_ms",
+      ],
+      type: "object",
+      properties: {
+        client_id: {
+          title: "Client id",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        calls: {
+          title: "Calls",
+          type: "integer",
+        },
+        success_rate: {
+          title: "Success rate",
+          type: "number",
+        },
+        errors: {
+          title: "Errors",
+          type: "integer",
+        },
+        guardrail_blocks: {
+          title: "Guardrail blocks",
+          type: "integer",
+        },
+        p50_latency_ms: {
+          title: "P50 latency ms",
+          type: "integer",
+        },
+        p95_latency_ms: {
+          title: "P95 latency ms",
+          type: "integer",
+        },
+      },
+    },
+    MCPAnalyticsRecentCall: {
+      required: [
+        "id",
+        "created_at",
+        "connector_id",
+        "connector_name",
+        "tool_name",
+        "api_key_id",
+        "api_key_name",
+        "user_id",
+        "user_email",
+        "status",
+        "decision",
+        "latency_ms",
+        "error_code",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "integer",
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          "x-nullable": true,
+        },
+        connector_id: {
+          title: "Connector id",
+          type: "string",
+          minLength: 1,
+        },
+        connector_name: {
+          title: "Connector name",
+          type: "string",
+          minLength: 1,
+        },
+        tool_name: {
+          title: "Tool name",
+          type: "string",
+        },
+        api_key_id: {
+          title: "Api key id",
+          type: "string",
+        },
+        api_key_name: {
+          title: "Api key name",
+          type: "string",
+        },
+        user_id: {
+          title: "User id",
+          type: "string",
+        },
+        user_email: {
+          title: "User email",
+          type: "string",
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          minLength: 1,
+        },
+        decision: {
+          title: "Decision",
+          type: "string",
+          minLength: 1,
+        },
+        latency_ms: {
+          title: "Latency ms",
+          type: "integer",
+        },
+        error_code: {
+          title: "Error code",
+          type: "string",
+        },
+      },
+    },
+    MCPAnalyticsSummary: {
+      required: [
+        "total_calls",
+        "success_rate",
+        "p50_latency_ms",
+        "p95_latency_ms",
+        "guardrail_blocks",
+        "errors",
+        "error_count",
+        "unique_users",
+        "unique_api_keys",
+        "active_connectors",
+        "estimated_spend_usd",
+        "byo_calls",
+        "managed_oauth_calls",
+      ],
+      type: "object",
+      properties: {
+        total_calls: {
+          title: "Total calls",
+          type: "integer",
+        },
+        success_rate: {
+          title: "Success rate",
+          type: "number",
+        },
+        p50_latency_ms: {
+          title: "P50 latency ms",
+          type: "integer",
+        },
+        p95_latency_ms: {
+          title: "P95 latency ms",
+          type: "integer",
+        },
+        guardrail_blocks: {
+          title: "Guardrail blocks",
+          type: "integer",
+        },
+        errors: {
+          title: "Errors",
+          type: "integer",
+        },
+        error_count: {
+          title: "Error count",
+          type: "integer",
+        },
+        unique_users: {
+          title: "Unique users",
+          type: "integer",
+        },
+        unique_api_keys: {
+          title: "Unique api keys",
+          type: "integer",
+        },
+        active_connectors: {
+          title: "Active connectors",
+          type: "integer",
+        },
+        estimated_spend_usd: {
+          title: "Estimated spend usd",
+          type: "number",
+        },
+        byo_calls: {
+          title: "Byo calls",
+          type: "integer",
+        },
+        managed_oauth_calls: {
+          title: "Managed oauth calls",
+          type: "integer",
+        },
+      },
+    },
+    MCPAnalyticsUser: {
+      required: [
+        "user_id",
+        "email",
+        "display_name",
+        "calls",
+        "success_rate",
+        "errors",
+        "guardrail_blocks",
+        "top_connector",
+        "top_tool",
+        "last_called_at",
+      ],
+      type: "object",
+      properties: {
+        user_id: {
+          title: "User id",
+          type: "string",
+          minLength: 1,
+        },
+        email: {
+          title: "Email",
+          type: "string",
+        },
+        display_name: {
+          title: "Display name",
+          type: "string",
+        },
+        calls: {
+          title: "Calls",
+          type: "integer",
+        },
+        success_rate: {
+          title: "Success rate",
+          type: "number",
+        },
+        errors: {
+          title: "Errors",
+          type: "integer",
+        },
+        guardrail_blocks: {
+          title: "Guardrail blocks",
+          type: "integer",
+        },
+        top_connector: {
+          title: "Top connector",
+          type: "string",
+        },
+        top_tool: {
+          title: "Top tool",
+          type: "string",
+        },
+        last_called_at: {
+          title: "Last called at",
+          type: "string",
+          "x-nullable": true,
+        },
+      },
+    },
     MCPUsageSummary: {
       required: [
         "total_calls",
@@ -191469,30 +192180,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Message",
           type: "string",
           minLength: 1,
-        },
-      },
-    },
-    ApiErrorObject: {
-      type: "object",
-      properties: {
-        code: {
-          title: "Code",
-          type: "string",
-          "x-nullable": true,
-        },
-        message: {
-          title: "Message",
-          type: "string",
-          "x-nullable": true,
-        },
-        detail: {
-          title: "Detail",
-          type: "object",
-          additionalProperties: {
-            type: "object",
-            "x-json-value": true,
-            description: "Any valid JSON value.",
-          },
         },
       },
     },
