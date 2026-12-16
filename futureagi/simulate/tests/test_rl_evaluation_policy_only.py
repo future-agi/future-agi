@@ -2305,7 +2305,7 @@ def test_blind_evaluation_session_never_stores_or_relays_weighted_reward(
 def test_policy_only_blind_eval_trial_never_relays_or_stores_weighted_reward(
     trainer, lock, provider, checkpoint, kicked
 ):
-    """B3: real policy_only trial through rl_test_trials never relays or stores weighted_reward."""
+    """Real policy_only trial through rl_test_trials never relays or stores weighted_reward."""
     evaluation = _evaluation(_start(trainer, {"checkpoint_id": "ckpt-b3"}))
     trial = _claim(evaluation)[0]
     rl_test_trials.play_trial(str(trial.id), trial.claimed_at)

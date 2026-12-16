@@ -720,79 +720,24 @@ def test_a_copy_with_no_agent_bound_still_shows_its_releases(lock):
 
 
 class TestWeightedRewardRecords:
-    """U70-U72: record_call and session_view handling of weighted_reward."""
+    """record_call and session_view handling of weighted_reward."""
 
-    def test_record_call_strips_weighted_reward_for_test_evaluation_session(self, lock):
-        from simulate.models import RlEvaluation
+    @staticmethod
+    def _session(lock, *, test_evaluation=None, weighted_reward=""):
+        session = rl_sessions.open_session_for(
+            rl_sessions.Playable.of(lock),
+            organization=lock.environment.organization,
+            api_key=None,
+            test_evaluation=test_evaluation,
+            weighted_reward=weighted_reward,
+        )
+        session.task = "t1"
+        session.save(update_fields=["task"])
+        return session
 
-        evaluation = RlEvaluation.no_workspace_objects.create(
-            organization=lock.environment.organization,
-            workspace=lock.environment.workspace,
-            locked_version=lock,
-            checkpoint_id="ckpt-u70",
-            mode=RlEvaluation.Mode.POLICY_ONLY,
-            trials=1,
-            total=1,
-            test_tasks=1,
-        )
-        session = RlSession.no_workspace_objects.create(
-            organization=lock.environment.organization,
-            workspace=lock.environment.workspace,
-            locked_version=lock,
-            test_evaluation=evaluation,
-            sandbox_token="t-u70",
-            last_seen_at=timezone.now(),
-            expires_at=timezone.now(),
-            task="t1",
-        )
-        answer = {
-            "ok": True,
-            "output": {
-                "blocks": [],
-                "reward": 0.0,
-                "finished": True,
-                "metadata": {
-                    "futureagi_grading": {
-                        "graded": True,
-                        "status": "failed",
-                        "reward_definition": "futureagi.reward.v2",
-                        "weighted_reward": {
-                            "definition": rl_sessions.WEIGHTED_REWARD_V1,
-                            "value": 0.4,
-                            "reason": "partial",
-                        },
-                    }
-                },
-            },
-        }
-        rl_sessions.record_call(
-            session.id,
-            b'{"name": "end_conversation"}',
-            _sse(("end", json.dumps(answer))),
-        )
-        session.refresh_from_db()
-        assert session.reward == 0.0
-        assert "weighted_reward" not in (session.grading or {})
-
-    def test_record_call_and_session_view_keep_weighted_reward_for_train_session(
-        self, lock
-    ):
-        session = RlSession.no_workspace_objects.create(
-            organization=lock.environment.organization,
-            workspace=lock.environment.workspace,
-            locked_version=lock,
-            weighted_reward=rl_sessions.WEIGHTED_REWARD_V1,
-            sandbox_token="t-u71",
-            last_seen_at=timezone.now(),
-            expires_at=timezone.now(),
-            task="t1",
-        )
-        block = {
-            "definition": rl_sessions.WEIGHTED_REWARD_V1,
-            "value": 0.4,
-            "reason": "partial",
-        }
-        answer = {
+    @staticmethod
+    def _finished_answer(block):
+        return {
             "ok": True,
             "output": {
                 "blocks": [],
@@ -808,10 +753,46 @@ class TestWeightedRewardRecords:
                 },
             },
         }
+
+    def test_record_call_strips_weighted_reward_for_test_evaluation_session(
+        self, trainer, lock, settings, monkeypatch
+    ):
+        from simulate.services import rl_test_trials
+        from simulate.tests.test_rl_evaluation_policy_only import _evaluation, _start
+
+        settings.RL_TEST_EVALUATION_AUTHORED_POLICY_ONLY = True
+        monkeypatch.setattr(rl_test_trials, "_kick", lambda eid: None)
+        evaluation = _evaluation(_start(trainer, {"checkpoint_id": "ckpt-u70"}))
+        session = self._session(lock, test_evaluation=evaluation)
+        answer = self._finished_answer(
+            {
+                "definition": rl_sessions.WEIGHTED_REWARD_V1,
+                "value": 0.4,
+                "reason": "partial",
+            }
+        )
         rl_sessions.record_call(
             session.id,
             b'{"name": "end_conversation"}',
             _sse(("end", json.dumps(answer))),
+        )
+        session.refresh_from_db()
+        assert session.reward == 0.0
+        assert "weighted_reward" not in (session.grading or {})
+
+    def test_record_call_and_session_view_keep_weighted_reward_for_train_session(
+        self, lock
+    ):
+        session = self._session(lock, weighted_reward=rl_sessions.WEIGHTED_REWARD_V1)
+        block = {
+            "definition": rl_sessions.WEIGHTED_REWARD_V1,
+            "value": 0.4,
+            "reason": "partial",
+        }
+        rl_sessions.record_call(
+            session.id,
+            b'{"name": "end_conversation"}',
+            _sse(("end", json.dumps(self._finished_answer(block)))),
         )
         session.refresh_from_db()
         assert session.reward == 0.0
@@ -822,15 +803,7 @@ class TestWeightedRewardRecords:
         assert view["grading"]["weighted_reward"] == block
 
     def test_session_view_returns_none_when_session_did_not_ask(self, lock):
-        session = RlSession.no_workspace_objects.create(
-            organization=lock.environment.organization,
-            workspace=lock.environment.workspace,
-            locked_version=lock,
-            sandbox_token="t-u72",
-            last_seen_at=timezone.now(),
-            expires_at=timezone.now(),
-            task="t1",
-        )
+        session = self._session(lock)
         view = rl_sessions.session_view(session)
         assert view["weighted_reward_definition"] is None
 
@@ -858,36 +831,11 @@ class TestWeightedRewardRecords:
     def test_record_call_and_session_view_preserve_scored_and_null_blocks(
         self, lock, block
     ):
-        session = RlSession.no_workspace_objects.create(
-            organization=lock.environment.organization,
-            workspace=lock.environment.workspace,
-            locked_version=lock,
-            weighted_reward=rl_sessions.WEIGHTED_REWARD_V1,
-            sandbox_token=f"t-{block['reason']}",
-            last_seen_at=timezone.now(),
-            expires_at=timezone.now(),
-            task="t1",
-        )
-        answer = {
-            "ok": True,
-            "output": {
-                "blocks": [],
-                "reward": 0.0,
-                "finished": True,
-                "metadata": {
-                    "futureagi_grading": {
-                        "graded": True,
-                        "status": "failed",
-                        "reward_definition": "futureagi.reward.v2",
-                        "weighted_reward": block,
-                    }
-                },
-            },
-        }
+        session = self._session(lock, weighted_reward=rl_sessions.WEIGHTED_REWARD_V1)
         rl_sessions.record_call(
             session.id,
             b'{"name": "end_conversation"}',
-            _sse(("end", json.dumps(answer))),
+            _sse(("end", json.dumps(self._finished_answer(block)))),
         )
         session.refresh_from_db()
         assert session.reward == 0.0
@@ -905,36 +853,14 @@ class TestWeightedRewardRecords:
             "warning",
             lambda event, **kw: warnings.append((event, kw)),
         )
-        session = RlSession.no_workspace_objects.create(
-            organization=lock.environment.organization,
-            workspace=lock.environment.workspace,
-            locked_version=lock,
-            weighted_reward=rl_sessions.WEIGHTED_REWARD_V1,
-            sandbox_token="t-warn",
-            last_seen_at=timezone.now(),
-            expires_at=timezone.now(),
-            task="t1",
+        session = self._session(lock, weighted_reward=rl_sessions.WEIGHTED_REWARD_V1)
+        answer = self._finished_answer(
+            {
+                "definition": rl_sessions.WEIGHTED_REWARD_V1,
+                "value": None,
+                "reason": "computation_failed",
+            }
         )
-        answer = {
-            "ok": True,
-            "output": {
-                "blocks": [],
-                "reward": 0.0,
-                "finished": True,
-                "metadata": {
-                    "futureagi_grading": {
-                        "graded": True,
-                        "status": "failed",
-                        "reward_definition": "futureagi.reward.v2",
-                        "weighted_reward": {
-                            "definition": rl_sessions.WEIGHTED_REWARD_V1,
-                            "value": None,
-                            "reason": "computation_failed",
-                        },
-                    }
-                },
-            },
-        }
         rl_sessions.record_call(
             session.id,
             b'{"name": "end_conversation"}',
@@ -952,48 +878,26 @@ class TestWeightedRewardRecords:
         self, lock, monkeypatch
     ):
         monkeypatch.setattr(rl_sessions, "_allows_failure_sentences", lambda s: False)
-        session = RlSession.no_workspace_objects.create(
-            organization=lock.environment.organization,
-            workspace=lock.environment.workspace,
-            locked_version=lock,
-            weighted_reward=rl_sessions.WEIGHTED_REWARD_V1,
-            sandbox_token="t-ready-strip",
-            last_seen_at=timezone.now(),
-            expires_at=timezone.now(),
-            task="t1",
-        )
-        answer = {
-            "ok": True,
-            "output": {
-                "blocks": [],
-                "reward": 0.0,
-                "finished": True,
-                "metadata": {
-                    "futureagi_grading": {
-                        "graded": True,
-                        "status": "failed",
-                        "reward_definition": "futureagi.reward.v2",
-                        "weighted_reward": {
-                            "definition": rl_sessions.WEIGHTED_REWARD_V1,
-                            "value": 0.25,
-                            "reason": "partial",
-                            "sub_goals": {
-                                "g1": {
-                                    "role": "progress",
-                                    "weight": 2.0,
-                                    "met": True,
-                                    "reason": "secret",
-                                },
-                                "g2": {
-                                    "role": "guard",
-                                    "met": False,
-                                },
-                            },
-                        },
-                    }
+        session = self._session(lock, weighted_reward=rl_sessions.WEIGHTED_REWARD_V1)
+        answer = self._finished_answer(
+            {
+                "definition": rl_sessions.WEIGHTED_REWARD_V1,
+                "value": 0.25,
+                "reason": "partial",
+                "sub_goals": {
+                    "g1": {
+                        "role": "progress",
+                        "weight": 2.0,
+                        "met": True,
+                        "reason": "secret",
+                    },
+                    "g2": {
+                        "role": "guard",
+                        "met": False,
+                    },
                 },
-            },
-        }
+            }
+        )
         rl_sessions.record_call(
             session.id,
             b'{"name": "end_conversation"}',
@@ -1007,16 +911,7 @@ class TestWeightedRewardRecords:
 
     def test_redact_stored_grading_direct(self, lock, monkeypatch):
         monkeypatch.setattr(rl_sessions, "_allows_failure_sentences", lambda s: False)
-        session = RlSession.no_workspace_objects.create(
-            organization=lock.environment.organization,
-            workspace=lock.environment.workspace,
-            locked_version=lock,
-            weighted_reward=rl_sessions.WEIGHTED_REWARD_V1,
-            sandbox_token="t-redact-direct",
-            last_seen_at=timezone.now(),
-            expires_at=timezone.now(),
-            task="t1",
-        )
+        session = self._session(lock, weighted_reward=rl_sessions.WEIGHTED_REWARD_V1)
         redacted = rl_sessions._redact_stored_grading(
             session,
             {

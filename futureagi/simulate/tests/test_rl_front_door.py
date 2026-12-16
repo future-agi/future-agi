@@ -2338,7 +2338,7 @@ class TestRlAccessContract:
         serializer = RlAccessResponseSerializer(data=body)
         assert serializer.is_valid(), serializer.errors
 
-    def test_whole_agent_row_and_lock_weighted_rewards_fit_contract(self):
+    def test_whole_agent_row_fits_contract(self):
         from simulate.serializers.rl_access import RlAccessResponseSerializer
 
         body = {
@@ -2355,7 +2355,6 @@ class TestRlAccessContract:
                 "model_env_name": "retail",
                 "base_url": "http://localhost:8000/simulate/api/rl/v1",
                 "reward_version": "futureagi.reward.v2",
-                "weighted_rewards": ["futureagi.reward.weighted_subgoals.v1"],
             },
             "sessions": [
                 {
@@ -2489,60 +2488,35 @@ class TestWeightedRewardOptIn:
         )
         assert created.status_code == 400
         assert created.json()["error"] == "weighted_reward_header_required"
+        assert (
+            "Send X-FI-Weighted-Reward on create_session." in created.json()["message"]
+        )
         assert provider.server is None
 
-    def test_create_session_refuses_weighted_reward_on_cua_surface_and_advertises_empty(
-        self, trainer, lock, provider, monkeypatch
+    def test_create_refuses_mismatched_weighted_reward_when_session_opted_in(
+        self, trainer, lock, provider
     ):
-        before = RlSession.no_workspace_objects.count()
-        monkeypatch.setattr(
-            "simulate.services.rl_built.cua_rl_refusal",
-            lambda *a, **k: None,
-        )
-        monkeypatch.setattr(
-            "simulate.services.browser_surface.detect_surface_kind",
-            lambda *a, **k: "browser",
-        )
         resp = trainer.post(
             f"{BASE}/create_session",
             HTTP_X_DEPLOYMENT=ENV,
             HTTP_X_FI_WEIGHTED_REWARD=rl_sessions.WEIGHTED_REWARD_V1,
             **STREAM,
         )
-        assert resp.status_code == 400
-        assert resp.json()["error"] == "weighted_reward_invalid"
-        assert RlSession.no_workspace_objects.count() == before
-
-        key_resp = trainer.get(f"{BASE}/check_key", {"env_name": ENV})
-        assert key_resp.status_code == 200
-        assert key_resp.json()["environment"]["weighted_rewards"] == []
-
-    def test_check_key_advertises_weighted_rewards_for_chat_environment(
-        self, trainer, lock, provider
-    ):
-        key_resp = trainer.get(f"{BASE}/check_key", {"env_name": ENV})
-        assert key_resp.status_code == 200
-        assert key_resp.json()["environment"]["weighted_rewards"] == [
-            rl_sessions.WEIGHTED_REWARD_V1
-        ]
-
-    def test_create_maps_sandbox_unknown_weighted_reward_without_leaking(
-        self, trainer, lock, provider, monkeypatch
-    ):
-        sid = _open(trainer)
-        orig_relay = rl_sessions.relay_buffered
-
-        def sandbox_400(session, method, path, body=b"", **kwargs):
-            if path == "create":
-                return (
-                    400,
-                    b'{"detail": "unknown_weighted_reward: supported: futureagi.reward.weighted_subgoals.v1"}',
-                    "application/json",
-                )
-            return orig_relay(session, method, path, body, **kwargs)
-
-        monkeypatch.setattr(rl_sessions, "relay_buffered", sandbox_400)
-        resp = _create(trainer, sid, {"split": "train", "index": 0})
-        assert resp.status_code == 400
-        assert resp.json()["error"] == "weighted_reward_invalid"
-        assert "unknown_weighted_reward" not in resp.content.decode("utf-8")
+        assert resp.status_code == 200, _content(resp)
+        sid = dict(_events(_content(resp)))["task_id"]
+        created = _create(
+            trainer,
+            sid,
+            {
+                "split": "train",
+                "index": 0,
+                "weighted_reward": "futureagi.reward.v2",
+            },
+        )
+        assert created.status_code == 400
+        assert created.json()["error"] == "weighted_reward_header_required"
+        assert (
+            "weighted_reward in /create body does not match X-FI-Weighted-Reward on create_session."
+            in created.json()["message"]
+        )
+        assert provider.server is None
