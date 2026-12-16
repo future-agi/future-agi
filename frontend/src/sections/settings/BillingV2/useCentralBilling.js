@@ -80,18 +80,8 @@ function isLedgerUnavailable(error) {
  * enabling a wallet. `enabled` gates the ledger read, so pages that never
  * show the link do not ask.
  */
-function resolveMode({ isCloud, isLoading }) {
-  const hasDeploymentInfoEndpoint = Boolean(
-    endpoints?.settings?.v2?.deploymentInfo,
-  );
-  return {
-    isCloud: hasDeploymentInfoEndpoint ? isCloud : true,
-    isLoading: hasDeploymentInfoEndpoint && isLoading,
-  };
-}
-
 export function useCentralBilling({ enabled = true } = {}) {
-  const { isCloud, isLoading: modeLoading } = resolveMode(useDeploymentMode());
+  const { isCloud, isLoading: modeLoading } = useDeploymentMode();
   const { user } = useAuthContext();
   const hasManagedCreditsEndpoint = Boolean(
     endpoints?.gateway?.managedCredits,

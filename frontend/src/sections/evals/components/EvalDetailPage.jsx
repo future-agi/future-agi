@@ -64,7 +64,6 @@ import FewShotExamplesEditor, {
   mergeFewShotPayload,
   partitionFewShotItems,
 } from "./FewShotExamplesEditor";
-import PromptOutputControls from "./PromptOutputControls";
 import CodeEvalEditor from "./CodeEvalEditor";
 import ResizablePanels from "src/components/resizablePanels/ResizablePanels";
 import TestPlayground from "./TestPlayground";
@@ -226,8 +225,6 @@ const EvalDetailPage = () => {
   const [messages, setMessages] = useState([{ role: "system", content: "" }]);
   const [fewShotExamples, setFewShotExamples] = useState([]);
   const [inlineFewShotExamples, setInlineFewShotExamples] = useState([]);
-  const [temperature, setTemperature] = useState(null);
-  const [maxTokens, setMaxTokens] = useState(null);
   const [templateFormat, setTemplateFormat] = useState(
     () =>
       evalData?.template_format ||
@@ -435,8 +432,6 @@ const EvalDetailPage = () => {
     setFewShotExamples(dsExamples);
     setInlineFewShotExamples(inlineExamples);
     setAllowNa(Boolean(nextForm.allowNa));
-    setTemperature(nextForm.temperature ?? null);
-    setMaxTokens(nextForm.maxTokens ?? null);
   }, []);
 
   useEffect(() => {
@@ -564,10 +559,6 @@ const EvalDetailPage = () => {
       const nextForm = deriveEvalFormStateFromVersion(versionToLoad, evalData);
       Object.assign(nextForm, {
         allowNa: Boolean(config.allow_na ?? evalData?.config?.allow_na),
-        temperature:
-          config.temperature != null ? Number(config.temperature) : null,
-        maxTokens:
-          config.max_tokens != null ? Number(config.max_tokens) : null,
       });
       applyFormState(nextForm);
       if (version?.activated) {
@@ -956,8 +947,6 @@ const EvalDetailPage = () => {
           errorLocalizerAvailable,
           agentEvalLocked,
         }),
-        ...(temperature != null ? { temperature } : {}),
-        ...(maxTokens != null ? { max_tokens: maxTokens } : {}),
         allow_na: allowNaShown ? allowNa : undefined,
         description: description || null,
         tags: tagsToSave,
@@ -998,8 +987,6 @@ const EvalDetailPage = () => {
           evalType === "llm"
             ? mergeFewShotPayload(fewShotExamples, inlineFewShotExamples)
             : undefined,
-        ...(temperature != null ? { temperature } : {}),
-        ...(maxTokens != null ? { max_tokens: maxTokens } : {}),
         allow_na: allowNaShown ? allowNa : undefined,
       };
       const newVersion = await createVersion.mutateAsync({
@@ -1068,8 +1055,6 @@ const EvalDetailPage = () => {
     messages,
     fewShotExamples,
     inlineFewShotExamples,
-    temperature,
-    maxTokens,
     allowNa,
     allowNaShown,
     updateEval,
@@ -1185,16 +1170,6 @@ const EvalDetailPage = () => {
         if (allowNaShown && allowNa !== Boolean(savedCfg.allow_na)) {
           diffPayload.allow_na = allowNa;
         }
-        const savedTemp =
-          savedCfg.temperature != null ? Number(savedCfg.temperature) : null;
-        if (temperature !== savedTemp && temperature != null) {
-          diffPayload.temperature = temperature;
-        }
-        const savedMaxTok =
-          savedCfg.max_tokens != null ? Number(savedCfg.max_tokens) : null;
-        if (maxTokens !== savedMaxTok && maxTokens != null) {
-          diffPayload.max_tokens = maxTokens;
-        }
         await updateEval.mutateAsync(diffPayload);
         baselineFormStateRef.current = currentFormState;
         stopViewingVersion();
@@ -1255,8 +1230,6 @@ const EvalDetailPage = () => {
     messages,
     fewShotExamples,
     inlineFewShotExamples,
-    temperature,
-    maxTokens,
     allowNa,
     allowNaShown,
     updateEval,
@@ -1918,24 +1891,6 @@ const EvalDetailPage = () => {
                     />
                   ))}
 
-                {!isComposite && evalType !== "code" && (
-                  <PromptOutputControls
-                    showPromptInput={false}
-                    showOutputTypeSelector={false}
-                    showThresholdControl={false}
-                    temperature={temperature}
-                    onTemperatureChange={(v) => {
-                      setTemperature(v);
-                      markDirty();
-                    }}
-                    maxTokens={maxTokens}
-                    onMaxTokensChange={(v) => {
-                      setMaxTokens(v);
-                      markDirty();
-                    }}
-                    disabled={isSystemEval}
-                  />
-                )}
                 {allowNaShown && !isComposite && (
                   <AllowNaSwitch
                     checked={allowNa}

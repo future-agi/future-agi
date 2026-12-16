@@ -132,7 +132,7 @@ describe("E731-6 EvalDetailPage & CompositeDetailPanel save integration", () => 
     vi.useRealTimers();
   });
 
-  it("persists structured few-shot examples, temperature, and max_tokens on EvalDetailPage Save Version", async () => {
+  it("persists structured few-shot examples on EvalDetailPage Save Version", async () => {
     render(<EvalDetailPage />);
     await finishPopulation();
 
@@ -148,14 +148,6 @@ describe("E731-6 EvalDetailPage & CompositeDetailPanel save integration", () => 
       target: { value: "Grounded in source" },
     });
 
-    // Configure temperature and max tokens in PromptOutputControls
-    fireEvent.change(screen.getByLabelText(/Temperature/i), {
-      target: { value: "0.3" },
-    });
-    fireEvent.change(screen.getByLabelText(/Max tokens/i), {
-      target: { value: "768" },
-    });
-
     const saveBtn = screen.getByRole("button", { name: "Save Version" });
     expect(saveBtn).toBeEnabled();
     await act(async () => {
@@ -164,8 +156,6 @@ describe("E731-6 EvalDetailPage & CompositeDetailPanel save integration", () => 
 
     expect(state.updateEval.mutateAsync).toHaveBeenCalledTimes(1);
     const updateBody = state.updateEval.mutateAsync.mock.calls[0][0];
-    expect(updateBody.temperature).toBe(0.3);
-    expect(updateBody.max_tokens).toBe(768);
     expect(updateBody.few_shot_examples).toEqual([
       { id: "ds-existing", name: "Existing FewShot DS" },
       {
@@ -180,8 +170,6 @@ describe("E731-6 EvalDetailPage & CompositeDetailPanel save integration", () => 
 
     expect(state.createVersion.mutateAsync).toHaveBeenCalledTimes(1);
     const snapshot = state.createVersion.mutateAsync.mock.calls[0][0].config_snapshot;
-    expect(snapshot.temperature).toBe(0.3);
-    expect(snapshot.max_tokens).toBe(768);
     expect(snapshot.few_shot_examples).toEqual(updateBody.few_shot_examples);
   });
 
