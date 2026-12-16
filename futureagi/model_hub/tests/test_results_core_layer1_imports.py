@@ -71,3 +71,10 @@ def test_spend_cap_refuses_invalid_caps():
     for bad in (0, -1, True, "abc", float("nan"), float("inf")):
         with pytest.raises(ValueError):
             parse_spend_cap_usd(bad)
+
+
+def test_dataset_audit_writer_actions_exist():
+    from accounts.models.audit_log import AuditAction
+
+    assert AuditAction.DATASET_VERSION_SAVED == "dataset.version_saved"
+    assert AuditAction.DATASET_LABEL_MOVED == "dataset.label_moved"

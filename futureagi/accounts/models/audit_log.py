@@ -45,6 +45,8 @@ class AuditAction:
     EXPORT_REQUESTED = "export.requested"
     OBSERVE_COMMENT_CREATED = "observe_comment.created"
     OTLP_FORWARDING_CHANGED = "otlp_forwarding.changed"
+    DATASET_VERSION_SAVED = "dataset.version_saved"
+    DATASET_LABEL_MOVED = "dataset.label_moved"
     DATASET_ITEMS_ADDED_FROM_TRACES = "dataset.items_added_from_traces"
 
     # Omega product rollout changes (omega_rollout/audit.py). Not in CHOICES:
