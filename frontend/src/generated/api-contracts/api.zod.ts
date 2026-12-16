@@ -55912,6 +55912,7 @@ export const Saml2AuthAcsCreateBody = zod.object({
 export const Saml2AuthAuthCallbackListQueryParams = zod.object({
   code: zod.string().optional(),
   state: zod.string().optional(),
+  error: zod.string().optional(),
 });
 
 export const Saml2AuthAuthReadParams = zod.object({
@@ -55921,6 +55922,7 @@ export const Saml2AuthAuthReadParams = zod.object({
 export const Saml2AuthAuthReadQueryParams = zod.object({
   code: zod.string().optional(),
   state: zod.string().optional(),
+  error: zod.string().optional(),
 });
 
 export const Saml2AuthCompleteListQueryParams = zod.object({
@@ -56190,6 +56192,48 @@ export const SdkApiV1EvaluatePipelineListResponse = zod.object({
           project: zod.string().min(1),
           version: zod.string().min(1),
           results_summary: zod.record(zod.string(), zod.string()),
+          verdict: zod
+            .object({
+              status: zod.enum(["pass", "fail", "neutral"]),
+              passed: zod.boolean(),
+              checks: zod.array(
+                zod.object({
+                  eval_template: zod.string().min(1),
+                  metric: zod.enum(["pass_rate", "average_score"]),
+                  value: zod.number(),
+                  min_value: zod.number(),
+                  completed_count: zod.number(),
+                  usable_count: zod.number(),
+                  failed_count: zod.number(),
+                  baseline_value: zod.number(),
+                  delta: zod.number(),
+                  max_regression: zod.number(),
+                  passed: zod.boolean(),
+                  reasons: zod.array(zod.string().min(1)),
+                }),
+              ),
+              baseline_version: zod.string().min(1),
+              baseline_found: zod.boolean(),
+              baseline_diff: zod.array(
+                zod.object({
+                  eval_template: zod.string().min(1),
+                  value: zod.number().optional(),
+                  baseline_value: zod.number().optional(),
+                  delta: zod.number().optional(),
+                  choices: zod
+                    .record(
+                      zod.string(),
+                      zod.object({
+                        value: zod.number(),
+                        baseline_value: zod.number(),
+                        delta: zod.number(),
+                      }),
+                    )
+                    .optional(),
+                }),
+              ),
+            })
+            .optional(),
         }),
       )
       .optional(),
@@ -56197,6 +56241,12 @@ export const SdkApiV1EvaluatePipelineListResponse = zod.object({
 });
 
 export const sdkApiV1EvaluatePipelineCreateBodyEvalDataItemConfigDefault = {};
+export const sdkApiV1EvaluatePipelineCreateBodyThresholdsItemMinPassRateMin = 0;
+export const sdkApiV1EvaluatePipelineCreateBodyThresholdsItemMinPassRateMax = 100;
+
+export const sdkApiV1EvaluatePipelineCreateBodyThresholdsItemMinAverageScoreMin = 0;
+
+export const sdkApiV1EvaluatePipelineCreateBodyThresholdsItemMaxRegressionMin = 0;
 
 export const SdkApiV1EvaluatePipelineCreateBody = zod.object({
   project_name: zod.string().min(1),
@@ -56211,6 +56261,29 @@ export const SdkApiV1EvaluatePipelineCreateBody = zod.object({
         .default(sdkApiV1EvaluatePipelineCreateBodyEvalDataItemConfigDefault),
     }),
   ),
+  thresholds: zod
+    .array(
+      zod.object({
+        eval_template: zod.string().min(1),
+        min_pass_rate: zod
+          .number()
+          .min(sdkApiV1EvaluatePipelineCreateBodyThresholdsItemMinPassRateMin)
+          .max(sdkApiV1EvaluatePipelineCreateBodyThresholdsItemMinPassRateMax)
+          .optional(),
+        min_average_score: zod
+          .number()
+          .min(
+            sdkApiV1EvaluatePipelineCreateBodyThresholdsItemMinAverageScoreMin,
+          )
+          .optional(),
+        max_regression: zod
+          .number()
+          .min(sdkApiV1EvaluatePipelineCreateBodyThresholdsItemMaxRegressionMin)
+          .optional(),
+      }),
+    )
+    .optional(),
+  baseline_version: zod.string().min(1).optional(),
 });
 
 export const SdkApiV1EvaluatePipelineCreateResponse = zod.object({
@@ -58465,7 +58538,7 @@ export const SimulateAgentDefinitionsVersionsCreateCreateBody = zod.object({
     .max(simulateAgentDefinitionsVersionsCreateCreateBodyAgentNameMax)
     .optional(),
   agent_type: zod.enum(["voice", "text"]).optional(),
-  description: zod.union([zod.string(), zod.null()]).optional(),
+  description: zod.string().optional(),
   provider: zod.union([zod.string(), zod.null()]).optional(),
   api_key: zod.union([zod.string(), zod.null()]).optional(),
   assistant_id: zod.union([zod.string(), zod.null()]).optional(),
