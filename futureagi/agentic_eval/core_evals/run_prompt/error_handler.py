@@ -351,7 +351,7 @@ def _is_backend_key_error(exc: BaseException) -> bool:
     )
 
 
-def is_provider_auth_error(exception: Exception) -> bool:
+def is_provider_auth_error(exception: BaseException) -> bool:
     """Whether any error in the chain is a provider authentication failure.
 
     Checked before anything is logged or re-raised, so the caller can keep
@@ -402,7 +402,7 @@ def reraised_provider_error(message: str, source: BaseException) -> Exception:
     return err
 
 
-def _log_caught_error(label: str, root_exc: Exception, is_auth: bool) -> None:
+def _log_caught_error(label: str, root_exc: BaseException, is_auth: bool) -> None:
     if is_auth:
         status_code = getattr(root_exc, "status_code", None)
         _logger.error(

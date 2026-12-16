@@ -477,8 +477,10 @@ def dispatch_managed_request(
     )
     data = response.json()
     if isinstance(data, dict):
-        headers = getattr(response, "headers", None)
-        cost_header = headers.get("x-agentcc-cost") if headers is not None else None
+        resp_headers = getattr(response, "headers", None)
+        cost_header = (
+            resp_headers.get("x-agentcc-cost") if resp_headers is not None else None
+        )
         if cost_header is not None:
             try:
                 data["_agentcc_cost"] = float(cost_header)

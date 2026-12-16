@@ -551,6 +551,7 @@ async def fetch_verified_client_call_data(
                         success=False,
                         error="Client call discovery requires the verified start time.",
                     )
+                raw_ended_at = stored_primary.get("endedAt")
                 our_call_data = FAGICallData(
                     call_id=str(call.id),
                     call_type=CallType(input.call_type),
@@ -582,11 +583,7 @@ async def fetch_verified_client_call_data(
                     ended_at=(
                         call.ended_at.isoformat()
                         if call.ended_at
-                        else (
-                            stored_primary.get("endedAt")
-                            if isinstance(stored_primary.get("endedAt"), str)
-                            else None
-                        )
+                        else (raw_ended_at if isinstance(raw_ended_at, str) else None)
                     ),
                     duration_seconds=call.duration_seconds or 0.0,
                     cost=call.cost_cents / 100.0 if call.cost_cents else 0.0,
