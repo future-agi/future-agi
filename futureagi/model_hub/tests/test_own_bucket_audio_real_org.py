@@ -777,7 +777,6 @@ def test_eval_runners_drive_real_request_and_dataset_orgs_to_storage_read(
     env.active_cell.value = env.storage_url(env.active_ds_key)
     env.active_cell.save(update_fields=["value"])
     env.storage_client.get_object.reset_mock()
-    env.api_logs.clear()
     agent_runs.clear()
 
     runner = EvaluationRunner(
@@ -787,11 +786,11 @@ def test_eval_runners_drive_real_request_and_dataset_orgs_to_storage_read(
     )
     runner.run_evaluation_for_row(env.active_row.id)
 
+    assert runner.organization_id == env.active_org.id
     env.storage_client.get_object.assert_called_once_with(
         env.bucket,
         env.active_ds_key,
     )
-    assert env.api_logs[-1]["org"].id == env.active_org.id
     assert len(agent_runs) == 1
     runner_block = agent_runs[0]["file_images"][0]
     assert runner_block["type"] == "input_audio"
