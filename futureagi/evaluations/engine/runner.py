@@ -20,7 +20,11 @@ from typing import Any
 import structlog
 
 from evaluations.constants import FUTUREAGI_EVAL_TYPES
-from evaluations.engine.formatting import extract_raw_result, format_eval_value
+from evaluations.engine.formatting import (
+    MissingEvalResult,
+    extract_raw_result,
+    format_eval_value,
+)
 from evaluations.engine.instance import create_eval_instance
 from evaluations.engine.params import prepare_run_params
 from evaluations.engine.registry import get_eval_class
@@ -40,6 +44,9 @@ class EvalRequest:
     organization_id: str | None = None
     workspace_id: str | None = None
     version_number: int | None = None  # Specific template version
+    use_working_copy: bool = (
+        False  # Grade from live template row without resolving a version
+    )
 
     # Advanced options
     config_overrides: dict = field(default_factory=dict)  # Extra config for instance
@@ -47,6 +54,19 @@ class EvalRequest:
         False  # If True, inputs are passed directly as run_params
     )
     criteria_override: str | None = None  # Override criteria text
+
+    # Internal caller context, not input data or template configuration.
+    # sdk.utils.evaluations._run_protect (SDK v1 / gateway guardrails) opts in.
+    # SDK new-eval (_run_eval) and tracer span/trace/session callers keep False.
+    # Both paths use Protect models and call_type, so those cannot distinguish
+    # runtime verdicts from evaluation grades.
+    protect_runtime: bool = False
+
+    def __post_init__(self) -> None:
+        if self.use_working_copy and self.version_number is not None:
+            raise ValueError(
+                "Cannot specify version_number when use_working_copy=True."
+            )
 
 
 @dataclass
@@ -72,6 +92,77 @@ class EvalResult:
     # can emit billing events without having to hold the instance themselves).
     cost: dict | None = None
     token_usage: dict | None = None
+    # The evaluator that ran, for callers that bill by evaluator type: a Jev
+    # run bills as Jev whatever model name TypeSafe reports.
+    evaluator: Any = field(default=None, repr=False, compare=False)
+
+
+_PROTECT_CALL_TYPES = ("protect", "protect_flash")
+_PROTECT_VERDICTS = ("passed", "failed")
+PROTECT_NO_VERDICT_REASON = (
+    "Protect returned no verdict for this rule, so the result is Failed."
+)
+
+
+def _is_empty_value(value) -> bool:
+    if value is None:
+        return True
+    if isinstance(value, str):
+        return not value.strip()
+    if isinstance(value, (list, tuple, dict)):
+        return not value
+    return False
+
+
+def _protect_runtime_verdict(value, response, eval_template):
+    """Give a guardrail run (protect_runtime) a Passed / Failed verdict.
+
+    A Protect run records its label in the failure flag, whatever output type
+    the template declares; a choices template (such as tone) has no choice
+    data, so formatting alone leaves no value. Use the label in that case.
+    A run with no verdict at all fails closed with an explanation instead of
+    returning an empty output. Updates ``response`` reason and output type to
+    match the returned value.
+    """
+    metadata = response.get("metadata")
+    failure = response.get("failure")
+    is_protect = (
+        isinstance(metadata, dict) and metadata.get("call_type") in _PROTECT_CALL_TYPES
+    )
+    if isinstance(value, str) and value.strip().lower() in _PROTECT_VERDICTS:
+        # A Protect pass counts only when the reply carried a readable
+        # verdict; a parse default (or a flipped default) is not a verdict.
+        if (
+            is_protect
+            and value.strip().lower() == "passed"
+            and metadata.get("verdict_readable") is not True
+        ):
+            response["reason"] = PROTECT_NO_VERDICT_REASON
+            return "Failed"
+        return value
+
+    if is_protect and isinstance(failure, bool):
+        response["output"] = "Pass/Fail"
+        if failure:
+            return "Failed"
+        # A pass counts only when the reply carried a readable verdict; a
+        # parse default (or a flipped default) is not a verdict.
+        if metadata.get("verdict_readable") is True:
+            return "Passed"
+        response["reason"] = PROTECT_NO_VERDICT_REASON
+        return "Failed"
+
+    if _is_empty_value(value):
+        logger.warning(
+            "protect_runtime_no_verdict",
+            template=getattr(eval_template, "name", None),
+            output_type=response.get("output"),
+        )
+        response["output"] = "Pass/Fail"
+        response["reason"] = PROTECT_NO_VERDICT_REASON
+        return "Failed"
+
+    return value
 
 
 def run_eval(request: EvalRequest) -> EvalResult:
@@ -92,8 +183,34 @@ def run_eval(request: EvalRequest) -> EvalResult:
     Raises:
         ValueError: If eval_type_id is missing or evaluator class not found
     """
+    from evaluations.engine import instance as instance_module
+    from evaluations.engine.version_switch import build_from_version_enabled
+    from model_hub.services.eval_template_as_of import (
+        is_template_version_copy,
+        template_as_of_version,
+    )
+
     eval_template = request.eval_template
-    eval_type_id = eval_template.config.get("eval_type_id")
+    resolved_version_kwargs: dict[str, Any] = {}
+    if (
+        build_from_version_enabled()
+        and not request.use_working_copy
+        and not is_template_version_copy(eval_template)
+    ):
+        org = None
+        if request.organization_id:
+            from accounts.models.organization import Organization
+
+            org = Organization.objects.filter(id=request.organization_id).first()
+        elif getattr(eval_template, "organization", None):
+            org = eval_template.organization
+        resolved_version = instance_module.resolve_version(
+            eval_template, request.version_number, org
+        )
+        eval_template = template_as_of_version(eval_template, resolved_version)
+        resolved_version_kwargs["resolved_version"] = resolved_version
+
+    eval_type_id = (eval_template.config or {}).get("eval_type_id")
 
     if not eval_type_id:
         raise ValueError(
@@ -123,6 +240,8 @@ def run_eval(request: EvalRequest) -> EvalResult:
         workspace_id=request.workspace_id,
         version_number=request.version_number,
         is_futureagi=is_futureagi,
+        use_working_copy=request.use_working_copy,
+        **resolved_version_kwargs,
     )
 
     # Use criteria from request if provided, else from instance creation
@@ -160,18 +279,47 @@ def run_eval(request: EvalRequest) -> EvalResult:
 
     run_params = preprocess_inputs(eval_template.name, run_params)
 
-    # 4. Execute
+    # 4. Execute. Caller context chooses an explicit entry point; it never
+    # becomes a mapped input or an override on a reusable evaluator instance.
     start_time = time.time()
-    raw_result = eval_instance.run(**run_params)
+    if eval_type_id == "AgentEvaluator" and request.protect_runtime:
+        raw_result = eval_instance.run_protect_runtime(run_params)
+    else:
+        raw_result = eval_instance.run(**run_params)
     end_time = time.time()
 
     # 5. Extract and format
-    response = extract_raw_result(raw_result, eval_template)
+    if request.protect_runtime:
+        try:
+            response = extract_raw_result(raw_result, eval_template)
+        except MissingEvalResult:
+            # Protect is a fail-closed guardrail: an empty runtime result must
+            # yield a Failed verdict via _protect_runtime_verdict rather than 500.
+            template_config = getattr(eval_template, "config", None) or {}
+            response = {
+                "data": None,
+                "failure": None,
+                "reason": None,
+                "runtime": None,
+                "model": None,
+                "metrics": None,
+                "metadata": None,
+                "output": template_config.get("output", "score"),
+            }
+    else:
+        response = extract_raw_result(raw_result, eval_template)
     response["start_time"] = start_time
     response["end_time"] = end_time
     response["duration"] = end_time - start_time
 
-    value = format_eval_value(response, eval_template)
+    formatter = getattr(eval_instance, "format_result", None)
+    value = (
+        formatter(response, eval_template)
+        if callable(formatter)
+        else format_eval_value(response, eval_template)
+    )
+    if request.protect_runtime:
+        value = _protect_runtime_verdict(value, response, eval_template)
 
     logger.info(
         "eval_executed",
@@ -196,4 +344,5 @@ def run_eval(request: EvalRequest) -> EvalResult:
         duration=end_time - start_time,
         cost=getattr(eval_instance, "cost", None),
         token_usage=getattr(eval_instance, "token_usage", None),
+        evaluator=eval_instance,
     )

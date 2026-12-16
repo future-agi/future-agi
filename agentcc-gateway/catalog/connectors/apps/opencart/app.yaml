@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "opencart"
+version: "1.0.0"
+name: "OpenCart"
+description: "Open-source PHP online store platform exposing product catalogs, carts, vouchers, and orders."
+vendor:
+  name: "OpenCart"
+  domains:
+    - "opencart.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "open-source-ecommerce"
+  - "storefront"
+  - "retail"
+tags:
+  - "opencart"
+  - "storefront"
+  - "catalog"
+  - "orders"
+docsUrl: "https://docs.opencart.com/en-gb/system/users/api/"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.opencart.com/en-gb/system/users/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

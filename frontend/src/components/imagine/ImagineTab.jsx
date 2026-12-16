@@ -19,14 +19,51 @@ import Iconify from "src/components/iconify";
 import { enqueueSnackbar } from "notistack";
 import { useCreateSavedView } from "src/api/project/saved-views";
 import useImagineStore from "./useImagineStore";
-import useFalconStore from "src/sections/falcon-ai/store/useFalconStore";
+import { createFalconStore } from "src/sections/falcon-ai/store/useFalconStore";
 import WidgetCanvas from "./WidgetCanvas";
 import ImagineChatPanel from "./ImagineChatPanel";
 import SuggestedPrompts from "./SuggestedPrompts";
-import { consolidateAnalysisPrompts } from "./consolidatePrompts";
+import {
+  consolidateAnalysisPrompts,
+  stripTraceContent,
+} from "./consolidatePrompts";
+import { showsInView } from "./widgetOrigin";
+
+// Applies one Falcon widget event to a tab's widgets. A widget whose content
+// comes with the event is stamped with the trace and project its request was
+// sent for (`source`); an update that leaves the content in place keeps the
+// content's stamp.
+function applyWidgetEvent(widgets, data, source) {
+  const action = data?.action || "add";
+  const stamp = (widget) => ({ ...widget, _source: source });
+  if (action === "replace_all") {
+    return (data.widgets || (data.widget ? [data.widget] : [])).map(stamp);
+  }
+  const incoming = data?.widget;
+  if (!incoming) return widgets;
+  if (action === "remove") {
+    return widgets.filter((w) => w.id !== incoming.id);
+  }
+  if (action === "update") {
+    return widgets.map((w) => {
+      if (w.id !== incoming.id) return w;
+      const updated = { ...w, ...incoming };
+      return "config" in incoming
+        ? stamp(updated)
+        : { ...updated, _source: w._source };
+    });
+  }
+  // Add, or replace the widget with the same id
+  const next = stamp(incoming);
+  return widgets.some((w) => w.id === next.id)
+    ? widgets.map((w) => (w.id === next.id ? next : w))
+    : [...widgets, next];
+}
+
+// Falcon's messages are read per panel via chatRef.current.getMessages().
 
 /**
- * Imagine with Falcon — horizontal split tab inside the trace detail drawer.
+ * Imagine with AI — horizontal split tab inside the trace detail drawer.
  * Left: Widget canvas (rendered visualizations)
  * Right: Falcon chat panel (toggleable)
  */
@@ -42,37 +79,92 @@ export default function ImagineTab({
   entityType = "trace",
   suggestedPrompts,
 }) {
-  const widgets = useImagineStore((s) => s.widgets);
-  const replaceAll = useImagineStore((s) => s.replaceAll);
+  // Each tab keeps its own widgets, so two drawers open at once never show
+  // each other's. A saved view is known by its id; an unsaved draft by the
+  // reset that started it.
+  const draftId = useImagineStore((s) => s.draftId);
+  const viewKey = savedViewId ?? `draft-${draftId}`;
+  // A draft another open tab is showing is that tab's: this one starts empty.
+  const viewWidgets = () => {
+    if (savedViewId) return savedWidgets ?? [];
+    const { viewOwners, getDraft } = useImagineStore.getState();
+    if (viewOwners[viewKey]?.mounted) return [];
+    return getDraft(draftId) ?? [];
+  };
+  const [widgets, setWidgets] = useState(viewWidgets);
+  const [shownViewKey, setShownViewKey] = useState(viewKey);
+  // Install the opened view's widgets, an empty view's included, in the same
+  // render that opens it, so its analysis never runs on the previous view's.
+  if (shownViewKey !== viewKey) {
+    setShownViewKey(viewKey);
+    setWidgets(viewWidgets());
+  }
   const [chatWidth, setChatWidth] = useState(360);
   const [showChat, setShowChat] = useState(!readOnly);
 
   const chatRef = useRef(null);
+  // Each ImagineTab owns an isolated Falcon store so opening or toggling chat
+  // preserves its own thread and never mutates the global Falcon sidebar.
+  const panelStore = useMemo(() => createFalconStore(), []);
   const { mutate: createSavedView, isPending: isSaving } =
     useCreateSavedView(projectId);
 
-  // Load saved widgets when tab changes (savedViewId changes)
-  const prevViewIdRef = useRef(savedViewId);
+  // This tab's claim on its view's requests (see useImagineStore.viewOwners),
+  // and whether it holds the view's own token or, opened beside another tab
+  // showing the same view, one of its own.
+  const [owner, setOwner] = useState({
+    viewKey: null,
+    token: null,
+    ownsView: false,
+  });
   useEffect(() => {
-    const viewChanged = savedViewId !== prevViewIdRef.current;
-    prevViewIdRef.current = savedViewId;
+    const { claimViewOwner, releaseViewOwner } = useImagineStore.getState();
+    const token = claimViewOwner(viewKey);
+    const holdsView =
+      useImagineStore.getState().viewOwners[viewKey]?.token === token;
+    setOwner({ viewKey, token, ownsView: holdsView });
+    return () => releaseViewOwner(viewKey, token);
+  }, [viewKey]);
+  // The claim is the previous view's in the render that opens another view,
+  // until this tab claims the one it opened.
+  const requestOwner = owner.viewKey === viewKey ? owner.token : null;
+  const ownsView = owner.viewKey === viewKey && owner.ownsView;
 
-    if (savedWidgets?.length && (viewChanged || widgets.length === 0)) {
-      replaceAll(savedWidgets);
+  // An unsaved draft survives its host remounting this tab.
+  useEffect(() => {
+    if (!savedViewId && ownsView) {
+      useImagineStore.getState().keepDraft(draftId, widgets);
     }
-    if (savedConversationId) {
-      useImagineStore.getState().setConversationId(savedConversationId);
-    }
+  }, [savedViewId, draftId, widgets, ownsView]);
+
+  // What this view shows and saves: one rule for both, so a save never writes
+  // a widget the view did not show. See widgetOrigin.showsInView.
+  const shownWidgets = useMemo(
+    () =>
+      widgets.filter((widget) =>
+        showsInView(widget, {
+          traceId,
+          projectId,
+          saved: Boolean(savedViewId),
+        }),
+      ),
+    [widgets, traceId, projectId, savedViewId],
+  );
+
+  // A saved view brings its own conversation, or none, so chatting on it
+  // never continues another view's thread. A draft's is set by reset() and
+  // its chat.
+  useEffect(() => {
     if (savedViewId) {
-      useImagineStore.getState().setSavedViewId(savedViewId);
+      useImagineStore.getState().setConversationId(savedConversationId ?? null);
     }
-  }, [
-    savedViewId,
-    savedWidgets,
-    savedConversationId,
-    widgets.length,
-    replaceAll,
-  ]);
+  }, [savedViewId, savedConversationId]);
+
+  // Falcon's widgets for a request this tab's chat sent, with the trace and
+  // project that request was sent for.
+  const handleWidgetRender = useCallback((data, source) => {
+    setWidgets((prev) => applyWidgetEvent(prev, data, source));
+  }, []);
 
   // Handle prompt chip selection — sends directly to chat
   const handlePromptSelect = useCallback((text) => {
@@ -111,21 +203,29 @@ export default function ImagineTab({
   const [saveAnchorEl, setSaveAnchorEl] = useState(null);
   const [saveName, setSaveName] = useState("");
 
+  // Messages from this tab's own chat store, or none while it holds another
+  // conversation, so a save never folds another view's chat into its prompts.
+  const getOwnMessages = useCallback(() => {
+    const { currentConversationId, messages } = panelStore.getState();
+    const own = useImagineStore.getState().conversationId;
+    return own && own === currentConversationId ? messages : [];
+  }, [panelStore]);
+
   // Auto-generate a name from widget titles + first user message
   const suggestedName = useMemo(() => {
-    const titles = widgets.map((w) => w.title).filter(Boolean);
+    const titles = shownWidgets.map((w) => w.title).filter(Boolean);
     if (titles.length) {
       return titles.slice(0, 3).join(", ");
     }
-    const messages = useFalconStore.getState().messages;
+    const messages = getOwnMessages();
     const firstUserMsg = messages.find((m) => m.role === "user")?.content;
     if (firstUserMsg) return firstUserMsg;
     return `Imagine View — ${new Date().toLocaleDateString()}`;
-  }, [widgets]);
+  }, [shownWidgets, getOwnMessages]);
 
   const handleSaveClick = useCallback(
     (e) => {
-      if (!widgets.length) {
+      if (!shownWidgets.length) {
         enqueueSnackbar("Nothing to save — build some visualizations first", {
           variant: "info",
         });
@@ -134,7 +234,7 @@ export default function ImagineTab({
       setSaveName(suggestedName);
       setSaveAnchorEl(e.currentTarget);
     },
-    [widgets, suggestedName],
+    [shownWidgets, suggestedName],
   );
 
   const handleSaveConfirm = useCallback(() => {
@@ -145,9 +245,17 @@ export default function ImagineTab({
       setSaveAnchorEl(null);
       return;
     }
+    if (!shownWidgets.length) {
+      enqueueSnackbar("Nothing to save — build some visualizations first", {
+        variant: "info",
+      });
+      setSaveAnchorEl(null);
+      return;
+    }
     const name = saveName.trim() || suggestedName;
-    const messages = useFalconStore.getState().messages;
-    const consolidatedWidgets = consolidateAnalysisPrompts(widgets, messages);
+    const consolidatedWidgets = stripTraceContent(
+      consolidateAnalysisPrompts(shownWidgets, getOwnMessages()),
+    );
 
     createSavedView(
       {
@@ -160,17 +268,25 @@ export default function ImagineTab({
         },
       },
       {
-        onSuccess: () => {
+        onSuccess: (res) => {
           enqueueSnackbar("View saved as new tab", { variant: "success" });
           setSaveAnchorEl(null);
-          onSaved?.();
+          // The new view's id, so the host can open it
+          onSaved?.(res?.data?.result?.id);
         },
         onError: () => {
           enqueueSnackbar("Failed to save view", { variant: "error" });
         },
       },
     );
-  }, [saveName, suggestedName, widgets, projectId, createSavedView, onSaved]);
+  }, [
+    saveName,
+    suggestedName,
+    shownWidgets,
+    projectId,
+    createSavedView,
+    onSaved,
+  ]);
 
   // Empty state with suggested prompts
   const emptyState = (
@@ -197,11 +313,15 @@ export default function ImagineTab({
           opacity: 0.8,
         }}
       >
-        <Iconify icon="mdi:creation" width={32} sx={{ color: "#fff" }} />
+        <Iconify
+          icon="solar:stars-minimalistic-linear"
+          width={32}
+          sx={{ color: "common.white" }}
+        />
       </Box>
 
-      <Typography fontSize={15} fontWeight={600} color="text.primary">
-        Imagine with Falcon
+      <Typography fontSize={12} fontWeight={600} color="text.primary">
+        Imagine with AI
       </Typography>
 
       <Typography
@@ -211,7 +331,7 @@ export default function ImagineTab({
         maxWidth={360}
         lineHeight={1.6}
       >
-        Describe what you want to see and Falcon will build interactive
+        Describe what you want to see and AI will build interactive
         visualizations from your trace data — charts, tables, graphs, anything.
       </Typography>
 
@@ -249,7 +369,7 @@ export default function ImagineTab({
         {/* Save View */}
         <ButtonBase
           onClick={handleSaveClick}
-          disabled={isSaving || !widgets.length}
+          disabled={isSaving || !shownWidgets.length}
           sx={{
             display: "inline-flex",
             alignItems: "center",
@@ -259,16 +379,16 @@ export default function ImagineTab({
             borderRadius: "4px",
             border: "1px solid",
             borderColor: "border.hover",
-            fontSize: 11,
+            fontSize: 12,
             fontWeight: 500,
-            color: widgets.length ? "text.primary" : "text.disabled",
+            color: shownWidgets.length ? "text.primary" : "text.disabled",
             "&:hover": {
               bgcolor: "action.hover",
               borderColor: "border.active",
             },
           }}
         >
-          <Iconify icon="mdi:content-save-outline" width={14} />
+          <Iconify icon="solar:diskette-linear" width={14} />
           {isSaving ? "Saving..." : "Save View"}
         </ButtonBase>
 
@@ -284,17 +404,17 @@ export default function ImagineTab({
             borderRadius: "4px",
             border: "1px solid",
             borderColor: showChat ? "primary.main" : "divider",
-            fontSize: 11,
+            fontSize: 12,
             fontWeight: 500,
             color: showChat ? "primary.main" : "text.secondary",
-            bgcolor: showChat ? "rgba(123,86,219,0.04)" : "transparent",
+            bgcolor: showChat ? "action.hover" : "transparent",
             "&:hover": {
-              bgcolor: showChat ? "rgba(123,86,219,0.08)" : "action.hover",
+              bgcolor: showChat ? "action.selected" : "action.hover",
             },
           }}
         >
-          <Iconify icon="mdi:creation" width={14} />
-          Falcon
+          <Iconify icon="solar:stars-minimalistic-linear" width={14} />
+          Chat
         </ButtonBase>
       </Box>
 
@@ -311,11 +431,13 @@ export default function ImagineTab({
         {/* Widget Canvas — takes remaining space */}
         <Box sx={{ flex: 1, minWidth: 0, overflow: "hidden" }}>
           <WidgetCanvas
-            widgets={widgets}
+            widgets={shownWidgets}
             traceData={traceData}
             emptyState={emptyState}
-            chatRef={chatRef}
             traceId={traceId}
+            projectId={projectId}
+            savedViewId={savedViewId}
+            onSaveView={!savedViewId ? handleSaveClick : undefined}
           />
         </Box>
 
@@ -361,11 +483,18 @@ export default function ImagineTab({
 
             {/* Chat panel */}
             <Box sx={{ width: chatWidth, flexShrink: 0, overflow: "hidden" }}>
+              {/* One panel per view: replies to a request from the
+                  previous view never reach this one */}
               <ImagineChatPanel
+                key={viewKey}
+                viewKey={viewKey}
+                requestOwner={requestOwner}
                 ref={chatRef}
+                store={panelStore}
                 traceId={traceId}
                 projectId={projectId}
                 entityType={entityType}
+                onWidgetRender={handleWidgetRender}
               />
             </Box>
           </>
@@ -382,11 +511,8 @@ export default function ImagineTab({
         slotProps={{
           paper: {
             sx: {
-              width: 280,
-              borderRadius: "4px",
-              border: "1px solid",
-              borderColor: "divider",
-              boxShadow: "1px 1px 12px 10px rgba(0,0,0,0.04)",
+              width: 320,
+              borderRadius: "8px",
               p: 1,
               mt: 0.5,
             },
@@ -396,7 +522,7 @@ export default function ImagineTab({
         <Box sx={{ px: 0.5, py: 0.25 }}>
           <Typography
             sx={{
-              fontSize: 14,
+              fontSize: 12,
               fontWeight: 600,
               color: "text.primary",
               fontFamily: "'IBM Plex Sans', sans-serif",
@@ -406,7 +532,7 @@ export default function ImagineTab({
           </Typography>
           <Typography
             sx={{
-              fontSize: 11,
+              fontSize: 12,
               color: "text.secondary",
               fontFamily: "'IBM Plex Sans', sans-serif",
               mt: 0.25,
@@ -431,7 +557,7 @@ export default function ImagineTab({
             autoFocus
             InputProps={{
               sx: {
-                fontSize: 13,
+                fontSize: 12,
                 fontFamily: "'IBM Plex Sans', sans-serif",
                 borderRadius: "4px",
               },
@@ -455,14 +581,8 @@ export default function ImagineTab({
             variant="outlined"
             onClick={() => setSaveAnchorEl(null)}
             sx={{
-              textTransform: "none",
-              fontSize: 12,
-              fontWeight: 500,
               borderColor: "divider",
               color: "text.primary",
-              borderRadius: "2px",
-              px: 2,
-              py: 0.25,
             }}
           >
             Cancel
@@ -473,13 +593,7 @@ export default function ImagineTab({
             onClick={handleSaveConfirm}
             disabled={!saveName.trim() || isSaving}
             sx={{
-              textTransform: "none",
-              fontSize: 12,
-              fontWeight: 500,
               fontFamily: "'IBM Plex Sans', sans-serif",
-              borderRadius: "2px",
-              px: 2,
-              py: 0.25,
               ...(saveName.trim()
                 ? {}
                 : {

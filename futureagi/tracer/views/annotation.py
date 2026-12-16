@@ -3,7 +3,7 @@ import json
 import structlog
 from django.contrib.auth import get_user_model
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import F, Q
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.decorators import action
@@ -25,10 +25,15 @@ from tfc.utils.api_contracts import (
     validated_request,
 )
 from tfc.utils.api_serializers import ApiErrorResponseSerializer
+from tfc.utils.base_viewset import (
+    no_rows_q,
+    reads_every_workspace,
+    withholds_workspace_rows,
+)
 from tfc.utils.general_methods import GeneralMethods
 from tracer.models.observation_span import ObservationSpan
 from tracer.models.project import Project
-from tracer.models.span_notes import SpanNotes
+from tracer.models.span_notes import SpanNotes, span_notes_readable_in
 from tracer.serializers.annotation import (
     BulkAnnotationRequestSerializer,
     BulkAnnotationResponseSerializer,
@@ -60,6 +65,9 @@ def _project_workspace_scope_q(request, project_prefix="project__"):
     organization = _get_request_organization(request)
     scope = Q(**{f"{project_prefix}organization": organization})
 
+    if not workspace and withholds_workspace_rows(request):
+        # A request that reads no workspace rows reads no project.
+        return no_rows_q()
     if workspace:
         workspace_field = f"{project_prefix}workspace"
         if getattr(workspace, "is_default", False):
@@ -84,6 +92,9 @@ def _annotation_label_workspace_scope_q(request):
     organization = _get_request_organization(request)
     scope = Q(organization=organization)
 
+    if not workspace and withholds_workspace_rows(request):
+        # A request that reads no workspace rows reads no label.
+        return no_rows_q()
     if workspace:
         if getattr(workspace, "is_default", False):
             scope &= (
@@ -93,6 +104,10 @@ def _annotation_label_workspace_scope_q(request):
             )
         else:
             scope &= Q(workspace=workspace)
+    elif not reads_every_workspace(request):
+        # No workspace resolved: only an organization Admin or Owner reads
+        # the organization's labels; anyone else matches nothing.
+        scope &= Q(pk__in=[])
 
     return scope
 
@@ -173,6 +188,9 @@ class TraceAnnotationView(ModelViewSet):
         params: dict = {"organization_id": str(organization.id)}
 
         workspace = getattr(request, "workspace", None)
+        if not workspace and withholds_workspace_rows(request):
+            # A request that reads no workspace rows reads no annotation.
+            return []
         if workspace:
             params["workspace_id"] = str(workspace.id)
             if getattr(workspace, "is_default", False):
@@ -347,6 +365,8 @@ class TraceAnnotationView(ModelViewSet):
 
         queryset = Score.objects.filter(
             _project_workspace_scope_q(request, "observation_span__project__"),
+            Q(tracer_project_id__isnull=True)
+            | Q(tracer_project_id=F("observation_span__project_id")),
             **query_params,
         )
 
@@ -442,6 +462,7 @@ class TraceAnnotationView(ModelViewSet):
         notes = (
             SpanNotes.objects.filter(
                 _project_workspace_scope_q(request, "span__project__"),
+                span_notes_readable_in(_get_request_organization(request)),
                 span_id=observation_span_id,
             )
             .select_related("created_by_user")
@@ -558,11 +579,13 @@ class BulkAnnotationView(APIView):
             for record in records
             if record.get("observation_span_id")
         ]
+        # Primary: SDK clients annotate spans they exported a moment ago, which
+        # a lagging replica may not have yet ("Span not found" drops the record).
         span_map = {
             str(span.id): span
-            for span in ObservationSpan.objects.select_related(
-                "project", "project__workspace"
-            ).filter(
+            for span in ObservationSpan.objects.using("default")
+            .select_related("project", "project__workspace")
+            .filter(
                 _project_workspace_scope_q(request),
                 id__in=span_ids,
             )
@@ -609,9 +632,15 @@ class BulkAnnotationView(APIView):
                     observation_span_id=span_id,
                     label_id=label_id,
                 )
+            # Only scores in the default review context match: ones not yet
+            # attached to a queue item, or attached to a default queue's item.
+            # A score on another queue's item belongs to that queue's review.
             existing_duplicates = Score.objects.filter(
                 _project_workspace_scope_q(request, "observation_span__project__"),
+                Q(tracer_project_id__isnull=True)
+                | Q(tracer_project_id=F("observation_span__project_id")),
                 tuple_filter,
+                Q(queue_item__isnull=True) | Q(queue_item__queue__is_default=True),
                 annotator_id=current_user_id,
                 organization=organization,
                 deleted=False,
@@ -636,6 +665,7 @@ class BulkAnnotationView(APIView):
         if note_keys:
             existing_notes = SpanNotes.objects.filter(
                 _project_workspace_scope_q(request, "span__project__"),
+                span_notes_readable_in(organization),
                 span_id__in=[k[0] for k in note_keys],
                 created_by_annotator=current_user_id,
                 notes__in=[k[2] for k in note_keys],
@@ -662,7 +692,9 @@ class BulkAnnotationView(APIView):
         seen_keys = set()
         note_seen = set()
 
-        caller_org = getattr(request.user, "organization", None)
+        # The organization authentication resolved for this request, which is
+        # the one spans and labels were scoped to in the prefetch.
+        caller_org = _get_request_organization(request)
 
         with transaction.atomic():
             for idx, record in enumerate(records, start=1):
@@ -918,7 +950,29 @@ class BulkAnnotationView(APIView):
         if duplicate_key in existing_key_set:
             # Update existing Score
             existing_obj = existing_key_map[duplicate_key]
+            if existing_obj.value != value_fields:
+                # Keep the superseded value, stamped with when it was last set.
+                existing_obj.value_history = Score.appended_value_history(
+                    existing_obj.value,
+                    existing_obj.value_history,
+                    existing_obj.updated_at or existing_obj.created_at,
+                )
+            from model_hub.utils.annotation_queue_helpers import (
+                span_source_trace_id,
+                tracer_project_id_for_source,
+            )
+
+            span_trace_id = span_source_trace_id("observation_span", span)
+            tracer_project_id = tracer_project_id_for_source("observation_span", span)
             existing_obj.value = value_fields
+            if span_trace_id and not existing_obj.trace_id:
+                existing_obj.trace_id = span_trace_id
+            if tracer_project_id and not existing_obj.tracer_project_id:
+                existing_obj.tracer_project_id = tracer_project_id
+            # The span loaded from the primary above: the save's queue
+            # step reads score.observation_span, and a lazy load would go
+            # to a replica that may not have a span exported moments ago.
+            existing_obj.observation_span = span
             warning = {
                 "record_index": idx,
                 "span_id": str(span.id),
@@ -940,6 +994,13 @@ class BulkAnnotationView(APIView):
         # already filters by ``organization`` for tenancy, and the
         # ``project`` FK is only used for DevelopAI scoping (which doesn't
         # apply to tracer-side annotations), so it's safe to leave NULL.
+        from model_hub.utils.annotation_queue_helpers import (
+            span_source_trace_id,
+            tracer_project_id_for_source,
+        )
+
+        span_trace_id = span_source_trace_id("observation_span", span)
+        tracer_project_id = tracer_project_id_for_source("observation_span", span)
         score = Score(
             observation_span=span,
             label=annotation_label,
@@ -949,7 +1010,8 @@ class BulkAnnotationView(APIView):
             score_source="human",
             organization=span.project.organization,
             workspace=getattr(request, "workspace", None) or span.project.workspace,
-            tracer_project_id=span.project_id,
+            **({"trace_id": span_trace_id} if span_trace_id else {}),
+            tracer_project_id=tracer_project_id,
         )
         return {
             "error": None,
@@ -1259,7 +1321,13 @@ class BulkAnnotationView(APIView):
                 obj.updated_at = timezone.now()
             Score.objects.bulk_update(
                 annotations_to_update,
-                ["value", "updated_at"],
+                [
+                    "value",
+                    "value_history",
+                    "trace_id",
+                    "tracer_project_id",
+                    "updated_at",
+                ],
             )
             annotations_updated = len(annotations_to_update)
 
@@ -1280,13 +1348,20 @@ class BulkAnnotationView(APIView):
                 )  # BulkAnnotationView only handles observation_span
                 key = (source_type, source_obj.pk if source_obj else None)
                 if key not in source_groups:
-                    source_groups[key] = {"source_obj": source_obj, "label_ids": []}
+                    source_groups[key] = {
+                        "source_obj": source_obj,
+                        "label_ids": [],
+                        "organization": score.organization,
+                    }
                 source_groups[key]["label_ids"].append(score.label_id)
 
             for (source_type, _), group in source_groups.items():
                 try:
                     _auto_create_queue_items_for_default_queues(
-                        source_type, group["source_obj"], group["label_ids"]
+                        source_type,
+                        group["source_obj"],
+                        group["label_ids"],
+                        organization=group["organization"],
                     )
                     _auto_complete_queue_items(source_type, group["source_obj"], user)
                 except Exception:

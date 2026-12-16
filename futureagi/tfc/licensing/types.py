@@ -89,6 +89,8 @@ class DenialReason(str, Enum):
 
     # Resolver/infrastructure failures
     RESOLVER_UNAVAILABLE = "RESOLVER_UNAVAILABLE"
+    PRODUCT_NOT_ADMITTED = "PRODUCT_NOT_ADMITTED"
+    PRODUCT_PAUSED = "PRODUCT_PAUSED"
 
     # Quota denials
     QUOTA_EXCEEDED = "QUOTA_EXCEEDED"
@@ -157,7 +159,11 @@ class LicenseSnapshot:
             return base
 
         # ACTIVE or GRACE — check active window then grace window.
-        if base == LicenseState.ACTIVE and self.expires_at and current >= self.expires_at:
+        if (
+            base == LicenseState.ACTIVE
+            and self.expires_at
+            and current >= self.expires_at
+        ):
             if self.grace_ends_at and current < self.grace_ends_at:
                 return LicenseState.GRACE
             return LicenseState.EXPIRED

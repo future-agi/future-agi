@@ -2,27 +2,26 @@ import React from "react";
 import {
   Box,
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
-  IconButton,
   Typography,
   useTheme,
 } from "@mui/material";
+import { ClosableDialog } from "src/components/custom-dialog";
 import PropTypes from "prop-types";
-import Iconify from "src/components/iconify";
 import SvgColor from "src/components/svg-color";
 
 const DeleteConfirmation = ({ open, onClose, onConfirm }) => {
   const theme = useTheme();
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
       onClose={onClose}
       aria-labelledby="delete-dialog"
       fullWidth
-      maxWidth="xs"
+      maxWidth={false}
+      PaperProps={{ sx: { maxWidth: 400 } }}
     >
       <DialogTitle
         id="delete-dialog"
@@ -52,19 +51,11 @@ const DeleteConfirmation = ({ open, onClose, onConfirm }) => {
             <Typography
               variant="m3"
               color={"text.primary"}
-              fontWeight={"fontWeightBold"}
+              fontWeight={"fontWeightSemiBold"}
             >
               Delete Alerts
             </Typography>
           </Box>
-          <IconButton onClick={onClose}>
-            <Iconify
-              icon="mdi:close"
-              width={24}
-              height={24}
-              color="text.primary"
-            />
-          </IconButton>
         </Box>
       </DialogTitle>
 
@@ -108,7 +99,7 @@ const DeleteConfirmation = ({ open, onClose, onConfirm }) => {
           </Typography>
         </Button>
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 };
 

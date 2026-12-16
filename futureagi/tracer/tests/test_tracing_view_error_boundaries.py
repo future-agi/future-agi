@@ -7,6 +7,7 @@ from unittest.mock import MagicMock
 
 import pytest
 from clickhouse_driver.errors import NetworkError, ServerException
+from structlog.testing import capture_logs
 
 from tracer.models.project import Project
 from tracer.models.trace import Trace
@@ -212,7 +213,11 @@ def _voice_list_call(monkeypatch, exc):
         trace_view, "TraceVoiceCallListQuerySerializer", lambda **_kwargs: serializer
     )
     monkeypatch.setattr(
-        trace_view.Project.objects, "get", lambda *_args, **_kwargs: object()
+        trace_view,
+        "request_project_queryset",
+        lambda _request, **_kwargs: SimpleNamespace(
+            filter=lambda **_f: SimpleNamespace(first=lambda: object())
+        ),
     )
     monkeypatch.setattr(trace_view, "V2AnalyticsQueryService", MagicMock)
     monkeypatch.setattr(
@@ -619,7 +624,7 @@ def test_graph_boundaries_keep_known_filter_validation_at_400(
     assert "private" not in str(response.data)
 
 
-def _trace_detail_call(monkeypatch, exc):
+def _trace_detail_call(monkeypatch, exc, query=None):
     from tracer.services.clickhouse.v2.query_builders.trace_detail import (
         TraceDetailHandlerV2,
     )
@@ -628,6 +633,8 @@ def _trace_detail_call(monkeypatch, exc):
     monkeypatch.setattr(TraceDetailHandlerV2, "fetch", _raise(exc))
     monkeypatch.setattr("tracer.views.trace.V2AnalyticsQueryService", object)
     request = SimpleNamespace()
+    if query is not None:
+        request.validated_query_data = query
     view = TraceView()
     view.request = request
     return unwrap(TraceView.retrieve)(view, request, pk="trace-1")
@@ -687,17 +694,20 @@ def test_detail_boundaries_preserve_typed_unavailable_response(
     ],
     ids=["trace", "span"],
 )
-def test_detail_boundaries_preserve_not_found_bad_request(
-    monkeypatch, call_boundary, exc
-):
+def test_detail_boundaries_return_not_found(monkeypatch, call_boundary, exc):
     response = call_boundary(monkeypatch, exc)
 
-    assert response.status_code == 400
+    assert response.status_code == 404
 
 
 @pytest.mark.unit
 @pytest.mark.parametrize(
-    "call_boundary", [_trace_detail_call, _span_detail_call], ids=["trace", "span"]
+    ("call_boundary", "assert_response"),
+    [
+        (_trace_detail_call, _assert_sanitized_500),
+        (_span_detail_call, _assert_sanitized_400),
+    ],
+    ids=["trace", "span"],
 )
 @pytest.mark.parametrize(
     "exc",
@@ -707,12 +717,111 @@ def test_detail_boundaries_preserve_not_found_bad_request(
     ],
     ids=["runtime", "code-47"],
 )
-def test_detail_boundaries_preserve_sanitized_400_for_query_defects(
-    monkeypatch, call_boundary, exc
+def test_detail_boundaries_preserve_sanitized_status_for_query_defects(
+    monkeypatch, call_boundary, assert_response, exc
 ):
     response = call_boundary(monkeypatch, exc)
 
-    _assert_sanitized_400(response)
+    assert_response(response)
+
+
+def _events_named(events, name):
+    return [event for event in events if event.get("event") == name]
+
+
+def _trace_not_found_body():
+    from tfc.utils.error_codes import get_error_message
+    from tfc.utils.general_methods import GeneralMethods
+
+    message = f"error retrieving trace {get_error_message('ERROR_GETTING_TRACE')}"
+    return GeneralMethods().not_found(message).data
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("exc", "scope"),
+    [
+        (Trace.DoesNotExist("scope_empty"), "scope_empty"),
+        (Trace.DoesNotExist("scope_searched"), "scope_searched"),
+        (Trace.DoesNotExist(), "unspecified"),
+        (Trace.DoesNotExist("Trace matching query does not exist."), "unspecified"),
+    ],
+    ids=["empty-scope", "searched-scope", "bare", "free-text"],
+)
+def test_trace_detail_not_found_logs_outcome_and_keeps_response(
+    monkeypatch, exc, scope
+):
+    with capture_logs() as events:
+        response = _trace_detail_call(monkeypatch, exc)
+
+    assert response.status_code == 404
+    assert response.data == _trace_not_found_body()
+    assert _events_named(events, "trace_detail_not_found") == [
+        {
+            "event": "trace_detail_not_found",
+            "log_level": "info",
+            "trace_id": "trace-1",
+            "outcome": "not_found",
+            "scope": scope,
+            "project_pinned": False,
+            "run_scoped": False,
+        }
+    ]
+
+
+@pytest.mark.unit
+def test_trace_detail_not_found_log_records_only_scope_flags(monkeypatch):
+    execution_id = "22222222-2222-4222-8222-222222222222"
+    with capture_logs() as events:
+        response = _trace_detail_call(
+            monkeypatch,
+            Trace.DoesNotExist("scope_searched"),
+            query={"project_id": PROJECT_ID, "test_execution_id": execution_id},
+        )
+
+    assert response.status_code == 404
+    assert response.data == _trace_not_found_body()
+    [event] = _events_named(events, "trace_detail_not_found")
+    assert event["project_pinned"] is True
+    assert event["run_scoped"] is True
+    assert PROJECT_ID not in str(event)
+    assert execution_id not in str(event)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("exc", "event_name", "log_level", "outcome", "status_code"),
+    [
+        (
+            RuntimeError("private detail compiler invariant"),
+            "trace_detail_request_failed",
+            "error",
+            "server_error",
+            500,
+        ),
+        (
+            TraceDetailReadUnavailable("read_budget_exceeded"),
+            "trace_detail_bounded_read_incomplete",
+            "warning",
+            "unavailable",
+            503,
+        ),
+    ],
+    ids=["server-error", "unavailable"],
+)
+def test_trace_detail_failure_logs_carry_outcome(
+    monkeypatch, exc, event_name, log_level, outcome, status_code
+):
+    with capture_logs() as events:
+        response = _trace_detail_call(monkeypatch, exc)
+
+    assert response.status_code == status_code
+    assert "private" not in str(response.data)
+    [event] = _events_named(events, event_name)
+    assert event["log_level"] == log_level
+    assert event["outcome"] == outcome
+    assert event["trace_id"] == "trace-1"
+    assert _events_named(events, "trace_detail_not_found") == []
 
 
 def _eval_name_call(monkeypatch, exc):
@@ -741,6 +850,8 @@ def _eval_detail_call(monkeypatch, exc):
     from tracer.views import observation_span as span_view
 
     config_manager = MagicMock()
+    # The view reads the config on the primary: .using("default").filter(...)
+    config_manager.using.return_value = config_manager
     config_manager.filter.return_value.values.return_value.first.return_value = {
         "project_id": PROJECT_ID
     }
@@ -908,6 +1019,8 @@ def test_eval_detail_uses_direct_write_v2_service(monkeypatch):
     from tracer.views import observation_span as span_view
 
     config_manager = MagicMock()
+    # The view reads the config on the primary: .using("default").filter(...)
+    config_manager.using.return_value = config_manager
     config_manager.filter.return_value.values.return_value.first.return_value = {
         "project_id": PROJECT_ID
     }

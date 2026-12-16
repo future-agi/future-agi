@@ -1,5 +1,10 @@
 /* eslint-disable react/prop-types */
-import { Box, Button, Stack, Typography } from "@mui/material";
+import {
+  LIST_PAGE_PX,
+  LIST_PAGE_PT,
+} from "src/sections/common/ux/listPageLayout";
+import { ROW_HEIGHT } from "src/theme/sizes";
+import { Box, Button, Tooltip, Typography } from "@mui/material";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { formatDistanceToNow } from "date-fns";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
@@ -8,13 +13,17 @@ import { useNavigate } from "react-router-dom";
 
 import Iconify from "src/components/iconify";
 import SvgColor from "src/components/svg-color";
+import PageHeader from "src/components/page-header";
+import ListToolbar from "src/components/list-toolbar";
 import FormSearchField from "src/components/FormSearchField/FormSearchField";
 import { DataTable, DataTablePagination } from "src/components/data-table";
+import AgentTypeFilter from "src/components/scenarios/AgentTypeFilter";
 import DeleteScenarioDialog from "src/components/scenarios/DeleteScenarioDialog";
 import EditScenarioDialog from "src/components/scenarios/EditScenarioDialog";
 import ScenarioActionMenu from "src/components/scenarios/ScenariosActionMenu";
 import { getChipConfig } from "src/components/scenarios/CustomCellRenderers/ChipCellRenderer";
 import ScenarioStatusChip from "src/components/scenarios/CustomCellRenderers/ScenarioStatusCellRenderer";
+import ListLoadError from "src/sections/common/ux/ListLoadError";
 import { isScenarioInProgress } from "src/utils/scenarioStatus";
 
 import { useAuthContext } from "src/auth/hooks";
@@ -39,7 +48,7 @@ function ChipCell({ getValue }) {
         gap: 0.5,
         border: "1px solid",
         borderColor: "divider",
-        borderRadius: 0.25,
+        borderRadius: "4px",
         px: 1.5,
         py: 0.25,
       }}
@@ -68,14 +77,14 @@ function CreatedAtCell({ value }) {
 
   if (!value) {
     return (
-      <Typography variant="body2" sx={{ fontSize: 13, color: "text.disabled" }}>
+      <Typography variant="body2" sx={{ fontSize: 12, color: "text.disabled" }}>
         -
       </Typography>
     );
   }
   try {
     return (
-      <Typography variant="body2" sx={{ fontSize: 13 }}>
+      <Typography variant="body2" sx={{ fontSize: 12 }}>
         {formatDistanceToNow(new Date(value), { addSuffix: true })}
       </Typography>
     );
@@ -92,6 +101,8 @@ function Scenarios() {
   const queryClient = useQueryClient();
 
   const [searchQuery, setSearchQuery] = useState("");
+  // "" lists every agent type; "voice" or "text" lists one.
+  const [agentType, setAgentType] = useState("");
   const [page, setPage] = useState(0);
   const [pageSize, setPageSize] = useState(25);
 
@@ -102,18 +113,21 @@ function Scenarios() {
 
   const debouncedSearchQuery = useDebounce(searchQuery.trim(), 500);
 
-  const { data, isLoading } = useQuery({
-    queryKey: ["scenarios", page, pageSize, debouncedSearchQuery],
+  const { data, isLoading, isError, error, refetch } = useQuery({
+    queryKey: ["scenarios", page, pageSize, debouncedSearchQuery, agentType],
     queryFn: () =>
       axios.get(endpoints.scenarios.list, {
         params: {
           page: page + 1,
           limit: pageSize,
           search: debouncedSearchQuery,
+          ...(agentType && { agent_type: agentType }),
         },
       }),
     select: (d) => d.data,
     keepPreviousData: true,
+    // The page shows its own error with Try again: no second toast.
+    meta: { errorHandled: true },
     refetchInterval: (query) => {
       const results = query?.state?.data?.data?.results ?? [];
       const hasInProgress = results.some((s) =>
@@ -126,8 +140,17 @@ function Scenarios() {
   const items = useMemo(() => data?.results ?? [], [data]);
   const total = data?.count ?? 0;
 
-  const showEmptyScreen =
-    !isLoading && data && total === 0 && debouncedSearchQuery === "";
+  // The first-run screen is only for a workspace with no scenarios at all. A
+  // search or agent type that matches nothing keeps the toolbar, so it can be
+  // changed back.
+  const hasFilters = debouncedSearchQuery !== "" || agentType !== "";
+  const showEmptyScreen = !isLoading && data && total === 0 && !hasFilters;
+
+  // A narrower list can have fewer pages than the one being shown.
+  const handleAgentTypeChange = useCallback((value) => {
+    setAgentType(value);
+    setPage(0);
+  }, []);
 
   const handleRowClick = useCallback(
     (row) => {
@@ -195,7 +218,7 @@ function Scenarios() {
         size: 140,
         enableSorting: false,
         cell: ({ getValue }) => (
-          <Typography variant="body2" sx={{ fontSize: 13 }}>
+          <Typography variant="body2" sx={{ fontSize: 12 }}>
             {getValue() ?? "-"}
           </Typography>
         ),
@@ -261,7 +284,10 @@ function Scenarios() {
         sx={{
           backgroundColor: "background.paper",
           height: "100%",
-          p: 2,
+          // The Agents page's 24 px gutter.
+          px: LIST_PAGE_PX,
+          pt: LIST_PAGE_PT,
+          pb: 3,
           display: "flex",
           flexDirection: "column",
           gap: 1.5,
@@ -269,122 +295,107 @@ function Scenarios() {
           minHeight: 0,
         }}
       >
+        <PageHeader
+          title="Scenarios"
+          description="Write or generate the conversations your agent is tested on: who calls, what they want and how it can go."
+          sx={{ mb: 0 }}
+          actions={
+            <>
+              <Button
+                variant="outlined"
+                size="small"
+                startIcon={<SvgColor src="/assets/icons/ic_docs_single.svg" />}
+                component="a"
+                href="https://docs.futureagi.com/docs/simulation/concepts/scenarios"
+                target="_blank"
+              >
+                View docs
+              </Button>
+              {!showEmptyScreen && (
+                <Tooltip
+                  title={isError ? "The scenarios list didn't load." : ""}
+                >
+                  <span>
+                    <Button
+                      variant="contained"
+                      color="primary"
+                      size="small"
+                      startIcon={<Iconify width={16} icon="solar:add-linear" />}
+                      disabled={
+                        isError ||
+                        !RolePermission.SIMULATION_AGENT[PERMISSIONS.CREATE][
+                          role
+                        ]
+                      }
+                      onClick={handleAddScenario}
+                    >
+                      Add scenario
+                    </Button>
+                  </span>
+                </Tooltip>
+              )}
+            </>
+          }
+        />
         {showEmptyScreen ? (
-          <SimulationScenarioEmptyScreen />
+          <SimulationScenarioEmptyScreen underHeader />
         ) : (
           <>
-            {/* Header */}
-            <Box
-              sx={{
-                display: "flex",
-                justifyContent: "space-between",
-                alignItems: "center",
-                gap: 2,
-              }}
-            >
-              <Stack spacing={0.25}>
-                <Typography
-                  color="text.primary"
-                  typography="m2"
-                  fontWeight="fontWeightSemiBold"
-                >
-                  Scenarios
-                </Typography>
-                <Typography
-                  typography="s1"
-                  color="text.primary"
-                  fontWeight="fontWeightRegular"
-                >
-                  Define the test cases, customer profiles, and conversation
-                  flows that your AI agent will encounter during simulations
-                </Typography>
-              </Stack>
-              <Box sx={{ display: "flex", gap: 1.5 }}>
-                <Button
-                  variant="outlined"
+            {/* Search & agent type filter: not while the read failed */}
+            {!isError && (
+              <ListToolbar flexWrap="wrap" rowGap={1} sx={{ pt: 0, pb: 0 }}>
+                <FormSearchField
                   size="small"
+                  placeholder="Search"
                   sx={{
-                    color: "text.primary",
-                    borderColor: "divider",
-                    px: 1.5,
-                    height: 38,
+                    minWidth: "250px",
+                    "& .MuiOutlinedInput-root": { height: "30px" },
                   }}
-                  startIcon={
-                    <SvgColor src="/assets/icons/ic_docs_single.svg" />
-                  }
-                  component="a"
-                  href="https://docs.futureagi.com/docs/simulation/concepts/scenarios"
-                  target="_blank"
-                >
-                  View Docs
-                </Button>
-                <Button
-                  variant="contained"
-                  color="primary"
-                  sx={{ px: 3, borderRadius: "4px", height: 38 }}
-                  startIcon={
-                    <Iconify
-                      icon="octicon:plus-24"
-                      sx={{ width: 20, height: 20 }}
-                    />
-                  }
-                  disabled={
-                    !RolePermission.SIMULATION_AGENT[PERMISSIONS.CREATE][role]
-                  }
-                  onClick={handleAddScenario}
-                >
-                  <Typography typography="s1" fontWeight="fontWeightMedium">
-                    Add Scenario
-                  </Typography>
-                </Button>
-              </Box>
-            </Box>
-
-            {/* Search */}
-            <Box
-              sx={{
-                display: "flex",
-                justifyContent: "space-between",
-                alignItems: "center",
-              }}
-            >
-              <FormSearchField
-                size="small"
-                placeholder="Search"
-                sx={{
-                  minWidth: "250px",
-                  "& .MuiOutlinedInput-root": { height: "30px" },
-                }}
-                searchQuery={searchQuery}
-                onChange={(e) => {
-                  setSearchQuery(e.target.value);
-                  setPage(0);
-                }}
-              />
-            </Box>
+                  searchQuery={searchQuery}
+                  onChange={(e) => {
+                    setSearchQuery(e.target.value);
+                    setPage(0);
+                  }}
+                />
+                <AgentTypeFilter
+                  value={agentType}
+                  onChange={handleAgentTypeChange}
+                />
+              </ListToolbar>
+            )}
 
             {/* Table */}
-            <DataTable
-              columns={columns}
-              data={items}
-              isLoading={isLoading}
-              rowCount={total}
-              onRowClick={handleRowClick}
-              getRowId={(row) => row.id}
-              rowHeight={44}
-              emptyMessage="No scenarios found"
-            />
+            {isError ? (
+              <ListLoadError
+                thing="scenarios"
+                error={error}
+                onRetry={() => refetch()}
+              />
+            ) : (
+              <>
+                <DataTable
+                  columns={columns}
+                  data={items}
+                  isLoading={isLoading}
+                  rowCount={total}
+                  onRowClick={handleRowClick}
+                  getRowId={(row) => row.id}
+                  rowHeight={ROW_HEIGHT.default}
+                  emptyMessage="No scenarios found"
+                />
 
-            <DataTablePagination
-              page={page}
-              pageSize={pageSize}
-              total={total}
-              onPageChange={setPage}
-              onPageSizeChange={(size) => {
-                setPageSize(size);
-                setPage(0);
-              }}
-            />
+                <DataTablePagination
+                  page={page}
+                  pageSize={pageSize}
+                  total={total}
+                  onPageChange={setPage}
+                  onPageSizeChange={(size) => {
+                    setPageSize(size);
+                    setPage(0);
+                  }}
+                />
+              </>
+            )}
           </>
         )}
       </Box>

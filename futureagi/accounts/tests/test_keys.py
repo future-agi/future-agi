@@ -19,6 +19,13 @@ SECRET_KEYS_URL = "/accounts/key/get_secret_keys/"
 # unrelated system key in the same org cannot change the expected sequence.
 SEEDED_NAMES = ["alpha-key", "mike-key", "zulu-key"]
 
+# Ids of the rows created by the ``tied_keys`` fixture, in ascending order.
+TIED_KEY_IDS = [
+    uuid.UUID("00000000-0000-4000-8000-000000000001"),
+    uuid.UUID("00000000-0000-4000-8000-000000000002"),
+    uuid.UUID("00000000-0000-4000-8000-000000000003"),
+]
+
 
 def _assert_unknown_field(response, field_name):
     assert response.status_code == status.HTTP_400_BAD_REQUEST
@@ -35,7 +42,9 @@ def _metadata(response):
 
 def _seeded_order(response):
     """Key names from the response, restricted to the seeded fixture rows."""
-    return [row["key_name"] for row in _rows(response) if row["key_name"] in SEEDED_NAMES]
+    return [
+        row["key_name"] for row in _rows(response) if row["key_name"] in SEEDED_NAMES
+    ]
 
 
 @pytest.fixture
@@ -75,6 +84,27 @@ def seeded_keys(db, user, organization):
         )
         keys.append(key)
     return keys
+
+
+@pytest.fixture
+def tied_keys(db, user, organization):
+    """Three ``user``-type keys with fixed ids, created middle, high, low.
+
+    Neither the creation order nor its reverse is ascending by id, so a list
+    whose ties are not broken by id does not return ``TIED_KEY_IDS`` in order.
+    """
+    from accounts.models.user import OrgApiKey
+
+    for key_id in (TIED_KEY_IDS[1], TIED_KEY_IDS[2], TIED_KEY_IDS[0]):
+        OrgApiKey.objects.create(
+            id=key_id,
+            name=f"tied-{key_id.int}-key",
+            api_key=f"api-tied-{uuid.uuid4().hex[:8]}",
+            secret_key=f"secret-tied-{uuid.uuid4().hex[:8]}",
+            organization=organization,
+            type="user",
+            user=user,
+        )
 
 
 @pytest.fixture
@@ -417,12 +447,30 @@ class TestGetSecretKeysPagination:
         self, auth_client, seeded_keys
     ):
         """The frontend sends current_page_index; the view accepts both spellings."""
-        via_alias = auth_client.get(f"{SECRET_KEYS_URL}?current_page_index=1&page_size=2")
+        via_alias = auth_client.get(
+            f"{SECRET_KEYS_URL}?current_page_index=1&page_size=2"
+        )
         via_legacy = auth_client.get(f"{SECRET_KEYS_URL}?page_number=1&page_size=2")
 
         assert via_alias.status_code == status.HTTP_200_OK
         assert _metadata(via_alias)["page_number"] == 1
         assert _rows(via_alias) == _rows(via_legacy)
+
+    @pytest.mark.parametrize("sort_order", ["asc", "desc"])
+    def test_tied_sort_values_have_stable_order_across_pages(
+        self, auth_client, tied_keys, sort_order
+    ):
+        """Equal sort values use the key ID to determine the page boundary."""
+        actual_ids = []
+        for page in range(2):
+            response = auth_client.get(
+                f"{SECRET_KEYS_URL}?search=tied-&sort_field=type"
+                f"&sort_order={sort_order}&page_size=2&page_number={page}"
+            )
+            assert response.status_code == status.HTTP_200_OK
+            actual_ids.extend(str(row["id"]) for row in _rows(response))
+
+        assert actual_ids == [str(key_id) for key_id in TIED_KEY_IDS]
 
     def test_empty_result_returns_zeroed_metadata(self, auth_client):
         """The short-circuit branch still reports the requested page settings."""
@@ -486,7 +534,9 @@ class TestGetSecretKeysSorting:
 
     def test_sort_by_key_name_asc(self, auth_client, seeded_keys):
         """Ascending name order is actually applied."""
-        response = auth_client.get(f"{SECRET_KEYS_URL}?sort_field=keyName&sort_order=asc")
+        response = auth_client.get(
+            f"{SECRET_KEYS_URL}?sort_field=keyName&sort_order=asc"
+        )
 
         assert response.status_code == status.HTTP_200_OK
         assert _seeded_order(response) == SEEDED_NAMES
@@ -612,6 +662,9 @@ class TestGetSecretKeysRowContent:
             "created_at",
             "enabled",
             "type",
+            "can_switch",
+            "expires_at",
+            "is_expired",
         }
 
 
@@ -722,6 +775,24 @@ class TestIngestKeysStayOffTheKeysPage:
         _assert_unknown_field(response, "type")
         assert OrgApiKey.all_objects.filter(organization=organization).count() == before
         assert not OrgApiKey.all_objects.filter(name="Smuggled Ingest Key").exists()
+
+    def test_generate_secret_key_cannot_create_a_system_key(
+        self, auth_client, organization
+    ):
+        from accounts.models.user import OrgApiKey
+
+        systems = OrgApiKey.all_objects.filter(organization=organization, type="system")
+        before = systems.count()
+
+        response = auth_client.post(
+            "/accounts/key/generate_secret_key/",
+            {"key_name": "Requested System Key", "type": "system"},
+            format="json",
+        )
+
+        _assert_unknown_field(response, "type")
+        assert systems.count() == before
+        assert not OrgApiKey.all_objects.filter(name="Requested System Key").exists()
 
     def test_generate_secret_key_creates_a_user_key(self, auth_client, user):
         from accounts.models.user import OrgApiKey
@@ -952,3 +1023,293 @@ class TestGetKeysViewResponse:
         # Should have created a system key
         data = response.json()
         assert data.get("data") is not None
+
+
+@pytest.mark.integration
+@pytest.mark.api
+class TestSecretKeyExpiry:
+    """Optional ``expires_at`` on key creation, in the list, and at auth time."""
+
+    def _create(self, auth_client, name, **extra):
+        return auth_client.post(
+            "/accounts/key/generate_secret_key/",
+            {"key_name": name, **extra},
+            format="json",
+        )
+
+    def _row(self, auth_client, key_id):
+        response = auth_client.get(SECRET_KEYS_URL)
+        assert response.status_code == status.HTTP_200_OK
+        return next(row for row in _rows(response) if str(row["id"]) == str(key_id))
+
+    def test_create_without_expiry_never_expires(self, auth_client):
+        from accounts.models.user import OrgApiKey
+
+        response = self._create(auth_client, "No Expiry Key")
+
+        assert response.status_code == status.HTTP_200_OK
+        result = response.json()["result"]
+        assert result["expires_at"] is None
+        assert OrgApiKey.objects.get(id=result["key_id"]).expires_at is None
+
+    def test_create_with_null_expiry_never_expires(self, auth_client):
+        response = self._create(auth_client, "Null Expiry Key", expires_at=None)
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.json()["result"]["expires_at"] is None
+
+    def test_create_with_future_expiry_stores_it(self, auth_client):
+        from accounts.models.user import OrgApiKey
+
+        expires_at = (timezone.now() + timedelta(days=30)).replace(microsecond=0)
+
+        response = self._create(
+            auth_client, "Future Expiry Key", expires_at=expires_at.isoformat()
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        result = response.json()["result"]
+        assert result["expires_at"] is not None
+        assert OrgApiKey.objects.get(id=result["key_id"]).expires_at == expires_at
+
+    @pytest.mark.parametrize("offset", [timedelta(days=-1), timedelta(0)])
+    def test_create_rejects_expiry_not_in_future(self, auth_client, offset):
+        from accounts.models.user import OrgApiKey
+
+        expires_at = timezone.now() + offset
+
+        response = self._create(
+            auth_client, "Past Expiry Key", expires_at=expires_at.isoformat()
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "expires_at" in response.json()["details"]
+        assert not OrgApiKey.objects.filter(name="Past Expiry Key").exists()
+
+    def test_create_rejects_unparseable_expiry(self, auth_client):
+        response = self._create(auth_client, "Bad Expiry Key", expires_at="soon")
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "expires_at" in response.json()["details"]
+
+    def test_list_reports_expiry_state(self, auth_client, user, organization):
+        from accounts.models.user import OrgApiKey
+
+        future = timezone.now() + timedelta(days=7)
+        no_expiry = OrgApiKey.objects.create(
+            name="list-no-expiry", organization=organization, type="user", user=user
+        )
+        active = OrgApiKey.objects.create(
+            name="list-active",
+            organization=organization,
+            type="user",
+            user=user,
+            expires_at=future,
+        )
+        expired = OrgApiKey.objects.create(
+            name="list-expired",
+            organization=organization,
+            type="user",
+            user=user,
+            expires_at=timezone.now() - timedelta(days=1),
+        )
+
+        no_expiry_row = self._row(auth_client, no_expiry.id)
+        active_row = self._row(auth_client, active.id)
+        expired_row = self._row(auth_client, expired.id)
+
+        assert no_expiry_row["expires_at"] is None
+        assert no_expiry_row["is_expired"] is False
+        assert active_row["expires_at"] is not None
+        assert active_row["is_expired"] is False
+        assert expired_row["is_expired"] is True
+
+    def test_expired_key_is_rejected_with_distinct_code(
+        self, api_client, user, organization
+    ):
+        from accounts.models.user import OrgApiKey
+
+        key = OrgApiKey.objects.create(
+            name="auth-expired",
+            organization=organization,
+            type="user",
+            user=user,
+            expires_at=timezone.now() - timedelta(minutes=1),
+        )
+
+        response = api_client.get(
+            SECRET_KEYS_URL,
+            HTTP_X_API_KEY=key.api_key,
+            HTTP_X_SECRET_KEY=key.secret_key,
+        )
+
+        assert response.status_code == status.HTTP_401_UNAUTHORIZED
+        body = response.json()
+        assert body["code"] == "api_key_expired"
+        assert body["detail"] == "API key has expired"
+        key.refresh_from_db()
+        assert key.enabled is False
+
+        retry = api_client.get(
+            SECRET_KEYS_URL,
+            HTTP_X_API_KEY=key.api_key,
+            HTTP_X_SECRET_KEY=key.secret_key,
+        )
+        assert retry.status_code == status.HTTP_401_UNAUTHORIZED
+        assert retry.json()["code"] == "api_key_expired"
+
+    def test_enable_key_refuses_an_expired_key(self, auth_client, user, organization):
+        from accounts.models.user import OrgApiKey
+
+        key = OrgApiKey.objects.create(
+            name="enable-expired",
+            organization=organization,
+            type="user",
+            user=user,
+            enabled=False,
+            expires_at=timezone.now() - timedelta(days=1),
+        )
+
+        response = auth_client.post(
+            "/accounts/key/enable_key/", {"key_id": str(key.id)}, format="json"
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "expired" in response.json()["detail"]
+        key.refresh_from_db()
+        assert key.enabled is False
+
+    def test_unexpired_key_authenticates(self, api_client, user, organization):
+        from accounts.models.user import OrgApiKey
+
+        key = OrgApiKey.objects.create(
+            name="auth-not-expired",
+            organization=organization,
+            type="user",
+            user=user,
+            expires_at=timezone.now() + timedelta(days=1),
+        )
+
+        response = api_client.get(
+            SECRET_KEYS_URL,
+            HTTP_X_API_KEY=key.api_key,
+            HTTP_X_SECRET_KEY=key.secret_key,
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+
+
+def _scoped_call(view, method, path, user, organization, data=None):
+    """Call ``view`` the way authentication leaves a request: with the
+    organization it resolved recorded on it, ``None`` included."""
+    from rest_framework.test import APIRequestFactory, force_authenticate
+
+    factory = APIRequestFactory()
+    if data is None:
+        raw = getattr(factory, method)(path)
+    else:
+        raw = getattr(factory, method)(path, data, format="json")
+    raw.organization = organization
+    force_authenticate(raw, user=user)
+    return view(raw)
+
+
+@pytest.mark.integration
+@pytest.mark.api
+class TestKeysNeedTheRequestOrganization:
+    """Key routes act only on the organization the request was scoped to. A
+    request scoped to no organization is refused before any key is read,
+    created or changed."""
+
+    def _list(self, user, organization):
+        from accounts.views.keys import SecretKeyAPIViewSet
+
+        view = SecretKeyAPIViewSet.as_view({"get": "get_secret_keys"})
+        return _scoped_call(
+            view, "get", f"{SECRET_KEYS_URL}?search=scoped-key", user, organization
+        )
+
+    def test_list_reads_the_request_organization(self, user, organization):
+        from accounts.models.user import OrgApiKey
+
+        OrgApiKey.objects.create(
+            name="scoped-key", organization=organization, type="user", user=user
+        )
+
+        response = self._list(user, organization)
+
+        assert response.status_code == status.HTTP_200_OK
+        assert "scoped-key" in str(response.data)
+
+    def test_list_without_an_organization_is_refused(self, user, organization):
+        from accounts.models.user import OrgApiKey
+        from accounts.views.keys import NO_KEY_ORGANIZATION
+
+        OrgApiKey.objects.create(
+            name="scoped-key", organization=organization, type="user", user=user
+        )
+
+        response = self._list(user, None)
+
+        assert response.status_code == status.HTTP_403_FORBIDDEN
+        assert NO_KEY_ORGANIZATION in str(response.data)
+        assert "scoped-key" not in str(response.data)
+
+    def test_organization_key_without_an_organization_is_refused(
+        self, user, organization
+    ):
+        from accounts.models.user import OrgApiKey
+        from accounts.views.keys import CanReadOrganizationKey, GetKeysView
+
+        before = OrgApiKey.all_objects.filter(type="system").count()
+
+        response = _scoped_call(
+            GetKeysView.as_view(), "get", "/accounts/keys/", user, None
+        )
+
+        assert response.status_code == status.HTTP_403_FORBIDDEN
+        assert CanReadOrganizationKey.message in str(response.data)
+        assert OrgApiKey.all_objects.filter(type="system").count() == before
+
+    def test_organization_key_handler_without_an_organization_is_refused(
+        self, user, organization
+    ):
+        from types import SimpleNamespace
+
+        from accounts.models.user import OrgApiKey
+        from accounts.views.keys import NO_KEY_ORGANIZATION, GetKeysView
+
+        before = OrgApiKey.all_objects.filter(type="system").count()
+        request = SimpleNamespace(organization=None, user=user, headers={})
+
+        response = GetKeysView().get(request)
+
+        assert response.status_code == status.HTTP_403_FORBIDDEN
+        assert NO_KEY_ORGANIZATION in str(response.data)
+        assert OrgApiKey.all_objects.filter(type="system").count() == before
+
+    def test_delete_without_an_organization_is_refused(
+        self, mocker, user, organization
+    ):
+        from accounts.models.user import OrgApiKey
+        from accounts.views.keys import NO_KEY_ORGANIZATION, SecretKeyAPIViewSet
+
+        key = OrgApiKey.objects.create(
+            name="kept-key", organization=organization, type="user", user=user
+        )
+        revoke = mocker.patch("accounts.views.keys._publish_key_revocation")
+
+        response = _scoped_call(
+            SecretKeyAPIViewSet.as_view({"delete": "delete_secret_key"}),
+            "delete",
+            "/accounts/key/delete_secret_key/",
+            user,
+            None,
+            data={"key_id": str(key.id)},
+        )
+
+        assert response.status_code == status.HTTP_403_FORBIDDEN
+        assert NO_KEY_ORGANIZATION in str(response.data)
+        revoke.assert_not_called()
+        key.refresh_from_db()
+        assert key.deleted is False

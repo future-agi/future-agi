@@ -1,3 +1,4 @@
+import EmptyContent from "src/components/empty-content";
 import {
   Box,
   Chip,
@@ -11,6 +12,7 @@ import {
   Button,
 } from "@mui/material";
 import { AgGridReact } from "ag-grid-react";
+import "src/utils/ag-grid-setup";
 import PropTypes from "prop-types";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import Iconify from "src/components/iconify";
@@ -62,7 +64,7 @@ export const StatusCellRenderer = (props) => {
         sx={{
           marginLeft: theme.spacing(1),
           color: theme.palette.error.main,
-          fontSize: "13px",
+          fontSize: "12px",
         }}
       >
         Error
@@ -89,12 +91,13 @@ export const StatusCellRenderer = (props) => {
   if (result.kind === "score") {
     const pct = result.score <= 1 ? result.score * 100 : result.score;
     return (
-      <Chip
-        variant="soft"
-        label={`${Math.round(pct)}%`}
-        size="small"
-        sx={chipSx(result.score)}
-      />
+      <Typography
+        variant="body2"
+        color="text.primary"
+        sx={{ fontVariantNumeric: "tabular-nums" }}
+      >
+        {`${Math.round(pct)}%`}
+      </Typography>
     );
   }
 
@@ -152,7 +155,7 @@ StatusCellRenderer.propTypes = {
 const EXPERIMENT_DRAWER_THEME_PARAMS = {
   headerColumnBorder: { width: "0px" },
   headerBackgroundColor: "background.paper",
-  fontSize: "14px",
+  fontSize: "12px",
 };
 
 export default function ExperimentDetailDrawerContent({
@@ -177,11 +180,11 @@ export default function ExperimentDetailDrawerContent({
   const [activeTab, setActiveTab] = useState("");
   const [isDragging, setIsDragging] = useState(false);
   const [openDetailRow, setOpenDetailRow] = useState(null);
-  // Grid rows carry the API's `row_id`; rows the drawer fetched are `rowId`.
-  const rowId = row?.row_id ?? row?.rowId;
+  // Grid rows carry row_id (the rows API); rowId is the older client key.
+  const rowIdValue = row?.row_id ?? row?.rowId;
   const handleCopyRowId = () => {
-    if (!rowId) return;
-    copyToClipboard(rowId);
+    if (!rowIdValue) return;
+    copyToClipboard(rowIdValue);
     enqueueSnackbar("Copied to clipboard", { variant: "success" });
   };
   const [showDescription, setShowDescription] = useState(false);
@@ -294,17 +297,7 @@ export default function ExperimentDetailDrawerContent({
   }, [showDescription, row]);
   // Custom overlay for empty evaluation data
   const CustomNoRowsOverlay = () => (
-    <Box
-      sx={{
-        padding: 2,
-        textAlign: "center",
-        color: "text.primary",
-        fontSize: 14,
-        fontWeight: 400,
-      }}
-    >
-      No Evaluations Applied
-    </Box>
+    <EmptyContent title="No Evaluations Applied" />
   );
 
   // Default column configuration for AG Grid
@@ -609,10 +602,10 @@ export default function ExperimentDetailDrawerContent({
           }}
         >
           <Box sx={{ display: "flex", alignItems: "center", gap: "12px" }}>
-            <Typography variant="m3" fontWeight={700} color="text.primary">
+            <Typography variant="m3" fontWeight={600} color="text.primary">
               Experiments
             </Typography>
-            <ShowComponent condition={!!rowId}>
+            <ShowComponent condition={!!rowIdValue}>
               <Box
                 sx={{
                   border: "1px solid",
@@ -631,7 +624,7 @@ export default function ExperimentDetailDrawerContent({
                   color="text.primary"
                   noWrap
                 >
-                  Row ID: {rowId}
+                  Row ID: {rowIdValue}
                 </Typography>
                 <SvgColor
                   src="/assets/icons/ic_copy.svg"
@@ -653,11 +646,15 @@ export default function ExperimentDetailDrawerContent({
               <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
                 <SvgColor
                   src="/icons/datasets/diff_pencil.svg"
-                  sx={{ height: "16px", width: "16px", color: "red.500" }}
+                  sx={{
+                    height: "16px",
+                    width: "16px",
+                    color: "status.danger.fg",
+                  }}
                 />
                 <Typography
                   variant="s3"
-                  color="red.500"
+                  color="status.danger.fg"
                   fontWeight={"fontWeightRegular"}
                 >
                   Missing Text
@@ -666,11 +663,15 @@ export default function ExperimentDetailDrawerContent({
               <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
                 <SvgColor
                   src="/icons/datasets/diff_pencil.svg"
-                  sx={{ height: "16px", width: "16px", color: "green.500" }}
+                  sx={{
+                    height: "16px",
+                    width: "16px",
+                    color: "status.success.fg",
+                  }}
                 />
                 <Typography
                   variant="s3"
-                  color="green.500"
+                  color="status.success.fg"
                   fontWeight={"fontWeightRegular"}
                 >
                   New Text
@@ -727,7 +728,7 @@ export default function ExperimentDetailDrawerContent({
               >
                 <Iconify
                   width={16}
-                  icon="material-symbols:info-outline-rounded"
+                  icon="solar:info-circle-linear"
                   sx={{ color: "text.disabled", marginLeft: 0.5 }}
                 />
               </CustomTooltip>
@@ -755,7 +756,7 @@ export default function ExperimentDetailDrawerContent({
                 sx={{
                   display: "flex",
                   alignItems: "center",
-                  color: "black.1000",
+                  color: "text.primary",
                   cursor: "pointer",
                 }}
               >
@@ -789,9 +790,6 @@ export default function ExperimentDetailDrawerContent({
               sx={{
                 border: "1px solid",
                 borderColor: "action.hover",
-                borderRadius: "4px",
-                py: "2px",
-                px: "16px",
                 "&.Mui-disabled": {
                   opacity: 0.4,
                 },
@@ -810,7 +808,7 @@ export default function ExperimentDetailDrawerContent({
                   color: "text.primary",
                   fontWeight: "fontWeightRegular",
                 }}
-                icon="material-symbols:expand-less-rounded"
+                icon="solar:alt-arrow-up-linear"
               />
             </LoadingButton>
             <LoadingButton
@@ -821,9 +819,6 @@ export default function ExperimentDetailDrawerContent({
               sx={{
                 border: "1px solid",
                 borderColor: "action.hover",
-                borderRadius: "4px",
-                py: "2px",
-                px: "16px",
                 "&.Mui-disabled": {
                   opacity: 0.4,
                 },
@@ -842,11 +837,11 @@ export default function ExperimentDetailDrawerContent({
                   color: "text.primary",
                   fontWeight: "fontWeightRegular",
                 }}
-                icon="material-symbols:expand-more-rounded"
+                icon="solar:alt-arrow-down-linear"
               />
             </LoadingButton>
             <IconButton onClick={onClose} size="small">
-              <Iconify icon="mingcute:close-line" />
+              <Iconify icon="solar:close-linear" />
             </IconButton>
           </Stack>
         </Box>

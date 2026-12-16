@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "anthropic"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/anthropic/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "x-api-key"
+      secret: true
+      label: "Anthropic API credential"
+      help: "Credential from your Anthropic developer dashboard."
+      helpUrl: "https://docs.anthropic.com/en/api/getting-started"
+  verify:
+    tool: "list_models"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.anthropic.com/en/api/getting-started"
+    format: "openapi-3"
+    sha256: "bb79c8b463465f932d8c945608361b3240329ff209f94e87ac93b4c23af6dd59"
+    licence: "Vendor API specification at anthropic.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.anthropic.com/en/api/getting-started"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

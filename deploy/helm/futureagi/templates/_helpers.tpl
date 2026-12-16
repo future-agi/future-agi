@@ -198,6 +198,29 @@ inline, else with the application keys. */}}
 {{- end -}}
 {{- end -}}
 
+{{/* Where CODE_EXECUTOR_API_TOKEN lives, as a futureagi.secretEnv dict in
+JSON: the chart's Secret when the chart generates it or it is given in
+secrets.extra, else secrets.existingSecret. Optional there, so an existing
+Secret without the key still starts every pod; code-executor then refuses
+every run until the key is added. */}}
+{{- define "futureagi.codeExecutorTokenRef" -}}
+{{- if or (hasKey (.Values.secrets.extra | default dict) "CODE_EXECUTOR_API_TOKEN") (not .Values.secrets.existingSecret) -}}
+{{- dict "name" "CODE_EXECUTOR_API_TOKEN" "secret" (include "futureagi.secretName" .) "key" "CODE_EXECUTOR_API_TOKEN" | toJson -}}
+{{- else -}}
+{{- dict "name" "CODE_EXECUTOR_API_TOKEN" "secret" .Values.secrets.existingSecret "key" "CODE_EXECUTOR_API_TOKEN" "optional" true | toJson -}}
+{{- end -}}
+{{- end -}}
+
+{{/* Where GATEWAY_POOL_MASTER_KEY lives: the chart's Secret when it is given
+inline, else with the application keys. */}}
+{{- define "futureagi.gatewayPoolSecretName" -}}
+{{- if .Values.secrets.gatewayPoolMasterKey -}}
+{{- include "futureagi.secretName" . -}}
+{{- else -}}
+{{- include "futureagi.appSecretName" . -}}
+{{- end -}}
+{{- end -}}
+
 {{/* env entry reading a Secret key: dict "name" "secret" "key" ["optional"]. */}}
 {{- define "futureagi.secretEnv" -}}
 - name: {{ .name }}
@@ -414,7 +437,7 @@ app and api fall back to the ingress hosts, otlp to the API host. */}}
 {{- end -}}
 {{- end -}}
 
-{{/* FI_COLLECTOR_PUBLIC_URL: the OTLP/HTTP base URL SDKs get as FI_BASE_URL.
+{{/* FI_COLLECTOR_PUBLIC_URL: the OTLP/HTTP base URL SDKs get as FI_TRACES_URL.
 Without a public one, the port-forward to localhost:4318 the notes print. */}}
 {{- define "futureagi.url.collectorPublic" -}}
 {{- include "futureagi.url.otlp" . | default "http://localhost:4318" -}}

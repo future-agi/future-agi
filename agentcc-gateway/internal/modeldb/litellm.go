@@ -4,17 +4,61 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"math"
+	"time"
 )
 
+const (
+	// BundledPricingAuditedDate is the ISO date (UTC) when litellm.json and
+	// frontierModelSpecs were last audited against vendor price cards.
+	BundledPricingAuditedDate = "2026-12-10"
+	// BundledPricingMaxAge is the maximum age allowed in CI before bundled
+	// model pricing data must be refreshed via scripts/update-litellm-pricing.sh.
+	BundledPricingMaxAge = 90 * 24 * time.Hour
+)
+
+// CheckBundledPricingFreshness returns an error if the bundled litellm.json
+// audit date is older than BundledPricingMaxAge at now (or malformed).
+func CheckBundledPricingFreshness(now time.Time) error {
+	audited, err := time.Parse(time.DateOnly, BundledPricingAuditedDate)
+	if err != nil {
+		return fmt.Errorf("invalid BundledPricingAuditedDate %q: %w", BundledPricingAuditedDate, err)
+	}
+	age := now.Sub(audited)
+	if age > BundledPricingMaxAge {
+		return fmt.Errorf("bundled litellm.json pricing audited %s is stale (%d days old, max %d days); refresh via scripts/update-litellm-pricing.sh",
+			BundledPricingAuditedDate, int(age/(24*time.Hour)), int(BundledPricingMaxAge/(24*time.Hour)))
+	}
+	return nil
+}
+
 type liteLLMEntry struct {
+	above200kRates
+	Input100k     *float64     `json:"input_cost_per_token_above_100k_tokens"`
+	Output100k    *float64     `json:"output_cost_per_token_above_100k_tokens"`
+	Read100k      *float64     `json:"cache_read_input_token_cost_above_100k_tokens"`
+	Write100k     *float64     `json:"cache_creation_input_token_cost_above_100k_tokens"`
+	HourWrite100k *float64     `json:"cache_creation_input_token_cost_above_1hr_above_100k_tokens"`
+	Tiers         []promptTier `json:"tiered_pricing"`
+
 	InputCostPerToken               float64  `json:"input_cost_per_token"`
 	OutputCostPerToken              float64  `json:"output_cost_per_token"`
-	CacheReadInputTokenCost         float64  `json:"cache_read_input_token_cost"`
+	CacheReadInputTokenCost         *float64 `json:"cache_read_input_token_cost"`
+	CacheWriteInputTokenCost        *float64 `json:"cache_creation_input_token_cost"`
+	HourWriteInputTokenCost         *float64 `json:"cache_creation_input_token_cost_above_1hr"`
 	InputCostPerTokenBatches        float64  `json:"input_cost_per_token_batches"`
 	OutputCostPerTokenBatches       float64  `json:"output_cost_per_token_batches"`
 	OutputCostPerImage              float64  `json:"output_cost_per_image"`
+	InputCostPerImage               float64  `json:"input_cost_per_image"`
 	InputCostPerSecond              float64  `json:"input_cost_per_second"`
 	InputCostPerCharacter           float64  `json:"input_cost_per_character"`
+	InputCostPerQuery               float64  `json:"input_cost_per_query"`
+	OCRCostPerPage                  float64  `json:"ocr_cost_per_page"`
+	OutputCostPerSecond             float64  `json:"output_cost_per_second"`
+	InputCostPerPixel               float64  `json:"input_cost_per_pixel"`
+	OutputCostPerPixel              float64  `json:"output_cost_per_pixel"`
+	InputCostPerImageToken          float64  `json:"input_cost_per_image_token"`
+	OutputCostPerImageToken         float64  `json:"output_cost_per_image_token"`
 	Provider                        string   `json:"litellm_provider"`
 	Mode                            string   `json:"mode"`
 	MaxInputTokens                  float64  `json:"max_input_tokens"`
@@ -22,19 +66,29 @@ type liteLLMEntry struct {
 	MaxTokens                       float64  `json:"max_tokens"`
 	DeprecationDate                 string   `json:"deprecation_date"`
 	SupportedRegions                []string `json:"supported_regions"`
-	SupportsFunctionCalling         bool     `json:"supports_function_calling"`
+	SupportsFunctionCalling         *bool    `json:"supports_function_calling"`
 	SupportsParallelFunctionCalling bool     `json:"supports_parallel_function_calling"`
-	SupportsVision                  bool     `json:"supports_vision"`
+	SupportsVision                  *bool    `json:"supports_vision"`
 	SupportsAudioInput              bool     `json:"supports_audio_input"`
 	SupportsAudioOutput             bool     `json:"supports_audio_output"`
 	SupportsPDFInput                bool     `json:"supports_pdf_input"`
-	SupportsResponseSchema          bool     `json:"supports_response_schema"`
+	SupportsResponseSchema          *bool    `json:"supports_response_schema"`
 	SupportsSystemMessages          bool     `json:"supports_system_messages"`
 	SupportsPromptCaching           bool     `json:"supports_prompt_caching"`
 	SupportsReasoning               bool     `json:"supports_reasoning"`
 }
 
-func parseLiteLLM(data []byte) (map[string]*ModelInfo, error) {
+// parseLiteLLM parses a LiteLLM-format catalogue. With strict, as for a
+// fetched catalogue, an entry that states no rate the gateway reads is skipped
+// instead of kept at zero: a download of the wrong shape must not price models
+// at zero. An explicit 0 is a stated rate (a free price).
+func parseLiteLLM(data []byte, strict ...bool) (map[string]*ModelInfo, error) {
+	isStrict := len(strict) > 0 && strict[0]
+	return loadLiteLLM(data, isStrict, nil)
+}
+
+// loadLiteLLM keeps zero-token declarations separate from the general model table.
+func loadLiteLLM(data []byte, strict bool, zero priceDeclarations) (map[string]*ModelInfo, error) {
 	var raw map[string]json.RawMessage
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return nil, fmt.Errorf("unmarshal litellm JSON: %w", err)
@@ -55,8 +109,26 @@ func parseLiteLLM(data []byte) (map[string]*ModelInfo, error) {
 			continue
 		}
 
+		if badRate(entry) {
+			slog.Warn("skipping litellm entry with a negative or invalid rate", "key", key)
+			skipped++
+			continue
+		}
+
+		if strict && !statesRate(rawEntry) {
+			skipped++
+			continue
+		}
+
 		mode := mapMode(entry.Mode)
 
+		if zero != nil && (mode == ModeChat || mode == ModeEmbedding) {
+			state := priceNonzero
+			if isZeroPricing(mode, entry) {
+				state = declaredPrice(rawEntry, nil)
+			}
+			zero[key] = priceDeclaration{raw: rawEntry, state: state, readRate: entry.CacheReadInputTokenCost}
+		}
 		if isZeroPricing(mode, entry) {
 			skipped++
 			continue
@@ -76,25 +148,41 @@ func parseLiteLLM(data []byte) (map[string]*ModelInfo, error) {
 			Pricing: PricingInfo{
 				InputPerToken:       entry.InputCostPerToken,
 				OutputPerToken:      entry.OutputCostPerToken,
-				CachedInputPerToken: entry.CacheReadInputTokenCost,
+				CachedInputPerToken: rateOr(entry.CacheReadInputTokenCost, 0),
+				cachedInputSet:      entry.CacheReadInputTokenCost != nil,
+				writeRate:           entry.CacheWriteInputTokenCost,
+				hourWriteRate:       entry.HourWriteInputTokenCost,
+				tiers:               entry.promptTiers(),
 				BatchInputPerToken:  entry.InputCostPerTokenBatches,
 				BatchOutputPerToken: entry.OutputCostPerTokenBatches,
 				OutputPerImage:      entry.OutputCostPerImage,
+				InputPerImage:       entry.InputCostPerImage,
 				InputPerSecond:      entry.InputCostPerSecond,
 				InputPerCharacter:   entry.InputCostPerCharacter,
+				InputPerQuery:       entry.InputCostPerQuery,
+				PerPage:             entry.OCRCostPerPage,
+				OutputPerSecond:     entry.OutputCostPerSecond,
+				InputPerPixel:       entry.InputCostPerPixel,
+				OutputPerPixel:      entry.OutputCostPerPixel,
+				InputPerImageToken:  entry.InputCostPerImageToken,
+				OutputPerImageToken: entry.OutputCostPerImageToken,
 			},
 			Capabilities: CapabilityFlags{
-				FunctionCalling:   entry.SupportsFunctionCalling,
+				FunctionCalling:   stated(entry.SupportsFunctionCalling),
 				ParallelToolCalls: entry.SupportsParallelFunctionCalling,
-				Vision:            entry.SupportsVision,
+				Vision:            stated(entry.SupportsVision),
 				AudioInput:        entry.SupportsAudioInput,
 				AudioOutput:       entry.SupportsAudioOutput,
 				PDFInput:          entry.SupportsPDFInput,
 				Streaming:         mode == ModeChat,
-				ResponseSchema:    entry.SupportsResponseSchema,
+				ResponseSchema:    stated(entry.SupportsResponseSchema),
 				SystemMessages:    entry.SupportsSystemMessages,
 				PromptCaching:     entry.SupportsPromptCaching,
 				Reasoning:         entry.SupportsReasoning,
+
+				FunctionCallingUnstated: entry.SupportsFunctionCalling == nil,
+				VisionUnstated:          entry.SupportsVision == nil,
+				ResponseSchemaUnstated:  entry.SupportsResponseSchema == nil,
 			},
 			DeprecationDate: entry.DeprecationDate,
 			Regions:         entry.SupportedRegions,
@@ -107,13 +195,18 @@ func parseLiteLLM(data []byte) (map[string]*ModelInfo, error) {
 	return models, nil
 }
 
+// stated reports a capability flag the table states as true.
+func stated(flag *bool) bool {
+	return flag != nil && *flag
+}
+
 func mapMode(s string) ModelMode {
 	switch s {
 	case "chat", "completion":
 		return ModeChat
 	case "embedding":
 		return ModeEmbedding
-	case "image_generation":
+	case "image_generation", "image_edit":
 		return ModeImageGeneration
 	case "audio_transcription":
 		return ModeAudioTranscription
@@ -123,6 +216,14 @@ func mapMode(s string) ModelMode {
 		return ModeRerank
 	case "moderation":
 		return ModeModeration
+	// Mapped to chat, these were dropped as zero-priced chat models, so the
+	// per-page, per-second and per-query prices never loaded.
+	case "ocr":
+		return ModeOCR
+	case "video_generation":
+		return ModeVideoGeneration
+	case "search":
+		return ModeSearch
 	default:
 		return ModeChat
 	}
@@ -139,6 +240,68 @@ func normalizeProvider(p string) string {
 	default:
 		return p
 	}
+}
+
+func (e *liteLLMEntry) promptTiers() []promptTier {
+	var tiers []promptTier
+	if e.Input100k != nil || e.Output100k != nil || e.Read100k != nil || e.Write100k != nil || e.HourWrite100k != nil {
+		tiers = append(tiers, promptTier{[2]float64{100_000, math.Inf(1)}, e.Input100k, e.Output100k, e.Read100k, e.Write100k, e.HourWrite100k})
+	}
+	if e.Input != nil || e.Output != nil || e.Read != nil || e.Write != nil || e.HourWrite != nil {
+		tiers = append(tiers, promptTier{[2]float64{200_000, math.Inf(1)}, e.Input, e.Output, e.Read, e.Write, e.HourWrite})
+	}
+	return append(tiers, e.Tiers...)
+}
+
+// rates are e's rate fields: every price the gateway reads from an entry.
+func (e *liteLLMEntry) rates() []*float64 {
+	rates := []*float64{
+		&e.InputCostPerToken, &e.OutputCostPerToken, e.CacheReadInputTokenCost,
+		e.CacheWriteInputTokenCost, e.HourWriteInputTokenCost,
+		e.Input, e.Output, e.Read, e.Write, e.HourWrite,
+		&e.InputCostPerTokenBatches, &e.OutputCostPerTokenBatches,
+		&e.OutputCostPerImage, &e.InputCostPerImage, &e.InputCostPerSecond,
+		&e.InputCostPerCharacter, &e.InputCostPerQuery, &e.OCRCostPerPage,
+		&e.OutputCostPerSecond, &e.InputCostPerPixel, &e.OutputCostPerPixel,
+		&e.InputCostPerImageToken, &e.OutputCostPerImageToken,
+		e.Input100k, e.Output100k, e.Read100k, e.Write100k, e.HourWrite100k,
+	}
+	for _, t := range e.Tiers {
+		rates = append(rates, t.Input, t.Output, t.Read, t.Write, t.HourWrite)
+	}
+	return rates
+}
+
+// badRate reports a negative or non-finite value in any rate the gateway reads.
+// A rate that is absent is 0 and fine; an explicit 0 is a free price.
+func badRate(e liteLLMEntry) bool {
+	for _, r := range e.rates() {
+		if r != nil && (*r < 0 || math.IsNaN(*r) || math.IsInf(*r, 0)) {
+			return true
+		}
+	}
+	return false
+}
+
+// statesRate reports whether an entry states any rate the gateway reads. An
+// explicit 0 counts; an absent or null rate does not.
+func statesRate(raw json.RawMessage) bool {
+	var probe liteLLMEntry
+	// JSON has no NaN, so a scalar rate still NaN after decoding was not stated.
+	for _, r := range probe.rates() {
+		if r != nil {
+			*r = math.NaN()
+		}
+	}
+	if json.Unmarshal(raw, &probe) != nil {
+		return false
+	}
+	for _, r := range probe.rates() {
+		if r != nil && !math.IsNaN(*r) {
+			return true
+		}
+	}
+	return false
 }
 
 func isZeroPricing(mode ModelMode, entry liteLLMEntry) bool {

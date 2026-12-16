@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "voyage-ai"
+version: "1.0.0"
+name: "Voyage AI"
+description: "Domain-specialized text, code, legal, and multimodal embeddings and rerankers."
+vendor:
+  name: "MongoDB"
+  domains:
+    - "voyageai.com"
+eeCategory: "research"
+group: "other"
+categories:
+  - "embeddings"
+  - "reranking"
+  - "semantic-search"
+tags:
+  - "voyage"
+  - "embeddings"
+  - "rerank"
+  - "rag"
+docsUrl: "https://docs.voyageai.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.voyageai.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

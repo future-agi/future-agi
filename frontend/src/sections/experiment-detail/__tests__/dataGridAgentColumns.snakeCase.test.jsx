@@ -24,8 +24,17 @@ vi.mock("ag-grid-react", async () => {
     }),
   };
 });
+vi.mock("react-router-dom", () => ({
+  useParams: () => ({ experimentId: EXPERIMENT_ID }),
+  useLocation: () => ({ pathname: "/", search: "?results=classic", hash: "", state: null }),
+  useSearchParams: () => [new URLSearchParams("results=classic"), vi.fn()],
+  useNavigate: () => vi.fn(),
+}));
 vi.mock("react-router", () => ({
   useParams: () => ({ experimentId: EXPERIMENT_ID }),
+  useLocation: () => ({ pathname: "/", search: "?results=classic", hash: "", state: null }),
+  useSearchParams: () => [new URLSearchParams("results=classic"), vi.fn()],
+  useNavigate: () => vi.fn(),
 }));
 vi.mock("src/utils/axios", () => ({
   default: { get: axiosGetMock, post: vi.fn() },
@@ -83,7 +92,7 @@ vi.mock("src/components/FormSearchField/FormSearchField", () => ({
   default: () => null,
 }));
 
-import ExperimentDataView from "../ExperimentData/ExperimentDataView";
+import ExperimentDataView from "src/sections/experiment-detail-classic/ExperimentData/ClassicExperimentDataView";
 
 describe("Data grid reads the rows column_config's snake_case agent keys", () => {
   it("D6: hides intermediate agent node columns (is_agent && !is_final) by default", async () => {

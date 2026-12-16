@@ -18,6 +18,8 @@ vi.mock("react-router", () => ({
     experimentId: "6f1c2a5e-8d3b-4c71-9a2e-1b5d7c9e0a11",
     individualExperimentId: "5e6f7a8b-9c0d-4e1f-8a2b-3c4d5e6f7a91",
   }),
+  // The page's loader reads the location's state.
+  useLocation: () => ({ pathname: "/", search: "", hash: "", state: null }),
 }));
 vi.mock("src/utils/axios", () => ({
   default: { get: axiosGetMock },
@@ -51,7 +53,6 @@ vi.mock(
   }),
 );
 
-import ExperimentSummaryView from "../ExperimentSummary/ExperimentSummaryView";
 import IndividualExperimentSummaryView from "../ExperimentSummary/IndividualExperimentSummaryView";
 import ExperimentEvalCellRenderer from "../ExperimentSummary/CustomRenderers/ExperimentEvalCellRenderer";
 
@@ -84,10 +85,17 @@ describe("Summary tab reads the stats endpoint's snake_case keys", () => {
     // completion_token / total_token. average_response_time is the mean of the
     // cells' metadata.response_time, which the run-prompt handler records in
     // milliseconds (agentic_eval/.../runprompt_handlers/utils/response_formatter.py:145).
-    axiosGetMock.mockResolvedValue({ data: statsResponse() });
+    axiosGetMock.mockImplementation((url) => Promise.resolve(
+      url.includes("/stats/")
+        ? { data: statsResponse() }
+        : { data: { status: true, result: { metadata: { experiment_id: EXPERIMENT_ID } } } },
+    ));
 
-    renderWithClient(<ExperimentSummaryView />);
+    // The aggregate route now hosts run analysis. Keep every stats-table
+    // assertion on the surviving individual-summary consumer of this payload.
+    renderWithClient(<IndividualExperimentSummaryView />);
     await waitFor(() => expect(captured.rows).toHaveLength(2));
+    expect(axiosGetMock).toHaveBeenCalledWith(`/model-hub/experiments/v2/${EXPERIMENT_ID}/stats/`);
 
     const byHeader = Object.fromEntries(
       captured.columns.map((c) => [c.headerName, c]),

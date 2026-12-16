@@ -1,8 +1,8 @@
+import EmptyState from "src/components/empty-state";
 import React, { useState, useCallback, useMemo } from "react";
 import PropTypes from "prop-types";
 import {
   Box,
-  Card,
   Stack,
   Typography,
   Accordion,
@@ -14,18 +14,26 @@ import {
   TableCell,
   TableHead,
   TableRow,
-  TablePagination,
-  ToggleButton,
-  ToggleButtonGroup,
   CircularProgress,
   Skeleton,
   Tooltip,
 } from "@mui/material";
+import { TablePaginationCustom } from "src/components/table";
+import Section from "src/components/section";
 import Iconify from "src/components/iconify";
+import StatusBadge from "src/components/status-badge/StatusBadge";
 import { useQuery } from "@tanstack/react-query";
 import axiosInstance, { endpoints } from "src/utils/axios";
+import EventTime from "../components/EventTime";
+import SegmentedFilter from "../components/SegmentedFilter";
 import useSessions from "./hooks/useSessions";
-import { formatCost } from "../utils/formatters";
+import {
+  NO_CHARGE,
+  formatLogCost,
+  formatLogCostCell,
+  noChargeComputed,
+} from "./logCost";
+import { EMPTY, NO_PRICE, costTooltip, isUnpriced } from "../utils/formatters";
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -49,20 +57,15 @@ const SESSION_ORDERING_BY_SORT = {
 // Helpers
 // ---------------------------------------------------------------------------
 
-function formatTimestamp(iso) {
-  if (!iso) return "N/A";
-  try {
-    return new Date(iso).toLocaleString(undefined, {
-      month: "short",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-      hour12: false,
-    });
-  } catch {
-    return "N/A";
-  }
-}
+const CHIP_ROLE = {
+  success: "success",
+  warning: "warning",
+  error: "danger",
+  info: "info",
+  primary: "discovery",
+  secondary: "discovery",
+  default: "neutral",
+};
 
 function getStatusChipColor(code) {
   if (code >= 200 && code < 300) return "success";
@@ -138,7 +141,7 @@ function SessionDetail({ sessionId, onRequestClick }) {
             onClick={() => onRequestClick(req.id)}
           >
             <TableCell sx={{ whiteSpace: "nowrap" }}>
-              {formatTimestamp(req.started_at)}
+              <EventTime value={req.started_at} />
             </TableCell>
             <TableCell>
               <Tooltip title={req.request_id || req.id} placement="top" arrow>
@@ -147,13 +150,12 @@ function SessionDetail({ sessionId, onRequestClick }) {
                 </Typography>
               </Tooltip>
             </TableCell>
-            <TableCell>{req.model || "-"}</TableCell>
+            <TableCell>{req.model || EMPTY}</TableCell>
             <TableCell>
-              <Chip
-                label={req.status_code ?? "-"}
-                size="small"
-                variant="outlined"
-                color={getStatusChipColor(req.status_code)}
+              <StatusBadge
+                status={req.status_code}
+                label={String(req.status_code ?? EMPTY)}
+                role={CHIP_ROLE[getStatusChipColor(req.status_code)]}
               />
             </TableCell>
             <TableCell>
@@ -166,10 +168,24 @@ function SessionDetail({ sessionId, onRequestClick }) {
                       : undefined,
                 }}
               >
-                {req.latency_ms != null ? `${req.latency_ms}ms` : "-"}
+                {req.latency_ms != null ? `${req.latency_ms}ms` : EMPTY}
               </Typography>
             </TableCell>
-            <TableCell>{formatCost(req.cost)}</TableCell>
+            {isUnpriced(req) || noChargeComputed(req) ? (
+              <TableCell
+                title={isUnpriced(req) ? NO_PRICE : NO_CHARGE}
+                sx={{ fontVariantNumeric: "tabular-nums" }}
+              >
+                {EMPTY}
+              </TableCell>
+            ) : (
+              <TableCell
+                title={costTooltip(req.cost) ?? undefined}
+                sx={{ fontVariantNumeric: "tabular-nums" }}
+              >
+                {formatLogCostCell(req.cost)}
+              </TableCell>
+            )}
           </TableRow>
         ))}
       </TableBody>
@@ -202,11 +218,9 @@ const SessionExplorer = ({ filters, onRequestClick }) => {
   const totalCount = data?.result?.count ?? data?.count ?? 0;
 
   // --- Handlers -------------------------------------------------------------
-  const handleSortChange = useCallback((_event, newValue) => {
-    if (newValue) {
-      setSortBy(newValue);
-      setPage(1);
-    }
+  const handleSortChange = useCallback((newValue) => {
+    setSortBy(newValue);
+    setPage(1);
   }, []);
 
   const handleAccordionChange = useCallback(
@@ -230,7 +244,7 @@ const SessionExplorer = ({ filters, onRequestClick }) => {
   // =========================================================================
 
   return (
-    <Card>
+    <Section variant="panel" sx={{ p: 0, overflow: "hidden" }}>
       {/* ---- Sort controls ---- */}
       <Stack
         direction="row"
@@ -243,18 +257,12 @@ const SessionExplorer = ({ filters, onRequestClick }) => {
         <Typography variant="body2" color="text.secondary">
           Sort by:
         </Typography>
-        <ToggleButtonGroup
+        <SegmentedFilter
+          aria-label="Sort sessions"
           value={sortBy}
-          exclusive
+          options={SORT_OPTIONS}
           onChange={handleSortChange}
-          size="small"
-        >
-          {SORT_OPTIONS.map((opt) => (
-            <ToggleButton key={opt.value} value={opt.value}>
-              {opt.label}
-            </ToggleButton>
-          ))}
-        </ToggleButtonGroup>
+        />
       </Stack>
 
       {/* ---- Loading skeletons ---- */}
@@ -288,7 +296,9 @@ const SessionExplorer = ({ filters, onRequestClick }) => {
               }}
             >
               <AccordionSummary
-                expandIcon={<Iconify icon="mdi:chevron-down" width={20} />}
+                expandIcon={
+                  <Iconify icon="solar:alt-arrow-down-linear" width={20} />
+                }
               >
                 <Stack
                   direction="row"
@@ -320,7 +330,7 @@ const SessionExplorer = ({ filters, onRequestClick }) => {
                     noWrap
                     sx={{ maxWidth: 200 }}
                   >
-                    {(session.models || []).join(", ") || "-"}
+                    {(session.models || []).join(", ") || EMPTY}
                   </Typography>
 
                   <Typography variant="body2" noWrap>
@@ -328,7 +338,7 @@ const SessionExplorer = ({ filters, onRequestClick }) => {
                   </Typography>
 
                   <Typography variant="body2" noWrap>
-                    {formatCost(session.total_cost)}
+                    {formatLogCost(session.total_cost)}
                   </Typography>
 
                   <Typography
@@ -337,8 +347,8 @@ const SessionExplorer = ({ filters, onRequestClick }) => {
                     noWrap
                     sx={{ ml: "auto" }}
                   >
-                    {formatTimestamp(session.first_request_at)} -{" "}
-                    {formatTimestamp(session.last_request_at)}
+                    <EventTime value={session.first_request_at} /> -{" "}
+                    <EventTime value={session.last_request_at} />
                   </Typography>
 
                   {session.error_count > 0 && (
@@ -367,30 +377,16 @@ const SessionExplorer = ({ filters, onRequestClick }) => {
 
       {/* ---- Empty state ---- */}
       {!isLoading && sessions.length === 0 && (
-        <Stack alignItems="center" spacing={1.5} py={6}>
-          <Iconify
-            icon="mdi:group"
-            width={48}
-            sx={{ color: "text.disabled" }}
-          />
-          <Typography variant="h6" color="text.secondary">
-            No sessions found
-          </Typography>
-          <Typography
-            variant="body2"
-            color="text.secondary"
-            textAlign="center"
-            maxWidth={400}
-          >
-            Requests with session IDs appear here. Check that your gateway is
-            configured to capture session IDs.
-          </Typography>
-        </Stack>
+        <EmptyState
+          icon="solar:users-group-rounded-linear"
+          title="No sessions yet"
+          description="Requests with session IDs appear here. Check that your gateway captures session IDs."
+          sx={{ pt: 6, pb: 6 }}
+        />
       )}
 
       {/* ---- Pagination ---- */}
-      <TablePagination
-        component="div"
+      <TablePaginationCustom
         count={totalCount}
         page={page - 1}
         rowsPerPage={pageSize}
@@ -398,7 +394,7 @@ const SessionExplorer = ({ filters, onRequestClick }) => {
         onPageChange={handlePageChange}
         onRowsPerPageChange={handleRowsPerPageChange}
       />
-    </Card>
+    </Section>
   );
 };
 

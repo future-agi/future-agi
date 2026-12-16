@@ -1,46 +1,42 @@
+import { ClosableDialog } from "src/components/custom-dialog";
+import ExternalContentFrame from "src/components/external-content/ExternalContentFrame";
 import React from "react";
 import PropTypes from "prop-types";
 import {
   Box,
   Button,
-  Dialog,
   DialogTitle,
-  IconButton,
   Link,
   Typography,
   useTheme,
 } from "@mui/material";
-import Iconify from "src/components/iconify";
 import { handleOnDocsClicked } from "src/utils/Mixpanel";
 
 const InfoWorkbenchModal = ({ open, onClose }) => {
   const theme = useTheme();
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
       onClose={onClose}
       fullWidth
-      maxWidth="sm"
+      maxWidth={false}
       PaperProps={{
-        width: "660px",
-        maxWidth: "none",
+        sx: {
+          width: "720px",
+          maxWidth: "none",
+        },
       }}
     >
       <Box sx={{ padding: 2 }}>
         <DialogTitle sx={{ padding: 0, margin: 0 }}>
-          <Box display="flex" justifyContent={"space-between"}>
-            <Typography
-              // @ts-ignore
-              variant="m1"
-              fontWeight={"fontWeightSemiBold"}
-              color="text.primary"
-            >
-              Steps to use Workbench
-            </Typography>
-            <IconButton onClick={onClose}>
-              <Iconify icon="mdi:close" color="text.primary" />
-            </IconButton>
-          </Box>
+          <Typography
+            // @ts-ignore
+            variant="m1"
+            fontWeight={"fontWeightSemiBold"}
+            color="text.primary"
+          >
+            Steps to use Workbench
+          </Typography>
         </DialogTitle>
         <Box
           sx={{
@@ -66,7 +62,7 @@ const InfoWorkbenchModal = ({ open, onClose }) => {
                 width: "100%",
               }}
             >
-              <iframe
+              <ExternalContentFrame
                 src="https://demo.arcade.software/mKO2mi1golHycxjTbofy?embed&embed_mobile=inline&embed_desktop=inline&show_copy_link=true"
                 title="Prompt Workbench Demo"
                 frameBorder="0"
@@ -150,8 +146,6 @@ const InfoWorkbenchModal = ({ open, onClose }) => {
                 color="primary"
                 sx={{
                   width: "max-content",
-                  px: "24px",
-                  py: "8px",
                   minWidth: "90px",
                 }}
                 onClick={onClose}
@@ -167,7 +161,7 @@ const InfoWorkbenchModal = ({ open, onClose }) => {
                 fontWeight={"fontWeightMedium"}
                 color="text.secondary"
               >
-                For more instructions, checkout our{" "}
+                For more instructions, check out our{" "}
                 <Link
                   // @ts-ignore
                   target="_blank"
@@ -184,7 +178,7 @@ const InfoWorkbenchModal = ({ open, onClose }) => {
           </Box>
         </Box>
       </Box>
-    </Dialog>
+    </ClosableDialog>
   );
 };
 

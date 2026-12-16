@@ -16,6 +16,7 @@ import {
   Stack,
   Link,
 } from "@mui/material";
+import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
 import Iconify from "../iconify";
 import TraceTree from "./trace-tree";
 import DrawerRight from "./drawer-right";
@@ -29,6 +30,7 @@ import { useSelectedNode } from "./useSelectedNode";
 import { enqueueSnackbar } from "notistack";
 import AddDataset from "./addToDataset/add-dataset";
 import AnnotateDrawer from "./AnnotateDrawer";
+import { partialSaveMessage } from "./partialSaveMessage";
 import { TraceDetailContext } from "./TraceDetailContext";
 import AddAnnotationsDrawer from "./add-annotations-drawer";
 import AnnotationSidebarContent from "./AnnotationSidebarContent";
@@ -40,6 +42,7 @@ import { useTraceErrorAnalysis } from "./common";
 import ErrorAnalysis from "./ErrorAnalysis";
 import { Events, PropertyName, trackEvent } from "src/utils/Mixpanel";
 import { useUrlState } from "src/routes/hooks/use-url-state";
+import FindBar from "src/sections/common/Find/FindBar";
 
 const columnOptions = [
   { key: "latency", label: "Latency", visible: true },
@@ -66,6 +69,9 @@ const TraceDetailDrawerChild = ({
   const [showRightSection] = useState(false);
   const [annotateRunDrawerOpen, setAnnotateRunDrawerOpen] = useState(null);
   const [annotationSidebarOpen, setAnnotationSidebarOpen] = useState(false);
+  const annotationCovered = useDrawerCovered(annotationSidebarOpen, {
+    overlay: true,
+  });
   const [actionToDataset, setActionToDataset] = useState(false);
   const [configureAnnotationsDrawerOpen, setConfigureAnnotationsDrawerOpen] =
     useState(false);
@@ -88,14 +94,43 @@ const TraceDetailDrawerChild = ({
     staleTime: 1 * 60 * 1000,
   });
 
+  // The server's reason for each label it did not save, by label id; shown
+  // under that label's field in the annotate drawer.
+  const [failedReasons, setFailedReasons] = useState(null);
+
   const { mutate: addAnnotationValues } = useMutation({
     mutationFn: (data) =>
       axios.post(endpoints.project.addAnnotationValuesForSpan(), data),
-    onSuccess: () => {
-      enqueueSnackbar(`Annotations has been added.`, {
-        variant: "success",
-      });
-      setAnnotateRunDrawerOpen(false);
+    onSuccess: (response) => {
+      const result = response?.data?.result;
+      const failedLabels = result?.failed_labels ?? [];
+      if (failedLabels.length > 0) {
+        // Some labels did not save: the annotate drawer stays open with what
+        // was entered, so they can be fixed and sent again.
+        const drawerLabels =
+          queryClient
+            .getQueryData([
+              "project-annotations-labels-paginated",
+              projectIdToUse,
+            ])
+            ?.pages?.flatMap((page) => page?.data?.results ?? []) ?? [];
+        const savedLabels = result?.success_labels ?? [];
+        // None saved is an error; some saved is a warning.
+        enqueueSnackbar(
+          partialSaveMessage({
+            savedLabels,
+            failedLabels,
+            labels: [...drawerLabels, ...(projectLabels ?? [])],
+          }),
+          { variant: savedLabels.length === 0 ? "error" : "warning" },
+        );
+        setFailedReasons({ ...(result?.failed_reasons ?? {}) });
+      } else {
+        enqueueSnackbar(`Annotations has been added.`, {
+          variant: "success",
+        });
+        setAnnotateRunDrawerOpen(false);
+      }
       queryClient.invalidateQueries({
         queryKey: ["span-annotation", selectedNode?.id],
       });
@@ -147,6 +182,7 @@ const TraceDetailDrawerChild = ({
   const onAnnotateSubmit = (data) => {
     const { notes, ...rest } = data;
 
+    setFailedReasons(null);
     //@ts-ignore
     addAnnotationValues({
       observation_span_id: selectedNode?.id,
@@ -454,7 +490,7 @@ const TraceDetailDrawerChild = ({
             sx={{
               height: `${topSectionHeight}%`,
               ...(dragging === false && {
-                transition: "ease-in-out 0.3s",
+                transition: "ease-in-out 200ms",
               }),
             }}
           >
@@ -469,8 +505,8 @@ const TraceDetailDrawerChild = ({
                   width: "6px",
                 },
                 "&::-webkit-scrollbar-thumb": {
-                  backgroundColor: "rgba(0, 0, 0, 0.3)",
-                  borderRadius: "3px",
+                  backgroundColor: "border.strong",
+                  borderRadius: "4px",
                 },
                 "&::-webkit-scrollbar-track": {
                   backgroundColor: "transparent",
@@ -499,7 +535,7 @@ const TraceDetailDrawerChild = ({
                       <Link
                         href="https://docs.futureagi.com/docs/observe/features/manual-tracing/instrument-with-traceai-helpers"
                         underline="always"
-                        color="blue.500"
+                        color="status.info.fg"
                         target="_blank"
                         rel="noopener noreferrer"
                         fontWeight="fontWeightMedium"
@@ -513,6 +549,7 @@ const TraceDetailDrawerChild = ({
                 <ShowComponent condition={showNavigation}>
                   <Box sx={{ display: "flex", gap: 2 }}>
                     <Button
+                      size="small"
                       variant="outlined"
                       sx={{
                         color: "text.primary",
@@ -520,10 +557,7 @@ const TraceDetailDrawerChild = ({
                         display: "flex",
                         alignItems: "center",
                         gap: 2,
-                        height: "28px",
                         width: "fit-content",
-                        fontWeight: 400,
-                        fontSize: "14px",
                       }}
                       disabled={!previousNextTraceData?.previousTraceId}
                       onClick={() =>
@@ -544,6 +578,7 @@ const TraceDetailDrawerChild = ({
                       />
                     </Button>
                     <Button
+                      size="small"
                       variant="outlined"
                       sx={{
                         color: "text.primary",
@@ -551,10 +586,7 @@ const TraceDetailDrawerChild = ({
                         display: "flex",
                         alignItems: "center",
                         gap: 2,
-                        height: "28px",
                         width: "fit-content",
-                        fontWeight: 400,
-                        fontSize: "14px",
                       }}
                       disabled={!previousNextTraceData?.nextTraceId}
                       onClick={() =>
@@ -595,7 +627,7 @@ const TraceDetailDrawerChild = ({
             sx={{
               height: `${topSectionHeight}%`,
               ...(dragging === false && {
-                transition: "ease-in-out 0.3s",
+                transition: "ease-in-out 200ms",
               }),
             }}
           >
@@ -662,7 +694,7 @@ const TraceDetailDrawerChild = ({
                 height: `${bottomSectionHeight}%`,
                 zIndex: 3,
                 ...(dragging === false && {
-                  transition: "ease-in-out 0.3s",
+                  transition: "ease-in-out 200ms",
                 }),
               }}
             >
@@ -678,13 +710,13 @@ const TraceDetailDrawerChild = ({
                     sx={{
                       position: "absolute",
                       left: "91%",
-                      boxShadow: "3",
+                      boxShadow: (theme) => theme.customShadows?.dropdown,
                       borderRadius: "50%",
                       bgcolor: "background.paper",
                       height: "23px",
                       width: "23px",
                       ...(dragging === false && {
-                        transition: "ease-in-out 0.3s",
+                        transition: "ease-in-out 200ms",
                       }),
                       cursor: "pointer",
                       zIndex: 4,
@@ -695,9 +727,9 @@ const TraceDetailDrawerChild = ({
                     onClick={handleCollapse} // Toggle collapse on click
                   >
                     <Iconify
-                      icon="bi:arrows-collapse"
-                      width={15}
-                      height={15}
+                      icon="solar:chevrons-down-up-linear"
+                      width={16}
+                      height={16}
                       color="text.secondary"
                     />
                   </Box>
@@ -705,7 +737,7 @@ const TraceDetailDrawerChild = ({
                 <Box
                   sx={{
                     position: "absolute",
-                    boxShadow: "3",
+                    boxShadow: (theme) => theme.customShadows?.dropdown,
                     borderRadius: "50%", // This makes it a circle
                     backgroundColor: dragging
                       ? "background.neutral"
@@ -714,7 +746,7 @@ const TraceDetailDrawerChild = ({
                     width: "23px",
                     left: "2.5%",
                     ...(dragging === false && {
-                      transition: "ease-in-out 0.3s",
+                      transition: "ease-in-out 200ms",
                     }),
                     cursor: dragging ? "grabbing" : "grab",
                     zIndex: 4,
@@ -760,12 +792,16 @@ const TraceDetailDrawerChild = ({
         </Grid>
         <AnnotateDrawer
           open={Boolean(annotateRunDrawerOpen)}
-          onClose={() => setAnnotateRunDrawerOpen(null)}
+          onClose={() => {
+            setAnnotateRunDrawerOpen(null);
+            setFailedReasons(null);
+          }}
           observationName={annotateRunDrawerOpen?.spanName}
           observationType={annotateRunDrawerOpen?.observation_type}
           runName=""
           onSubmit={onAnnotateSubmit}
           projectId={projectId || observeId}
+          failedReasons={failedReasons}
         />
 
         {/* Annotation sidebar drawer */}
@@ -773,9 +809,10 @@ const TraceDetailDrawerChild = ({
           anchor="right"
           open={annotationSidebarOpen}
           onClose={() => setAnnotationSidebarOpen(false)}
+          sx={coveredDrawerSx(annotationCovered)}
           PaperProps={{
             sx: {
-              width: 420,
+              width: 480,
               backgroundColor: "background.paper",
             },
           }}
@@ -868,18 +905,21 @@ const TraceDetailDrawer = ({
     onClose();
   };
 
+  const covered = useDrawerCovered(open);
+
   return (
     <Drawer
       anchor="right"
       open={open}
       onClose={handleClose}
+      sx={coveredDrawerSx(covered)}
       PaperProps={{
         sx: {
           height: "100vh",
           position: "fixed",
           overflowY: "hidden",
           zIndex: 9999,
-          borderRadius: "10px",
+          borderRadius: "8px",
           backgroundColor: "background.paper",
           width: "95vw",
         },
@@ -892,9 +932,10 @@ const TraceDetailDrawer = ({
     >
       <Box sx={{ position: "absolute", top: 10, right: 10, zIndex: 1 }}>
         <IconButton onClick={handleClose}>
-          <Iconify icon="mingcute:close-line" />
+          <Iconify icon="solar:close-linear" />
         </IconButton>
       </Box>
+      <FindBar scope=".MuiDrawer-paper" label="Find in this trace" />
       {traceData && (
         <TraceDetailDrawerChild
           traceData={traceData}

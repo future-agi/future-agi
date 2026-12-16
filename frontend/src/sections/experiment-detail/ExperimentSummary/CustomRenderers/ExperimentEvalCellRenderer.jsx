@@ -8,19 +8,24 @@ import { normalizeEvalResult } from "src/sections/develop-detail/DataTab/common"
 
 const ExperimentEvalCellRenderer = ({ value, eGridCell, ...rest }) => {
   const column = rest?.colDef?.col;
-  const reverseOutput = column?.reverse_output;
+  const reverseOutput = column?.reverse_output ?? column?.reverseOutput;
   const outputType = column?.output_type;
   const isNumeric = outputType === OutputTypes.NUMERIC;
 
-  const result = normalizeEvalResult(value, outputType);
+  // stats/ sends each eval column's average on a 0-100 scale for every output
+  // type (pass rate for Pass/Fail), so a number is a score, not a label.
+  const result =
+    typeof value === "number"
+      ? { kind: "score", score: value }
+      : normalizeEvalResult(value, outputType);
 
-  // Score percentage drives the background color tint.
+  // Numeric stats averages are already percentages, including 0.5% and 1%.
+  // Only raw evaluation envelopes carry normalized 0-1 scores.
   const pct =
-    result.kind === "score"
-      ? result.score <= 1
-        ? result.score * 100
-        : result.score
-      : result.kind === "choices" && typeof result.score === "number"
+    typeof value === "number"
+      ? value
+      : (result.kind === "score" || result.kind === "choices") &&
+          typeof result.score === "number"
         ? result.score * 100
         : 0;
   // interpolateColorBasedOnScore inverts the scale itself when reverse is set.
@@ -55,7 +60,7 @@ const ExperimentEvalCellRenderer = ({ value, eGridCell, ...rest }) => {
       case "passfail":
         return result.label;
       case "score":
-        return `${Math.round(pct)}%`;
+        return `${Math.round(pct * 100) / 100}%`;
       case "empty":
       default:
         return "";

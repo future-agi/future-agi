@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "azure-front-door"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/azure-front-door/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Azure Front Door API key"
+      help: "API credential from your Azure Front Door developer settings."
+      helpUrl: "https://learn.microsoft.com/en-us/rest/api/frontdoor/"
+  verify:
+    tool: "list_afd_profiles"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://learn.microsoft.com/en-us/rest/api/frontdoor/"
+    format: "openapi-3"
+    sha256: "6fc062650eed7fa5fdb8baf2614d8b6a1d2ad9d9a07064c0039b93016b53458b"
+    licence: "Vendor API specification at azure.microsoft.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://learn.microsoft.com/en-us/rest/api/frontdoor/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

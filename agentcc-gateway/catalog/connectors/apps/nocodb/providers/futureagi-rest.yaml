@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "nocodb"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/nocodb/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "xc-token"
+      secret: true
+      label: "NocoDB API key"
+      help: "API credential from your NocoDB developer settings."
+      helpUrl: "https://docs.nocodb.com"
+  verify:
+    tool: "list_noco_bases"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.nocodb.com"
+    format: "openapi-3"
+    sha256: "3bea6f3655d51ad330a24b00a73e487162cae4b5df9e037147d171a3f139af96"
+    licence: "Vendor API specification at nocodb.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.nocodb.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

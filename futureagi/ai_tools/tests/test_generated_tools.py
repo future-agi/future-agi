@@ -4,14 +4,8 @@ import json
 import uuid
 
 import pytest
-from mcp_server.api_executor import APIExecutionError
-from mcp_server.generated_registry import registry as generated_registry
-from tfc.ee_loader import has_ee
-from accounts.models.workspace import Workspace
-from model_hub.models.choices import DataTypeChoices, DatasetSourceChoices, SourceChoices, StatusType
-from model_hub.models.develop_dataset import Column, Dataset
-from model_hub.models.experiments import ExperimentsTable
 
+from accounts.models.workspace import Workspace
 from ai_tools.generated import (
     GeneratedAPITool,
     category_for_group,
@@ -19,6 +13,17 @@ from ai_tools.generated import (
     render_result,
 )
 from ai_tools.registry import ToolRegistry, registry
+from mcp_server.api_executor import APIExecutionError
+from mcp_server.generated_registry import registry as generated_registry
+from model_hub.models.choices import (
+    DatasetSourceChoices,
+    DataTypeChoices,
+    SourceChoices,
+    StatusType,
+)
+from model_hub.models.develop_dataset import Column, Dataset
+from model_hub.models.experiments import ExperimentsTable
+from tfc.ee_loader import has_ee
 
 pytestmark = pytest.mark.django_db
 
@@ -27,8 +32,9 @@ class TestRegistration:
     def test_every_catalog_tool_is_registered_as_a_generated_tool(self):
         for generated in generated_registry.list_all():
             tool = registry.get(generated.name)
-            if generated.request["path"].startswith("/usage/") and not has_ee(
-                "ee.cloud"
+            if generated.requires_api_key or (
+                generated.request["path"].startswith("/usage/")
+                and not has_ee("ee.cloud")
             ):
                 assert tool is None
                 continue
@@ -40,7 +46,8 @@ class TestRegistration:
         catalog_names = {t.name for t in generated_registry.list_all()}
         assert not catalog_names & {t.name for t in native}
         assert registry.count() == len(native) + sum(
-            not t.request["path"].startswith("/usage/") or has_ee("ee.cloud")
+            not t.requires_api_key
+            and (not t.request["path"].startswith("/usage/") or has_ee("ee.cloud"))
             for t in generated_registry.list_all()
         )
 
@@ -165,6 +172,30 @@ class TestExecution:
             assert result.is_error
             assert result.error_code == code, status_code
             assert result.data == {"detail": "boom"}
+
+    def test_only_an_environment_refusal_turns_a_409_into_a_validation_error(
+        self, tool_context
+    ):
+        # catches: the environment's 409 mapping widening to every conflict
+        class ConflictingExecutor:
+            def __init__(self, data):
+                self.data = data
+
+            def execute_sync(self, tool, arguments, context):
+                raise APIExecutionError("conflict", status_code=409, data=self.data)
+
+        generated = generated_registry.get("get_dataset")
+        expectations = [
+            ({"code": "managed_by_environment"}, "VALIDATION_ERROR"),
+            ({"code": "project_already_linked"}, "INTERNAL_ERROR"),
+            ({"detail": "conflict"}, "INTERNAL_ERROR"),
+            (None, "INTERNAL_ERROR"),
+        ]
+        for data, code in expectations:
+            tool = GeneratedAPITool(generated, ConflictingExecutor(data))
+            result = tool.run({"dataset_id": str(uuid.uuid4())}, tool_context)
+            assert result.is_error
+            assert result.error_code == code, data
 
     def test_schema_violation_maps_to_validation_error(self, tool_context):
         result = registry.get("get_dataset").run({}, tool_context)

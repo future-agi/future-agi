@@ -1,0 +1,539 @@
+import { describe, expect, it } from "vitest";
+import { dsPalette } from "src/theme/ds-tokens";
+import {
+  CATEGORY_PALETTE,
+  OTHER_COLOR,
+  OTHER_ID,
+  buildCategoryTree,
+  buildColorOrder,
+  buildSegments,
+  buildTrend,
+  categoriesFor,
+  colorFor,
+  isMutedCategory,
+  mergeEchoedSubcategories,
+  railSegments,
+  reportColorOrder,
+  resultTops,
+  sortCategoryTree,
+} from "../insightsDistribution";
+import runFixture from "./fixtures/run_sessions_failures.json";
+
+const categories = runFixture.result.result.categories;
+
+const run = (id, createdAt, distribution, extra = {}) => ({
+  id,
+  created_at: createdAt,
+  status: "completed",
+  distribution: distribution.map(([category_id, name, count]) => ({
+    category_id,
+    name,
+    count,
+    share: 0,
+    status: name === "Other" ? "unmatched" : "active",
+  })),
+  ...extra,
+});
+
+describe("buildColorOrder", () => {
+  it("puts the saved categories first and skips muted ones", () => {
+    const order = buildColorOrder({
+      taxonomy: {
+        tops: [
+          { id: "b", name: "Beta" },
+          { id: "o", name: "Other" },
+        ],
+      },
+      runs: [run("r1", "2026-10-01", [["a", "Alpha", 10]])],
+    });
+    expect(order).toEqual(["b", "a"]);
+  });
+
+  it("keeps a category's colour across runs whatever its rank", () => {
+    const runs = [
+      run("r2", "2026-10-02", [
+        ["y", "Y", 50],
+        ["x", "X", 5],
+      ]),
+      run("r1", "2026-10-01", [
+        ["x", "X", 30],
+        ["y", "Y", 10],
+      ]),
+    ];
+    const order = buildColorOrder({ runs });
+    expect(order).toEqual(["x", "y"]);
+    expect(colorFor("x", order, "light")).toBe(CATEGORY_PALETTE.light[0]);
+    expect(colorFor("x", order, "dark")).toBe(CATEGORY_PALETTE.dark[0]);
+  });
+
+  it("uses the category hues, each mode's own step, in slot order", () => {
+    const light = [1, 2, 4, 6].map((i) => dsPalette("light").data[i]);
+    const dark = [1, 2, 4, 6].map((i) => dsPalette("dark").data[i]);
+    // Blue, teal, pink and lime: no red beside the high-severity mark.
+    expect(CATEGORY_PALETTE.light).toEqual([
+      "#2563EB",
+      "#0D9488",
+      "#DB2777",
+      "#65A30D",
+    ]);
+    expect(CATEGORY_PALETTE.light).not.toContain(
+      dsPalette("light").status.danger.solid,
+    );
+    // The guide's red, which dataBrand still carries.
+    expect(CATEGORY_PALETTE.light).not.toContain(
+      dsPalette("light").dataBrand[2],
+    );
+    expect(CATEGORY_PALETTE.dark).toEqual(dark);
+    const order = ["a", "b", "c", "d"];
+    order.forEach((id, slot) => {
+      expect(colorFor(id, order, "light")).toBe(light[slot]);
+      expect(colorFor(id, order, "dark")).toBe(dark[slot]);
+    });
+    expect(colorFor("a", order, "dark")).not.toBe(
+      colorFor("a", order, "light"),
+    );
+    const [segment] = buildSegments([{ id: "a", name: "A", count: 3 }], {
+      order,
+      mode: "dark",
+    });
+    expect(segment.color).toBe(dark[0]);
+  });
+
+  it("does not cycle hues beyond the four category slots", () => {
+    const order = Array.from({ length: 9 }, (_, i) => `c${i}`);
+    expect(CATEGORY_PALETTE.light).toHaveLength(4);
+    expect(CATEGORY_PALETTE.dark).toHaveLength(4);
+    expect(colorFor("c3", order)).toBe(CATEGORY_PALETTE.light[3]);
+    expect(colorFor("c4", order)).toBeNull();
+    expect(colorFor("c8", order)).toBeNull();
+  });
+});
+
+describe("reportColorOrder", () => {
+  const oldest = run("r1", "2026-10-01", [
+    ["x", "X", 30],
+    ["y", "Y", 10],
+    ["o", "Other", 4],
+  ]);
+  const latest = run("r2", "2026-10-02", [
+    ["y", "Y", 50],
+    ["x", "X", 5],
+    ["w", "W", 5],
+  ]);
+  // A list item knows only the latest run; the full report has them all.
+  const listItem = { id: "c1", taxonomy: {}, latest_run: latest };
+  const detail = { ...listItem, runs: [latest, oldest] };
+
+  it("puts the latest run's categories first when none are saved", () => {
+    // Largest first; W and X tie, so W comes first by name.
+    expect(reportColorOrder(listItem)).toEqual(["y", "w", "x"]);
+    expect(reportColorOrder(detail)).toEqual(["y", "w", "x"]);
+    expect(reportColorOrder(undefined)).toEqual([]);
+  });
+
+  it("then adds what only other runs or the open run have", () => {
+    const older = run("r0", "2026-09-30", [["v", "V", 9]]);
+    expect(
+      reportColorOrder(
+        { ...detail, runs: [latest, oldest, older] },
+        { extra: [{ id: "u", name: "U", count: 1 }] },
+      ),
+    ).toEqual(["y", "w", "x", "v", "u"]);
+  });
+
+  it.each(["pending", "running", "failed"])(
+    "keeps the latest completed run first while a newer run is %s",
+    (status) => {
+      // The newer run has counts: a category of its own, and X, both larger
+      // than anything completed.
+      const newer = run(
+        "r3",
+        "2026-10-03",
+        [
+          ["p", "P", 90],
+          ["x", "X", 80],
+        ],
+        { status },
+      );
+      const config = {
+        ...detail,
+        latest_run: newer,
+        runs: [newer, latest, oldest],
+      };
+      expect(reportColorOrder(config)).toEqual(["y", "w", "x"]);
+      expect(reportColorOrder(config)).toEqual(reportColorOrder(detail));
+    },
+  );
+
+  it("gives saved categories their saved slots, and otherwise counts completed runs only", () => {
+    // A failed run between the two completed ones, with counts.
+    const failed = run(
+      "r1b",
+      "2026-10-01T12:00:00Z",
+      [
+        ["q", "Q", 70],
+        ["y", "Y", 60],
+      ],
+      { status: "failed" },
+    );
+    const runs = [latest, failed, oldest];
+    expect(reportColorOrder({ ...detail, runs })).toEqual(["y", "w", "x"]);
+    const taxonomy = {
+      tops: [
+        { id: "w", name: "W" },
+        { id: "x", name: "X" },
+      ],
+    };
+    expect(
+      reportColorOrder({ ...detail, taxonomy, runs }).slice(0, 2),
+    ).toEqual(["w", "x"]);
+  });
+
+  it("breaks count ties by name, in the latest run and in older ones", () => {
+    const newest = run("r3", "2026-10-03", [
+      ["z", "Zed", 5],
+      ["a", "Ant", 5],
+    ]);
+    const middle = run("r2", "2026-10-02", [
+      ["n", "Newt", 4],
+      ["m", "Moth", 4],
+    ]);
+    const first = run("r1", "2026-10-01", [
+      ["y", "Yak", 3],
+      ["b", "Bee", 3],
+    ]);
+    // The latest run leads; what only older runs have follows, oldest first.
+    expect(
+      reportColorOrder({
+        taxonomy: {},
+        latest_run: newest,
+        runs: [newest, middle, first],
+      }),
+    ).toEqual(["a", "z", "b", "y", "m", "n"]);
+  });
+
+  it("keeps the order of a report with saved categories as it was", () => {
+    const taxonomy = {
+      tops: [
+        { id: "x", name: "X" },
+        { id: "t", name: "T" },
+      ],
+    };
+    const extra = [{ id: "u", name: "U", count: 1 }];
+    const frozen = { ...detail, taxonomy };
+    expect(reportColorOrder(frozen, { extra })).toEqual(
+      buildColorOrder({ taxonomy, runs: frozen.runs, extra }),
+    );
+    expect(reportColorOrder(frozen, { extra })).toEqual([
+      "x",
+      "t",
+      "y",
+      "w",
+      "u",
+    ]);
+    expect(reportColorOrder({ ...listItem, taxonomy })).toEqual(
+      buildColorOrder({ taxonomy, runs: [latest] }),
+    );
+  });
+});
+
+describe("railSegments", () => {
+  it("draws the latest completed run in the report's slots", () => {
+    const latest = run("r2", "2026-10-02", [
+      ["x", "X", 5],
+      ["y", "Y", 50],
+    ]);
+    const segments = railSegments(
+      { taxonomy: {}, latest_run: latest },
+      { mode: "dark" },
+    );
+    expect(segments.map((s) => [s.id, s.color])).toEqual([
+      ["y", CATEGORY_PALETTE.dark[0]],
+      ["x", CATEGORY_PALETTE.dark[1]],
+    ]);
+  });
+
+  it("draws nothing until the latest run is complete", () => {
+    // Each unfinished run has counts, so only its status keeps the bar empty.
+    ["pending", "running", "failed"].forEach((status) => {
+      const unfinished = run(
+        "r3",
+        "2026-10-03",
+        [
+          ["y", "Y", 50],
+          ["x", "X", 5],
+        ],
+        { status },
+      );
+      expect(railSegments({ taxonomy: {}, latest_run: unfinished })).toEqual(
+        [],
+      );
+    });
+    expect(railSegments({ latest_run: null })).toEqual([]);
+  });
+
+  it.each([
+    ["no saved categories", undefined, ["a", "b", "c", "d", "e"]],
+    [
+      "saved categories",
+      ["d", "a", "g", "b", "e", "c", "f"],
+      ["d", "a", "g", "b", "e"],
+    ],
+  ])(
+    "shows the topics the report colours first when counts tie, with %s",
+    (_, saved, shown) => {
+      // Seven topics as common as each other, listed G to A, on a card
+      // legend of six entries.
+      const tied = run(
+        "r1",
+        "2026-10-01",
+        ["g", "f", "e", "d", "c", "b", "a"].map((id) => [
+          id,
+          id.toUpperCase(),
+          5,
+        ]),
+      );
+      const config = {
+        taxonomy: saved
+          ? { tops: saved.map((id) => ({ id, name: id.toUpperCase() })) }
+          : {},
+        latest_run: tied,
+      };
+      const segments = railSegments(config, { max: 6 });
+      expect(reportColorOrder(config).slice(0, 5)).toEqual(shown);
+      expect(segments.map((s) => s.id)).toEqual([...shown, OTHER_ID]);
+      segments.slice(0, 4).forEach((segment, slot) => {
+        expect(segment.color).toBe(CATEGORY_PALETTE.light[slot]);
+      });
+      expect(segments.at(-1).members).toHaveLength(2);
+    },
+  );
+});
+
+describe("buildSegments", () => {
+  const items = [
+    { id: "a", name: "A", count: 40 },
+    { id: "b", name: "B", count: 30 },
+    { id: "c", name: "C", count: 20 },
+    { id: "d", name: "D", count: 5 },
+    { id: "u", name: "Other", count: 5, status: "unmatched" },
+  ];
+  const order = ["a", "b", "c", "d"];
+
+  it("orders by size, greys the unmatched bucket and sums to one", () => {
+    const segments = buildSegments(items, { order });
+    expect(segments.map((s) => s.id)).toEqual(["a", "b", "c", "d", "u"]);
+    // The fourth category takes the last brand slot (amber).
+    expect(segments[3]).toMatchObject({
+      id: "d",
+      name: "D",
+      color: CATEGORY_PALETTE.light[3],
+      count: 5,
+    });
+    expect(segments.at(-1)).toMatchObject({
+      name: "Other",
+      color: OTHER_COLOR.light,
+      count: 5,
+      muted: true,
+    });
+    expect(segments.at(-1).members.map((member) => member.id)).toEqual(["u"]);
+    expect(segments.reduce((sum, segment) => sum + segment.count, 0)).toBe(100);
+    expect(items.map((item) => item.id)).toEqual(["a", "b", "c", "d", "u"]);
+    expect(segments.reduce((sum, s) => sum + s.share, 0)).toBeCloseTo(1);
+  });
+
+  it("folds the tail into Other when capped for a card legend", () => {
+    const segments = buildSegments(items, { order, max: 3 });
+    expect(segments.map((s) => s.name)).toEqual(["A", "B", "Other"]);
+    expect(segments[2]).toMatchObject({ id: OTHER_ID, count: 30 });
+  });
+});
+
+describe("buildTrend", () => {
+  it("lists completed runs oldest first", () => {
+    const rows = buildTrend(
+      [
+        run("new", "2026-10-03", [["a", "A", 6]]),
+        run("failed", "2026-10-02", [["a", "A", 6]], { status: "failed" }),
+        run("old", "2026-10-01", [["a", "A", 3]], { analysed_count: 3 }),
+      ],
+      { order: ["a"] },
+    );
+    expect(rows.map((r) => r.runId)).toEqual(["old", "new"]);
+    expect(rows[0].count).toBe(3);
+    expect(rows[1].segments[0].color).toBe(CATEGORY_PALETTE.light[0]);
+  });
+});
+
+describe("category tree", () => {
+  it("nests subcategories under their top", () => {
+    const tree = buildCategoryTree(categories);
+    expect(tree).toHaveLength(3);
+    const unresponsive = tree.find((row) => row.id === "3ffe0720fc9b");
+    expect(unresponsive.expandable).toBe(true);
+    expect(unresponsive.childRows.map((c) => c.id)).toEqual([
+      "21d2b5dfc84e",
+      "b84f080935f0",
+      "dbabb1b07db7",
+      "2d6dede91fc9",
+    ]);
+  });
+
+  it("reads a top with one identical child as a single level", () => {
+    const tree = buildCategoryTree([
+      {
+        id: "t",
+        level: 1,
+        has_children: true,
+        children: ["s"],
+        stats: { count: 4 },
+      },
+      { id: "s", level: 2, parent_id: "t", stats: { count: 4 } },
+    ]);
+    expect(tree[0].expandable).toBe(false);
+  });
+
+  it("keeps a lone sub that names a real theme under a generic top", () => {
+    const tree = buildCategoryTree([
+      {
+        id: "t",
+        name: "Emerging",
+        level: 1,
+        has_children: true,
+        children: ["s"],
+        stats: { count: 4 },
+      },
+      {
+        id: "s",
+        name: "Refund loops",
+        level: 2,
+        parent_id: "t",
+        stats: { count: 4 },
+      },
+    ]);
+    expect(tree[0].expandable).toBe(true);
+    expect(tree[0].childRows.map((c) => c.name)).toEqual(["Refund loops"]);
+  });
+
+  it("sorts by any column and keeps the unmatched bucket last", () => {
+    const tree = buildCategoryTree([
+      ...categories,
+      {
+        id: "unmatched-top",
+        name: "Other",
+        level: 1,
+        status: "unmatched",
+        stats: { count: 99, users: 99 },
+      },
+    ]);
+    const byCount = sortCategoryTree(tree, "count", "desc");
+    expect(byCount.at(-1).id).toBe("unmatched-top");
+    expect(byCount[0].id).toBe("a55e9078defc");
+    const byUsers = sortCategoryTree(tree, "users", "asc");
+    expect(byUsers[0].stats.users).toBeLessThanOrEqual(byUsers[1].stats.users);
+    expect(isMutedCategory(byUsers.at(-1))).toBe(true);
+  });
+
+  it("reads top-level items off a result", () => {
+    expect(resultTops(categories).map((t) => t.count)).toEqual([28, 18, 26]);
+  });
+});
+
+describe("a sub named like its only top", () => {
+  const top = (id, name, children, extra = {}) => ({
+    id,
+    name,
+    level: 1,
+    parent_id: null,
+    children,
+    has_children: Boolean(children?.length),
+    stats: { count: 6 },
+    ...extra,
+  });
+  const sub = (id, name, parentId, extra = {}) => ({
+    id,
+    name,
+    level: 2,
+    parent_id: parentId,
+    stats: { count: 6 },
+    ...extra,
+  });
+
+  it("folds the sub into its top, whatever its case or spacing", () => {
+    const { categories: merged, echoes } = mergeEchoedSubcategories([
+      top("t1", "Refunds", ["s1"], { description: "" }),
+      sub("s1", "  refunds ", "t1", {
+        description: "Asked for money back",
+        insight: { root_cause: "Slow refunds" },
+      }),
+    ]);
+    expect(merged).toEqual([
+      expect.objectContaining({
+        id: "t1",
+        name: "Refunds",
+        level: 1,
+        children: [],
+        has_children: false,
+        description: "Asked for money back",
+        insight: { root_cause: "Slow refunds" },
+      }),
+    ]);
+    expect([...echoes]).toEqual([["s1", "t1"]]);
+    const [row] = buildCategoryTree(merged);
+    expect(row).toMatchObject({ id: "t1", childRows: [], expandable: false });
+  });
+
+  it("finds the sub by parent when the top lists no children", () => {
+    const { categories: merged, echoes } = mergeEchoedSubcategories([
+      top("t1", "Refunds", undefined),
+      sub("s1", "Refunds", "t1"),
+    ]);
+    expect(merged.map((c) => c.id)).toEqual(["t1"]);
+    expect(echoes.get("s1")).toBe("t1");
+  });
+
+  it("keeps a top's own description and notes", () => {
+    const { categories: merged } = mergeEchoedSubcategories([
+      top("t1", "Refunds", ["s1"], {
+        description: "Top",
+        notable: [{ kind: "failure" }],
+      }),
+      sub("s1", "Refunds", "t1", { description: "Sub", notable: [] }),
+    ]);
+    expect(merged[0]).toMatchObject({
+      description: "Top",
+      notable: [{ kind: "failure" }],
+    });
+  });
+
+  it("leaves a top with one differently named sub as it is", () => {
+    const input = [
+      top("t1", "Billing", ["s1"]),
+      sub("s1", "Card declined", "t1"),
+    ];
+    const { categories: merged, echoes } = mergeEchoedSubcategories(input);
+    expect(merged).toBe(input);
+    expect(echoes.size).toBe(0);
+  });
+
+  it("leaves a top with two subs, even when one shares its name", () => {
+    const input = [
+      top("t1", "Refunds", ["s1", "s2"]),
+      sub("s1", "Refunds", "t1", { stats: { count: 4 } }),
+      sub("s2", "Partial refunds", "t1", { stats: { count: 2 } }),
+    ];
+    expect(mergeEchoedSubcategories(input).categories).toBe(input);
+  });
+
+  it("names each category once, skipping ids not in the run", () => {
+    const one = { id: "t1", name: "Refunds" };
+    const byId = new Map([
+      ["t1", one],
+      ["s1", one],
+      ["t2", { id: "t2", name: "Billing" }],
+    ]);
+    expect(
+      categoriesFor(["t1", "s1", "gone", "t2"], byId).map((c) => c.name),
+    ).toEqual(["Refunds", "Billing"]);
+  });
+});

@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import { Button, Stack } from "@mui/material";
+import { Box, Button, Stack } from "@mui/material";
 
 export function printDashboard(element, title) {
   if (!element) return;
@@ -22,9 +22,10 @@ export function printDashboard(element, title) {
     }
     doc.head.appendChild(copy);
   });
+  // The export reads like the page it came from: same surface and text colour.
+  const page = getComputedStyle(document.body);
   const style = doc.createElement("style");
-  style.textContent =
-    "@page { size: A3 portrait; margin: 10mm; } body { margin: 0; padding: 16px; background: #0c0c0e; color: #eee; font-family: Arial,sans-serif; -webkit-print-color-adjust: exact; print-color-adjust: exact; } .analytics-no-print { display: none !important; } section { break-inside: avoid; }";
+  style.textContent = `@page { size: A3 portrait; margin: 10mm; } body { margin: 0; padding: 16px; background: ${page.backgroundColor}; color: ${page.color}; font-family: Arial,sans-serif; -webkit-print-color-adjust: exact; print-color-adjust: exact; } .analytics-no-print { display: none !important; } section { break-inside: avoid; }`;
   doc.head.appendChild(style);
   const heading = doc.createElement("h1");
   heading.textContent = title;
@@ -41,14 +42,19 @@ export function printDashboard(element, title) {
     .catch(cleanup);
 }
 
-export default function DashboardControls({ onPrint }) {
+// One row above the dashboard: view controls (children) on the left, as on
+// the Test runs toolbar; Export PDF on the right.
+export default function DashboardControls({ onPrint, children = null }) {
   return (
     <Stack
       direction="row"
-      justifyContent="flex-end"
+      justifyContent="space-between"
+      alignItems="center"
+      spacing={1}
       className="analytics-no-print"
       sx={{ mb: 2 }}
     >
+      <Box>{children}</Box>
       <Button variant="outlined" size="small" onClick={onPrint}>
         Export PDF
       </Button>
@@ -57,4 +63,5 @@ export default function DashboardControls({ onPrint }) {
 }
 DashboardControls.propTypes = {
   onPrint: PropTypes.func.isRequired,
+  children: PropTypes.node,
 };

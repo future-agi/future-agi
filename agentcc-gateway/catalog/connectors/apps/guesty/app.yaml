@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "guesty"
+version: "1.0.0"
+name: "Guesty"
+description: "Automate vacation rental listings, multi-channel reservations, pricing, and turnovers in Guesty."
+vendor:
+  name: "Guesty"
+  domains:
+    - "guesty.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "short-term-rentals"
+  - "hospitality"
+  - "proptech"
+tags:
+  - "guesty"
+  - "airbnb-pms"
+  - "reservations"
+  - "turnovers"
+docsUrl: "https://open-api-docs.guesty.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://open-api-docs.guesty.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -4,7 +4,6 @@ import {
   Box,
   Button,
   Checkbox,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -13,11 +12,22 @@ import {
   useTheme,
 } from "@mui/material";
 import { enqueueSnackbar } from "notistack";
+import { ClosableDialog } from "src/components/custom-dialog";
 import Iconify from "src/components/iconify";
+import { replayBlockProps } from "src/utils/replay-block";
+import { AUTH_REPLAY_MASK_CLASS } from "src/utils/sessionReplayPolicy";
 
-const RecoveryCodesDialog = ({ open, onClose, codes }) => {
+// What just happened, so the banner names the factor the user actually set up.
+const BANNER_BY_REASON = {
+  totp: "Authenticator app configured.",
+  passkey: "Passkey added.",
+  regenerated: "Recovery codes regenerated. Your old codes no longer work.",
+};
+
+const RecoveryCodesDialog = ({ open, onClose, codes, reason }) => {
   const theme = useTheme();
   const [saved, setSaved] = useState(false);
+  const banner = BANNER_BY_REASON[reason];
 
   const handleCopyAll = async () => {
     try {
@@ -60,7 +70,12 @@ const RecoveryCodesDialog = ({ open, onClose, codes }) => {
   };
 
   return (
-    <Dialog open={open} onClose={() => {}} maxWidth="sm" fullWidth>
+    <ClosableDialog
+      open={open}
+      maxWidth={false}
+      PaperProps={{ sx: { maxWidth: 720 } }}
+      fullWidth
+    >
       <DialogTitle>
         <Typography
           variant="s1"
@@ -80,27 +95,29 @@ const RecoveryCodesDialog = ({ open, onClose, codes }) => {
             gap: theme.spacing(2),
           }}
         >
-          <Box
-            sx={{
-              display: "flex",
-              alignItems: "center",
-              gap: theme.spacing(1),
-              backgroundColor: "success.lighter",
-              borderRadius: theme.spacing(0.5),
-              padding: theme.spacing(1),
-            }}
-          >
-            <Iconify
-              icon="mdi:check-circle"
-              sx={{ width: "20px", height: "20px", color: "success.main" }}
-            />
-            <Typography
-              variant="s2"
-              sx={{ color: "success.dark", fontWeight: "fontWeightMedium" }}
+          {banner && (
+            <Box
+              sx={{
+                display: "flex",
+                alignItems: "center",
+                gap: theme.spacing(1),
+                backgroundColor: "success.lighter",
+                borderRadius: theme.spacing(0.5),
+                padding: theme.spacing(1),
+              }}
             >
-              Authenticator app configured!
-            </Typography>
-          </Box>
+              <Iconify
+                icon="solar:check-circle-bold"
+                sx={{ width: "20px", height: "20px", color: "success.main" }}
+              />
+              <Typography
+                variant="s2"
+                sx={{ color: "success.dark", fontWeight: "fontWeightMedium" }}
+              >
+                {banner}
+              </Typography>
+            </Box>
+          )}
 
           <Box
             sx={{
@@ -113,7 +130,7 @@ const RecoveryCodesDialog = ({ open, onClose, codes }) => {
             }}
           >
             <Iconify
-              icon="mdi:alert"
+              icon="solar:danger-triangle-linear"
               sx={{
                 width: "20px",
                 height: "20px",
@@ -127,13 +144,14 @@ const RecoveryCodesDialog = ({ open, onClose, codes }) => {
               sx={{ color: "warning.dark", fontWeight: "fontWeightRegular" }}
             >
               Save these recovery codes in a safe place. If you lose access to
-              your authenticator app, you can use these codes to sign in. Each
-              code can only be used once.
+              your authenticator app or passkey, you can sign in with one of
+              these codes. Each code works once.
             </Typography>
           </Box>
 
           {/* Recovery Codes Grid */}
           <Box
+            {...replayBlockProps(AUTH_REPLAY_MASK_CLASS)}
             sx={{
               display: "grid",
               gridTemplateColumns: "1fr 1fr",
@@ -164,12 +182,7 @@ const RecoveryCodesDialog = ({ open, onClose, codes }) => {
             <Button
               variant="outlined"
               size="small"
-              startIcon={
-                <Iconify
-                  icon="mdi:content-copy"
-                  sx={{ width: "16px", height: "16px" }}
-                />
-              }
+              startIcon={<Iconify width={16} icon="solar:copy-linear" />}
               onClick={handleCopyAll}
             >
               <Typography variant="s2" fontWeight="fontWeightMedium">
@@ -180,10 +193,7 @@ const RecoveryCodesDialog = ({ open, onClose, codes }) => {
               variant="outlined"
               size="small"
               startIcon={
-                <Iconify
-                  icon="mdi:download"
-                  sx={{ width: "16px", height: "16px" }}
-                />
+                <Iconify width={16} icon="solar:download-minimalistic-linear" />
               }
               onClick={handleDownload}
             >
@@ -228,7 +238,7 @@ const RecoveryCodesDialog = ({ open, onClose, codes }) => {
           </Typography>
         </Button>
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 };
 
@@ -236,6 +246,7 @@ RecoveryCodesDialog.propTypes = {
   open: PropTypes.bool.isRequired,
   onClose: PropTypes.func.isRequired,
   codes: PropTypes.arrayOf(PropTypes.string).isRequired,
+  reason: PropTypes.oneOf(["totp", "passkey", "regenerated"]).isRequired,
 };
 
 export default RecoveryCodesDialog;

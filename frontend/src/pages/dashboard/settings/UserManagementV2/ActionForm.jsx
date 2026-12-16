@@ -1,6 +1,6 @@
+import { ClosableDialog } from "src/components/custom-dialog";
 import React from "react";
 import {
-  Dialog,
   DialogTitle,
   DialogContent,
   DialogActions,
@@ -12,7 +12,13 @@ import {
 import PropTypes from "prop-types";
 import Iconify from "src/components/iconify";
 import { ProcessingStatusCell } from "./CellRender";
-import { orgLevelToString, wsLevelToString } from "./constant";
+import {
+  FIXED_ROLES_NOTICE,
+  ROLE_DESCRIPTIONS,
+  WORKSPACE_ROLES_NOTE,
+  orgLevelToString,
+  wsLevelToString,
+} from "./constant";
 
 const ActionForm = ({
   userData = { email: "", role: "", status: "", name: "" },
@@ -27,13 +33,13 @@ const ActionForm = ({
   headSection = <></>,
 }) => {
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
       onClose={onClose}
       fullWidth
       PaperProps={{
         sx: {
-          width: "520px",
+          width: "560px",
           borderRadius: 2,
           p: 2,
           display: "flex",
@@ -57,7 +63,7 @@ const ActionForm = ({
         <IconButton onClick={onClose}>
           <Iconify
             // @ts-ignore
-            icon="mdi:close"
+            icon="solar:close-linear"
           />
         </IconButton>
       </DialogTitle>
@@ -77,23 +83,23 @@ const ActionForm = ({
           <Box
             sx={{
               p: 2,
-              backgroundColor: "orange.o5",
+              backgroundColor: "status.warning.bg",
               borderRadius: 1,
             }}
           >
-            <Typography variant="body2" sx={{ fontWeight: 600, mb: 0.5 }}>
-              Owner: Full control. Can manage billing, members, and transfer
-              ownership.
-            </Typography>
+            {ROLE_DESCRIPTIONS.map(({ role, summary, agents }) => (
+              <Typography key={role} variant="body2" sx={{ mb: 0.5 }}>
+                <Box component="span" sx={{ fontWeight: 600 }}>
+                  {role}:
+                </Box>{" "}
+                {summary} {agents}
+              </Typography>
+            ))}
             <Typography variant="body2" sx={{ mb: 0.5 }}>
-              Admin: Full control on manage settings, members, and permissions.
+              {WORKSPACE_ROLES_NOTE}
             </Typography>
-            <Typography variant="body2" sx={{ mb: 0.5 }}>
-              Member: Collaborate within the space, accessing tools and tasks
-              shared with them.
-            </Typography>
-            <Typography variant="body2">
-              Viewer: Read-only access to shared resources.
+            <Typography variant="body2" sx={{ mt: 1, fontWeight: 600 }}>
+              {FIXED_ROLES_NOTICE}
             </Typography>
           </Box>
         )}
@@ -113,7 +119,7 @@ const ActionForm = ({
             <Box sx={{ display: "flex" }}>
               <Typography
                 variant="body1"
-                sx={{ minWidth: 120, fontWeight: 500, color: "text.secondary" }}
+                sx={{ minWidth: 140, fontWeight: 500, color: "text.secondary" }}
               >
                 User name:
               </Typography>
@@ -127,12 +133,12 @@ const ActionForm = ({
                   <Typography
                     variant="body1"
                     sx={{
-                      minWidth: 120,
+                      minWidth: 140,
                       fontWeight: 500,
                       color: "text.secondary",
                     }}
                   >
-                    Org Role:
+                    Organization role:
                   </Typography>
                   <Typography variant="body1" sx={{ color: "text.primary" }}>
                     {userData?.org_role ||
@@ -146,12 +152,12 @@ const ActionForm = ({
                     <Typography
                       variant="body1"
                       sx={{
-                        minWidth: 120,
+                        minWidth: 140,
                         fontWeight: 500,
                         color: "text.secondary",
                       }}
                     >
-                      WS Role:
+                      Workspace role:
                     </Typography>
                     <Typography variant="body1" sx={{ color: "text.primary" }}>
                       {userData?.ws_role ||
@@ -166,7 +172,7 @@ const ActionForm = ({
             <Box sx={{ display: "flex" }}>
               <Typography
                 variant="body1"
-                sx={{ minWidth: 120, fontWeight: 500, color: "text.secondary" }}
+                sx={{ minWidth: 140, fontWeight: 500, color: "text.secondary" }}
               >
                 Email:
               </Typography>
@@ -178,7 +184,7 @@ const ActionForm = ({
             <Box sx={{ display: "flex" }}>
               <Typography
                 variant="body1"
-                sx={{ minWidth: 120, fontWeight: 500, color: "text.secondary" }}
+                sx={{ minWidth: 140, fontWeight: 500, color: "text.secondary" }}
               >
                 Status:
               </Typography>
@@ -192,7 +198,7 @@ const ActionForm = ({
       <DialogActions sx={{ padding: 0, margin: 0, marginTop: 1 }}>
         {actionButton}
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 };
 

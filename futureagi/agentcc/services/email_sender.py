@@ -6,12 +6,20 @@ from email.mime.text import MIMEText
 
 import requests
 
+from agentcc.services.url_safety import (
+    SMTP_PRIVATE_HOST_ERROR,
+    resolve_public_smtp_target,
+)
 from integrations.services.credentials import CredentialManager
+from tfc.temporal.drop_in import temporal_activity
 
 logger = logging.getLogger(__name__)
+EMAIL_DELIVERY_ERROR = "Failed to send alert email."
 
 
-def send_alert_email(alert, event_type, context=None, recipient_override=None):
+def send_alert_email(
+    alert, event_type, context=None, recipient_override=None, check_cooldown=True
+):
     """Send an alert email using the configured provider.
 
     Args:
@@ -19,6 +27,7 @@ def send_alert_email(alert, event_type, context=None, recipient_override=None):
         event_type: The event type string that triggered this alert.
         context: Optional dict with event-specific details.
         recipient_override: Optional single email address for test sends.
+        check_cooldown: False when the caller has already started the cooldown.
 
     Returns:
         dict with success status and any error message.
@@ -36,7 +45,7 @@ def send_alert_email(alert, event_type, context=None, recipient_override=None):
             return {"success": False, "error": "Invalid provider configuration."}
 
     # Check cooldown
-    if not recipient_override and alert.last_triggered_at:
+    if check_cooldown and not recipient_override and alert.last_triggered_at:
         elapsed = (datetime.now(timezone.utc) - alert.last_triggered_at).total_seconds()
         if elapsed < alert.cooldown_minutes * 60:
             return {"success": False, "error": "Alert is in cooldown period."}
@@ -61,9 +70,9 @@ def send_alert_email(alert, event_type, context=None, recipient_override=None):
 
         return result
 
-    except Exception as e:
-        logger.exception("Failed to send alert email")
-        return {"success": False, "error": str(e)}
+    except Exception as e:  # noqa: BLE001 - alert delivery is best-effort
+        logger.warning("Failed to send alert email (%s)", type(e).__name__)
+        return {"success": False, "error": EMAIL_DELIVERY_ERROR}
 
 
 def _render_email_body(alert_name, event_type, context):
@@ -175,7 +184,19 @@ def _send_via_smtp(config, recipients, subject, body):
     from_email = config.get("from_email", "")
     use_tls = config.get("use_tls", True)
 
-    if not host or not from_email:
+    if not host:
+        return {"success": False, "error": "SMTP host and from_email are required."}
+
+    try:
+        clean_host, port_int, addresses = resolve_public_smtp_target(
+            host,
+            port,
+            error_message=SMTP_PRIVATE_HOST_ERROR,
+        )
+    except ValueError:
+        return {"success": False, "error": SMTP_PRIVATE_HOST_ERROR}
+
+    if not from_email:
         return {"success": False, "error": "SMTP host and from_email are required."}
 
     msg = MIMEMultipart("alternative")
@@ -186,16 +207,46 @@ def _send_via_smtp(config, recipients, subject, body):
 
     server = None
     try:
-        server = smtplib.SMTP(host, port, timeout=15)
+        server = smtplib.SMTP(addresses[0], port_int, timeout=15)
+        server.__dict__["_host"] = clean_host.rstrip(".")
         if use_tls:
             server.starttls()
         if username and password:
             server.login(username, password)
         server.sendmail(from_email, recipients, msg.as_string())
         return {"success": True}
+    except OSError as exc:
+        # smtplib.SMTPException and ssl.SSLError subclass OSError.
+        logger.warning("Failed to send alert email via SMTP (%s)", type(exc).__name__)
+        return {"success": False, "error": EMAIL_DELIVERY_ERROR}
     finally:
         if server:
             try:
                 server.quit()
             except Exception:
                 pass
+
+
+@temporal_activity(max_retries=0, time_limit=120, queue="default")
+def send_alert_email_activity(alert_id, event_type, context):
+    """Send one alert email off the request path.
+
+    Log ingestion started the alert's cooldown when it fired, so this sends
+    without checking it again, and a provider that fails is not retried until
+    the cooldown ends.
+    """
+    from agentcc.models import AgentccEmailAlert
+
+    alert = AgentccEmailAlert.no_workspace_objects.filter(
+        id=alert_id, is_active=True, deleted=False
+    ).first()
+    if alert is None:
+        return
+    result = send_alert_email(alert, event_type, context, check_cooldown=False)
+    if not result.get("success"):
+        logger.warning(
+            "Alert email %s for %s not sent: %s",
+            alert_id,
+            event_type,
+            result.get("error"),
+        )

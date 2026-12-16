@@ -1,0 +1,665 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.grouparoo.com/docs",
+    "sha256": "699089e4a9ed811b7e3d75eed9070cb8279afb4c663c04afbcf5c80ff3e08ec1"
+  },
+  "tools": [
+    {
+      "name": "list_profile_properties",
+      "title": "List Grouparoo profile properties",
+      "description": "Retrieve a paginated list of profile properties from Grouparoo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/properties"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum profile properties per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.grouparoo.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_profile_property",
+      "title": "Get Grouparoo profile property",
+      "description": "Fetch full details for one Grouparoo profile property by profile_property_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/properties/{profile_property_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "profile_property_id": {
+            "type": "string",
+            "description": "Grouparoo profile property identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.grouparoo.com",
+        "required": [
+          "profile_property_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_profile_property",
+      "title": "Create Grouparoo profile property",
+      "description": "Create a new profile property record in Grouparoo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/properties"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Property key"
+          },
+          "source_id": {
+            "type": "string",
+            "description": "Warehouse source ID"
+          },
+          "property_type": {
+            "type": "string",
+            "description": "string, integer, or email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.grouparoo.com",
+        "required": [
+          "key",
+          "source_id",
+          "property_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_profile_property",
+      "title": "Update Grouparoo profile property",
+      "description": "Update fields on an existing Grouparoo profile property.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/properties/{profile_property_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "profile_property_id": {
+            "type": "string",
+            "description": "Grouparoo profile property identifier"
+          },
+          "key": {
+            "type": "string",
+            "description": "Property key"
+          },
+          "source_id": {
+            "type": "string",
+            "description": "Warehouse source ID"
+          },
+          "property_type": {
+            "type": "string",
+            "description": "string, integer, or email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.grouparoo.com",
+        "required": [
+          "profile_property_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_profile_property",
+      "title": "Delete Grouparoo profile property",
+      "description": "Permanently delete a profile property from Grouparoo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/properties/{profile_property_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "profile_property_id": {
+            "type": "string",
+            "description": "Grouparoo profile property identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.grouparoo.com",
+        "required": [
+          "profile_property_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_profile_groups",
+      "title": "List Grouparoo profile groups",
+      "description": "Retrieve a paginated list of profile groups from Grouparoo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum profile groups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.grouparoo.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_profile_group",
+      "title": "Get Grouparoo profile group",
+      "description": "Fetch full details for one Grouparoo profile group by profile_group_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/groups/{profile_group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "profile_group_id": {
+            "type": "string",
+            "description": "Grouparoo profile group identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.grouparoo.com",
+        "required": [
+          "profile_group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_profile_group",
+      "title": "Create Grouparoo profile group",
+      "description": "Create a new profile group record in Grouparoo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Group name"
+          },
+          "rules": {
+            "type": "array",
+            "description": "Membership filter rules",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.grouparoo.com",
+        "required": [
+          "name",
+          "rules"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_profile_group",
+      "title": "Update Grouparoo profile group",
+      "description": "Update fields on an existing Grouparoo profile group.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/groups/{profile_group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "profile_group_id": {
+            "type": "string",
+            "description": "Grouparoo profile group identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Group name"
+          },
+          "rules": {
+            "type": "array",
+            "description": "Membership filter rules",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.grouparoo.com",
+        "required": [
+          "profile_group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_record_exports",
+      "title": "List Grouparoo record exports",
+      "description": "Retrieve a paginated list of record exports from Grouparoo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/exports"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "destination_id": {
+            "type": "string",
+            "description": "Destination ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum record exports per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.grouparoo.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_record_export",
+      "title": "Get Grouparoo record export",
+      "description": "Fetch full details for one Grouparoo record export by record_export_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/exports/{record_export_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "destination_id": {
+            "type": "string",
+            "description": "Destination ID"
+          },
+          "record_export_id": {
+            "type": "string",
+            "description": "Grouparoo record export identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.grouparoo.com",
+        "required": [
+          "record_export_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_record_exports",
+      "title": "Search Grouparoo record exports",
+      "description": "Search and filter Grouparoo record exports by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/exports/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "destination_id": {
+            "type": "string",
+            "description": "Destination ID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for record exports"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.grouparoo.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_grouparoo_apps",
+      "title": "List Grouparoo grouparoo apps",
+      "description": "Retrieve a paginated list of grouparoo apps from Grouparoo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/apps"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum grouparoo apps per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.grouparoo.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_grouparoo_app",
+      "title": "Get Grouparoo grouparoo app",
+      "description": "Fetch full details for one Grouparoo grouparoo app by grouparoo_app_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/apps/{grouparoo_app_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "grouparoo_app_id": {
+            "type": "string",
+            "description": "Grouparoo grouparoo app identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.grouparoo.com",
+        "required": [
+          "grouparoo_app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_grouparoo_app",
+      "title": "Create Grouparoo grouparoo app",
+      "description": "Create a new grouparoo app record in Grouparoo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/apps"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "App connection name"
+          },
+          "type": {
+            "type": "string",
+            "description": "Plugin app type"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.grouparoo.com",
+        "required": [
+          "name",
+          "type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_grouparoo_app",
+      "title": "Update Grouparoo grouparoo app",
+      "description": "Update fields on an existing Grouparoo grouparoo app.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/apps/{grouparoo_app_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "grouparoo_app_id": {
+            "type": "string",
+            "description": "Grouparoo grouparoo app identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "App connection name"
+          },
+          "type": {
+            "type": "string",
+            "description": "Plugin app type"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.grouparoo.com",
+        "required": [
+          "grouparoo_app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "run_grouparoo_schedule",
+      "title": "Run Grouparoo schedule",
+      "description": "Trigger a warehouse import run on a Grouparoo schedule.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/schedules/{schedule_id}/run"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "schedule_id": {
+            "type": "string",
+            "description": "Schedule ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.grouparoo.com",
+        "required": [
+          "schedule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "export_group_members",
+      "title": "Export Grouparoo group",
+      "description": "Force export all records in a Grouparoo group to destinations.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/groups/{group_id}/export"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "Group ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.grouparoo.com",
+        "required": [
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

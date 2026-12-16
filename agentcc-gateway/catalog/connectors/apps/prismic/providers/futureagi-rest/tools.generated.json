@@ -1,0 +1,737 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://prismic.io/docs/api",
+    "sha256": "c1ebecf8e9493f686016489c8e270e99e5e1c527fb46aaa6e283082fc085f6ac"
+  },
+  "tools": [
+    {
+      "name": "list_custom_types",
+      "title": "List Prismic custom types",
+      "description": "Retrieve a paginated list of custom types from Prismic.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/customtypes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum custom types per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://customtypes.prismic.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_custom_type",
+      "title": "Get Prismic custom type",
+      "description": "Fetch full details for one Prismic custom type by type_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/customtypes/{type_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "type_id": {
+            "type": "string",
+            "description": "Prismic custom type identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://customtypes.prismic.io",
+        "required": [
+          "type_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_custom_type",
+      "title": "Create Prismic custom type",
+      "description": "Create a new custom type record in Prismic.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/customtypes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Custom type API ID"
+          },
+          "label": {
+            "type": "string",
+            "description": "Display label"
+          },
+          "json": {
+            "type": "object",
+            "description": "Field schema definition"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://customtypes.prismic.io",
+        "required": [
+          "id",
+          "label",
+          "json"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_custom_type",
+      "title": "Update Prismic custom type",
+      "description": "Update fields on an existing Prismic custom type.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/customtypes/{type_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "type_id": {
+            "type": "string",
+            "description": "Prismic custom type identifier"
+          },
+          "id": {
+            "type": "string",
+            "description": "Custom type API ID"
+          },
+          "label": {
+            "type": "string",
+            "description": "Display label"
+          },
+          "json": {
+            "type": "object",
+            "description": "Field schema definition"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://customtypes.prismic.io",
+        "required": [
+          "type_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_custom_type",
+      "title": "Delete Prismic custom type",
+      "description": "Permanently delete a custom type from Prismic.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/customtypes/{type_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "type_id": {
+            "type": "string",
+            "description": "Prismic custom type identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://customtypes.prismic.io",
+        "required": [
+          "type_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_shared_slices",
+      "title": "List Prismic shared slices",
+      "description": "Retrieve a paginated list of shared slices from Prismic.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/slices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum shared slices per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://customtypes.prismic.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_shared_slice",
+      "title": "Get Prismic shared slice",
+      "description": "Fetch full details for one Prismic shared slice by slice_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/slices/{slice_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "slice_id": {
+            "type": "string",
+            "description": "Prismic shared slice identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://customtypes.prismic.io",
+        "required": [
+          "slice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_shared_slice",
+      "title": "Create Prismic shared slice",
+      "description": "Create a new shared slice record in Prismic.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/slices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Slice Machine ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Slice title"
+          },
+          "variations": {
+            "type": "array",
+            "description": "Slice layout variations",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://customtypes.prismic.io",
+        "required": [
+          "id",
+          "name",
+          "variations"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_shared_slice",
+      "title": "Update Prismic shared slice",
+      "description": "Update fields on an existing Prismic shared slice.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/slices/{slice_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "slice_id": {
+            "type": "string",
+            "description": "Prismic shared slice identifier"
+          },
+          "id": {
+            "type": "string",
+            "description": "Slice Machine ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Slice title"
+          },
+          "variations": {
+            "type": "array",
+            "description": "Slice layout variations",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://customtypes.prismic.io",
+        "required": [
+          "slice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_shared_slice",
+      "title": "Delete Prismic shared slice",
+      "description": "Permanently delete a shared slice from Prismic.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/slices/{slice_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "slice_id": {
+            "type": "string",
+            "description": "Prismic shared slice identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://customtypes.prismic.io",
+        "required": [
+          "slice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_prismic_documents",
+      "title": "List Prismic prismic documents",
+      "description": "Retrieve a paginated list of prismic documents from Prismic.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/migration/documents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum prismic documents per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://customtypes.prismic.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_prismic_document",
+      "title": "Get Prismic prismic document",
+      "description": "Fetch full details for one Prismic prismic document by document_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/migration/documents/{document_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document_id": {
+            "type": "string",
+            "description": "Prismic prismic document identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://customtypes.prismic.io",
+        "required": [
+          "document_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_prismic_document",
+      "title": "Create Prismic prismic document",
+      "description": "Create a new prismic document record in Prismic.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/migration/documents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "Custom type ID"
+          },
+          "lang": {
+            "type": "string",
+            "description": "Locale code"
+          },
+          "data": {
+            "type": "object",
+            "description": "Document slice content"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://customtypes.prismic.io",
+        "required": [
+          "type",
+          "lang",
+          "data"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_prismic_document",
+      "title": "Update Prismic prismic document",
+      "description": "Update fields on an existing Prismic prismic document.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/migration/documents/{document_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document_id": {
+            "type": "string",
+            "description": "Prismic prismic document identifier"
+          },
+          "type": {
+            "type": "string",
+            "description": "Custom type ID"
+          },
+          "lang": {
+            "type": "string",
+            "description": "Locale code"
+          },
+          "data": {
+            "type": "object",
+            "description": "Document slice content"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://customtypes.prismic.io",
+        "required": [
+          "document_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_prismic_assets",
+      "title": "List Prismic prismic assets",
+      "description": "Retrieve a paginated list of prismic assets from Prismic.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/assets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum prismic assets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://customtypes.prismic.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_prismic_asset",
+      "title": "Get Prismic prismic asset",
+      "description": "Fetch full details for one Prismic prismic asset by asset_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/assets/{asset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "asset_id": {
+            "type": "string",
+            "description": "Prismic prismic asset identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://customtypes.prismic.io",
+        "required": [
+          "asset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_prismic_asset",
+      "title": "Create Prismic prismic asset",
+      "description": "Create a new prismic asset record in Prismic.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/assets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "Source asset URL"
+          },
+          "alt": {
+            "type": "string",
+            "description": "Accessibility alt text"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://customtypes.prismic.io",
+        "required": [
+          "url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_prismic_asset",
+      "title": "Delete Prismic prismic asset",
+      "description": "Permanently delete a prismic asset from Prismic.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/assets/{asset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "asset_id": {
+            "type": "string",
+            "description": "Prismic prismic asset identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://customtypes.prismic.io",
+        "required": [
+          "asset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "query_prismic_documents",
+      "title": "Query Prismic Content API",
+      "description": "Query published Prismic documents using predicate filters, lang, and ref.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/documents/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ref": {
+            "type": "string",
+            "description": "Master or release ref"
+          },
+          "q": {
+            "type": "string",
+            "description": "Prismic predicate query"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://customtypes.prismic.io",
+        "required": [
+          "ref"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_prismic_repo_refs",
+      "title": "Get Prismic repository refs",
+      "description": "Fetch current master ref, scheduled releases, and supported repository languages.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://customtypes.prismic.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

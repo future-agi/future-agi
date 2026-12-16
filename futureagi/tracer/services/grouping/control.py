@@ -11,11 +11,27 @@ import structlog
 from clickhouse_driver.errors import NetworkError, SocketTimeoutError
 from django.conf import settings
 from django.db import InterfaceError, OperationalError, transaction
-from django.db.models import F, Q
+from django.db.models import (
+    Case,
+    Exists,
+    F,
+    IntegerField,
+    OuterRef,
+    Q,
+    Subquery,
+    Value,
+    When,
+)
 from django.utils import timezone
 
 from tfc.ee_gating import is_oss
-from tracer.constants.grouping_versions import SAMPLED_GROUPING_POLICY_VERSION
+from tracer.constants.grouping_versions import (
+    GROUPING_POLICY_VERSION,
+    SAMPLED_GROUPING_POLICY_VERSIONS,
+    SIMULATION_FEATURE_POLICY_VERSION,
+    SIMULATION_GROUPING_POLICY_VERSION,
+)
+from tracer.models.project import ProjectSourceChoices
 from tracer.models.trace_grouping import (
     GroupingAttemptState,
     GroupingFeatureState,
@@ -30,14 +46,17 @@ from tracer.models.trace_grouping import (
 from tracer.models.trace_investigation import (
     InvestigationWorkload,
     TraceInvestigationFinding,
+    TraceInvestigationGroupingStatus,
     TraceInvestigationJob,
     TraceInvestigationJobState,
     TraceInvestigationReport,
 )
 from tracer.queries.grouping import (
+    GROUPABLE_RECOVERY,
     GroupingSnapshotError,
     canonical_snapshot_digest,
     export_grouping_snapshot,
+    grouping_feature_policy,
 )
 
 FEATURE_LEASE_SECONDS = 120
@@ -174,20 +193,50 @@ def claim_feature_jobs(*, worker_id: str, limit: int) -> dict:
         return {"claims": []}
     now = timezone.now()
     claims = []
-    with transaction.atomic():
-        jobs = list(
-            TraceGroupingFeatureJob.no_workspace_objects.select_for_update(
-                skip_locked=True, of=("self",)
+    due = TraceGroupingFeatureJob.no_workspace_objects.filter(
+        Q(state=GroupingFeatureState.PENDING, not_before__lte=now)
+        | Q(state=GroupingFeatureState.RUNNING, lease_expires_at__lt=now)
+    )
+    candidates = list(
+        due.annotate(
+            workload_priority=Case(
+                When(
+                    report__workload_type=InvestigationWorkload.SIMULATION_TEST_EXECUTION,
+                    then=Value(0),
+                ),
+                default=Value(1),
+                output_field=IntegerField(),
             )
-            .select_related("report__job", "report__project")
-            .filter(
-                Q(state=GroupingFeatureState.PENDING, not_before__lte=now)
-                | Q(state=GroupingFeatureState.RUNNING, lease_expires_at__lt=now)
-            )
-            .order_by("not_before", "id")[:limit]
         )
-        for job in jobs:
-            if not _live_report(job.report):
+        .order_by("workload_priority", "not_before", "id")
+        .values_list("id", "report__project_id")[: limit * 4]
+    )
+    # One project per transaction: scope -> feature job, shared with migration
+    # and completion. A migration holding the scope cannot leak a legacy claim.
+    for job_id, project_id in candidates:
+        if len(claims) >= limit:
+            break
+        with transaction.atomic():
+            scope = (
+                TraceGroupingScope.no_workspace_objects.select_for_update(
+                    skip_locked=True, no_key=True
+                )
+                .filter(project_id=project_id)
+                .first()
+            )
+            if scope is None:
+                continue
+            job = (
+                due.select_for_update(skip_locked=True, of=("self",))
+                .select_related("report__job", "report__project")
+                .filter(pk=job_id)
+                .first()
+            )
+            if job is None:
+                continue
+            if not _live_report(
+                job.report
+            ) or job.policy_version != grouping_feature_policy(job.report):
                 job.state = GroupingFeatureState.SUPERSEDED
                 job.save(update_fields=["state", "updated_at"])
                 continue
@@ -246,15 +295,39 @@ def claim_feature_jobs(*, worker_id: str, limit: int) -> dict:
     return {"claims": claims}
 
 
-def require_feature_job(
-    *, feature_job_id: uuid.UUID, lease_token: str
-) -> TraceGroupingFeatureJob:
+def lock_feature_job(*, feature_job_id: uuid.UUID) -> TraceGroupingFeatureJob:
+    """Inside a transaction, lock the project scope before its feature job."""
+    project_id = (
+        TraceGroupingFeatureJob.no_workspace_objects.filter(pk=feature_job_id)
+        .values_list("report__project_id", flat=True)
+        .first()
+    )
+    if project_id is None:
+        raise GroupingNotFound("feature attempt was not found")
+    # NO KEY UPDATE still serializes policy changes and claims, while allowing
+    # unrelated inserts to reference this project's scope through foreign keys.
+    scope = (
+        TraceGroupingScope.no_workspace_objects.select_for_update(no_key=True)
+        .filter(project_id=project_id)
+        .first()
+    )
+    if scope is None:
+        raise GroupingNotFound("feature scope was not found")
     job = (
         TraceGroupingFeatureJob.no_workspace_objects.select_for_update(of=("self",))
         .select_related("report__job")
         .filter(pk=feature_job_id)
         .first()
     )
+    if job is None or job.report.project_id != scope.project_id:
+        raise GroupingNotFound("feature attempt was not found")
+    return job
+
+
+def require_feature_job(
+    *, feature_job_id: uuid.UUID, lease_token: str
+) -> TraceGroupingFeatureJob:
+    job = lock_feature_job(feature_job_id=feature_job_id)
     if job is None or not secrets.compare_digest(
         job.lease_token_digest, _token_hash(lease_token)
     ):
@@ -264,6 +337,7 @@ def require_feature_job(
         or job.lease_expires_at is None
         or timezone.now() >= job.lease_expires_at
         or not _live_report(job.report)
+        or job.policy_version != grouping_feature_policy(job.report)
     ):
         raise GroupingConflict("feature attempt is stale or expired")
     return job
@@ -285,6 +359,12 @@ def _scope_for_report(report: TraceInvestigationReport) -> TraceGroupingScope:
         defaults={
             "organization_id": report.organization_id,
             "workspace_id": report.workspace_id,
+            "policy_version": (
+                SIMULATION_GROUPING_POLICY_VERSION
+                if report.workload_type
+                == InvestigationWorkload.SIMULATION_TEST_EXECUTION
+                else GROUPING_POLICY_VERSION
+            ),
         },
     )
     if (
@@ -305,7 +385,7 @@ def mark_feature_ready(
     scope.pending_revision = F("pending_revision") + 1
     scope.save(update_fields=["pending_revision", "updated_at"])
     scope.refresh_from_db(fields=["pending_revision"])
-    work, _ = TraceGroupingWork.no_workspace_objects.get_or_create(
+    work, created = TraceGroupingWork.no_workspace_objects.get_or_create(
         report=job.report,
         scope=scope,
         defaults={
@@ -319,12 +399,51 @@ def mark_feature_ready(
             ),
         },
     )
+    if not created and work.feature_job_id != job.id:
+        if (
+            scope.policy_version != SIMULATION_GROUPING_POLICY_VERSION
+            or job.policy_version != SIMULATION_FEATURE_POLICY_VERSION
+            or work.state != GroupingWorkState.SUPERSEDED
+            or work.feature_job.state != GroupingFeatureState.SUPERSEDED
+        ):
+            raise GroupingConflict(
+                "feature job replacement requires explicit policy migration"
+            )
+        work.feature_job = job
+        work.state = GroupingWorkState.PENDING
+        work.input_revision = scope.pending_revision
+        work.not_before = timezone.now()
+        work.retry_start_attempt = work.attempt_number
+        work.failure_code = ""
+        work.save(
+            update_fields=[
+                "feature_job",
+                "state",
+                "input_revision",
+                "not_before",
+                "retry_start_attempt",
+                "failure_code",
+                "updated_at",
+            ]
+        )
     TraceGroupingOutbox.no_workspace_objects.get_or_create(
         event_kind="error-feed.grouping-ready.v1",
         source_id=job.id,
         revision=scope.pending_revision,
         defaults={"scope": scope},
     )
+    if (
+        scope.policy_version == SIMULATION_GROUPING_POLICY_VERSION
+        and not job.report.findings.filter(
+            recovery__in=GROUPABLE_RECOVERY, cluster__isnull=True
+        ).exists()
+    ):
+        # An explicit upgrade also rebuilds examples of existing issues. Those
+        # reports supply retrieval features, but have no pending admissions.
+        work.state = GroupingWorkState.COMPLETED
+        work.save(update_fields=["state", "updated_at"])
+        job.report.grouping_status = TraceInvestigationGroupingStatus.COMPLETED
+        job.report.save(update_fields=["grouping_status", "updated_at"])
     job.state = GroupingFeatureState.READY
     job.feature_digest = feature_digest
     job.serving_release = serving_release
@@ -374,210 +493,294 @@ def claim_grouping_work(*, worker_id: str, limit: int) -> dict:
     reconcile_dead_attempts()
     now = timezone.now()
     claimed = []
-    with transaction.atomic():
-        works = list(
-            TraceGroupingWork.no_workspace_objects.select_related(
-                "scope", "report__job", "feature_job"
-            )
-            .filter(
-                state__in=[GroupingWorkState.PENDING, GroupingWorkState.RUNNING],
-                not_before__lte=now,
-            )
-            .order_by("not_before", "id")[: max(100, limit * 20)]
+    # Select distinct eligible scopes outside any long lock: one busy or settling
+    # scope must not fill the candidate window, run N+1 reads under a shared
+    # transaction, or block concurrent feature completions on other scopes.
+    active_scopes = TraceGroupingAttempt.no_workspace_objects.filter(
+        state=GroupingAttemptState.CLAIMED,
+        lease_expires_at__gte=now,
+    ).values("work__scope_id")
+    due_works = TraceGroupingWork.no_workspace_objects.filter(
+        scope_id=OuterRef("pk"),
+        state__in=[GroupingWorkState.PENDING, GroupingWorkState.RUNNING],
+        not_before__lte=now,
+    )
+    earliest_due = Subquery(
+        due_works.order_by("not_before", "id").values("not_before")[:1]
+    )
+    candidate_scope_ids = list(
+        TraceGroupingScope.no_workspace_objects.filter(Exists(due_works))
+        .exclude(pk__in=active_scopes)
+        .annotate(
+            workload_priority=Case(
+                When(
+                    Q(policy_version=SIMULATION_GROUPING_POLICY_VERSION)
+                    | Q(project__source=ProjectSourceChoices.SIMULATOR.value),
+                    then=Value(0),
+                ),
+                default=Value(1),
+                output_field=IntegerField(),
+            ),
+            earliest_due=earliest_due,
         )
-        for work in works:
-            if len(claimed) >= limit:
-                break
-            scope = TraceGroupingScope.no_workspace_objects.select_for_update().get(
-                pk=work.scope_id
-            )
-            fresh_work = (
-                TraceGroupingWork.no_workspace_objects.select_for_update(of=("self",))
-                .filter(pk=work.pk)
+        .order_by("workload_priority", "earliest_due", "id")
+        .values_list("id", flat=True)[: max(limit * 4, 20)]
+    )
+    for scope_id in candidate_scope_ids:
+        if len(claimed) >= limit:
+            break
+        with transaction.atomic():
+            scope = (
+                TraceGroupingScope.no_workspace_objects.select_for_update(
+                    skip_locked=True
+                )
+                .filter(pk=scope_id)
                 .first()
             )
-            if (
-                fresh_work is None
-                or fresh_work.state
-                not in {GroupingWorkState.PENDING, GroupingWorkState.RUNNING}
-                or fresh_work.not_before > now
-            ):
+            if scope is None:
                 continue
-            work = fresh_work
-            if (
-                not _live_report(work.report)
-                or work.feature_job.state != GroupingFeatureState.READY
-            ):
-                work.state = GroupingWorkState.SUPERSEDED
-                work.save(update_fields=["state", "updated_at"])
-                continue
-            if (
-                work.report.workload_type
-                == InvestigationWorkload.SIMULATION_TEST_EXECUTION
-            ):
-                if _simulation_run_settling(work.report):
-                    work.not_before = now + timedelta(seconds=SIMULATION_SETTLE_SECONDS)
-                    work.save(update_fields=["not_before", "updated_at"])
-                    continue
-                # The run has settled, so all of its works are due: this claim
-                # takes them as one cohort, not whichever came due first.
-                TraceGroupingWork.no_workspace_objects.filter(
-                    scope=scope,
-                    state=GroupingWorkState.PENDING,
-                    not_before__gt=now,
-                    failure_code="",
-                ).update(not_before=now)
             if TraceGroupingAttempt.no_workspace_objects.filter(
                 work__scope=scope,
                 state=GroupingAttemptState.CLAIMED,
                 lease_expires_at__gte=now,
             ).exists():
                 continue
-            if retry_exhausted(work):
-                park_work(work, work.failure_code or "attempts_exhausted")
-                continue
-            pending_snapshots = []
-            peer_works = []
-            pending_count = 0
-            pending_occurrence_ids = []
-            previous = work.attempts.order_by("-attempt_number").first()
-            try:
-                if previous and previous.claimed_work_ids:
-                    current_peers = list(
-                        TraceGroupingWork.no_workspace_objects.select_for_update(
-                            of=("self",)
-                        )
-                        .select_related("report__job", "report__project", "feature_job")
-                        .filter(
-                            id__in=previous.claimed_work_ids,
-                            scope=scope,
-                            state__in=[
-                                GroupingWorkState.PENDING,
-                                GroupingWorkState.RUNNING,
-                            ],
-                            not_before__lte=now,
-                        )
-                    )
-                    work_by_id = {str(item.id): item for item in current_peers}
-                    peers = [
-                        work_by_id[key]
-                        for key in previous.claimed_work_ids
-                        if key in work_by_id
-                    ]
-                    if not peers or peers[0].id != work.id:
-                        continue
-                else:
-                    current_peers = list(
-                        TraceGroupingWork.no_workspace_objects.select_for_update(
-                            of=("self",)
-                        )
-                        .select_related("report__job", "report__project", "feature_job")
-                        .filter(
-                            scope=scope,
-                            state__in=[
-                                GroupingWorkState.PENDING,
-                                GroupingWorkState.RUNNING,
-                            ],
-                            not_before__lte=now,
-                        )
-                        .order_by("not_before", "id")[:20]
-                    )
-                    peer_by_id = {item.id: item for item in current_peers}
-                    current_work = peer_by_id.get(work.id)
-                    if current_work is None:
-                        continue
-                    peers = [current_work] + [
-                        item for item in current_peers if item.id != current_work.id
-                    ]
-                for peer in peers:
-                    if len(peer_works) >= 20:
-                        break
-                    if (
-                        not _live_report(peer.report)
-                        or peer.feature_job.state != GroupingFeatureState.READY
-                    ):
-                        continue
-                    if retry_exhausted(peer):
-                        park_work(peer, peer.failure_code or "attempts_exhausted")
-                        continue
-                    try:
-                        candidate = export_grouping_snapshot(report=peer.report)
-                    except GroupingSnapshotError:
-                        if peer.id == work.id:
-                            raise
-                        # An invalid peer must not fail the healthy batch lead.
-                        park_work(peer, "snapshot_invalid")
-                        continue
-                    ids = [item["occurrence_id"] for item in candidate["occurrences"]]
-                    if scope.policy_version == SAMPLED_GROUPING_POLICY_VERSION:
-                        ids = list(
-                            TraceInvestigationFinding.no_workspace_objects.filter(
-                                pk__in=ids, cluster__isnull=True
-                            ).values_list("id", flat=True)
-                        )
-                        ids = sorted(str(item) for item in ids)
-                    count = len(ids)
-                    if not count or pending_count + count > 100:
-                        if peer.id == work.id:
-                            raise GroupingSnapshotError(
-                                "primary cohort exceeds 100 findings"
-                            )
-                        continue
-                    pending_snapshots.append(candidate)
-                    peer_works.append(peer)
-                    pending_count += count
-                    pending_occurrence_ids.extend(ids)
-            except GroupingSnapshotError:
-                park_work(work, "snapshot_invalid")
-                continue
-            snapshot = pending_snapshots[0]
-            cohort_digest = canonical_snapshot_digest(
-                {"pending_snapshots": pending_snapshots}
+            scope_works = list(
+                TraceGroupingWork.no_workspace_objects.select_for_update(of=("self",))
+                .select_related(
+                    "scope", "report__job", "report__project", "feature_job"
+                )
+                .filter(
+                    scope=scope,
+                    state__in=[GroupingWorkState.PENDING, GroupingWorkState.RUNNING],
+                    not_before__lte=now,
+                )
+                .order_by("not_before", "id")[:100]
             )
-            reusable_checkpoint = bool(
-                previous
-                and previous.snapshot_digest == cohort_digest
-                and previous.registry_revision == scope.registry_revision
-                and [str(item.id) for item in peer_works] == previous.claimed_work_ids
-            )
-            if previous and previous.state == GroupingAttemptState.CLAIMED:
-                previous.state = GroupingAttemptState.EXPIRED
-                previous.save(update_fields=["state", "updated_at"])
-            token = secrets.token_urlsafe(32)
-            scope.lease_fence = F("lease_fence") + 1
-            scope.save(update_fields=["lease_fence", "updated_at"])
-            scope.refresh_from_db(fields=["lease_fence"])
-            for peer in peer_works:
+            for work in scope_works:
                 if (
-                    scope.policy_version == SAMPLED_GROUPING_POLICY_VERSION
-                    and not peer.budget_work_id
-                    and peer.id != (work.budget_work_id or work.id)
+                    not _live_report(work.report)
+                    or work.feature_job.state != GroupingFeatureState.READY
                 ):
-                    peer.budget_work_id = work.budget_work_id or work.id
-                    peer.save(update_fields=["budget_work", "updated_at"])
-                peer.state = GroupingWorkState.RUNNING
-                # Each peer consumes its own allowance even when histories differ.
-                peer.attempt_number += 1
-                peer.save(update_fields=["attempt_number", "state", "updated_at"])
-                if peer.id == work.id:
-                    work.attempt_number = peer.attempt_number
-            attempt = TraceGroupingAttempt.no_workspace_objects.create(
-                work=work,
-                attempt_number=work.attempt_number,
-                worker_id=worker_id,
-                lease_token_digest=_token_hash(token),
-                lease_expires_at=now + timedelta(seconds=GROUPING_LEASE_SECONDS),
-                fence=scope.lease_fence,
-                snapshot_digest=cohort_digest,
-                registry_revision=scope.registry_revision,
-                claimed_work_ids=[str(item.id) for item in peer_works],
-                pending_occurrence_ids=pending_occurrence_ids,
-                checkpoint=previous.checkpoint if reusable_checkpoint else {},
-                checkpoint_revision=(
-                    previous.checkpoint_revision if reusable_checkpoint else 0
-                ),
-            )
-            claimed.append((attempt, token, snapshot, pending_snapshots))
+                    work.state = GroupingWorkState.SUPERSEDED
+                    work.save(update_fields=["state", "updated_at"])
+                    continue
+                if retry_exhausted(work):
+                    park_work(work, work.failure_code or "attempts_exhausted")
+                    continue
+                if (
+                    work.report.workload_type
+                    == InvestigationWorkload.SIMULATION_TEST_EXECUTION
+                ):
+                    if _simulation_run_settling(work.report):
+                        # Defer every due work for this settling execution in one
+                        # write so we do not re-probe the same run row by row.
+                        TraceGroupingWork.no_workspace_objects.filter(
+                            scope=scope,
+                            report__test_execution_id=work.report.test_execution_id,
+                            state__in=[
+                                GroupingWorkState.PENDING,
+                                GroupingWorkState.RUNNING,
+                            ],
+                            not_before__lte=now,
+                        ).update(
+                            not_before=now
+                            + timedelta(seconds=SIMULATION_SETTLE_SECONDS)
+                        )
+                        break
+                    # The run has settled, so all of its works are due: this claim
+                    # takes them as one cohort, not whichever came due first.
+                    TraceGroupingWork.no_workspace_objects.filter(
+                        scope=scope,
+                        report__test_execution_id=work.report.test_execution_id,
+                        state=GroupingWorkState.PENDING,
+                        not_before__gt=now,
+                        failure_code="",
+                    ).update(not_before=now)
+                pending_snapshots = []
+                peer_works = []
+                pending_count = 0
+                pending_occurrence_ids = []
+                report_limit = (
+                    100
+                    if scope.policy_version == SIMULATION_GROUPING_POLICY_VERSION
+                    else 20
+                )
+                previous = work.attempts.order_by("-attempt_number").first()
+                try:
+                    if (
+                        previous
+                        and previous.state != GroupingAttemptState.COMPLETED
+                        and previous.claimed_work_ids
+                    ):
+                        current_peers = list(
+                            TraceGroupingWork.no_workspace_objects.select_for_update(
+                                of=("self",)
+                            )
+                            .select_related(
+                                "report__job", "report__project", "feature_job"
+                            )
+                            .filter(
+                                id__in=previous.claimed_work_ids,
+                                scope=scope,
+                                state__in=[
+                                    GroupingWorkState.PENDING,
+                                    GroupingWorkState.RUNNING,
+                                ],
+                                not_before__lte=now,
+                            )
+                        )
+                        work_by_id = {str(item.id): item for item in current_peers}
+                        peers = [
+                            work_by_id[key]
+                            for key in previous.claimed_work_ids
+                            if key in work_by_id
+                        ]
+                        if not peers or peers[0].id != work.id:
+                            continue
+                    else:
+                        current_peers = list(
+                            TraceGroupingWork.no_workspace_objects.select_for_update(
+                                of=("self",)
+                            )
+                            .select_related(
+                                "report__job", "report__project", "feature_job"
+                            )
+                            .filter(
+                                scope=scope,
+                                state__in=[
+                                    GroupingWorkState.PENDING,
+                                    GroupingWorkState.RUNNING,
+                                ],
+                                not_before__lte=now,
+                            )
+                            .order_by("not_before", "id")[:report_limit]
+                        )
+                        peer_by_id = {item.id: item for item in current_peers}
+                        current_work = peer_by_id.get(work.id)
+                        if current_work is None:
+                            continue
+                        peers = [current_work] + [
+                            item for item in current_peers if item.id != current_work.id
+                        ]
+                    budget_roots = set()
+                    if scope.policy_version == SIMULATION_GROUPING_POLICY_VERSION:
+                        peer_ids = [peer.id for peer in peers]
+                        budget_roots.update(
+                            TraceGroupingCall.no_workspace_objects.filter(
+                                scope=scope, work_id__in=peer_ids
+                            ).values_list("work_id", flat=True)
+                        )
+                        budget_roots.update(
+                            TraceGroupingWork.no_workspace_objects.filter(
+                                scope=scope, budget_work_id__in=peer_ids
+                            ).values_list("budget_work_id", flat=True)
+                        )
+                    for peer in peers:
+                        if len(peer_works) >= report_limit:
+                            break
+                        if scope.policy_version == SIMULATION_GROUPING_POLICY_VERSION:
+                            budget_root = work.budget_work_id or work.id
+                            peer_root = peer.budget_work_id or peer.id
+                            # A new comparison must not reparent an existing cohort
+                            # budget: that would hide its old peers' paid calls from
+                            # the ledger's one-level ownership query. Fresh work can
+                            # join; work with a ledger or budget peers keeps its root.
+                            if (
+                                peer.id in budget_roots or peer.budget_work_id
+                            ) and peer_root != budget_root:
+                                continue
+                        if (
+                            not _live_report(peer.report)
+                            or peer.feature_job.state != GroupingFeatureState.READY
+                        ):
+                            continue
+                        if retry_exhausted(peer):
+                            park_work(peer, peer.failure_code or "attempts_exhausted")
+                            continue
+                        try:
+                            candidate = export_grouping_snapshot(report=peer.report)
+                        except GroupingSnapshotError:
+                            if peer.id == work.id:
+                                raise
+                            # An invalid peer must not fail the healthy batch lead.
+                            park_work(peer, "snapshot_invalid")
+                            continue
+                        ids = [
+                            item["occurrence_id"] for item in candidate["occurrences"]
+                        ]
+                        if scope.policy_version in SAMPLED_GROUPING_POLICY_VERSIONS:
+                            ids = list(
+                                TraceInvestigationFinding.no_workspace_objects.filter(
+                                    pk__in=ids, cluster__isnull=True
+                                ).values_list("id", flat=True)
+                            )
+                            ids = sorted(str(item) for item in ids)
+                        count = len(ids)
+                        if not count or pending_count + count > 100:
+                            if peer.id == work.id:
+                                raise GroupingSnapshotError(
+                                    "primary cohort exceeds 100 findings"
+                                )
+                            continue
+                        pending_snapshots.append(candidate)
+                        peer_works.append(peer)
+                        pending_count += count
+                        pending_occurrence_ids.extend(ids)
+                except GroupingSnapshotError:
+                    park_work(work, "snapshot_invalid")
+                    continue
+                snapshot = pending_snapshots[0]
+                cohort_digest = canonical_snapshot_digest(
+                    {"pending_snapshots": pending_snapshots}
+                )
+                reusable_checkpoint = bool(
+                    previous
+                    and previous.state != GroupingAttemptState.COMPLETED
+                    and previous.snapshot_digest == cohort_digest
+                    and previous.registry_revision == scope.registry_revision
+                    and [str(item.id) for item in peer_works]
+                    == previous.claimed_work_ids
+                )
+                if previous and previous.state == GroupingAttemptState.CLAIMED:
+                    previous.state = GroupingAttemptState.EXPIRED
+                    previous.save(update_fields=["state", "updated_at"])
+                token = secrets.token_urlsafe(32)
+                scope.lease_fence = F("lease_fence") + 1
+                scope.save(update_fields=["lease_fence", "updated_at"])
+                scope.refresh_from_db(fields=["lease_fence"])
+                for peer in peer_works:
+                    if (
+                        scope.policy_version in SAMPLED_GROUPING_POLICY_VERSIONS
+                        and not peer.budget_work_id
+                        and peer.id != (work.budget_work_id or work.id)
+                    ):
+                        peer.budget_work_id = work.budget_work_id or work.id
+                        peer.save(update_fields=["budget_work", "updated_at"])
+                    peer.state = GroupingWorkState.RUNNING
+                    # Each peer consumes its own allowance even when histories differ.
+                    peer.attempt_number += 1
+                    peer.save(update_fields=["attempt_number", "state", "updated_at"])
+                    if peer.id == work.id:
+                        work.attempt_number = peer.attempt_number
+                attempt = TraceGroupingAttempt.no_workspace_objects.create(
+                    work=work,
+                    attempt_number=work.attempt_number,
+                    worker_id=worker_id,
+                    lease_token_digest=_token_hash(token),
+                    lease_expires_at=now + timedelta(seconds=GROUPING_LEASE_SECONDS),
+                    fence=scope.lease_fence,
+                    snapshot_digest=cohort_digest,
+                    registry_revision=scope.registry_revision,
+                    claimed_work_ids=[str(item.id) for item in peer_works],
+                    pending_occurrence_ids=pending_occurrence_ids,
+                    checkpoint=previous.checkpoint if reusable_checkpoint else {},
+                    checkpoint_revision=(
+                        previous.checkpoint_revision if reusable_checkpoint else 0
+                    ),
+                )
+                claimed.append((attempt, token, snapshot, pending_snapshots))
+                break
     # Candidate retrieval and ClickHouse I/O occur after releasing PG locks.
     from tracer.services.grouping.context import build_claim_context
 

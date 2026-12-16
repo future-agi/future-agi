@@ -330,24 +330,19 @@ def check_and_update_experiment_dataset_status(experiment_dataset_id: uuid.UUID)
 
         current_status = experiment_dataset.status
 
-        # Get result columns (source_id = experiment_dataset.id)
-        result_column_ids = list(
+        # Current eval and reason columns are linked through the EDT relation;
+        # their source IDs can include an output-column ID before "-sourceid-".
+        # Keep source-based fallbacks for older columns without the relation.
+        all_column_ids = list(
             Column.objects.filter(
-                source_id=str(experiment_dataset_id), deleted=False
-            ).values_list("id", flat=True)
-        )
-
-        # CRITICAL FIX: Also get evaluation columns for this experiment_dataset
-        # Eval columns have source_id like "{experiment_dataset.id}-sourceid-{eval_metric_id}"
-        eval_column_ids = list(
-            Column.objects.filter(
-                source_id__startswith=f"{experiment_dataset_id}-sourceid-",
+                Q(experiments_dataset_column=experiment_dataset)
+                | Q(source_id=str(experiment_dataset_id))
+                | Q(source_id__startswith=f"{experiment_dataset_id}-sourceid-"),
                 deleted=False,
-            ).values_list("id", flat=True)
+            )
+            .values_list("id", flat=True)
+            .distinct()
         )
-
-        # Combine all column IDs (result columns + evaluation columns)
-        all_column_ids = list(set(result_column_ids + eval_column_ids))
 
         if not all_column_ids:
             # No columns means dataset is complete - use optimistic update
@@ -367,6 +362,26 @@ def check_and_update_experiment_dataset_status(experiment_dataset_id: uuid.UUID)
                 check_and_update_experiment_status(experiment.id)
             return True
 
+        # A sibling can publish its column status before its final cell write.
+        # Check persisted work even for COMPLETED columns, and do this before
+        # repairing RUNNING column statuses so active writers are not hidden.
+        if Cell.objects.filter(
+            column_id__in=all_column_ids,
+            deleted=False,
+            status=CellStatus.RUNNING.value,
+        ).exists():
+            return False
+
+        if PendingRowTask.objects.filter(
+            column_id__in=all_column_ids,
+            deleted=False,
+            status__in=[
+                PendingRowTask.TaskStatus.REGISTERED,
+                PendingRowTask.TaskStatus.PROCESSING,
+            ],
+        ).exists():
+            return False
+
         # CRITICAL FIX: Before checking column statuses, update any columns that have
         # status=RUNNING but no running cells. This handles reason columns and other
         # columns whose status wasn't properly updated after their cells completed.
@@ -378,18 +393,41 @@ def check_and_update_experiment_dataset_status(experiment_dataset_id: uuid.UUID)
 
         if running_columns:
             # For each running column, check if it actually has running cells
-            # If no running cells exist, mark the column as completed
-            for col_id in running_columns:
+            # and resolve terminal status from non-deleted cell outcomes.
+            eval_result_sources = {
+                SourceChoices.EVALUATION.value,
+                SourceChoices.EXPERIMENT_EVALUATION.value,
+                SourceChoices.OPTIMISATION_EVALUATION.value,
+            }
+            for col in Column.objects.filter(
+                id__in=running_columns, deleted=False
+            ).only("id", "source"):
+                col_id = col.id
                 running_cells = Cell.objects.filter(
                     column_id=col_id, deleted=False, status=CellStatus.RUNNING.value
                 ).exists()
                 if not running_cells:
-                    # No running cells - column should be completed
+                    next_status = StatusType.COMPLETED.value
+                    if col.source in eval_result_sources:
+                        counts = Cell.objects.filter(
+                            column_id=col_id, deleted=False
+                        ).aggregate(
+                            total=Count("id"),
+                            error=Count("id", filter=Q(status=CellStatus.ERROR.value)),
+                        )
+                        total = counts["total"] or 0
+                        error = counts["error"] or 0
+                        if total > 0 and error == total:
+                            next_status = StatusType.FAILED.value
+                        elif total > 0 and error > 0:
+                            next_status = StatusType.PARTIAL_COMPLETED.value
                     Column.objects.filter(
                         id=col_id, status=StatusType.RUNNING.value, deleted=False
-                    ).update(status=StatusType.COMPLETED.value)
+                    ).update(status=next_status)
                     logger.info(
-                        f"Updated column {col_id} to COMPLETED (no running cells)"
+                        "experiment_column_status_updated",
+                        column_id=str(col_id),
+                        status=next_status,
                     )
 
         # Re-check: Single bulk query to check if any columns are still RUNNING
@@ -1291,7 +1329,11 @@ class ExperimentRunner:
 
             try:
                 messages = populate_placeholders(
-                    messages, self.dataset.id, row.id, column.id, model_name=model,
+                    messages,
+                    self.dataset.id,
+                    row.id,
+                    column.id,
+                    model_name=model,
                     template_format=model_config.get("template_format"),
                 )
                 if output_format != "audio":
@@ -1301,6 +1343,17 @@ class ExperimentRunner:
             except ValueError as e:
                 unsupported_exception = True
                 raise e
+
+            row_trace_id = str(uuid.uuid4())
+            effective_run_prompt_config = (
+                dict(run_prompt_config) if isinstance(run_prompt_config, dict) else {}
+            )
+            effective_run_prompt_config.setdefault("trace_id", row_trace_id)
+            exp_id = getattr(self.experiment, "id", None)
+            if exp_id is not None:
+                effective_run_prompt_config.setdefault("experiment_id", str(exp_id))
+            effective_run_prompt_config.setdefault("row_id", str(row.id))
+            effective_run_prompt_config.setdefault("column_id", str(column.id))
 
             run_prompt = RunPrompt(
                 model=model,
@@ -1315,7 +1368,7 @@ class ExperimentRunner:
                 tool_choice=model_config.get("tool_choice"),
                 tools=tools_config,
                 output_format=output_format,
-                run_prompt_config=run_prompt_config,
+                run_prompt_config=effective_run_prompt_config,
                 workspace_id=(
                     self.experiment.dataset.workspace.id
                     if self.experiment.dataset.workspace
@@ -1324,7 +1377,13 @@ class ExperimentRunner:
             )
 
             response, value_info = run_prompt.litellm_response()
+            if not isinstance(value_info, dict):
+                value_info = {}
             value_info["reason"] = value_info.get("data", {}).get("response")
+            linked_trace_id = _resolve_row_trace_id(value_info, row_trace_id)
+            value_info["trace_id"] = linked_trace_id
+            if isinstance(value_info.get("metadata"), dict):
+                value_info["metadata"].setdefault("trace_id", linked_trace_id)
 
         except Exception as e:
             # Expected, handled validation failure (empty messages) is user
@@ -1529,6 +1588,36 @@ class ExperimentRunner:
             self.experiment.save()
 
 
+def _resolve_row_trace_id(value_info, fallback_trace_id: str) -> str:
+    """Return canonical dashed trace UUID for an executed experiment row."""
+    candidates = []
+    if isinstance(value_info, dict):
+        candidates.append(value_info.get("trace_id"))
+        data_block = value_info.get("data")
+        if isinstance(data_block, dict):
+            candidates.append(data_block.get("trace_id"))
+            candidates.append(data_block.get("traceId"))
+        meta_block = value_info.get("metadata")
+        if isinstance(meta_block, dict):
+            candidates.append(meta_block.get("trace_id"))
+    for raw in candidates:
+        if isinstance(raw, str) and raw.strip():
+            text = raw.strip()
+            try:
+                return str(uuid.UUID(text))
+            except ValueError:
+                return text
+    try:
+        from opentelemetry import trace as otel_trace
+
+        span_ctx = otel_trace.get_current_span().get_span_context()
+        if span_ctx and span_ctx.is_valid and span_ctx.trace_id:
+            return str(uuid.UUID(int=span_ctx.trace_id))
+    except (ImportError, AttributeError, ValueError, TypeError) as exc:
+        logger.debug("experiment_row_otel_trace_id_unavailable", error=str(exc))
+    return fallback_trace_id
+
+
 # Standalone functions for Celery tasks
 def _process_row_impl(
     row_id: uuid.UUID,
@@ -1570,7 +1659,11 @@ def _process_row_impl(
 
         try:
             messages = populate_placeholders(
-                messages, dataset_id, row_id, column_id, model_name=model,
+                messages,
+                dataset_id,
+                row_id,
+                column_id,
+                model_name=model,
                 template_format=model_config.get("template_format"),
             )
             if output_format != "audio":
@@ -1579,6 +1672,15 @@ def _process_row_impl(
         except ValueError as e:
             unsupported_exception = True
             raise e
+
+        row_trace_id = str(uuid.uuid4())
+        effective_run_prompt_config = (
+            dict(run_prompt_config) if isinstance(run_prompt_config, dict) else {}
+        )
+        effective_run_prompt_config.setdefault("trace_id", row_trace_id)
+        effective_run_prompt_config.setdefault("experiment_id", str(experiment_id))
+        effective_run_prompt_config.setdefault("row_id", str(row_id))
+        effective_run_prompt_config.setdefault("column_id", str(column_id))
 
         run_prompt = RunPrompt(
             model=model,
@@ -1593,7 +1695,7 @@ def _process_row_impl(
             tool_choice=model_config.get("tool_choice"),
             tools=tools_config,
             output_format=output_format,
-            run_prompt_config=run_prompt_config,
+            run_prompt_config=effective_run_prompt_config,
             workspace_id=(
                 experiment.dataset.workspace.id
                 if experiment.dataset.workspace
@@ -1602,7 +1704,13 @@ def _process_row_impl(
         )
 
         response, value_info = run_prompt.litellm_response()
+        if not isinstance(value_info, dict):
+            value_info = {}
         value_info["reason"] = value_info.get("data", {}).get("response")
+        linked_trace_id = _resolve_row_trace_id(value_info, row_trace_id)
+        value_info["trace_id"] = linked_trace_id
+        if isinstance(value_info.get("metadata"), dict):
+            value_info["metadata"].setdefault("trace_id", linked_trace_id)
 
     except Exception as e:
         # Expected, handled validation failure (empty messages) is user
