@@ -31,6 +31,7 @@
     "missing_by_acknowledgement": { "acknowledged_but_missing_spans": 0 }
   },
   "otlp_request_latency": { "count": 900000, "p50_ms": 12, "p95_ms": 80, "p99_ms": 240, "p999_ms": 900, "max_ms": 2000 },
+  "otlp_request_latency_from_scheduled_send": { "count": 900000, "p50_ms": 12, "p95_ms": 85, "p99_ms": 260, "p999_ms": 950, "max_ms": 2100 },
   "disclosures": [
     { "number": 1, "field": "system-under-test revision or image digest", "status": "captured", "value": "abc1234 (source: collector /healthz)" }
   ]

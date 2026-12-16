@@ -48,14 +48,14 @@ test('target guard: loopback or exact allow-host, never credentials in the URL',
 
 test('publications: counters sum, percentiles keep the worst, one withheld headline withholds all', () => {
   const s = summarizePublications([pub(), pub({ run_id: '00000000000000a2',
-    otlp_request_latency: { p95_ms: 300, p99_ms: 100 },
+    otlp_request_latency_from_scheduled_send: { p95_ms: 300, p99_ms: 100 },
     headline: { ...PUB.headline, status: 'withheld' } })]);
   assert.equal(s.publications, 2);
   assert.equal(s.attempted_spans, 9_000_000);
   assert.equal(s.requests, 1_800_000);
   assert.equal(s.request_outcomes.whole_request_rejected_with_retry_hint, 1800);
   assert.equal(s.otlp_request_p95_ms, 300);
-  assert.equal(s.otlp_request_p99_ms, 240);
+  assert.equal(s.otlp_request_p99_ms, 260);
   assert.equal(s.offered_spans_per_second, 5000);
   assert.ok(Math.abs(s.acknowledged_spans_per_second - (2 * 4_495_000) / 1800) < 1e-9);
   assert.equal(s.headline, 'withheld');

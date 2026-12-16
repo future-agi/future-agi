@@ -78,12 +78,14 @@ fi
 # process, each logs to its own file.
 pids=()
 interrupted=0
-stop_children() {
-  interrupted=1
+signal_children() {
   local pid
   for pid in ${pids[@]+"${pids[@]}"}; do kill -INT -- "-$pid" 2>/dev/null || true; done
 }
-trap stop_children INT TERM
+stop_children() { interrupted=1; signal_children; }
+# HUP too: the children are in their own process groups, so a lost terminal
+# would otherwise leave them sending load.
+trap stop_children INT TERM HUP
 parallel=$execute
 many=$((${#child_ids[@]} > 1))
 failed=0
@@ -125,6 +127,19 @@ for i in "${!child_ids[@]}"; do
   fi
 done
 set +m
+# A process that exits without a result stops the others: its share of the
+# load never ran, and the run fails without a report anyway.
+if ((${#pids[@]} > 1)); then
+  while :; do
+    running=0
+    for i in "${!pids[@]}"; do
+      if kill -0 "${pids[$i]}" 2>/dev/null; then running=1
+      elif [[ ! -s "$dir/collector-${child_ids[$i]}.json" ]]; then signal_children; break 2; fi
+    done
+    ((running)) || break
+    sleep 1 || true
+  done
+fi
 # A trapped signal interrupts `wait`; wait again until the process is gone.
 rcs=()
 for i in "${!pids[@]}"; do

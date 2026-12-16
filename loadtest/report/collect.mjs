@@ -85,8 +85,9 @@ export function summarizePublications(pubs) {
       return window > 0 ? p.counters?.acknowledged_spans / window : 0;
     }),
     offered_spans_per_second: sum((p) => p.headline?.offered_spans_per_second),
-    otlp_request_p95_ms: worst((p) => p.otlp_request_latency?.p95_ms),
-    otlp_request_p99_ms: worst((p) => p.otlp_request_latency?.p99_ms),
+    // From the scheduled send: the actual-send figure omits collector stalls.
+    otlp_request_p95_ms: worst((p) => p.otlp_request_latency_from_scheduled_send?.p95_ms),
+    otlp_request_p99_ms: worst((p) => p.otlp_request_latency_from_scheduled_send?.p99_ms),
     acknowledged_missing_spans: sum((p) => p.verification?.missing_by_acknowledgement?.acknowledged_but_missing_spans),
     verification_complete: pubs.every((p) => p.verification?.complete === true),
     data_loss_detected: pubs.some((p) => p.verification?.data_loss_detected === true),

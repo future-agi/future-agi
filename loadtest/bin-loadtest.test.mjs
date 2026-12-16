@@ -26,15 +26,17 @@ if (argv.includes('publish')) {
   fs.writeFileSync(argv[argv.indexOf('--markdown') + 1], '');
   process.exit(0);
 }
-if (process.env.FAKE_GO_REFUSE && argv.includes('--run-id')) {
+const grpc = argv.includes('--encoding') && argv[argv.indexOf('--encoding') + 1] === 'grpc';
+if (process.env.FAKE_GO_REFUSE_GRPC && grpc && argv.includes('--run-id')) {
+  // Refuse once the other processes are sending load.
+  setTimeout(() => process.exit(2), 1500);
+} else if (process.env.FAKE_GO_REFUSE && argv.includes('--run-id')) {
   console.error('error: load above smoke limits requires --confirm-load matching --run-id');
   process.exit(2);
-}
-if (process.env.FAKE_GO_SATURATE && argv.includes('--out')) {
+} else if (process.env.FAKE_GO_SATURATE && argv.includes('--out')) {
   fs.writeFileSync(argv[argv.indexOf('--out') + 1], JSON.stringify({ status: 'measured-with-errors' }));
   process.exit(1);
-}
-if (process.env.FAKE_GO_HANG && argv.includes('--run-id')) {
+} else if (process.env.FAKE_GO_HANG && argv.includes('--run-id')) {
   // Like \`go run\`: ignore SIGINT and wait for the real otlpbench child.
   process.on('SIGINT', () => {});
   const pidFile = process.env.FAKE_GO_HANG + '/' + argv[argv.indexOf('--run-id') + 1];
@@ -146,8 +148,8 @@ test('a saturated run (result written, exit 1) is still published and reported, 
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-for (const [profile, processes] of [['launch20k-req', 8], ['launch20k', 1]]) {
-  test(`SIGTERM to an executed ${profile} run stops each otlpbench behind \`go run\` and exits`, async () => {
+for (const [profile, processes, signal] of [['launch20k-req', 8, 'SIGTERM'], ['launch20k', 1, 'SIGTERM'], ['launch20k-req', 8, 'SIGHUP']]) {
+  test(`${signal} to an executed ${profile} run stops each otlpbench behind \`go run\` and exits`, async () => {
     const root = setup();
     const pidDir = join(root, 'pids');
     mkdirSync(pidDir);
@@ -160,7 +162,7 @@ for (const [profile, processes] of [['launch20k-req', 8], ['launch20k', 1]]) {
     }
     await sleep(200);
     const benchPids = readdirSync(pidDir).map((f) => Number(readFileSync(join(pidDir, f), 'utf8')));
-    child.kill('SIGTERM');
+    child.kill(signal);
     const code = await Promise.race([exited, sleep(10000).then(() => 'timeout')]);
     if (code === 'timeout') child.kill('SIGKILL');
     const left = benchPids.filter(alive);
@@ -170,6 +172,27 @@ for (const [profile, processes] of [['launch20k-req', 8], ['launch20k', 1]]) {
     assert.ok(!existsSync(join(root, 'results', RUN_ID, 'report.json')));
   });
 }
+
+test('a process that refuses stops the others still sending load', async () => {
+  const root = setup();
+  const pidDir = join(root, 'pids');
+  mkdirSync(pidDir);
+  const child = spawn('bash', [BIN, 'launch20k-req', '--run-id', RUN_ID, '--execute', '--confirm-load', RUN_ID],
+    { env: runEnv(root, { FAKE_GO_HANG: pidDir, FAKE_GO_REFUSE_GRPC: '1', BENCH_GRPC_URL: 'http://127.0.0.1:4317' }), stdio: 'ignore' });
+  const exited = new Promise((resolve) => child.on('exit', (code) => resolve(code)));
+  for (let t = 0; readdirSync(pidDir).length < 4; t++) {
+    assert.ok(t < 300, 'the HTTP load processes start');
+    await sleep(50);
+  }
+  await sleep(200);
+  const benchPids = readdirSync(pidDir).map((f) => Number(readFileSync(join(pidDir, f), 'utf8')));
+  const code = await Promise.race([exited, sleep(10000).then(() => 'timeout')]);
+  if (code === 'timeout') child.kill('SIGKILL');
+  const left = benchPids.filter(alive);
+  for (const pid of left) process.kill(pid, 'SIGKILL');
+  assert.equal(code, 1);
+  assert.deepEqual(left, [], 'no otlpbench is left sending load');
+});
 
 test('executed run: publishes each process, sums them in one report, then refuses a reused run ID', () => {
   const root = setup();
