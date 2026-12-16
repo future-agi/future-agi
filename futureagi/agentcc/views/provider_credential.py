@@ -57,6 +57,11 @@ from agentcc.services.url_safety import (
 )
 from agentcc.views.gateway import _providers_in_scope
 from integrations.services.credentials import CredentialManager
+from model_hub.services.gateway_provider_keys import (
+    DISCOVERY_EXTRA_CONFIG_KEYS,
+    clear_discovery_result,
+    record_discovery_result,
+)
 from tfc.utils.base_viewset import BaseModelViewSetMixinWithUserOrg
 from tfc.utils.general_methods import GeneralMethods
 
@@ -189,6 +194,25 @@ def _resolve_saved_secrets(instance, data, moves):
     return data, {**decrypted, **migrated}
 
 
+def _keep_server_discovery(instance, data, moves):
+    """``data`` with the server's model-discovery keys in ``extra_config``:
+    what the client sent under those names is dropped, the stored listing is
+    kept, and a credential moved to a new destination loses it, since its
+    old catalog no longer describes it."""
+    if "extra_config" not in data and not moves:
+        return data
+    stored = instance.extra_config if isinstance(instance.extra_config, dict) else {}
+    kept = (
+        {}
+        if moves
+        else {k: v for k, v in stored.items() if k in DISCOVERY_EXTRA_CONFIG_KEYS}
+    )
+    base = data["extra_config"] if "extra_config" in data else stored
+    data = dict(data)
+    data["extra_config"] = {**clear_discovery_result(base or {}), **kept}
+    return data
+
+
 class AgentccProviderCredentialViewSet(
     GatewaySettingsWritePermissionMixin, BaseModelViewSetMixinWithUserOrg, ModelViewSet
 ):
@@ -319,7 +343,8 @@ class AgentccProviderCredentialViewSet(
                     default_timeout_seconds=data.get("default_timeout_seconds", 60),
                     max_concurrent=data.get("max_concurrent", 100),
                     conn_pool_size=data.get("conn_pool_size", 100),
-                    extra_config=data.get("extra_config", {}),
+                    # The model-discovery keys are written by the server only.
+                    extra_config=clear_discovery_result(data.get("extra_config", {})),
                 )
                 # Measured as the gateway would receive it: a row it would
                 # leave out, or one that takes the organization over its
@@ -412,6 +437,7 @@ class AgentccProviderCredentialViewSet(
                 data, migrated_credentials = _resolve_saved_secrets(
                     instance, data, moves
                 )
+                data = _keep_server_discovery(instance, data, moves)
                 before = measure_org_payload(instance.organization_id)
 
                 safe_fields = {
@@ -675,6 +701,17 @@ class AgentccProviderCredentialViewSet(
             models = self._fetch_models_from_provider(
                 provider_name, base_url, api_key, api_format, api_path_prefix
             )
+            # A listing made with the saved credential, at its saved
+            # destination, is that credential's catalog: store it.
+            # A key sent with the request lists for someone else's key or a
+            # create in progress, and stores nothing.
+            if uses_saved_key and cred is not None:
+                try:
+                    record_discovery_result(cred, models)
+                except DataError as e:
+                    logger.warning(
+                        "provider_model_discovery_not_saved", **error_log_fields(e)
+                    )
             return self._gm.success_response({"models": models})
         except (ValueError, ConnectionError) as e:
             # Only the URL checks' own messages are shown. Any other error's
