@@ -17,6 +17,7 @@ from django.core.exceptions import ValidationError
 from django.db import DatabaseError, transaction
 
 from ai_tools.base import ToolContext
+from ee.agenthub.untrusted_content import outside_content_block
 from ee.falcon_ai._compat import MemberSocketMixin, align_legacy_organization
 from ee.falcon_ai.agent import AgentLoop
 from ee.falcon_ai.snapshot_results import scrub_snapshot_result_event
@@ -1511,11 +1512,17 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                     skills = skills.filter(models_workspace_filter(self.workspace))
                 skill = await database_sync_to_async(skills.first)()
 
-            # If files attached, combine user message + file content for the agent
-            # (file content goes to LLM but is NOT saved in the message DB)
+            # If files attached or links fetched, enclose external content in a
+            # per-turn random nonce block (sent to the LLM, not saved in DB).
             agent_message = user_message_content
-            if file_context:
-                agent_message = f"{user_message_content}\n\n{file_context}"
+            has_outside_context = bool(file_context)
+            if has_outside_context:
+                framed_outside = outside_content_block(file_context)
+                agent_message = (
+                    f"{user_message_content}\n\n{framed_outside}"
+                    if user_message_content
+                    else framed_outside
+                )
 
             # Get conversation and history (turn access & ownership already checked).
             # Keep calling _get_conversation_and_history when a caller/test
@@ -1594,17 +1601,20 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
             # Run agent with buffered_send so events go to both WS and Redis.
             # One-time tool output (a new credential) goes to this socket only.
             try:
-                result = await agent.run(
-                    user_message=agent_message,
-                    history_messages=history,
-                    send_callback=buffered_send,
-                    context_page=context_page,
-                    context_info=context_info or {},
-                    file_images=file_images or [],
-                    skill=skill,
-                    one_time_callback=live_only_send,
-                    pending_updates=pending_updates,
-                )
+                run_kwargs: dict[str, Any] = {
+                    "user_message": agent_message,
+                    "history_messages": history,
+                    "send_callback": buffered_send,
+                    "context_page": context_page,
+                    "context_info": context_info or {},
+                    "file_images": file_images or [],
+                    "skill": skill,
+                    "one_time_callback": live_only_send,
+                    "pending_updates": pending_updates,
+                }
+                if has_outside_context:
+                    run_kwargs["initial_outside_content"] = True
+                result = await agent.run(**run_kwargs)
             except asyncio.CancelledError:
                 if (
                     run_task is not None
