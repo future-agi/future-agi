@@ -1,7 +1,6 @@
 # ruff: noqa: E402 -- imports follow the try/except stub blocks that define their fallbacks
 import contextlib
 import contextvars
-import gc
 import json
 import os
 import re
@@ -6075,14 +6074,9 @@ class TestExecutor:
                     f"Updated call execution {call_execution.id} with S3 URLs. Fields: {fields_to_update}"
                 )
 
-            # Free memory after all conversions are complete
-            gc.collect()
-
         except Exception as e:
             logger.error(f"Error getting transcript data: {str(e)}")
             traceback.print_exc()
-            # Clean up memory on error
-            gc.collect()
 
         return transcript_data
 

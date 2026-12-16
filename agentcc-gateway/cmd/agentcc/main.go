@@ -609,8 +609,11 @@ func main() {
 	if cfg.Prometheus.Enabled {
 		metricsRegistry = metrics.NewRegistry()
 		plugins = append(plugins, promplugin.New(metricsRegistry, true))
-		if spoolingFlusher != nil && spoolingFlusher.Spool() != nil {
-			metricsRegistry.SetCollector("logspool", spoolingFlusher.SpoolMetrics)
+		if spoolingFlusher != nil {
+			metricsRegistry.SetCollector("logflusher", spoolingFlusher.FlusherMetrics)
+			if spoolingFlusher.Spool() != nil {
+				metricsRegistry.SetCollector("logspool", spoolingFlusher.SpoolMetrics)
+			}
 		}
 		if redisDurability != nil {
 			metricsRegistry.RecordStateStoreDurability(redisDurability.Stores, string(redisDurability.Status), redisDurability.Durable)

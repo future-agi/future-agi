@@ -150,6 +150,17 @@ STATUS_CHECK_RETRY_POLICY = RetryPolicy(
 # =============================================================================
 
 
+DEFAULT_EXPERIMENT_CONTINUE_AS_NEW_BATCHES = 50
+MAX_PENDING_EVAL_ACTIVITIES = 100
+
+
+def _should_continue_as_new(batches: int, threshold: int | None) -> bool:
+    """Return True when Temporal suggests continue-as-new or batch cap is reached."""
+    if workflow.info().is_continue_as_new_suggested():
+        return True
+    return threshold is not None and threshold > 0 and batches >= threshold
+
+
 def get_result_field(result, field: str, default=None):
     """Get a field from an activity result, handling both dict and dataclass."""
     if isinstance(result, dict):
@@ -189,41 +200,56 @@ class ProcessPromptWorkflow:
         # NOTE: Do NOT use workflow.logger - it causes deadlocks due to stdlib logging locks
         model_name = get_model_name(input.model)
 
-        # Step 1: Setup column and get row IDs
-        prompt_result = await workflow.execute_activity(
-            "process_prompt_activity",
-            ProcessPromptInput(
-                experiment_id=input.experiment_id,
-                dataset_id=input.dataset_id,
-                prompt_config=input.prompt_config,
-                model=input.model,  # Pass as-is (can be str or dict)
-            ),
-            start_to_close_timeout=timedelta(minutes=5),
-            retry_policy=SETUP_RETRY_POLICY,
-        )
-
-        # Access result as dict (Temporal deserializes as dict)
-        if get_result_field(prompt_result, "status") == "FAILED":
-            return ProcessPromptWorkflowOutput(
-                experiment_id=input.experiment_id,
-                column_id=get_result_field(prompt_result, "column_id", ""),
-                total_rows=0,
-                completed_rows=0,
-                failed_rows=0,
-                status="FAILED",
+        if input.column_id is not None and input.row_ids is not None:
+            column_id = input.column_id
+            experiment_dataset_id = input.experiment_dataset_id
+            row_ids = list(input.row_ids)
+            messages = list(input.messages or [])
+            actual_model_name = input.model_name or model_name
+            model_config = dict(input.model_config or {})
+            output_format = input.output_format
+            run_prompt_config = input.run_prompt_config
+        else:
+            # Step 1: Setup column and get row IDs
+            prompt_result = await workflow.execute_activity(
+                "process_prompt_activity",
+                ProcessPromptInput(
+                    experiment_id=input.experiment_id,
+                    dataset_id=input.dataset_id,
+                    prompt_config=input.prompt_config,
+                    model=input.model,  # Pass as-is (can be str or dict)
+                ),
+                start_to_close_timeout=timedelta(minutes=5),
+                retry_policy=SETUP_RETRY_POLICY,
             )
 
-        column_id = get_result_field(prompt_result, "column_id")
-        experiment_dataset_id = get_result_field(prompt_result, "experiment_dataset_id")
-        row_ids = get_result_field(prompt_result, "row_ids", [])
-        total_rows = len(row_ids)
+            # Access result as dict (Temporal deserializes as dict)
+            if get_result_field(prompt_result, "status") == "FAILED":
+                return ProcessPromptWorkflowOutput(
+                    experiment_id=input.experiment_id,
+                    column_id=get_result_field(prompt_result, "column_id", ""),
+                    total_rows=0,
+                    completed_rows=0,
+                    failed_rows=0,
+                    status="FAILED",
+                )
 
-        # Get processing parameters from activity result
-        messages = get_result_field(prompt_result, "messages", [])
-        actual_model_name = get_result_field(prompt_result, "model_name", model_name)
-        model_config = get_result_field(prompt_result, "model_config", {})
-        output_format = get_result_field(prompt_result, "output_format")
-        run_prompt_config = get_result_field(prompt_result, "run_prompt_config")
+            column_id = get_result_field(prompt_result, "column_id")
+            experiment_dataset_id = get_result_field(
+                prompt_result, "experiment_dataset_id"
+            )
+            row_ids = get_result_field(prompt_result, "row_ids", [])
+
+            # Get processing parameters from activity result
+            messages = get_result_field(prompt_result, "messages", [])
+            actual_model_name = get_result_field(
+                prompt_result, "model_name", model_name
+            )
+            model_config = get_result_field(prompt_result, "model_config", {})
+            output_format = get_result_field(prompt_result, "output_format")
+            run_prompt_config = get_result_field(prompt_result, "run_prompt_config")
+
+        total_rows = len(row_ids)
 
         if total_rows == 0:
             return ProcessPromptWorkflowOutput(
@@ -236,14 +262,20 @@ class ProcessPromptWorkflow:
             )
 
         # Step 2a: Process all rows first (without evals)
-        # Process in batches to avoid deadlock from creating too many coroutines at once
-        completed_count = 0
-        failed_count = 0
-        completed_row_ids = []
+        # Process in batches and continue-as-new periodically so history stays bounded.
+        completed_count = input.completed_count
+        failed_count = input.failed_count
+        completed_row_ids = list(input.completed_row_ids or [])
 
-        batch_size = input.max_concurrent_rows  # Process this many rows concurrently
+        batch_size = max(1, input.max_concurrent_rows)
+        batches_in_run = 0
+        can_threshold = (
+            input.continue_as_new_batch_threshold
+            if input.continue_as_new_batch_threshold is not None
+            else DEFAULT_EXPERIMENT_CONTINUE_AS_NEW_BATCHES
+        )
 
-        for batch_start in range(0, total_rows, batch_size):
+        for batch_start in range(input.row_offset, total_rows, batch_size):
             batch_end = min(batch_start + batch_size, total_rows)
             batch_row_ids = row_ids[batch_start:batch_end]
             # Create activity tasks for this batch only
@@ -273,7 +305,7 @@ class ProcessPromptWorkflow:
             batch_results = await asyncio.gather(*batch_tasks, return_exceptions=True)
 
             # Collect results from this batch
-            for row_id, result in zip(batch_row_ids, batch_results):
+            for row_id, result in zip(batch_row_ids, batch_results, strict=False):
                 if isinstance(result, Exception):
                     failed_count += 1
                 else:
@@ -283,6 +315,34 @@ class ProcessPromptWorkflow:
                         completed_row_ids.append(row_id)
                     else:
                         failed_count += 1
+
+            batches_in_run += 1
+            if batch_end < total_rows and _should_continue_as_new(
+                batches_in_run, can_threshold
+            ):
+                workflow.continue_as_new(
+                    ProcessPromptWorkflowInput(
+                        experiment_id=input.experiment_id,
+                        dataset_id=input.dataset_id,
+                        prompt_config=input.prompt_config,
+                        model=input.model,
+                        max_concurrent_rows=input.max_concurrent_rows,
+                        task_queue=input.task_queue,
+                        row_offset=batch_end,
+                        column_id=column_id,
+                        experiment_dataset_id=experiment_dataset_id,
+                        row_ids=row_ids,
+                        messages=messages,
+                        model_name=actual_model_name,
+                        model_config=model_config,
+                        output_format=output_format,
+                        run_prompt_config=run_prompt_config,
+                        completed_count=completed_count,
+                        failed_count=failed_count,
+                        completed_row_ids=completed_row_ids,
+                        continue_as_new_batch_threshold=input.continue_as_new_batch_threshold,
+                    )
+                )
 
         # NOTE: Do NOT check column status here!
         # Evaluations still need to run. If we check column status now,
@@ -557,39 +617,52 @@ class ProcessPromptV2Workflow:
     async def run(
         self, input: ProcessPromptV2WorkflowInput
     ) -> ProcessPromptV2WorkflowOutput:
-        # Step 1: Setup column + cells
-        setup_result = await workflow.execute_activity(
-            "setup_prompt_v2_activity",
-            SetupPromptV2Input(
-                experiment_id=input.experiment_id,
-                dataset_id=input.dataset_id,
-                experiment_prompt_config_id=input.experiment_prompt_config_id,
-                rerun_row_ids=input.rerun_row_ids,
-                failed_only=input.failed_only,
-            ),
-            start_to_close_timeout=timedelta(minutes=5),
-            retry_policy=SETUP_RETRY_POLICY,
-        )
-
-        if get_result_field(setup_result, "status") == "FAILED":
-            return ProcessPromptV2WorkflowOutput(
-                experiment_id=input.experiment_id,
-                experiment_prompt_config_id=input.experiment_prompt_config_id,
-                column_id=get_result_field(setup_result, "column_id", ""),
-                total_rows=0,
-                completed_rows=0,
-                failed_rows=0,
-                status="FAILED",
+        if input.column_id is not None and input.row_ids is not None:
+            column_id = input.column_id
+            experiment_dataset_id = input.experiment_dataset_id
+            row_ids = list(input.row_ids)
+            messages = list(input.messages or [])
+            model_name = input.model_name
+            model_config = dict(input.model_config or {})
+            output_format = input.output_format
+            run_prompt_config = input.run_prompt_config
+        else:
+            # Step 1: Setup column + cells
+            setup_result = await workflow.execute_activity(
+                "setup_prompt_v2_activity",
+                SetupPromptV2Input(
+                    experiment_id=input.experiment_id,
+                    dataset_id=input.dataset_id,
+                    experiment_prompt_config_id=input.experiment_prompt_config_id,
+                    rerun_row_ids=input.rerun_row_ids,
+                    failed_only=input.failed_only,
+                ),
+                start_to_close_timeout=timedelta(minutes=5),
+                retry_policy=SETUP_RETRY_POLICY,
             )
 
-        column_id = get_result_field(setup_result, "column_id")
-        experiment_dataset_id = get_result_field(setup_result, "experiment_dataset_id")
-        row_ids = get_result_field(setup_result, "row_ids", [])
-        messages = get_result_field(setup_result, "messages", [])
-        model_name = get_result_field(setup_result, "model_name")
-        model_config = get_result_field(setup_result, "model_config", {})
-        output_format = get_result_field(setup_result, "output_format")
-        run_prompt_config = get_result_field(setup_result, "run_prompt_config")
+            if get_result_field(setup_result, "status") == "FAILED":
+                return ProcessPromptV2WorkflowOutput(
+                    experiment_id=input.experiment_id,
+                    experiment_prompt_config_id=input.experiment_prompt_config_id,
+                    column_id=get_result_field(setup_result, "column_id", ""),
+                    total_rows=0,
+                    completed_rows=0,
+                    failed_rows=0,
+                    status="FAILED",
+                )
+
+            column_id = get_result_field(setup_result, "column_id")
+            experiment_dataset_id = get_result_field(
+                setup_result, "experiment_dataset_id"
+            )
+            row_ids = get_result_field(setup_result, "row_ids", [])
+            messages = get_result_field(setup_result, "messages", [])
+            model_name = get_result_field(setup_result, "model_name")
+            model_config = get_result_field(setup_result, "model_config", {})
+            output_format = get_result_field(setup_result, "output_format")
+            run_prompt_config = get_result_field(setup_result, "run_prompt_config")
+
         total_rows = len(row_ids)
 
         if total_rows == 0:
@@ -606,14 +679,22 @@ class ProcessPromptV2Workflow:
         # Dependent eval template IDs (passed from parent via dependency analysis)
         eval_template_ids = input.eval_template_ids
 
-        # Step 2: Process rows in batches — only prompts gate batches,
-        # evals are scheduled immediately via start_activity and never block prompts
-        completed_count = 0
-        failed_count = 0
-        batch_size = input.max_concurrent_rows
+        # Step 2: Process rows in batches, batching eval activities per template
+        # per batch (instead of 1 activity per row x template) and draining /
+        # continuing-as-new periodically so Temporal history and pending activity
+        # counts remain strictly bounded on large datasets.
+        completed_count = input.completed_count
+        failed_count = input.failed_count
+        batch_size = max(1, input.max_concurrent_rows)
         eval_handles = []
+        batches_in_run = 0
+        can_threshold = (
+            input.continue_as_new_batch_threshold
+            if input.continue_as_new_batch_threshold is not None
+            else DEFAULT_EXPERIMENT_CONTINUE_AS_NEW_BATCHES
+        )
 
-        for batch_start in range(0, total_rows, batch_size):
+        for batch_start in range(input.row_offset, total_rows, batch_size):
             batch_end = min(batch_start + batch_size, total_rows)
             batch_row_ids = row_ids[batch_start:batch_end]
 
@@ -635,46 +716,90 @@ class ProcessPromptV2Workflow:
 
             batch_results = await asyncio.gather(*prompt_tasks, return_exceptions=True)
 
-            # Schedule evals for each row:
-            # - Completed rows: run eval normally
-            # - Failed rows: create eval cells in ERROR state with descriptive message
-            for row_id, result in zip(batch_row_ids, batch_results):
+            # Group batch outcomes so evals are dispatched per-batch (one activity
+            # per eval template per batch) instead of per-row.
+            batch_completed_row_ids = []
+            batch_failed_row_ids = []
+            for row_id, result in zip(batch_row_ids, batch_results, strict=False):
                 if not isinstance(result, Exception) and result == "COMPLETED":
                     completed_count += 1
-                    if eval_template_ids:
-                        for eval_template_id in eval_template_ids:
-                            eval_handles.append(
-                                workflow.start_activity(
-                                    "process_batch_template_eval_activity",
-                                    ProcessBatchEvalInput(
-                                        row_ids=[row_id],
-                                        column_id=column_id,
-                                        dataset_id=input.dataset_id,
-                                        experiment_id=input.experiment_id,
-                                        eval_template_id=eval_template_id,
-                                    ),
-                                    start_to_close_timeout=timedelta(hours=12),
-                                    heartbeat_timeout=timedelta(minutes=5),
-                                    retry_policy=ROW_PROCESSING_RETRY_POLICY,
-                                )
-                            )
+                    batch_completed_row_ids.append(row_id)
                 else:
                     failed_count += 1
-                    if eval_template_ids:
+                    batch_failed_row_ids.append(row_id)
+
+            if eval_template_ids:
+                if batch_completed_row_ids:
+                    for eval_template_id in eval_template_ids:
                         eval_handles.append(
                             workflow.start_activity(
-                                "create_error_eval_cells_activity",
-                                CreateErrorEvalCellsInput(
-                                    failed_row_ids=[row_id],
+                                "process_batch_template_eval_activity",
+                                ProcessBatchEvalInput(
+                                    row_ids=batch_completed_row_ids,
                                     column_id=column_id,
                                     dataset_id=input.dataset_id,
                                     experiment_id=input.experiment_id,
-                                    eval_template_ids=eval_template_ids,
+                                    eval_template_id=eval_template_id,
                                 ),
-                                start_to_close_timeout=timedelta(minutes=5),
-                                retry_policy=SETUP_RETRY_POLICY,
+                                start_to_close_timeout=timedelta(hours=12),
+                                heartbeat_timeout=timedelta(minutes=5),
+                                retry_policy=ROW_PROCESSING_RETRY_POLICY,
                             )
                         )
+                if batch_failed_row_ids:
+                    eval_handles.append(
+                        workflow.start_activity(
+                            "create_error_eval_cells_activity",
+                            CreateErrorEvalCellsInput(
+                                failed_row_ids=batch_failed_row_ids,
+                                column_id=column_id,
+                                dataset_id=input.dataset_id,
+                                experiment_id=input.experiment_id,
+                                eval_template_ids=eval_template_ids,
+                            ),
+                            start_to_close_timeout=timedelta(minutes=5),
+                            retry_policy=SETUP_RETRY_POLICY,
+                        )
+                    )
+
+            batches_in_run += 1
+            should_can = batch_end < total_rows and _should_continue_as_new(
+                batches_in_run, can_threshold
+            )
+
+            # Drain pending eval handles when approaching pending-activity cap or
+            # before continuing as new so no child activities are orphaned.
+            if eval_handles and (
+                should_can or len(eval_handles) >= MAX_PENDING_EVAL_ACTIVITIES
+            ):
+                await asyncio.gather(*eval_handles, return_exceptions=True)
+                eval_handles = []
+
+            if should_can:
+                workflow.continue_as_new(
+                    ProcessPromptV2WorkflowInput(
+                        experiment_id=input.experiment_id,
+                        dataset_id=input.dataset_id,
+                        experiment_prompt_config_id=input.experiment_prompt_config_id,
+                        eval_template_ids=list(eval_template_ids),
+                        max_concurrent_rows=input.max_concurrent_rows,
+                        task_queue=input.task_queue,
+                        rerun_row_ids=list(input.rerun_row_ids),
+                        failed_only=input.failed_only,
+                        row_offset=batch_end,
+                        column_id=column_id,
+                        experiment_dataset_id=experiment_dataset_id,
+                        row_ids=row_ids,
+                        messages=messages,
+                        model_name=model_name,
+                        model_config=model_config,
+                        output_format=output_format,
+                        run_prompt_config=run_prompt_config,
+                        completed_count=completed_count,
+                        failed_count=failed_count,
+                        continue_as_new_batch_threshold=input.continue_as_new_batch_threshold,
+                    )
+                )
 
         # All prompt rows are done — update prompt column status immediately
         # so the UI reflects completion while evals may still be running
@@ -1353,15 +1478,30 @@ class RunExperimentV2Workflow:
             # Process results — first N are prompts, next M are agents, rest are evals
             num_prompts = len(prompt_handles)
             num_agents = len(agent_handles)
+            any_child_failed = False
 
-            for i, result in enumerate(all_results[: num_prompts + num_agents]):
+            for _i, result in enumerate(all_results[: num_prompts + num_agents]):
                 if isinstance(result, Exception):
                     total_failed_rows += 1
+                    any_child_failed = True
                 else:
                     total_rows_processed += get_result_field(
                         result, "completed_rows", 0
                     )
                     total_failed_rows += get_result_field(result, "failed_rows", 0)
+
+            if any_child_failed:
+                # If a child workflow failed or was terminated, mark any leftover
+                # RUNNING cells as ERROR so the experiment does not stay stuck.
+                try:
+                    await workflow.execute_activity(
+                        "cleanup_running_cells_activity",
+                        CleanupRunningCellsInput(experiment_id=input.experiment_id),
+                        start_to_close_timeout=timedelta(minutes=2),
+                        retry_policy=SETUP_RETRY_POLICY,
+                    )
+                except Exception:
+                    pass
 
             # Step 5: Check final experiment status
             status_result = await workflow.execute_activity(
