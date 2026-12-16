@@ -1423,3 +1423,14 @@ urlpatterns = [
         name="experiments-v2-feedback-submit",
     ),
 ]
+
+from model_hub.views.run_paths import RunPathsView  # noqa: E402
+
+# Step paths of one run, built from its stored traces.
+urlpatterns += [
+    path(
+        "r4/runs/<uuid:run_id>/paths/",
+        RunPathsView.as_view(),
+        name="run-paths",
+    ),
+]

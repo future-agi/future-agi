@@ -1,0 +1,387 @@
+"""Read-only path aggregates from persisted attempts and authorized span trees."""
+
+from collections import Counter
+from math import floor, isfinite
+from time import monotonic
+
+from model_hub.models.experiments import ExperimentRunItem
+from model_hub.services.experiment_run_traces import _attributes, store_trace_id
+from model_hub.services.experiment_run_writes import RunWriteError
+from model_hub.services.persisted_run_comparison import _bindings
+from model_hub.services.results_catalog import ResultsReadError, bounded_list
+from model_hub.services.results_grid import assessed_scores
+from model_hub.services.results_root_causes import pass_rule_keys
+from tracer.services.clickhouse.v2.trace_detail_reads import TraceDetailReadUnavailable
+
+MAX_SPANS = 100000
+READ_SECONDS = 15
+START, END = "__start__", "__end__"
+
+
+def _unavailable():
+    raise TraceDetailReadUnavailable("run_paths_incomplete")
+
+
+def _number(value):
+    if type(value) in (int, float) and isfinite(value) and value >= 0:
+        return value
+    return 0
+
+
+def _reader(project_ids, deadline):
+    from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
+    from tracer.services.clickhouse.v2.trace_detail_reads import (
+        TraceDetailNotFound,
+        read_trace_detail,
+    )
+
+    if not project_ids:
+        _unavailable()
+    analytics = V2AnalyticsQueryService()
+
+    def read(trace_id):
+        remaining = int((deadline - monotonic()) * 1000)
+        if remaining < 25 or not project_ids:
+            _unavailable()
+        try:
+            detail = read_trace_detail(
+                analytics=analytics,
+                project_ids=project_ids,
+                trace_id=trace_id,
+                include_annotations=False,
+                deadline_ms=remaining,
+            )
+        except TraceDetailNotFound:
+            _unavailable()
+        if str(detail.project_id) not in project_ids:
+            _unavailable()
+        return detail.spans
+
+    return read
+
+
+def _outcome(item, bindings):
+    error = item.error if isinstance(item.error, dict) else {}
+    if item.status not in {"completed", "failed"}:
+        return None
+    if item.status == "failed" or item.error is not None:
+        return None if error.get("kind") in {"infra", "infrastructure"} else (True, [])
+    scores = assessed_scores(item.score_refs, bindings)
+    failed = [key for key, score in scores.items() if score["passed"] is False]
+    rules = pass_rule_keys(bindings)
+    if failed:
+        return True, failed
+    if bindings and (not rules or any(scores[key]["passed"] is None for key in rules)):
+        return None  # Unknown is not a successful, scored attempt.
+    return False, []
+
+
+def _trace_steps(item, spans):
+    """Prove the root join, then select only descendants of that root."""
+    spans = sorted(spans, key=lambda s: (str(s.get("start_time", "")), str(s["id"])))
+    by_id = {str(span["id"]): span for span in spans}
+    if len(by_id) != len(spans):
+        _unavailable()  # Physical span versions may reuse an id: never guess.
+    roots = [s for s in spans if not s.get("parent_span_id")]
+    root = (
+        by_id.get(item.root_span_id)
+        if item.root_span_id
+        else (roots[0] if len(roots) == 1 else None)
+    )
+    if root is None:
+        _unavailable()
+    attrs = _attributes(root)
+    if str(attrs.get("fi.experiment.run_id")) != str(item.run_id):
+        _unavailable()
+    for key, wanted in (
+        ("fi.experiment.example_id", item.example_id),
+        ("fi.experiment.trial", item.trial_number),
+    ):
+        value = attrs.get(key)
+        if value is not None and value != wanted and str(value) != str(wanted):
+            _unavailable()
+    root_id = str(root["id"])
+
+    def belongs(span):
+        seen = set()
+        while span and str(span["id"]) not in seen:
+            ident = str(span["id"])
+            seen.add(ident)
+            if ident == root_id:
+                return True
+            span = by_id.get(str(span.get("parent_span_id", "")))
+        return False
+
+    tree = []
+    for span in spans:
+        if not belongs(span):
+            continue
+        attrs = _attributes(span)
+        for key, wanted in (
+            ("fi.experiment.run_id", item.run_id),
+            ("fi.experiment.example_id", item.example_id),
+            ("fi.experiment.trial", item.trial_number),
+        ):
+            value = attrs.get(key)
+            if value is not None and value != wanted and str(value) != str(wanted):
+                _unavailable()
+        graph_id = attrs.get("graph.node.id")
+        tree.append(
+            {
+                "id": str(span["id"]),
+                "parent": str(span.get("parent_span_id") or ""),
+                "name": str(span.get("name") or "Unnamed span"),
+                "graph_id": str(graph_id) if graph_id else None,
+                "type": {"generation": "llm", "retrieval": "retriever"}.get(
+                    span.get("observation_type"),
+                    span.get("observation_type") or "llm",
+                ),
+                "ms": _number(span.get("latency_ms")),
+                "tokens": _number(span.get("total_tokens")),
+                "cost": _number(span.get("cost")),
+            }
+        )
+    top = [s["id"] for s in tree if s["parent"] == root_id]
+    if not top and root.get("name") != "experiment.trial":
+        top = [root_id]
+    return tree, top
+
+
+def _visits(item, tree, top, graph_nodes, failures):
+    selected = (
+        [s for s in tree if s["graph_id"]]
+        if graph_nodes
+        else [s for s in tree if s["id"] in top]
+    )
+    visits = [
+        {**s, "name": s["graph_id"] if graph_nodes else s["name"], "checks": set()}
+        for s in selected
+    ]
+    by_id = {s["id"]: s for s in tree}
+    chosen = {v["id"]: v for v in visits}
+    end = set(failures)
+    if not end:
+        return visits, end
+    for ref in item.score_refs:
+        key = str(ref.get("metric_id"))
+        if key not in end:
+            continue
+        if ref.get("trace_id") and store_trace_id(ref["trace_id"]) != store_trace_id(
+            item.trace_id
+        ):
+            continue
+        span_id, seen = str(ref.get("span_id") or ""), set()
+        while span_id in by_id and span_id not in seen:
+            seen.add(span_id)
+            if span_id in chosen:
+                chosen[span_id]["checks"].add(key)
+                end.remove(key)
+                break
+            span_id = by_id[span_id]["parent"]
+    return visits, end
+
+
+def _node(name, kind):
+    return {
+        "id": name,
+        "name": name,
+        "type": kind,
+        "span_count": 0,
+        "avg_latency_ms": 0,
+        "total_tokens": 0,
+        "total_cost": 0,
+        "error_count": 0,
+        "trace_count": 0,
+        "failing_checks": {},
+    }
+
+
+def _aggregate(run, attempts, graph_nodes, scored):
+    paths, nodes, edges = {}, {}, {}
+    end_checks = Counter()
+    n = failed_total = 0
+    for item, failed, checks, tree, top in attempts:
+        visits, end = _visits(item, tree, top, graph_nodes, checks)
+        if not visits:
+            continue
+        n += 1
+        failed_total += int(failed)
+        steps, step_checks = [], []
+        seen_nodes, seen_edges, seen_checks = set(), set(), set()
+        for visit in visits:
+            name = visit["name"]
+            if name in {START, END}:
+                _unavailable()  # Real nodes cannot alias graph sentinels.
+            if steps and steps[-1]["name"] == name:
+                steps[-1]["repeat"] += 1
+            else:
+                steps.append({"name": name, "repeat": 1})
+                step_checks.append(set())
+            step_checks[-1].update(visit["checks"])
+            node = nodes.setdefault(name, _node(name, visit["type"]))
+            node["span_count"] += 1
+            node["avg_latency_ms"] += visit["ms"]
+            node["total_tokens"] += visit["tokens"]
+            node["total_cost"] += visit["cost"]
+            seen_nodes.add(name)
+            seen_checks.update((name, check) for check in visit["checks"])
+        ident = " → ".join(
+            s["name"] + (f" ×{s['repeat']}" if s["repeat"] > 1 else "") for s in steps
+        )
+        # Tuple identity avoids combining different paths with delimiter names.
+        identity = tuple((s["name"], s["repeat"]) for s in steps)
+        path = paths.setdefault(
+            identity,
+            {
+                "id": ident,
+                "steps": steps,
+                "attempts": 0,
+                "failed": 0,
+                "rows": {},
+                "checks": [Counter() for _ in steps],
+            },
+        )
+        path["attempts"] += 1
+        path["failed"] += int(failed)
+        row = str(item.example_id)
+        path["rows"][row] = path["rows"].get(row, False) or failed
+        for counts, names in zip(path["checks"], step_checks, strict=True):
+            counts.update(names)
+        for name in seen_nodes:
+            nodes[name]["trace_count"] += 1
+            nodes[name]["error_count"] += int(failed)
+        for name, check in seen_checks:
+            counts = nodes[name]["failing_checks"]
+            counts[check] = counts.get(check, 0) + 1
+        end_checks.update(end)
+        sequence = [START, *[v["name"] for v in visits], END]
+        # Adjacent pairs deliberately stop before the unmatched last element.
+        for source, target in zip(sequence, sequence[1:], strict=False):
+            edge = edges.setdefault(
+                (source, target),
+                {
+                    "source": source,
+                    "target": target,
+                    "transition_count": 0,
+                    "avg_latency_ms": 0,
+                    "total_tokens": 0,
+                    "total_cost": 0,
+                    "error_count": 0,
+                    "trace_count": 0,
+                    "is_self_loop": source == target,
+                },
+            )
+            edge["transition_count"] += 1
+            seen_edges.add((source, target))
+        for key in seen_edges:
+            edges[key]["trace_count"] += 1
+            edges[key]["error_count"] += int(failed)
+    result_paths = []
+    ordered = sorted(
+        paths.values(),
+        key=lambda p: (-p["attempts"], -p["failed"], p["id"]),
+    )
+    if len({p["id"] for p in ordered}) != len(ordered):
+        _unavailable()  # The client compares by textual id: never merge a collision.
+    for index, path in enumerate(ordered, 1):
+        rows = sorted(path.pop("rows").items(), key=lambda row: (not row[1], row[0]))
+        for step, checks in zip(path["steps"], path.pop("checks"), strict=True):
+            if checks:
+                step["failing_checks"] = dict(sorted(checks.items()))
+        result_paths.append(
+            {
+                **path,
+                "key": f"p{index}",
+                "share": path["attempts"] / n,
+                "fail_share": path["failed"] / path["attempts"],
+                "example_rows": [row for row, _ in rows[:6]],
+                "example_labels": [None for _ in rows[:6]],
+                "example_count": len(rows),
+            }
+        )
+    for node in nodes.values():
+        if any(
+            not isfinite(node[key])
+            for key in (
+                "avg_latency_ms",
+                "total_tokens",
+                "total_cost",
+            )
+        ):
+            _unavailable()
+        node["avg_latency_ms"] = floor(
+            node["avg_latency_ms"] / node["span_count"] + 0.5
+        )
+        node["total_cost"] = round(node["total_cost"], 6)
+    start, end = _node(START, "start"), _node(END, "end")
+    start.update(name="Start", trace_count=n, error_count=failed_total)
+    end.update(
+        name="End",
+        trace_count=n,
+        error_count=failed_total,
+        failing_checks=dict(sorted(end_checks.items())),
+    )
+    edge_list = list(edges.values())
+    return {
+        "run_id": str(run.id),
+        "label": f"#{run.ordinal}" if run.ordinal else None,
+        "scored": scored,
+        "attempts": n,
+        "failed": failed_total,
+        "node_source": "graph_nodes" if graph_nodes else "span_names",
+        "paths": result_paths,
+        "graph": {
+            "nodes": [start, *nodes.values(), end] if n else [],
+            "edges": edge_list,
+            "path_edges": edge_list,
+        },
+    }
+
+
+def run_paths(run, *, project_ids, deadline=None):
+    deadline = deadline if deadline is not None else monotonic() + READ_SECONDS
+    items = bounded_list(
+        ExperimentRunItem.no_workspace_objects.filter(run=run, deleted=False)
+        .only(
+            "run_id",
+            "example_id",
+            "trial_number",
+            "status",
+            "trace_id",
+            "root_span_id",
+            "error",
+            "score_refs",
+        )
+        .order_by("example_id", "trial_number", "id"),
+        ("error", "score_refs"),
+    )
+    try:
+        bindings = _bindings(run)
+    except RunWriteError as exc:
+        raise ResultsReadError("Stored evaluator bindings are malformed") from exc
+    attempts, scored, total_spans = [], 0, 0
+    read = None
+    for item in items:
+        if monotonic() >= deadline:
+            _unavailable()
+        outcome = _outcome(item, bindings)
+        if outcome is None:
+            continue
+        scored += 1
+        if not item.trace_id:
+            continue
+        if read is None:
+            read = _reader(project_ids, deadline)
+        spans = read(store_trace_id(item.trace_id))
+        total_spans += len(spans)
+        if total_spans > MAX_SPANS:
+            _unavailable()
+        tree, top = _trace_steps(item, spans)
+        attempts.append((item, *outcome, tree, top))
+    # Mixed instrumentation must not silently drop the span-only attempts.
+    traced = [a for a in attempts if a[4] or any(s["graph_id"] for s in a[3])]
+    graph_nodes = bool(traced) and all(any(s["graph_id"] for s in a[3]) for a in traced)
+    result = _aggregate(run, attempts, graph_nodes, scored)
+    if monotonic() >= deadline:
+        _unavailable()
+    return result
