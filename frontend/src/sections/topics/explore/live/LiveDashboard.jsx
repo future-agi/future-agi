@@ -659,6 +659,22 @@ function ReadyDashboard({
     enabled && grid && Boolean(split),
   );
   const heldSplit = useHeld(breakDown, JSON.stringify([sameScope, split]));
+  // The Map tile draws the groups where the map puts them: a light read of
+  // the same map (its clusters; a handful of dots).
+  const mapTile = useLiveRead(
+    "map",
+    {
+      project_id: projectId,
+      lens: lensId,
+      start: new Date(Date.parse(date.end) - 7 * 86400000).toISOString(),
+      end: date.end,
+      filters,
+      max_points: 100,
+    },
+    enabled && !map && fields(config) && !basic,
+  );
+  const mapClusters =
+    mapTile.data?.meta?.state === "ok" ? mapTile.data.clusters : null;
   const breakdown = split ? heldSplit ?? null : null;
   // No cards (null) when the read is off; undefined while it loads, or when
   // it failed with nothing read before (then the page says so).
@@ -770,6 +786,7 @@ function ReadyDashboard({
         topics={shown}
         onView={chooseView}
         measure={model.measure}
+        mapClusters={mapClusters}
         selected={view}
       />
     </Stack>

@@ -33,6 +33,7 @@ import {
   moveRings,
 } from "../mapLayers";
 import { mapGroupings } from "../liveModel";
+import { tileDiscs } from "../MapTilePreview";
 
 const theme = createTheme({ palette: palette("light") });
 const colors = mapColors(theme);
@@ -376,6 +377,20 @@ describe("camera", () => {
     expect(now.y).toBeCloseTo(200);
     expect(centred.zoom).toBeGreaterThan(1);
   });
+});
+
+it("draws the Map tile from the map's own groups", () => {
+  const discs = tileDiscs([
+    { id: "a", kind: "topic", size: 400, centroid: [-5, 5, 0], lobes: [{}] },
+    { id: "b", kind: "topic", size: 100, centroid: [5, -5, 0], lobes: [] },
+    { id: "s", kind: "emerging", size: 50, centroid: [0, 0, 0] },
+    { id: "other", kind: "other", size: 900, centroid: [0, 0, 0] },
+  ]);
+  expect(discs.map((d) => d.id)).toEqual(["a", "b", "s"]);
+  expect(discs[0]).toMatchObject({ x: 7, y: 7, r: 7, failing: true });
+  expect(discs[1]).toMatchObject({ x: 113, y: 41, failing: false });
+  expect(discs[2].suggested).toBe(true);
+  expect(tileDiscs([])).toEqual([]);
 });
 
 it("offers What the AI did on the map, with what each grouping holds", () => {

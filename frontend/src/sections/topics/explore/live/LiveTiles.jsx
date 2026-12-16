@@ -5,6 +5,7 @@ import Iconify from "src/components/iconify";
 import { seriesColor } from "src/theme/data-colors";
 import { panel } from "../TopicAttention";
 import { DIAGNOSTICS } from "./liveModel";
+import MapTilePreview from "./MapTilePreview";
 
 // Preview only what the overview already contains. In particular, never
 // generate or retrieve a map, evals or a cohort query just to draw a tile.
@@ -139,8 +140,10 @@ function movedTone(delta, measure) {
   return up === hib ? "better" : "worse";
 }
 
-function Preview({ id, topics, measure, mapReady }) {
+function Preview({ id, topics, measure, mapReady, mapClusters }) {
   const theme = useTheme();
+  if (id === "map" && mapClusters?.length)
+    return <MapTilePreview clusters={mapClusters} />;
   const ink = seriesColor(theme, 0);
   const tones = {
     worse: theme.palette.status.danger.solid,
@@ -273,6 +276,7 @@ Preview.propTypes = {
   topics: PropTypes.array.isRequired,
   measure: PropTypes.object,
   mapReady: PropTypes.bool,
+  mapClusters: PropTypes.array,
 };
 
 export default function LiveTiles({
@@ -281,6 +285,7 @@ export default function LiveTiles({
   onView,
   measure,
   mapReady = false,
+  mapClusters = null,
   selected = null,
 }) {
   const views = [...DIAGNOSTICS, { id: "map", label: "Map" }].filter((item) =>
@@ -356,6 +361,7 @@ export default function LiveTiles({
             topics={sample}
             measure={measure}
             mapReady={mapReady}
+            mapClusters={mapClusters}
           />
         </ButtonBase>
       ))}
@@ -371,6 +377,9 @@ LiveTiles.propTypes = {
   // Whether a map layout exists for this scope; the Map tile draws its
   // icon until it does.
   mapReady: PropTypes.bool,
+  // The map read's clusters: the Map tile draws each group where the map
+  // puts it.
+  mapClusters: PropTypes.array,
   // The view on screen, when it is one of the tiles (the Map under the map).
   selected: PropTypes.string,
 };
