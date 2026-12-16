@@ -139,6 +139,7 @@ const EditEvaluation = ({
           {}),
       },
       mapping: evalConfig.mapping || evalConfig.config?.mapping || {},
+      params: evalConfig.params || evalConfig.config?.params || {},
       outputType: evalConfig.output_type || evalConfig.outputType,
       userEvalId: evalConfig.id,
       // The binding's stored version, so the picker reopens on it and hands
@@ -171,6 +172,7 @@ const EditEvaluation = ({
       config: {
         mapping: cfg.mapping || {},
         config: cfg.config || {},
+        ...(cfg.params && Object.keys(cfg.params).length ? { params: cfg.params } : {}),
         ...(Object.keys(runConfig).length ? { run_config: runConfig } : {}),
       },
       // The version the picker hands back: the stored one unless the person

@@ -13,6 +13,7 @@ from rest_framework.views import APIView
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import ApiErrorResponseSerializer
 from tfc.utils.general_methods import GeneralMethods
+from tracer.queries.feed import InvalidFeedAssignee, InvalidFeedStatusTransition
 from tracer.queries.grouping_redirect import resolve_issue_redirect
 from tracer.serializers.feed import (
     FeedDetailApiResponseSerializer,
@@ -120,6 +121,8 @@ class FeedDetailView(ErrorFeedLicenseRequired, APIView):
                 payload,
                 organization=request_organization(request),
             )
+        except (InvalidFeedAssignee, InvalidFeedStatusTransition) as exc:
+            return self._gm.bad_request(str(exc))
         except Exception:
             logger.exception("feed_update_failed", cluster_id=cluster_id)
             return self._gm.bad_request("Failed to update feed issue")

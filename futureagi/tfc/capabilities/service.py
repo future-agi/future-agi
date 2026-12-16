@@ -257,7 +257,10 @@ def check_or_raise(
     activity: bool = False,
 ) -> CapabilityDecision:
     """check() + raise on denial. Use in views, activities, and tools."""
-    decision = check(feature_id, org_id=org_id, workspace_id=workspace_id)
+    # Pass workspace_id only when a caller gives one, so existing callers keep
+    # calling check(feature_id, org_id=...) exactly as before.
+    extra = {"workspace_id": workspace_id} if workspace_id is not None else {}
+    decision = check(feature_id, org_id=org_id, **extra)
     if not decision.allowed:
         _raise_denied(decision, activity=activity)
     return decision

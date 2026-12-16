@@ -116,7 +116,10 @@ def reconcile_managed_reservations_activity():
 @temporal_activity(time_limit=600, queue="default")
 def publish_settled_entries_backlog_activity():
     """FA-8a: publish each settled-entries consumer's backlog, late rows included."""
-    from agentcc.services.settled_entries import LedgerUnavailable, publish_backlogs
+    try:
+        from agentcc.services.settled_entries import LedgerUnavailable, publish_backlogs
+    except ImportError:
+        return _skipped("agentcc.services.settled_entries")
 
     try:
         return publish_backlogs()

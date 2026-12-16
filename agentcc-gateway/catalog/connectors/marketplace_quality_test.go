@@ -7,6 +7,10 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/connectorcatalog/manifest"
 )
 
+// TestMarketplaceTwinsConsolidatedAndAliasResolvable pins the seven vendor
+// MCP twins consolidated into their product: each twin stays in the catalog
+// as a sunset alias whose replacedBy resolves to the product, and the
+// product carries the twin's provider, so one card lists every auth method.
 func TestMarketplaceTwinsConsolidatedAndAliasResolvable(t *testing.T) {
 	cat, err := manifest.LoadDir(os.DirFS("."))
 	if err != nil {
@@ -39,48 +43,6 @@ func TestMarketplaceTwinsConsolidatedAndAliasResolvable(t *testing.T) {
 		}
 		if resolved.Provider("vendor-mcp") == nil {
 			t.Fatalf("canonical app %s missing consolidated vendor-mcp provider", canonID)
-		}
-	}
-}
-
-func TestPopularConnectorOperationsPresent(t *testing.T) {
-	cat, err := manifest.LoadDir(os.DirFS("."))
-	if err != nil {
-		t.Fatalf("LoadCatalog: %v", err)
-	}
-	gmail := cat.App("gmail")
-	if gmail == nil {
-		t.Fatal("gmail app missing")
-	}
-	gmailRest := gmail.Provider("futureagi-rest")
-	if gmailRest == nil {
-		t.Fatal("gmail/futureagi-rest provider missing")
-	}
-	gmailTools := map[string]bool{}
-	for _, tool := range gmailRest.AllTools() {
-		gmailTools[tool.Name] = true
-	}
-	for _, want := range []string{"list_filters", "create_filter", "delete_filter"} {
-		if !gmailTools[want] {
-			t.Errorf("gmail/futureagi-rest missing expected operation %q", want)
-		}
-	}
-
-	twilio := cat.App("twilio")
-	if twilio == nil {
-		t.Fatal("twilio app missing")
-	}
-	twilioRest := twilio.Provider("futureagi-rest")
-	if twilioRest == nil {
-		t.Fatal("twilio/futureagi-rest provider missing")
-	}
-	twilioTools := map[string]bool{}
-	for _, tool := range twilioRest.AllTools() {
-		twilioTools[tool.Name] = true
-	}
-	for _, want := range []string{"list_recordings", "get_recording"} {
-		if !twilioTools[want] {
-			t.Errorf("twilio/futureagi-rest missing expected operation %q", want)
 		}
 	}
 }

@@ -1,11 +1,10 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import PropTypes from "prop-types";
 import {
   Alert,
   Box,
   Chip,
   MenuItem,
-  Stack,
   TextField,
   Typography,
 } from "@mui/material";
@@ -16,10 +15,14 @@ import {
   classifyToolApproval,
 } from "./approvalPolicy";
 
+// toolsPreview: the tool candidates with their hints and server trust, or
+// undefined while the tool inventory is unknown. Each candidate shows the
+// gateway's decision under the policy being edited, before save. An empty
+// list says so, rather than showing nothing: no tool can be named yet.
 export default function ApprovalPolicyFields({
   policy,
   disabled = false,
-  toolsPreview = [],
+  toolsPreview,
   onChange,
 }) {
   const [form, setForm] = useState(() => approvalForm(policy));
@@ -28,6 +31,28 @@ export default function ApprovalPolicyFields({
     setForm(approvalForm(policy));
     setError("");
   }, [policy]);
+  const decisions = useMemo(() => {
+    if (!Array.isArray(toolsPreview)) return null;
+    const draft = {
+      require: form.require,
+      tools: form.tools
+        .split("\n")
+        .map((s) => s.trim())
+        .filter(Boolean),
+    };
+    return toolsPreview.map((tool) => ({
+      tool,
+      decision: classifyToolApproval({
+        policy: draft,
+        tool,
+        serverTrusted: tool.serverTrusted === true,
+      }),
+    }));
+  }, [toolsPreview, form.require, form.tools]);
+  const held = (decisions || []).filter((d) => d.decision.requiresApproval);
+  const heldReads = held.filter((d) => d.decision.kind === "unreviewed-read");
+  const hintsMatter =
+    form.require === "destructive" || form.require === "write";
   const change = (field, value) => {
     if (disabled) return;
     const next = { ...form, [field]: value };
@@ -40,13 +65,6 @@ export default function ApprovalPolicyFields({
       setError(err.message);
       onChange(undefined, err.message);
     }
-  };
-  const effectivePolicy = {
-    require: form.require,
-    tools: form.tools
-      .split("\n")
-      .map((s) => s.trim())
-      .filter(Boolean),
   };
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
@@ -65,18 +83,15 @@ export default function ApprovalPolicyFields({
       >
         <MenuItem value="none">No tools</MenuItem>
         <MenuItem value="listed">Selected tools</MenuItem>
-        <MenuItem value="write">
-          Write and destructive tools (and unreviewed servers)
-        </MenuItem>
         <MenuItem value="destructive">
-          Destructive tools (and unreviewed servers)
+          Destructive tools, and every tool on an unreviewed server
         </MenuItem>
       </TextField>
-      {(form.require === "write" || form.require === "destructive") && (
+      {hintsMatter && (
         <Alert severity="info">
-          Read-only tool annotations are only trusted on servers with Trusted
-          annotations enabled. Tools on unreviewed servers—including read-only
-          tools—will also wait for approval until that server is marked trusted.
+          Tool hints (read-only, not destructive) count only on servers marked
+          Trusted annotations. Every tool on any other server waits for
+          approval, read-only tools included.
         </Alert>
       )}
       {form.require !== "none" && (
@@ -112,42 +127,74 @@ export default function ApprovalPolicyFields({
             inputProps={{ inputMode: "numeric" }}
             onChange={(e) => change("ttl", e.target.value)}
           />
-          {toolsPreview.length > 0 && (
+          {decisions === null ? (
+            <Typography typography="s2" color="text.secondary">
+              The tool inventory is not loaded, so which tools will wait for
+              approval cannot be shown yet.
+            </Typography>
+          ) : decisions.length === 0 ? (
+            <Typography
+              typography="s2"
+              color="text.secondary"
+              data-testid="approval-preview-empty"
+            >
+              No tool candidate is listed for this virtual server, so which
+              tools will wait for approval cannot be shown before save.
+            </Typography>
+          ) : (
             <Box
-              data-testid="approval-policy-preview"
+              data-testid="approval-preview"
               sx={{ display: "flex", flexDirection: "column", gap: 0.75 }}
             >
-              <Typography typography="s2" color="text.secondary">
-                Effective tool approval preview
+              <Typography typography="s2" fontWeight={600}>
+                {`${held.length} of ${decisions.length} tool ${decisions.length === 1 ? "candidate" : "candidates"} will wait for approval`}
               </Typography>
-              {toolsPreview.map((item) => {
-                const decision = classifyToolApproval({
-                  policy: effectivePolicy,
-                  tool: item,
-                  serverTrustedAnnotations: Boolean(
-                    item.serverTrustedAnnotations,
-                  ),
-                });
-                return (
-                  <Stack
-                    key={item.fullName || item.name}
-                    direction="row"
-                    alignItems="center"
-                    justifyContent="space-between"
-                    spacing={1}
+              {heldReads.length > 0 && (
+                <Alert severity="warning" data-testid="approval-preview-reads">
+                  {`Read-only tools on unreviewed servers will also wait for approval: ${heldReads.map((d) => d.tool.ref).join(", ")}.`}
+                </Alert>
+              )}
+              <Box
+                component="ul"
+                sx={{
+                  listStyle: "none",
+                  m: 0,
+                  p: 0,
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 0.5,
+                  maxHeight: 240,
+                  overflow: "auto",
+                }}
+              >
+                {decisions.map(({ tool, decision }) => (
+                  <Box
+                    component="li"
+                    key={tool.ref}
+                    data-tool={tool.ref}
+                    sx={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      gap: 1,
+                      flexWrap: "wrap",
+                    }}
                   >
-                    <Typography typography="s2">
-                      {item.fullName || item.name}
+                    <Typography
+                      typography="s2"
+                      sx={{ overflowWrap: "anywhere" }}
+                    >
+                      {tool.ref}
                     </Typography>
                     <Chip
                       size="small"
-                      label={decision.label}
-                      color={decision.requiresApproval ? "warning" : "default"}
                       variant="outlined"
+                      color={decision.requiresApproval ? "warning" : "default"}
+                      label={decision.label}
                     />
-                  </Stack>
-                );
-              })}
+                  </Box>
+                ))}
+              </Box>
             </Box>
           )}
           <Typography typography="s2" color="text.secondary">
@@ -167,10 +214,10 @@ ApprovalPolicyFields.propTypes = {
   disabled: PropTypes.bool,
   toolsPreview: PropTypes.arrayOf(
     PropTypes.shape({
-      name: PropTypes.string,
-      fullName: PropTypes.string,
+      ref: PropTypes.string.isRequired,
+      names: PropTypes.arrayOf(PropTypes.string),
       annotations: PropTypes.object,
-      serverTrustedAnnotations: PropTypes.bool,
+      serverTrusted: PropTypes.bool,
     }),
   ),
   onChange: PropTypes.func.isRequired,

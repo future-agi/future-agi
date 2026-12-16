@@ -121,6 +121,8 @@ function gatewayValues({ gateway, controlPlane }: MockTopology) {
 export function validateEnvironmentEntries(service: string, env: Record<string, string>, topology: MockTopology,
   strict: boolean, mounts: Container['Mounts'] = []): void {
   const { allowed, wiring } = gatewayValues(topology);
+  const adminListenAddr = topology.gateway === 'http://127.0.0.1:8080' ? '127.0.0.1:8081' : ':8081';
+  const adminPortUrl = topology.gateway.replace(':8080', ':8081');
   for (const [key, value] of Object.entries(env)) {
     if (!value) continue;
     requireSafe(!PROXY_OR_PRELOAD.test(key), `${service} has a proxy/preload override`);
@@ -132,6 +134,8 @@ export function validateEnvironmentEntries(service: string, env: Record<string, 
       (key === 'AGENTCC_GATEWAY_PORT' && (value === '28090' || value === '28091')) ||
       (key === 'AGENTCC_GOMEMLIMIT' && value === '768MiB') ||
       (key === 'AGENTCC_BASE_URL' && value === topology.gateway) ||
+      (key === 'AGENTCC_ADMIN_URL' && (value === topology.gateway || value === adminPortUrl)) ||
+      (key === 'AGENTCC_ADMIN_LISTEN_ADDR' && value === adminListenAddr) ||
       (key === 'AGENTCC_HARNESS_API_KEY' && value === MOCK_KEY) ||
       ((key === 'AGENTCC_LOG_FLUSH_INTERVAL' || key === 'AGENTCC_OTLP_FLUSH_INTERVAL') && value === '250ms'),
     `${service} has an unsupported gateway override (${key})`);
@@ -255,15 +259,18 @@ export interface MockReceipt {
     processes: unknown[] };
 }
 
-export function managedMockInspectionError(error: unknown): Error {
+const INSPECTION_TIMEOUT_MS = 30_000;
+
+export function managedMockInspectionError(error: unknown, operation?: string): Error {
   const failure = (error ?? {}) as { stderr?: unknown; code?: unknown; status?: unknown; signal?: unknown };
   const stderr = String(failure.stderr ?? '').trim();
-  if (/^STOP: managed mock background [a-zA-Z0-9 _/.:=-]{1,200}$/.test(stderr)) return new Error(stderr);
+  if (failure.code !== 'ETIMEDOUT' && /^STOP: managed mock background [a-zA-Z0-9 _/.:=-]{1,200}$/.test(stderr)) return new Error(stderr);
   // Never expose command arguments, SDK text or Docker output (they can hold credentials).
   const code = ['ETIMEDOUT', 'ENOBUFS', 'ENOENT', 'EACCES'].includes(String(failure.code)) ? failure.code : 'unknown';
   const status = Number.isInteger(failure.status) ? failure.status : 'unknown';
   const signal = ['SIGTERM', 'SIGKILL', 'SIGABRT', 'SIGSEGV'].includes(String(failure.signal)) ? failure.signal : 'unknown';
-  return new Error(`STOP: managed mock read-only Docker inspection failed (code=${code}, status=${status}, signal=${signal})`);
+  const cause = new Error(`STOP: managed mock read-only Docker inspection failed (code=${code}, status=${status}, signal=${signal})`);
+  return operation && code === 'ETIMEDOUT' ? new Error(`${operation} timed out after ${INSPECTION_TIMEOUT_MS} ms`, { cause }) : cause;
 }
 
 /** One E2E stack's shape for inspectMockStack, which checks what every stack
@@ -289,7 +296,7 @@ export interface MockStack {
 export interface StackInspection {
   context: string; network: string; selected: Record<string, Container>;
   config: { services: Record<string, { image: string }> };
-  run(file: string, args: string[], input?: string): string;
+  run(file: string, args: string[], input?: string, operation?: string): string;
   docker(...args: string[]): string;
 }
 
@@ -329,12 +336,12 @@ function inspectMockStack(stack: MockStack, evalBackground: boolean): MockReceip
   const context = process.env.DOCKER_CONTEXT || (process.env.CI ? 'default' : '');
   requireSafe(context, 'requires an explicit Docker context outside CI');
   requireSafe(!process.env.DOCKER_HOST, 'DOCKER_HOST override is not supported');
-  const run = (file: string, args: string[], input?: string) => {
+  const run = (file: string, args: string[], input?: string, operation?: string) => {
     try {
-      return execFileSync(file, args, { encoding: 'utf8', timeout: 30_000, input, maxBuffer: 2 * 1024 * 1024,
+      return execFileSync(file, args, { encoding: 'utf8', timeout: INSPECTION_TIMEOUT_MS, killSignal: 'SIGKILL', input, maxBuffer: 2 * 1024 * 1024,
         env: { ...process.env, DOCKER_CONTEXT: context }, stdio: ['pipe', 'pipe', 'pipe'] });
     } catch (error) {
-      throw managedMockInspectionError(error);
+      throw managedMockInspectionError(error, operation);
     }
   };
   const docker = (...args: string[]) => run('docker', ['--context', context, ...args]);
@@ -455,9 +462,10 @@ function distributedMockStack(evalBackground: boolean): MockStack {
       const processes = ['backend', 'worker'].map(service => {
         // Read-only process/source/constructor/GET-health and Describe RPCs only;
         // no Django setup, completion/embed call, registration or task submission.
+        const containerId = selected[service].Id;
         return JSON.parse(run('docker', ['--context', context, 'exec', '-i', '-e', 'PYTHONDONTWRITEBYTECODE=1',
-          selected[service].Id, 'python', '-I', '-B', '-c', probeSource], JSON.stringify({ service, sourceHashes,
-          containerId: selected[service].Id, environment: environments[service], addresses })));
+          containerId, 'python', '-I', '-B', '-c', probeSource], JSON.stringify({ service, sourceHashes,
+          containerId, environment: environments[service], addresses }), `Managed mock background probe in ${containerId}`));
       });
       return { capability: 'eval-clustering', sourceHashes, probeSha: hash(probeSource), processes };
     },

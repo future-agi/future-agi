@@ -8,18 +8,53 @@ Tests cover:
 - Agent run with mocked LLM
 """
 
+import asyncio
+import contextvars
 import json
 import uuid
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
+import httpx
 import pytest
 from asgiref.sync import sync_to_async
+from pydantic import BaseModel
 
-from ai_tools.base import ToolResult
+from ai_tools.base import BaseTool, EmptyInput, ToolResult
 from ai_tools.registry import registry
 from ee.falcon_ai.agent import AgentLoop
+from ee.falcon_ai.llm_client import FalconLLMClient
 from ee.falcon_ai.models import Skill
 from ee.falcon_ai.modes import CORE_TOOLS
+
+_stream_context = contextvars.ContextVar("test_agent_stream_context", default=None)
+
+
+def _model_stream(*turns):
+    """A model stream with one list of chunks per call.
+
+    Each stream sets a context variable when it opens and resets it when it
+    closes, recording that it closed and any failure to reset (as when the
+    event loop's async-generator finalizer closes it later, in another task
+    and context).
+    """
+    streams = []
+
+    async def stream(messages, tools=None):
+        state = SimpleNamespace(closed=False, errors=[])
+        streams.append(state)
+        token = _stream_context.set(len(streams))
+        try:
+            for chunk in turns[len(streams) - 1]:
+                yield chunk
+        finally:
+            state.closed = True
+            try:
+                _stream_context.reset(token)
+            except ValueError as exc:
+                state.errors.append(exc)
+
+    return stream, streams
 
 
 def _gateway_stream(calls, cost):
@@ -347,6 +382,62 @@ class TestAgentRun:
         assert result["title"] == "Short Title"
 
     @pytest.mark.asyncio
+    async def test_a_failing_callback_closes_the_model_stream_in_its_task(
+        self, falcon_context, conversation
+    ):
+        agent = AgentLoop(falcon_context, conversation)
+        text = {
+            "choices": [{"delta": {"content": "Hi"}, "finish_reason": None}],
+            "model": "test-model",
+        }
+        stream, streams = _model_stream([text, text])
+        agent.llm_client.stream_completion = stream
+        closed_when_reported = []
+
+        async def send_callback(event):
+            if event["type"] == "text_delta":
+                raise RuntimeError("client went away")
+            if event["type"] == "error":
+                closed_when_reported.append(streams[0].closed)
+
+        await agent.run("Hi", [], send_callback)
+        # Closed as the loop exits, not on a later turn of the event loop.
+        closed = [s.closed for s in streams]
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+
+        assert closed_when_reported == [True]
+        assert closed == [True]
+        assert [s.errors for s in streams] == [[]]
+
+    @pytest.mark.asyncio
+    async def test_a_failing_title_chunk_closes_the_title_stream_in_its_task(
+        self, falcon_context, conversation
+    ):
+        conversation.title = "New conversation"
+        agent = AgentLoop(falcon_context, conversation)
+        agent._save_conversation_title = AsyncMock()
+        answer = {
+            "choices": [{"delta": {"content": "Answer"}, "finish_reason": "stop"}],
+            "model": "test-model",
+        }
+        # A malformed usage count raises in the title loop's body.
+        bad_usage = {"choices": [], "usage": {"prompt_tokens": None}}
+        stream, streams = _model_stream([answer], [bad_usage, answer])
+        agent.llm_client.stream_completion = stream
+
+        result = await agent.run("Hi", [], AsyncMock())
+        # Closed as the loop exits, not on a later turn of the event loop.
+        closed = [s.closed for s in streams]
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+
+        assert result["title"] is None
+        assert closed == [True, True]
+        assert [s.errors for s in streams] == [[], []]
+        agent._save_conversation_title.assert_not_awaited()
+
+    @pytest.mark.asyncio
     async def test_managed_model_call_tokens_are_counted_once(
         self, falcon_context, conversation
     ):
@@ -563,6 +654,217 @@ class TestDashboardRequestFromFalcon:
         assert (call["tool_name"], call["status"]) == ("create_dashboard", "completed")
 
 
+class _LookupInput(BaseModel):
+    field: str
+    row: int
+
+
+class _LookupFieldTool:
+    name = "lookup_field"
+    description = "Look up one field of a row."
+    input_model = _LookupInput
+    input_schema = _LookupInput.model_json_schema()
+
+    def __init__(self):
+        self.calls = []
+
+    async def async_execute(self, params, context):
+        self.calls.append(params.model_dump())
+        return ToolResult(content=f"{params.field}={params.row}")
+
+
+def _anthropic_sse(events):
+    return "".join(
+        f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in events
+    ).encode()
+
+
+def _text_block(index, text):
+    return [
+        {
+            "type": "content_block_start",
+            "index": index,
+            "content_block": {"type": "text", "text": ""},
+        },
+        {
+            "type": "content_block_delta",
+            "index": index,
+            "delta": {"type": "text_delta", "text": text},
+        },
+        {"type": "content_block_stop", "index": index},
+    ]
+
+
+def _tool_use_block(index, tool_id, fragments):
+    return [
+        {
+            "type": "content_block_start",
+            "index": index,
+            "content_block": {
+                "type": "tool_use",
+                "id": tool_id,
+                "name": "lookup_field",
+                "input": {},
+            },
+        },
+        *[
+            {
+                "type": "content_block_delta",
+                "index": index,
+                "delta": {"type": "input_json_delta", "partial_json": part},
+            }
+            for part in fragments
+        ],
+        {"type": "content_block_stop", "index": index},
+    ]
+
+
+def _anthropic_message(blocks, stop_reason):
+    return _anthropic_sse(
+        [
+            {
+                "type": "message_start",
+                "message": {
+                    "model": "claude-sonnet-4-6",
+                    "usage": {"input_tokens": 10, "output_tokens": 1},
+                },
+            },
+            *blocks,
+            {
+                "type": "message_delta",
+                "delta": {"stop_reason": stop_reason},
+                "usage": {"output_tokens": 5},
+            },
+            {"type": "message_stop"},
+        ]
+    )
+
+
+@pytest.mark.django_db
+class TestDirectAnthropicParallelToolCalls:
+    @pytest.mark.asyncio
+    async def test_parallel_tool_use_blocks_run_as_separate_calls(
+        self, falcon_context, conversation, monkeypatch
+    ):
+        # Native SSE: a text block, then two tool_use blocks at content
+        # indexes 1 and 2, each with its arguments split across fragments.
+        blocks = (
+            _text_block(0, "Checking both fields.")
+            + _tool_use_block(1, "toolu_a", ['{"field": "inp', 'ut", "row": 1}'])
+            + _tool_use_block(2, "toolu_b", ['{"field": "out', 'put", "row": 1}'])
+        )
+        parallel_turn = _anthropic_message(blocks, "tool_use")
+        final_turn = _anthropic_message(_text_block(0, "Both match."), "end_turn")
+        requests = []
+
+        def handler(request):
+            requests.append(json.loads(request.content))
+            body = parallel_turn if len(requests) == 1 else final_turn
+            return httpx.Response(
+                200, content=body, headers={"content-type": "text/event-stream"}
+            )
+
+        real_async_client = httpx.AsyncClient
+
+        def mock_async_client(**kwargs):
+            return real_async_client(transport=httpx.MockTransport(handler), **kwargs)
+
+        monkeypatch.setattr(httpx, "AsyncClient", mock_async_client)
+
+        agent = AgentLoop(falcon_context, conversation)
+        agent.llm_client = FalconLLMClient(
+            provider="anthropic", model="claude-sonnet-4-6"
+        )
+        agent.llm_client.api_url = "https://anthropic.test"
+        agent.llm_client.api_key = "test-key"
+        tool = _LookupFieldTool()
+
+        result = await agent.run(
+            "Compare the input and output fields of row 1",
+            [],
+            AsyncMock(),
+            system_prompt_override="Compare the fields.",
+            tools_override=[tool],
+            raise_on_stream_error=True,
+        )
+
+        assert sorted(tool.calls, key=lambda c: c["field"]) == [
+            {"field": "input", "row": 1},
+            {"field": "output", "row": 1},
+        ]
+        assert [tc["status"] for tc in result["tool_calls"]] == ["completed"] * 2
+
+        assert len(requests) >= 2
+        follow_up = requests[1]["messages"]
+        tool_uses = [b for b in follow_up[-2]["content"] if b["type"] == "tool_use"]
+        assert [(b["id"], b["input"]) for b in tool_uses] == [
+            ("toolu_a", {"field": "input", "row": 1}),
+            ("toolu_b", {"field": "output", "row": 1}),
+        ]
+        from ee.falcon_ai.context_manager import frame_tool_result
+
+        tool_results = follow_up[-1]["content"]
+        assert {r["tool_use_id"]: r["content"] for r in tool_results} == {
+            "toolu_a": frame_tool_result("input=1"),
+            "toolu_b": frame_tool_result("output=1"),
+        }
+        assert result["content"].endswith("Both match.")
+
+
+class _NoParams(BaseModel):
+    pass
+
+
+class _HeldLookup:
+    """Synthetic read-only tool that waits at a barrier until released."""
+
+    name = "synthetic_held_lookup"
+    description = "Look up datasets (synthetic)."
+    input_schema = {"type": "object", "properties": {}}
+    input_model = _NoParams
+
+    def __init__(self):
+        self.started = asyncio.Event()
+        self.release = asyncio.Event()
+        self.calls = 0
+
+    async def async_execute(self, params, context):
+        self.calls += 1
+        self.started.set()
+        await self.release.wait()
+        return ToolResult(content="2 datasets")
+
+
+def _model_spy(calls, during_first_call=None):
+    """First call asks for the held tool; any later call writes a summary."""
+
+    async def stream(messages, tools=None):
+        calls.append(messages)
+        if len(calls) > 1:
+            yield {
+                "choices": [{"delta": {"content": "Summary"}, "finish_reason": "stop"}],
+                "model": "test-model",
+                "usage": {"prompt_tokens": 20, "completion_tokens": 5},
+            }
+            return
+        if during_first_call:
+            await during_first_call()
+        call = {
+            "index": 0,
+            "id": "call_1",
+            "function": {"name": _HeldLookup.name, "arguments": "{}"},
+        }
+        yield {
+            "choices": [
+                {"delta": {"tool_calls": [call]}, "finish_reason": "tool_calls"}
+            ],
+            "model": "test-model",
+        }
+        yield {"choices": [], "usage": {"prompt_tokens": 10, "completion_tokens": 3}}
+
+    return stream
+
+
 @pytest.mark.django_db(transaction=True)
 class TestCatalogAsksFromGeneralChat:
     @pytest.mark.asyncio
@@ -653,6 +955,65 @@ def _model_that_calls(tool_name, arguments, offered_tool_names):
     return stream
 
 
+@pytest.mark.django_db(transaction=True)
+class TestDeletedConversationStopsTurn:
+    ASK = "List my datasets and summarize them"
+
+    async def _delete(self, auth_client, conversation):
+        resp = await sync_to_async(auth_client.delete)(
+            f"/falcon-ai/conversations/{conversation.id}/"
+        )
+        assert resp.status_code == 204
+
+    @pytest.mark.asyncio
+    async def test_delete_during_tool_starts_no_further_model_call(
+        self, falcon_context, conversation, auth_client
+    ):
+        conversation.title = "New conversation"  # in memory: title would be generated
+        agent = AgentLoop(falcon_context, conversation)
+        tool, model_calls, send_callback = _HeldLookup(), [], AsyncMock()
+        agent.llm_client.stream_completion = _model_spy(model_calls)
+
+        turn = asyncio.create_task(
+            agent.run(self.ASK, [], send_callback, tools_override=[tool])
+        )
+        started = asyncio.create_task(tool.started.wait())
+        await asyncio.wait({turn, started}, return_when=asyncio.FIRST_COMPLETED)
+        started.cancel()
+        assert tool.started.is_set(), "the turn ended before reaching the tool"
+
+        await self._delete(auth_client, conversation)
+        tool.release.set()
+        result = await turn
+
+        assert len(model_calls) == 1  # no summary call, no title call
+        assert tool.calls == 1
+        assert result["title"] is None
+        assert len(_events(send_callback, "iteration_start")) == 1
+        assert (result["input_tokens"], result["output_tokens"]) == (10, 3)
+
+    @pytest.mark.asyncio
+    async def test_delete_during_model_call_starts_no_tool_call(
+        self, falcon_context, conversation, auth_client
+    ):
+        agent = AgentLoop(falcon_context, conversation)
+        tool, model_calls, send_callback = _HeldLookup(), [], AsyncMock()
+        tool.release.set()
+        agent.llm_client.stream_completion = _model_spy(
+            model_calls, lambda: self._delete(auth_client, conversation)
+        )
+
+        result = await agent.run(self.ASK, [], send_callback, tools_override=[tool])
+
+        # The delete ran inside the stream; an error there would also stop it.
+        assert _events(send_callback, "error") == []
+        assert agent.conversation_deleted is True
+        assert len(model_calls) == 1
+        assert tool.calls == 0
+        assert _events(send_callback, "tool_call_start") == []
+        assert result["tool_calls"] == []
+
+
 def _stub_run(monkeypatch, tool_name):
     """Replaces a registry tool's run with a spy that succeeds."""
     tool = registry.get(tool_name)
@@ -718,7 +1079,7 @@ class TestToolsCalledByName:
         )
 
         assert agent.mode == "evaluations"
-        assert "run_dataset_evals" not in {t.name for t in agent._all_tools}
+        assert "run_dataset_evals" in {t.name for t in agent._all_tools}
         [call] = result["tool_calls"]
         assert (call["tool_name"], call["status"]) == ("run_dataset_evals", "completed")
         spy.assert_called_once()
@@ -750,18 +1111,18 @@ class TestToolsCalledByName:
         spy.assert_called_once()
 
 
-def _model_that_creates_a_key(requests):
-    """Calls create_api_key on the first request; records every request."""
+def _model_that_calls_once(tool_name, arguments, requests):
+    """Calls ``tool_name`` on the first request; records every request."""
 
     async def stream(messages, tools=None):
         requests.append(json.dumps(messages, default=str))
         if len(requests) == 1:
             call = {
                 "index": 0,
-                "id": "call_key",
+                "id": "call_once",
                 "function": {
-                    "name": "create_api_key",
-                    "arguments": json.dumps({"name": "qa-key", "key_type": "user"}),
+                    "name": tool_name,
+                    "arguments": json.dumps(arguments),
                 },
             }
             yield {
@@ -773,7 +1134,7 @@ def _model_that_creates_a_key(requests):
             return
         yield {
             "choices": [
-                {"delta": {"content": "Your key is ready."}, "finish_reason": "stop"}
+                {"delta": {"content": "Your value is ready."}, "finish_reason": "stop"}
             ],
             "model": "test-model",
         }
@@ -781,60 +1142,109 @@ def _model_that_creates_a_key(requests):
     return stream
 
 
+class _ValueShownOnceTool(BaseTool):
+    """Unregistered stand-in for a tool whose result holds a one-time value."""
+
+    name = "show_synthetic_value"
+    description = "Creates a synthetic value and shows it to the user once."
+    category = "test"
+    input_model = EmptyInput
+
+    def __init__(self, public, private):
+        self.public = public
+        self.private = private
+
+    def execute(self, params, context):
+        return ToolResult(
+            content=f"Created `{self.public}`. The value was shown to the user once.",
+            data={"id": self.public},
+            one_time_display=f"Created `{self.public}`: `{self.private}`",
+        )
+
+
 @pytest.mark.django_db(transaction=True)
-class TestApiKeyCreatedFromFalcon:
+class TestApiKeysAreNotCreatedFromFalcon:
     @pytest.mark.asyncio
-    async def test_new_key_pair_is_shown_once_and_kept_out_of_history(
-        self, falcon_context, conversation, auth_client
+    async def test_a_model_call_to_create_api_key_creates_no_key(
+        self, falcon_context, conversation
     ):
         from accounts.models.user import OrgApiKey
+
+        agent = AgentLoop(falcon_context, conversation)
+        requests = []
+        agent.llm_client.stream_completion = _model_that_calls_once(
+            "create_api_key", {"name": "qa-key", "key_type": "user"}, requests
+        )
+        one_time_callback = AsyncMock()
+
+        result = await agent.run(
+            "Create a user API key named qa-key",
+            [],
+            AsyncMock(),
+            context_page="general",
+            one_time_callback=one_time_callback,
+        )
+
+        [call] = result["tool_calls"]
+        assert (call["tool_name"], call["status"]) == ("create_api_key", "error")
+        assert "not found." in call["result_full"]
+        assert "create_api_key" not in {t.name for t in agent._all_tools}
+        assert result["completion_card"] is None
+        one_time_callback.assert_not_awaited()
+        created = await sync_to_async(
+            OrgApiKey.no_workspace_objects.filter(name="qa-key").exists
+        )()
+        assert created is False
+
+    @pytest.mark.asyncio
+    async def test_one_time_value_is_shown_once_and_kept_out_of_history(
+        self, falcon_context, conversation, auth_client
+    ):
         from ee.falcon_ai.consumers import FalconAIConsumer
         from ee.falcon_ai.models import Message
 
-        api_value = f"synthetic-api-{uuid.uuid4().hex}"
-        secret_value = f"synthetic-secret-{uuid.uuid4().hex}"
-        sentinels = (api_value, secret_value)
+        public_value = f"synthetic-id-{uuid.uuid4().hex}"
+        private_value = f"synthetic-secret-{uuid.uuid4().hex}"
+        sentinels = (private_value,)
 
         def values_in(text):
             return [value for value in sentinels if value in text]
 
         agent = AgentLoop(falcon_context, conversation)
         requests = []
-        agent.llm_client.stream_completion = _model_that_creates_a_key(requests)
+        agent.llm_client.stream_completion = _model_that_calls_once(
+            "show_synthetic_value", {}, requests
+        )
         send_callback = AsyncMock()
         one_time_callback = AsyncMock()
 
-        with (
-            patch.object(OrgApiKey, "generate_api_key", return_value=api_value),
-            patch.object(OrgApiKey, "generate_secret_key", return_value=secret_value),
-        ):
-            result = await agent.run(
-                "Create a user API key named qa-key",
-                [],
-                send_callback,
-                context_page="general",
-                one_time_callback=one_time_callback,
-            )
+        result = await agent.run(
+            "Create a synthetic value",
+            [],
+            send_callback,
+            context_page="general",
+            tools_override=[_ValueShownOnceTool(public_value, private_value)],
+            one_time_callback=one_time_callback,
+        )
 
         [call] = result["tool_calls"]
-        assert (call["tool_name"], call["status"]) == ("create_api_key", "completed")
+        assert (call["tool_name"], call["status"]) == (
+            "show_synthetic_value",
+            "completed",
+        )
 
-        # The creator's live display receives the full pair once.
+        # The live display receives the private value once.
         [shown] = [c.args[0] for c in one_time_callback.call_args_list]
         assert shown["type"] == "tool_call_result"
         assert shown["data"]["call_id"] == call["call_id"]
         assert values_in(shown["data"]["result_full"]) == list(sentinels)
 
         # The next model request, the replayable events and the result to save
-        # carry the key ID and a masked prefix only.
-        key_id = await sync_to_async(
-            lambda: str(OrgApiKey.no_workspace_objects.get(api_key=api_value).id)
-        )()
+        # carry the public part only.
         assert len(requests) == 2
-        assert key_id in requests[1]
-        assert f"{api_value[:8]}..." in requests[1]
+        assert public_value in requests[1]
         assert values_in(requests[1]) == []
-        assert key_id in call["result_full"]
+        assert public_value in call["result_full"]
         events = [c.args[0] for c in send_callback.call_args_list]
         assert values_in(json.dumps(events, default=str)) == []
         assert values_in(json.dumps(result, default=str)) == []
@@ -883,3 +1293,64 @@ class TestApiKeyCreatedFromFalcon:
         )
         assert len(follow_up_requests) == 1
         assert values_in(follow_up_requests[0]) == []
+
+    @pytest.mark.asyncio
+    async def test_refuses_globally_registered_tool_outside_mode_tool_list(
+        self, falcon_context, conversation
+    ):
+        from ai_tools.registry import registry as global_registry
+
+        # Ensure revoke_api_key is in the global registry, while the mode only
+        # exposes an empty/narrow tool list.
+        assert global_registry.get("revoke_api_key") is not None
+
+        agent = AgentLoop(falcon_context, conversation)
+        turn = 0
+
+        async def mock_stream(messages, tools=None):
+            nonlocal turn
+            turn += 1
+            if turn == 1:
+                yield {
+                    "choices": [
+                        {
+                            "delta": {
+                                "tool_calls": [
+                                    {
+                                        "index": 0,
+                                        "id": "call_out_of_mode",
+                                        "function": {
+                                            "name": "revoke_api_key",
+                                            "arguments": '{"api_key_id": "00000000-0000-0000-0000-000000000000"}',
+                                        },
+                                    }
+                                ]
+                            },
+                            "finish_reason": "tool_calls",
+                        }
+                    ],
+                    "model": "test-model",
+                }
+            else:
+                yield {
+                    "choices": [
+                        {
+                            "delta": {"content": "Cannot run that tool."},
+                            "finish_reason": "stop",
+                        }
+                    ],
+                    "model": "test-model",
+                }
+
+        agent.llm_client.stream_completion = mock_stream
+        with (
+            patch("ee.falcon_ai.agent.load_tools_for_mode", return_value=[]),
+            patch.object(agent, "_load_mcp_tools", AsyncMock(return_value=[])),
+            patch.object(global_registry.get("revoke_api_key"), "run") as mock_run,
+        ):
+            result = await agent.run(
+                "Explain this trace", [], AsyncMock(), context_page="tracing"
+            )
+
+        mock_run.assert_not_called()
+        assert result["content"] == "Cannot run that tool."

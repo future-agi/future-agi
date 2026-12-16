@@ -13,6 +13,42 @@ const statusRole = {
   Failed: "danger",
 };
 
+const TERMINAL_EXPERIMENT_STATUSES = new Set([
+  "completed",
+  "partialcompleted",
+  "failed",
+  "error",
+  "cancelled",
+  "canceled",
+]);
+
+const FAILED_EXPERIMENT_STATUSES = new Set([
+  "failed",
+  "error",
+  "cancelled",
+  "canceled",
+]);
+
+export const isTerminalExperimentStatus = (status) =>
+  typeof status === "string" &&
+  TERMINAL_EXPERIMENT_STATUSES.has(status.trim().toLowerCase());
+
+export const isFailedExperimentStatus = (status) =>
+  typeof status === "string" &&
+  FAILED_EXPERIMENT_STATUSES.has(status.trim().toLowerCase());
+
+export const hasErroredExperimentOutput = (rowData, outputColumnIds = []) => {
+  if (!rowData || !Array.isArray(outputColumnIds) || outputColumnIds.length === 0) {
+    return false;
+  }
+  return outputColumnIds.some((colId) => {
+    const cellStatus = rowData?.[colId]?.status;
+    if (typeof cellStatus !== "string") return false;
+    const normalized = cellStatus.trim().toLowerCase();
+    return normalized === "error" || normalized === "failed";
+  });
+};
+
 export const parseArrayString = (value) => {
   const normalized = normalizeEvalCellValue(value);
   if (Array.isArray(normalized)) return normalized;
@@ -184,13 +220,3 @@ export const shouldShowDiffModeButton = (experimentData) => {
   return hasAgentConfigs || hasValidPromptConfigs;
 };
 
-// Experiment statuses after which the grid stops polling for updates.
-const TERMINAL_EXPERIMENT_STATUSES = new Set([
-  "Completed",
-  "PartialCompleted",
-  "Cancelled",
-  "Failed",
-  "Error",
-]);
-export const isTerminalExperimentStatus = (status) =>
-  TERMINAL_EXPERIMENT_STATUSES.has(status);

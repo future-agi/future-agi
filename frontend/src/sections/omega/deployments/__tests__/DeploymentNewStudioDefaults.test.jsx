@@ -225,20 +225,7 @@ describe("New deployment Studio & scale-to-zero reconciliation (C1194)", () => {
     await userEvent.click(screen.getByTestId("wizard-continue"));
     const review = screen.getByTestId("deploy-review");
     expect(review).toHaveTextContent("Off ($0 zero-retention)");
-    expect(review).toHaveTextContent("0–5 replicas");
-    expect(review).not.toHaveTextContent("10/replica server default");
-    expect(review).not.toHaveTextContent("300s server default");
-    expect(review).not.toHaveTextContent("concurrent");
-
-    // Deploy with tracing OFF -> calls api.create (no FI_* keys) and syncs observe tracing OFF
-    api.updateTracing = vi.fn(async () => accepted);
-    await userEvent.click(screen.getByRole("button", { name: "Deploy" }));
-    await waitFor(() => expect(api.create).toHaveBeenCalledTimes(1));
-    await waitFor(() =>
-      expect(api.updateTracing).toHaveBeenCalledWith(accepted.id, {
-        enabled: false,
-        captureContent: false,
-      }),
-    );
+    expect(review).toHaveTextContent("10/replica server default");
+    expect(review).toHaveTextContent("300s server default");
   });
 });

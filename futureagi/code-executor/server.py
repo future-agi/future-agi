@@ -14,6 +14,15 @@ filesystem beyond what the server's own (unprivileged) user can reach.
 Concurrent runs share that user, and a process that starts a session of its
 own outlives its run (RLIMIT_NPROC caps how many can).
 
+Every POST /execute must carry `Authorization: Bearer <CODE_EXECUTOR_API_TOKEN>`
+(the backend and the workers send it). A missing or wrong token gets 401
+executor_token_invalid. With no token configured the server runs nothing: every
+call gets 503 executor_token_unconfigured. The token is read once at start,
+from CODE_EXECUTOR_API_TOKEN or else from the file CODE_EXECUTOR_API_TOKEN_FILE
+names, and both are removed from the environment, so runs never inherit them.
+GET /health, /healthz and /readyz need no token; /readyz answers 503 while no
+token is configured.
+
 POST /execute
 {
     "code": "def evaluate(...):\n    ...",
@@ -31,6 +40,7 @@ Returns:
 
 import contextlib
 import ctypes
+import hmac
 import json
 import os
 import shutil
@@ -74,23 +84,10 @@ MAX_TIMEOUT = 60
 MB = 1024 * 1024
 MAX_OUTPUT_BYTES = 1 * MB
 
-# Outbound network access is disabled by default so untrusted code evals cannot
-# reach cloud metadata (169.254.169.254), loopback, or internal services.
-CODE_EXECUTOR_ALLOW_NETWORK = os.environ.get(
-    "CODE_EXECUTOR_ALLOW_NETWORK", ""
-).strip().lower() in ("1", "true", "yes")
-
 # Fallback (no nsjail) limits, the same budget the nsjail flags below set.
 # RLIMIT_NPROC counts every process and thread of this uid (the server's own
 # included), so it bounds what a run can fork rather than being per run.
 FALLBACK_MAX_PROCESSES = int(os.environ.get("CODE_EXECUTOR_MAX_PROCESSES", "64"))
-# Linux exempts real uid 0 from RLIMIT_NPROC, so nsjail runs must map to a
-# non-zero uid/gid (default 65534:65534) so the process cap is actually enforced.
-_raw_jail_uid = int(os.environ.get("CODE_EXECUTOR_JAIL_UID", "65534"))
-_raw_jail_gid = int(os.environ.get("CODE_EXECUTOR_JAIL_GID", "65534"))
-NSJAIL_RUN_UID = _raw_jail_uid if _raw_jail_uid > 0 else 65534
-NSJAIL_RUN_GID = _raw_jail_gid if _raw_jail_gid > 0 else 65534
-CGROUPV2_MOUNT = os.environ.get("CODE_EXECUTOR_CGROUPV2_MOUNT", "/sys/fs/cgroup")
 FALLBACK_MAX_FILE_BYTES = 1 * MB
 FALLBACK_MAX_OPEN_FILES = 64
 FALLBACK_PYTHON_AS_MB = 1024  # nltk/numpy/scipy reserve lots of VM
@@ -107,6 +104,60 @@ FALLBACK_ENV = {
     "NUMEXPR_NUM_THREADS": "1",
     "MALLOC_ARENA_MAX": "2",
 }
+
+
+def _load_api_token() -> str:
+    """The bearer token /execute requires, or "" when none is configured.
+
+    Taken out of the environment, so neither nsjail nor a fallback run (which
+    get an environment of their own anyway) can inherit it. The file form is
+    for a server started with a scrubbed environment (the Standalone image's
+    sandbox, deploy/standalone/supervisord.conf).
+    """
+    token = os.environ.pop("CODE_EXECUTOR_API_TOKEN", "") or ""
+    path = os.environ.pop("CODE_EXECUTOR_API_TOKEN_FILE", "") or ""
+    if not token.strip() and path:
+        try:
+            with open(path, encoding="utf-8") as f:
+                token = f.read()
+        except OSError:
+            token = ""
+    return token.strip()
+
+
+API_TOKEN = _load_api_token()
+
+TOKEN_INVALID = "executor_token_invalid"
+TOKEN_UNCONFIGURED = "executor_token_unconfigured"
+_REFUSALS = {
+    TOKEN_INVALID: (
+        "401 Unauthorized",
+        "Missing or wrong bearer token: send Authorization: Bearer "
+        "<CODE_EXECUTOR_API_TOKEN>.",
+    ),
+    TOKEN_UNCONFIGURED: (
+        "503 Service Unavailable",
+        "CODE_EXECUTOR_API_TOKEN is not set on the code executor, so it runs nothing.",
+    ),
+}
+
+
+def _refusal(authorization) -> str | None:
+    """Why a request with this Authorization header may not run, or None.
+
+    The token is compared as bytes in constant time; a header that is not a
+    Bearer token, or whose bytes differ, is refused the same way.
+    """
+    if not API_TOKEN:
+        return TOKEN_UNCONFIGURED
+    scheme, _, presented = (authorization or "").strip().partition(" ")
+    if scheme.lower() != "bearer":
+        return TOKEN_INVALID
+    if not hmac.compare_digest(
+        presented.strip().encode("utf-8", "replace"), API_TOKEN.encode("utf-8")
+    ):
+        return TOKEN_INVALID
+    return None
 
 
 def _egress_ports_setting() -> tuple:
@@ -193,7 +244,7 @@ if sys.argv[7] != "-":
     # landlock_create_ruleset: handled_access_fs 0, handled_access_net
     attr = struct.pack("QQ", 0, BIND_TCP | CONNECT_TCP)
     ruleset = syscall(444, attr, len(attr), 0)
-    for port in (p for p in sys.argv[7].split(",") if p.strip()):
+    for port in sys.argv[7].split(","):
         # landlock_add_rule
         syscall(445, ruleset, RULE_NET_PORT, struct.pack("QQ", CONNECT_TCP, int(port)), 0)
     no_new_privs = [ctypes.c_ulong(value) for value in (1, 0, 0, 0)]
@@ -218,61 +269,66 @@ def _private_run_dir() -> Iterator[str]:
 
 def _write_script(run_dir: str, name: str, script: str) -> str:
     """Write the run's script into its directory; return its path in the jail."""
-    path = os.path.join(run_dir, name)
-    with open(path, "w") as f:
+    with open(os.path.join(run_dir, name), "w") as f:
         f.write(script)
-    if os.geteuid() == 0:
-        try:
-            os.chown(run_dir, NSJAIL_RUN_UID, NSJAIL_RUN_GID)
-            os.chown(path, NSJAIL_RUN_UID, NSJAIL_RUN_GID)
-        except OSError:
-            pass
     return f"{JAIL_SANDBOX_DIR}/{name}"
 
 
-def _cgroupv2_pids_flags() -> list[str]:
-    """Return per-jail cgroup v2 pids limit flags when cgroup v2 is writable."""
-    controllers = os.path.join(CGROUPV2_MOUNT, "cgroup.controllers")
-    if not (os.path.isfile(controllers) and os.access(CGROUPV2_MOUNT, os.W_OK)):
-        return []
-    try:
-        with open(controllers) as f:
-            if "pids" not in f.read().split():
-                return []
-    except OSError:
-        return []
-    return [
-        "--use_cgroupv2",
-        "--cgroupv2_mount",
-        CGROUPV2_MOUNT,
-        "--cgroup_pids_max",
-        str(FALLBACK_MAX_PROCESSES),
-    ]
+def _allow_network_setting() -> bool:
+    """Whether nsjail runs may share the pod network (-N).
+
+    Disabled by default so user eval code runs inside an isolated network
+    namespace (CLONE_NEWNET, loopback only) and has no network path to
+    internal datastores, DB proxies, or cloud metadata endpoints.
+    """
+    raw = (os.environ.get("CODE_EXECUTOR_ALLOW_NETWORK") or "").strip().lower()
+    return raw in {"1", "true", "yes", "on"}
+
+
+# Seccomp policy (kafel) passed to nsjail on every run so evaluated code cannot
+# create a new user or network namespace via unshare/setns/clone/clone3.
+# Returning ENOSYS (38) for clone3 lets glibc fall back to clone, where
+# CLONE_NEWUSER | CLONE_NEWNET (0x50000000) is denied with EPERM (1) while
+# regular thread and child-process creation continues to work.
+_NSJAIL_SECCOMP_POLICY = (
+    "POLICY eval_sandbox { "
+    "ERRNO(1) { unshare, setns, clone { (flags & 0x50000000) != 0 } }, "
+    "ERRNO(38) { clone3 } "
+    "} "
+    "USE eval_sandbox DEFAULT ALLOW"
+)
 
 
 def _nsjail_command(run_dir: str, limits: list, argv: list) -> list:
     """nsjail's command line for one run: `limits` are its rlimit and time
     flags, `argv` the interpreter command run inside the jail."""
+    network_flags = ["-N"] if _allow_network_setting() else []
     return [
         NSJAIL_PATH,
         "-Mo",  # Standalone once mode
         "-Q",  # Really quiet (only fatal logs)
-        "-u",
-        str(NSJAIL_RUN_UID),
-        "-g",
-        str(NSJAIL_RUN_GID),
-        *_cgroupv2_pids_flags(),
         *limits,
-        *(["-N"] if CODE_EXECUTOR_ALLOW_NETWORK else []),
+        *network_flags,
+        "--seccomp_string",
+        _NSJAIL_SECCOMP_POLICY,
         "-R",
         "/",  # Bind-mount root read-only
-        "-T",
-        "/tmp:size=16777216",  # Writable tmpfs at /tmp (16MB)
+        # -T takes a destination path only (no :size=...); -m mounts a sized
+        # tmpfs at /tmp so temp files, cwd and HOME stay writable on the
+        # read-only root.
+        "-m",
+        "none:/tmp:tmpfs:size=16777216",
         # After "/" and over it: the jail's /sandbox is this run's directory
         # alone, read-only, which hides RUN_BASE_DIR and every other run's
         # directory in it.
         "-R",
         f"{run_dir}:{JAIL_SANDBOX_DIR}",
+        "-D",
+        "/tmp",
+        "-E",
+        "TMPDIR=/tmp",
+        "-E",
+        "HOME=/tmp",
         "--",
         *argv,
     ]
@@ -379,11 +435,7 @@ def _run_contained(
                 [PYTHON_PATH, "-I", "-c", _LIMITS_LAUNCHER]
                 + [str(limit) for limit in limits]
                 + [
-                    (
-                        ",".join(str(port) for port in FALLBACK_EGRESS_PORTS)
-                        if CODE_EXECUTOR_ALLOW_NETWORK
-                        else ""
-                    )
+                    ",".join(str(port) for port in FALLBACK_EGRESS_PORTS)
                     if LANDLOCK_TCP_RULES
                     else "-"
                 ]
@@ -503,93 +555,11 @@ def _execute_javascript(code: str, input_data: dict, timeout: int) -> dict:
         return {"status": "error", "data": f"Error: {e}"}
 
 
-_PYTHON_NETWORK_AUDIT_GUARD = """
-def _install_network_guard(allow_public_egress: bool = False):
-    import ipaddress as _ipaddress
-    import sys as _sys
-
-    _BLOCKED_HOSTS = frozenset({
-        "localhost",
-        "localhost.localdomain",
-        "metadata.google.internal",
-        "metadata.goog",
-        "metadata",
-        "instance-data",
-    })
-
-    def _is_blocked_ip(host: str) -> bool:
-        h = host.strip().strip("[]").split("%", 1)[0].lower()
-        if not h or h in _BLOCKED_HOSTS or h.endswith(".internal") or h.endswith(".local"):
-            return True
-        try:
-            ip = _ipaddress.ip_address(h)
-        except ValueError:
-            # Single-label hostnames (postgres, redis, clickhouse, temporal, gateway)
-            return "." not in h
-        if isinstance(ip, _ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
-            ip = ip.ipv4_mapped
-        return (
-            ip.is_private
-            or ip.is_loopback
-            or ip.is_link_local
-            or ip.is_multicast
-            or ip.is_reserved
-            or ip.is_unspecified
-            or str(ip) in ("169.254.169.254", "fd00:ec2::254")
-        )
-
-    def _extract_host(event: str, args: tuple) -> str:
-        if event in ("socket.connect", "socket.bind") and len(args) >= 2:
-            addr = args[1]
-            if isinstance(addr, tuple) and addr:
-                return str(addr[0])
-            return str(addr)
-        if event in ("socket.sendto", "socket.sendmsg") and args:
-            addr = args[-1]
-            if isinstance(addr, tuple) and addr:
-                return str(addr[0])
-        if event == "socket.getaddrinfo" and args:
-            return str(args[0] or "")
-        if event == "http.client.connect" and len(args) >= 2:
-            return str(args[1] or "")
-        if event == "urllib.Request" and args:
-            from urllib.parse import urlparse
-            return urlparse(str(args[0])).hostname or ""
-        return ""
-
-    _NET_EVENTS = frozenset({
-        "socket.connect",
-        "socket.bind",
-        "socket.sendto",
-        "socket.sendmsg",
-        "socket.getaddrinfo",
-        "http.client.connect",
-        "urllib.Request",
-    })
-
-    def _audit_hook(event, args):
-        if event not in _NET_EVENTS:
-            return
-        if not allow_public_egress:
-            raise PermissionError("Outbound network access is disabled in code evaluation")
-        host = _extract_host(event, args)
-        if _is_blocked_ip(host):
-            raise PermissionError(
-                f"Outbound network access to restricted host {host!r} is blocked in code evaluation"
-            )
-
-    _sys.addaudithook(_audit_hook)
-"""
-
-
 def _build_python_script(code: str, input_data: dict) -> str:
     """Build self-contained Python eval script."""
     input_json = json.dumps(input_data, default=str)
-    allow_net = bool(CODE_EXECUTOR_ALLOW_NETWORK)
     return f"""
 import json, sys, inspect
-{_PYTHON_NETWORK_AUDIT_GUARD}
-_install_network_guard(allow_public_egress={allow_net!r})
 
 def main():
     input_data = json.loads({repr(input_json)})
@@ -659,13 +629,6 @@ if __name__ == "__main__":
 def _build_js_script(code: str, input_data: dict) -> str:
     """Build JS eval script."""
     input_json = json.dumps(input_data, default=str)
-    escaped = (
-        code.replace("\\", "\\\\")
-        .replace("'", "\\'")
-        .replace("\n", "\\n")
-        .replace("\r", "\\r")
-    )
-
     return f"""'use strict';
 const inputData = {input_json};
 
@@ -694,6 +657,14 @@ try {{
 
 class ExecuteResource:
     def on_post(self, req, resp):
+        refusal = _refusal(req.get_header("Authorization"))
+        if refusal:
+            status, message = _REFUSALS[refusal]
+            resp.status = status
+            if refusal == TOKEN_INVALID:
+                resp.set_header("WWW-Authenticate", "Bearer")
+            resp.media = {"status": "error", "error": refusal, "data": message}
+            return
         try:
             body = req.bounded_stream.read()
             data = json.loads(body)
@@ -743,9 +714,26 @@ class HealthResource:
             "node": NODE_PATH,
             # null: runs can connect to every port.
             "egress_ports": _egress_ports(),
+            "network_isolated": NSJAIL_AVAILABLE and not _allow_network_setting(),
+            # false: every /execute call is refused (503).
+            "token_configured": bool(API_TOKEN),
+        }
+
+
+class ReadyResource:
+    """Ready to run code: a token is configured. Says nothing about it."""
+
+    def on_get(self, req, resp):
+        if not API_TOKEN:
+            resp.status = "503 Service Unavailable"
+        resp.media = {
+            "status": "ok" if API_TOKEN else TOKEN_UNCONFIGURED,
+            "token_configured": bool(API_TOKEN),
         }
 
 
 app = falcon.App()
 app.add_route("/execute", ExecuteResource())
 app.add_route("/health", HealthResource())
+app.add_route("/healthz", HealthResource())
+app.add_route("/readyz", ReadyResource())

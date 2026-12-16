@@ -79,6 +79,7 @@ from tfc.temporal.simulate import (
     start_create_script_scenario_workflow_sync,
 )
 from tfc.utils.api_contracts import validated_request
+from tfc.utils.base_viewset import limit_to_readable_workspace
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.pagination import ExtendedPageNumberPagination
 
@@ -196,6 +197,17 @@ def _request_workspace(request):
     )
 
 
+def _readable_scenarios(request, organization):
+    return limit_to_readable_workspace(
+        Scenarios.objects.filter(
+            organization=organization,
+            deleted=False,
+        ),
+        request,
+        organization=organization,
+    )
+
+
 class ScenariosListView(APIView):
     """
     API View to list scenarios for an organization with pagination and search
@@ -270,10 +282,7 @@ class ScenariosListView(APIView):
             agent_type = validated_query.get("agent_type", None)
 
             # Build base queryset with optimized joins
-            base_queryset = Scenarios.objects.filter(
-                organization=user_organization,
-                deleted=False,
-            )
+            base_queryset = _readable_scenarios(request, user_organization)
 
             if agent_definition_id:
                 base_queryset = base_queryset.filter(
@@ -351,11 +360,9 @@ class ScenariosListView(APIView):
             # Get all unique dataset IDs from the filtered scenarios
             # Same scope as the list branch: caller's organization, with the
             # workspace scope applied by the default manager.
-            user_organization = _request_organization(request)
-            scenarios = Scenarios.objects.filter(
+            user_organization = getattr(request, "organization", None)
+            scenarios = _readable_scenarios(request, user_organization).filter(
                 id__in=scenario_ids,
-                organization=user_organization,
-                deleted=False,
             )
 
             return Response(
@@ -659,10 +666,8 @@ class ScenarioDetailView(APIView):
         try:
             # Get the scenario
             scenario = get_object_or_404(
-                Scenarios,
+                _readable_scenarios(request, getattr(request, "organization", None)),
                 id=scenario_id,
-                organization=_request_organization(request),
-                deleted=False,
             )
 
             # Handle prompt-based scenarios (no agent_definition)

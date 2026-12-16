@@ -117,8 +117,6 @@ class CHSpanRow:
     created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     updated_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     is_deleted: int = 0
-    environment: str = "default"
-    release: str = ""
 
 
 # ─── Public errors ────────────────────────────────────────────────────────────
@@ -436,49 +434,6 @@ EXPECTED_PG_COLUMNS: tuple[str, ...] = (
 )
 
 
-def _first_non_empty_attr(
-    span_attrs: dict[str, Any] | None,
-    resource_attrs: dict[str, Any] | None,
-    keys: tuple[str, ...],
-) -> str:
-    for source in (span_attrs, resource_attrs):
-        if not isinstance(source, dict):
-            continue
-        for key in keys:
-            val = source.get(key)
-            if isinstance(val, str):
-                cleaned = val.strip()
-                if cleaned:
-                    return cleaned
-    return ""
-
-
-def extract_environment(
-    span_attrs: dict[str, Any], resource_attrs: dict[str, Any]
-) -> str:
-    return (
-        _first_non_empty_attr(
-            span_attrs,
-            resource_attrs,
-            (
-                "langfuse.environment",
-                "deployment.environment.name",
-                "deployment.environment",
-                "environment",
-            ),
-        )
-        or "default"
-    )
-
-
-def extract_release(span_attrs: dict[str, Any], resource_attrs: dict[str, Any]) -> str:
-    return _first_non_empty_attr(
-        span_attrs,
-        resource_attrs,
-        ("langfuse.release", "release", "service.version"),
-    )
-
-
 def adapt(pg_row: dict[str, Any]) -> CHSpanRow:
     """Convert a single PG row dict into a CHSpanRow.
 
@@ -617,13 +572,6 @@ def adapt(pg_row: dict[str, Any]) -> CHSpanRow:
             pg_row.get("updated_at") or pg_row.get("created_at") or start_time
         ),
         is_deleted=1 if pg_row.get("deleted") else 0,
-        environment=(
-            _as_str(pg_row.get("environment"), "")
-            or extract_environment(s_map, resource_attrs)
-        ),
-        release=(
-            _as_str(pg_row.get("release"), "") or extract_release(s_map, resource_attrs)
-        ),
     )
     return row
 
@@ -676,9 +624,58 @@ CH_INSERT_COLUMNS: tuple[str, ...] = (
     "created_at",
     "updated_at",
     "is_deleted",
-    "environment",
-    "release",
 )
+
+
+_ENVIRONMENT_ATTR_KEYS: tuple[str, ...] = (
+    "langfuse.environment",
+    "deployment.environment.name",
+    "deployment.environment",
+    "environment",
+)
+
+_RELEASE_ATTR_KEYS: tuple[str, ...] = (
+    "langfuse.release",
+    "release",
+    "service.version",
+)
+
+
+def _extract_attr_str(
+    span_attrs: dict[str, Any] | None,
+    resource_attrs: dict[str, Any] | None,
+    keys: tuple[str, ...],
+    default: str,
+) -> str:
+    for source in (span_attrs, resource_attrs):
+        if not isinstance(source, dict):
+            continue
+        for key in keys:
+            val = source.get(key)
+            if val is None:
+                continue
+            text = str(val).strip()
+            if text:
+                return text
+    return default
+
+
+def extract_environment(
+    span_attrs: dict[str, Any] | None,
+    resource_attrs: dict[str, Any] | None = None,
+) -> str:
+    """Resolve span environment using the same OTEL precedence as schema 039."""
+    return _extract_attr_str(
+        span_attrs, resource_attrs, _ENVIRONMENT_ATTR_KEYS, "default"
+    )
+
+
+def extract_release(
+    span_attrs: dict[str, Any] | None,
+    resource_attrs: dict[str, Any] | None = None,
+) -> str:
+    """Resolve span release using the same OTEL precedence as schema 039."""
+    return _extract_attr_str(span_attrs, resource_attrs, _RELEASE_ATTR_KEYS, "")
 
 
 def row_to_tuple(r: CHSpanRow) -> tuple:
@@ -729,6 +726,4 @@ def row_to_tuple(r: CHSpanRow) -> tuple:
         r.created_at,
         r.updated_at,
         r.is_deleted,
-        r.environment,
-        r.release,
     )

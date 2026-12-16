@@ -115,8 +115,7 @@ func (p *Provider) ChatCompletionViaResponses(ctx context.Context, req *models.C
 	if resp.Status == "failed" {
 		msg := "response failed"
 		if resp.Error != nil && resp.Error.Message != "" {
-			// The provider's own key goes first, exactly, then the patterns.
-			msg = privacy.RedactCredentials(models.RemoveNamedSecrets(resp.Error.Message, p.apiKey, p.credential(ctx)), common.ProviderRedacted)
+			msg = privacy.RedactCredentials(resp.Error.Message, common.ProviderRedacted)
 		}
 		return nil, models.ErrUpstreamProvider(http.StatusBadGateway, msg)
 	}
@@ -159,7 +158,7 @@ func (p *Provider) StreamChatCompletionViaResponses(ctx context.Context, req *mo
 		}
 		defer stream.Close()
 
-		conv := responsesStreamConverter{model: req.Model, created: time.Now().Unix(), secrets: []string{p.apiKey, p.credential(ctx)}}
+		conv := responsesStreamConverter{model: req.Model, created: time.Now().Unix()}
 		send := func(chunk models.StreamChunk) bool {
 			chunk.ReceivedAt = time.Now()
 			select {
@@ -687,16 +686,25 @@ func responsesToolChoice(raw json.RawMessage) (json.RawMessage, *models.APIError
 	}
 	var named struct {
 		Type     string `json:"type"`
+		Name     string `json:"name"`
 		Function struct {
 			Name string `json:"name"`
 		} `json:"function"`
 	}
-	if json.Unmarshal(raw, &named) == nil && named.Type == "function" && named.Function.Name != "" {
-		b, _ := json.Marshal(struct {
-			Type string `json:"type"`
-			Name string `json:"name"`
-		}{"function", named.Function.Name})
-		return b, nil
+	if err := json.Unmarshal(raw, &named); err != nil {
+		return nil, unsupportedToolOverResponses("this tool_choice")
+	}
+	if named.Type == "function" {
+		if named.Name != "" && named.Function.Name != "" && named.Name != named.Function.Name {
+			return nil, models.ErrToolRefusal("invalid_tool_choice", "unsupported tool_choice")
+		}
+		if named.Function.Name != "" {
+			b, _ := json.Marshal(struct {
+				Type string `json:"type"`
+				Name string `json:"name"`
+			}{"function", named.Function.Name})
+			return b, nil
+		}
 	}
 	if named.Type == "allowed_tools" {
 		return responsesAllowedTools(raw)
@@ -733,6 +741,9 @@ func responsesAllowedTools(raw json.RawMessage) (json.RawMessage, *models.APIErr
 		Tools []tool `json:"tools"`
 	}{Type: "allowed_tools", Mode: chat.AllowedTools.Mode, Tools: []tool{}}
 	for _, t := range chat.AllowedTools.Tools {
+		if t.Name != "" && t.Function.Name != "" && t.Name != t.Function.Name {
+			return nil, models.ErrToolRefusal("invalid_tool_choice", "unsupported tool_choice")
+		}
 		name := t.Function.Name
 		if name == "" {
 			name = t.Name
@@ -910,10 +921,6 @@ type responsesStreamConverter struct {
 	// tool_calls deltas are numbered; keyed by output item ID.
 	toolIndex map[string]int
 	done      bool
-	// secrets (the provider's own key and the credential the request sent)
-	// are removed exactly from a failed response's message, before the
-	// pattern redaction.
-	secrets []string
 }
 
 func (c *responsesStreamConverter) chunk(delta models.Delta, finish *string) models.StreamChunk {
@@ -1023,13 +1030,13 @@ func (c *responsesStreamConverter) convert(ev *responsesStreamEvent) ([]models.S
 		c.done = true
 		msg := "response failed"
 		if ev.Response != nil && ev.Response.Error != nil {
-			msg = privacy.RedactCredentials(models.RemoveNamedSecrets(ev.Response.Error.Message, c.secrets...), common.ProviderRedacted)
+			msg = privacy.RedactCredentials(ev.Response.Error.Message, common.ProviderRedacted)
 		}
 		return nil, models.ErrUpstreamProvider(http.StatusBadGateway, msg)
 
 	case "error":
 		c.done = true
-		return nil, models.ErrUpstreamProvider(http.StatusBadGateway, privacy.RedactCredentials(models.RemoveNamedSecrets(ev.Message, c.secrets...), common.ProviderRedacted))
+		return nil, models.ErrUpstreamProvider(http.StatusBadGateway, privacy.RedactCredentials(ev.Message, common.ProviderRedacted))
 	}
 	return nil, nil
 }

@@ -571,7 +571,7 @@ class TestLiteLLMModelManager:
             LiteLLMModelManager,
         )
 
-        mock_custom_model.objects.filter.return_value.values.return_value = [
+        mock_custom_model.no_workspace_objects.filter.return_value.values.return_value = [
             {"user_model_id": "custom-gpt-4", "provider": "openai"}
         ]
 

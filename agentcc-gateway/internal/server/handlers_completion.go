@@ -270,6 +270,11 @@ func (h *Handlers) handleCompletionNative(ctx context.Context, w http.ResponseWr
 	if req.Logprobs != nil {
 		rc.Metadata["cache_native_logprobs"] = strconv.Itoa(*req.Logprobs)
 	}
+	// The suffix is a second user message of rc.Request (requestview.Completion),
+	// which the cache keeps apart from a chat request's.
+	if req.Suffix != "" {
+		rc.Metadata["cache_native_suffix"] = "1"
+	}
 
 	providerCall := func(ctx context.Context, rc *models.RequestContext) error {
 		var resp *models.CompletionResponse
@@ -626,11 +631,13 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 	// stream's post-plugins run first: what it holds goes out before the
 	// error event, or, when the checks refuse it, only their error event.
 	failUpstream := func(err error) {
-		lease.Complete(ctx, err)
-		h.recordProviderOutcome(ctx, provider, firstChunkLatency, err)
-		apiErr, isAPI := err.(*models.APIError)
-		if !isAPI {
-			apiErr = models.ErrInternal(err.Error())
+		outcome := streamOutcome{err: err, fromProvider: true}
+		lease.Complete(ctx, outcome.err)
+		h.recordProviderOutcome(ctx, provider, firstChunkLatency, outcome.err)
+		apiErr := outcome.apiError(ctx)
+		if apiErr == nil {
+			finalizeStream(ctx.Err() != nil)
+			return
 		}
 		// Recorded before the post-plugins run, so the request log sees the
 		// upstream's failure rather than a 200.
@@ -669,6 +676,7 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 		if cutErr != nil {
 			rc.AddError(cutErr)
 		}
+		markClientCancelled(ctx, rc)
 		usage := finalizeStream(true)
 		if refuseHeld() {
 			return
@@ -750,6 +758,28 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 				continue
 			}
 			if err != nil {
+				// Drain any chunks already buffered ahead of the terminal error
+				// without blocking if the provider leaves chunks open.
+			drainChunks:
+				for {
+					select {
+					case chunk, ok := <-chunks:
+						if !ok {
+							break drainChunks
+						}
+						observeTTFT(chunk, time.Now())
+						if writeErr := consumeChunk(chunk); writeErr != nil {
+							slog.Warn("error writing completion stream chunk",
+								"request_id", rc.RequestID,
+								"error", writeErr,
+							)
+							finalizeStream(false)
+							return
+						}
+					default:
+						break drainChunks
+					}
+				}
 				failUpstream(err)
 				return
 			}

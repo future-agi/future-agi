@@ -2,6 +2,7 @@ import traceback
 from math import ceil
 
 import structlog
+from django.db import IntegrityError, transaction
 from django.utils import timezone
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework.decorators import action
@@ -68,13 +69,36 @@ def _managed_keys(organization):
 KEY_SWITCH_DENIED = (
     "Only organization admins or the key's creator can turn this key on or off."
 )
+NO_KEY_ORGANIZATION = (
+    "API keys belong to an organization. Open an organization to manage its keys."
+)
+
+_UNSCOPED = object()
+
+
+def _key_organization(request: Request):
+    """The organization whose keys this request manages, or None.
+
+    Authentication records the organization it resolved on the request. When it
+    records none, the request manages no organization's keys. Only a request
+    that no authenticator scoped uses the user's own organization.
+    """
+    organization = getattr(request, "organization", _UNSCOPED)
+    if organization is _UNSCOPED:
+        organization = getattr(request.user, "organization", None)
+    return organization
+
+
+def _no_key_organization() -> Response:
+    refused: Response = GeneralMethods().forbidden_response(NO_KEY_ORGANIZATION)
+    return refused
 
 
 def _is_organization_admin(request: Request) -> bool:
     user = request.user
     if not isinstance(user, User):
         return False
-    organization = getattr(request, "organization", None) or user.organization
+    organization = _key_organization(request)
     if organization is None:
         return False
     return is_organization_admin(user, organization)
@@ -116,6 +140,7 @@ class GetKeysView(APIView):
         CanReadOrganizationKey,
         RefusesWorkspaceBoundKey,
         RefusesSupportSession,
+        RequiresIndependentAuth,
     ]
     viewer_denied_action = "see API keys"
     _gm = GeneralMethods()
@@ -124,23 +149,31 @@ class GetKeysView(APIView):
         responses={200: SecretKeysResponseSerializer, **ACCOUNTS_ERROR_RESPONSES}
     )
     def get(self, request, *args, **kwargs):
-        user_organization = (
-            getattr(request, "organization", None) or self.request.user.organization
-        )
+        user_organization = _key_organization(request)
+        if user_organization is None:
+            return _no_key_organization()
         if request.headers.get("X-Api-Key") is not None:
             properties = get_mixpanel_properties(user=request.user)
             track_mixpanel_event(MixpanelEvents.SDK_INIT.value, properties)
 
         try:
-            apiKeys = OrgApiKey.no_workspace_objects.filter(
-                organization=user_organization, type="system", enabled=True
-            )
-            if not apiKeys.exists():
-                org_api_key = OrgApiKey.no_workspace_objects.create(
-                    organization=user_organization, type="system"
-                )
-            else:
-                org_api_key = apiKeys.first()
+            org_api_key = OrgApiKey.no_workspace_objects.filter(
+                organization=user_organization, type="system", deleted=False
+            ).first()
+            if org_api_key is None:
+                try:
+                    with transaction.atomic():
+                        org_api_key = OrgApiKey.no_workspace_objects.create(
+                            organization=user_organization, type="system"
+                        )
+                except IntegrityError:
+                    org_api_key = OrgApiKey.no_workspace_objects.filter(
+                        organization=user_organization, type="system", deleted=False
+                    ).first()
+                    if org_api_key is None:
+                        raise
+            if not org_api_key.enabled:
+                return self._gm.forbidden_response("System API key is disabled.")
 
             serialized_keys = OrgApiKeySerializer(org_api_key)
             return Response({"status": "success", "data": serialized_keys.data})
@@ -189,18 +222,28 @@ class SecretKeyAPIViewSet(ViewSet):
     )
     @action(detail=False, methods=["GET"])
     def get_secret_keys(self, request, *args, **kwargs):
-        user_organization = (
-            getattr(request, "organization", None) or self.request.user.organization
-        )
+        user_organization = _key_organization(request)
+        if user_organization is None:
+            return _no_key_organization()
 
         try:
             search = request.query_params.get("search", None)
             # Support both 'current_page_index' (frontend) and 'page_number' (legacy)
-            page_number = int(
-                request.query_params.get("current_page_index")
-                or request.query_params.get("page_number", 0)
-            )
-            page_size = int(request.query_params.get("page_size", 20))
+            raw_page_number = request.query_params.get("current_page_index")
+            if raw_page_number is None or raw_page_number == "":
+                raw_page_number = request.query_params.get("page_number", 0)
+            raw_page_size = request.query_params.get("page_size", 20)
+            try:
+                page_number = int(raw_page_number)
+                page_size = int(raw_page_size)
+            except (TypeError, ValueError):
+                return self._gm.bad_request(
+                    "page_number and page_size must be valid integers."
+                )
+            if page_number < 0 or page_size < 1:
+                return self._gm.bad_request(
+                    "page_number must be >= 0 and page_size must be >= 1."
+                )
 
             # Sorting parameters from frontend
             sort_field = request.query_params.get("sort_field", "created_at")
@@ -288,15 +331,16 @@ class SecretKeyAPIViewSet(ViewSet):
     )
     @action(detail=False, methods=["POST"])
     def enable_key(self, request, *args, **kwargs):
+        organization = _key_organization(request)
+        if organization is None:
+            return _no_key_organization()
         try:
             key_id = request.validated_data.get("key_id")
             if not key_id:
                 return self._gm.bad_request(get_error_message("KEY_ID_REQUIRED"))
 
             try:
-                apikey = _managed_keys(
-                    getattr(request, "organization", None) or request.user.organization
-                ).get(id=key_id)
+                apikey = _managed_keys(organization).get(id=key_id)
                 if not can_switch_key(
                     request.user, apikey, _is_organization_admin(request)
                 ):
@@ -349,15 +393,16 @@ class SecretKeyAPIViewSet(ViewSet):
     )
     @action(detail=False, methods=["POST"])
     def disable_key(self, request, *args, **kwargs):
+        organization = _key_organization(request)
+        if organization is None:
+            return _no_key_organization()
         try:
             key_id = request.validated_data.get("key_id")
             if not key_id:
                 return self._gm.bad_request(get_error_message("KEY_ID_REQUIRED"))
 
             try:
-                apikey = _managed_keys(
-                    getattr(request, "organization", None) or request.user.organization
-                ).get(id=key_id)
+                apikey = _managed_keys(organization).get(id=key_id)
                 if not can_switch_key(
                     request.user, apikey, _is_organization_admin(request)
                 ):
@@ -403,13 +448,15 @@ class SecretKeyAPIViewSet(ViewSet):
     )
     @action(detail=False, methods=["POST"])
     def generate_secret_key(self, request, *args, **kwargs):
+        organization = _key_organization(request)
+        if organization is None:
+            return _no_key_organization()
         try:
             key_name = request.validated_data.get("key_name")
 
             if OrgApiKey.objects.filter(
                 name=key_name,
-                organization=getattr(request, "organization", None)
-                or request.user.organization,
+                organization=organization,
                 deleted=False,
             ).exists():
                 return self._gm.bad_request(get_error_message("KEY_NAME_EXISTS"))
@@ -471,8 +518,7 @@ class SecretKeyAPIViewSet(ViewSet):
             )
             org_key = OrgApiKey(
                 name=key_name,
-                organization=getattr(request, "organization", None)
-                or request.user.organization,
+                organization=organization,
                 type=key_type,
                 workspace=workspace,
                 simulation_environment_id=environment_id,
@@ -543,30 +589,24 @@ class SecretKeyAPIViewSet(ViewSet):
     )
     @action(detail=False, methods=["DELETE"])
     def delete_secret_key(self, request, *args, **kwargs):
+        _current_org = _key_organization(request)
+        if _current_org is None:
+            return _no_key_organization()
         try:
-            # Check role in the current org (membership first, FK fallback)
-            _current_org = (
-                getattr(request, "organization", None) or request.user.organization
-            )
-            from accounts.models.organization_membership import OrganizationMembership
+            # Check role in the current org through resolve_org_role so removed
+            # members cannot fall back to legacy User.organization_role.
+            from accounts.utils import resolve_org_role
 
-            _mem = (
-                OrganizationMembership.no_workspace_objects.filter(
-                    user=request.user, organization=_current_org, is_active=True
-                ).first()
-                if _current_org
-                else None
+            _role = (
+                resolve_org_role(request.user, _current_org) if _current_org else None
             )
-            _role = _mem.role if _mem else request.user.organization_role
             if _role not in RolePermissions.OWNER_ROLES:
                 return self._gm.bad_request(get_error_message("UNAUTHORIZED_ACCESS"))
 
             key_id = request.validated_data.get("key_id")
             if not key_id:
                 return self._gm.bad_request(get_error_message("KEY_ID_REQUIRED"))
-            org_key = _managed_keys(
-                getattr(request, "organization", None) or request.user.organization
-            ).get(id=key_id)
+            org_key = _managed_keys(_current_org).get(id=key_id)
             org_key.deleted = True
             org_key.deleted_at = timezone.now()
             org_key.save(update_fields=["deleted", "deleted_at"])

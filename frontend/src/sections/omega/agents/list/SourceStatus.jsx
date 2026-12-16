@@ -8,20 +8,13 @@ import TableRow from "@mui/material/TableRow";
 import Typography from "@mui/material/Typography";
 import { Link as RouterLink } from "react-router-dom";
 
-import { OMEGA_STATE, OmegaError } from "src/sections/omega/shared";
+import {
+  DEPLOYMENTS_OFF_TEXT,
+  deploymentsOffHint,
+  isDeploymentsOff,
+} from "../../deployments/lib/engineHint";
 import { LOCAL_PROBLEM, LocalRegistryError } from "../api/localRegistry";
 import { studioConnectPath } from "../lib/links";
-
-export const HOSTING_SETUP_DOCS = "https://docs.futureagi.com/docs/self-hosting";
-
-const DISABLED_HOSTING_CODES = new Set([
-  "not_configured",
-  "disabled",
-  "not_enabled",
-  "feature_disabled",
-  "deployments_disabled",
-  "hosting_disabled",
-]);
 
 /** This page's exact origin, the one Studio has to be started to trust. */
 export const hostOrigin = () => window.location.origin;
@@ -38,42 +31,19 @@ export const originRefusedSentence = (origin = hostOrigin()) =>
 
 /**
  * What a source needs the user to know, or null when it is fine.
- * { source, text, retry?: true, studio?: true, origin?: string }
+ * { source, text, hint?: node, retry?: true, studio?: true, origin?: string }
+ * `canManage`: a workspace owner or admin, who is shown the set-up step when
+ * Deployments are off (deployments/lib/engineHint.jsx).
  */
-export function hostedStatus(query) {
+export function hostedStatus(query, { canManage = false } = {}) {
   if (!query.isError) return null;
-  const error = query.error;
-  if (error instanceof OmegaError) {
-    if (
-      error.state === OMEGA_STATE.NOT_FOUND ||
-      (error.state === OMEGA_STATE.UNAVAILABLE &&
-        DISABLED_HOSTING_CODES.has(error.code))
-    ) {
-      return {
-        source: "hosted",
-        text: "Hosted agents are not enabled on this deployment. Ask your deployment admin to enable hosted deployments, or connect a local Omega server.",
-        retry: true,
-        setupDocs: true,
-        studio: true,
-      };
-    }
-    if (error.state === OMEGA_STATE.REFUSED) {
-      return {
-        source: "hosted",
-        text: "Your workspace access does not include hosted agents. Ask a workspace admin for access, or connect a local Omega server.",
-        studio: true,
-      };
-    }
-    if (error.state === OMEGA_STATE.UNAVAILABLE) {
-      return {
-        source: "hosted",
-        text: "Hosted agents couldn't load.",
-        retry: true,
-        setupDocs: true,
-        studio: true,
-      };
-    }
-  }
+  if (isDeploymentsOff(query.error))
+    return {
+      source: "hosted",
+      text: DEPLOYMENTS_OFF_TEXT,
+      hint: deploymentsOffHint(query.error, { canManage }),
+      retry: true,
+    };
   return {
     source: "hosted",
     text: "Hosted agents couldn't load.",
@@ -149,18 +119,6 @@ function StatusBody({ status, onRetry }) {
           Retry
         </Button>
       )}
-      {status.setupDocs && (
-        <Link
-          href={HOSTING_SETUP_DOCS}
-          target="_blank"
-          rel="noopener noreferrer"
-          underline="hover"
-          typography="s1"
-          fontWeight="fontWeightMedium"
-        >
-          Setup guide
-        </Link>
-      )}
       {status.studio && (
         <Link
           component={RouterLink}
@@ -171,6 +129,17 @@ function StatusBody({ status, onRetry }) {
         >
           Open Studio
         </Link>
+      )}
+      {status.hint && (
+        <Typography
+          typography="s2"
+          color="text.secondary"
+          component="p"
+          data-testid={`source-hint-${status.source}`}
+          sx={{ flexBasis: "100%", overflowWrap: "anywhere" }}
+        >
+          {status.hint}
+        </Typography>
       )}
     </Box>
   );

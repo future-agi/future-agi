@@ -1,11 +1,26 @@
-import {
-  externalExperimentRunResultsIngest,
-  externalExperimentRunsCreate,
-} from "src/generated/api-contracts/api";
+import * as generatedApi from "src/generated/api-contracts/api";
 import {
   buildExternalRunCreateBody,
   buildExternalRunResultBatches,
 } from "src/sections/develop-detail/Experiment/uploadResultsModel";
+
+const externalExperimentRunsCreate = (...args) => {
+  if (typeof generatedApi.externalExperimentRunsCreate !== "function") {
+    throw new Error(
+      "Endpoint externalExperimentRunsCreate is not available in this backend contract.",
+    );
+  }
+  return generatedApi.externalExperimentRunsCreate(...args);
+};
+
+const externalExperimentRunResultsIngest = (...args) => {
+  if (typeof generatedApi.externalExperimentRunResultsIngest !== "function") {
+    throw new Error(
+      "Endpoint externalExperimentRunResultsIngest is not available in this backend contract.",
+    );
+  }
+  return generatedApi.externalExperimentRunResultsIngest(...args);
+};
 
 function newRunUuid() {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function")

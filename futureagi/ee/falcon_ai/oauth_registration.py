@@ -48,6 +48,7 @@ _WRITABLE_FIELDS = frozenset(
         "oauth_token_expires_at",
         "oauth_code_verifier",
         "oauth_state",
+        "oauth_initiated_by",
         "is_active",
         "is_verified",
         "discovered_tools",

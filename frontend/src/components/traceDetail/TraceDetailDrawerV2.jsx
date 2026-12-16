@@ -27,6 +27,7 @@ import {
 import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
 import Iconify from "src/components/iconify";
 import { useGetTraceDetail } from "src/api/project/trace-detail";
+import { endActionTimer, startActionTimer } from "src/utils/actionTimer";
 import { useSharedIssueTrace } from "src/api/shared-links";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import axios, { endpoints, traceSkillsEndpoint } from "src/utils/axios";
@@ -35,8 +36,6 @@ import { useCreatePromptDraft } from "src/api/develop/prompt";
 import { getOutputFormatFromCatalogType } from "src/sections/develop-detail/RunPrompt/common";
 import logger from "src/utils/logger";
 import DrawerHeader from "./DrawerHeader";
-import DeleteTracesDialog from "./DeleteTracesDialog";
-import { TRACE_DELETE_NOTICE, useCanDeleteTraces } from "./traceDelete";
 import { CaptureCoverageNotice } from "./TraceDetailPanel";
 import DrawerToolbar from "./DrawerToolbar";
 import TraceDisplayPanel, { DEFAULT_VIEW_CONFIG } from "./TraceDisplayPanel";
@@ -100,6 +99,7 @@ import {
 } from "src/sections/projects/LLMTracing/skillFilters";
 
 const PANEL_WIDTH = "60vw";
+const TRACE_DETAIL_OPEN_TIMER = "trace.detail.open";
 
 const CREATE_PROMPT_ERROR = "Failed to create prompt. Please try again.";
 
@@ -537,8 +537,6 @@ const TraceDetailDrawerV2 = ({
   sharedToken = null,
 }) => {
   const navigate = useNavigate();
-  const canDeleteTraces = useCanDeleteTraces();
-  const [deleteTraceDialogOpen, setDeleteTraceDialogOpen] = useState(false);
 
   const { mutate: createPromptDraft, isPending: isCreatingDraft } =
     useCreatePromptDraft({
@@ -961,6 +959,17 @@ const TraceDetailDrawerV2 = ({
   });
   const skillCoverage = traceSkillsQuery.data?.coverage ?? null;
   const accessDenied = error?.statusCode === 401 || error?.statusCode === 403;
+
+  // Times opening a trace (or stepping to another one) until its spans are
+  // on screen. The name carries no trace id so every open groups together.
+  useEffect(() => {
+    if (open && traceId) startActionTimer(TRACE_DETAIL_OPEN_TIMER);
+  }, [open, traceId]);
+  useEffect(() => {
+    if (open && traceId && !isLoading) {
+      endActionTimer(TRACE_DETAIL_OPEN_TIMER, isError ? "error" : "ok");
+    }
+  }, [open, traceId, isLoading, isError]);
 
   const handleRefresh = useCallback(() => {
     refetch();
@@ -1406,13 +1415,6 @@ const TraceDetailDrawerV2 = ({
             }
           }}
           onShare={readOnly ? undefined : () => setShareDialogOpen(true)}
-          onDelete={
-            !readOnly && traceId && projectId
-              ? () => setDeleteTraceDialogOpen(true)
-              : undefined
-          }
-          canDelete={canDeleteTraces}
-          deleteDisabledReason={TRACE_DELETE_NOTICE}
         />
 
         {/* Toolbar — tab bar + filter/display/save buttons */}
@@ -2091,6 +2093,7 @@ const TraceDetailDrawerV2 = ({
             onClose={() => setTagsAnchorEl(null)}
             traceId={traceId}
             spanId={selectedSpanId}
+            projectId={projectId}
             currentTags={
               selectedSpanData
                 ? getSpan(selectedSpanData)?.tags || []
@@ -2139,18 +2142,6 @@ const TraceDetailDrawerV2 = ({
               Delete
             </Button>
           }
-        />
-        <DeleteTracesDialog
-          open={deleteTraceDialogOpen}
-          onClose={() => setDeleteTraceDialogOpen(false)}
-          projectId={projectId}
-          traceIds={traceId ? [traceId] : []}
-          traceName={data?.name || undefined}
-          onDeleted={() => {
-            setDeleteTraceDialogOpen(false);
-            refreshParentGrid?.();
-            onClose();
-          }}
         />
       </Drawer>
     </Portal>

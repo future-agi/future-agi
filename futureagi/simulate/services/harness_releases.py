@@ -25,15 +25,13 @@ import uuid
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
-from decimal import Decimal
 from functools import partial
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
 
 import structlog
 from django.db import transaction
-from django.db.models import Func, JSONField, Q, Value
-from django.db.models.functions import Cast
+from django.db.models import Q
 from django.utils import timezone
 from minio.error import S3Error
 
@@ -54,6 +52,7 @@ from simulate.models import (
     HostedHarnessJob,
     HostedHarnessScenario,
 )
+from simulate.services.harness_storage import put_private
 from simulate.services.harness_versioning.world_sqlite import (
     UnquotableNameError,
     open_world,
@@ -70,7 +69,7 @@ from simulate.services.hosted_harness import (
 from simulate.services.hosted_harness_validation import validate_jsonb_strings
 from tfc.settings.settings import UPLOAD_BUCKET_NAME
 from tfc.utils.evaluation_denials import EvaluationDenied
-from tfc.utils.storage_client import ensure_bucket, get_storage_client
+from tfc.utils.storage_client import get_storage_client
 
 if TYPE_CHECKING:
     from simulate.services.harness_capacity import WidthLimit
@@ -231,15 +230,7 @@ def _archive(directory: Path) -> bytes:
 
 
 def _upload(object_key: str, body: bytes) -> None:
-    client = get_storage_client()
-    ensure_bucket(client, UPLOAD_BUCKET_NAME)
-    client.put_object(
-        bucket_name=UPLOAD_BUCKET_NAME,
-        object_name=object_key,
-        data=io.BytesIO(body),
-        length=len(body),
-        content_type="application/gzip",
-    )
+    put_private(object_key, body, "application/gzip")
 
 
 def upload_release_archive(object_key: str, body: bytes) -> None:
@@ -1120,7 +1111,7 @@ def create_composition(
             str(entry["key"]) for entry in suite.manifest.get("scenarios") or []
         },
     )
-    HarnessAgentBinding.no_workspace_objects.get_or_create(
+    binding_row, created = HarnessAgentBinding._base_manager.get_or_create(
         organization=organization,
         digest=binding["digest"],
         defaults={
@@ -1130,6 +1121,10 @@ def create_composition(
             "document": binding,
         },
     )
+    if not created and binding_row.deleted:
+        binding_row.deleted = False
+        binding_row.deleted_at = None
+        binding_row.save(update_fields=["deleted", "deleted_at", "updated_at"])
     payload["metadata"]["release_composition"] = {
         "environment": [
             {
@@ -1219,9 +1214,10 @@ def create_composition(
             ]
         )
         # The scenarios the chat and the Scenarios tab address by number (contract §7.8).
-        index_suite_release_scenarios(job, suite, prune=bool(onto))
+        sealed = release_scenario_documents(suite)
+        index_suite_release_scenarios(job, suite, prune=bool(onto), documents=sealed)
         # Its releases as versions, so it can be locked; never its default pointers.
-        land_release_pair(job)
+        land_release_pair(job, documents=sealed)
         now = timezone.now()
         job.run_test = run_test
         job.state = HostedHarnessJob.State.COMPLETED
@@ -1884,17 +1880,6 @@ def connected_agent_connection(
             or stored.get("api_key")
             or ""
         ).strip()
-        if api_key and not endpoint_url.startswith("https://"):
-            from simulate.services.agent_definition import STORED_KEY_NEEDS_HTTPS
-
-            # A stored key is only ever sent over https. Neither the key nor the
-            # URL is logged.
-            logger.warning(
-                "chat_endpoint_key_withheld",
-                reason="endpoint_not_https",
-                agent_version_id=str(agent_version.id),
-            )
-            raise _error("chat_endpoint_https_required", STORED_KEY_NEEDS_HTTPS, 409)
         if api_key:
             secret_values["ALK_RUNNER_TARGET_API_KEY"] = api_key
         return (
@@ -2664,51 +2649,19 @@ def approve_adaptation(job: HostedHarnessJob) -> HostedHarnessJob:
 
 # A world table shown on an environment's page: its first rows, enough to see what it holds.
 _WORLD_SAMPLE_ROWS = 5
-_WORLD_SAMPLE_BYTES = 64 * 1024  # Shared by the sampled rows of all tables.
 _WORLD_SAMPLE_MAX_BYTES = 1024 * 1024
 _INTERNAL_TABLES = frozenset({POLICY_TABLE, "_alk_tool_trace", "clock"})
 
 
 @contextmanager
-def _open_release_world(world: bytes) -> Iterator[sqlite3.Connection]:
-    """Stage and open a sealed world, distinguishing local I/O from file rejection."""
+def _world_names_readable() -> Iterator[None]:
+    """Refuse, as an invalid release, a world file naming a table no SQL statement can
+    carry (`world_sqlite.UnquotableNameError`); other SQLite errors pass through."""
     try:
-        with tempfile.NamedTemporaryFile(suffix=".sqlite") as file:
-            file.write(world)
-            file.flush()
-            with open_world(file.name) as connection:
-                # Report undecodable metadata the same way for PRAGMA values
-                # and cursor descriptions. Sample data has its own decoder.
-                connection.text_factory = bytes.decode
-                try:
-                    yield connection
-                except UnicodeDecodeError as exc:
-                    raise _error(
-                        "release_invalid", "The world database schema is not readable."
-                    ) from exc
+        yield
     except UnquotableNameError as exc:
         raise _error(
             "release_invalid", "The world database names a table no query can read."
-        ) from exc
-    except (sqlite3.DatabaseError, OSError) as exc:
-        # Only a rejection of the sealed contents is final. An open or I/O
-        # failure on the local copy says nothing about the release itself.
-        code = getattr(exc, "sqlite_errorcode", -1)
-        if code == sqlite3.SQLITE_ERROR or (code & 0xFF) in {
-            sqlite3.SQLITE_CORRUPT,
-            sqlite3.SQLITE_NOTADB,
-            sqlite3.SQLITE_TOOBIG,
-            sqlite3.SQLITE_FORMAT,
-            sqlite3.SQLITE_MISMATCH,
-        }:
-            raise _error(
-                "release_invalid", "The world database cannot be read."
-            ) from exc
-        raise HostedHarnessError(
-            "world_read_unavailable",
-            "The world database could not be read now.",
-            status_code=503,
-            retryable=True,
         ) from exc
 
 
@@ -2737,460 +2690,64 @@ def template_source_columns(
             "release_invalid",
             "The template database does not match its sealed release.",
         )
-    with _open_release_world(body) as connection:
-        return {
-            table: [
-                (name, column_type, int(bool(notnull or pk)))
-                for _, name, column_type, notnull, _, pk in table_columns(
-                    connection, table
-                )
-            ]
-            for table in table_names(connection, virtual=False)
-            if table not in _INTERNAL_TABLES
-        }
+    with tempfile.NamedTemporaryFile(suffix=".sqlite") as file:
+        file.write(body)
+        file.flush()
+        with _world_names_readable(), open_world(file.name) as connection:
+            return {
+                table: [
+                    (name, column_type, int(bool(notnull or pk)))
+                    for _, name, column_type, notnull, _, pk in table_columns(
+                        connection, table
+                    )
+                ]
+                for table in table_names(connection, virtual=False)
+                if table not in _INTERNAL_TABLES
+            }
 
 
-def _decode_sample_text(raw: bytes) -> str | None:
-    try:
-        return raw.decode("utf-8")
-    except UnicodeDecodeError:
-        return None
-
-
-def _world_sample_source(connection: sqlite3.Connection, table: str) -> str:
-    # For a WITHOUT ROWID table, index_xinfo(table) describes the table's
-    # own b-tree. Its complete key gives each offset one row identity, even
-    # when individual fields are read from different covering indexes.
-    key = [
-        f"{quoted(name)} COLLATE {quoted(collation)} {'DESC' if desc else 'ASC'}"
-        for _, _, name, desc, collation, is_key in connection.execute(
-            f"PRAGMA main.index_xinfo({table})"
-        )
-        if is_key
-    ]
-    if key:
-        return f"{table} ORDER BY {', '.join(key)}"
-    return f"{table} NOT INDEXED"
-
-
-_WORLD_SAMPLE_PIECE = 4096
-
-
-def _world_sample_cell(
-    connection: sqlite3.Connection,
-    source: str,
-    columns: list[str],
-    text_unit_bytes: int,
-    offset: int,
-    index: int,
-    budget: int,
-) -> Any:
-    field = quoted(columns[index])
-    text_factory = connection.text_factory
-    connection.text_factory = _decode_sample_text
-    try:
-        # Numbers are sized by their JSON text. Text is only read in pieces
-        # once its stored size could fit, so no oversized string crosses.
-        kind, stored_bytes, quoted_chars, value = connection.execute(
-            f"SELECT typeof({field}), "  # noqa: S608
-            f"CASE typeof({field}) WHEN 'text' THEN length(CAST({field} AS BLOB)) END, "
-            # Each quotation mark or backslash costs a second byte once escaped.
-            f"CASE typeof({field}) WHEN 'text' THEN length({field}) - "
-            f"length(replace(replace({field}, '\"', ''), '\\', '')) END, "
-            f"CASE WHEN typeof({field}) IN ('text', 'blob') THEN NULL "
-            f"ELSE {field} END FROM {source} LIMIT 1 OFFSET ?",
-            (offset,),
-        ).fetchone()
-        if kind != "text":
-            return value
-        # Each byte (UTF-8) or code unit (UTF-16) needs at least one byte
-        # inside the ASCII JSON string.
-        if (
-            stored_bytes > (budget - 2) * text_unit_bytes
-            or stored_bytes // text_unit_bytes + quoted_chars > budget - 2
-        ):
-            return None
-        pieces: list[str] = []
-        escaped = 0
-        for start in range(1, stored_bytes + 1, _WORLD_SAMPLE_PIECE):
-            (piece,) = connection.execute(
-                f"SELECT substr({field}, ?, ?) FROM {source} LIMIT 1 OFFSET ?",  # noqa: S608
-                (start, _WORLD_SAMPLE_PIECE, offset),
-            ).fetchone()
-            if piece is None:
-                return None
-            # JSON escaping can grow a piece; stop as soon as the text cannot fit.
-            escaped += len(json.dumps(piece)) - 2
-            if escaped > budget - 2:
-                return None
-            pieces.append(piece)
-            if not piece:
-                break
-    finally:
-        connection.text_factory = text_factory
-    text = "".join(pieces)
-    try:
-        encoded = text.encode("utf-8" if text_unit_bytes == 1 else "utf-16-le")
-    except UnicodeEncodeError:
-        return None
-    # A piece read stops at an embedded NUL; a short read is not the stored text.
-    return text if len(encoded) == stored_bytes else None
-
-
-def _sample_scalar(value: Any, budget: int) -> tuple[Any, int]:
-    # Test the lower bound before encoding a potentially large cached string.
-    if isinstance(value, bytes) or (isinstance(value, str) and len(value) > budget):
-        return None, 4
-    try:
-        validate_jsonb_strings(value, field="World sample")
-    except HostedHarnessError:
-        return None, 4
-    if (
-        isinstance(value, int)
-        and not -(2**63) <= value < 2**63
-        and value.bit_length() <= 1024
-    ):
-        # Only a REAL can produce an integer this large in a SQLite sample.
-        number = float(str(value))
-        if Decimal(str(number)) == value:
-            value = number
-    elif isinstance(value, float) and value == 0:
-        value = 0.0  # JSONB has no negative zero.
-    size = len(json.dumps(value, allow_nan=False))
-    return (value, size) if size <= budget else (None, 4)
-
-
-def _cell_reader(rows: Any) -> Callable[[int, int, int], Any]:
-    """Read cell ``[r][c]`` of a stored sample; the size limit is not needed here."""
-    return lambda r, c, _limit: rows[r][c]
-
-
-def _world_sample(
-    width: int,
-    rows: int,
-    budget: int,
-    read_cell: Callable[[int, int, int], Any],
-) -> tuple[list[list[Any]], int]:
-    sample: list[list[Any]] = []
-    for offset in range(min(rows, _WORLD_SAMPLE_ROWS)):
-        # Reserve a full-width row of nulls, including JSON brackets and separators.
-        reserved = max(2, 6 * width) + (2 if sample else 0)
-        if reserved > budget:
-            break
-        budget -= reserved
-        row = []
-        for index in range(width):
-            limit = budget + 4
-            value, size = _sample_scalar(read_cell(offset, index, limit), limit)
-            budget += 4 - size
-            row.append(value)
-        sample.append(row)
-    return sample, budget
-
-
-def _sample_budget(table_count: int) -> tuple[int, int]:
-    # Reserve [] for as many tables as fit; the rest have metadata only.
-    slots = min(table_count, _WORLD_SAMPLE_BYTES // 2)
-    return slots, _WORLD_SAMPLE_BYTES - 2 * slots
-
-
-# JSONB retains decimal scale but not exponent notation. In the range shared
-# with SQLite INTEGER, retain a fractional place on REALs so their type is
-# unambiguous on the next read. Quoted JSON strings remain verbatim.
-_CACHE_NUMBER_TOKEN = re.compile(r'"[^"\\]*(?:\\.[^"\\]*)*"|-?\d+(?:\.\d+)?e\+1[678]\b')
-
-
-def world_cache_value(outputs):
-    """Store release REALs as JSON numbers distinct from signed 64-bit integers."""
-
-    def with_scale(match):
-        token = match[0]
-        return token if token.startswith('"') else f"{Decimal(token):f}.0"
-
-    parts = []
-    for output in outputs:
-        text = json.dumps(output)
-        if (
-            isinstance(output, dict)
-            and output.get("id") == "release-environment"
-            and "e+1" in text
-        ):
-            text = _CACHE_NUMBER_TOKEN.sub(with_scale, text)
-        parts.append(text)
-    return Cast(Value("[" + ",".join(parts) + "]"), JSONField())
-
-
-# Match _sample_budget and _world_sample inside the cache projection. Row starts
-# reserve every cell as null; a retained cell then pays only its difference.
-# Keep each priced token as json through the outer aggregates: converting it
-# back to jsonb would expand exponent notation before Django receives it.
-_CACHED_WORLD_TABLES_SQL = r"""(
-    WITH RECURSIVE tables AS (
-        SELECT entry, pos FROM jsonb_array_elements(item #> '{data,tables}')
-            WITH ORDINALITY AS t(entry, pos)
-    ), quota AS (
-        SELECT least(jsonb_array_length(item #> '{data,tables}'),
-                     budget::integer / 2) AS slots
-    ), sample_rows AS (
-        SELECT pos, r, entry->'sample'->r AS cells
-        FROM tables CROSS JOIN quota CROSS JOIN generate_series(0, row_limit - 1) r
-        WHERE pos <= slots AND jsonb_typeof(entry->'sample'->r) = 'array'
-    ), tokens AS (
-        SELECT pos, r, col, jsonb_typeof(cell) AS kind,
-               CASE WHEN digits IS NULL THEN txt ELSE
-                   sign || left(digits, 1) || CASE WHEN length(digits) > 1
-                       THEN '.' || substr(digits, 2) ELSE '' END || 'e' || exponent
-               END AS token
-        FROM sample_rows CROSS JOIN LATERAL jsonb_array_elements(cells)
-            WITH ORDINALITY AS v(cell, col)
-        CROSS JOIN LATERAL (VALUES (cell::text)) AS encoded(txt)
-        CROSS JOIN LATERAL (VALUES (CASE WHEN jsonb_typeof(cell) = 'number'
-            THEN regexp_match(txt, '^(-?)0\.(0{4,})([1-9][0-9]{0,16})$') END,
-            CASE WHEN jsonb_typeof(cell) = 'number' THEN
-                regexp_match(txt, '^(-?)([1-9][0-9]{16,})(\.0)?$') END)) AS num(sm, lg)
-        CROSS JOIN LATERAL (VALUES (CASE WHEN lg IS NOT NULL THEN
-            lg[3] IS NOT NULL OR cell::numeric NOT BETWEEN -9223372036854775808
-                AND 9223372036854775807 END)) AS provenance(is_real)
-        CROSS JOIN LATERAL (VALUES (
-            coalesce(sm[1], lg[1]),
-            CASE WHEN length(sm[2]) <= 323 THEN sm[3]
-                 WHEN is_real AND length(lg[2]) <= 309
-                     AND length(rtrim(lg[2], '0')) <= 17 THEN rtrim(lg[2], '0') END,
-            CASE WHEN sm IS NOT NULL THEN
-                (CASE WHEN length(sm[2]) < 9 THEN '-0' ELSE '-' END)
-                || (length(sm[2]) + 1)::text
-                ELSE '+' || (length(lg[2]) - 1)::text END
-        )) AS scientific(sign, digits, exponent)
-    ), steps AS (
-        SELECT pos, r, 0::bigint AS col, NULL::text AS token,
-               greatest(2, 6::bigint * jsonb_array_length(cells))
-                   + CASE WHEN r > 0 THEN 2 ELSE 0 END AS cost
-        FROM sample_rows
-        UNION ALL
-        SELECT pos, r, col, CASE WHEN octet_length(token) <= budget THEN token END,
-               -- An ASCII JSON string uses two Unicode escapes per non-BMP character.
-               CASE WHEN octet_length(token) <= budget AND kind = 'string'
-                    THEN length(regexp_replace(regexp_replace(token COLLATE "C",
-                        U&'[\+010000-\+10ffff]', '............', 'g'),
-                        '[^ -~]', '......', 'g'))
-                    ELSE octet_length(token) END - 4
-        FROM tokens
-    ), ordered AS (
-        SELECT *, row_number() OVER (ORDER BY pos, r, col) AS n FROM steps
-    ), prices AS MATERIALIZED (
-        SELECT array_agg(cost ORDER BY n) AS costs,
-               array_agg(col = 0 ORDER BY n) AS headers FROM ordered
-    ), walk(n, available, row_fits, kept) AS (
-        SELECT 0, (budget - 2 * slots)::bigint, false, false FROM quota
-        UNION ALL
-        SELECT n + 1, CASE WHEN fits THEN available - cost ELSE available END,
-               CASE WHEN header THEN fits ELSE row_fits END, fits
-        FROM walk CROSS JOIN prices
-        CROSS JOIN LATERAL (VALUES (costs[n + 1], headers[n + 1])) AS step(cost, header)
-        CROSS JOIN LATERAL (VALUES ((header OR row_fits) AND cost <= available))
-            AS decision(fits)
-        WHERE n < cardinality(costs)
-    ), kept_rows AS (
-        SELECT pos, r, COALESCE(json_agg(CASE WHEN kept THEN token::json END
-                   ORDER BY col) FILTER (WHERE col > 0), '[]'::json) AS cells
-        FROM ordered JOIN walk USING (n)
-        GROUP BY pos, r HAVING bool_or(col = 0 AND kept)
-    ), samples AS (
-        SELECT pos, json_agg(cells ORDER BY r) AS sample FROM kept_rows GROUP BY pos
-    )
-    SELECT COALESCE(json_agg(CASE
-        WHEN jsonb_typeof(entry) <> 'object' OR NOT (entry ? 'sample') THEN entry::json
-        WHEN pos > slots THEN (entry - 'sample')::json
-        ELSE (SELECT json_object_agg(k, CASE WHEN k = 'sample'
-                   THEN COALESCE(sample, '[]'::json) ELSE v::json END)
-              FROM jsonb_each(entry) AS field(k, v))
-        END ORDER BY pos), '[]'::json)
-    FROM tables LEFT JOIN samples USING (pos) CROSS JOIN quota
-)"""
-
-
-def with_world_preview_cache(jobs):
-    """Select [outputs, changed] without fetching out-of-budget release samples."""
-    return jobs.defer("stage_outputs").annotate(
-        world_preview_cache=Func(
-            "stage_outputs",
-            Value(_WORLD_SAMPLE_BYTES),
-            Value(_WORLD_SAMPLE_ROWS),
-            output_field=JSONField(),
-            bounded_tables=_CACHED_WORLD_TABLES_SQL,
-            template="""(
-                SELECT json_build_array(COALESCE(bounded, outputs::json),
-                    bounded IS NOT NULL AND bounded::jsonb <> outputs)::text
-                FROM (VALUES (%(expressions)s)) AS cache(outputs, budget, row_limit)
-                CROSS JOIN LATERAL (
-                    SELECT json_agg(CASE
-                        WHEN item->>'id' = 'release-environment'
-                            AND item->>'kind' = 'environment'
-                            AND item #>> '{data,kind}' = 'world'
-                            AND jsonb_typeof(item #> '{data,release}') = 'object'
-                            AND item #> '{data,release}' <> '{}'::jsonb
-                            AND jsonb_typeof(item #> '{data,tables}') = 'array'
-                        THEN (SELECT json_object_agg(k, CASE WHEN k = 'data' THEN
-                            (SELECT json_object_agg(dk, CASE WHEN dk = 'tables'
-                                THEN %(bounded_tables)s ELSE dv::json END)
-                             FROM jsonb_each(v) AS data_field(dk, dv)) ELSE v::json END)
-                            FROM jsonb_each(item) AS output_field(k, v))
-                        ELSE item::json END ORDER BY ordinal) AS bounded
-                    FROM jsonb_array_elements(CASE
-                        WHEN outputs @> '[{"id":"release-environment"}]'::jsonb
-                        THEN outputs END) WITH ORDINALITY AS o(item, ordinal)
-                ) AS preview
-            )""",
-        )
-    )
-
-
-def bounded_cached_world(output: dict[str, Any]) -> dict[str, Any]:
-    """Apply the sample budget only to the environment derived from a release."""
-    if (
-        not isinstance(output, dict)
-        or output.get("id") != "release-environment"
-        or output.get("kind") != "environment"
-    ):
-        return output
-    data = output.get("data")
-    if (
-        not isinstance(data, dict)
-        or data.get("kind") != "world"
-        or not data.get("release")
-        or not isinstance(data.get("tables"), list)
-    ):
-        return output
-    tables = data["tables"]
-    slots, budget = _sample_budget(len(tables))
-    bounded = []
-    for index, table in enumerate(tables):
-        entry = table
-        if "sample" in table:
-            if index >= slots:
-                entry = {key: value for key, value in table.items() if key != "sample"}
-            else:
-                rows = table["sample"]
-                sample, budget = _world_sample(
-                    len(table["columns"]),
-                    len(rows),
-                    budget,
-                    _cell_reader(rows),
-                )
-                entry = {**table, "sample": sample}
-        bounded.append(entry)
-    return {**output, "data": {**data, "tables": bounded}}
-
-
-def _sample_rows(output: Any) -> list[list[Any]]:
-    """Each table's sample rows in a stage output."""
-    data = output.get("data") if isinstance(output, dict) else None
-    tables = data.get("tables") if isinstance(data, dict) else None
-    result: list[list[Any]] = []
-    for table in tables if isinstance(tables, list) else []:
-        sample = table.get("sample") if isinstance(table, dict) else None
-        result.append(sample if isinstance(sample, list) else [])
-    return result
-
-
-# The [output, table, row, column] offsets of each stored sample cell that holds
-# a JSON integer of 17 to 19 digits: the cells numeric_sample_cell_dropped
-# checks. Only these offsets are returned, never a sample's text.
-_LARGE_INTEGER_CELLS_SQL = r"""(
-    SELECT COALESCE(jsonb_agg(
-        jsonb_build_array(o.n - 1, t.n - 1, r.n - 1, c.n - 1)), '[]'::jsonb)::text
-    FROM (VALUES (%(expressions)s)) AS cache(outputs)
-    CROSS JOIN LATERAL jsonb_array_elements(CASE
-        WHEN jsonb_typeof(outputs) = 'array' THEN outputs END)
-        WITH ORDINALITY AS o(item, n)
-    CROSS JOIN LATERAL jsonb_array_elements(CASE
-        WHEN jsonb_typeof(o.item #> '{data,tables}') = 'array'
-        THEN o.item #> '{data,tables}' END) WITH ORDINALITY AS t(entry, n)
-    CROSS JOIN LATERAL jsonb_array_elements(CASE
-        WHEN jsonb_typeof(t.entry -> 'sample') = 'array'
-        THEN t.entry -> 'sample' END) WITH ORDINALITY AS r(cells, n)
-    CROSS JOIN LATERAL jsonb_array_elements(CASE
-        WHEN jsonb_typeof(r.cells) = 'array' THEN r.cells END)
-        WITH ORDINALITY AS c(cell, n)
-    WHERE jsonb_typeof(c.cell) = 'number'
-        AND c.cell::text ~ '^-?[1-9][0-9]{16,18}$'
-)"""
-
-
-def stored_large_integer_cells(job_id: uuid.UUID) -> list[list[int]]:
-    """Where a job's stored samples hold a JSON integer of 17 to 19 digits."""
-    offsets = (
-        HostedHarnessJob.no_workspace_objects.filter(id=job_id)
-        .annotate(
-            large_integer_cells=Func(
-                "stage_outputs",
-                output_field=JSONField(),
-                template=_LARGE_INTEGER_CELLS_SQL,
-            )
-        )
-        .values_list("large_integer_cells", flat=True)
-        .first()
-    )
-    return offsets or []
-
-
-def numeric_sample_cell_dropped(
-    offsets: list[list[int]],
-    projected: list[Any],
-) -> bool:
-    """Whether a projection nulled a cell only an unmarked cache could mislead.
-
-    ``offsets`` place the stored cells that hold a JSON integer of 17 to 19
-    digits (``stored_large_integer_cells``). A cache written without the REAL
-    marker holds a large REAL as such an integer, which the projection prices
-    as 17 bytes and may null though the sealed world's REAL fits. A marked
-    cache stores such a cell as a float, so a null there is the budget's
-    answer and needs no reload.
-    """
-    for output, table, row, column in offsets:
-        if output >= len(projected):
-            continue
-        tables = _sample_rows(projected[output])
-        rows = tables[table] if table < len(tables) else []
-        cells = rows[row] if row < len(rows) else None
-        if isinstance(cells, list) and column < len(cells) and cells[column] is None:
-            return True
-    return False
+class _WorldSampleTooLarge(HostedHarnessError):
+    """The table preview exceeds the SQLite size limit."""
 
 
 def _world_tables(world: bytes) -> list[dict[str, Any]]:
-    with _open_release_world(world) as connection:
-        connection.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, _WORLD_SAMPLE_MAX_BYTES)
-        (encoding,) = connection.execute("PRAGMA encoding").fetchone()
-        text_unit_bytes = 1 if encoding == "UTF-8" else 2
-        tables = []
-        names = [
-            name for name in table_names(connection) if name not in _INTERNAL_TABLES
-        ]
-        sample_slots, budget = _sample_budget(len(names))
-        for index, name in enumerate(names):
-            table = quoted(name)
-            cursor = connection.execute(f"SELECT * FROM {table} LIMIT 0")  # noqa: S608
-            columns = [column[0] for column in cursor.description]
-            types = {
-                row[1]: row[2] or "TEXT" for row in table_columns(connection, name)
-            }
-            rows = connection.execute(
-                f"SELECT count(*) FROM {table}"  # noqa: S608
-            ).fetchone()[0]
-            entry = {"name": name, "columns": columns, "types": types, "rows": rows}
-            if index < sample_slots:
-                source = _world_sample_source(connection, table)
-                entry["sample"], budget = _world_sample(
-                    len(columns),
-                    rows,
-                    budget,
-                    partial(
-                        _world_sample_cell, connection, source, columns, text_unit_bytes
-                    ),
+    with tempfile.NamedTemporaryFile(suffix=".sqlite") as file:
+        file.write(world)
+        file.flush()
+        try:
+            with _world_names_readable(), open_world(file.name) as connection:
+                connection.setlimit(
+                    sqlite3.SQLITE_LIMIT_LENGTH, _WORLD_SAMPLE_MAX_BYTES
                 )
-            tables.append(entry)
-        return tables
+                tables = []
+                for name in table_names(connection):
+                    if name in _INTERNAL_TABLES:
+                        continue
+                    table = quoted(name)
+                    cursor = connection.execute(
+                        f"SELECT * FROM {table} LIMIT {_WORLD_SAMPLE_ROWS}"  # noqa: S608
+                    )
+                    types = {
+                        row[1]: row[2] or "TEXT"
+                        for row in table_columns(connection, name)
+                    }
+                    tables.append(
+                        {
+                            "name": name,
+                            "columns": [column[0] for column in cursor.description],
+                            "types": types,
+                            "rows": connection.execute(
+                                f"SELECT count(*) FROM {table}"  # noqa: S608
+                            ).fetchone()[0],
+                            "sample": [list(row) for row in cursor.fetchall()],
+                        }
+                    )
+                return tables
+        except sqlite3.DataError as exc:
+            raise _WorldSampleTooLarge(
+                "release_invalid",
+                "The world sample exceeds the SQLite size limit.",
+            ) from exc
 
 
 def _world_outputs(
@@ -3206,16 +2763,7 @@ def _world_outputs(
         if f"{WORLD}/world.sqlite" in files:
             world = files
             break
-    try:
-        tables = _world_tables(world[f"{WORLD}/world.sqlite"]) if world else []
-    except HostedHarnessError as exc:
-        if exc.code != "release_invalid":
-            raise
-        # World outputs are optional; the composition can still show its contract.
-        logger.warning(
-            "harness_release_world_preview_unavailable", digest=release.digest
-        )
-        return [], []
+    tables = _world_tables(world[f"{WORLD}/world.sqlite"]) if world else []
     counts = [{"name": table["name"], "rows": table["rows"]} for table in tables]
     return [
         {
@@ -3279,19 +2827,27 @@ def _contract_tools(environment: HarnessEnvironmentRelease) -> list[dict[str, st
     ]
 
 
+def release_scenario_documents(suite: HarnessSuiteRelease) -> list[dict[str, Any]]:
+    """A sealed suite release's scenarios as the scenario index reads them, from its
+    stored archive."""
+    files = archive_files(_download(suite.object_key))
+    return scenario_documents(suite.manifest, files.__getitem__)
+
+
 def index_suite_release_scenarios(
     job: HostedHarnessJob,
     suite: HarnessSuiteRelease,
     *,
     prune: bool = False,
+    documents: list[dict[str, Any]] | None = None,
 ) -> int:
-    """Index a sealed suite release's scenarios onto `job` so the Scenarios tab lists them."""
+    """Index a sealed suite release's scenarios onto `job` so the Scenarios tab lists them;
+    `documents` are those scenarios when the caller has read them already."""
     from simulate.services.harness_scenarios import index_scenarios
 
-    files = archive_files(_download(suite.object_key))
     return index_scenarios(
         job,
-        scenario_documents(suite.manifest, files.__getitem__),
+        release_scenario_documents(suite) if documents is None else documents,
         strict_keys=True,
         prune=prune,
     )
@@ -3340,10 +2896,10 @@ def design_world_outputs(
     return [contract_output, *outputs]
 
 
-def composition_stage_outputs(
-    job: HostedHarnessJob, *, cache: bool = False
-) -> list[dict[str, Any]]:
-    """Describe the agent and released world, optionally caching a completed read."""
+def composition_stage_outputs(job: HostedHarnessJob) -> list[dict[str, Any]]:
+    """What a composition's Contract and Environment tabs show (contract §7.3). A composition
+    authored nothing, so it has no stage outputs of its own; these describe the agent it runs
+    and the released world it runs in, read from the releases themselves."""
     composition = ((job.payload or {}).get("metadata") or {}).get("release_composition")
     if not composition:
         return []
@@ -3390,16 +2946,10 @@ def composition_stage_outputs(
         one_liner = f"{label} on the {environment.name} environment"
     try:
         world, tables = _world_outputs(chain)
-    except HostedHarnessError as exc:
-        if exc.code != "world_read_unavailable":
-            raise
-        # Show the contract for this read. The next read can load the world.
-        cache = False
+    except _WorldSampleTooLarge:
+        # The contract is available independently of the optional world preview.
         world, tables = [], []
-        logger.warning(
-            "harness_release_world_read_unavailable", digest=environment.digest
-        )
-    outputs = [
+    return [
         {
             "id": "release-contract",
             "kind": "contract",
@@ -3423,11 +2973,6 @@ def composition_stage_outputs(
         },
         *world,
     ]
-    if cache:
-        HostedHarnessJob.no_workspace_objects.filter(
-            id=job.id, updated_at=job.updated_at
-        ).update(stage_outputs=world_cache_value(outputs))
-    return outputs
 
 
 def _run_measurable(job: HostedHarnessJob, composition_id: str) -> HostedHarnessJob:
@@ -3440,6 +2985,7 @@ def _run_measurable(job: HostedHarnessJob, composition_id: str) -> HostedHarness
         fail_unscheduled_run,
         run_idempotency_key,
     )
+    from simulate.services.hosted_harness_ingress import public_base_url
     from simulate.temporal.client import start_hosted_harness_gateway_workflow
 
     environment = HostedHarnessJob.no_workspace_objects.get(id=composition_id)
@@ -3480,6 +3026,7 @@ def _run_measurable(job: HostedHarnessJob, composition_id: str) -> HostedHarness
             benchmark_meta = benchmark_release_metadata(environment)
             trials = int((benchmark_meta or {}).get("repeats") or 1)
             require_harness_call_usage(environment)
+            public_base_url()
             run, _created = create_selected_harness_run(
                 environment,
                 scenario_keys=[
@@ -3492,12 +3039,10 @@ def _run_measurable(job: HostedHarnessJob, composition_id: str) -> HostedHarness
                 apply_policy=False,
             )
         if run.state == HostedHarnessJob.State.QUEUED:
-            from simulate.services.hosted_harness_ingress import _public_base_url
-
             retry = run.payload["retry"]
             start_hosted_harness_gateway_workflow(
                 str(run.id),
-                _public_base_url(None),
+                public_base_url(),
                 retry["max_infrastructure_attempts"],
                 retry["initial_backoff_seconds"],
                 retry["max_backoff_seconds"],
@@ -3779,6 +3324,11 @@ def design_waiting(output: Path | None) -> bool:
     )
 
 
+def _parked_checkpoint_key(job: Any, digest: str) -> str:
+    owner = job.organization_id
+    return f"harness-customizations/{owner}/{job.id}/{digest}.tar.gz"
+
+
 def park_customization(job: HostedHarnessJob, checkpoint: bytes) -> HostedHarnessJob:
     """Keep a copy whose design paused on an unanswered question: its workspace is stored and the
     job waits, not ended, until Continue starts it again from there. A copy cancelled meanwhile
@@ -3798,9 +3348,9 @@ def park_customization(job: HostedHarnessJob, checkpoint: bytes) -> HostedHarnes
         if _settled_before_parking(locked):
             return locked
     digest = hashlib.sha256(checkpoint).hexdigest()
-    owner = job.organization_id
-    object_key = f"harness-customizations/{owner}/{job.id}/{digest}.tar.gz"
+    object_key = _parked_checkpoint_key(job, digest)
     _upload(object_key, checkpoint)
+    replaced_key: str | None = None
     with transaction.atomic():
         locked = HostedHarnessJob._base_manager.select_for_update().get(id=job.id)
         if _settled_before_parking(locked):
@@ -3809,6 +3359,9 @@ def park_customization(job: HostedHarnessJob, checkpoint: bytes) -> HostedHarnes
             if (parked_checkpoint(locked) or {}).get("object_key") != object_key:
                 _remove(object_key)
             return locked
+        previous_key = (parked_checkpoint(locked) or {}).get("object_key")
+        if previous_key and previous_key != object_key:
+            replaced_key = str(previous_key)
         now = timezone.now()
         payload = dict(locked.payload)
         payload["metadata"] = {
@@ -3840,6 +3393,8 @@ def park_customization(job: HostedHarnessJob, checkpoint: bytes) -> HostedHarnes
         HostedHarnessConversation.no_workspace_objects.filter(job=locked).update(
             blocking_input=None, updated_at=now
         )
+    if replaced_key:
+        _remove(replaced_key)
     return locked
 
 
@@ -3896,6 +3451,7 @@ def recoverable_customization(job: HostedHarnessJob, conversation: Any = None) -
 
 def continue_customization(job: HostedHarnessJob) -> tuple[HostedHarnessJob, bool]:
     """Resume a paused or checkpointed timed-out copy; an already queued copy is idempotent."""
+    stale_parked_key: str | None = None
     with transaction.atomic():
         locked = HostedHarnessJob._base_manager.select_for_update().get(id=job.id)
         if customization_of(locked) is None:
@@ -3923,11 +3479,13 @@ def continue_customization(job: HostedHarnessJob) -> tuple[HostedHarnessJob, boo
             conversation = HostedHarnessConversation.no_workspace_objects.get(
                 job=locked
             )
-            metadata["customization_resume_object_key"] = (
-                conversation.latest_workspace_object_key
-            )
+            previous_key = (parked_checkpoint(locked) or {}).get("object_key")
+            resume_key = conversation.latest_workspace_object_key
+            metadata["customization_resume_object_key"] = resume_key
             # A previous pause must not replace the newer validated-world checkpoint.
             metadata.pop("customization_parked", None)
+            if previous_key and previous_key != resume_key:
+                stale_parked_key = str(previous_key)
         metadata["design"] = {**metadata["design"], "resume_from": str(locked.id)}
         # The resumed design gets the infrastructure retry budget of a new copy.
         metadata["attempt_cycle_start"] = locked.current_attempt_number + 1
@@ -3947,6 +3505,8 @@ def continue_customization(job: HostedHarnessJob) -> tuple[HostedHarnessJob, boo
                 "updated_at",
             ]
         )
+    if stale_parked_key:
+        _remove(stale_parked_key)
     return locked, True
 
 
@@ -4067,12 +3627,15 @@ def _settle_customization(
                 result, failure = _customized(job, Path(output), attempt_id)
             except HostedHarnessError as exc:
                 failure = _customization_failure(exc.code, exc.message)
+    stale_parked_key = (parked_checkpoint(job) or {}).get("object_key")
     now = timezone.now()
     payload = dict(job.payload)
-    payload["metadata"] = {
+    metadata = {
         **(payload.get("metadata") or {}),
         "customization_result": result or None,
     }
+    metadata.pop("customization_parked", None)
+    payload["metadata"] = metadata
     job.payload = payload
     job.state = (
         HostedHarnessJob.State.CANCELED
@@ -4099,3 +3662,5 @@ def _settle_customization(
     HostedHarnessConversation.no_workspace_objects.filter(job=job).update(
         blocking_input=None, updated_at=now
     )
+    if stale_parked_key:
+        _remove(str(stale_parked_key))

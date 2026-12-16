@@ -301,7 +301,7 @@ def end_user_leaf(external_user_id: str) -> dict[str, Any]:
 
 
 def environment_leaf(environments: list[str]) -> dict[str, Any]:
-    """Traces in any of ``environments`` (the hot ``environment`` column).
+    """Traces in any of ``environments`` (the ``environment`` column).
 
     The same ``environment`` system-metric leaf the Observe environment picker
     sends (``equals`` for one environment, ``in`` for several): in trace mode

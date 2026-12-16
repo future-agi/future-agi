@@ -49,32 +49,6 @@ additionalProperties: false
   `,
 };
 
-export function validateJsonSchemaText(raw) {
-  if (!raw || !raw.trim()) {
-    return "JSON schema is required";
-  }
-  let parsed;
-  try {
-    parsed = JSON.parse(raw);
-  } catch (err) {
-    const msg = err?.message || "Invalid JSON";
-    const posMatch = /position\s+(\d+)/i.exec(msg);
-    if (posMatch && !/line\s+\d+/i.test(msg)) {
-      const offset = Number(posMatch[1]);
-      const prefix = raw.slice(0, offset);
-      const lines = prefix.split("\n");
-      const line = lines.length;
-      const col = lines[lines.length - 1].length + 1;
-      return `Invalid JSON (line ${line}, column ${col}): ${msg}`;
-    }
-    return `Invalid JSON: ${msg}`;
-  }
-  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
-    return "JSON schema must be a JSON object";
-  }
-  return null;
-}
-
 const baseSchema = z
   .object({
     name: z.string().min(1, "Name is required"),
@@ -91,23 +65,12 @@ const baseSchema = z
     const yamlValue = data.schema.yaml?.trim();
 
     // JSON validation
-    if (isJson) {
-      if (!jsonValue) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          message: "JSON schema is required",
-          path: ["schema", "json"],
-        });
-      } else {
-        const jsonErr = validateJsonSchemaText(jsonValue);
-        if (jsonErr) {
-          ctx.addIssue({
-            code: z.ZodIssueCode.custom,
-            message: jsonErr,
-            path: ["schema", "json"],
-          });
-        }
-      }
+    if (isJson && !jsonValue) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "JSON schema is required",
+        path: ["schema", "json"],
+      });
     }
 
     // YAML validation
@@ -182,11 +145,11 @@ export default function CreateResponseSchema({ open, onClose, setValue }) {
       if (!data.schema.json || data.schema.json.trim() === "") {
         return; // Validation will handle this
       }
-      const jsonErr = validateJsonSchemaText(data.schema.json);
-      if (jsonErr) {
+      try {
+        data["schema"] = JSON.parse(data.schema.json);
+      } catch (error) {
         return;
       }
-      data["schema"] = JSON.parse(data.schema.json);
     } else {
       if (!data.schema.yaml || data.schema.yaml.trim() === "") {
         return; // Validation will handle this
@@ -303,6 +266,7 @@ export default function CreateResponseSchema({ open, onClose, setValue }) {
                 }}
               >
                 <FormCodeEditor
+                  helperText={""}
                   height="200px"
                   defaultLanguage={"json"}
                   lannguage={schemaType}
