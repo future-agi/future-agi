@@ -12,20 +12,14 @@ import {
   GATEWAY_STATE,
   gatewayProbeState,
 } from "src/sections/omega/shell/gatewayProbe";
+import OmegaNotEnabledPage from "src/sections/omega/shell/OmegaNotEnabledPage";
+import ProductGate from "src/sections/omega/shell/ProductGate";
+import SandboxesGate from "src/sections/omega/shell/SandboxesNotAdmitted";
 import { OMEGA_PRODUCT } from "src/sections/omega/shell/rollout";
 import { HUB_ROUTES } from "src/sections/omega/hub/routes";
 
 const OmegaConsoleLayout = lazyWithRetry(
   () => import("src/sections/omega/shell/OmegaConsoleLayout"),
-);
-const OmegaNotEnabledPage = lazyWithRetry(
-  () => import("src/sections/omega/shell/OmegaNotEnabledPage"),
-);
-const ProductGate = lazyWithRetry(
-  () => import("src/sections/omega/shell/ProductGate"),
-);
-const SandboxesGate = lazyWithRetry(
-  () => import("src/sections/omega/shell/SandboxesNotAdmitted"),
 );
 const ConsoleFramePage = lazyWithRetry(
   () => import("src/sections/omega/console/ConsoleFramePage"),
@@ -101,17 +95,12 @@ const PostLoginLanding = lazyWithRetry(
 /** Roles that may open Settings → Sandboxes (EE re-checks owner/admin on save). */
 export const SANDBOX_SETTINGS_ROLES = ["Owner", "Admin", "workspace_admin"];
 
-const gated = (product, element) => (
-  <Suspense fallback={<LoadingScreen sx={undefined} />}>
-    {product === OMEGA_PRODUCT.SANDBOXES ? (
-      <SandboxesGate adminRoles={SANDBOX_SETTINGS_ROLES}>
-        {element}
-      </SandboxesGate>
-    ) : (
-      <ProductGate product={product}>{element}</ProductGate>
-    )}
-  </Suspense>
-);
+const gated = (product, element) =>
+  product === OMEGA_PRODUCT.SANDBOXES ? (
+    <SandboxesGate adminRoles={SANDBOX_SETTINGS_ROLES}>{element}</SandboxesGate>
+  ) : (
+    <ProductGate product={product}>{element}</ProductGate>
+  );
 
 const gateRoute = (product) => (route) => ({
   ...route,
@@ -143,11 +132,7 @@ const offRoute = (element) => (route) => ({
     : {}),
 });
 
-const NOT_ENABLED = (
-  <Suspense fallback={<LoadingScreen sx={undefined} />}>
-    <OmegaNotEnabledPage />
-  </Suspense>
-);
+const NOT_ENABLED = <OmegaNotEnabledPage />;
 
 const switched = (enabled, pending, routes, offElement = NOT_ENABLED) => {
   if (enabled) return routes;
