@@ -119,13 +119,17 @@ def join_or_create_training_run(
         advisory_xact_lock(
             f"rl-training-run:{organization.id}:{ws_key}:{target_key}:{name}"
         )
-        run = RlTrainingRun.no_workspace_objects.filter(
-            organization=organization,
-            workspace=resolved_workspace,
-            target_key=target_key,
-            name=name,
-            deleted=False,
-        ).first()
+        run = (
+            RlTrainingRun.no_workspace_objects.select_for_update()
+            .filter(
+                organization=organization,
+                workspace=resolved_workspace,
+                target_key=target_key,
+                name=name,
+                deleted=False,
+            )
+            .first()
+        )
         if run is not None:
             if run.trains != trains:
                 kind_label = (
@@ -163,8 +167,7 @@ def join_or_create_training_run(
             if run.workspace_id is None and resolved_workspace is not None:
                 run.workspace = resolved_workspace
                 update_fields.append("workspace")
-            if update_fields:
-                run.save(update_fields=[*update_fields, "updated_at"])
+            run.save(update_fields=[*update_fields, "updated_at"])
             return run
 
         return RlTrainingRun.no_workspace_objects.create(
@@ -319,8 +322,67 @@ def finish_training_run(request, body: Mapping[str, Any]) -> dict[str, Any]:
         }
 
 
+TRAINING_RUN_IDLE_SECONDS = 24 * 60 * 60
+
+
+def sweep_idle_training_runs() -> int:
+    """Close RUNNING training runs idle past TRAINING_RUN_IDLE_SECONDS with no recent or
+    live RlSession and no active HostedHarnessJob, in a single atomic UPDATE."""
+    from datetime import timedelta
+
+    from django.db.models import Exists, OuterRef, TextField
+    from django.db.models.fields.json import KT
+    from django.db.models.functions import Cast
+
+    from simulate.models import HostedHarnessJob, RlSession
+    from simulate.services.hosted_harness import TERMINAL_JOB_STATES
+    from simulate.services.rl_sessions import LIVE_STATES
+
+    now = timezone.now()
+    cutoff = now - timedelta(seconds=TRAINING_RUN_IDLE_SECONDS)
+
+    recent_session = Exists(
+        RlSession.no_workspace_objects.filter(
+            training_run_id=OuterRef("pk"),
+            deleted=False,
+            last_seen_at__gt=cutoff,
+        )
+    )
+    live_session = Exists(
+        RlSession.no_workspace_objects.filter(
+            training_run_id=OuterRef("pk"),
+            deleted=False,
+            state__in=LIVE_STATES,
+        )
+    )
+    active_job = Exists(
+        HostedHarnessJob.no_workspace_objects.annotate(
+            _training_run_id=KT("payload__metadata__training_run_id")
+        ).filter(
+            Q(updated_at__gt=cutoff) | ~Q(state__in=TERMINAL_JOB_STATES),
+            organization_id=OuterRef("organization_id"),
+            deleted=False,
+            _training_run_id=Cast(OuterRef("pk"), TextField()),
+        )
+    )
+    return (
+        RlTrainingRun.no_workspace_objects.filter(
+            state=RlTrainingRun.State.RUNNING,
+            deleted=False,
+            updated_at__lte=cutoff,
+        )
+        .filter(~recent_session, ~live_session, ~active_job)
+        .update(
+            state=RlTrainingRun.State.FINISHED,
+            finished_at=now,
+            updated_at=now,
+        )
+    )
+
+
 __all__ = [
     "finish_training_run",
     "join_or_create_training_run",
     "parse_attempt_labels",
+    "sweep_idle_training_runs",
 ]
