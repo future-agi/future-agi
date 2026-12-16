@@ -315,16 +315,26 @@ _hub_load_lock = threading.Lock()
 
 def _construct_offline(path: str, **kwargs) -> _BuiltInModulesOnly:
     hub_offline = constants.HF_HUB_OFFLINE
-    client_factory = _http._GLOBAL_CLIENT_FACTORY
+    set_client_factory = getattr(_http, "set_client_factory", None)
+    default_client_factory = getattr(_http, "default_client_factory", None)
+    client_factory = getattr(_http, "_GLOBAL_CLIENT_FACTORY", None)
+    configure_http_backend = getattr(_http, "configure_http_backend", None)
+    backend = getattr(_http, "_GLOBAL_BACKEND_FACTORY", None)
     try:
         constants.HF_HUB_OFFLINE = True
         # Drop cached HTTP clients from the fetch phase and use the default
-        # client factory, whose request hook enforces constants.HF_HUB_OFFLINE.
-        _http.set_client_factory(_http.default_client_factory)
+        # factory/backend so requests enforce constants.HF_HUB_OFFLINE.
+        if callable(set_client_factory) and default_client_factory is not None:
+            set_client_factory(default_client_factory)
+        elif callable(configure_http_backend):
+            configure_http_backend()
         return _BuiltInModulesOnly(path, trust_remote_code=False, **kwargs)
     finally:
         constants.HF_HUB_OFFLINE = hub_offline
-        _http.set_client_factory(client_factory)
+        if callable(set_client_factory) and client_factory is not None:
+            set_client_factory(client_factory)
+        elif callable(configure_http_backend) and backend is not None:
+            configure_http_backend(backend)
 
 
 def _load_checked(model: str) -> SentenceTransformer:
