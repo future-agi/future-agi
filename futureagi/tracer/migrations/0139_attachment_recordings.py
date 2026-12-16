@@ -4,8 +4,10 @@
 Depends on 0138_attachment_binding_claims. New tables plus defaulted or
 nullable columns on small attachment tables; no RunSQL. The derivative queue
 index is partial (open published segments only) and is created on an empty
-table. The provider connection's nullable ``created_by`` is a foreign key to
-``accounts_user``: adding it takes SHARE ROW EXCLUSIVE on ``accounts_user``
+table. The three new attachmentbudget counters carry ``db_default=0`` so the
+NOT NULL columns are filled by the database on existing rows. The provider
+connection's nullable ``created_by`` is a foreign key to ``accounts_user``:
+adding it takes SHARE ROW EXCLUSIVE on ``accounts_user``
 for the rest of the transaction, so run ``migrate`` with a ``lock_timeout``. The 0137 fences do
 not cover these tables, and ``AttachmentScope.allow_import`` is created by
 0136 (it is in 0137's policy tuple), not here.
@@ -29,17 +31,17 @@ class Migration(migrations.Migration):
         migrations.AddField(
             model_name="attachmentbudget",
             name="active_recordings",
-            field=models.PositiveIntegerField(default=0),
+            field=models.PositiveIntegerField(default=0, db_default=0),
         ),
         migrations.AddField(
             model_name="attachmentbudget",
             name="link_count",
-            field=models.PositiveIntegerField(default=0),
+            field=models.PositiveIntegerField(default=0, db_default=0),
         ),
         migrations.AddField(
             model_name="attachmentbudget",
             name="object_count",
-            field=models.PositiveIntegerField(default=0),
+            field=models.PositiveIntegerField(default=0, db_default=0),
         ),
         migrations.AddField(
             model_name="attachmentrecording",

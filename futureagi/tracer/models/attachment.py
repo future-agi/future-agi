@@ -393,9 +393,10 @@ class AttachmentBudget(models.Model):
     window_started_at = models.DateTimeField()
     initialization_attempts = models.PositiveIntegerField(default=0)
     # Completed-recording imports: in-flight recording jobs, objects and links.
-    active_recordings = models.PositiveIntegerField(default=0)
-    object_count = models.PositiveIntegerField(default=0)
-    link_count = models.PositiveIntegerField(default=0)
+    # db_default lets 0139 add these NOT NULL columns to existing rows safely.
+    active_recordings = models.PositiveIntegerField(default=0, db_default=0)
+    object_count = models.PositiveIntegerField(default=0, db_default=0)
+    link_count = models.PositiveIntegerField(default=0, db_default=0)
 
 
 class AttachmentMediaSession(models.Model):
