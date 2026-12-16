@@ -22,7 +22,7 @@ func TestAdminOrgConfigurationErrorRoundTrip(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			store := tenant.NewStore()
-			h := NewOrgConfigHandlers(store, testAdminBearerCheck("synthetic-admin"), nil)
+			h := NewOrgConfigHandlers(store, "synthetic-admin", nil)
 			changed := 0
 			h.SetOnConfigChange(func(orgID string) {
 				if orgID != "org" {

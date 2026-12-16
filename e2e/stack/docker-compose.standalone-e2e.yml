@@ -50,6 +50,10 @@ services:
       HARNESS_ACTORS_ENABLED: "true"
       # Drafting starts a hosted builder turn, which needs an https callback URL (SIM-E2E-054).
       HARNESS_PUBLIC_BASE_URL: https://platform.e2e.invalid
+      # Standalone uses backend-slim (no optional `sandbox` extra and no mock-daytona container).
+      # Enable the E2E-only preflight seam in settings_e2e.py so Run Plan flows that enqueue
+      # jobs in Postgres (SIM-E2E-045, SIM-E2E-070, SIM-E2E-090) stay unblocked.
+      E2E_SIMULATE_MOCK_SANDBOX: "1"
       E2E_SKILLS_FIXTURES: "1"
       # J5 qualification only. Production and ordinary E2E runs remain off.
       SKILLS_CONTEXT_CAMPAIGNS_ENABLED: ${E2E_SKILLS_CAMPAIGNS_ENABLED:-false}
@@ -72,11 +76,13 @@ services:
       FALCON_AI_LLM_URL: http://mock-llm:8080
       FALCON_AI_API_KEY: ${AGENTCC_INTERNAL_API_KEY:-local-dev-only-shared-secret-replace-me}
       # E2E throughput & latency tuning (production defaults stay unchanged).
-      GRANIAN_WORKERS: "2"
-      GRANIAN_THREADS: "2"
+      GRANIAN_WORKERS: ${E2E_GRANIAN_WORKERS:-2}
+      GRANIAN_THREADS: ${E2E_GRANIAN_THREADS:-2}
       FI_EMBEDDED_TEMPORAL_WORKER: "false"
       CH_POOL_SIZE: "16"
       FI_BATCH_MAX_AGE: "200ms"
+      AGENTCC_ADMIN_LISTEN_ADDR: ""
+      AGENTCC_ADMIN_URL: http://127.0.0.1:8080
       AGENTCC_LOG_FLUSH_INTERVAL: "250ms"
       AGENTCC_OTLP_FLUSH_INTERVAL: "250ms"
       FI_OUTBOX_CDC_DRAIN_SECONDS: "2"
@@ -101,7 +107,7 @@ services:
       - "agentcc-gateway:127.0.0.1"
     healthcheck:
       interval: 2s
-      start_interval: 2s
+      start_interval: 1s
     # A crash should fail the run loudly instead of restarting quietly.
     restart: "no"
   # Not started by bin/e2e (--profile ml); if it is, it reads the checkout's
@@ -116,9 +122,9 @@ services:
     command: >
       postgres
       -c max_connections=200
-      -c shared_buffers=128MB
+      -c shared_buffers=256MB
       -c effective_cache_size=256MB
-      -c work_mem=4MB
+      -c work_mem=16MB
       -c maintenance_work_mem=128MB
       -c wal_buffers=4MB
       -c max_wal_size=2GB
@@ -129,10 +135,18 @@ services:
       -c synchronous_commit=off
       -c full_page_writes=off
       -c checkpoint_timeout=1h
+    healthcheck:
+      interval: 5s
+      start_period: 30s
+      start_interval: 1s
     ports:
       - "127.0.0.1:${PG_PORT:-25432}:5432"
     restart: "no"
   clickhouse:
+    healthcheck:
+      interval: 5s
+      start_period: 30s
+      start_interval: 1s
     ports:
       - "127.0.0.1:${CH_HTTP_PORT:-28123}:8123"
       - "127.0.0.1:${CH_PORT:-29000}:9000"
@@ -154,6 +168,7 @@ services:
     volumes:
       # Paths resolve against the project directory (repo root).
       - ./e2e/stack/mock-llm/server.mjs:/srv/server.mjs:ro
+      - ./e2e/stack/mock-llm/wire.mjs:/srv/wire.mjs:ro
     restart: "no"
 
   # Dedicated executor selection/fallback policy reuses the executor harness.

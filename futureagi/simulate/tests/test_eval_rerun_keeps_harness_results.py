@@ -28,6 +28,7 @@ from simulate.utils.verdicts import (
     is_harness_result,
     pending_placeholder,
     store_eval_row,
+    top_up_payer,
 )
 
 HARNESS = {
@@ -90,6 +91,21 @@ def test_a_regrade_placeholder_holds_a_harness_result_and_only_that():
     assert pending_placeholder(HARNESS) == {"status": "pending", "held": HARNESS}
     assert pending_placeholder(PLATFORM) == {"status": "pending"}
     assert pending_placeholder(None) == {"status": "pending"}
+
+
+def test_a_top_up_placeholder_names_its_payer_until_another_row_replaces_it():
+    """The eval task bills a top-up's payer from the row it grades, so the payer lasts
+    exactly as long as that grading: any later placeholder or verdict drops it."""
+    topped = pending_placeholder(HARNESS, bill_to="fix-2")
+
+    assert topped == {"status": "pending", "held": HARNESS, "bill_to": "fix-2"}
+    assert top_up_payer(topped) == "fix-2"
+    assert top_up_payer(pending_placeholder(topped)) is None
+    assert pending_placeholder(topped) == {"status": "pending", "held": HARNESS}
+    assert top_up_payer({**PLATFORM, "bill_to": "fix-2"}) is None
+    outputs = {"cfg": topped}
+    assert store_eval_row(outputs, "cfg", PLATFORM) is True
+    assert top_up_payer(outputs["cfg"]) is None
 
 
 @pytest.mark.parametrize(

@@ -42,6 +42,7 @@ class AuthToken(BaseModel):
         related_name="saml_auth_tokens",
     )
     origin_idp_generation = models.IntegerField(null=True, blank=True)
+    refresh_family = models.UUIDField(null=True, blank=True)
 
     def __str__(self):
         return f"Auth Token {self.id}"
@@ -52,6 +53,7 @@ class AuthToken(BaseModel):
 
 
 AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES = 2 * 24 * 60  # 2 days
+PASSWORD_RESET_TOKEN_EXPIRATION_MINUTES = 60
 REFRESH_TOKEN_EXPIRATION_TIME_IN_SECONDS = 7 * 24 * 60 * 60  # 7 days
 
 # The ``purpose`` a password reset link carries inside its encrypted payload.
@@ -71,3 +73,10 @@ PASSWORD_RESET_ORIGIN: str = "password_reset"
 # app. An access row a refresh exchange issues keeps its refresh row's origin.
 # Kept outside ``AuthTokenOrigin`` for the same reason as the reset origin.
 SOS_ORIGIN: str = "sos"
+
+# The ``auth_origin`` values for OAuth sign-in access rows, which are minted
+# without a refresh sibling. Kept outside ``AuthTokenOrigin`` so the field's
+# choices, and with them the migration state, stay as they are.
+OAUTH_GOOGLE_ORIGIN: str = "oauth_google"
+OAUTH_GITHUB_ORIGIN: str = "oauth_github"
+OAUTH_MICROSOFT_ORIGIN: str = "oauth_microsoft"

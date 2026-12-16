@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "origami-risk"
+version: "1.0.1"
+name: "Origami Risk"
+description: "Administer RMIS claims, workers' compensation, COI certificates, and EHS audits in Origami."
+vendor:
+  name: "Origami Risk"
+  domains:
+    - "origamirisk.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "risk-management"
+  - "ehs"
+  - "insurance-claims"
+tags:
+  - "origami"
+  - "rmis"
+  - "workers-comp"
+  - "coi"
+docsUrl: "https://docs.origamirisk.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "sunset"
+  sunsetAt: "2026-12-14"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.origamirisk.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

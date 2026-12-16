@@ -19,10 +19,19 @@ from accounts.serializers.contracts import (
 )
 from accounts.services.scope_selection import credential_organization_id
 from accounts.services.workspace_membership import resolve_org_membership
+from tfc.constants.levels import Level
 from tfc.utils.api_contracts import validated_api_request, validated_request
 from tfc.utils.general_methods import GeneralMethods
 
 logger = logging.getLogger(__name__)
+
+
+def _org_role_label(membership: OrganizationMembership) -> str | None:
+    """Return the organization role label derived from the membership level."""
+    if membership.level is not None:
+        label = Level.LEVEL_TO_ORG_STRING.get(membership.level, membership.role)
+        return str(label) if label is not None else None
+    return str(membership.role) if membership.role is not None else None
 
 
 def _validate_uuid(value):
@@ -34,11 +43,18 @@ def _validate_uuid(value):
         return False
 
 
-def _saml_scope_allows(request, organization_id):
-    """Keep SAML sessions inside their signing organization before any write."""
+def _selection_write_refusal(request, organization_id):
+    """Refuse API-key, read-only session, and cross-organization switches before any lookup."""
+    from accounts.authentication import is_support_session
 
-    auth_scope = getattr(request, "auth_scope", None)
-    return auth_scope is None or str(auth_scope.org_id) == str(organization_id)
+    if getattr(request, "org_api_key", None) is not None:
+        return "Organization API keys cannot change the saved organization selection."
+    if is_support_session(request):
+        return "Read-only sessions cannot change the saved organization selection."
+    bound_id = credential_organization_id(request)
+    if bound_id is not None and str(bound_id) != str(organization_id):
+        return "You don't have access to this organization"
+    return None
 
 
 class OrganizationSelectionView(APIView):
@@ -58,10 +74,9 @@ class OrganizationSelectionView(APIView):
         try:
             organization_id = request.validated_data["organization_id"]
 
-            if not _saml_scope_allows(request, organization_id):
-                return self._gm.forbidden_response(
-                    "You don't have access to this organization"
-                )
+            refusal = _selection_write_refusal(request, organization_id)
+            if refusal is not None:
+                return self._gm.forbidden_response(refusal)
 
             try:
                 selected_org = Organization.objects.get(id=organization_id)
@@ -109,7 +124,9 @@ class OrganizationSelectionView(APIView):
                 org = Organization.objects.get(pk=bound_id)
                 membership = resolve_org_membership(user, org)
                 role = (
-                    membership.role if membership else user.get_organization_role(org)
+                    _org_role_label(membership)
+                    if membership
+                    else user.get_organization_role(org)
                 )
                 if role is None:
                     return self._gm.forbidden_response(
@@ -174,7 +191,7 @@ class OrganizationSelectionView(APIView):
                         "id": str(org.id),
                         "name": org.name,
                         "display_name": org.display_name,
-                        "role": membership.role,
+                        "role": _org_role_label(membership),
                         "level": membership.level_or_legacy,
                         "is_selected": str(org.id) == current_org_id,
                     }
@@ -238,10 +255,9 @@ class SwitchOrganizationView(APIView):
         try:
             organization_id = request.validated_data["organization_id"]
 
-            if not _saml_scope_allows(request, organization_id):
-                return self._gm.forbidden_response(
-                    "You don't have access to this organization"
-                )
+            refusal = _selection_write_refusal(request, organization_id)
+            if refusal is not None:
+                return self._gm.forbidden_response(refusal)
 
             try:
                 selected_org = Organization.objects.get(id=organization_id)
@@ -257,7 +273,9 @@ class SwitchOrganizationView(APIView):
 
             # Get user's membership for role info
             membership = user.get_membership(selected_org)
-            org_role = membership.role if membership else user.organization_role
+            org_role = (
+                _org_role_label(membership) if membership else user.organization_role
+            )
             org_level = membership.level_or_legacy if membership else None
 
             # Resolve workspace for this org: the last-used or default workspace
@@ -384,8 +402,11 @@ def get_current_organization(request):
 
     try:
         user = request.user
-        # Use the org resolved by authentication (already handles priority)
-        if hasattr(request, "organization"):
+        bound_id = credential_organization_id(request)
+        if bound_id is not None:
+            selected_org = Organization.objects.filter(pk=bound_id).first()
+            source = "resolved"
+        elif hasattr(request, "organization"):
             selected_org = request.organization
             source = "resolved"
         else:
@@ -412,7 +433,7 @@ def get_current_organization(request):
                 source = "primary"
 
         membership = user.get_membership(selected_org) if selected_org else None
-        if membership is not None:
+        if selected_org is not None and membership is not None:
             return _gm.success_response(
                 {
                     "organization": {
@@ -421,7 +442,7 @@ def get_current_organization(request):
                         "display_name": selected_org.display_name,
                         "ws_enabled": selected_org.ws_enabled,
                     },
-                    "role": membership.role,
+                    "role": _org_role_label(membership),
                     "level": membership.level_or_legacy,
                     "source": source,
                 }

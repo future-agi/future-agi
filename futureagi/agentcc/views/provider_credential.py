@@ -7,12 +7,16 @@ from django.http import Http404
 from django.utils import timezone
 from rest_framework.decorators import action
 from rest_framework.exceptions import NotFound
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import SAFE_METHODS, IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
 from urllib3.exceptions import ReadTimeoutError
 
-from agentcc.models.org_config import AgentccOrgConfig
+from accounts.permissions import RefusesSupportSession
 from agentcc.models.provider_credential import AgentccProviderCredential
+from agentcc.permissions import (
+    GatewaySettingsWritePermissionMixin,
+    IsOrgGatewayAdmin,
+)
 from agentcc.serializers.provider_credential import (
     REENTER_KEY_FOR_DESTINATION,
     AgentccProviderCredentialCreateSerializer,
@@ -31,6 +35,7 @@ from agentcc.services.config_push import (
     error_log_fields,
     extra_config_secret_fallback,
     kept_extra_config_secrets,
+    lock_org_payload,
     measure_org_payload,
     provider_write_error,
     push_org_config,
@@ -40,6 +45,8 @@ from agentcc.services.credential_manager import (
     secret_keys_in,
     without_secret_keys,
 )
+from agentcc.services.guardrail_sync import push_active_org_config
+from agentcc.services.org_config_service import get_or_create_org_config
 from agentcc.services.url_safety import (
     PROVIDER_PRIVATE_URL_ERROR,
     PROVIDER_URL_ERROR,
@@ -48,6 +55,7 @@ from agentcc.services.url_safety import (
     ensure_public_http_url,
     private_provider_urls_allowed,
 )
+from agentcc.views.gateway import _providers_in_scope
 from integrations.services.credentials import CredentialManager
 from tfc.utils.base_viewset import BaseModelViewSetMixinWithUserOrg
 from tfc.utils.general_methods import GeneralMethods
@@ -181,19 +189,59 @@ def _resolve_saved_secrets(instance, data, moves):
     return data, {**decrypted, **migrated}
 
 
-class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
+class AgentccProviderCredentialViewSet(
+    GatewaySettingsWritePermissionMixin, BaseModelViewSetMixinWithUserOrg, ModelViewSet
+):
     permission_classes = [IsAuthenticated]
     serializer_class = AgentccProviderCredentialSerializer
     queryset = AgentccProviderCredential.no_workspace_objects.all()
     _gm = GeneralMethods()
 
-    def get_queryset(self):
-        organization = getattr(self.request, "organization", None)
-        queryset = AgentccProviderCredential.no_workspace_objects.filter(deleted=False)
-        if organization is None:
-            return queryset.none()
+    # Model discovery (fetch_models) stays with the role
+    # GatewaySettingsWritePermissionMixin asks for.
+    _ADMIN_WRITE_ACTIONS = frozenset(
+        {"create", "update", "partial_update", "destroy", "rotate"}
+    )
 
-        queryset = queryset.filter(organization=organization)
+    def get_permissions(self):
+        # Every change needs the organization role
+        # GatewaySettingsWritePermissionMixin asks for, checked first; these
+        # writes also need an organization Owner or Admin. Support sessions
+        # may not perform writes.
+        permissions = list(super().get_permissions())
+        if self.action in self._ADMIN_WRITE_ACTIONS:
+            permissions.append(IsOrgGatewayAdmin())
+        request = getattr(self, "request", None)
+        if request is not None and request.method not in SAFE_METHODS:
+            permissions.append(RefusesSupportSession())
+        return permissions
+
+    def get_queryset(self):
+        """The organization's provider credentials this request's workspace reads.
+
+        A credential with no workspace is an organization-level setting that
+        every member of the organization reads from any workspace. One tagged
+        with a workspace is read only from that workspace. A request with no
+        workspace follows the shared no-workspace rule
+        (``_no_workspace_read_allowed``): an organization Admin or Owner reads
+        every credential of the organization, anyone else reads none.
+
+        Retrieve, update, rotate, destroy and fetch_models look the
+        credential up through this queryset, so they reach the same rows.
+        """
+        if getattr(self.request, "organization", None) is None:
+            return AgentccProviderCredential.no_workspace_objects.none()
+
+        # The same scope the Gateway Providers page lists and edits by name
+        # (gateway.py ``_providers_in_scope``): organization-level rows plus
+        # the request workspace's, or every row for an organization Admin or
+        # Owner with no workspace.
+        queryset = _providers_in_scope(
+            self.request,
+            AgentccProviderCredential.no_workspace_objects.filter(
+                organization=self.request.organization, deleted=False
+            ),
+        )
         provider = self.request.query_params.get("provider_name")
         if provider:
             queryset = queryset.filter(provider_name=provider)
@@ -237,9 +285,17 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
                 deleted=False,
             ).first()
             if existing:
+                name = data["provider_name"]
+                # Provider names are unique within the organization. The update
+                # hint is only for a credential this request reads; one in
+                # another workspace is reported as a name already in use.
+                if self.get_queryset().filter(pk=existing.pk).exists():
+                    return self._gm.bad_request(
+                        f"Provider '{name}' already has a credential. "
+                        "Use PATCH to update or rotate."
+                    )
                 return self._gm.bad_request(
-                    f"Provider '{data['provider_name']}' already has a credential. "
-                    f"Use PATCH to update or rotate."
+                    f"Provider name '{name}' is already in use in this organization."
                 )
             try:
                 ensure_provider_base_url_allowed(data.get("base_url", ""))
@@ -249,9 +305,11 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
             encrypted = CredentialManager.encrypt(data["credentials"])
 
             with transaction.atomic():
+                lock_org_payload(org.id)
                 before = measure_org_payload(org.id)
                 credential = AgentccProviderCredential.no_workspace_objects.create(
                     organization=org,
+                    workspace=getattr(request, "workspace", None),
                     provider_name=data["provider_name"],
                     display_name=data.get("display_name", ""),
                     encrypted_credentials=encrypted,
@@ -295,7 +353,7 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
         re-key that landed after the first read is what gets compared.
         """
         try:
-            return self.get_queryset().select_for_update().get(pk=scoped.pk)
+            return self.get_queryset().select_for_update(of=("self",)).get(pk=scoped.pk)
         except AgentccProviderCredential.DoesNotExist:
             raise NotFound() from None
 
@@ -320,6 +378,7 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
                 return self._gm.bad_request(str(e))
 
             with transaction.atomic():
+                lock_org_payload(scoped.organization_id)
                 instance = self._lock_scoped(scoped)
                 serializer = AgentccProviderCredentialUpdateSerializer(
                     instance, data=request.data
@@ -413,10 +472,13 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
 
     def destroy(self, request, *args, **kwargs):
         try:
-            instance = self.get_object()
-            instance.deleted = True
-            instance.deleted_at = timezone.now()
-            instance.save(update_fields=["deleted", "deleted_at", "updated_at"])
+            scoped = self.get_object()
+            with transaction.atomic():
+                lock_org_payload(scoped.organization_id)
+                instance = self._lock_scoped(scoped)
+                instance.deleted = True
+                instance.deleted_at = timezone.now()
+                instance.save(update_fields=["deleted", "deleted_at", "updated_at"])
             # Never refused: removing a provider only shrinks the config. The
             # push reports it not synced while the organization is still over
             # its size limit, or the last bulk sync left it out.
@@ -442,6 +504,7 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
                 )
 
             with transaction.atomic():
+                lock_org_payload(scoped.organization_id)
                 # Checked on the row as it is now, not as first read, and on
                 # the values as sent: an older mask can end in a space or
                 # line break that trimming would take away.
@@ -517,11 +580,10 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
             if organization is None:
                 return self._gm.bad_request("Organization context is required")
 
-            cred = AgentccProviderCredential.no_workspace_objects.filter(
-                provider_name=provider_name,
-                organization=organization,
-                deleted=False,
-            ).first()
+            # Looked up through get_queryset: a credential this request does
+            # not read (one tagged with another workspace, say) answers as if
+            # none were saved.
+            cred = self.get_queryset().filter(provider_name=provider_name).first()
             if cred:
                 try:
                     decrypted = CredentialManager.decrypt(cred.encrypted_credentials)
@@ -546,6 +608,16 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
                 api_format = cred.api_format
                 api_path_prefix = stated_api_path_prefix(cred.extra_config)
                 saved_models = list(cred.models_list or [])
+
+        if request.data.get("saved_models_only"):
+            if cred is None:
+                msg = (
+                    f"No saved credential found for provider '{provider_name}'."
+                    if provider_name
+                    else "provider_name is required"
+                )
+                return self._gm.bad_request(msg)
+            return self._gm.success_response({"models": saved_models})
 
         requested_base_url = (request.data.get("base_url") or "").rstrip("/")
         requested_format = request.data.get("api_format")
@@ -770,7 +842,7 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
             )
             resp = http.get(
                 url,
-                params={"key": api_key},
+                headers={"x-goog-api-key": api_key},
                 timeout=timeout,
             )
             resp.raise_for_status()
@@ -834,14 +906,9 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
     def _push_config_to_gateway(self, org):
         """Returns True if gateway was updated, False if push failed."""
         try:
-            config = AgentccOrgConfig.no_workspace_objects.filter(
-                organization=org, is_active=True, deleted=False
-            ).first()
-            if not config:
-                config = AgentccOrgConfig.no_workspace_objects.create(
-                    organization=org, version=1, is_active=True
-                )
-            return push_org_config(str(org.id), config)
+            get_or_create_org_config(org)
+            synced, _ = push_active_org_config(org, push_org_config)
+            return synced
         except Exception as e:
             logger.warning(
                 "config_push_failed", org_id=str(org.id), **error_log_fields(e)

@@ -409,7 +409,8 @@ class TestPins:
 
         run = _run(environment)
 
-        moved = {"scenario_count", "runtime", "metadata", "job_id", "run_id"}
+        moved = {"scenario_count", "runtime", "metadata", "job_id", "run_id", "seed"}
+        assert run.payload["seed"] != environment.payload["seed"]
         assert {k: v for k, v in run.payload.items() if k not in moved} == {
             k: v for k, v in environment.payload.items() if k not in moved
         }

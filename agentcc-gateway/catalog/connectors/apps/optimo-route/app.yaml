@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "optimo-route"
+version: "1.0.1"
+name: "OptimoRoute"
+description: "Plan delivery and field-service routes, live tracking links, and proof-of-delivery in OptimoRoute."
+vendor:
+  name: "OptimoRoute"
+  domains:
+    - "optimoroute.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "route-optimization"
+  - "field-service"
+  - "delivery"
+tags:
+  - "optimoroute"
+  - "scheduling"
+  - "pod"
+  - "planning"
+docsUrl: "https://optimoroute.com/api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "sunset"
+  sunsetAt: "2026-12-14"
+sources:
+  - fact: "vendor.domains"
+    url: "https://optimoroute.com/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

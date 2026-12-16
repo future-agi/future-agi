@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "singular-mmp"
+version: "1.0.1"
+name: "Singular"
+description: "Unified marketing ROI analytics combining ad cost aggregation and attribution."
+vendor:
+  name: "Singular Labs"
+  domains:
+    - "singular.net"
+eeCategory: "data"
+group: "other"
+categories:
+  - "marketing-analytics"
+  - "mobile-attribution"
+  - "roi"
+tags:
+  - "singular"
+  - "roi"
+  - "cost-aggregation"
+  - "mmp"
+docsUrl: "https://support.singular.net"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "sunset"
+  sunsetAt: "2026-12-14"
+sources:
+  - fact: "vendor.domains"
+    url: "https://support.singular.net"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

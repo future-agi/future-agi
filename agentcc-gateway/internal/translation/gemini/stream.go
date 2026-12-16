@@ -23,8 +23,22 @@ import (
 // part on the terminal chunk (when finish_reason arrives).
 func (t *Translator) StreamEventsFromCanonical(
 	ctx context.Context,
+	rc *models.RequestContext,
 	chunks <-chan models.StreamChunk,
 ) (<-chan []byte, <-chan error) {
+	return t.StreamEventsFromCanonicalWithProviderErrors(ctx, rc, chunks, nil)
+}
+
+// StreamEventsFromCanonicalWithProviderErrors owns the provider error channel
+// while translating. Forward a failure separately so the caller can drain
+// real events, but never synthesize a function call from an interrupted stream.
+func (t *Translator) StreamEventsFromCanonicalWithProviderErrors(
+	ctx context.Context,
+	rc *models.RequestContext,
+	chunks <-chan models.StreamChunk,
+	providerErrors <-chan error,
+) (<-chan []byte, <-chan error) {
+	redactForCaller := models.CallerRedactor(ctx, rc)
 	outCh := make(chan []byte, 32)
 	errCh := make(chan error, 1)
 
@@ -39,13 +53,32 @@ func (t *Translator) StreamEventsFromCanonical(
 			toolArgs: make(map[int]*toolCallAccum),
 		}
 
+		var providerErr error
 		for {
 			select {
 			case <-ctx.Done():
 				return
+			case err, ok := <-providerErrors:
+				if !ok || err != nil {
+					providerErrors = nil
+					providerErr = err
+				}
 			case chunk, ok := <-chunks:
 				if !ok {
-					// Stream ended — flush any buffered state.
+					// Providers send an error before closing chunks. Check it
+					// here too, in case this select took the close first.
+					select {
+					case providerErr = <-providerErrors:
+					default:
+					}
+					if providerErr != nil {
+						errCh <- providerErr
+						return
+					}
+					if ctx.Err() != nil {
+						return
+					}
+					// Only a clean end can complete the buffered tool call.
 					if events := state.flush(); len(events) > 0 {
 						for _, ev := range events {
 							select {
@@ -61,7 +94,7 @@ func (t *Translator) StreamEventsFromCanonical(
 				events, err := state.handleChunk(chunk)
 				if err != nil {
 					// Emit a Gemini-format error event then stop.
-					errEvent := buildErrorEvent(err)
+					errEvent := buildErrorEvent(redactForCaller, err)
 					select {
 					case outCh <- errEvent:
 					case <-ctx.Done():
@@ -255,9 +288,12 @@ func sseEvent(gr geminiResponse) ([]byte, error) {
 
 // buildErrorEvent converts an error into a Gemini SSE error payload.
 // Format: data: {"error":{"code":...,"message":"...","status":"INTERNAL"}}\n\n
-func buildErrorEvent(err error) []byte {
+func buildErrorEvent(redact func(string) string, err error) []byte {
+	if redact == nil {
+		redact = models.RedactForCaller
+	}
 	code := http.StatusInternalServerError
-	msg := models.RedactForCaller(err.Error())
+	msg := redact(err.Error())
 	status := "INTERNAL"
 
 	// If it's a translation.ErrNotImplemented, use 501.
@@ -276,4 +312,3 @@ func buildErrorEvent(err error) []byte {
 	b, _ := json.Marshal(resp)
 	return []byte(fmt.Sprintf("data: %s\n\n", string(b)))
 }
-

@@ -606,7 +606,10 @@ class TestOrchestratorToolAllowList:
         allowed = orch._allowed_tool_names()
         assert {"search_kb", "get_feedback_examples", "call_mcp_tool"} <= allowed
 
-        with patch("model_hub.utils.kb_indexer.KBIndexer") as mock_kb:
+        with (
+            patch("tfc.utils.storage.resolve_owned_kb_id", return_value=kb_id),
+            patch("model_hub.utils.kb_indexer.KBIndexer") as mock_kb,
+        ):
             mock_kb.return_value.search.return_value = [{"chunk_text": "policy"}]
             kb_res = orch._execute_tool(
                 "search_kb", {"query": "policy", "kb_id": kb_id}

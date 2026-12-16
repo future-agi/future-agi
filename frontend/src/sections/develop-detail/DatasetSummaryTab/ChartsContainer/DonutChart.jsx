@@ -3,6 +3,7 @@ import { chartAxisColors } from "src/theme/data-colors";
 import PropTypes from "prop-types";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import ReactApexChart from "react-apexcharts";
+import { escapeHtml } from "src/sections/dashboards/widgetUtils";
 import { generateAllColors } from "src/sections/projects/ChartsView/common";
 import { palette } from "src/theme/palette";
 import CompareDatasetSummaryIcon from "../CompareDatasetSummaryIcon";
@@ -38,7 +39,7 @@ const getDefaultOptions = (isDark, axis) => ({
       const color = opts.w.globals.colors[opts.seriesIndex];
       const value = opts.w.globals.seriesPercent[opts.seriesIndex];
       const percentage = value?.[0]?.toFixed(0);
-      return `<span style="font-size: 16px;display:flex;gap:8px;align-items: center;"><span style="width: 16px; height: 16px; background-color: ${color}"></span> <span>${seriesName}</span><span>${percentage}%</span></span>`;
+      return `<span style="font-size: 16px;display:flex;gap:8px;align-items: center;"><span style="width: 16px; height: 16px; background-color: ${escapeHtml(color)}"></span> <span>${escapeHtml(seriesName)}</span><span>${escapeHtml(percentage)}%</span></span>`;
     },
   },
 });
@@ -123,7 +124,7 @@ const DonutChart = ({
               />
               {item.name}
               <TotalRowCount
-                value={item.totalCells}
+                value={item.total_cells}
                 sx={{ marginTop: "4px" }}
               />
             </Button>
@@ -163,7 +164,7 @@ const DonutChart = ({
               {/* {headerValue.map((item) => `${item} ${(headerData?.average[item])?.toFixed(0)}%`).join(", ")} */}
             </Typography>
             {visibleSeries?.length === 1 && (
-              <TotalRowCount value={visibleSeries?.[0]?.totalCells} />
+              <TotalRowCount value={visibleSeries?.[0]?.total_cells} />
             )}
           </Box>
           <CustomLegend />

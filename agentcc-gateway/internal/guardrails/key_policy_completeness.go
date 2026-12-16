@@ -150,6 +150,7 @@ func (p *GuardrailPlugin) AdmitSelectedOperation(ctx context.Context, rc *models
 			}
 		}
 	}
+	p.pinRequiredSnapshot(rc, orgID)
 	return nil
 }
 

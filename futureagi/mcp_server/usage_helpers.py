@@ -5,6 +5,7 @@ import uuid
 
 import structlog
 
+from mcp_server.exceptions import SessionRevokedError
 from mcp_server.models.connection import MCPConnection
 from mcp_server.models.session import MCPSession
 from mcp_server.models.tool_config import MCPToolGroupConfig
@@ -14,24 +15,137 @@ from tfc.ee_gating import FeatureUnavailable, check_ee_feature
 logger = structlog.get_logger(__name__)
 
 
-def get_or_create_connection(user, organization, workspace):
-    """Get or create an MCPConnection for the given user + workspace."""
-    connection, _ = MCPConnection.no_workspace_objects.get_or_create(
-        user=user,
-        workspace=workspace,
-        deleted=False,
-        defaults={"organization": organization, "connection_mode": "stdio"},
+class MCPConnectionOrganizationConflictError(ValueError):
+    """Raised when a (user, workspace) MCPConnection belongs to another organization."""
+
+
+def get_or_create_connection(user, organization, workspace, *, connection_mode="stdio"):
+    """Get or create an MCPConnection for the given user, organization, and workspace.
+
+    When ``workspace`` is set, looks up by the same ``(user, workspace)`` key as
+    ``unique_mcp_connection_per_user_workspace`` so a row belonging to another
+    organization raises ``MCPConnectionOrganizationConflictError`` rather than
+    colliding with an unhandled ``IntegrityError``.
+    """
+    from django.db import IntegrityError, transaction
+
+    if workspace is None:
+        lookup = {
+            "user": user,
+            "organization": organization,
+            "workspace__isnull": True,
+            "deleted": False,
+        }
+    else:
+        lookup = {
+            "user": user,
+            "workspace": workspace,
+            "deleted": False,
+        }
+
+    connection = (
+        MCPConnection.no_workspace_objects.filter(**lookup)
+        .order_by("created_at", "pk")
+        .first()
     )
-    MCPToolGroupConfig.no_workspace_objects.get_or_create(connection=connection)
+    if connection is None:
+        try:
+            with transaction.atomic():
+                connection = MCPConnection.no_workspace_objects.create(
+                    user=user,
+                    organization=organization,
+                    workspace=workspace,
+                    connection_mode=connection_mode,
+                )
+        except IntegrityError:
+            connection = (
+                MCPConnection.no_workspace_objects.filter(**lookup)
+                .order_by("created_at", "pk")
+                .first()
+            )
+            if connection is None:
+                raise
+    if workspace is not None and connection.organization_id != organization.id:
+        raise MCPConnectionOrganizationConflictError(
+            "MCPConnection for this user and workspace belongs to another organization"
+        )
+    try:
+        with transaction.atomic():
+            MCPToolGroupConfig.no_workspace_objects.get_or_create(connection=connection)
+    except IntegrityError:
+        MCPToolGroupConfig.no_workspace_objects.get(connection=connection)
     return connection
+
+
+STREAMABLE_HTTP_REUSE_WINDOW_MINUTES = 30
+
+
+def _parse_session_uuid(session_id) -> uuid.UUID | None:
+    if session_id is None:
+        return None
+    if isinstance(session_id, uuid.UUID):
+        return session_id
+    try:
+        return uuid.UUID(str(session_id))
+    except (TypeError, ValueError):
+        return None
+
+
+def _has_recently_revoked_http_session(connection, *, now=None) -> bool:
+    """Return whether the latest streamable_http session was revoked in-window."""
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    resolved_now = timezone.now() if now is None else now
+    cutoff = resolved_now - timedelta(minutes=STREAMABLE_HTTP_REUSE_WINDOW_MINUTES)
+    sessions = MCPSession.objects.filter(
+        connection=connection,
+        transport="streamable_http",
+    )
+    if sessions.filter(status="active", last_activity_at__gte=cutoff).exists():
+        return False
+    latest = sessions.order_by("-started_at", "-pk").first()
+    if latest is None or latest.status != "revoked":
+        return False
+    revoked_at = latest.ended_at or latest.last_activity_at
+    return bool(revoked_at >= cutoff)
+
+
+def is_session_revoked(connection, session_id=None, *, transport="stdio") -> bool:
+    """Return whether a tool call targets a revoked MCPSession for ``connection``.
+
+    Explicitly naming a revoked ``session_id`` for ``connection`` is always
+    refused. For stateless ``streamable_http`` calls without a ``session_id``,
+    a recently revoked latest HTTP session within the reuse window is refused
+    rather than silently replaced. Omitting ``session_id`` on ``stdio`` starts
+    a fresh session under normal authorization.
+    """
+    parsed_id = _parse_session_uuid(session_id)
+    if parsed_id is not None:
+        return MCPSession.objects.filter(
+            pk=parsed_id,
+            connection=connection,
+            status="revoked",
+        ).exists()
+    if transport == "streamable_http":
+        return _has_recently_revoked_http_session(connection)
+    return False
 
 
 def get_or_create_session(connection, session_id=None, transport="stdio"):
     """Get or create an MCPSession.
 
-    For stateless transports (streamable_http), reuses the most recent active
-    session for the same connection instead of creating a new one per request.
-    A session is considered "current" if it was active in the last 30 minutes.
+    Explicitly naming a revoked session for ``connection`` raises
+    ``SessionRevokedError`` rather than reusing or silently replacing it.
+    Omitting ``session_id`` on ``stdio`` starts a new session under normal
+    authorization because session revocation invalidates that session ID, not
+    its connection or credential.
+
+    For stateless transports (``streamable_http``), reuses the most recent
+    active session for the same connection within the 30-minute reuse window
+    and raises ``SessionRevokedError`` if the latest HTTP session was revoked
+    within that window rather than silently creating a replacement.
     """
     from datetime import timedelta
 
@@ -40,8 +154,19 @@ def get_or_create_session(connection, session_id=None, transport="stdio"):
     from django.db.models.functions import Greatest
     from django.utils import timezone
 
+    parsed_id = _parse_session_uuid(session_id)
+    if (
+        parsed_id is not None
+        and MCPSession.objects.filter(
+            pk=parsed_id,
+            connection=connection,
+            status="revoked",
+        ).exists()
+    ):
+        raise SessionRevokedError("Session has been revoked")
+
     sessions = MCPSession.objects.filter(connection=connection, transport=transport)
-    session = sessions.filter(pk=session_id).first() if session_id else None
+    session = sessions.filter(pk=parsed_id).first() if parsed_id else None
     if transport != "streamable_http":
         if session:
             if session.status == "disconnected":
@@ -54,7 +179,7 @@ def get_or_create_session(connection, session_id=None, transport="stdio"):
         return session
 
     now = timezone.now()
-    cutoff = now - timedelta(minutes=30)
+    cutoff = now - timedelta(minutes=STREAMABLE_HTTP_REUSE_WINDOW_MINUTES)
     active = sessions.filter(status="active")
     reusable = active.filter(last_activity_at__gte=cutoff)
     with transaction.atomic():
@@ -87,6 +212,10 @@ def get_or_create_session(connection, session_id=None, transport="stdio"):
         ):
             recent.last_activity_at = max(recent.last_activity_at, now)
             return recent
+        if parsed_id is None and _has_recently_revoked_http_session(
+            connection, now=now
+        ):
+            raise SessionRevokedError("Session has been revoked")
         return _create_session(connection, transport)
 
 
@@ -256,7 +385,7 @@ def record_usage(session, tool_name, tool_group, params, status, error_msg, late
         error_msg = (
             "Tool call failed; credential-bearing details omitted from audit log."
         )
-    MCPUsageRecord.objects.create(
+    record = MCPUsageRecord.objects.create(
         session=session,
         organization=session.organization,
         workspace=session.workspace,
@@ -268,6 +397,34 @@ def record_usage(session, tool_name, tool_group, params, status, error_msg, late
         error_message=error_msg,
         latency_ms=latency_ms,
     )
+    org_id = getattr(session, "organization_id", None)
+    if org_id and status != "rate_limited":
+        try:
+            from uuid import NAMESPACE_URL, uuid5
+
+            from ee.usage.schemas.event_types import V2BillingEventType
+            from ee.usage.schemas.events import UsageEvent
+            from ee.usage.services.emitter import emit
+
+            emit(
+                UsageEvent(
+                    event_id=str(uuid5(NAMESPACE_URL, f"mcp:usage:{record.id}")),
+                    org_id=str(org_id),
+                    event_type=V2BillingEventType.MCP_BYO_CALLS.value,
+                    amount=1,
+                    properties={
+                        "source": "mcp_server",
+                        "tool_name": str(tool_name or ""),
+                        "tool_group": str(tool_group or ""),
+                        "workspace_id": str(getattr(session, "workspace_id", "") or ""),
+                        "status": str(status or ""),
+                    },
+                )
+            )
+        except ImportError:
+            pass
+        except Exception:  # noqa: BLE001 - metering emission must never break MCP tool calls
+            logger.debug("mcp_usage_event_emit_failed", exc_info=True)
 
 
 def update_session_counters(session, is_error: bool):

@@ -17,8 +17,9 @@ import json
 import logging
 import math
 import re
+from collections.abc import Mapping
 from datetime import UTC, date, datetime, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 from django.conf import settings
@@ -57,6 +58,7 @@ from tracer.services.clickhouse.query_builders.filters import (
     resolve_annotation_label_output_type,
     resolve_boolean_meta_value,
     resolve_eval_filter_metadata,
+    thumbs_vote_sql_expr,
 )
 from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
     _validate_attribute_key,
@@ -64,13 +66,20 @@ from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
 )
 from tracer.services.clickhouse.trace_project_scope import (
     latest_live_project_traces_sql,
-    latest_live_trace_projects_sql,
 )
 from tracer.services.clickhouse.v2.id_remap_sql import (
     NIL_UUID,
     bounded_survivor_map_subquery,
     resolved_id_expr,
 )
+from tracer.services.clickhouse.value_recording_gate import (
+    decide_url_values,
+    value_holds_a_url,
+)
+
+if TYPE_CHECKING:
+    from tracer.services.clickhouse.read_budget import ReadDeadline
+    from tracer.services.simulation_recordings import EvidenceExecute
 
 logger = logging.getLogger(__name__)
 
@@ -119,10 +128,19 @@ def _usage_eval_project_expr() -> str:
     return f"toUUIDOrZero({_SOURCE_PROJECT_EXPR})"
 
 
-def _usage_eval_latest_projection(alias: str, *, include_config: bool = False) -> str:
+def _usage_eval_latest_projection(
+    alias: str, *, include_config: bool = False, presence_type: str | None = None
+) -> str:
     columns = _USAGE_EVAL_LATEST_COLUMNS + (("config",) if include_config else ())
     expressions = [f"{alias}.{column}" for column in columns]
     expressions.append(f"{_usage_eval_project_expr()} AS eval_project_id")
+    if presence_type:
+        # The materialized score defaults to zero. Carry only the typed
+        # presence bit with the same winning row, never the full config.
+        present = eval_output_presence_expr(
+            f"JSONExtractString({alias}.config), 'output', 'output'", presence_type
+        )
+        expressions.append(f"toUInt8({present}) AS eval_output_present")
     return ",\n                        ".join(expressions)
 
 
@@ -435,6 +453,42 @@ class InvalidMetricCombinationError(ValueError):
     """
 
 
+DISTRIBUTION_QUERY_MODE = "distribution"
+DISTRIBUTION_BUCKET_COUNT = 10
+
+
+def _distribution_edge(low: float, high: float, index: int) -> float:
+    """Interior bucket edge; the SQL below compares scores to this same formula."""
+    n = DISTRIBUTION_BUCKET_COUNT
+    return (low * (n - index) + high * index) / n
+
+
+def _eval_score_distribution_sql(score_expr: str, body: str) -> str:
+    """Bucket one scan of ``body`` into equal-width score buckets over min..max.
+
+    Bucket -1 holds rows with no numeric score, so all buckets together equal
+    the time-series ``count()`` over the same FROM/JOIN/WHERE text. A score's
+    bucket is the number of interior edges it reaches, so it always sits in
+    [edge_i, edge_i+1) of the edges the formatter reports (last bucket closed).
+    """
+    n = DISTRIBUTION_BUCKET_COUNT
+    edges_reached = " + ".join(
+        f"(dist_score >= (dist_lo * {n - i} + dist_hi * {i}) / {n})"
+        for i in range(1, n)
+    )
+    return (
+        "SELECT bucket_index, any(dist_lo) AS score_min, any(dist_hi) AS score_max, "
+        "sum(dist_rows) AS value\nFROM (\n"
+        "SELECT dist_rows, dist_lo, dist_hi, multiIf(dist_score IS NULL, -1, "
+        f"dist_hi = dist_lo, 0, toInt64({edges_reached})) AS bucket_index\nFROM (\n"
+        "SELECT dist_score, dist_rows, min(dist_score) OVER () AS dist_lo, "
+        "max(dist_score) OVER () AS dist_hi\nFROM (\n"
+        f"SELECT {score_expr} AS dist_score, count() AS dist_rows\n{body}"
+        "GROUP BY dist_score\n) AS eval_scores\n) AS eval_score_bounds\n"
+        ") AS eval_score_buckets\nGROUP BY bucket_index\nORDER BY bucket_index"
+    )
+
+
 FILTER_OPERATORS: dict[str, str] = {
     "less_than": "< %({prefix}{idx}_val)s",
     "greater_than": "> %({prefix}{idx}_val)s",
@@ -532,6 +586,26 @@ _ID_RESOLVED_NAMES = frozenset(
 
 _USER_DIMENSION_NAMES = frozenset({"user_count", "user", "user_id_type"})
 _SESSION_DIMENSION_NAMES = frozenset({"session_count", "session"})
+_NON_EMPTY_END_USER_PREDICATE = (
+    f"(isNotNull(end_user_id) AND end_user_id != toUUID('{NIL_UUID}'))"
+)
+
+
+def _is_missing_user_breakdown(
+    raw_value: object,
+    user_indices: tuple[int, ...],
+    breakdown_count: int,
+) -> bool:
+    """Return True when a user breakdown value represents an unset user."""
+    if raw_value is None:
+        return True
+    rendered = str(raw_value)
+    if breakdown_count == 1:
+        return rendered in ("", NIL_UUID)
+    parts = rendered.split(" / ")
+    return len(parts) == breakdown_count and any(
+        parts[idx] in ("", NIL_UUID) for idx in user_indices
+    )
 
 
 # ClickHouse omits materialized columns from sp.*. The current dashboard
@@ -2007,7 +2081,11 @@ class DashboardQueryBuilder:
 
     @staticmethod
     def _eval_primary_source(
-        scope_column: str, bucket_fn: str, *, cross_eval: bool
+        scope_column: str,
+        bucket_fn: str,
+        *,
+        cross_eval: bool,
+        presence_type: str | None = None,
     ) -> str:
         key = _USAGE_EVAL_STORAGE_KEY
         if scope_column == "workspace_id":
@@ -2034,7 +2112,7 @@ class DashboardQueryBuilder:
         return f"""(
             SELECT usage_main_latest.*
             FROM (
-                SELECT {_usage_eval_latest_projection("usage_main_scan")}
+                SELECT {_usage_eval_latest_projection("usage_main_scan", presence_type=presence_type)}
                 {version_source}
                 ORDER BY usage_main_scan._peerdb_version DESC
                 LIMIT 1 BY {key}
@@ -2058,7 +2136,13 @@ class DashboardQueryBuilder:
         )"""
 
     def _cross_eval_bucket_join(
-        self, alias: str, param_key: str, bucket_fn: str, scope_column: str
+        self,
+        alias: str,
+        param_key: str,
+        bucket_fn: str,
+        scope_column: str,
+        *,
+        presence_type: str | None = None,
     ) -> str:
         unit = self.granularity if self.granularity in GRANULARITY_TO_CH else "day"
         interval = f"INTERVAL 1 {unit.upper()}"
@@ -2090,14 +2174,18 @@ class DashboardQueryBuilder:
         visible = _visible_trace_keys(
             "SELECT toUUIDOrZero(target_trace) FROM companion_targets"
         )
+        presence_field = f", {latest}.eval_output_present" if presence_type else ""
+        selected_presence = (
+            "selected_result.4 AS eval_output_present," if presence_type else ""
+        )
         attempts = f"""
             SELECT {latest}_visible.owner_project_id AS owner_project,
                    {latest}.eval_trace_id AS companion_trace,
                    {latest}.created_at AS completed_at, {latest}.id AS attempt_id,
                    tuple({latest}.eval_project_id, {latest}.eval_score,
-                         {latest}.eval_output_str) AS result
+                         {latest}.eval_output_str{presence_field}) AS result
             FROM (
-                SELECT {_usage_eval_latest_projection(scan)}
+                SELECT {_usage_eval_latest_projection(scan, presence_type=presence_type)}
                 FROM usage_apicalllog AS {scan}
                 PREWHERE ({key}) IN ({candidate_keys})
                 ORDER BY {scan}._peerdb_version DESC
@@ -2121,7 +2209,8 @@ class DashboardQueryBuilder:
                    argMin(timeline.winner, probe.pad_days) AS selected_result,
                    selected_result.1 AS eval_project_id,
                    selected_result.2 AS eval_score,
-                   selected_result.3 AS eval_output_str, toUInt8(1) AS eval_matched
+                   selected_result.3 AS eval_output_str, {selected_presence}
+                   toUInt8(1) AS eval_matched
             FROM (
                 SELECT target_project, target_trace, target_bucket, pad_days,
                        toDateTime(target_bucket) - toIntervalDay(pad_days) AS lo,
@@ -2174,6 +2263,20 @@ class DashboardQueryBuilder:
             LIMIT 1 BY s.project_id, s.trace_id
         """
 
+    def _eval_filter_output_type(self, item: dict, template_id: str) -> str:
+        """Resolve canonical leaves from the template, keeping legacy defaults."""
+        output_type = item.get("output_type")
+        if not output_type and _leaf_carries_canonical_filter(item):
+            output_type = resolve_eval_filter_metadata(
+                template_id, self.project_ids
+            ).output_type
+        resolved = str(output_type or "SCORE").upper()
+        if resolved not in ("SCORE", "PASS_FAIL", "CHOICE", "CHOICES"):
+            raise InvalidMetricCombinationError(
+                f"Unsupported eval filter output type: {resolved}"
+            )
+        return resolved
+
     def _build_eval_metric_query(
         self,
         metric: dict,
@@ -2220,10 +2323,14 @@ class DashboardQueryBuilder:
             "true_rate": f"countIf({_is_pass}) / nullIf(count(), 0)",
         }
 
-        if aggregation in _EVAL_AGGREGATIONS:
+        if output_type in ("CHOICE", "CHOICES"):
+            agg_expr = (
+                "uniqExactIf(e.eval_output_str, e.eval_output_str != '')"
+                if aggregation == "count_distinct"
+                else "count()"
+            )
+        elif aggregation in _EVAL_AGGREGATIONS:
             agg_expr = _EVAL_AGGREGATIONS[aggregation]
-        elif output_type in ("CHOICE", "CHOICES"):
-            agg_expr = "count()"
         else:
             if output_type == "PASS_FAIL":
                 col_expr = _unified_score
@@ -2265,6 +2372,7 @@ class DashboardQueryBuilder:
         joins = []
         need_spans_join = False
         companion_aliases: dict[str, str] = {}
+        presence_types: dict[str, str] = {}
 
         _trace_id_expr = "e.eval_trace_id"
 
@@ -2299,6 +2407,20 @@ class DashboardQueryBuilder:
                     + _eval_source_bucket_expr(exclude="project")
                     + ")"
                 )
+            elif bd_type == "system_metric" and bd_name == "user":
+                need_spans_join = True
+                if "ifNull(s.span_matched, 0) = 1" not in where_parts:
+                    where_parts.append("ifNull(s.span_matched, 0) = 1")
+                user_predicate = _prefix_spans_columns(_NON_EMPTY_END_USER_PREDICATE)
+                if user_predicate not in where_parts:
+                    where_parts.append(user_predicate)
+                raw_user_expr = (
+                    self._breakdown_column_expression("user")
+                    or SYSTEM_METRICS["user"][1]
+                )
+                span_expr = self._qualify_span_expression(raw_user_expr, "s")
+                bd_expr = f"toString({span_expr})"
+
             elif bd_name in SYSTEM_METRICS:
                 need_spans_join = True
                 span_expr = self._system_metric_expression(bd_name, alias="s")
@@ -2435,14 +2557,34 @@ class DashboardQueryBuilder:
                 )
                 continue
 
+            if f_type == "annotation_metric":
+                clauses, bindings = self._build_subquery_filters(
+                    [{**f, "metric_type": f_type, "metric_name": f_name}],
+                    params,
+                    f"eval_ann_{i}_",
+                    project_id_expr="e.eval_project_id",
+                    trace_id_expr="e.eval_trace_id",
+                )
+                where_parts.extend(clauses)
+                params.update(bindings)
+                continue
+
+            is_range = op in ("between", "not_between")
+            op = {"is_null": "is_not_set", "is_not_null": "is_set"}.get(op, op)
+            is_presence = op in ("is_set", "is_not_set")
             op_symbol = _get_operator_symbol(op)
-            if not op_symbol:
+            if not op_symbol and not is_range and not is_presence:
+                raise InvalidMetricCombinationError(
+                    f"Unsupported eval dashboard filter operation: {op}"
+                )
+            if is_presence and f_type != "eval_metric":
+                # Legacy no-value span filters have no scalar operand. The
+                # canonical attribute and presence adapters ran above.
                 continue
 
             val_key = f"_evf_{i}_val"
 
             if f_type == "system_metric" and f_name.lower() in SYSTEM_METRICS:
-                filter_on_span = True
                 metric_key = f_name.lower()
                 string_expression = self._string_filter_column_expression(metric_key)
                 span_expr = (
@@ -2450,18 +2592,39 @@ class DashboardQueryBuilder:
                     if string_expression is not None
                     else self._system_metric_expression(metric_key, alias="s")
                 )
-                where_parts.append(f"{span_expr} {op_symbol} %({val_key})s")
-                params[val_key] = (
-                    _coerce_string_filter_value(val, op)
-                    if string_expression is not None
-                    else _coerce_filter_value(val, op)
-                )
+                if is_range:
+                    filter_on_span = True
+                    lo_key = f"_evf_{i}_lo"
+                    hi_key = f"_evf_{i}_hi"
+                    params[lo_key], params[hi_key] = _eval_range_bounds(
+                        f, val, numeric=string_expression is None
+                    )
+                    negation = "NOT " if op == "not_between" else ""
+                    where_parts.append(
+                        f"{span_expr} {negation}BETWEEN %({lo_key})s AND %({hi_key})s"
+                    )
+                else:
+                    filter_on_span = True
+                    where_parts.append(f"{span_expr} {op_symbol} %({val_key})s")
+                    params[val_key] = (
+                        _coerce_string_filter_value(val, op)
+                        if string_expression is not None
+                        else _coerce_filter_value(val, op)
+                    )
 
             elif f_type == "system_metric" and f_name.lower() in EVAL_SOURCE_DIMENSIONS:
+                if is_range:
+                    raise InvalidMetricCombinationError(
+                        f"Unsupported eval dashboard filter operation: {op}"
+                    )
                 where_parts.append(f"e.source {op_symbol} %({val_key})s")
                 params[val_key] = _coerce_string_filter_value(val, op)
 
             elif f_type == "system_metric" and f_name.lower() == EVAL_DATASET_DIMENSION:
+                if is_range:
+                    raise InvalidMetricCombinationError(
+                        f"Unsupported eval dashboard filter operation: {op}"
+                    )
                 positive_op = _NEGATED_TO_POSITIVE_OPERATORS.get(op, op)
                 membership = "IN" if positive_op == op else "NOT IN"
                 # Deleted datasets stay matchable: their eval rows outlive them.
@@ -2481,47 +2644,58 @@ class DashboardQueryBuilder:
                 )
 
             elif f_type == "eval_metric":
-                ev_tid = f_name
-                ev_tid = self._resolve_eval_template_identity(f, ev_tid)
-                f_out_type = (f.get("output_type") or "SCORE").upper()
-
-                if ev_tid == eval_template_id:
-                    if f_out_type == "PASS_FAIL":
-                        eval_col = eval_pass_fail_label_expr(
-                            "e.eval_score", "e.eval_output_str"
-                        )
-                        where_parts.append(f"{eval_col} {op_symbol} %({val_key})s")
-                        params[val_key] = _coerce_pass_fail_filter_value(val, op)
-                    elif f_out_type in ("CHOICE", "CHOICES"):
-                        where_parts.append(
-                            f"e.eval_output_str {op_symbol} %({val_key})s"
-                        )
-                        params[val_key] = _coerce_string_filter_value(val, op)
-                    else:
-                        where_parts.append(f"e.eval_score {op_symbol} %({val_key})s")
-                        params[val_key] = _coerce_filter_value(val, op)
-                else:
+                ev_tid = self._resolve_eval_template_identity(f, f_name)
+                f_out_type = self._eval_filter_output_type(f, ev_tid)
+                ev_alias = "e"
+                if ev_tid != eval_template_id:
                     ev_alias = companion_aliases.setdefault(ev_tid, f"ev_f{i}")
-                    where_parts.append(f"ifNull({ev_alias}.eval_matched, 0) = 1")
-                    if f_out_type == "PASS_FAIL":
-                        ev_col = eval_pass_fail_label_expr(
-                            f"{ev_alias}.eval_score", f"{ev_alias}.eval_output_str"
+                    if op != "is_not_set":
+                        where_parts.append(f"ifNull({ev_alias}.eval_matched, 0) = 1")
+
+                if is_presence or f_out_type == "SCORE":
+                    if presence_types.setdefault(ev_alias, f_out_type) != f_out_type:
+                        raise InvalidMetricCombinationError(
+                            "Conflicting output types for the same eval filter"
                         )
-                        where_parts.append(f"{ev_col} {op_symbol} %({val_key})s")
-                        params[val_key] = _coerce_pass_fail_filter_value(val, op)
-                    elif f_out_type in ("CHOICE", "CHOICES"):
-                        ev_col = f"{ev_alias}.eval_output_str"
-                        where_parts.append(f"{ev_col} {op_symbol} %({val_key})s")
-                        params[val_key] = _coerce_string_filter_value(val, op)
-                    else:
-                        ev_col = f"{ev_alias}.eval_score"
-                        where_parts.append(f"{ev_col} {op_symbol} %({val_key})s")
-                        params[val_key] = _coerce_filter_value(val, op)
+                    present = 0 if op == "is_not_set" else 1
+                    where_parts.append(
+                        f"ifNull({ev_alias}.eval_output_present, 0) = {present}"
+                    )
+                    if is_presence:
+                        continue
+
+                if is_range:
+                    if f_out_type != "SCORE":
+                        raise InvalidMetricCombinationError(
+                            "Range filters require numeric eval output"
+                        )
+                    lo_key = f"_evf_{i}_lo"
+                    hi_key = f"_evf_{i}_hi"
+                    params[lo_key], params[hi_key] = _eval_range_bounds(
+                        f, val, numeric=True
+                    )
+                    negation = "NOT " if op == "not_between" else ""
+                    where_parts.append(
+                        f"{ev_alias}.eval_score {negation}BETWEEN %({lo_key})s "
+                        f"AND %({hi_key})s"
+                    )
+                    continue
+                if f_out_type == "PASS_FAIL":
+                    ev_col = eval_pass_fail_label_expr(
+                        f"{ev_alias}.eval_score", f"{ev_alias}.eval_output_str"
+                    )
+                    params[val_key] = _coerce_pass_fail_filter_value(val, op)
+                elif f_out_type in ("CHOICE", "CHOICES"):
+                    ev_col = f"{ev_alias}.eval_output_str"
+                    params[val_key] = _coerce_string_filter_value(val, op)
+                else:
+                    ev_col = f"{ev_alias}.eval_score"
+                    params[val_key] = _coerce_numeric_filter_operand(
+                        val, op, *_filter_leaf_identity(f)
+                    )
+                where_parts.append(f"{ev_col} {op_symbol} %({val_key})s")
 
             elif f_type == "custom_attribute":
-                filter_on_span = True
-                key_param = f"_evf_{i}_attr_key"
-                params[key_param] = _validate_attribute_key(f_name)
                 attr_type = f.get("attribute_type", "string")
                 if attr_type == "number":
                     attr_map = "span_attr_num"
@@ -2529,14 +2703,31 @@ class DashboardQueryBuilder:
                     attr_map = "span_attr_bool"
                 else:
                     attr_map = "span_attr_str"
-                where_parts.append(
-                    f"s.{attr_map}[%({key_param})s] {op_symbol} %({val_key})s"
-                )
-                params[val_key] = (
-                    _coerce_string_filter_value(val, op)
-                    if attr_type not in ("number", "boolean")
-                    else _coerce_filter_value(val, op)
-                )
+                key_param = f"_evf_{i}_attr_key"
+                filter_on_span = True
+                params[key_param] = _validate_attribute_key(f_name)
+                if attr_type == "number":
+                    where_parts.append(f"mapContains(s.{attr_map}, %({key_param})s)")
+                if is_range:
+                    lo_key = f"_evf_{i}_lo"
+                    hi_key = f"_evf_{i}_hi"
+                    params[lo_key], params[hi_key] = _eval_range_bounds(
+                        f, val, numeric=attr_type in ("number", "boolean")
+                    )
+                    negation = "NOT " if op == "not_between" else ""
+                    where_parts.append(
+                        f"s.{attr_map}[%({key_param})s] {negation}BETWEEN "
+                        f"%({lo_key})s AND %({hi_key})s"
+                    )
+                else:
+                    where_parts.append(
+                        f"s.{attr_map}[%({key_param})s] {op_symbol} %({val_key})s"
+                    )
+                    params[val_key] = (
+                        _coerce_string_filter_value(val, op)
+                        if attr_type not in ("number", "boolean")
+                        else _coerce_filter_value(val, op)
+                    )
 
         if filter_on_span:
             where_parts.append("ifNull(s.span_matched, 0) = 1")
@@ -2584,13 +2775,20 @@ class DashboardQueryBuilder:
             params[param_key] = ev_tid
             joins.append(
                 self._cross_eval_bucket_join(
-                    ev_alias, param_key, bucket_fn, scope_column
+                    ev_alias,
+                    param_key,
+                    bucket_fn,
+                    scope_column,
+                    presence_type=presence_types.get(ev_alias),
                 )
             )
 
         join_str = "\n".join(joins)
         eval_source = self._eval_primary_source(
-            scope_column, bucket_fn, cross_eval=bool(companion_aliases)
+            scope_column,
+            bucket_fn,
+            cross_eval=bool(companion_aliases),
+            presence_type=presence_types.get("e"),
         )
         with_clause = ""
         if companion_aliases:
@@ -2607,11 +2805,25 @@ class DashboardQueryBuilder:
                   AND eval_project_id != toUUID('{NIL_UUID}')
             ) AS companion_target_rows
 """
+        # Shared verbatim by both modes so their populations cannot drift.
+        body = (
+            f"FROM {eval_source} AS e\n{join_str}\nWHERE {' AND '.join(where_parts)}\n"
+        )
+        if self.config.get("query_mode") == DISTRIBUTION_QUERY_MODE:
+            if (
+                output_type not in ("SCORE", "NUMERIC")
+                or aggregation != "count"
+                or bd_exprs
+            ):
+                raise InvalidMetricCombinationError(
+                    "Score distributions need one numeric eval, count, no breakdowns."
+                )
+            # Companion joins in the body read companion_target_rows.
+            return with_clause + _eval_score_distribution_sql(col_expr, body), params
+
         query = (
             f"{with_clause}SELECT {', '.join(select_parts)}\n"
-            f"FROM {eval_source} AS e\n"
-            f"{join_str}\n"
-            f"WHERE {' AND '.join(where_parts)}\n"
+            f"{body}"
             f"GROUP BY {', '.join(group_parts)}\n"
             f"ORDER BY {', '.join(order_parts)}"
         )
@@ -2679,10 +2891,10 @@ class DashboardQueryBuilder:
             # Categorical: count rows (each row = one annotation)
             agg_expr = "count()"
         elif output_type == "thumbs_up_down":
-            # Stored as {"value": "up"|"down"} — percentage of "up".
-            # countIf already skips NULL/missing rows, but we still want
-            # the denominator to exclude rows where the key is absent.
-            col_expr = "JSONExtract(a.value, 'value', 'Nullable(String)')"
+            # Stored as {"value": "up"|"down"|true|false} or bare true|false —
+            # percentage of "up". Reuse the shared filter vote expression so
+            # JSON-boolean votes count the same way as dashboard/trace filters.
+            col_expr = thumbs_vote_sql_expr("a.value")
             agg_expr = (
                 f"countIf({col_expr} = 'up') * 100.0 / "
                 f"greatest(countIf({col_expr} IS NOT NULL), 1)"
@@ -3038,14 +3250,15 @@ class DashboardQueryBuilder:
             scope_keyword = "WHERE" if derived_source else "PREWHERE"
             predicate_keyword = "AND" if derived_source else "WHERE"
             filtered_trace_ids = f"""
-                SELECT DISTINCT s.trace_id
+                SELECT DISTINCT s.project_id, s.trace_id
                 FROM {filtered_spans_source}
                 {scope_keyword} s.project_id IN %(project_ids)s
                   AND s.trace_id IN ({annotation_subject_trace_candidates})
                 {predicate_keyword} {" AND ".join(span_predicates)}
             """
             where_parts.append(
-                f"{annotation_subject_trace_id} IN ({filtered_trace_ids})"
+                f"({annotation_subject_project_id}, "
+                f"{annotation_subject_trace_id}) IN ({filtered_trace_ids})"
             )
 
         if membership_filters:
@@ -3232,10 +3445,232 @@ class DashboardQueryBuilder:
     # Result formatting
     # ------------------------------------------------------------------
 
+    def _metric_type_for_info(self, metric_info: Mapping[str, Any]) -> str:
+        metric_type = metric_info.get("type")
+        if isinstance(metric_type, str) and metric_type:
+            return metric_type
+        metric_id = metric_info.get("id")
+        metric_name = metric_info.get("name")
+        for metric in self.metrics:
+            if (metric_id and metric.get("id") == metric_id) or (
+                metric_name and metric.get("name") == metric_name
+            ):
+                return str(metric.get("type", "system_metric"))
+        if len(self.metrics) == 1:
+            return str(self.metrics[0].get("type", "system_metric"))
+        return "system_metric"
+
+    def _breakdown_slots_for_metric(
+        self, metric_info: Mapping[str, Any]
+    ) -> list[tuple[str, str]]:
+        """Describe the breakdown slots emitted in ``breakdown_value``."""
+        if not self.breakdowns:
+            return []
+        metric_type = self._metric_type_for_info(metric_info)
+        if metric_type == "annotation_metric":
+            return [("other", "annotation")]
+
+        from tracer.services.clickhouse.filter_value_reads import (
+            system_metric_url_source_spec,
+        )
+
+        slots: list[tuple[str, str]] = []
+        if metric_type == "eval_metric":
+            for bd in self.breakdowns:
+                raw_name = bd.get("name") or bd.get("id") or ""
+                bd_name = str(raw_name).lower()
+                bd_type = bd.get("type", "system_metric")
+                if bd_type == "custom_attribute":
+                    slots.append(
+                        ("custom_attribute", _validate_attribute_key(str(raw_name)))
+                    )
+                elif (
+                    bd_name in EVAL_SOURCE_DIMENSIONS
+                    or bd_name == EVAL_DATASET_DIMENSION
+                    or bd_name == "project"
+                    or bd_type == "eval_metric"
+                ):
+                    slots.append(("other", bd_name))
+                elif bd_name == "tag":
+                    slots.append(("eval_tag", "tag"))
+                elif system_metric_url_source_spec(bd_name) is not None:
+                    slots.append(("system_metric", bd_name))
+                else:
+                    slots.append(("other", bd_name))
+            return slots
+
+        for bd in self.breakdowns:
+            if bd.get("source", "traces") in ("datasets", "simulation"):
+                continue
+            bd_type = bd.get("type", "system_metric")
+            bd_name = str(bd.get("name", ""))
+            if bd_type == "custom_attribute":
+                attr_type = bd.get("attribute_type", "string")
+                if attr_type in ("string", "text"):
+                    slots.append(("custom_attribute", _validate_attribute_key(bd_name)))
+                else:
+                    slots.append(("other", bd_name))
+            elif bd_type == "system_metric":
+                if bd_name in {"skill", "skill_version", "skill_agent", "project"}:
+                    slots.append(("other", bd_name))
+                elif bd_name in {"user", "user_id", "user_id_type"}:
+                    slots.append(("end_user", bd_name))
+                elif system_metric_url_source_spec(bd_name) is not None:
+                    slots.append(("system_metric", bd_name))
+                else:
+                    slots.append(("other", bd_name))
+            else:
+                slots.append(("other", bd_name))
+        if metric_type == "custom_attribute" and slots:
+            return slots[:1]
+        return slots
+
+    def gate_breakdown_results(
+        self,
+        metric_results: list[tuple[dict, list[dict]]],
+        *,
+        organization: Any = None,
+        deadline: "ReadDeadline | None" = None,
+        trace_execute: "EvidenceExecute | None" = None,
+        memo: dict[Any, Any] | None = None,
+    ) -> list[tuple[dict, list[dict]]]:
+        """Gate URL-bearing dashboard breakdown labels by trace recording verdicts."""
+        if not self.breakdowns or not metric_results:
+            return metric_results
+        has_url_row = any(
+            isinstance(row.get("breakdown_value"), str)
+            and value_holds_a_url(row.get("breakdown_value"))
+            for _metric_info, rows in metric_results
+            for row in rows
+        )
+        if not has_url_row:
+            return metric_results
+
+        start_date, end_date = self.parse_time_range()
+        project_ids = [str(project) for project in self.project_ids if project]
+        active_memo: dict[Any, Any] = memo if memo is not None else {}
+        gated_results: list[tuple[dict, list[dict]]] = []
+
+        for metric_info, rows in metric_results:
+            if not any(
+                isinstance(row.get("breakdown_value"), str)
+                and value_holds_a_url(row.get("breakdown_value"))
+                for row in rows
+            ):
+                gated_results.append((metric_info, rows))
+                continue
+
+            metric_type = self._metric_type_for_info(metric_info)
+            slots = self._breakdown_slots_for_metric(metric_info)
+            widen_on_miss = metric_type == "eval_metric"
+            needed: dict[tuple[int, str, str], list[str]] = {}
+            parsed_rows: list[tuple[dict, bool, list[str] | None]] = []
+            metric_incomplete = False
+
+            for row in rows:
+                raw_label = row.get("breakdown_value")
+                if not isinstance(raw_label, str) or not value_holds_a_url(raw_label):
+                    parsed_rows.append((row, False, None))
+                    continue
+                if not slots:
+                    metric_incomplete = True
+                    parsed_rows.append((row, True, None))
+                    continue
+                parts = [raw_label] if len(slots) == 1 else raw_label.split(" / ")
+                if len(parts) != len(slots):
+                    metric_incomplete = True
+                    parsed_rows.append((row, True, None))
+                    continue
+                row_checkable = True
+                for slot_idx, part in enumerate(parts):
+                    if not value_holds_a_url(part):
+                        continue
+                    slot_kind, slot_key = slots[slot_idx]
+                    if slot_kind in {"custom_attribute", "system_metric", "eval_tag"}:
+                        needed.setdefault((slot_idx, slot_kind, slot_key), []).append(
+                            part
+                        )
+                    else:
+                        row_checkable = False
+                        metric_incomplete = True
+                parsed_rows.append((row, True, parts if row_checkable else None))
+
+            served_by_slot: dict[int, frozenset[str]] = {}
+            for (slot_idx, slot_kind, slot_key), candidates in needed.items():
+                attribute_key: str | None = None
+                use_tag_array = False
+                if slot_kind == "custom_attribute":
+                    value_sql = "attrs_string[%(sv_key)s]"
+                    held_sql = "mapContains(attrs_string, %(sv_key)s)"
+                    attribute_key = slot_key
+                elif slot_kind == "eval_tag":
+                    value_sql = "toString(tags)"
+                    held_sql = "tags != '' AND tags != '[]'"
+                else:
+                    from tracer.services.clickhouse.filter_value_reads import (
+                        system_metric_url_source_spec,
+                    )
+
+                    spec = system_metric_url_source_spec(slot_key)
+                    if spec is None:
+                        metric_incomplete = True
+                        continue
+                    value_sql, held_sql, use_tag_array = spec
+
+                verdicts = decide_url_values(
+                    candidates,
+                    project_ids=project_ids,
+                    value_sql=value_sql,
+                    held_sql=held_sql,
+                    attribute_key=attribute_key,
+                    window_start=start_date,
+                    window_end=end_date,
+                    widen_on_miss=widen_on_miss,
+                    use_tag_array=use_tag_array,
+                    organization=organization,
+                    deadline=deadline,
+                    trace_execute=trace_execute,
+                    memo=active_memo,
+                )
+                served_by_slot[slot_idx] = verdicts.served
+                if not verdicts.complete:
+                    metric_incomplete = True
+
+            filtered_rows: list[dict] = []
+            for row, is_url_row, row_parts in parsed_rows:
+                if not is_url_row:
+                    filtered_rows.append(row)
+                    continue
+                if row_parts is None:
+                    continue
+                if all(
+                    (not value_holds_a_url(part))
+                    or part in served_by_slot.get(slot_idx, frozenset())
+                    for slot_idx, part in enumerate(row_parts)
+                ):
+                    filtered_rows.append(row)
+
+            if metric_incomplete:
+                updated_info = dict(metric_info)
+                updated_info["query_complete"] = False
+                updated_info["query_status"] = "degraded"
+                updated_info["query_error_code"] = "query_failed"
+                gated_results.append((updated_info, filtered_rows))
+            else:
+                gated_results.append((metric_info, filtered_rows))
+
+        return gated_results
+
     def format_results(
         self,
         metric_results: list[tuple[dict, list[dict]]],
         project_name_map: dict[str, str] | None = None,
+        *,
+        organization: Any = None,
+        deadline: "ReadDeadline | None" = None,
+        trace_execute: "EvidenceExecute | None" = None,
+        memo: dict[Any, Any] | None = None,
+        gate_breakdowns: bool = True,
     ) -> dict:
         """Format raw ClickHouse results into the response format.
 
@@ -3249,6 +3684,14 @@ class DashboardQueryBuilder:
         Returns:
             Response dict with ``metrics``, ``time_range``, and ``granularity``.
         """
+        if gate_breakdowns:
+            metric_results = self.gate_breakdown_results(
+                metric_results,
+                organization=organization,
+                deadline=deadline,
+                trace_execute=trace_execute,
+                memo=memo,
+            )
         start_date, end_date = self.parse_time_range()
         all_buckets = _generate_time_buckets(start_date, end_date, self.granularity)
         formatted_metrics = []
@@ -3256,6 +3699,17 @@ class DashboardQueryBuilder:
         # Check if any breakdown is by project (needs UUID→name resolution)
         has_project_breakdown = any(
             bd.get("name") == "project" for bd in self.breakdowns
+        )
+        trace_breakdowns = [
+            bd
+            for bd in self.breakdowns
+            if bd.get("source", "traces") not in ("datasets", "simulation")
+        ]
+        user_breakdown_indices = tuple(
+            idx
+            for idx, bd in enumerate(trace_breakdowns)
+            if bd.get("type", "system_metric") == "system_metric"
+            and (bd.get("name") or bd.get("id") or "").lower() == "user"
         )
 
         skill_dimension = next(
@@ -3286,7 +3740,14 @@ class DashboardQueryBuilder:
             # Use a dict of {iso_timestamp: value} for easy merging
             series_data: dict[str, dict[str, Any]] = {}
             for row in rows:
-                breakdown_key = str(row.get("breakdown_value", "total"))
+                raw_breakdown = row.get("breakdown_value", "total")
+                if user_breakdown_indices and _is_missing_user_breakdown(
+                    raw_breakdown,
+                    user_breakdown_indices,
+                    len(trace_breakdowns),
+                ):
+                    continue
+                breakdown_key = str(raw_breakdown)
                 if skill_dimension in {"skill", "skill_version"}:
                     breakdown_key = skill_labels.get(breakdown_key, "Unknown skill")
                 elif skill_dimension == "skill_agent":
@@ -3369,6 +3830,57 @@ class DashboardQueryBuilder:
             "granularity": self.granularity,
         }
 
+    def format_distribution_results(
+        self, metric_results: list[tuple[dict, list[dict]]]
+    ) -> dict:
+        """Format score buckets; rows without a numeric score are counted apart."""
+        start_date, end_date = self.parse_time_range()
+        formatted_metrics = []
+        for metric_info, rows in metric_results:
+            counts = {int(row["bucket_index"]): int(row["value"]) for row in rows}
+            bounds = next((row for row in rows if int(row["bucket_index"]) >= 0), None)
+            data = []
+            if bounds is not None:
+                low, high = float(bounds["score_min"]), float(bounds["score_max"])
+                # Unrounded: these are the exact values the SQL bucketed against.
+                inner = [
+                    _distribution_edge(low, high, i) if high != low else low
+                    for i in range(1, DISTRIBUTION_BUCKET_COUNT)
+                ]
+                edges = [low, *inner, high]
+                for index in range(DISTRIBUTION_BUCKET_COUNT):
+                    data.append(
+                        {
+                            "bucket_start": edges[index],
+                            "bucket_end": edges[index + 1],
+                            "value": counts.get(index, 0),
+                        }
+                    )
+            formatted_metric = {
+                "id": metric_info.get("id", ""),
+                "name": metric_info.get("name", ""),
+                "aggregation": "count",
+                "unit": "",
+                "series": [{"name": "total", "data": data}],
+                "series_total": 1,
+                "series_truncated": False,
+                "unscored_count": counts.get(-1, 0),
+            }
+            for metadata_field in DASHBOARD_QUERY_METADATA_FIELDS:
+                if metadata_field in metric_info:
+                    formatted_metric[metadata_field] = metric_info[metadata_field]
+            if metric_info.get("error"):
+                formatted_metric["error"] = metric_info["error"]
+            formatted_metrics.append(formatted_metric)
+        return {
+            "metrics": formatted_metrics,
+            "time_range": {
+                "start": start_date.isoformat(),
+                "end": end_date.isoformat(),
+            },
+            "granularity": self.granularity,
+        }
+
     # ------------------------------------------------------------------
     # Private helpers
     # ------------------------------------------------------------------
@@ -3382,7 +3894,11 @@ class DashboardQueryBuilder:
         "span_kind": "observation_type",
         "provider": "provider",
         "session": "toString(trace_session_id)",
-        "user": "dictGetOrDefault('end_users_dict', 'user_id', end_user_id, toString(end_user_id))",
+        "user": (
+            "dictGetOrDefault('end_users_dict', 'user_id', "
+            "assumeNotNull(end_user_id), "
+            "toString(assumeNotNull(end_user_id)))"
+        ),
         "user_id_type": "dictGetOrDefault('end_users_dict', 'user_id_type', end_user_id, '')",
         "prompt_name": "dictGetOrDefault('prompt_dict', 'prompt_name', ifNull(prompt_version_id, toUUID('00000000-0000-0000-0000-000000000000')), '')",
         "prompt_version": "concat(dictGetOrDefault('prompt_dict', 'prompt_name', ifNull(prompt_version_id, toUUID('00000000-0000-0000-0000-000000000000')), ''), ' v', dictGetOrDefault('prompt_dict', 'template_version', ifNull(prompt_version_id, toUUID('00000000-0000-0000-0000-000000000000')), ''))",
@@ -3575,18 +4091,19 @@ class DashboardQueryBuilder:
                 )
                 continue
             if bd_type == "system_metric":
-                breakdown_expr = self._breakdown_column_expression(bd_name)
+                system_bd_name = (bd_name or bd.get("id") or "").lower()
+                breakdown_expr = self._breakdown_column_expression(system_bd_name)
+                if breakdown_expr is None and system_bd_name in SYSTEM_METRICS:
+                    breakdown_expr = self._system_metric_expression(system_bd_name)
                 if breakdown_expr is not None:
-                    result.append(
-                        {
-                            "type": "column",
-                            "expr": breakdown_expr,
-                            "join": None,
-                        }
-                    )
-                elif bd_name in SYSTEM_METRICS:
-                    col_expr = self._system_metric_expression(bd_name)
-                    result.append({"type": "column", "expr": col_expr, "join": None})
+                    bd_info: dict[str, str | None] = {
+                        "type": "column",
+                        "expr": breakdown_expr,
+                        "join": None,
+                    }
+                    if system_bd_name == "user":
+                        bd_info["presence_predicate"] = _NON_EMPTY_END_USER_PREDICATE
+                    result.append(bd_info)
                 else:
                     self._reject_unknown_cataloged_system_dimension(
                         bd,
@@ -4041,17 +4558,7 @@ class DashboardQueryBuilder:
                 # ``eval_output_str`` hold. Defaulting to SCORE compiled a
                 # Float64 comparison for every choice/pass-fail filter whose
                 # payload omitted the optional hint.
-                output_type = (
-                    f.get("output_type")
-                    or (
-                        resolve_eval_filter_metadata(
-                            eval_template_id, self.project_ids
-                        ).output_type
-                        if _leaf_carries_canonical_filter(f)
-                        else None
-                    )
-                    or "SCORE"
-                ).upper()
+                output_type = self._eval_filter_output_type(f, eval_template_id)
                 scope_key = f"{prefix}scope_id_{idx}"
                 scan_alias = f"usage_{prefix}eval_filter_scan_{idx}"
                 latest_alias = f"usage_{prefix}eval_filter_latest_{idx}"
@@ -4274,12 +4781,14 @@ class DashboardQueryBuilder:
                 # Keep FINAL for score-table latest/tombstone semantics and
                 # bound the candidate set before JSON extraction. Annotation
                 # rows may attach directly to a trace or only to an observation
-                # span; resolve the latter through a project-scoped, unique,
-                # latest-live span identity and union trace IDs without fanout.
+                # span; resolve both with the same project-ownership rules used
+                # by annotation metrics and union (project_id, trace_id) pairs
+                # without fanout.
                 filtered_annotations = f"""
                     SELECT
                         {annotation_alias}.trace_id AS trace_id,
-                        {annotation_alias}.observation_span_id AS observation_span_id
+                        {annotation_alias}.observation_span_id AS observation_span_id,
+                        {annotation_alias}.tracer_project_id AS tracer_project_id
                     FROM model_hub_score AS {annotation_alias} FINAL
                     PREWHERE {annotation_alias}.label_id =
                                  toUUID(%({label_id_key})s)
@@ -4300,34 +4809,65 @@ class DashboardQueryBuilder:
                     WHERE direct_candidate.trace_id IS NOT NULL
                 """
                 if self._direct_trace_project_scope_available:
-                    direct_trace_projects = latest_live_trace_projects_sql(
-                        candidate_trace_ids_sql=direct_trace_candidates
+                    direct_trace_projects = _visible_trace_keys(direct_trace_candidates)
+                    direct_recorded_project = (
+                        "ifNull(direct_annotation.tracer_project_id, "
+                        f"toUUID('{NIL_UUID}'))"
                     )
                     direct_trace_branch = f"""
-                        SELECT toString(project_scoped_trace.trace_id) AS trace_id
-                        FROM ({direct_trace_projects}) AS project_scoped_trace
+                        SELECT
+                            project_scoped_trace.owner_project_id AS project_id,
+                            toString(project_scoped_trace.trace_id) AS trace_id
+                        FROM {candidate_alias} AS direct_annotation
+                        INNER JOIN ({direct_trace_projects}) AS project_scoped_trace
+                          ON project_scoped_trace.trace_id = direct_annotation.trace_id
+                         AND project_scoped_trace.recorded_project_id =
+                             {direct_recorded_project}
+                        WHERE direct_annotation.trace_id IS NOT NULL
                     """
                 else:
+                    direct_stamp = nullable_score_project_expr(
+                        "direct_annotation.tracer_project_id"
+                    )
+                    direct_trace_project = (
+                        "dictGet('trace_dict', 'project_id', "
+                        "direct_annotation.trace_id)"
+                    )
                     direct_trace_branch = f"""
-                        SELECT toString(direct_annotation.trace_id) AS trace_id
+                        SELECT
+                            ifNull(
+                                {direct_stamp},
+                                {direct_trace_project}
+                            ) AS project_id,
+                            toString(direct_annotation.trace_id) AS trace_id
                         FROM {candidate_alias} AS direct_annotation
                         WHERE direct_annotation.trace_id IS NOT NULL
-                          AND dictGet(
-                                  'trace_dict',
-                                  'project_id',
-                                  direct_annotation.trace_id
+                          AND dictHas('trace_dict', direct_annotation.trace_id)
+                          AND ifNull(
+                                  {direct_stamp},
+                                  {direct_trace_project}
                               ) IN %(project_ids)s
                     """
-                subquery = f"""{trace_id_expr} {membership} (
+                span_stamp = nullable_score_project_expr(
+                    "span_annotation.tracer_project_id"
+                )
+                subquery = f"""({project_id_expr}, {trace_id_expr}) {membership} (
                     WITH {candidate_alias} AS ({filtered_annotations})
-                    SELECT DISTINCT annotation_membership.trace_id
+                    SELECT DISTINCT
+                        annotation_membership.project_id,
+                        annotation_membership.trace_id
                     FROM (
                         {direct_trace_branch}
                         UNION ALL
-                        SELECT tupleElement(
-                                   {latest_span_alias}.latest_state, 1
-                               ) AS trace_id
-                        FROM (
+                        SELECT
+                            tupleElement(
+                                {latest_span_alias}.latest_state, 3
+                            ) AS project_id,
+                            tupleElement(
+                                {latest_span_alias}.latest_state, 1
+                            ) AS trace_id
+                        FROM {candidate_alias} AS span_annotation
+                        INNER JOIN (
                             SELECT
                                 {span_alias}.id AS id,
                                 uniqExact(
@@ -4339,7 +4879,8 @@ class DashboardQueryBuilder:
                                 argMax(
                                     tuple(
                                         {span_alias}.trace_id,
-                                        {span_alias}._peerdb_is_deleted
+                                        {span_alias}._peerdb_is_deleted,
+                                        {span_alias}.project_id
                                     ),
                                     {span_alias}._peerdb_version
                                 ) AS latest_state
@@ -4353,12 +4894,21 @@ class DashboardQueryBuilder:
                             )
                             GROUP BY {span_alias}.id
                         ) AS {latest_span_alias}
-                        WHERE {latest_span_alias}.identity_count = 1
+                          ON {latest_span_alias}.id =
+                             span_annotation.observation_span_id
+                        WHERE span_annotation.observation_span_id IS NOT NULL
+                          AND span_annotation.observation_span_id != ''
+                          AND {latest_span_alias}.identity_count = 1
                           AND tupleElement(
                                   {latest_span_alias}.latest_state, 2
                               ) = 0
+                          AND ({span_stamp} IS NULL
+                               OR {span_stamp} = tupleElement(
+                                   {latest_span_alias}.latest_state, 3
+                               ))
                     ) AS annotation_membership
                     WHERE annotation_membership.trace_id != ''
+                      AND annotation_membership.project_id != toUUID('{NIL_UUID}')
                 )"""
                 clauses.append(subquery)
                 extra_params[label_id_key] = label_id
@@ -4562,6 +5112,23 @@ def _filter_leaf_identity(filter_item: dict) -> tuple[str, str]:
     )
     operator = str(config.get("filter_op") or filter_item.get("operator") or "")
     return column, operator
+
+
+def _eval_range_bounds(item: dict, values: Any, *, numeric: bool) -> tuple[Any, Any]:
+    if not isinstance(values, list) or len(values) != 2:
+        raise InvalidMetricCombinationError(
+            "Eval dashboard range filters require two values"
+        )
+    if numeric:
+        identity = _filter_leaf_identity(item)
+        return (
+            _coerce_numeric_filter_operand(values[0], "equal_to", *identity),
+            _coerce_numeric_filter_operand(values[1], "equal_to", *identity),
+        )
+    return (
+        _coerce_string_filter_value(values[0], "equal_to"),
+        _coerce_string_filter_value(values[1], "equal_to"),
+    )
 
 
 def _coerce_numeric_filter_operand(

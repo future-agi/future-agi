@@ -6,10 +6,15 @@ from urllib.parse import parse_qs
 
 import redis.asyncio as aioredis
 import structlog
+from channels.db import database_sync_to_async
 from channels.generic.websocket import AsyncJsonWebsocketConsumer
 from django.conf import settings
 
-from sockets.membership import MembershipSocketGuard, user_socket_group
+from sockets.membership import (
+    TOKEN_REVOKED_CLOSE_CODE,
+    MembershipSocketGuard,
+    user_socket_group,
+)
 from sockets.no_workspace import mark_socket, refuse_marked_socket
 from sockets.org_scope import epoch_updates_group, resolve_socket_organization
 from sockets.saml_guard import SamlSocketGuard
@@ -17,6 +22,7 @@ from sockets.workspace_access import (
     NOT_FOUND,
     WorkspaceAccessGate,
     has_global_workspace_access,
+    run_test_workspace_access,
 )
 from tfc.middleware.jwt_auth import AUTH_PROTOCOL
 
@@ -84,30 +90,46 @@ class SimulationUpdateConsumer(AsyncJsonWebsocketConsumer):
         params = parse_qs(self.scope.get("query_string", b"").decode())
         self.test_id = params.get("test_id", [None])[0]
         self.scope_mode = params.get("scope", [None])[0]
-        self.workspace_id = params.get("workspace_id", [None])[0] or None
+        workspace_values = params.get("workspace_id")
+        if workspace_values and len(workspace_values) > 1:
+            await self._reject(4403)
+            return
+        self.workspace_id = workspace_values[0] if workspace_values else None
         self.fix_run_id = params.get("fix_run_id", [None])[0] or None
 
         if not self.test_id and self.scope_mode != "epochs":
             await self._reject(4003)
             return
 
-        if self.scope_mode == "epochs":
-            if self.workspace_id:
-                access = await WorkspaceAccessGate(
-                    user=user,
-                    workspace_id=self.workspace_id,
-                    auth_scope=self.scope.get("auth_scope"),
-                ).resolve(require_write=False)
-                if not access.ok:
-                    await self._reject(4404 if access.reason == NOT_FOUND else 4403)
-                    return
-                if str(access.org_id) != str(self.organization_id):
-                    await self._reject(4403)
-                    return
-                self._membership.set_workspace(self.workspace_id)
-            elif not await self._has_global_workspace_access():
+        if self.workspace_id:
+            access = await WorkspaceAccessGate(
+                user=user,
+                workspace_id=self.workspace_id,
+                auth_scope=self.scope.get("auth_scope"),
+            ).resolve(require_write=False)
+            if not access.ok:
+                await self._reject(4404 if access.reason == NOT_FOUND else 4403)
+                return
+            if str(access.org_id) != str(self.organization_id):
                 await self._reject(4403)
                 return
+            self._membership.set_workspace(self.workspace_id)
+        elif self.scope_mode == "epochs":
+            if not await self._has_global_workspace_access():
+                await self._reject(4403)
+                return
+            self._membership.set_global_workspace_access(True)
+
+        if self.test_id:
+            test_access = await self._authorize_test_subscription()
+            allowed, bound_workspace_id, require_global_access = test_access
+            if not allowed:
+                await self._reject(4403)
+                return
+            if bound_workspace_id is not None:
+                self._membership.set_workspace(bound_workspace_id)
+            elif require_global_access:
+                self._membership.set_global_workspace_access(True)
 
         # The per-user group lets membership changes close this socket.
         self.user_group_name = user_socket_group(user.id)
@@ -136,16 +158,54 @@ class SimulationUpdateConsumer(AsyncJsonWebsocketConsumer):
     async def _has_global_workspace_access(self) -> bool:
         return bool(await has_global_workspace_access(self.user, self.organization_id))
 
+    async def _authorize_test_subscription(self) -> tuple[bool, str | None, bool]:
+        check = database_sync_to_async(run_test_workspace_access)
+        allowed, bound_ws, require_global = await check(
+            self.user,
+            self.organization_id,
+            self.test_id,
+            requested_workspace_id=self.workspace_id,
+        )
+        return (
+            bool(allowed),
+            str(bound_ws) if bound_ws is not None else None,
+            bool(require_global),
+        )
+
     async def membership_changed(self, event):
-        """Revalidate now; one of this user's memberships has changed."""
+        """Revalidate now; one of this user's memberships has changed.
+
+        The access token is rechecked for every notification, whichever
+        organization it names: ending a membership in one organization retires
+        the user's access tokens, which sockets bound to other organizations
+        may hold.
+        """
+
+        revoked_token_ids = event.get("revoked_token_ids")
+        if revoked_token_ids is not None:
+            token_id = self.scope.get("auth_token_id")
+            if token_id is not None and str(token_id) in revoked_token_ids:
+                await self.close(code=TOKEN_REVOKED_CLOSE_CODE)
+                await self._stop_subscriber()
+            return
 
         organization_id = event.get("organization_id")
-        if organization_id is not None and organization_id != self.organization_id:
-            return
         self._guard.expire()
-        if not await self._membership.ensure_member(force=True):
-            if self._membership.closed:
-                await self._stop_subscriber()
+        # Membership first for this socket's organization: a removal that
+        # retired the user's tokens still closes as a membership change.
+        if organization_id in (None, self.organization_id):
+            if not await self._membership.ensure_member(force=True):
+                if self._membership.closed:
+                    await self._stop_subscriber()
+                return
+        # The notification may also mean the sign-in ended (logout, password
+        # reset, a removal from another organization, or a SAML IdP change).
+        # A SAML check that cannot complete leaves the socket open but pending;
+        # only a closed socket stops forwarding.
+        if not await self._guard.ensure_token_live() and (
+            self._guard.revoked or self._guard.closed
+        ):
+            await self._stop_subscriber()
 
     async def receive_json(self, content: Any, **kwargs: Any) -> None:
         """Answer keepalive pings without dropping idle long-lived Epoch sockets."""

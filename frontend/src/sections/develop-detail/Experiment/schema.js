@@ -275,7 +275,7 @@ export const getNewExperimentValidationSchema = (
                   params: { dataset_id: dataset, name },
                 },
               );
-              return response?.data?.result?.isValid ?? true;
+              return response?.data?.result?.is_valid ?? true;
             } catch (error) {
               // If validation fails, return false to block submission
               return false;
@@ -288,7 +288,7 @@ export const getNewExperimentValidationSchema = (
         ),
       experimentType: z
         .enum(["llm", "tts", "stt", "image"], {
-          errorMap: () => ({ message: "Model Type is required" }),
+          error: "Model Type is required",
         })
         .default("llm"),
       outputFormat: z
