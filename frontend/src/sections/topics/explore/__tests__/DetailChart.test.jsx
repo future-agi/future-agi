@@ -104,6 +104,28 @@ describe("DetailChart", () => {
     expect(slider.getAttribute("aria-valuetext")).not.toMatch(/day before/);
   });
 
+  it("shows the day at the crosshair in a card beside it, keeping the header", () => {
+    draw({ period });
+    const slider = screen.getByRole("slider");
+    expect(screen.queryByTestId("detail-chart-tip")).toBeNull();
+    fireEvent.focus(slider);
+    for (let i = 0; i < 6; i += 1)
+      fireEvent.keyDown(slider, { key: "ArrowLeft" });
+    const tip = screen.getByTestId("detail-chart-tip");
+    // Dec 7, the first day of the fall: its rate, its change and its volume.
+    expect(tip).toHaveTextContent("Dec 7");
+    expect(within(tip).getByText("Resolved")).toBeInTheDocument();
+    expect(within(tip).getByText("61%")).toBeInTheDocument();
+    expect(within(tip).getByText("−30 pts vs the day before")).toBeTruthy();
+    expect(within(tip).getByText("900")).toBeInTheDocument();
+    // The header keeps the period's figures while a day is read.
+    expect(screen.getByTestId("detail-chart-period")).toHaveTextContent(
+      "92% → 61%",
+    );
+    fireEvent.blur(slider);
+    expect(screen.queryByTestId("detail-chart-tip")).toBeNull();
+  });
+
   it("reads as before without the live options", () => {
     const { container } = draw();
     expect(screen.queryByTestId("detail-chart-period")).toBeNull();

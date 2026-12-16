@@ -232,6 +232,106 @@ function linePath(series, x, y, smooth) {
     .join(" ");
 }
 
+// One value of the hovered day: its key (a line or a bar), its name and the
+// value, which leads.
+function TipRow({ mark, name, value }) {
+  return (
+    <Stack direction="row" alignItems="center" spacing={0.75}>
+      {mark}
+      <Typography variant="s1" color="text.secondary" sx={{ flexGrow: 1 }}>
+        {name}
+      </Typography>
+      <Typography variant="s1" sx={{ ...numbers, fontWeight: 600, pl: 1.5 }}>
+        {value}
+      </Typography>
+    </Stack>
+  );
+}
+
+TipRow.propTypes = {
+  mark: PropTypes.node.isRequired,
+  name: PropTypes.string.isRequired,
+  value: PropTypes.string.isRequired,
+};
+
+/**
+ * The hovered day beside the crosshair, as a hover card: its date (and the
+ * release first seen that day), its resolution with the change against the
+ * day before, and its sessions. It stays clear of the pointer and flips to
+ * the left of the crosshair in the chart's right half. The slider's value
+ * text says the same to a screen reader.
+ */
+function PointTip({ point, before, marker, left, stroke, rate }) {
+  const theme = useTheme();
+  const change = dayChange(point, before);
+  return (
+    <Box
+      aria-hidden="true"
+      data-testid="detail-chart-tip"
+      sx={{
+        position: "absolute",
+        top: 0,
+        left: `${left}%`,
+        transform:
+          left > 55 ? "translateX(calc(-100% - 12px))" : "translateX(12px)",
+        zIndex: 2,
+        pointerEvents: "none",
+        minWidth: 150,
+        p: 1.5,
+        borderRadius: "8px",
+        bgcolor: "background.paper",
+        border: "1px solid",
+        borderColor: theme.palette.border?.default || "divider",
+        boxShadow: theme.customShadows?.dropdown,
+        whiteSpace: "nowrap",
+      }}
+    >
+      <Typography
+        variant="s1"
+        sx={{ display: "block", fontWeight: 600, mb: 0.5 }}
+      >
+        {dayLabel(point.day)}
+        {marker ? ` · ${marker.label}` : ""}
+      </Typography>
+      <Stack spacing={0.5}>
+        {rate && point.resolution != null && (
+          <TipRow
+            mark={
+              <Box
+                component="span"
+                sx={{ width: 12, height: 2, borderRadius: 1, bgcolor: stroke }}
+              />
+            }
+            name="Resolved"
+            value={formatPercent(point.resolution)}
+          />
+        )}
+        {change && (
+          <Typography variant="s3" color="text.secondary">
+            {change}
+          </Typography>
+        )}
+        <TipRow
+          mark={
+            <Swatch size={8} color={theme.palette.status.neutral.border} />
+          }
+          name="Sessions"
+          value={formatCount(point.sessions)}
+        />
+      </Stack>
+    </Box>
+  );
+}
+
+PointTip.propTypes = {
+  point: PropTypes.object.isRequired,
+  before: PropTypes.object,
+  marker: PropTypes.object,
+  left: PropTypes.number.isRequired,
+  stroke: PropTypes.string.isRequired,
+  rate: PropTypes.bool,
+};
+
 /**
  * The daily resolution chart. By default it reads as it always has. On the
  * live topic page, `period` puts the period's own figures in the header
@@ -329,11 +429,7 @@ export function DetailChart({
         <Typography component="h3" variant="m3" sx={{ fontWeight: 600 }}>
           {lineLabel}
         </Typography>
-        {selection ? (
-          <Typography variant="s1" sx={numbers}>
-            {pointLabel(selection, series[hover - 1])}
-          </Typography>
-        ) : periodShown && rate ? (
+        {periodShown && rate ? (
           <Typography
             variant="s1"
             sx={numbers}
@@ -588,6 +684,16 @@ export function DetailChart({
             },
           }}
         />
+        {selection && (
+          <PointTip
+            point={selection}
+            before={series[hover - 1]}
+            marker={markers.find((group) => group.date === selection.day)}
+            left={x(hover)}
+            stroke={stroke}
+            rate={rate}
+          />
+        )}
       </Box>
       {comparable && (
         <Box sx={{ pt: 1.5 }}>
