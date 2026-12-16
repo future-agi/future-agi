@@ -388,6 +388,9 @@ import type {
   ConnectedAgentResponseApi,
   ConnectorCatalogAppResponseApi,
   ConnectorCatalogListResponseApi,
+  ConnectorVirtualBundleListResponseApi,
+  ConnectorVirtualBundleRequestApi,
+  ConnectorVirtualBundleResponseApi,
   ConversationCreateRequestApi,
   ConversationDetailResponseApi,
   ConversationEvidenceRequestApi,
@@ -14412,6 +14415,157 @@ export const agentccConnectorsCatalogRead = async (
     {
       ...options,
       method: "GET",
+    },
+  );
+};
+
+export type agentccConnectorsVirtualBundlesListResponse200 = {
+  data: ConnectorVirtualBundleListResponseApi;
+  status: 200;
+};
+
+export type agentccConnectorsVirtualBundlesListResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccConnectorsVirtualBundlesListResponse401 = {
+  data: AgentccErrorResponseApi;
+  status: 401;
+};
+
+export type agentccConnectorsVirtualBundlesListResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccConnectorsVirtualBundlesListResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccConnectorsVirtualBundlesListResponse409 = {
+  data: AgentccErrorResponseApi;
+  status: 409;
+};
+
+export type agentccConnectorsVirtualBundlesListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 409>;
+};
+
+export type agentccConnectorsVirtualBundlesListResponseSuccess =
+  agentccConnectorsVirtualBundlesListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccConnectorsVirtualBundlesListResponseError = (
+  | agentccConnectorsVirtualBundlesListResponse400
+  | agentccConnectorsVirtualBundlesListResponse401
+  | agentccConnectorsVirtualBundlesListResponse403
+  | agentccConnectorsVirtualBundlesListResponse404
+  | agentccConnectorsVirtualBundlesListResponse409
+  | agentccConnectorsVirtualBundlesListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccConnectorsVirtualBundlesListResponse =
+  | agentccConnectorsVirtualBundlesListResponseSuccess
+  | agentccConnectorsVirtualBundlesListResponseError;
+
+export const getAgentccConnectorsVirtualBundlesListUrl = () => {
+  return `/agentcc/connectors/virtual-bundles/`;
+};
+
+/**
+ * GET/POST ``/agentcc/connectors/virtual-bundles/`` — list or persist
+multi-connector Virtual MCP bundles at ``/mcp/v/<slug>``.
+ */
+export const agentccConnectorsVirtualBundlesList = async (
+  options?: RequestInit,
+): Promise<agentccConnectorsVirtualBundlesListResponse> => {
+  return apiMutator<agentccConnectorsVirtualBundlesListResponse>(
+    getAgentccConnectorsVirtualBundlesListUrl(),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type agentccConnectorsVirtualBundlesCreateResponse200 = {
+  data: ConnectorVirtualBundleResponseApi;
+  status: 200;
+};
+
+export type agentccConnectorsVirtualBundlesCreateResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccConnectorsVirtualBundlesCreateResponse401 = {
+  data: AgentccErrorResponseApi;
+  status: 401;
+};
+
+export type agentccConnectorsVirtualBundlesCreateResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccConnectorsVirtualBundlesCreateResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccConnectorsVirtualBundlesCreateResponse409 = {
+  data: AgentccErrorResponseApi;
+  status: 409;
+};
+
+export type agentccConnectorsVirtualBundlesCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 409>;
+};
+
+export type agentccConnectorsVirtualBundlesCreateResponseSuccess =
+  agentccConnectorsVirtualBundlesCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccConnectorsVirtualBundlesCreateResponseError = (
+  | agentccConnectorsVirtualBundlesCreateResponse400
+  | agentccConnectorsVirtualBundlesCreateResponse401
+  | agentccConnectorsVirtualBundlesCreateResponse403
+  | agentccConnectorsVirtualBundlesCreateResponse404
+  | agentccConnectorsVirtualBundlesCreateResponse409
+  | agentccConnectorsVirtualBundlesCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccConnectorsVirtualBundlesCreateResponse =
+  | agentccConnectorsVirtualBundlesCreateResponseSuccess
+  | agentccConnectorsVirtualBundlesCreateResponseError;
+
+export const getAgentccConnectorsVirtualBundlesCreateUrl = () => {
+  return `/agentcc/connectors/virtual-bundles/`;
+};
+
+/**
+ * GET/POST ``/agentcc/connectors/virtual-bundles/`` — list or persist
+multi-connector Virtual MCP bundles at ``/mcp/v/<slug>``.
+ */
+export const agentccConnectorsVirtualBundlesCreate = async (
+  connectorVirtualBundleRequestApi: ConnectorVirtualBundleRequestApi,
+  options?: RequestInit,
+): Promise<agentccConnectorsVirtualBundlesCreateResponse> => {
+  return apiMutator<agentccConnectorsVirtualBundlesCreateResponse>(
+    getAgentccConnectorsVirtualBundlesCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(connectorVirtualBundleRequestApi),
     },
   );
 };

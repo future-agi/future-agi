@@ -7,6 +7,11 @@ import {
   CATALOG_PARITY_STATS,
   MCP_REMOTE_CONNECTORS,
 } from "./parity-tools-catalog.generated";
+import {
+  gatewayEndpoint,
+  reachableGatewayUrl,
+} from "../utils/gatewayEndpoint";
+import { PLACEHOLDER_BASE_URL } from "../utils/snippetBaseUrl";
 import { isUnreachableOrPlaceholderUrl } from "./unreachable-hosts";
 
 // Apps whose catalog provider declares a customer host_selector (e.g. Shopify,
@@ -364,6 +369,31 @@ export function slugifyBundleName(name) {
   return cleaned.length >= 2 ? cleaned : "enterprise-agent-bundle";
 }
 
+function resolveVirtualMcpOrigin({
+  baseUrl,
+  gatewayUrl,
+  hosted,
+  deploymentModeConfirmed,
+}) {
+  const rawBase =
+    typeof baseUrl === "string"
+      ? baseUrl
+      : typeof baseUrl?.url === "string"
+        ? baseUrl.url
+        : typeof gatewayUrl === "string"
+          ? gatewayUrl
+          : "";
+  const resolved =
+    deploymentModeConfirmed || typeof hosted === "boolean"
+      ? gatewayEndpoint(rawBase, { hosted, deploymentModeConfirmed }).url
+      : reachableGatewayUrl(rawBase) || PLACEHOLDER_BASE_URL;
+  return (resolved || PLACEHOLDER_BASE_URL)
+    .trim()
+    .replace(/\/+$/, "")
+    .replace(/\/v1$/i, "")
+    .replace(/\/mcp(?:\/virtual|\/v\/[^/]+)?$/i, "");
+}
+
 export function buildVirtualMcpBundlePlan({
   bundleName = "enterprise-agent-bundle",
   connectors = ["aws-s3", "aws-lambda", "twilio", "future-agi-traceai"],
@@ -371,6 +401,8 @@ export function buildVirtualMcpBundlePlan({
   requireApprovalForWrite = true,
   baseUrl,
   gatewayUrl,
+  hosted,
+  deploymentModeConfirmed = false,
   virtualServerId,
   savedSlug,
   savedEndpointPath,
@@ -446,18 +478,12 @@ export function buildVirtualMcpBundlePlan({
       ? Number(((1 - exposedTokens / fullCatalogTokens) * 100).toFixed(2))
       : 0;
 
-  const rawBase =
-    typeof baseUrl === "string"
-      ? baseUrl
-      : typeof baseUrl?.url === "string"
-        ? baseUrl.url
-        : typeof gatewayUrl === "string"
-          ? gatewayUrl
-          : "";
-  const origin = (rawBase.trim() || "https://YOUR_GATEWAY_URL")
-    .replace(/\/+$/, "")
-    .replace(/\/v1$/i, "")
-    .replace(/\/mcp(?:\/virtual|\/v\/[^/]+)?$/i, "");
+  const origin = resolveVirtualMcpOrigin({
+    baseUrl,
+    gatewayUrl,
+    hosted,
+    deploymentModeConfirmed,
+  });
   const slug = slugifyBundleName(savedSlug || virtualServerId || bundleName);
   const saved = Boolean(savedSlug || virtualServerId || savedEndpointPath);
   const enforced = virtualServersEnabled !== false;

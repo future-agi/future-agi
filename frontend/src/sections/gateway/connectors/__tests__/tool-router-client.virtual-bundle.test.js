@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { buildVirtualMcpBundlePlan } from "../tool-router-client";
 
 describe("buildVirtualMcpBundlePlan", () => {
@@ -65,6 +65,67 @@ describe("buildVirtualMcpBundlePlan", () => {
       require_approval_for_write: true,
       approval_policy: { mode: "writes" },
     });
+  });
+
+  it("binds Copy config to backend-returned slug and endpoint when returned slug differs from requested", () => {
+    const plan = buildVirtualMcpBundlePlan({
+      bundleName: "Ops Bundle",
+      connectors: ["aws-s3", "aws-lambda"],
+      mode: "router",
+      requireApprovalForWrite: true,
+      baseUrl: "https://gw.example.com/v1",
+      savedSlug: "ops-bundle-srv",
+      savedEndpointPath: "/mcp/v/ops-bundle-srv",
+    });
+
+    expect(plan.saved).toBe(true);
+    expect(plan.slug).toBe("ops-bundle-srv");
+    expect(plan.endpoint).toBe("https://gw.example.com/mcp/v/ops-bundle-srv");
+    const parsed = JSON.parse(plan.mcpConfigJson);
+    expect(Object.keys(parsed.mcpServers)).toEqual(["ops-bundle-srv"]);
+    expect(parsed.mcpServers["ops-bundle-srv"].url).toBe(
+      "https://gw.example.com/mcp/v/ops-bundle-srv",
+    );
+  });
+
+  it("resolves fallback origin via gatewayEndpoint rules (loopback, derived port, hosted placeholder)", () => {
+    const loopbackPlan = buildVirtualMcpBundlePlan({
+      bundleName: "Local Bundle",
+      connectors: ["github"],
+      baseUrl: "http://localhost:8090/v1",
+      hosted: false,
+      deploymentModeConfirmed: true,
+    });
+    expect(loopbackPlan.endpoint).toBe(
+      "http://localhost:8090/mcp/v/local-bundle",
+    );
+
+    const hostedPlaceholderPlan = buildVirtualMcpBundlePlan({
+      bundleName: "Hosted Missing",
+      connectors: ["github"],
+      baseUrl: "http://localhost:8090/v1",
+      hosted: true,
+      deploymentModeConfirmed: true,
+    });
+    expect(hostedPlaceholderPlan.endpoint).toBe(
+      "https://YOUR_GATEWAY_URL/mcp/v/hosted-missing",
+    );
+
+    vi.stubGlobal("__FUTURE_AGI_CONFIG__", { AGENTCC_GATEWAY_PORT: "28090" });
+    try {
+      const derivedPlan = buildVirtualMcpBundlePlan({
+        bundleName: "Derived Bundle",
+        connectors: ["github"],
+        baseUrl: "http://localhost:8090/v1",
+        hosted: false,
+        deploymentModeConfirmed: true,
+      });
+      expect(derivedPlan.endpoint).toMatch(
+        /^https?:\/\/[^/]+:28090\/mcp\/v\/derived-bundle$/,
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("marks policies as preview-only when virtual_servers is disabled", () => {

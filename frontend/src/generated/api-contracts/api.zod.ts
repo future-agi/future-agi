@@ -5556,6 +5556,104 @@ export const AgentccConnectorsCatalogReadResponse = zod.object({
 });
 
 /**
+ * GET/POST ``/agentcc/connectors/virtual-bundles/`` — list or persist
+multi-connector Virtual MCP bundles at ``/mcp/v/<slug>``.
+ */
+
+export const AgentccConnectorsVirtualBundlesListResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    bundles: zod.array(
+      zod.object({
+        slug: zod.string().min(1),
+        virtual_server_id: zod.string().min(1).optional(),
+        endpoint_path: zod.string().min(1),
+        title: zod.string().min(1),
+        description: zod.string(),
+        members: zod.array(zod.string().min(1)),
+        mode: zod.string().min(1),
+        require_approval_for_write: zod.boolean(),
+        approval: zod.record(zod.string(), zod.string()).optional(),
+      }),
+    ),
+  }),
+});
+
+/**
+ * GET/POST ``/agentcc/connectors/virtual-bundles/`` — list or persist
+multi-connector Virtual MCP bundles at ``/mcp/v/<slug>``.
+ */
+
+export const agentccConnectorsVirtualBundlesCreateBodySlugRegExp = new RegExp(
+  "^[a-z0-9][a-z0-9_-]{1,47}$",
+);
+export const agentccConnectorsVirtualBundlesCreateBodyTitleDefault = ``;
+export const agentccConnectorsVirtualBundlesCreateBodyTitleMax = 120;
+
+export const agentccConnectorsVirtualBundlesCreateBodyNameDefault = ``;
+export const agentccConnectorsVirtualBundlesCreateBodyNameMax = 120;
+
+export const agentccConnectorsVirtualBundlesCreateBodyDescriptionDefault = ``;
+export const agentccConnectorsVirtualBundlesCreateBodyDescriptionMax = 300;
+
+export const agentccConnectorsVirtualBundlesCreateBodyConnectorsItemMax = 64;
+
+export const agentccConnectorsVirtualBundlesCreateBodyConnectorsMax = 32;
+
+export const agentccConnectorsVirtualBundlesCreateBodyModeDefault = `search`;
+
+export const AgentccConnectorsVirtualBundlesCreateBody = zod.object({
+  slug: zod
+    .string()
+    .min(1)
+    .regex(agentccConnectorsVirtualBundlesCreateBodySlugRegExp),
+  title: zod
+    .string()
+    .max(agentccConnectorsVirtualBundlesCreateBodyTitleMax)
+    .default(agentccConnectorsVirtualBundlesCreateBodyTitleDefault),
+  name: zod
+    .string()
+    .max(agentccConnectorsVirtualBundlesCreateBodyNameMax)
+    .default(agentccConnectorsVirtualBundlesCreateBodyNameDefault),
+  description: zod
+    .string()
+    .max(agentccConnectorsVirtualBundlesCreateBodyDescriptionMax)
+    .default(agentccConnectorsVirtualBundlesCreateBodyDescriptionDefault),
+  connectors: zod
+    .array(
+      zod
+        .string()
+        .min(1)
+        .max(agentccConnectorsVirtualBundlesCreateBodyConnectorsItemMax),
+    )
+    .min(1)
+    .max(agentccConnectorsVirtualBundlesCreateBodyConnectorsMax),
+  mode: zod
+    .enum(["search", "direct", "router"])
+    .default(agentccConnectorsVirtualBundlesCreateBodyModeDefault),
+  require_approval_for_write: zod.boolean().optional(),
+  approval_policy: zod.record(zod.string(), zod.string()).optional(),
+});
+
+export const AgentccConnectorsVirtualBundlesCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    slug: zod.string().min(1),
+    virtual_server_id: zod.string().min(1).optional(),
+    endpoint_path: zod.string().min(1),
+    title: zod.string().min(1),
+    description: zod.string(),
+    members: zod.array(zod.string().min(1)),
+    mode: zod.string().min(1),
+    require_approval_for_write: zod.boolean(),
+    approval: zod.record(zod.string(), zod.string()).optional(),
+    version: zod.number(),
+    gateway_synced: zod.boolean(),
+    gateway_warning: zod.string().min(1).optional(),
+  }),
+});
+
+/**
  * CRUD for custom property schemas. Org-scoped.
  */
 export const AgentccCustomPropertiesListQueryParams = zod.object({
@@ -98536,7 +98634,13 @@ export const SimulateApiHarnessJobsListResponseItem = zod.object({
           })
           .optional(),
         actions: zod.array(
-          zod.enum(["retry", "answer", "edit_source", "contact_support"]),
+          zod.enum([
+            "retry",
+            "answer",
+            "edit_source",
+            "contact_support",
+            "continue",
+          ]),
         ),
         incident_ref: zod.string().min(1),
         charge_waived: zod.boolean(),
@@ -100563,7 +100667,13 @@ export const SimulateApiHarnessJobsReadResponse = zod.object({
           })
           .optional(),
         actions: zod.array(
-          zod.enum(["retry", "answer", "edit_source", "contact_support"]),
+          zod.enum([
+            "retry",
+            "answer",
+            "edit_source",
+            "contact_support",
+            "continue",
+          ]),
         ),
         incident_ref: zod.string().min(1),
         charge_waived: zod.boolean(),
@@ -101237,7 +101347,13 @@ export const SimulateApiHarnessJobsCancelResponse = zod.object({
           })
           .optional(),
         actions: zod.array(
-          zod.enum(["retry", "answer", "edit_source", "contact_support"]),
+          zod.enum([
+            "retry",
+            "answer",
+            "edit_source",
+            "contact_support",
+            "continue",
+          ]),
         ),
         incident_ref: zod.string().min(1),
         charge_waived: zod.boolean(),

@@ -21,8 +21,11 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from accounts.permissions import RefusesSupportSession
 from agentcc.models.org_config import AgentccOrgConfig
+from agentcc.permissions import IsOrgGatewayAdmin
 from agentcc.serializers.contracts import AgentccErrorResponseSerializer
+from agentcc.services import connector_virtual_bundles as virtual_bundles
 from agentcc.services.connector_catalog_filter import (
     filter_app_providers,
     resolve_app_alias,
@@ -51,6 +54,9 @@ _CACHED_KEY: tuple[str, int, int] | None = None
 _CACHED_BUNDLE: dict[str, Any] | None = None
 
 _ERRORS = dict.fromkeys((400, 401, 403, 404), AgentccErrorResponseSerializer)
+_BUNDLE_ERRORS = dict.fromkeys(
+    (400, 401, 403, 404, 409), AgentccErrorResponseSerializer
+)
 
 
 def _bundle_path() -> Path:
@@ -229,6 +235,9 @@ class _ConnectorCatalogBaseView(APIView):
         level = request.user.get_membership_level(org)
         if level is None or level < Level.VIEWER:
             raise PermissionDenied("Organization membership is required.")
+        workspace = getattr(request, "workspace", None)
+        if workspace is not None and getattr(workspace, "organization_id", None) != org.id:
+            raise PermissionDenied("Workspace does not belong to this organization.")
         return org, None
 
 
@@ -340,4 +349,128 @@ class ConnectorCatalogAppView(_ConnectorCatalogBaseView):
         }
         if chain:
             result["resolved_from"] = app_id
+        return self.gm.success_response(result)
+
+
+class ConnectorVirtualBundleRequestSerializer(serializers.Serializer):
+    slug = serializers.RegexField(r"^[a-z0-9][a-z0-9_-]{1,47}$")
+    title = serializers.CharField(
+        max_length=120, required=False, allow_blank=True, default=""
+    )
+    name = serializers.CharField(
+        max_length=120, required=False, allow_blank=True, default=""
+    )
+    description = serializers.CharField(
+        max_length=300, required=False, allow_blank=True, default=""
+    )
+    connectors = serializers.ListField(
+        child=serializers.CharField(min_length=1, max_length=64),
+        min_length=1,
+        max_length=32,
+    )
+    mode = serializers.ChoiceField(
+        choices=["search", "direct", "router"], required=False, default="search"
+    )
+    require_approval_for_write = serializers.BooleanField(
+        required=False, allow_null=True, default=None
+    )
+    approval_policy = serializers.DictField(required=False)
+
+
+class ConnectorVirtualBundleSummarySerializer(serializers.Serializer):
+    slug = serializers.CharField()
+    virtual_server_id = serializers.CharField(allow_null=True, required=False)
+    endpoint_path = serializers.CharField()
+    title = serializers.CharField()
+    description = serializers.CharField(allow_blank=True)
+    members = serializers.ListField(child=serializers.CharField())
+    mode = serializers.CharField()
+    require_approval_for_write = serializers.BooleanField()
+    approval = serializers.DictField(required=False)
+
+
+class ConnectorVirtualBundleResultSerializer(ConnectorVirtualBundleSummarySerializer):
+    version = serializers.IntegerField()
+    gateway_synced = serializers.BooleanField()
+    gateway_warning = serializers.CharField(required=False)
+
+
+class ConnectorVirtualBundleListResultSerializer(serializers.Serializer):
+    bundles = ConnectorVirtualBundleSummarySerializer(many=True)
+
+
+class ConnectorVirtualBundleListResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = ConnectorVirtualBundleListResultSerializer()
+
+
+class ConnectorVirtualBundleResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = ConnectorVirtualBundleResultSerializer()
+
+
+class ConnectorVirtualBundleView(_ConnectorCatalogBaseView):
+    """GET/POST ``/agentcc/connectors/virtual-bundles/`` — list or persist
+    multi-connector Virtual MCP bundles at ``/mcp/v/<slug>``.
+    """
+
+    def get_permissions(self):
+        permissions = list(super().get_permissions())
+        if getattr(getattr(self, "request", None), "method", "") == "POST":
+            permissions.extend([IsOrgGatewayAdmin(), RefusesSupportSession()])
+        return permissions
+
+    @validated_request(
+        responses={200: ConnectorVirtualBundleListResponseSerializer, **_BUNDLE_ERRORS}
+    )
+    def get(self, request):
+        org, err = self._require_org_member(request)
+        if err is not None:
+            return err
+        return self.gm.success_response(
+            {"bundles": virtual_bundles.list_virtual_bundles(org)}
+        )
+
+    @validated_request(
+        request_serializer=ConnectorVirtualBundleRequestSerializer,
+        responses={200: ConnectorVirtualBundleResponseSerializer, **_BUNDLE_ERRORS},
+        request_methods=["POST"],
+        reject_unknown_fields=True,
+    )
+    def post(self, request):
+        org, err = self._require_org_member(request)
+        if err is not None:
+            return err
+
+        data = request.validated_data
+        req_write = data.get("require_approval_for_write")
+        if req_write is None:
+            policy = data.get("approval_policy")
+            if isinstance(policy, dict) and "mode" in policy:
+                req_write = str(policy.get("mode") or "").lower() in {
+                    "write",
+                    "writes",
+                    "destructive",
+                }
+            else:
+                req_write = True
+
+        try:
+            result = virtual_bundles.save_virtual_bundle(
+                org,
+                slug=data["slug"],
+                title=data.get("title") or data.get("name") or "",
+                description=data.get("description", ""),
+                connectors=data["connectors"],
+                mode=data.get("mode", "search"),
+                require_approval_for_write=bool(req_write),
+                actor=request.user,
+            )
+        except virtual_bundles.VirtualBundleError as exc:
+            return self.gm.custom_error_response(
+                exc.status_code, str(exc), code=exc.code
+            )
+        except virtual_bundles.OrgConfigRejected as exc:
+            return self.gm.bad_request(str(exc))
+
         return self.gm.success_response(result)

@@ -5981,6 +5981,70 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/agentcc/connectors/virtual-bundles/": {
+      get: {
+        operationId: "agentcc_connectors_virtual-bundles_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/ConnectorVirtualBundleListResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId: "agentcc_connectors_virtual-bundles_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/ConnectorVirtualBundleRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/ConnectorVirtualBundleResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/agentcc/custom-properties/": {
       get: {
         operationId: "agentcc_custom-properties_list",
@@ -87523,6 +87587,91 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    ConnectorVirtualBundleListResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/ConnectorVirtualBundleListResult",
+        },
+      },
+    },
+    ConnectorVirtualBundleRequest: {
+      required: ["slug", "connectors"],
+      type: "object",
+      properties: {
+        slug: {
+          title: "Slug",
+          type: "string",
+          pattern: "^[a-z0-9][a-z0-9_-]{1,47}$",
+          minLength: 1,
+        },
+        title: {
+          title: "Title",
+          type: "string",
+          default: "",
+          maxLength: 120,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          default: "",
+          maxLength: 120,
+        },
+        description: {
+          title: "Description",
+          type: "string",
+          default: "",
+          maxLength: 300,
+        },
+        connectors: {
+          type: "array",
+          items: {
+            type: "string",
+            maxLength: 64,
+            minLength: 1,
+          },
+          maxItems: 32,
+          minItems: 1,
+        },
+        mode: {
+          title: "Mode",
+          type: "string",
+          enum: ["search", "direct", "router"],
+          default: "search",
+        },
+        require_approval_for_write: {
+          title: "Require approval for write",
+          type: "boolean",
+          "x-nullable": true,
+        },
+        approval_policy: {
+          title: "Approval policy",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+        },
+      },
+    },
+    ConnectorVirtualBundleResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/ConnectorVirtualBundleResult",
+        },
+      },
+    },
     ConversationCreateRequest: {
       type: "object",
       properties: {
@@ -148257,6 +148406,96 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    ConnectorVirtualBundleListResult: {
+      required: ["bundles"],
+      type: "object",
+      properties: {
+        bundles: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/ConnectorVirtualBundleSummary",
+          },
+        },
+      },
+    },
+    ConnectorVirtualBundleResult: {
+      required: [
+        "slug",
+        "endpoint_path",
+        "title",
+        "description",
+        "members",
+        "mode",
+        "require_approval_for_write",
+        "version",
+        "gateway_synced",
+      ],
+      type: "object",
+      properties: {
+        slug: {
+          title: "Slug",
+          type: "string",
+          minLength: 1,
+        },
+        virtual_server_id: {
+          title: "Virtual server id",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        endpoint_path: {
+          title: "Endpoint path",
+          type: "string",
+          minLength: 1,
+        },
+        title: {
+          title: "Title",
+          type: "string",
+          minLength: 1,
+        },
+        description: {
+          title: "Description",
+          type: "string",
+        },
+        members: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        mode: {
+          title: "Mode",
+          type: "string",
+          minLength: 1,
+        },
+        require_approval_for_write: {
+          title: "Require approval for write",
+          type: "boolean",
+        },
+        approval: {
+          title: "Approval",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+        },
+        version: {
+          title: "Version",
+          type: "integer",
+        },
+        gateway_synced: {
+          title: "Gateway synced",
+          type: "boolean",
+        },
+        gateway_warning: {
+          title: "Gateway warning",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
     FalconConversationDetail: {
       type: "object",
       properties: {
@@ -195465,6 +195704,69 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    ConnectorVirtualBundleSummary: {
+      required: [
+        "slug",
+        "endpoint_path",
+        "title",
+        "description",
+        "members",
+        "mode",
+        "require_approval_for_write",
+      ],
+      type: "object",
+      properties: {
+        slug: {
+          title: "Slug",
+          type: "string",
+          minLength: 1,
+        },
+        virtual_server_id: {
+          title: "Virtual server id",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        endpoint_path: {
+          title: "Endpoint path",
+          type: "string",
+          minLength: 1,
+        },
+        title: {
+          title: "Title",
+          type: "string",
+          minLength: 1,
+        },
+        description: {
+          title: "Description",
+          type: "string",
+        },
+        members: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        mode: {
+          title: "Mode",
+          type: "string",
+          minLength: 1,
+        },
+        require_approval_for_write: {
+          title: "Require approval for write",
+          type: "boolean",
+        },
+        approval: {
+          title: "Approval",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+        },
+      },
+    },
     FalconMessage: {
       required: ["conversation", "role"],
       type: "object",
@@ -203867,7 +204169,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "array",
           items: {
             type: "string",
-            enum: ["retry", "answer", "edit_source", "contact_support"],
+            enum: [
+              "retry",
+              "answer",
+              "edit_source",
+              "contact_support",
+              "continue",
+            ],
           },
         },
         incident_ref: {
