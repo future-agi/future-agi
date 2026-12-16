@@ -8,6 +8,7 @@ from urllib.parse import quote
 
 import pytest
 from sentry_sdk.integrations.logging import LoggingIntegration
+from structlog.testing import capture_logs
 
 from accounts import utils
 from tfc.tests.sentry_capture import sentry_capture
@@ -123,3 +124,19 @@ def test_conflict_without_update_configuration_remains_actionable(
         r.levelno >= logging.ERROR for r in caplog.records if r.name == utils.__name__
     )
     assert any(e.get("level") == "error" for e in sentry_transport.events)
+
+
+def test_login_update_http_error_logs_type_and_status_without_email(user, crm_receiver):
+    statuses, receipts = crm_receiver
+    statuses["PATCH"] = 500
+    with capture_logs() as records:
+        utils._send_hubspot_login_update(user.email, "lead")
+
+    assert [method for method, _, _ in receipts] == ["PATCH"]
+    errors = [r for r in records if r.get("event") == "hubspot_login_update_failed"]
+    assert len(errors) == 1
+    assert errors[0]["error_type"] == "HTTPError"
+    assert errors[0]["status_code"] == 500
+    assert "error" not in errors[0]
+    assert user.email not in str(errors[0])
+    assert quote(user.email, safe="@") not in str(errors[0])

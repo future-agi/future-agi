@@ -11,7 +11,7 @@ This ensures OTel context (trace/span info) is propagated to the sync thread.
 from uuid import UUID
 
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
-from django.db import close_old_connections
+from django.db import close_old_connections, transaction
 from django.utils import timezone
 from temporalio import activity
 
@@ -858,19 +858,55 @@ def _refuse_module_node(parent_graph_execution_id: str, module_node_id: str) -> 
     fixed message. No child run is created and no input is stored. Returns
     the result of the module setup step.
     """
-    from agent_playground.models import NodeExecution
+    from agent_playground.models import Graph, GraphExecution, NodeExecution
     from agent_playground.models.choices import NodeExecutionStatus
     from agent_playground.utils.graph_validation import REFERENCE_NOT_FOUND_MESSAGE
 
-    NodeExecution.no_workspace_objects.update_or_create(
-        graph_execution_id=UUID(parent_graph_execution_id),
-        node_id=UUID(module_node_id),
-        defaults={
-            "status": NodeExecutionStatus.FAILED,
-            "completed_at": timezone.now(),
-            "error_message": REFERENCE_NOT_FOUND_MESSAGE,
-        },
-    )
+    with transaction.atomic():
+        parent_graph_id = (
+            GraphExecution.no_workspace_objects.using("default")
+            .filter(id=UUID(parent_graph_execution_id))
+            .values_list("graph_version__graph_id", flat=True)
+            .first()
+        )
+        if parent_graph_id is not None:
+            Graph.no_workspace_objects.using("default").select_for_update(
+                of=("self",)
+            ).filter(pk=parent_graph_id).exists()
+        parent_live = (
+            GraphExecution.no_workspace_objects.using("default")
+            .filter(
+                id=UUID(parent_graph_execution_id),
+                deleted=False,
+                graph_version__deleted=False,
+                graph_version__graph__deleted=False,
+            )
+            .exists()
+        )
+        now = timezone.now()
+        if parent_live:
+            NodeExecution.no_workspace_objects.update_or_create(
+                graph_execution_id=UUID(parent_graph_execution_id),
+                node_id=UUID(module_node_id),
+                defaults={
+                    "status": NodeExecutionStatus.FAILED,
+                    "completed_at": now,
+                    "error_message": REFERENCE_NOT_FOUND_MESSAGE,
+                },
+            )
+        else:
+            # Mark any pre-existing NodeExecution FAILED and soft-deleted without
+            # creating a new live row on an already-deleted parent execution.
+            NodeExecution.all_objects.using("default").filter(
+                graph_execution_id=UUID(parent_graph_execution_id),
+                node_id=UUID(module_node_id),
+            ).update(
+                status=NodeExecutionStatus.FAILED,
+                completed_at=now,
+                error_message=REFERENCE_NOT_FOUND_MESSAGE,
+                deleted=True,
+                deleted_at=now,
+            )
     activity.logger.warning(f"Module link refused: module_node={module_node_id}")
     return _module_refusal(module_node_id)
 
@@ -930,17 +966,8 @@ def _setup_module_execution_sync(
         ):
             return _refuse_module_node(parent_graph_execution_id, module_node_id)
 
-        # Get or create parent node execution and mark as RUNNING
-        parent_node_execution, _ = NodeExecution.no_workspace_objects.update_or_create(
-            graph_execution_id=UUID(parent_graph_execution_id),
-            node_id=UUID(module_node_id),
-            defaults={
-                "status": NodeExecutionStatus.RUNNING,
-                "started_at": timezone.now(),
-            },
-        )
-
-        # Collect module node inputs from the parent graph.
+        # Collect module node inputs from the parent graph before opening the
+        # write transaction so reads never hold graph locks.
         module_inputs = collect_node_inputs(
             node_id=UUID(module_node_id),
             graph_execution_id=UUID(parent_graph_execution_id),
@@ -974,24 +1001,81 @@ def _setup_module_execution_sync(
                 # No ref_port — fall back to same key (backward compatibility)
                 child_input_payload[port.routing_key] = module_inputs[port.routing_key]
 
-        # Create child GraphExecution with remapped input_payload
-        try:
-            child_execution_id = _create_graph_execution(
-                child_graph_version_id,
-                child_input_payload,
-                parent_node_execution=parent_node_execution,
-            )
-        except (ValidationError, Graph.DoesNotExist, GraphVersion.DoesNotExist):
-            # The link changed while the child run was being created.
-            return _refuse_module_node(parent_graph_execution_id, module_node_id)
+        # Lock the parent and child graphs in canonical PK order, verify the parent
+        # execution is still live, and persist RUNNING NodeExecution + child
+        # GraphExecution + input data atomically so concurrent deletion or link
+        # refusal rolls back cleanly without leaving stray rows.
+        from agent_playground.models import GraphExecution
+        from agent_playground.utils.reference_locks import lock_reference_graphs
 
-        # Store connected input data for observability & input-side validation
-        store_node_inputs(
-            node_id=UUID(module_node_id),
-            node_execution=parent_node_execution,
-            topology=parent_topology,
-            inputs=module_inputs,
-        )
+        try:
+            with transaction.atomic():
+                parent_execution = (
+                    GraphExecution.no_workspace_objects.using("default")
+                    .select_related("graph_version__graph")
+                    .filter(
+                        id=UUID(parent_graph_execution_id),
+                        deleted=False,
+                        graph_version__deleted=False,
+                        graph_version__graph__deleted=False,
+                    )
+                    .first()
+                )
+                if parent_execution is None:
+                    return _module_refusal(module_node_id)
+
+                lock_reference_graphs(
+                    parent_execution.graph_version.graph,
+                    [parent_execution.graph_version_id, child_graph_version_id],
+                )
+                parent_live = (
+                    GraphExecution.no_workspace_objects.using("default")
+                    .filter(
+                        id=UUID(parent_graph_execution_id),
+                        deleted=False,
+                        graph_version__deleted=False,
+                        graph_version__graph__deleted=False,
+                    )
+                    .exists()
+                )
+                if not parent_live:
+                    return _module_refusal(module_node_id)
+
+                if not _module_link_allowed(
+                    parent_graph_execution_id, parent_graph_version_id, module_node
+                ):
+                    raise ValueError(REFERENCE_NOT_FOUND_MESSAGE)
+
+                parent_node_execution, _ = (
+                    NodeExecution.no_workspace_objects.update_or_create(
+                        graph_execution_id=UUID(parent_graph_execution_id),
+                        node_id=UUID(module_node_id),
+                        defaults={
+                            "status": NodeExecutionStatus.RUNNING,
+                            "started_at": timezone.now(),
+                        },
+                    )
+                )
+                child_execution_id = _create_graph_execution(
+                    child_graph_version_id,
+                    child_input_payload,
+                    parent_node_execution=parent_node_execution,
+                )
+                store_node_inputs(
+                    node_id=UUID(module_node_id),
+                    node_execution=parent_node_execution,
+                    topology=parent_topology,
+                    inputs=module_inputs,
+                )
+        except (
+            ValueError,
+            ValidationError,
+            Graph.DoesNotExist,
+            GraphVersion.DoesNotExist,
+            NodeExecution.DoesNotExist,
+        ):
+            # The link or parent execution changed while the child run was being created.
+            return _refuse_module_node(parent_graph_execution_id, module_node_id)
 
         activity.logger.info(
             f"Setup module execution: module_node={module_node_id}, "
