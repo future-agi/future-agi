@@ -124,6 +124,11 @@ class TestPasswordResetMailBounds:
         assert "you will receive an email" in unknown_msg
         assert len(enqueued) == 2
 
+        from tfc.temporal.drop_in import get_activity_by_name
+
+        deliver = get_activity_by_name(password_reset.send_password_reset_email.name)[
+            "func"
+        ]
         with (
             patch(
                 "accounts.services.password_reset.email_helper",
@@ -132,7 +137,7 @@ class TestPasswordResetMailBounds:
             patch("accounts.services.password_reset.logger") as mock_logger,
         ):
             with pytest.raises(password_reset.PasswordResetUnavailable):
-                password_reset.send_password_reset_email.run_sync(*enqueued[0])
+                deliver(*enqueued[0])
 
         warnings = [
             call
