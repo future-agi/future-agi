@@ -276,7 +276,6 @@ module.exports = [
   "src/sections/common/filters/ExpressionInput.jsx",
   "src/sections/common/Lenses/LensLab.jsx",
   "src/sections/common/Trajectory/StepBadges.jsx",
-  "src/sections/evals/Groups/AddGroupDrawer.jsx",
   "src/sections/experiment-detail-classic/ExperimentData/ExperimentDetailDrawer.jsx",
   "src/sections/experiment-detail/CompareBlockedState.jsx",
   "src/sections/falcon-ai/FalconAISidebar.jsx",

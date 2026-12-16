@@ -3883,6 +3883,7 @@ class GetRowDataView(APIView):
             with transaction.atomic():
                 request_data = request.validated_data
                 filters = request_data.get("filters", [])
+                search = request_data.get("search", {})
                 sort_configs = request_data.get("sort", [])
                 row_id = request_data.get("row_id")
 
@@ -3944,6 +3945,15 @@ class GetRowDataView(APIView):
                 if filters:
                     rows = GetDatasetTableView()._apply_filters(
                         cells, rows, filters, error_messages, columns_map
+                    )
+                if search:
+                    deadline.before_query()
+                    rows, _search_results = GetDatasetTableView()._apply_search(
+                        cells.filter(column_id__in=columns_map),
+                        rows,
+                        search,
+                        dataset.id,
+                        error_messages,
                     )
                 if sort_configs:
                     rows = GetDatasetTableView()._apply_sorting(
@@ -17232,7 +17242,11 @@ class CreateKnowledgeBaseView(APIView):
 
         try:
             file_name = file_obj.name
-            extension = file_name.split(".")[-1].lower()
+            extension = (
+                file_name.rsplit(".", 1)[-1].lower()
+                if isinstance(file_name, str) and "." in file_name
+                else ""
+            )
 
             try:
                 file_obj.seek(0)
@@ -17291,7 +17305,7 @@ class CreateKnowledgeBaseView(APIView):
                         return {"status": False, "error": "File is password-protected"}
                     return {"status": False, "error": "Invalid DOCX file"}
 
-            elif extension == "txt":
+            elif extension in ("txt", "md"):
                 try:
                     content = file_bytes.decode("utf-8")
                     if not content.strip():
@@ -17314,6 +17328,15 @@ class CreateKnowledgeBaseView(APIView):
                         }
                 except Exception:
                     return {"status": False, "error": "Invalid RTF file"}
+
+            else:
+                return {
+                    "status": False,
+                    "error": (
+                        f"Unsupported file type '.{extension}'. "
+                        "Supported formats: PDF, DOCX, TXT, MD, RTF."
+                    ),
+                }
 
             return {"status": True}
 

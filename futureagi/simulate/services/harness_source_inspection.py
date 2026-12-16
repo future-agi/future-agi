@@ -30,6 +30,7 @@ from simulate.credential_validation import is_reserved_environment_name
 from simulate.services.hosted_harness_gateway import (
     _SCRIPT_SUFFIXES,
     _code_only,
+    _is_agent_key_source,
     _relative_source_path,
     _source_texts,
 )
@@ -721,6 +722,7 @@ def inspect_source(
     ancestor_extras: set[str] = set()
     archive_corrupt = False
     files_read = 0
+    entry_path = _relative_source_path(entry if isinstance(entry, str) else "")
 
     def observe_member(rel_path: str, _size: int) -> None:
         nonlocal total_files, folder_files, has_container_manifest, has_compose_manifest
@@ -824,14 +826,17 @@ def inspect_source(
                         if len(secret_evidence) >= MAX_EVIDENCE_ITEMS:
                             break
 
-            # 2. General env-var reads scan.
-            for var_name, ev_path, line_no in _scan_env_reads_in_text(
-                rel_path, basename_lower, text
-            ):
-                locations = env_reads_map.setdefault(var_name, [])
-                loc = (ev_path, line_no)
-                if loc not in locations and len(locations) < MAX_EVIDENCE_ITEMS:
-                    locations.append(loc)
+            # 2. General env-var reads scan, over the agent's own code only: the
+            # same files preflight reads for the keys it asks for, so example,
+            # doc and sample scripts do not add variables the agent never reads.
+            if _is_agent_key_source(rel_path, folder, entry_path):
+                for var_name, ev_path, line_no in _scan_env_reads_in_text(
+                    rel_path, basename_lower, text
+                ):
+                    locations = env_reads_map.setdefault(var_name, [])
+                    loc = (ev_path, line_no)
+                    if loc not in locations and len(locations) < MAX_EVIDENCE_ITEMS:
+                        locations.append(loc)
 
             # 3. pyproject.toml extras & [project.scripts].
             if basename_lower == "pyproject.toml":

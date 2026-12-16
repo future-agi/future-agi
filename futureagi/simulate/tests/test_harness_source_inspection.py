@@ -569,3 +569,38 @@ def test_monorepo_depth_3_nested_pruning_and_intermediate_subfolder_candidates()
         many_nested[f"{name}/web/package.json"] = f'{{"name": "{name}-web"}}'
     pruned = inspect_source(_tarball(many_nested))
     assert pruned.subfolder_candidates == tuple(f"agent_{idx:02d}" for idx in range(12))
+
+
+def test_env_reads_leave_out_example_and_doc_scripts():
+    archive = _tarball(
+        {
+            "requirements.txt": "openai\n",
+            "main.py": 'import os\nKEY = os.environ["ACME_API_KEY"]\n',
+            "examples/other_agent.py": 'import os\nos.environ["GROQ_API_KEY"]\n',
+            "docs/quickstart.py": 'import os\nos.getenv("MISTRAL_API_KEY")\n',
+        }
+    )
+
+    res = inspect_source(archive)
+
+    assert set(res.env_reads) == {"ACME_API_KEY"}
+    finding = _finding(res, "source.env_reads")
+    assert finding.status == "warn"
+    assert finding.fields["names"] == ["ACME_API_KEY"]
+    assert finding.evidence == (("main.py", 2),)
+
+
+def test_env_reads_keep_an_agent_folder_under_examples():
+    archive = _tarball(
+        {
+            "examples/travel/pyproject.toml": '[project]\nname = "travel"\n',
+            "examples/travel/main.py": 'import os\nos.environ["TRAVEL_API_KEY"]\n',
+            "examples/travel/docs/demo.py": 'import os\nos.environ["DEMO_API_KEY"]\n',
+        }
+    )
+
+    finding = _finding(
+        inspect_source(archive, subfolder="examples/travel"), "source.env_reads"
+    )
+
+    assert finding.fields["names"] == ["TRAVEL_API_KEY"]

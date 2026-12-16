@@ -84,7 +84,7 @@ export default function ConfirmAlertsDialog() {
 
   const { cancel, action } = getActionButtonConfig(
     actionModal.type,
-    selectedRows,
+    selectedRows.length,
   );
 
   const trackMuteEvent = (ids, toggle) => {
