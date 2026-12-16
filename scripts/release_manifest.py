@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Generate, verify, and render structured multi-repo release manifests."""
+"""Generate, verify, and render structured multi-repo release manifests.
+
+Public tags pin tree OIDs rather than commit SHAs so sanitized mirrors with
+rewritten history still verify against the tested tree.
+"""
 
 from __future__ import annotations
 
@@ -17,7 +21,7 @@ from typing import Any
 
 _H40 = re.compile(r"^[0-9a-f]{40}$")
 _H64 = re.compile(r"^[0-9a-f]{64}$")
-_COLS = ("Repo", "Ref", "Commit", "Tree", "Bundle SHA-256", "Tag", "Tag Tree", "Status")
+_COLS = "Repo Ref Commit Tree Bundle-SHA256 Tag Tag-Tree Status".split()
 
 
 class ManifestError(Exception):
@@ -38,6 +42,16 @@ def _hex(val: Any, pat: re.Pattern[str], lbl: str) -> str:
     return val
 
 
+def _sha256(path: Path) -> str:
+    if not path.is_file():
+        raise ManifestError(f"bundle not found: {path}")
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
 def _rev_tree(rdir: Path, rev: str) -> tuple[str, str]:
     c = _git(["rev-parse", "--verify", f"{rev}^{{commit}}"], rdir)
     t = _git(["rev-parse", "--verify", f"{rev}^{{tree}}"], rdir)
@@ -45,25 +59,35 @@ def _rev_tree(rdir: Path, rev: str) -> tuple[str, str]:
 
 
 def _bundle_state(bnd: Path, ref: str, rdir: Path | None) -> tuple[str, str, str]:
-    if not bnd.is_file():
-        raise ManifestError(f"bundle not found: {bnd}")
-    sha = hashlib.sha256(bnd.read_bytes()).hexdigest()
+    sha = _sha256(bnd)
     lines = _git(["bundle", "list-heads", str(bnd)]).splitlines()
     heads = {p[1]: p[0] for ln in lines if len(p := ln.split()) >= 2}
     if ref not in heads:
         raise ManifestError(f"ref {ref!r} missing from {bnd}")
     commit, abs_b = _hex(heads[ref], _H40, ref), bnd.resolve()
     with tempfile.TemporaryDirectory() as tmp:
-        _git(["init", "--bare", "--quiet", tmp])
+        bare = Path(tmp) / "v.git"
+        _git(["init", "--bare", "--quiet", str(bare)])
         try:
-            _git(["bundle", "verify", "--quiet", str(abs_b)], Path(tmp))
-            _git(["fetch", "--quiet", str(abs_b), ref], Path(tmp))
-            tree = _git(["rev-parse", "--verify", "FETCH_HEAD^{tree}"], Path(tmp))
-        except ManifestError:
-            if not rdir:
+            _git(["bundle", "verify", str(abs_b)], bare)
+        except ManifestError as exc:
+            # Incremental bundles lack prerequisite commits in an empty repo; only
+            # fall back when repo_dir is provided, and still unpack via alternates
+            # so index-pack checks every pack byte instead of header-only verify.
+            if not rdir or "prerequisite" not in str(exc).lower():
                 raise
-            _git(["bundle", "verify", "--quiet", str(abs_b)], rdir)
-            tree = _git(["rev-parse", "--verify", f"{commit}^{{tree}}"], rdir)
+            _git(["bundle", "verify", str(abs_b)], rdir)
+            obj_dir = Path(
+                _git(
+                    ["rev-parse", "--path-format=absolute", "--git-path", "objects"],
+                    rdir,
+                )
+            )
+            alt = bare / "objects" / "info" / "alternates"
+            alt.parent.mkdir(parents=True, exist_ok=True)
+            alt.write_text(f"{obj_dir}\n", encoding="utf-8")
+        _git(["bundle", "unbundle", str(abs_b)], bare)
+        tree = _git(["rev-parse", "--verify", f"{commit}^{{tree}}"], bare)
     return sha, commit, _hex(tree, _H40, ref)
 
 
@@ -186,11 +210,20 @@ def verify_manifest(
 def _row(e: dict[str, Any]) -> list[str]:
     pt = e.get("public_tag_tree")
     st = e.get("public_tag_status") or ("published" if pt else "pending")
-    return [str(e[k]) for k in ("repo", "ref", "commit", "tree")] + [
-        str(e.get("bundle_sha256") or "-"),
-        str(e.get("public_tag") or "PENDING"),
-        str(pt or "PENDING"),
-        str(st),
+    b = e.get("bundle_sha256") or "-"
+    tg = e.get("public_tag") or "PENDING"
+    return [
+        str(x)
+        for x in (
+            e["repo"],
+            e["ref"],
+            e["commit"],
+            e["tree"],
+            b,
+            tg,
+            pt or "PENDING",
+            st,
+        )
     ]
 
 
@@ -198,16 +231,11 @@ def render_markdown(m: dict[str, Any]) -> str:
     h = "| " + " | ".join(_COLS) + " |"
     s = "| " + " | ".join("---" for _ in _COLS) + " |"
     rows = ["| " + " | ".join(f"`{c}`" for c in _row(e)) + " |" for e in _shape(m)]
-    rel = m.get("release") or "unreleased"
-    out = [
-        f"# Release Certificate: `{rel}`",
-        f"- At: `{m.get('generated_at', '')}`",
-        "",
-        h,
-        s,
-        *rows,
-    ]
-    return "\n".join(out) + "\n"
+    rel, ts = m.get("release") or "unreleased", m.get("generated_at", "")
+    return (
+        "\n".join([f"# Release Certificate: `{rel}`", f"- At: `{ts}`", "", h, s, *rows])
+        + "\n"
+    )
 
 
 def render_html(m: dict[str, Any]) -> str:
@@ -235,8 +263,7 @@ def _parse_entry(raw: str) -> dict[str, Any]:
         k, sep, v = pair.partition("=")
         if not sep:
             raise ManifestError(f"invalid --entry pair: {pair!r}")
-        key = k.strip()
-        val = v.strip()
+        key, val = k.strip(), v.strip()
         spec[key] = val.lower() in {"1", "true", "yes"} if key == "pending" else val
     return spec
 
