@@ -39755,6 +39755,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
           400: {
             $ref: "#/definitions/SDKErrorResponse",
           },
+          404: {
+            $ref: "#/definitions/SDKErrorResponse",
+          },
+          429: {
+            $ref: "#/definitions/SDKErrorResponse",
+          },
           500: {
             $ref: "#/definitions/SDKErrorResponse",
           },
@@ -39776,6 +39782,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/SDKCICDEvaluationRunAcceptedResponse",
           },
           400: {
+            $ref: "#/definitions/SDKErrorResponse",
+          },
+          404: {
             $ref: "#/definitions/SDKErrorResponse",
           },
           500: {
@@ -84103,6 +84112,17 @@ export const OPENAPI_CONTRACT = Object.freeze({
           items: {
             $ref: "#/definitions/CICDEvaluationItem",
           },
+        },
+        thresholds: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/CICDThreshold",
+          },
+        },
+        baseline_version: {
+          title: "Baseline version",
+          type: "string",
+          minLength: 1,
         },
       },
     },
@@ -145374,6 +145394,33 @@ export const OPENAPI_CONTRACT = Object.freeze({
             "x-nullable": true,
           },
           default: {},
+        },
+      },
+    },
+    CICDThreshold: {
+      required: ["eval_template"],
+      type: "object",
+      properties: {
+        eval_template: {
+          title: "Eval template",
+          type: "string",
+          minLength: 1,
+        },
+        min_pass_rate: {
+          title: "Min pass rate",
+          type: "number",
+          maximum: 100,
+          minimum: 0,
+        },
+        min_average_score: {
+          title: "Min average score",
+          type: "number",
+          minimum: 0,
+        },
+        max_regression: {
+          title: "Max regression",
+          type: "number",
+          minimum: 0,
         },
       },
     },
@@ -210860,6 +210907,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
             "x-nullable": true,
           },
         },
+        verdict: {
+          $ref: "#/definitions/SDKCICDVerdict",
+        },
       },
     },
     ExecutionMetrics: {
@@ -223992,6 +224042,52 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    SDKCICDVerdict: {
+      required: [
+        "status",
+        "passed",
+        "checks",
+        "baseline_version",
+        "baseline_found",
+        "baseline_diff",
+      ],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "string",
+          enum: ["pass", "fail", "neutral"],
+        },
+        passed: {
+          title: "Passed",
+          type: "boolean",
+        },
+        checks: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/SDKCICDVerdictCheck",
+          },
+        },
+        baseline_version: {
+          title: "Baseline version",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        baseline_found: {
+          title: "Baseline found",
+          type: "boolean",
+          "x-nullable": true,
+        },
+        baseline_diff: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/SDKCICDBaselineDiff",
+          },
+          "x-nullable": true,
+        },
+      },
+    },
     SamplingBalanceCategory: {
       required: [
         "value",
@@ -226411,6 +226507,119 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    SDKCICDBaselineDiff: {
+      required: ["eval_template"],
+      type: "object",
+      properties: {
+        eval_template: {
+          title: "Eval template",
+          type: "string",
+          minLength: 1,
+        },
+        value: {
+          title: "Value",
+          type: "number",
+          "x-nullable": true,
+        },
+        baseline_value: {
+          title: "Baseline value",
+          type: "number",
+          "x-nullable": true,
+        },
+        delta: {
+          title: "Delta",
+          type: "number",
+          "x-nullable": true,
+        },
+        choices: {
+          title: "Choices",
+          type: "object",
+          additionalProperties: {
+            $ref: "#/definitions/SDKCICDBaselineDiffChoice",
+          },
+        },
+      },
+      "x-nullable": true,
+    },
+    SDKCICDVerdictCheck: {
+      required: [
+        "eval_template",
+        "metric",
+        "value",
+        "min_value",
+        "completed_count",
+        "usable_count",
+        "failed_count",
+        "baseline_value",
+        "delta",
+        "max_regression",
+        "passed",
+        "reasons",
+      ],
+      type: "object",
+      properties: {
+        eval_template: {
+          title: "Eval template",
+          type: "string",
+          minLength: 1,
+        },
+        metric: {
+          title: "Metric",
+          type: "string",
+          enum: ["pass_rate", "average_score"],
+          "x-nullable": true,
+        },
+        value: {
+          title: "Value",
+          type: "number",
+          "x-nullable": true,
+        },
+        min_value: {
+          title: "Min value",
+          type: "number",
+          "x-nullable": true,
+        },
+        completed_count: {
+          title: "Completed count",
+          type: "integer",
+        },
+        usable_count: {
+          title: "Usable count",
+          type: "integer",
+          "x-nullable": true,
+        },
+        failed_count: {
+          title: "Failed count",
+          type: "integer",
+        },
+        baseline_value: {
+          title: "Baseline value",
+          type: "number",
+          "x-nullable": true,
+        },
+        delta: {
+          title: "Delta",
+          type: "number",
+          "x-nullable": true,
+        },
+        max_regression: {
+          title: "Max regression",
+          type: "number",
+          "x-nullable": true,
+        },
+        passed: {
+          title: "Passed",
+          type: "boolean",
+        },
+        reasons: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+      },
+    },
     SkillsHubV11AttemptSummary: {
       required: [
         "id",
@@ -226810,6 +227019,27 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
       "x-nullable": true,
+    },
+    SDKCICDBaselineDiffChoice: {
+      required: ["value", "baseline_value", "delta"],
+      type: "object",
+      properties: {
+        value: {
+          title: "Value",
+          type: "number",
+          "x-nullable": true,
+        },
+        baseline_value: {
+          title: "Baseline value",
+          type: "number",
+          "x-nullable": true,
+        },
+        delta: {
+          title: "Delta",
+          type: "number",
+          "x-nullable": true,
+        },
+      },
     },
   },
 });
