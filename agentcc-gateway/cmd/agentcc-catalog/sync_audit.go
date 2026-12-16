@@ -61,12 +61,17 @@ func runSync(stdout io.Writer, catalogDir, djangoCopy string) error {
 	if copyPath == "" {
 		return fmt.Errorf("--django-copy is empty: pass a target path or --django-copy auto")
 	}
-	srcPath := filepath.Join(catalogDir, filepath.FromSlash(bundlePath))
+	bp := activeBundlePath(os.DirFS(catalogDir))
+	srcPath := filepath.Join(catalogDir, filepath.FromSlash(bp))
 	data, err := os.ReadFile(srcPath)
 	if err != nil {
 		return fmt.Errorf("read %s: %w (run: go run ./cmd/agentcc-catalog build)", srcPath, err)
 	}
-	b, err := bundle.Decode(data)
+	decodedBytes, err := bundle.MaybeGunzip(data)
+	if err != nil {
+		return fmt.Errorf("%s gunzip failed: %w", srcPath, err)
+	}
+	b, err := bundle.Decode(decodedBytes)
 	if err != nil {
 		return fmt.Errorf("%s is not a valid bundle: %w", srcPath, err)
 	}
@@ -85,11 +90,19 @@ func runSync(stdout io.Writer, catalogDir, djangoCopy string) error {
 // bytes differ from the gateway bundle, making drift (extra/missing providers,
 // version mismatch, changed defaultProviders) immediately actionable.
 func describeDjangoDrift(disk, want []byte) string {
-	wantB, errWant := bundle.Decode(want)
+	wantRaw, err := bundle.MaybeGunzip(want)
+	if err != nil {
+		return ""
+	}
+	wantB, errWant := bundle.Decode(wantRaw)
 	if errWant != nil {
 		return ""
 	}
-	diskB, errDisk := bundle.Decode(disk)
+	diskRaw, err := bundle.MaybeGunzip(disk)
+	if err != nil {
+		return fmt.Sprintf("invalid Django gzip bundle: %v", err)
+	}
+	diskB, errDisk := bundle.Decode(diskRaw)
 	if errDisk != nil {
 		return fmt.Sprintf("invalid Django bundle envelope: %v", errDisk)
 	}
