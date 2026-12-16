@@ -29,6 +29,10 @@ from agentcc.guardrail_settings import (
 from agentcc.models import AgentccAPIKey
 from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
 from agentcc.services.api_key_scope import scope_api_keys_for_request
+from agentcc.services.org_config_secrets import (
+    OrgConfigTextRefused,
+    refuse_control_characters,
+)
 from agentcc.services.outbound_settings import (
     ENCRYPTED_SENTINEL,
     guardrail_env_reference_error,
@@ -672,6 +676,11 @@ class AgentccGuardrailPolicySerializer(serializers.ModelSerializer):
 
     def create(self, validated_data):
         checks = validated_data.get("checks", [])
+        if checks is not None:
+            try:
+                refuse_control_characters("checks", checks)
+            except OrgConfigTextRefused as exc:
+                raise serializers.ValidationError({"checks": str(exc)}) from exc
         sanitized, secrets = _extract_secrets(checks)
         validated_data["checks"] = sanitized
         instance = super().create(validated_data)
@@ -683,6 +692,10 @@ class AgentccGuardrailPolicySerializer(serializers.ModelSerializer):
     def update(self, instance, validated_data):
         checks = validated_data.get("checks")
         if checks is not None:
+            try:
+                refuse_control_characters("checks", checks)
+            except OrgConfigTextRefused as exc:
+                raise serializers.ValidationError({"checks": str(exc)}) from exc
             existing_secrets = _decrypt_secrets(instance.encrypted_check_configs)
             # A read masks a secret a legacy row still stores in plain text;
             # sent back, the placeholder keeps that stored value.
