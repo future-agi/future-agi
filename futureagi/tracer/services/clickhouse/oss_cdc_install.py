@@ -606,14 +606,13 @@ def main(argv=None):
         print(str(error), file=sys.stderr)
     except native.NativeSchemaMismatch as error:
         # Fixed text plus object and column names, never driver output.
-        print(f"{SCHEMA_MISMATCH_PREFIX} {error}", file=sys.stderr)
+        sys.stderr.write(f"{SCHEMA_MISMATCH_PREFIX} {error}\n")
     except (native.NativeBootstrapError, core.BootstrapError) as error:
         # Also fixed, credential-free text (a failed CREATE, a timeout during
         # inspection); not a mismatch, so the caller keeps its own hint.
-        print(
+        sys.stderr.write(
             f"CDC setup failed ({type(error).__name__}: {error}); no automatic "
-            "retry or cleanup. Check source/mirror/native prerequisites.",
-            file=sys.stderr,
+            "retry or cleanup. Check source/mirror/native prerequisites.\n"
         )
     except Exception as error:
         # Driver responses/default expressions can contain credentials or data.

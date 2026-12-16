@@ -190,6 +190,29 @@ def test_an_unreadable_schedule_is_skipped_and_the_rest_still_reconciled():
     assert paused == ["legacy-sweep"]
 
 
+@pytest.mark.parametrize("failure", [RuntimeError("unavailable"), AttributeError("x")])
+def test_a_listing_failure_checks_nothing_and_does_not_fail(monkeypatch, failure):
+    # Registration has already succeeded when this runs; a Temporal that
+    # cannot list (or a stand-in client without list_schedules) must not turn
+    # that into a failed command, and the activity modules are not imported.
+    from tfc.temporal.common import registry
+
+    imported = MagicMock()
+    monkeypatch.setattr(registry, "_import_temporal_activity_modules", imported)
+    client = MagicMock(spec=["list_schedules", "get_schedule_handle"])
+    client.list_schedules = AsyncMock(side_effect=failure)
+
+    result = asyncio.run(a_reconcile_stale_schedules(client, NEW))
+
+    assert result == ([], [])
+    imported.assert_not_called()
+    client.get_schedule_handle.assert_not_called()
+
+
+def test_a_client_without_list_schedules_does_not_fail():
+    assert asyncio.run(a_reconcile_stale_schedules(object(), NEW)) == ([], [])
+
+
 @pytest.mark.parametrize("model_hub_only", [False, True])
 def test_the_command_reconciles_only_for_the_full_set(monkeypatch, model_hub_only):
     from django.core.management import call_command

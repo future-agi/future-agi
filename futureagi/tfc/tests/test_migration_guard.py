@@ -74,3 +74,22 @@ def test_a_migration_renamed_on_the_main_line_is_not_unknown() -> None:
     for app, name in KNOWN_RENAMED_MIGRATIONS:
         _record(app, name)
     assert unknown_applied_migrations(connection) == []
+
+
+def test_known_renames_are_true_renames() -> None:
+    # Each entry is gone from disk under its old name and present under a new
+    # number with the same name; anything else would hide a real difference.
+    from django.db.migrations.loader import MigrationLoader
+
+    on_disk = set(
+        MigrationLoader(connection, ignore_no_migrations=True).disk_migrations
+    )
+    for app, name in KNOWN_RENAMED_MIGRATIONS:
+        assert (app, name) not in on_disk
+        rest = name.partition("_")[2]
+        renamed = [
+            other
+            for disk_app, other in on_disk
+            if disk_app == app and other != name and other.partition("_")[2] == rest
+        ]
+        assert renamed, f"{app}.{name} has no renamed file on disk"

@@ -834,6 +834,7 @@ async def _task_runner_activity(client: Client, schedule: Schedule) -> str | Non
             first = (await converter.decode([first]))[0]
         except Exception:  # noqa: BLE001 - unreadable argument: leave it alone
             return None
+    name: object
     if isinstance(first, TaskRunnerInput):
         name = first.activity_name
     elif isinstance(first, dict):
@@ -853,10 +854,16 @@ async def a_reconcile_stale_schedules(
     build does not register, and un-pause schedules this function paused
     earlier whose activity it does register.
 
-    Returns (paused ids, un-paused ids). Best effort per schedule: a schedule
-    that cannot be read or changed is logged and skipped, so registration
-    itself never fails here.
+    Returns (paused ids, un-paused ids). Best effort: when the schedules
+    cannot be listed nothing is checked, and a schedule that cannot be read or
+    changed is logged and skipped, so registration itself never fails here.
     """
+    try:
+        schedule_ids = await a_list_schedules(client)
+    except Exception as exc:  # noqa: BLE001 - best effort, registration is done
+        logger.warning("stale_schedule_list_failed", error=str(exc))
+        return [], []
+
     if registered_activities is None:
         from tfc.temporal.common.registry import _import_temporal_activity_modules
         from tfc.temporal.drop_in.decorator import _ACTIVITY_REGISTRY
@@ -867,7 +874,7 @@ async def a_reconcile_stale_schedules(
     defined = {config.schedule_id: config for config in schedules}
     paused: list[str] = []
     resumed: list[str] = []
-    for schedule_id in await a_list_schedules(client):
+    for schedule_id in schedule_ids:
         config = defined.get(schedule_id)
         try:
             description = await a_describe_schedule(client, schedule_id)

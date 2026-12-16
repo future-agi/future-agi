@@ -155,6 +155,9 @@ class FakeStack:
         self.metrics_argv: list[list[str]] = []
         self.validation_rows = [(1,)]
         self.cdc_outcomes: list = [{"mode": "outbox", "ready": True}]
+        # tfc.migration_guard.check_migration_history: (refusal, unknown rows)
+        self.migration_history: tuple[str | None, list] = (None, [])
+        self.migration_history_checks: list[object] = []
         self.model_hub_config = SimpleNamespace(label="model_hub")
         self.app_configs = []
         for label, names in (
@@ -214,6 +217,12 @@ class FakeStack:
 
     def table_names(self):
         return ["django_migrations"] if self.migrations_table else []
+
+    def check_migration_history(self, connection, env=None):
+        """tfc.migration_guard's check, which needs Django's migration loader;
+        its own tests are futureagi/tfc/tests/test_migration_guard.py."""
+        self.migration_history_checks.append(connection)
+        return self.migration_history
 
     def call_command(self, name, **options):
         self.log.append(f"command {name}")
@@ -320,9 +329,20 @@ class FakeStack:
             cursor=self.cursor,
             introspection=SimpleNamespace(table_names=self.table_names),
         )
-        connections = SimpleNamespace(
-            close_all=lambda: self.log.append("close database connections")
-        )
+        stack = self
+
+        class Connections:
+            """django.db.connections: the default alias and close_all()."""
+
+            def __getitem__(self, alias):
+                if alias != "default":
+                    raise KeyError(alias)
+                return connection
+
+            def close_all(self):
+                stack.log.append("close database connections")
+
+        connections = Connections()
         apps = SimpleNamespace(
             get_app_config=lambda label: self.model_hub_config,
             get_app_configs=lambda: list(self.app_configs),
@@ -392,6 +412,11 @@ class FakeStack:
             # Its real subpackages, bootstrap_install among them, import
             # from the source tree; the ones listed here are fakes.
             "tfc": package("tfc", __path__=[str(BACKEND / "tfc")]),
+            "tfc.migration_guard": package(
+                "tfc.migration_guard",
+                OVERRIDE_ENV="FI_ALLOW_UNKNOWN_MIGRATIONS",
+                check_migration_history=self.check_migration_history,
+            ),
             "tfc.temporal": package("tfc.temporal", TEMPORAL_NAMESPACE="fi-ns"),
             "tfc.temporal.common": package("tfc.temporal.common"),
             "tfc.temporal.common.client": package(
@@ -521,6 +546,7 @@ class MainTest(StackTest):
         bootstrap.main()
 
         self.assertEqual(self.stack.log, FIRST_BOOT)
+        self.assertEqual(len(self.stack.migration_history_checks), 1)
         # READY is gone before anything waits: the API and collector must not
         # start against a half-bootstrapped database.
         self.assertEqual(seen_ready, [False] * 4)
@@ -664,6 +690,49 @@ class MainTest(StackTest):
         self.assertEqual(self.stack.log[-1], "phase migrating")
         self.assertEqual(self.stack.commands, [])
         self.assertFalse(bootstrap.READY.exists())
+
+    def test_unknown_applied_migrations_stop_the_boot_before_migrate(self):
+        # A database another release line or a newer build migrated. The
+        # message is tfc.migration_guard's (test_migration_guard.py).
+        self.stack.migration_history = (
+            "Unknown applied Django migrations: the database has 1 applied "
+            "migration(s) in 1 app(s) that this build does not have "
+            "(accounts.9999_other_line).",
+            [("accounts", "9999_other_line")],
+        )
+
+        with self.assertRaisesRegex(
+            CommandError, r"^Unknown applied Django migrations: .*9999_other_line"
+        ):
+            bootstrap.main()
+
+        # Checked once, on Django's default connection, after createcachetable
+        # and before anything migrates or seeds.
+        self.assertEqual(
+            self.stack.migration_history_checks, [sys.modules["django.db"].connection]
+        )
+        self.assertEqual(self.stack.log[-1], "command createcachetable")
+        self.assertEqual(
+            [name for name, _ in self.stack.commands], ["createcachetable"]
+        )
+        self.assertFalse(self.stack.migrations_table)
+        self.assertFalse(bootstrap.READY.exists())
+        # Without the fingerprint the next attempt checks again.
+        self.assertFalse(bootstrap.FINGERPRINT.exists())
+        self.assertNotIn("placeholder shutdown", self.stack.log)
+
+    def test_the_override_logs_the_unknown_migrations_and_migrates(self):
+        self.stack.migration_history = (None, [("accounts", "9999_other_line")])
+
+        bootstrap.main()
+
+        self.assertIn(
+            "[bootstrap] 1 applied migration(s) unknown to this build, "
+            "continuing because FI_ALLOW_UNKNOWN_MIGRATIONS is set",
+            self.lines(),
+        )
+        self.assertEqual(self.stack.log, FIRST_BOOT)
+        self.assertTrue(bootstrap.READY.exists())
 
     def test_a_backend_image_without_bootstrap_install_says_what_to_build(self):
         # A published backend image from before the Standalone setup.

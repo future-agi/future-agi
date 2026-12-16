@@ -15,9 +15,11 @@ from collections.abc import Mapping
 OVERRIDE_ENV = "FI_ALLOW_UNKNOWN_MIGRATIONS"
 _TRUTHY = {"1", "true", "yes", "on"}
 
-# Migrations renamed on the main line after some databases applied them under
-# the old name. The renamed file holds the same operations, so the old row is
-# not a sign of a non-ancestor build.
+# True renames only: migrations renamed on dev after some databases applied
+# them under the old name. The renamed file holds the same operations (only its
+# number and dependency changed), so the old row is not a sign of a
+# non-ancestor build. model_hub 0113_backfill_eval_version_is_default became
+# 0114_backfill_eval_version_is_default.
 KNOWN_RENAMED_MIGRATIONS = frozenset(
     {
         ("model_hub", "0113_backfill_eval_version_is_default"),
