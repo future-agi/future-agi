@@ -231,6 +231,7 @@ def test_bulk_add_rows_uses_bounded_query_count(
     ) == list(range(26))
 
 
+@pytest.mark.django_db(transaction=True)
 def test_media_upload_runs_outside_database_transaction(auth_client, dataset, billing):
     from django.db import connection
 
