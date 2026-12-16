@@ -31460,6 +31460,7 @@ export const HarnessPublicFailureApiActionsItem = {
   answer: "answer",
   edit_source: "edit_source",
   contact_support: "contact_support",
+  continue: "continue",
 } as const;
 
 export interface HarnessPublicFailureApi {
@@ -45117,23 +45118,43 @@ export interface PersonaFieldOptionsApi {
   readonly regional_mix_choices?: string;
 }
 
-export type RlAccessResponseApiSurface = { [key: string]: string };
+export type RlAccessResponseApiSurface = { [key: string]: string } | null;
 
 export interface RlAccessLockApi {
-  label?: string;
+  id: string;
+  label?: string | null;
+  locked_at: string;
+  stale: boolean;
+  changed_at: string | null;
   train_tasks: number;
   test_tasks: number;
   servable_train_tasks: number;
   unserved_count: number;
   served_to_trainers: boolean;
-  /** @minLength 1 */
-  env_name?: string;
-  /** @minLength 1 */
-  model_env_name?: string;
+  env_name?: string | null;
+  model_env_name?: string | null;
   /** @minLength 1 */
   base_url: string;
+  reward_version?: string | null;
+}
+
+export type RlAccessTrainerKeyApiScope =
+  (typeof RlAccessTrainerKeyApiScope)[keyof typeof RlAccessTrainerKeyApiScope];
+
+export const RlAccessTrainerKeyApiScope = {
+  environment: "environment",
+  workspace: "workspace",
+} as const;
+
+export interface RlAccessTrainerKeyApi {
+  id: string;
   /** @minLength 1 */
-  reward_version?: string;
+  name: string;
+  /** @minLength 1 */
+  api_key: string;
+  scope: RlAccessTrainerKeyApiScope;
+  created_at: string;
+  expires_at: string | null;
 }
 
 export type RlAccessSessionApiRelease = { [key: string]: unknown } | null;
@@ -45165,8 +45186,12 @@ export interface RlAccessSessionApi {
 export interface RlAccessResponseApi {
   environment_id: string;
   locked: boolean;
-  lock: RlAccessLockApi;
+  lock: RlAccessLockApi | null;
   surface?: RlAccessResponseApiSurface;
+  trainer_key: RlAccessTrainerKeyApi | null;
+  /** Whether trainer sessions can run (voice, CUA, unlocked, and built-lock bundle refusals). Hosted runs are not gated by this. */
+  rl_available: boolean;
+  reason: string | null;
   sessions: RlAccessSessionApi[];
 }
 
@@ -45310,8 +45335,7 @@ export const RlUiCompareTrainingApiVerdict = {
  * The training change and its own call, whichever basis the headline takes.
  */
 export interface RlUiCompareTrainingApi {
-  /** Last run's training pass rate minus the first's; null when either has none scored. */
-  delta: number;
+  delta: number | null;
   /** A change of 10 points or more with 3 or more scored on each side is a call. */
   verdict: RlUiCompareTrainingApiVerdict;
 }
@@ -45321,7 +45345,7 @@ export interface RlUiCompareHeadlineApi {
   basis: string;
   /** @minLength 1 */
   baseline: string;
-  delta: number;
+  delta: number | null;
   /**
    * The call on ``delta``: "no_held_out" when the basis is training.
    * @minLength 1
@@ -45481,22 +45505,20 @@ export interface RlUiRunRowApi {
   name: string;
   /** @minLength 1 */
   state: string;
-  lock: RlUiLockRefApi;
+  lock: RlUiLockRefApi | null;
   rounds: number;
-  /** @minLength 1 */
-  last_checkpoint: string;
+  last_checkpoint: string | null;
   attempts: number;
   scored: number;
   passed: number;
   not_scored: number;
-  training_pass_rate: number;
+  training_pass_rate: number | null;
   trend: number[];
-  /** @minLength 1 */
-  credits: string;
+  credits: string | null;
   credits_partial: boolean;
-  held_out: RlUiHeldOutSummaryApi;
+  held_out: RlUiHeldOutSummaryApi | null;
   started_at: string;
-  ended_at: string;
+  ended_at: string | null;
 }
 
 export interface RlUiRunListApi {
@@ -45553,7 +45575,7 @@ export interface RlUiRunDetailApi {
   name: string;
   /** @minLength 1 */
   state: string;
-  lock: RlUiLockRefApi;
+  lock: RlUiLockRefApi | null;
   tiles: RlUiRunTilesApi;
   by_round: RlUiByRoundApi[];
   held_out: RlUiRunHeldOutItemApi[];
@@ -45658,7 +45680,7 @@ export interface RlUiHeldOutSupportApi {
 
 export interface RlUiSupportApi {
   locked: boolean;
-  lock: RlUiSupportLockApi;
+  lock: RlUiSupportLockApi | null;
   outside_agent: RlUiOutsideAgentSupportApi;
   hosted_agent: RlUiHostedAgentSupportApi;
   held_out: RlUiHeldOutSupportApi;
@@ -45668,8 +45690,8 @@ export interface RlUiWorkspaceRunRowApi {
   environment_id: string;
   /** @minLength 1 */
   environment_name: string;
-  active_lock: RlUiLockRefApi;
-  run: RlUiRunRowApi;
+  active_lock: RlUiLockRefApi | null;
+  run: RlUiRunRowApi | null;
 }
 
 export interface RlUiWorkspaceRunListApi {

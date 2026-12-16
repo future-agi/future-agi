@@ -120242,7 +120242,15 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
     },
     RlAccessResponse: {
-      required: ["environment_id", "locked", "lock", "sessions"],
+      required: [
+        "environment_id",
+        "locked",
+        "lock",
+        "trainer_key",
+        "rl_available",
+        "reason",
+        "sessions",
+      ],
       type: "object",
       properties: {
         environment_id: {
@@ -120264,6 +120272,21 @@ export const OPENAPI_CONTRACT = Object.freeze({
             type: "string",
             "x-nullable": true,
           },
+          "x-nullable": true,
+        },
+        trainer_key: {
+          $ref: "#/definitions/RlAccessTrainerKey",
+        },
+        rl_available: {
+          title: "Rl available",
+          description:
+            "Whether trainer sessions can run (voice, CUA, unlocked, and built-lock bundle refusals). Hosted runs are not gated by this.",
+          type: "boolean",
+        },
+        reason: {
+          title: "Reason",
+          type: "string",
+          minLength: 1,
           "x-nullable": true,
         },
         sessions: {
@@ -174380,6 +174403,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
     },
     RlAccessLock: {
       required: [
+        "id",
+        "locked_at",
+        "stale",
+        "changed_at",
         "train_tasks",
         "test_tasks",
         "servable_train_tasks",
@@ -174389,9 +174416,29 @@ export const OPENAPI_CONTRACT = Object.freeze({
       ],
       type: "object",
       properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
         label: {
           title: "Label",
           type: "string",
+          "x-nullable": true,
+        },
+        locked_at: {
+          title: "Locked at",
+          type: "string",
+          format: "date-time",
+        },
+        stale: {
+          title: "Stale",
+          type: "boolean",
+        },
+        changed_at: {
+          title: "Changed at",
+          type: "string",
+          format: "date-time",
           "x-nullable": true,
         },
         train_tasks: {
@@ -174540,6 +174587,44 @@ export const OPENAPI_CONTRACT = Object.freeze({
           "x-nullable": true,
         },
       },
+    },
+    RlAccessTrainerKey: {
+      required: ["id", "name", "api_key", "scope", "created_at", "expires_at"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        api_key: {
+          title: "Api key",
+          type: "string",
+          minLength: 1,
+        },
+        scope: {
+          title: "Scope",
+          type: "string",
+          enum: ["environment", "workspace"],
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          format: "date-time",
+        },
+        expires_at: {
+          title: "Expires at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+      },
+      "x-nullable": true,
     },
     RlEvaluationPerTask: {
       required: ["task_id", "trials", "passed", "failed", "ungraded"],
@@ -203822,7 +203907,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "array",
           items: {
             type: "string",
-            enum: ["retry", "answer", "edit_source", "contact_support"],
+            enum: [
+              "retry",
+              "answer",
+              "edit_source",
+              "contact_support",
+              "continue",
+            ],
           },
         },
         incident_ref: {

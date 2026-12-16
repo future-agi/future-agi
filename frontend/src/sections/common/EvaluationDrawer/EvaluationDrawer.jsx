@@ -3,10 +3,10 @@ import {
   Typography,
   Button,
   IconButton,
-  Drawer,
   useTheme,
   Collapse,
 } from "@mui/material";
+import SideDrawer from "src/components/side-drawer";
 import { Icon } from "@iconify/react";
 import PropTypes from "prop-types";
 import React, {
@@ -59,7 +59,6 @@ import { useRunEvaluationStore } from "src/sections/develop-detail/states";
 import { useRescore } from "src/sections/common/Runs/useRescore";
 import { joinAnd } from "src/sections/common/Runs/rescoreWords";
 import { useWorkbenchEvaluationContext } from "src/sections/workbench/createPrompt/Evaluation/context/WorkbenchEvaluationContext";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
 import { rightDrawerLayer } from "src/utils/drawerLayer";
 
 const EvaluationDrawerChild = ({
@@ -1331,7 +1330,6 @@ const EvaluationDrawer = ({
     };
   }, []);
 
-  const covered = useDrawerCovered(open);
   return (
     <EvaluationProvider>
       <EvaluationContext.Consumer>
@@ -1350,15 +1348,14 @@ const EvaluationDrawer = ({
           />
         )}
       </EvaluationContext.Consumer>
-      <Drawer
-        anchor="right"
+      <SideDrawer
+        size="md"
         open={open}
         variant={
           module === "dataset" || module === "run-optimization"
             ? "temporary"
             : type
         }
-        sx={coveredDrawerSx(covered)}
         onClose={handleClose}
         SlideProps={
           scopedList
@@ -1384,7 +1381,8 @@ const EvaluationDrawer = ({
               // and the dirty confirmation own Escape before the paper.
               if (
                 !open ||
-                covered ||
+                window.getComputedStyle(event.currentTarget).visibility ===
+                  "hidden" ||
                 openConfirmDialog ||
                 event.defaultPrevented ||
                 event.key !== "Escape" ||
@@ -1411,8 +1409,6 @@ const EvaluationDrawer = ({
               ? "Optimize dataset"
               : "Evaluations",
           sx: (theme) => ({
-            width: 640,
-            maxWidth: "100vw",
             height: "100vh",
             ...(scopedList && { overflowX: "hidden" }),
             position: "fixed",
@@ -1421,7 +1417,6 @@ const EvaluationDrawer = ({
             zIndex: rightDrawerLayer(theme, 10),
             boxShadow: theme.customShadows.drawer,
             borderRadius: "0px !important",
-            backgroundColor: "background.paper",
           }),
         }}
         ModalProps={{
@@ -1481,7 +1476,7 @@ const EvaluationDrawer = ({
             </LoadingButton>
           }
         />
-      </Drawer>
+      </SideDrawer>
     </EvaluationProvider>
   );
 };

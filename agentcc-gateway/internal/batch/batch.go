@@ -408,7 +408,8 @@ func (p *Processor) processBatch(ctx context.Context, b *Batch, requests []*mode
 				return
 			}
 
-			resp, metadata, err := p.handler(withItem(ctx, b.ID, idx), r)
+			itemCtx := models.WithLogSecretBag(withItem(ctx, b.ID, idx))
+			resp, metadata, err := p.handler(itemCtx, r)
 
 			result := &Result{Index: idx, RequestID: metadata[MetaRequestID], Billable: metadata["billable"] == "true"}
 			if costStr, ok := metadata["cost"]; ok {
@@ -419,7 +420,9 @@ func (p *Processor) processBatch(ctx context.Context, b *Batch, requests []*mode
 			}
 			if err != nil {
 				result.Status = "error"
-				result.Error = err.Error()
+				// Kept with the batch and served until it expires: no
+				// credential the upstream quoted back.
+				result.Error = models.RedactForContext(itemCtx, err.Error())
 				b.failed.Add(1)
 			} else {
 				result.Status = "success"

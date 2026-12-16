@@ -900,15 +900,18 @@ relay:
 			flusher.Flush()
 		}
 	}
+	redactEvent := func(apiErr *models.APIError) []byte {
+		return responsesStreamErrorEvent(rc.RedactAPIErrorForCaller(apiErr))
+	}
 	switch {
 	case ended:
-		endStream(w, flusher, held, rc, responsesStreamErrorEvent)
+		endStream(w, flusher, held, rc, redactEvent)
 	case streamErr != nil:
 		// Cut at the deadline or by the upstream: the error event tells the
 		// client, never an end that reads as finished.
 		endFailedResponsesStream(w, flusher, held, rc, streamErr)
 	default:
-		settleHeldStream(held, rc, responsesStreamErrorEvent)
+		settleHeldStream(held, rc, redactEvent)
 	}
 }
 
