@@ -18,8 +18,18 @@ from django.utils import timezone
 from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.workspace import Workspace
+from accounts.services.org_api_key_secret import (
+    SealedSecretKeyField,
+    compute_secret_hash_for_value,
+    sync_secret_key_hash,
+)
 from tfc.constants.roles import OrganizationRoles, RoleMapping
-from tfc.utils.base_model import BaseModel
+from tfc.utils.base_model import (
+    AllObjectsManager,
+    BaseModel,
+    BaseModelManager,
+    NoWorkspaceFilterManager,
+)
 from tfc.utils.email_fields import AccountEmailField
 from tracer.services.derived_metrics.pg_response_hooks import (
     PgResponseManagerMixin,
@@ -735,13 +745,70 @@ class User(AbstractBaseUser, PermissionsMixin):
         return has_totp or has_passkey
 
 
+class _OrgApiKeyQuerySet(models.QuerySet):
+    def update(self, **kwargs):
+        if "secret_key" in kwargs and "secret_key_hash" not in kwargs:
+            raw_secret = kwargs["secret_key"]
+            if raw_secret is None or raw_secret == "":
+                kwargs["secret_key_hash"] = None
+            elif isinstance(raw_secret, str):
+                secret_hash = compute_secret_hash_for_value(raw_secret)
+                if secret_hash is not None:
+                    kwargs["secret_key_hash"] = secret_hash
+        return super().update(**kwargs)
+
+    def bulk_create(self, objs, *args, **kwargs):
+        obj_list = list(objs)
+        for obj in obj_list:
+            if not obj.api_key:
+                obj.api_key = obj.generate_api_key()
+            if not obj.secret_key:
+                obj.secret_key = obj.generate_secret_key()
+            sync_secret_key_hash(obj)
+        return super().bulk_create(obj_list, *args, **kwargs)
+
+    def bulk_update(self, objs, fields, *args, **kwargs):
+        obj_list = list(objs)
+        field_list = list(fields)
+        if "secret_key" in field_list and "secret_key_hash" not in field_list:
+            for obj in obj_list:
+                sync_secret_key_hash(obj)
+            field_list.append("secret_key_hash")
+        return super().bulk_update(obj_list, field_list, *args, **kwargs)
+
+
+class _OrgApiKeyObjectsManager(BaseModelManager):
+    _queryset_class = _OrgApiKeyQuerySet
+
+
+class _OrgApiKeyAllObjectsManager(AllObjectsManager):
+    _queryset_class = _OrgApiKeyQuerySet
+
+
+class _OrgApiKeyNoWorkspaceManager(NoWorkspaceFilterManager):
+    _queryset_class = _OrgApiKeyQuerySet
+
+
+class _OrgApiKeyRawManager(models.Manager):
+    _queryset_class = _OrgApiKeyQuerySet
+
+
 class OrgApiKey(BaseModel):
     disable_auto_workspace_assignment = False
+
+    # django-stubs makes BaseModel's managers ClassVars; overriding them is intended.
+    objects = _OrgApiKeyObjectsManager()  # type: ignore[misc]
+    all_objects = _OrgApiKeyAllObjectsManager()  # type: ignore[misc]
+    no_workspace_objects = _OrgApiKeyNoWorkspaceManager()  # type: ignore[misc]
+    raw_objects = _OrgApiKeyRawManager()
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     name = models.CharField(max_length=100, default="system_org_key")
     api_key = models.CharField(max_length=255, unique=True)
-    secret_key = models.CharField(max_length=255)
+    secret_key = SealedSecretKeyField(max_length=255)
+    secret_key_hash = models.CharField(
+        max_length=128, null=True, blank=True, editable=False
+    )
     organization = models.ForeignKey(
         Organization, on_delete=models.CASCADE, related_name="api_keys"
     )
@@ -795,6 +862,7 @@ class OrgApiKey(BaseModel):
     )
 
     class Meta:
+        base_manager_name = "raw_objects"
         constraints = [
             models.CheckConstraint(
                 condition=~models.Q(type="coding_agent")
@@ -867,6 +935,14 @@ class OrgApiKey(BaseModel):
         if update_fields is not None:
             # Django accepts any iterable, including a single-use generator.
             update_fields = frozenset(update_fields)
+        syncs_secret_hash = (
+            update_fields is None and "secret_key" not in self.get_deferred_fields()
+        ) or (update_fields is not None and "secret_key" in update_fields)
+        if syncs_secret_hash and "secret_key_hash" not in self.get_deferred_fields():
+            sync_secret_key_hash(self)
+            if update_fields is not None and "secret_key_hash" not in update_fields:
+                update_fields = update_fields | frozenset({"secret_key_hash"})
+        if update_fields is not None:
             if "update_fields" in kwargs:
                 kwargs["update_fields"] = update_fields
             elif len(args) > 3:
