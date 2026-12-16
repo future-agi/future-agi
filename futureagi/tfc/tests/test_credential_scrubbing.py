@@ -404,3 +404,22 @@ def test_api_error_without_credentials_is_unchanged():
     assert "password: This field may not be blank." in json.dumps(response.data)
     payload = {"detail": ErrorDetail("Not found.", code="not_found")}
     assert scrub_error_payload(payload) is payload
+
+
+def test_api_error_preserves_plain_bearer_prose_but_masks_bearer_credentials():
+    prose = {
+        "detail": ErrorDetail("Missing Bearer token", code="authentication_failed")
+    }
+    assert scrub_error_payload(prose) is prose
+
+    leaked = ValidationError({"detail": [f"Upstream rejected {BEARER}"]})
+    response = custom_exception_handler(leaked, {})
+    assert response.status_code == 400
+    assert _no_marker(response.data)
+    assert "[hidden: bearer-token]" in json.dumps(response.data)
+
+    auth_header = ValidationError({"detail": ["Authorization: Bearer secret"]})
+    auth_response = custom_exception_handler(auth_header, {})
+    assert auth_response.status_code == 400
+    assert "secret" not in json.dumps(auth_response.data)
+    assert "[hidden: authorization-header]" in json.dumps(auth_response.data)

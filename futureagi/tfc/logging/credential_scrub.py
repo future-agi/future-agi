@@ -1450,11 +1450,12 @@ class _ValueScrubber:
     walked normally: its own keys decide.
     """
 
-    __slots__ = ("mask", "path", "memo", "charset")
+    __slots__ = ("mask", "path", "memo", "charset", "text_scrubber")
 
-    def __init__(self, mask, charset=None):
+    def __init__(self, mask, charset=None, text_scrubber=scrub_text):
         self.mask = mask
         self.charset = charset
+        self.text_scrubber = text_scrubber
         self.path = set()
         self.memo = {}
 
@@ -1465,7 +1466,7 @@ class _ValueScrubber:
             text = value if type(value) is str else str.__str__(value)
             if len(text) > DECODED_BODY_LIMIT:
                 return _SCRUB_FAILED
-            rendered = scrub_text(value)
+            rendered = self.text_scrubber(value)
             if text.lstrip().startswith(("{", "[")):
                 if depth > MAX_DEPTH:
                     return _DEPTH
@@ -1526,7 +1527,7 @@ class _ValueScrubber:
         entries = []
         for key, item in dict.items(value):
             if isinstance(key, str):
-                safe_key = scrub_text(key)
+                safe_key = self.text_scrubber(key)
             elif isinstance(key, bytes):
                 safe_key = scrub_bytes(key)
             else:
@@ -2232,10 +2233,47 @@ def _scrub_mapping_or_value(value, *, mask_credential_keys: bool = True):
     return scrub_value(target, mask_credential_keys=mask_credential_keys)
 
 
+_BEARER_PROSE_SCHEME = re.compile(
+    r"(?<![a-z0-9])bearer(?=[\"'`\u2018\u2019\u201c\u201d]?([\s:=,;(|/+%]+)(\S*))"
+)
+_BEARER_PROSE_PLAIN_SEP = re.compile(r"[\s:,]+")
+_BEARER_PROSE_TRAILING = ".,;:!?)]\"'`\u2018\u2019\u201c\u201d"
+
+
+def _has_bearer_credential_value(text: str) -> bool:
+    """Whether ``text`` carries a credential-like value after ``Bearer``.
+
+    Mirrors ``tfc.logging.sentry._has_bearer_value`` so plain English API
+    error messages such as ``"Missing Bearer token"`` remain intact while
+    credential-shaped bearer values (digits, symbols, long runs, non-plain
+    separators) are still masked.
+    """
+    for match in _BEARER_PROSE_SCHEME.finditer(text.lower()):
+        word = match[2].rstrip(_BEARER_PROSE_TRAILING)
+        if word and (
+            not _BEARER_PROSE_PLAIN_SEP.fullmatch(match[1])
+            or not (word.isalpha() and len(word) < 20)
+        ):
+            return True
+    return False
+
+
+def _scrub_error_text(value):
+    if isinstance(value, str) and not _has_bearer_credential_value(value):
+        return _scrub_text_excluding(value, ("bearer-token",))
+    return scrub_text(value)
+
+
 def scrub_error_payload(data):
     """Mask credentials in an API error body's text; field names and the
     body's shape are kept."""
-    return _scrub_mapping_or_value(data, mask_credential_keys=False)
+    target = (
+        dict(data) if isinstance(data, Mapping) and not isinstance(data, dict) else data
+    )
+    try:
+        return _ValueScrubber(False, text_scrubber=_scrub_error_text).scrub(target, 0)
+    except Exception:  # noqa: BLE001 - fail closed: never raises; the result is the scrub-failed marker
+        return _SCRUB_FAILED
 
 
 def scrub_credentials_processor(logger, method_name, event_dict):
