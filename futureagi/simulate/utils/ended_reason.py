@@ -7,8 +7,13 @@ Vapi-style hyphenated vocabulary — e.g. ``silence-timed-out``, which the nativ
 call-execution workflow branches on. Applying this single mapping at the
 ingestion boundary keeps the platform storing only canonical values.
 
-To drop the translation entirely, delete this module and its one call site in
-``services/alk_simulate_ingestion``.
+To drop the translation entirely, delete ``to_canonical_ended_reason`` and its
+one call site in ``services/alk_simulate_ingestion``.
+
+``set_ended_reason`` and ``end_calls_with_reason`` also record where a call's
+end reason came from, in ``call_metadata[ENDED_REASON_SOURCE_KEY]``, with a
+digest of the reason it was recorded for. Only our code at the place a reason
+is written sets it; it is never copied from a request or a provider payload.
 """
 
 import hashlib

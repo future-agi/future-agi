@@ -78,3 +78,76 @@ def test_dataset_audit_writer_actions_exist():
 
     assert AuditAction.DATASET_VERSION_SAVED == "dataset.version_saved"
     assert AuditAction.DATASET_LABEL_MOVED == "dataset.label_moved"
+
+
+def _manager(model_name="gpt-4o"):
+    from agentic_eval.core_evals.run_prompt.litellm_models import LiteLLMModelManager
+
+    return LiteLLMModelManager(model_name)
+
+
+def test_stored_credential_lookup_found_returns_the_credential(monkeypatch):
+    manager = _manager()
+
+    def fake_get_api_key(organization_id, workspace_id=None, provider=None):
+        manager.credential_provider = "openai"
+        return "stored-value"
+
+    monkeypatch.setattr(manager, "get_api_key", fake_get_api_key)
+    lookup = manager.stored_credential_lookup("org", "ws")
+    assert (lookup.found, lookup.value, lookup.provider, lookup.workspace_id) == (
+        True,
+        "stored-value",
+        "openai",
+        "ws",
+    )
+    assert "stored-value" not in repr(lookup)
+
+
+def test_stored_credential_lookup_missing_key_is_not_found(monkeypatch):
+    from agentic_eval.core_evals.run_prompt.litellm_models import (
+        MissingProviderKeyError,
+    )
+
+    manager = _manager()
+
+    def missing(organization_id, workspace_id=None, provider=None):
+        raise MissingProviderKeyError("anthropic")
+
+    monkeypatch.setattr(manager, "get_api_key", missing)
+    monkeypatch.setattr(
+        manager, "_resolve_default_workspace_id", lambda organization_id: "default-ws"
+    )
+    lookup = manager.stored_credential_lookup("org")
+    assert (lookup.found, lookup.value, lookup.provider, lookup.workspace_id) == (
+        False,
+        None,
+        "anthropic",
+        "default-ws",
+    )
+
+
+def test_stored_credential_lookup_still_raises_unusable_credentials(monkeypatch):
+    from agentic_eval.core_evals.run_prompt.litellm_models import (
+        InvalidProviderKeyError,
+    )
+
+    manager = _manager()
+
+    def invalid(organization_id, workspace_id=None, provider=None):
+        raise InvalidProviderKeyError("openai", "The saved key is blank.")
+
+    monkeypatch.setattr(manager, "get_api_key", invalid)
+    with pytest.raises(InvalidProviderKeyError):
+        manager.stored_credential_lookup("org", "ws")
+
+
+def test_model_mode_reads_the_catalog_mode():
+    manager = _manager()
+    manager.models = [
+        {"model_name": "gpt-4o", "mode": "chat"},
+        {"model_name": "tts-1", "mode": "audio_speech"},
+    ]
+    assert manager.model_mode() == "chat"
+    assert manager.model_mode("tts-1") == "audio_speech"
+    assert manager.model_mode("unknown") is None
