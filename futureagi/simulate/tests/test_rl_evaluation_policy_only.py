@@ -2310,8 +2310,8 @@ def test_policy_only_blind_eval_trial_never_relays_or_stores_weighted_reward(
 
     def handle_with_weighted_block(self, method, url, headers, body):
         response = orig_handle(self, method, url, headers, body)
-        if b"futureagi_grading" in (response.body or b""):
-            text = response.body.decode("utf-8")
+        if b"futureagi_grading" in (response.content or b""):
+            text = response.content.decode("utf-8")
             marker = "data: "
             idx = text.rfind(marker)
             payload = json.loads(text[idx + len(marker) :].splitlines()[0])
@@ -2320,9 +2320,14 @@ def test_policy_only_blind_eval_trial_never_relays_or_stores_weighted_reward(
                 "value": 0.5,
                 "reason": "partial",
             }
-            response.body = (
+            new_body = (
                 text[: idx + len(marker)] + json.dumps(payload) + "\n\n"
             ).encode("utf-8")
+            return _Response(
+                response.status_code,
+                new_body,
+                response.headers.get("Content-Type", "text/event-stream"),
+            )
         return response
 
     monkeypatch.setattr(FakeSandbox, "handle", handle_with_weighted_block)
