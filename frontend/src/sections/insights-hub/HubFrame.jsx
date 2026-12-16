@@ -37,6 +37,7 @@ import {
   FalconIcon,
   useOpenFalconAI,
 } from "src/sections/falcon-ai/components/FalconAIFab";
+import HubAutoRefresh from "./HubAutoRefresh";
 import HubFirstVisitStrip from "./HubFirstVisitStrip";
 import HubTopicsHow from "./HubTopicsHow";
 import { InsightsHubContext } from "./hubContext";
@@ -876,6 +877,7 @@ export default function HubFrame({
               }
               actions={
                 <>
+                  {topicsOn && projectId && <HubAutoRefresh />}
                   <ProjectPicker projectId={projectId} onChange={setProject} />
                   {desktop && topicsOn && (
                     <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
