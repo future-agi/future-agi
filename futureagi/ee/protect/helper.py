@@ -165,22 +165,13 @@ class ProtectHelper:
     def rule_for_model(eval_name: str, model: object) -> str:
         """The rule to check when ``model`` may name one metric.
 
-        A single-metric model decides the rule, so any eval (a custom one
-        included) is checked for that model's metric. An eval that is itself
-        a different Protect rule is refused rather than checked for the
-        wrong one. Any other model keeps ``eval_name``.
+        A single-metric model (protect_privacy, ...) decides the rule, so any
+        eval, a custom one included, is checked for that model's metric. Any
+        other model keeps ``eval_name``.
         """
         metric = ProtectHelper.metric_for_model(model)
         if metric is None:
             return eval_name
-        key = (eval_name or "").strip().lower()
-        named = _UI_TO_METRIC.get(key)
-        if named is not None and named != metric:
-            raise UnsupportedProtectRule(
-                f"Model {model} checks {_METRIC_TO_RULE[metric]}, not "
-                f"{key}. Use model {_METRIC_TO_ALIAS[named]} or protect for "
-                f"{key}."
-            )
         return _METRIC_TO_RULE[metric]
 
     @staticmethod

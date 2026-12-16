@@ -266,15 +266,13 @@ def test_protect_model_alias_is_graded_with_that_model(
     assert completion.call_args.args[0]["model"] == alias
 
 
-def test_single_metric_model_refuses_a_different_protect_rule(post_new_eval):
-    """protect_privacy on toxicity would check privacy under toxicity's name."""
+def test_single_metric_model_decides_the_rule(post_new_eval):
+    """protect_privacy on toxicity checks privacy: the model names the rule."""
     response, completion, logs = post_new_eval(_template("toxicity"), "protect_privacy")
 
-    assert response.status_code == 400, response.data
-    assert response.data.get("code") == "protect_rule_unsupported"
-    assert "Model protect_privacy checks pii, not toxicity" in str(response.data)
-    assert "protect_toxicity" in str(response.data)
-    completion.assert_not_called()
+    assert response.status_code == 200, response.data
+    completion.assert_called_once()
+    assert completion.call_args.args[0]["model"] == "protect_privacy"
     assert not [entry for entry in logs if entry["log_level"] == "error"]
 
 

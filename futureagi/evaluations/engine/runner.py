@@ -93,6 +93,9 @@ class EvalResult:
     evaluator: Any = field(default=None, repr=False, compare=False)
 
 
+_PROTECT_CALL_TYPES = ("protect", "protect_flash")
+
+
 def run_eval(request: EvalRequest) -> EvalResult:
     """
     Run a single evaluation.
