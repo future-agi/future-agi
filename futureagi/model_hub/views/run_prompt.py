@@ -111,6 +111,7 @@ from model_hub.utils.llm_providers import is_model_in_catalog
 from model_hub.utils.model_provider_update import (
     one_time_model_providers_update,
 )
+from model_hub.utils.prompt_config import canonical_template_format
 from model_hub.utils.prompt_sandbox import (
     DEFAULT_MAX_JINJA_RENDER_CHARS,
     JsonStr,
@@ -808,6 +809,10 @@ def render_template(
 
     if template_format in (None, ""):
         template_format = DEFAULT_TEMPLATE_FORMAT
+
+    # The "jinja" spelling renders exactly like "jinja2" (#5948); unknown
+    # spellings pass through so the final branch keeps raising for them.
+    template_format = canonical_template_format(template_format)
 
     if template_format == TEMPLATE_FORMAT_FSTRING:
         from tfc.utils.named_field_template import render_named_fields
