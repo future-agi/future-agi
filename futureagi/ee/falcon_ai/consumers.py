@@ -1732,13 +1732,13 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                         )
             await database_sync_to_async(stream_buffer.set_status)("error")
             try:
-                await self.send_json(
+                await buffered_send(
                     {
                         "type": "error",
                         "data": {
                             "error": (
-                                "An internal error occurred while processing your request. "
-                                "Please try again."
+                                "The response could not be completed. "
+                                "Any text shown is partial. Please retry."
                             ),
                             "conversation_id": conversation_id,
                         },
