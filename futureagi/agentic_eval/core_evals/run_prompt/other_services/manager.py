@@ -23,6 +23,7 @@ from .cartesia_response import (
 from .lmnt_response import lmnt_speech_response, get_lmnt_tts_parameters
 from agentic_eval.core_evals.run_prompt.error_handler import (
     ErrorContext,
+    auth_safe_cause,
     handle_api_error,
 )
 import structlog
@@ -59,7 +60,7 @@ def wrap_handler_with_error_handling(handler, provider_name):
 
             # Use error handler for concise message and verbose logging
             concise_error = handle_api_error(e, logger, context)
-            raise Exception(concise_error)
+            raise Exception(concise_error) from auth_safe_cause(e)
 
     return wrapped_handler
 

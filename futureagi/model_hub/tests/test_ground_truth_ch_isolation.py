@@ -13,6 +13,7 @@ made tenant scope possible.
 
 from __future__ import annotations
 
+import os
 import uuid
 from typing import Any
 
@@ -24,6 +25,7 @@ from agentic_eval.core.embeddings.embedding_manager import (
     GROUND_TRUTH_TABLE_NAME,
     EmbeddingManager,
 )
+from conftest import _ch_test_native_port, _open_ch_test_native_client
 
 _DIM = 384
 
@@ -31,16 +33,20 @@ _DIM = 384
 @pytest.fixture
 def gt_table(monkeypatch):
     # ``ClickHouseVectorDB`` reads CH connection from raw env vars (not
-    # Django settings), so point them at the test compose CH on
-    # localhost:19000 before construction.
+    # Django settings), so point them at the port the root conftest guard
+    # resolves: never a default, never a forwarded port, and the opted-in
+    # sidecar port only after the server proves it is the test sidecar.
     from django.conf import settings
 
     ch = getattr(settings, "CLICKHOUSE", {}) or {}
-    monkeypatch.setenv("CH_HOST", str(ch.get("CH_HOST") or "localhost"))
-    monkeypatch.setenv("CH_PORT", str(ch.get("CH_PORT") or "19000"))
+    database = str(ch.get("CH_DATABASE") or "test_tfc")
+    pytest.importorskip("clickhouse_driver")
+    _open_ch_test_native_client(owned_database=database).disconnect()
+    monkeypatch.setenv("CH_HOST", os.environ.get("CH25_HOST", "127.0.0.1"))
+    monkeypatch.setenv("CH_PORT", str(_ch_test_native_port().port))
     monkeypatch.setenv("CH_USERNAME", str(ch.get("CH_USERNAME") or "default"))
     monkeypatch.setenv("CH_PASSWORD", str(ch.get("CH_PASSWORD") or ""))
-    monkeypatch.setenv("CH_DATABASE", str(ch.get("CH_DATABASE") or "test_tfc"))
+    monkeypatch.setenv("CH_DATABASE", database)
 
     try:
         db = ClickHouseVectorDB()
