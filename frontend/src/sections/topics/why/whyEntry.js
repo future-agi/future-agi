@@ -94,6 +94,17 @@ export function openInPage(event, projectId) {
   if (event?.kind === "gateway") {
     return [paths.dashboard.gateway.root, "Open in Gateway"];
   }
+  // A model or tool change is read from the project's spans, which Tracing
+  // lists.
+  if (
+    (event?.kind === "model" || event?.kind === "tool") &&
+    isText(projectId)
+  ) {
+    return [
+      `${paths.dashboard.observe}/${projectId}/llm-tracing`,
+      "Open in Tracing",
+    ];
+  }
   return null;
 }
 

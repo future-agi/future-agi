@@ -130,6 +130,8 @@ import {
 import { plotBox } from "../ForkChart";
 import WhyPage from "../WhyPage";
 import {
+  AGENT_AFTER_EVENT,
+  AGENT_AFTER_SOURCE,
   ALL_STATES_SOURCES,
   BASELINE_SOURCE,
   PROMPT_EVENT,
@@ -3039,9 +3041,47 @@ describe("A strip chip's way to its change", () => {
     ).toBeInTheDocument();
   });
 
-  it("offers no link for a change no page holds", () => {
+  // As the design's lanes link: a model change is read from the spans
+  // Tracing lists.
+  it("opens a model change in Tracing", () => {
     renderPage();
     fireEvent.click(chipOf("model"));
+    const popover = screen.getByTestId("why-chip-popover");
+    expect(
+      within(popover).getByRole("link", { name: "Open in Tracing" }),
+    ).toHaveAttribute("href", "/dashboard/observe/p1/llm-tracing");
+  });
+
+  it("opens a release's notes where its marker links them", () => {
+    const base = explanation().result;
+    const release = {
+      ...AGENT_AFTER_EVENT,
+      metadata: { url: "https://ci.example.com/releases/42", commit: "abc" },
+    };
+    state.query = loaded(
+      explanation({
+        result: {
+          events: [...base.events, release],
+          sources: base.sources.map((row) =>
+            row.source === "agent" ? AGENT_AFTER_SOURCE : row,
+          ),
+        },
+      }),
+    );
+    renderPage();
+    fireEvent.click(chipOf("agent"));
+    const popover = screen.getByTestId("why-chip-popover");
+    const notes = within(popover).getByRole("link", {
+      name: "Open release notes",
+    });
+    expect(notes).toHaveAttribute("href", "https://ci.example.com/releases/42");
+    expect(notes).toHaveAttribute("target", "_blank");
+    expect(notes).toHaveAttribute("rel", "noopener noreferrer");
+  });
+
+  it("offers no link for a lane with no change", () => {
+    renderPage();
+    fireEvent.click(chipOf("kb"));
     const popover = screen.getByTestId("why-chip-popover");
     expect(within(popover).queryByRole("link")).toBeNull();
   });

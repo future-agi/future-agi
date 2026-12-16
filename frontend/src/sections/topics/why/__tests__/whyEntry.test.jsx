@@ -343,6 +343,14 @@ describe("a chip's Open in", () => {
     ]);
     expect(openInPage({ kind: "eval" }, "p1")[1]).toBe("Open in Evals");
     expect(openInPage({ kind: "kb" }, "p1")).toBeNull();
+    // A model or tool change is read from the spans Tracing lists.
+    for (const kind of ["model", "tool"]) {
+      expect(openInPage({ kind }, "p1")).toEqual([
+        "/dashboard/observe/p1/llm-tracing",
+        "Open in Tracing",
+      ]);
+      expect(openInPage({ kind }, null)).toBeNull();
+    }
   });
 });
 

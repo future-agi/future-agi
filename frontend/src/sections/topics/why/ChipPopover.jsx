@@ -31,6 +31,7 @@ import {
   interactionGridOf,
   lowerIsWorse,
   partDigits,
+  releaseNotes,
   templateIdOf,
   timeOf,
   toolProofOf,
@@ -471,6 +472,22 @@ OpenPromptLink.propTypes = {
 function OpenIn({ event, onClose, projectId = null }) {
   if (event?.kind === "prompt" && typeof event.ref === "string" && event.ref) {
     return <OpenPromptLink versionId={event.ref} onClose={onClose} />;
+  }
+  // A release's notes, where its marker links them (http(s) only).
+  const notes = releaseNotes(event).find((note) => note.href)?.href;
+  if (notes) {
+    return (
+      <Link
+        href={notes}
+        target="_blank"
+        rel="noopener noreferrer"
+        underline="hover"
+        data-testid="why-chip-open-in"
+        sx={linkSx}
+      >
+        Open release notes
+      </Link>
+    );
   }
   const page = openInPage(event, projectId);
   if (!page) return null;
