@@ -5108,6 +5108,14 @@ def _bind_environment_agent(
     return version
 
 
+def _agent_has_no_version() -> HostedHarnessError:
+    return HostedHarnessError(
+        "agent_has_no_version",
+        "This agent has no version to build from yet",
+        status_code=409,
+    )
+
+
 def _bind_connected_agent(
     job: HostedHarnessJob,
     definition: AgentDefinition,
@@ -5148,11 +5156,7 @@ def _bind_connected_agent(
             )
         )
     if version is None:
-        raise HostedHarnessError(
-            "agent_has_no_version",
-            "This agent has no version to build from yet",
-            status_code=409,
-        )
+        raise _agent_has_no_version()
     if claimed_version_id is not None:
         # Holding the claimed row, the bind never waits on a second one.
         hold_row = str(claimed_version_id) == str(version.id)
@@ -6104,29 +6108,7 @@ def ensure_environment_agent(
     if raw_id:
         found, reason = _requested_definition(job, raw_id, connector)
         if found is not None:
-            has_any_version = AgentVersion._base_manager.filter(
-                agent_definition_id=found.id
-            ).exists()
-            has_any_runtime = HarnessAgentVersionRuntime._base_manager.filter(
-                agent_definition_id=found.id
-            ).exists()
-            source = (job.payload or {}).get("source") or {}
-            agent_cfg = (job.payload or {}).get("agent") or {}
-            has_repo_source = bool(
-                isinstance(source, dict)
-                and source.get("kind")
-                not in (None, "", "none", "external", "connect_only")
-                and not (
-                    isinstance(agent_cfg, dict)
-                    and agent_cfg.get("mode") == "connect_only"
-                )
-            )
-            if connected_agent(found.id) or (
-                not environment_owned(found.id)
-                and (
-                    not has_any_version or (not has_any_runtime and not has_repo_source)
-                )
-            ):
+            if connected_agent(found.id):
                 # The version admission read, when it read this agent's.
                 version_id = (
                     admitted.version_id
@@ -6137,12 +6119,19 @@ def ensure_environment_agent(
                 return _bind_connected_agent(
                     job, found, metadata, version_id=version_id
                 )
-            if environment_owned(found.id) and metadata.get("agent_version_id"):
+            owned = environment_owned(found.id)
+            if not owned and found.latest_version is None:
+                # An agent named with nothing to build from is refused, never
+                # replaced by one made here.
+                raise _agent_has_no_version()
+            if owned and metadata.get("agent_version_id"):
                 return _bind_environment_agent(job, found, metadata)
-            elif key is not None and key == _definition_key(found):
+            elif owned and key is not None and key == _definition_key(found):
                 definition = found
             else:
-                reason = "environment_owned"
+                # An agent neither connected nor made by environments is left as
+                # it is: the environment gets an agent of its own beside it.
+                reason = "environment_owned" if owned else "not_connected"
         if definition is None:
             logger.info(
                 "harness_agent_not_bound job=%s reason=%s definition=%s",

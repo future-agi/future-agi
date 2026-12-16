@@ -618,9 +618,7 @@ class TestRequestedAgent:
         assert job.payload["metadata"]["agent_definition_owner"] == "environment"
         # The key the build was given is kept, not dropped for the older agent's.
         assert "VAPI_API_KEY" in job.payload["agent"]["secret_refs"]
-        assert json.loads(_side(job.agent_version_id).get_credentials())["env"] == {
-            "VAPI_API_KEY": "val-vapi-1"
-        }
+        assert PlatformSecretResolver().resolve(job) == {"VAPI_API_KEY": "val-vapi-1"}
         older.refresh_from_db()
         assert (older.description, older.assistant_id) == ("theirs", "asst-1")
         assert before == list(

@@ -4849,10 +4849,15 @@ class HostedHarnessProvider:
                     organization.id, workspace, payload.get("metadata") or {}
                 )
             return Response(refusal.as_dict(), status=refusal.status_code)
+        # As the build preflight refuses it: a version, or an agent named with no
+        # version, that has nothing stored to build from.
         unstored = (
             None
             if connected_build or replay is not None
-            else _unstored_version_refusal(organization.id, workspace, payload)
+            else (
+                _unstored_version_refusal(organization.id, workspace, payload)
+                or _unstored_agent_refusal(organization.id, workspace, payload)
+            )
         )
         if unstored is not None:
             return Response(unstored.as_dict(), status=unstored.status_code)
