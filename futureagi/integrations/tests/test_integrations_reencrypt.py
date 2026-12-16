@@ -441,7 +441,17 @@ class TestIntegrationsReencryptLifecycle:
         )
         from agentcc.models.email_alert import AgentccEmailAlert
         from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
+        from agentcc.models.managed_upstream_key import AgentccManagedUpstreamKey
+        from agentcc.models.mcp_credential import AgentccMCPCredential
+        from agentcc.models.mcp_oauth import AgentccMCPOAuthSigningKey
+        from agentcc.models.mcp_upstream_oauth import AgentccMCPConnectState
+        from agentcc.models.mcp_vendor import (
+            AgentccMCPVendorBinding,
+            AgentccMCPVendorCleanup,
+            AgentccMCPVendorConnection,
+        )
         from agentcc.models.provider_credential import AgentccProviderCredential
+        from agentcc.models.siem import AgentccSIEMDestination
         from simulate.models.agent_definition import ProviderCredentials
         from simulate.models.harness_environment_credentials import (
             HarnessCredentialFile,
@@ -470,6 +480,17 @@ class TestIntegrationsReencryptLifecycle:
             (BulkExportJob, ("encrypted_credentials",)),
             (ExportSchedule, ("encrypted_credentials",)),
             (ProjectOtlpForwarding, ("headers_encrypted",)),
+            (AgentccManagedUpstreamKey, ("encrypted_key",)),
+            (AgentccMCPCredential, ("encrypted_secret", "encrypted_refresh")),
+            (AgentccMCPOAuthSigningKey, ("encrypted_private",)),
+            (AgentccMCPConnectState, ("encrypted_verifier",)),
+            (AgentccMCPVendorBinding, ("encrypted_bearer",)),
+            (
+                AgentccMCPVendorConnection,
+                ("encrypted_session", "encrypted_endpoint"),
+            ),
+            (AgentccMCPVendorCleanup, ("encrypted_session",)),
+            (AgentccSIEMDestination, ("encrypted_secret",)),
         )
         discovered = reencrypt.discover_columns()
         discovered_pairs = {(m, c) for m, cols in discovered for c in cols}
