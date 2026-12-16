@@ -44,6 +44,7 @@ from .harness_benchmark import (
     HarnessBenchmarkImport,
     HarnessPrivateBenchmarkListing,
 )
+from .harness_corpus import HarnessCorpusSource
 from .harness_environment_credentials import (
     HarnessCredentialFile,
     HarnessEnvironmentCredentials,

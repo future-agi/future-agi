@@ -316,6 +316,10 @@ class Playable:
     # The scenarios a sandbox of a built lock said it cannot serve, with why; empty until a
     # first sandbox has served it (``rl_built``).
     unserved: Mapping[str, str] = field(default_factory=dict)
+    # Consolidated Wave 0 descriptors (zero behavior change until track handlers opt in).
+    world_runtime: str = ""
+    is_bench: bool = False
+    moves_truncated: bool = False
 
     @classmethod
     def of(cls, lock: HarnessLockedVersion) -> Playable:
@@ -419,11 +423,45 @@ class Playable:
 
     def train_tasks(self) -> list[str]:
         # Sorted, as the sandbox orders a split, so an index means the same task on both sides.
+        if hasattr(self.roster, "train") and callable(self.roster.train):
+            return self.roster.train()
         return sorted(
             key
             for key, split in self.roster.items()
             if split == TaskSplit.TRAIN and key not in self.unserved
         )
+
+    def test_tasks(self) -> list[str]:
+        """Held-out test/blind tasks for this playable (lazy corpus blind set or sorted TEST roster)."""
+        if hasattr(self.roster, "blind") and callable(self.roster.blind):
+            return list(self.roster.blind())
+        return sorted(
+            key
+            for key, split in self.roster.items()
+            if split == TaskSplit.TEST and key not in self.unserved
+        )
+
+    def split_counts(self) -> dict[str, int]:
+        """Per-split servable task counts without materializing a corpus roster."""
+        if hasattr(self.roster, "counts") and callable(self.roster.counts):
+            return dict(self.roster.counts())
+        train = sum(
+            1
+            for key, split in self.roster.items()
+            if split == TaskSplit.TRAIN and key not in self.unserved
+        )
+        test = sum(
+            1
+            for key, split in self.roster.items()
+            if split == TaskSplit.TEST and key not in self.unserved
+        )
+        return {TaskSplit.TRAIN: train, TaskSplit.TEST: test}
+
+    def serve_roster(self) -> dict[str, str]:
+        """Roster map sent to `/rl/serve` (empty for lazy corpora whose handles are computed)."""
+        if hasattr(self.roster, "blind") and callable(self.roster.blind):
+            return {}
+        return dict(self.roster)
 
 
 def active_locks(request):
