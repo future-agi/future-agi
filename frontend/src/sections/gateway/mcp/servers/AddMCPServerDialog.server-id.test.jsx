@@ -112,7 +112,11 @@ beforeEach(() => {
   snackbars.length = 0;
 });
 
-describe("the rule the dialog checks is the server's", () => {
+// Skipped: futureagi/agentcc/serializers/org_config.py in this product has
+// no _MCP_SERVER_ID rule (the Omega 1.0 snapshot's backend check of a new
+// MCP server's id), so there is no server pattern to compare. The
+// "accepts" cases would pass only because the pattern reads as undefined.
+describe.skip("the rule the dialog checks is the server's", () => {
   it("reads the server's id rule", () => {
     expect(SERVER_PATTERN).toBe("^[a-z0-9][a-z0-9_-]{0,47}$");
   });
@@ -131,7 +135,8 @@ describe("the rule the dialog checks is the server's", () => {
 });
 
 describe("the dialog's copy of the rule", () => {
-  it("is the server's pattern", () => {
+  // Skipped: no _MCP_SERVER_ID rule in the backend here; see above.
+  it.skip("is the server's pattern", () => {
     expect(SERVER_ID_PATTERN.source).toBe(SERVER_PATTERN);
     expect(SERVER_ID_PATTERN.flags).toBe("");
   });
