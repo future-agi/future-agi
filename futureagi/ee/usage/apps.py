@@ -20,6 +20,11 @@ class UsageConfig(AppConfig):
         post_migrate.connect(self.create_usage_entries_after_migrate, sender=self)
 
         from ee.usage.services.managed_routing import register_managed_routing
+        from ee.usage.services.sandbox_job_limit import (
+            register_sandbox_job_limit_resolver,
+        )
+
+        register_sandbox_job_limit_resolver()
 
         reason = register_managed_routing()
         state = "on" if reason == "ready" else "off"

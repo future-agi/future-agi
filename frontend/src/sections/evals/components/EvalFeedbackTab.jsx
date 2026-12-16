@@ -28,6 +28,7 @@ import { useAuthContext } from "src/auth/hooks";
 import { normalizeEvalCellValue } from "src/sections/develop-detail/DataTab/common";
 import { useEvalFeedbackList } from "../hooks/useEvalFeedback";
 import { isEditableElement } from "src/utils/keyboardUtils";
+import { useEvalDrawerSuppressEscape } from "src/pages/dashboard/evals/evalDrawerContext";
 
 const displayFeedbackValue = (raw) => {
   const normalized = normalizeEvalCellValue(raw);
@@ -299,12 +300,16 @@ const EvalFeedbackTab = ({ templateId }) => {
     });
   }, [queryClient, templateId]);
 
+  useEvalDrawerSuppressEscape(detailIndex !== null);
+
   // j/k navigation
   React.useEffect(() => {
     if (detailIndex === null) return;
     const handler = (e) => {
       if (e.repeat) return;
+      if (e.defaultPrevented) return;
       if (isEditableElement(e)) return;
+      if (feedbackEditOpen) return;
       if (e.key === "k") {
         e.preventDefault();
         setDetailIndex((i) => Math.max(0, (i ?? 0) - 1));
@@ -312,12 +317,13 @@ const EvalFeedbackTab = ({ templateId }) => {
         e.preventDefault();
         setDetailIndex((i) => Math.min(filteredItems.length - 1, (i ?? 0) + 1));
       } else if (e.key === "Escape") {
+        e.preventDefault();
         setDetailIndex(null);
       }
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [detailIndex, filteredItems.length]);
+  }, [detailIndex, feedbackEditOpen, filteredItems.length]);
 
   return (
     <Box sx={{ display: "flex", height: "100%", minHeight: 0 }}>

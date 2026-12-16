@@ -1,5 +1,6 @@
 """Browser-scoped Cloud and fresh-signup fixtures, installed only in the E2E image."""
 
+import json
 from contextvars import ContextVar
 
 from accounts.views.signup import user_signup
@@ -16,6 +17,8 @@ CLOUD_FIXTURE_USER_AGENTS = frozenset(
 )
 CLOUD_BILLING_USER_AGENT = "FutureAGI-E2E-Cloud-Billing"
 FRESH_SIGNUP_USER_AGENT = "FutureAGI-E2E-Fresh-Signup"
+SDK_E2E_EMAIL_PREFIX = "sdk-e2e-"
+SDK_E2E_EMAIL_SUFFIX = "@futureagi.com"
 
 _fresh_signup_override: ContextVar[bool] = ContextVar(
     "e2e_fresh_signup_override", default=False
@@ -75,12 +78,33 @@ class FreshSignupSetupChecksView(SetupChecksView):
         return response
 
 
+def _is_sdk_e2e_signup(request) -> bool:
+    """Allow futureagi-sdk's sdkgen/local_api_key.py --signup on the shared E2E stack."""
+    if request.method != "POST":
+        return False
+    try:
+        payload = json.loads(request.body.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError, ValueError):
+        return False
+    if not isinstance(payload, dict):
+        return False
+    email = payload.get("email")
+    return (
+        isinstance(email, str)
+        and email.startswith(SDK_E2E_EMAIL_PREFIX)
+        and email.endswith(SDK_E2E_EMAIL_SUFFIX)
+    )
+
+
 @csrf_exempt
 def fresh_signup(request, *args, **kwargs):
-    """Allows AUTH-E2E-004's synthetic browser to exercise real password first_signup
-    on a shared E2E DB where prior specs already created users. Every other caller
-    still hits the unmodified closed-signup gate (403 SIGNUP_CLOSED)."""
-    if request.headers.get("User-Agent") != FRESH_SIGNUP_USER_AGENT:
+    """Allows AUTH-E2E-004's synthetic browser and futureagi-sdk's E2E signup
+    helper to exercise real password first_signup on a shared E2E DB where
+    prior specs already created users. Every other caller still hits the
+    unmodified closed-signup gate (403 SIGNUP_CLOSED)."""
+    if request.headers.get(
+        "User-Agent"
+    ) != FRESH_SIGNUP_USER_AGENT and not _is_sdk_e2e_signup(request):
         return user_signup(request, *args, **kwargs)
     token = _fresh_signup_override.set(True)
     try:

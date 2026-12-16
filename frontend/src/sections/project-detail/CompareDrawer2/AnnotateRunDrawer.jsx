@@ -1,6 +1,6 @@
 import React from "react";
 import { Drawer, Box, Typography, Button, IconButton } from "@mui/material";
-import SideDrawer from "src/components/side-drawer";
+import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
 import AnnotationFieldWrapper from "src/sections/develop-detail/Annotations/CreateEditLabel/AnnotationFieldWrapper";
 import PropTypes from "prop-types";
 import Iconify from "src/components/iconify";
@@ -16,14 +16,17 @@ const AnnotateRunDrawer = ({
   observationName,
   onSubmit,
 }) => {
+  const covered = useDrawerCovered(open);
   return (
-    <SideDrawer
+    <Drawer
+      anchor="right"
       open={open}
       onClose={onClose}
-      size="md"
+      sx={coveredDrawerSx(covered)}
       BackdropProps={{ invisible: true }}
       PaperProps={{
         sx: {
+          width: "40%",
           px: 2,
           display: "flex",
           flexDirection: "column",
@@ -121,7 +124,7 @@ const AnnotateRunDrawer = ({
           </Button>
         </Box>
       </form>
-    </SideDrawer>
+    </Drawer>
   );
 };
 

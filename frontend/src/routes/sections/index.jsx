@@ -3,6 +3,7 @@ import { initGoogleAnalytics } from "src/utils/googleAnalytics";
 import lazyWithRetry from "src/utils/lazyWithRetry";
 import { registerPreloadRoutes } from "src/routes/preload";
 import { Navigate, useLocation, useRoutes } from "react-router-dom";
+import * as Sentry from "@sentry/react";
 
 import { mainRoutes } from "./main";
 import { authRoutes } from "./auth";
@@ -20,6 +21,11 @@ import SOSLoginPage from "src/pages/SOSLoginPage";
 import { paths } from "src/routes/paths";
 import { isValidationDone } from "src/sections/oss-first-run/ossFlowState";
 import { useOmegaConsole } from "src/sections/omega/shell/useOmegaConsole";
+
+// Lets Sentry name page loads by route pattern rather than raw URL. Wrapped
+// on first render, not at import: the wrapper needs Sentry.init (main.jsx) to
+// have run, and main.jsx imports this module before calling it.
+let useSentryRoutes;
 
 const OAuthConsent = lazyWithRetry(() => import("src/pages/mcp/OAuthConsent"));
 const SharedView = lazyWithRetry(() => import("src/pages/shared/SharedView"));
@@ -131,7 +137,10 @@ export default function Router() {
       ...authRoutes,
 
       // Standalone Omega routes
-      ...omegaStandaloneRoutes({ enabled: omegaEnabled, pending: omegaPending }),
+      ...omegaStandaloneRoutes({
+        enabled: omegaEnabled,
+        pending: omegaPending,
+      }),
 
       // Dashboard routes
       ...dashboardRoutesArray,
@@ -154,7 +163,8 @@ export default function Router() {
     ],
     [rootTarget, dashboardRoutesArray, omegaEnabled, omegaPending],
   );
-  const element = useRoutes(routes);
+  useSentryRoutes ??= Sentry.wrapUseRoutesV6(useRoutes);
+  const element = useSentryRoutes(routes);
 
   // Publish exactly the tree useRoutes committed, before passive redirects.
   // Abandoned renders and the provisional deployment-mode tree never start GA.

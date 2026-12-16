@@ -446,6 +446,12 @@ def test_migrate_and_reconcile_preserve_ui_guardrail_secrets_for_config_push():
     policy = AgentccGuardrailPolicy.objects.create(
         organization=org,
         name="__ui_guardrails__",
+        checks=[
+            {
+                "name": "external_partner",
+                "config": {"api_key": "__encrypted__"},
+            }
+        ],
         encrypted_check_configs=blob,
     )
 

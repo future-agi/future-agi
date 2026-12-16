@@ -78,7 +78,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 			h.guardrailEngine, h.streamGuardrailCfg,
 			guardrails.RulePolicy(h.tenantStore, h.policyStore, rc.Metadata),
 			guardrails.PermittedRequestPolicy(rc.Metadata), rc.Request, rc.Metadata,
-		)
+		).WithCallerMetadataKeys(rc.CustomMetadataKeys)
 	}
 
 	// A stream that a blocking check on the answer reads is held until the

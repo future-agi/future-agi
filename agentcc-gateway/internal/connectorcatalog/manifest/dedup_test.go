@@ -1,6 +1,7 @@
 package manifest
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -182,5 +183,124 @@ func TestSunsetTwinWithReplacedByIsAllowed(t *testing.T) {
 	}
 	if err := CheckDuplicates(cat); err != nil {
 		t.Fatalf("sunset twin with replacedBy should be allowed, got: %v", err)
+	}
+}
+
+func TestCheckDuplicatesAllowsExplicitlyAllowlistedSharedMCPURL(t *testing.T) {
+	cat := &Catalog{
+		Apps: []*App{
+			{
+				ID:        "microsoft-outlook",
+				Lifecycle: Lifecycle{Status: "active"},
+				Providers: []*Provider{
+					{
+						App:       "microsoft-outlook",
+						ID:        "workiq",
+						Kind:      KindVendorMCP,
+						Transport: Transport{Kind: "http", URL: "https://mcp.workiq.microsoft.com/mcp"},
+						Lifecycle: ProviderLifecycle{Status: "active"},
+					},
+				},
+			},
+			{
+				ID:        "microsoft-teams",
+				Lifecycle: Lifecycle{Status: "active"},
+				Providers: []*Provider{
+					{
+						App:       "microsoft-teams",
+						ID:        "workiq",
+						Kind:      KindVendorMCP,
+						Transport: Transport{Kind: "http", URL: "https://mcp.workiq.microsoft.com/mcp"},
+						Lifecycle: ProviderLifecycle{Status: "active"},
+					},
+				},
+			},
+		},
+	}
+	if err := CheckDuplicates(cat); err != nil {
+		t.Fatalf("expected allowlisted shared MCP pair to pass CheckDuplicates, got %v", err)
+	}
+	if err := CheckSharedMCPURLs(cat); err != nil {
+		t.Fatalf("expected allowlisted shared MCP pair to pass CheckSharedMCPURLs, got %v", err)
+	}
+}
+
+func TestResolveAppAliasFollowsSunsetReplacedBy(t *testing.T) {
+	cat := &Catalog{
+		Apps: []*App{
+			{ID: "grafana", Lifecycle: Lifecycle{Status: "active"}},
+			{ID: "grafana-mcp", Lifecycle: Lifecycle{Status: "sunset", ReplacedBy: "grafana"}},
+		},
+	}
+	resolved, chain := ResolveAppAlias(cat, "grafana-mcp")
+	if resolved == nil || resolved.ID != "grafana" {
+		t.Fatalf("expected grafana-mcp to resolve to grafana, got %+v", resolved)
+	}
+	if len(chain) != 1 || chain[0] != "grafana-mcp" {
+		t.Fatalf("expected alias chain [grafana-mcp], got %v", chain)
+	}
+	direct, directChain := ResolveAppAlias(cat, "grafana")
+	if direct == nil || direct.ID != "grafana" || len(directChain) != 0 {
+		t.Fatalf("expected direct resolution for grafana, got %+v chain=%v", direct, directChain)
+	}
+}
+
+// vendorMCPApp is an active app with one active vendor_mcp provider at url.
+func vendorMCPApp(id, url string) *App {
+	return &App{
+		ID:        id,
+		Lifecycle: Lifecycle{Status: "active"},
+		Providers: []*Provider{{
+			App:       id,
+			ID:        "vendor-mcp",
+			Kind:      KindVendorMCP,
+			Transport: Transport{Kind: "http", URL: url},
+			Lifecycle: ProviderLifecycle{Status: "active"},
+		}},
+	}
+}
+
+func TestCheckSharedMCPURLsRefusesANewSharedEndpoint(t *testing.T) {
+	cat := &Catalog{Apps: []*App{
+		vendorMCPApp("acme", "https://mcp.acme.example/mcp"),
+		vendorMCPApp("acme-tickets", "https://MCP.acme.example:443/mcp/"),
+	}}
+	err := CheckSharedMCPURLs(cat)
+	if err == nil {
+		t.Fatal("two active apps on one vendor MCP endpoint passed the lint")
+	}
+	for _, want := range []string{"acme", "acme-tickets", "https://mcp.acme.example/mcp", "SharedMCPURLAllowlist"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("lint error %q does not name %q", err, want)
+		}
+	}
+
+	// Sunsetting the twin into the base app clears the finding.
+	cat.Apps[1].Lifecycle = Lifecycle{Status: "sunset", SunsetAt: "2026-12-15", ReplacedBy: "acme"}
+	if err := CheckSharedMCPURLs(cat); err != nil {
+		t.Fatalf("a sunset twin still fails the lint: %v", err)
+	}
+}
+
+func TestCheckSharedMCPURLsToleratesOnlyListedPendingTwins(t *testing.T) {
+	cat := &Catalog{Apps: []*App{
+		vendorMCPApp("sentry", "https://mcp.sentry.dev/mcp"),
+		vendorMCPApp("sentry-mcp", "https://mcp.sentry.dev/mcp"),
+	}}
+	if err := CheckSharedMCPURLs(cat); err != nil {
+		t.Fatalf("a pair listed in SharedMCPURLPendingConsolidation failed the lint: %v", err)
+	}
+	found := false
+	for _, f := range FindDuplicates(cat) {
+		if f.Reason == DuplicateReasonSharedMCPURL && f.CanonicalApp == "sentry" && f.DuplicateApp == "sentry-mcp" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("FindDuplicates no longer reports a pending twin pair; the audit must keep showing it")
+	}
+	if got := StaleSharedMCPURLEntries(cat); !slices.Contains(got, "SharedMCPURLAllowlist microsoft-outlook/microsoft-teams") ||
+		slices.Contains(got, "SharedMCPURLPendingConsolidation sentry/sentry-mcp") {
+		t.Fatalf("StaleSharedMCPURLEntries = %v: want outlook/teams stale and sentry/sentry-mcp in use", got)
 	}
 }

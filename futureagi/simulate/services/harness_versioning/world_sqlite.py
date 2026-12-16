@@ -24,9 +24,7 @@ def open_world(path: str) -> Iterator[sqlite3.Connection]:
 
 
 def harden(connection: sqlite3.Connection) -> sqlite3.Connection:
-    """Bound value size and table width, reject writes and restrict schema functions."""
-    connection.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, 1024 * 1024)
-    connection.setlimit(sqlite3.SQLITE_LIMIT_COLUMN, 64)
+    """Reject writes and block schema use of functions not marked innocuous."""
     connection.execute("PRAGMA trusted_schema=OFF")
     connection.execute("PRAGMA query_only=ON")
     return connection

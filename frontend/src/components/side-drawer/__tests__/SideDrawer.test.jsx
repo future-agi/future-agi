@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
@@ -16,7 +16,42 @@ function renderDrawer(props) {
   );
 }
 
-describe("SideDrawer", () => {
+function NestedDrawerHarness() {
+  const [outerOpen, setOuterOpen] = useState(false);
+  const [innerOpen, setInnerOpen] = useState(false);
+
+  return (
+    <ThemeProvider theme={theme}>
+      <button type="button" onClick={() => setOuterOpen(true)}>
+        Open outer
+      </button>
+      <SideDrawer
+        open={outerOpen}
+        size="md"
+        onClose={() => setOuterOpen(false)}
+      >
+        <button type="button" onClick={() => setInnerOpen(true)}>
+          Open inner
+        </button>
+        <button type="button" onClick={() => setOuterOpen(false)}>
+          Close outer
+        </button>
+      </SideDrawer>
+      <SideDrawer
+        open={innerOpen}
+        size="sm"
+        overlay
+        onClose={() => setInnerOpen(false)}
+      >
+        <button type="button" onClick={() => setInnerOpen(false)}>
+          Close inner
+        </button>
+      </SideDrawer>
+    </ThemeProvider>
+  );
+}
+
+describe("SideDrawer (OME-1755)", () => {
   it("exports standard DS widths (480 / 640 / 960)", () => {
     expect(SIDE_DRAWER_WIDTHS).toEqual({ sm: 480, md: 640, lg: 960 });
   });
@@ -25,15 +60,18 @@ describe("SideDrawer", () => {
     ["sm", "480px"],
     ["md", "640px"],
     ["lg", "960px"],
-  ])("renders size=%s at %s clamped to 100vw", (size, expectedWidth) => {
-    renderDrawer({ size });
-    const paper = document.querySelector(".MuiDrawer-paper");
-    expect(paper).toBeTruthy();
-    const styles = window.getComputedStyle(paper);
-    expect(styles.width).toBe(expectedWidth);
-    expect(styles.maxWidth).toBe("100vw");
-    expect(screen.getByText("Drawer body")).toBeInTheDocument();
-  });
+  ])(
+    "renders size=%s at %s clamped to 100vw (fits 390px viewport cleanly)",
+    (size, expectedWidth) => {
+      renderDrawer({ size });
+      const paper = document.querySelector(".MuiDrawer-paper");
+      expect(paper).toBeTruthy();
+      const styles = window.getComputedStyle(paper);
+      expect(styles.width).toBe(expectedWidth);
+      expect(styles.maxWidth).toBe("100vw");
+      expect(screen.getByText("Drawer body")).toBeInTheDocument();
+    },
+  );
 
   it("invokes onClose on Escape key", () => {
     const onClose = vi.fn();
@@ -41,5 +79,26 @@ describe("SideDrawer", () => {
     const presentation = document.querySelector(".MuiDrawer-root");
     fireEvent.keyDown(presentation, { key: "Escape", code: "Escape" });
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("restores focus to the opener element when a nested drawer closes", () => {
+    render(<NestedDrawerHarness />);
+
+    const openOuter = screen.getByRole("button", { name: "Open outer" });
+    openOuter.focus();
+    fireEvent.click(openOuter);
+
+    const openInner = screen.getByRole("button", { name: "Open inner" });
+    openInner.focus();
+    expect(openInner).toHaveFocus();
+    fireEvent.click(openInner);
+
+    const closeInner = screen.getByRole("button", { name: "Close inner" });
+    fireEvent.click(closeInner);
+
+    expect(openInner).toHaveFocus();
+
+    fireEvent.click(screen.getByRole("button", { name: "Close outer" }));
+    expect(openOuter).toHaveFocus();
   });
 });

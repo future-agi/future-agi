@@ -921,6 +921,8 @@ function ListBody({ owner, snapshot, updatesAllowed = false }) {
         <SandboxSdkModal
           open={sdkOpen}
           onClose={() => setSdkOpen(false)}
+          caps={caps}
+          canCreate={canCreate}
           pythonSdkReleased={pythonSdkReleased}
           cliReleased={cliReleased}
         />

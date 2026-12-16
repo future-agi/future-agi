@@ -70,7 +70,6 @@ const KeySection = ({ setCurrentLabel }) => {
           <Button
             variant="text"
             size="small"
-            sx={{ color: "text.secondary" }}
             onClick={() => setCurrentLabel("createFirstDataset")}
           >
             Skip

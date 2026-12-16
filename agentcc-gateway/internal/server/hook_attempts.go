@@ -37,8 +37,8 @@ type attemptFinish func(resp any, usage *models.Usage, err error)
 // sentinel for its reason, and a finish that does nothing, so the call is
 // never sent. A caller that can skip the call uses startAttempt, which
 // returns the refusal.
-func (h *Handlers) beginAttempt(ctx context.Context, rc *models.RequestContext, kind models.AttemptKind, reason string, providerID, model string, credType models.CredentialType) (context.Context, attemptFinish) {
-	attemptCtx, finish, refusal := h.startAttempt(ctx, rc, kind, reason, providerID, model, credType)
+func (h *Handlers) beginAttempt(ctx context.Context, rc *models.RequestContext, kind models.AttemptKind, reason string, providerID, model string, credType models.CredentialType, selected ...providers.Provider) (context.Context, attemptFinish) {
+	attemptCtx, finish, refusal := h.startAttempt(ctx, rc, kind, reason, providerID, model, credType, selected...)
 	if refusal != "" {
 		return refusedContext(ctx, refusal), func(any, *models.Usage, error) {}
 	}

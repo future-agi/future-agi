@@ -114,7 +114,9 @@ def test_routed_api_views_and_key_endpoints_spot_check():
     assert resp_200 is not None, (
         "200 response missing on DELETE /model-hub/annotation-queues/{id}/"
     )
-    assert resp_200.get("schema", {}).get("$ref") == "#/definitions/QueueStatusResponse"
+    assert (
+        resp_200.get("schema", {}).get("$ref") == "#/definitions/QueueArchiveResponse"
+    )
     assert "id" in _all_param_names(aq_path_item, aq_delete)
 
     # 2) OME-1517 AC3: Prompt stats avg_time field is explicitly nullable in OpenAPI
@@ -144,7 +146,7 @@ def test_routed_api_views_and_key_endpoints_spot_check():
     assert "get" in list_custom_item, (
         "GET /tracer/custom-eval-config/list_custom_eval_configs/ missing from swagger.json"
     )
-    assert {"page", "limit"}.issubset(
+    assert {"project_id", "task_id", "fresh"}.issubset(
         _all_param_names(list_custom_item, list_custom_item["get"])
     )
 

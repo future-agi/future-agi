@@ -1,5 +1,6 @@
 eval_id: 143
 name: f1_score
+display_name: "F1 Score"
 description: Computes token-level F1 score between output and expected text. Treats both texts as bags of tokens and calculates
   the harmonic mean of precision and recall. Widely used for QA and extraction tasks.
 criteria: Measures token overlap between generated and expected text using F1 (harmonic mean of precision and recall).

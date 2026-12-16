@@ -11,7 +11,6 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
-from rest_framework.test import APIClient
 
 from accounts.models import Organization, User
 from accounts.models.organization_membership import OrganizationMembership
@@ -83,20 +82,39 @@ def user(db, organization):
 
 @pytest.fixture
 def workspace(db, organization, user):
-    return Workspace.objects.create(
+    from accounts.models.workspace import WorkspaceMembership
+    from tfc.constants.levels import Level
+    from tfc.constants.roles import OrganizationRoles
+
+    ws = Workspace.objects.create(
         name="Default Workspace",
         organization=organization,
         is_default=True,
         created_by=user,
     )
+    WorkspaceMembership.no_workspace_objects.create(
+        user=user,
+        workspace=ws,
+        role=OrganizationRoles.WORKSPACE_ADMIN,
+        level=Level.WORKSPACE_ADMIN,
+        is_active=True,
+    )
+    return ws
 
 
 @pytest.fixture
-def client(user, workspace):
-    api = APIClient()
+def client(user, organization, workspace):
+    from conftest import WorkspaceAwareAPIClient
+
+    api = WorkspaceAwareAPIClient()
     api.force_authenticate(user=user)
-    api.credentials(HTTP_X_WORKSPACE_ID=str(workspace.id))
-    return api
+    api.set_workspace(workspace)
+    api.credentials(
+        HTTP_X_ORGANIZATION_ID=str(organization.id),
+        HTTP_X_WORKSPACE_ID=str(workspace.id),
+    )
+    yield api
+    api.stop_workspace_injection()
 
 
 def _payload(model_name):

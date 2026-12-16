@@ -1,5 +1,6 @@
 eval_id: 193
 name: non_llm_context_recall
+display_name: "Non LLM Context Recall"
 description: Non-LLM context recall for RAG evaluation. Measures what fraction of reference contexts were successfully retrieved.
 eval_tags:
 - RAG

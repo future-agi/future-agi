@@ -34,6 +34,12 @@ export const CLOUD_ONLY_PROVIDERS = [
   "databricks",
 ];
 
+// Retired providers hidden from UI provider pickers while kept in backend choices.py.
+export const HIDDEN_PROVIDERS = new Set(["palm"]);
+
+export const isVisibleProvider = (provider) =>
+  !HIDDEN_PROVIDERS.has(String(provider?.provider || "").toLowerCase());
+
 export const safeParseJson = (value) => {
   try {
     return typeof value === "string" ? JSON.parse(value) : value;
@@ -120,6 +126,7 @@ export const filterAndSortProviders = (
   sortFn,
 ) => {
   const filtered = providers.filter((p) => {
+    if (!isVisibleProvider(p) && !p?.hasKey && !p?.has_key) return false;
     const providerId = String(p?.provider || "").toLowerCase();
     if (DEPRECATED_PROVIDERS.includes(providerId) && !p?.hasKey && !p?.has_key) {
       return false;
@@ -214,6 +221,12 @@ export const getFilterOptions = ({
     },
   ];
 };
+
+// Platform calls on a saved provider key go straight to the provider, not
+// through the AI Gateway, so the gateway's logs, budgets and guardrails do
+// not cover them. Say so wherever these keys are added.
+export const DIRECT_PROVIDER_CALL_NOTICE =
+  "Prompts, evals, dataset runs and experiments call the provider directly with these keys, so AI Gateway logs, budgets and guardrails do not apply to those calls.";
 
 export const emptyStateContent = {
   all: {
