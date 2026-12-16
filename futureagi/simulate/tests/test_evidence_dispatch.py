@@ -589,7 +589,8 @@ class TestSettleAndForget:
                 raced = True
                 EvidenceImportCase.objects.filter(id=landed.id).update(
                     status=EvidenceImportCase.Status.DRAFTED,
-                    proposal={"name": "landed"},
+                    scenario_key="landed_scenario",
+                    scenario_name="Landed scenario",
                     reason="",
                     reason_code=EvidenceImportCase.ReasonCode.NONE,
                 )
@@ -603,7 +604,7 @@ class TestSettleAndForget:
         landed.refresh_from_db()
         still_queued.refresh_from_db()
         assert landed.status == EvidenceImportCase.Status.DRAFTED
-        assert landed.proposal == {"name": "landed"}
+        assert landed.scenario_key == "landed_scenario"
         assert landed.reason == ""
         assert still_queued.status == EvidenceImportCase.Status.BLOCKED
         assert still_queued.reason == evidence_drafts.TIMED_OUT
@@ -627,7 +628,8 @@ class TestSettleAndForget:
                 raced = True
                 EvidenceImportCase.objects.filter(id__in=[c.id for c in cases]).update(
                     status=EvidenceImportCase.Status.DRAFTED,
-                    proposal={"name": "landed"},
+                    scenario_key="landed_scenario",
+                    scenario_name="Landed scenario",
                     reason="",
                     reason_code=EvidenceImportCase.ReasonCode.NONE,
                 )
