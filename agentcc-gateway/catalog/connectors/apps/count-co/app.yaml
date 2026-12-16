@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "count-co"
-version: "1.0.0"
+version: "1.0.1"
 name: "Count"
 description: "Collaborative BI canvas uniting SQL cells, visual metric trees, and dashboards."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.count.co"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.count.co"

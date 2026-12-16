@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "panther-siem"
-version: "1.0.0"
+version: "1.0.1"
 name: "Panther Cloud SIEM"
 description: "Detection-as-code cloud SIEM with Python rules, real-time alerting, and security data lake queries."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.panther.com/panther-developer-workflows/api"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.panther.com/panther-developer-workflows/api"
