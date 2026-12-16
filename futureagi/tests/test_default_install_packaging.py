@@ -235,14 +235,11 @@ def test_secrets_are_mounted_where_eval_code_cannot_read_them() -> None:
     assert f"{SECRETS_DIR}/vertex.json" in targets
     for target in targets:
         assert target == "/data" or target.startswith(f"{SECRETS_DIR}/"), target
-    gateway = _programs()["gateway"]
+    programs = _programs()
+    assert "sandbox" not in programs
+    gateway = programs["gateway"]
     assert gateway["user"] == "appuser"
-    sandbox = _programs()["sandbox"]
-    assert "user" not in sandbox
-    assert (
-        "/usr/bin/setpriv --reuid=sandbox --regid=sandbox --clear-groups -- "
-        in sandbox["command"]
-    )
+
     assert "--config %(ENV_AGENTCC_CONFIG_FILE)s" in gateway["command"]
     assert (
         'GOOGLE_APPLICATION_CREDENTIALS="%(ENV_STANDALONE_VERTEX_CREDENTIALS)s"'
@@ -374,7 +371,6 @@ def test_supervisor_runs_the_contracted_processes() -> None:
         "billing_consumer",
         "collector",
         "gateway",
-        "sandbox",
         "web",
     }
     api = programs["api"]
@@ -389,32 +385,9 @@ def test_supervisor_runs_the_contracted_processes() -> None:
     assert "--db-filename /data/temporal/" in programs["temporal"]["command"]
     for attribute in ("OrgId", "ProjectId", "RunType", "Status"):
         assert f"EvalTask{attribute}=Keyword" in programs["temporal"]["command"]
-    sandbox = programs["sandbox"]
-    assert "user" not in sandbox
-    assert (
-        "/usr/bin/setpriv --reuid=sandbox --regid=sandbox --clear-groups -- "
-        in sandbox["command"]
-    )
-    assert sandbox["command"].startswith("/usr/bin/env -i ")
-    # No user site-packages an eval could plant code in for the server.
-    assert "PYTHONNOUSERSITE=1" in sandbox["command"]
-    # The only setting of the container's that the server's scrubbed
-    # environment keeps: .env's egress ports.
-    assert (
-        'CODE_EXECUTOR_EGRESS_PORTS="%(ENV_CODE_EXECUTOR_EGRESS_PORTS)s"'
-        in sandbox["command"]
-    )
-    # Its bearer token comes from the file bin/start writes, never from the
-    # command line.
-    assert (
-        "CODE_EXECUTOR_API_TOKEN_FILE=/run/futureagi/code-executor-token"
-        in sandbox["command"]
-    )
-    assert "CODE_EXECUTOR_API_TOKEN=" not in sandbox["command"]
-    assert "HOME=/tmp" not in sandbox["command"]
     assert programs["bootstrap"]["autorestart"] == "unexpected"
     # The API stops first: its worker drains while everything it calls
-    # (datastores, gateway, sandbox, collector) is still up.
+    # (datastores, gateway, collector) is still up.
     for name, program in programs.items():
         if name != "api":
             assert int(program.get("priority", 999)) < int(api["priority"]), name
@@ -695,7 +668,7 @@ def test_start_exports_every_value_supervisor_interpolates() -> None:
     start = (STANDALONE / "bin" / "start").read_text(encoding="utf-8")
     before_supervisor = start[: start.index("exec supervisord")]
     names = set(re.findall(r"%\(ENV_([A-Z0-9_]+)\)s", "\n".join(settings)))
-    assert "CODE_EXECUTOR_EGRESS_PORTS" in names
+    assert "AGENTCC_CONFIG_FILE" in names
     for name in names:
         assert re.search(rf"^\s*export {name}\b", before_supervisor, re.M), name
 

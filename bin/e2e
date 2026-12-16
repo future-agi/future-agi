@@ -358,6 +358,7 @@ ensure_code_executor_apparmor() {
   fi
 }
 
+if [[ "$cmd" == "up" ]]; then ensure_code_executor_apparmor; fi
 case "$cmd" in
   up|test|ui) prepare_host_update_status ;;
   compose)
@@ -369,8 +370,7 @@ esac
 case "$cmd" in
   # PG migrations and initial snapshots precede backend readiness. No hidden
   # force-recreate/retry loop: failed or uncertain setup must be inspected.
-  up)      ensure_code_executor_apparmor
-           "${COMPOSE[@]}" up -d --wait --wait-timeout 1200 "${SERVICES[@]}" || boot_failed $?; wait_ready ;;
+  up)      "${COMPOSE[@]}" up -d --wait --wait-timeout 1200 "${SERVICES[@]}" || boot_failed $?; wait_ready ;;
   image-plan) image_plan "${1:?tag required}" ;;
   verify-images) verify_images "${1:?image plan required}" "${2:?tag required}" ;;
   down)    "${COMPOSE[@]}" down "$@" ;;

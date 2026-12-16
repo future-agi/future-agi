@@ -163,7 +163,7 @@ class ComposeContractTests(unittest.TestCase):
                 services = compose(*overlays, **production_env)["services"]
                 self.assertEqual(
                     {name for name, svc in services.items() if svc.get("read_only")},
-                    {"fi-collector", "fi-property-catalog-consumer"},
+                    {"fi-collector", "fi-property-catalog-consumer", "code-executor"},
                 )
                 collector = services["fi-collector"]
                 self.assertEqual(

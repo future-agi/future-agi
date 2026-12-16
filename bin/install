@@ -898,6 +898,22 @@ FRESH_INSTALL=1
 if (( ${#STALE_VOLS[@]} > 0 && WIPE_VOLS == 0 )); then FRESH_INSTALL=0; fi
 write_secrets "$FRESH_INSTALL" "$DISTRIBUTED" "$project_name"
 
+# ---------------- port preflight ----------------
+# Runs before the --no-up exit so port overrides land in .env even when
+# you're only bootstrapping.
+step "Checking host ports"
+check_host_ports "$DISTRIBUTED" "$project_name" "$NON_INTERACTIVE"
+
+if [[ "$NO_UP" -eq 1 ]]; then
+  record_mode
+  telemetry_notice
+  step "Done (--no-up)"
+  (( FROM_SOURCE == 1 )) && warn "--from-source builds nothing with --no-up; re-run without --no-up to build."
+  say "  .env is ready. Bring up the stack with:"
+  say "    ${BOLD}$DC up -d${RESET}"
+  exit 0
+fi
+
 # ---------------- code sandbox security profile ----------------
 # Docker starts the code executor only under a loaded fa-code-executor
 # AppArmor profile, so load it now on a Linux host with AppArmor (sudo). This
@@ -927,22 +943,6 @@ if [[ -n "$sandbox_conditions" ]]; then
     if [[ -n "$sandbox_condition" ]]; then warn "  - ${sandbox_condition}"; fi
   done <<<"$sandbox_conditions"
   warn "  The install continues and everything else works. See INSTALLATION.md, Code evals and the sandbox."
-fi
-
-# ---------------- port preflight ----------------
-# Runs before the --no-up exit so port overrides land in .env even when
-# you're only bootstrapping.
-step "Checking host ports"
-check_host_ports "$DISTRIBUTED" "$project_name" "$NON_INTERACTIVE"
-
-if [[ "$NO_UP" -eq 1 ]]; then
-  record_mode
-  telemetry_notice
-  step "Done (--no-up)"
-  (( FROM_SOURCE == 1 )) && warn "--from-source builds nothing with --no-up; re-run without --no-up to build."
-  say "  .env is ready. Bring up the stack with:"
-  say "    ${BOLD}$DC up -d${RESET}"
-  exit 0
 fi
 
 # ---------------- Docker VM preflight ----------------

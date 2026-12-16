@@ -60,8 +60,7 @@ resolve_standalone_memory_limits() {
 }
 
 # Build a split-worker supervisord config from the stock template when opted in.
-# Only [program:api] is rewritten (leaving [program:sandbox]'s --workers 1 and
-# every other section intact) and [program:worker] is appended with autostart=true
+# Only [program:api] is rewritten (leaving every other section intact) and [program:worker] is appended with autostart=true
 # so default Standalone installs never carry a STOPPED worker program.
 write_split_worker_supervisor_conf() {
   local src="$1" dst="$2" workers="$3"
