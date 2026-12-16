@@ -5892,7 +5892,7 @@ def _shipped_compose_services() -> list[str]:
     services: set[str] = set()
     for path in files:
         # Compose's merge tags; only the service names matter here.
-        text = _read(path).replace("!reset ", "").replace("!override ", "")
+        text = re.sub(r"!(?:reset|override)\b[ \t]*", "", _read(path))
         services.update(yaml.safe_load(text)["services"])
     return sorted(services)
 
