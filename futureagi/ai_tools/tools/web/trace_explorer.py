@@ -479,13 +479,24 @@ class TraceExplorerTool(BaseTool):
         return ToolResult(content="\n".join(lines), data={"key_count": len(data)})
 
     def _summary(self, data, spans):
-        """High-level trace overview."""
-        total_spans = len(spans)
-        error_count = sum(1 for s in spans if s.get("status") == "ERROR")
+        """High-level trace overview.
+
+        Full-trace aggregates supplied with the context (``span_count``,
+        ``error_count``, ``total_tokens``) win over sums of the inline span
+        list, which the producer caps; a supplied zero is a real zero.
+        """
+        total_spans = _supplied_count(data, "span_count")
+        if total_spans is None:
+            total_spans = len(spans)
+        error_count = _supplied_count(data, "error_count")
+        if error_count is None:
+            error_count = sum(1 for s in spans if s.get("status") == "ERROR")
         total_latency = data.get(
             "total_latency_ms", sum(s.get("latency_ms") or 0 for s in spans)
         )
-        total_tokens = sum(s.get("total_tokens") or 0 for s in spans)
+        total_tokens = _supplied_count(data, "total_tokens")
+        if total_tokens is None:
+            total_tokens = sum(s.get("total_tokens") or 0 for s in spans)
         total_cost = sum(s.get("cost") or 0 for s in spans)
         types = {}
         models = set()
@@ -509,7 +520,11 @@ class TraceExplorerTool(BaseTool):
             f"**Models:** {', '.join(models) if models else 'none'}",
             f"**Span types:** {json.dumps(types)}",
             "",
-            "**Span list:**",
+            (
+                f"**Span list (partial: first {len(spans)} of {total_spans}):**"
+                if total_spans > len(spans)
+                else "**Span list:**"
+            ),
         ]
         for i, s in enumerate(spans):
             status_icon = "❌" if s.get("status") == "ERROR" else "✓"
@@ -523,7 +538,13 @@ class TraceExplorerTool(BaseTool):
 
         return ToolResult(
             content="\n".join(lines),
-            data={"span_count": total_spans, "error_count": error_count},
+            data={
+                "span_count": total_spans,
+                "error_count": error_count,
+                "total_tokens": total_tokens,
+                "spans_listed": len(spans),
+                "status": _status,
+            },
         )
 
     def _search(self, spans, query, limit):
@@ -834,6 +855,12 @@ class TraceExplorerTool(BaseTool):
                     content=f"No spans found for trace `{trace_id}`.",
                     data={"span_count": 0},
                 )
+            # Trace-wide totals come from every eligible span, not the
+            # display cap, so a hidden error never reads as zero errors.
+            total_count = len(ch_spans_raw)
+            error_count = sum(1 for s in ch_spans_raw if s.status == "ERROR")
+            omitted = ch_spans_raw[len(spans) :]
+            omitted_error_ids = [str(s.id) for s in omitted if s.status == "ERROR"]
 
             # Build a tree view
             children = {}
@@ -847,11 +874,23 @@ class TraceExplorerTool(BaseTool):
             if not roots:
                 roots = spans
 
-            error_count = sum(1 for s in spans if s.get("status") == "ERROR")
             lines = [
                 f"## Spans for trace `{trace_id}` "
-                f"({len(spans)} spans, {error_count} errors)\n",
+                f"({total_count} spans, {error_count} errors in the whole trace)",
             ]
+            if omitted:
+                note = (
+                    f"Showing the first {len(spans)} spans; {len(omitted)} "
+                    f"omitted. The counts above include the omitted spans."
+                )
+                if omitted_error_ids:
+                    shown_ids = ", ".join(f"`{i}`" for i in omitted_error_ids[:5])
+                    note += (
+                        f" {len(omitted_error_ids)} of the errors are in omitted "
+                        f"spans (ids: {shown_ids}); use action='span_detail'."
+                    )
+                lines.append(note)
+            lines.append("")
 
             def _render(span, depth=0):
                 indent = "  " * depth
@@ -876,7 +915,13 @@ class TraceExplorerTool(BaseTool):
 
             return ToolResult(
                 content="\n".join(lines),
-                data={"span_count": len(spans), "trace_id": trace_id},
+                data={
+                    "span_count": total_count,
+                    "error_count": error_count,
+                    "displayed_count": len(spans),
+                    "omitted_count": len(omitted),
+                    "trace_id": trace_id,
+                },
             )
         except Exception as exc:  # noqa: BLE001 - Return a fixed tool error.
             logger.warning(
@@ -970,6 +1015,14 @@ def _read_on(path: str, sliced: tuple[str, range] | None, value) -> str:
     return (
         f" This list has {len(value)} items: read it in parts: {', then '.join(reads)}."
     )
+
+
+def _supplied_count(data, key: str):
+    """Return a numeric aggregate supplied in ``data``, or None if absent."""
+    value = data.get(key) if isinstance(data, dict) else None
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return value
+    return None
 
 
 def _extract_spans(data):

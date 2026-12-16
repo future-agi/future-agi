@@ -113,9 +113,16 @@ def _redirect_uri_is_usable(client, redirect_uri):
 
 
 def _consent_redirect(redirect_uri, **params):
-    # The validated callback has no fragment. Append to its query verbatim so
-    # repeated keys, empty values and the client's encoding are preserved.
-    separator = "&" if "?" in redirect_uri else "?"
+    # The validated callback has no fragment and no reserved OAuth query names.
+    # Append to its query verbatim so repeated client keys, empty values, and
+    # the client's encoding are preserved while each response parameter appears
+    # once.
+    if "?" not in redirect_uri:
+        separator = "?"
+    elif redirect_uri.endswith(("?", "&")):
+        separator = ""
+    else:
+        separator = "&"
     return Response(
         {
             "status": True,
@@ -278,6 +285,9 @@ class MCPOAuthConsentView(APIView):
             organization,
             workspace.id if workspace else None,
         )
+        # By design, MCP OAuth consent requires a resolved workspace; an org
+        # admin with no accessible/resolved workspace receives 403 here rather
+        # than issuing a workspace-less grant.
         if not workspace_ok or resolved_workspace is None:
             return Response(
                 {"status": False, "error": "Access denied to this workspace"},

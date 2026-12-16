@@ -69,6 +69,7 @@ from accounts.models import User
 from accounts.models.organization import Organization
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
 from agentic_eval.core_evals.run_prompt.litellm_models import (
+    LiteLLMModelManager,
     UnavailableModelError,
     unavailable_model_message,
 )
@@ -161,6 +162,7 @@ from model_hub.utils.function_eval_params import (
     normalize_eval_runtime_config,
     params_with_defaults_for_response,
 )
+from model_hub.utils.run_prompt_errors import RunPromptValidationError
 from model_hub.utils.utils import (
     get_model_mode,
     remove_empty_text_from_messages,
@@ -406,13 +408,57 @@ def is_valid_uuid(value):
         return False
 
 
+_MEDIA_CONTENT_TYPES = frozenset({"image_url", "audio_url", "pdf_url"})
+
+
+def _messages_have_media(messages: Any) -> bool:
+    for message in messages or ():
+        content = message.get("content") if isinstance(message, dict) else None
+        if not isinstance(content, list):
+            continue
+        for item in content:
+            if isinstance(item, dict) and item.get("type") in _MEDIA_CONTENT_TYPES:
+                return True
+    return False
+
+
+def _ensure_prompt_model_available(
+    model_name: Any,
+    organization_id: Any = None,
+    workspace_id: Any = None,
+) -> None:
+    resolved_organization_id = _coerce_organization_id(organization_id)
+    model_manager = LiteLLMModelManager(
+        model_name, organization_id=resolved_organization_id
+    )
+    model_manager.get_provider(
+        model_name=model_name,
+        organization_id=resolved_organization_id,
+        workspace_id=workspace_id,
+    )
+
+
+def _prepare_result_slots(existing: Any, size: int) -> list[Any]:
+    if isinstance(existing, list):
+        slots: list[Any] = list(existing)
+    elif existing:
+        slots = [existing]
+    else:
+        slots = []
+    if len(slots) < size:
+        slots.extend([None] * (size - len(slots)))
+    return slots
+
+
 def handle_media(item: dict, model_name: str):
     """
     Handle media files in messages.
     """
     if item["type"] == "image_url":
         if not litellm.utils.supports_vision(model=model_name):
-            raise ValueError(f"Model {model_name} does not support image input.")
+            raise RunPromptValidationError(
+                f"Model {model_name} does not support image input."
+            )
         if "url" in item["image_url"]:
             if item["image_url"]["url"].startswith("http://") or item["image_url"][
                 "url"
@@ -2344,31 +2390,11 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                         f"run_index {run_index} is out of bounds. Valid range: 0 to {max_len - 1}"
                     )
 
-            # Initialize responses and value_infos with existing data if run_index is specified.
-            # Always pre-size to max_len for indexed runs, including when execution.output is
-            # None or [], so both success and error paths can assign responses[i] safely.
+            # Initialize responses and value_infos for indexed runs (including
+            # first runs with no prior output) so index assignment never fails.
             if run_index is not None:
-                if execution.output:
-                    responses = (
-                        list(execution.output)
-                        if isinstance(execution.output, list)
-                        else [execution.output]
-                    )
-                else:
-                    responses = []
-                if execution.metadata:
-                    value_infos = (
-                        list(execution.metadata)
-                        if isinstance(execution.metadata, list)
-                        else [execution.metadata]
-                    )
-                else:
-                    value_infos = []
-                # Ensure lists are long enough
-                while len(responses) < max_len:
-                    responses.append(None)
-                while len(value_infos) < max_len:
-                    value_infos.append(None)
+                responses = _prepare_result_slots(execution.output, max_len)
+                value_infos = _prepare_result_slots(execution.metadata, max_len)
             else:
                 responses = []
                 value_infos = []
@@ -2393,10 +2419,18 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                     if parsed_placeholder_messages:
                         prompt_messages[:0] = parsed_placeholder_messages
 
+                    model_name = config.get("configuration", {}).get("model")
+                    if is_run == "prompt" and _messages_have_media(prompt_messages):
+                        _ensure_prompt_model_available(
+                            model_name,
+                            organization_id=organization_id,
+                            workspace_id=workspace.id if workspace else None,
+                        )
+
                     messages_with_replacement = replace_variables(
                         prompt_messages,
                         variable_combination,
-                        config.get("configuration", {}).get("model"),
+                        model_name,
                         template_format=config.get("configuration", {}).get(
                             "template_format"
                         ),
@@ -2515,6 +2549,28 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 except UnavailableModelError as exc:
                     logger.warning("prompt_model_unavailable", result_index=i)
                     message = unavailable_model_message(exc.model_name)
+                    cache.set(run_error_key, message, timeout=3600)
+                    if not is_sdk:
+                        ws_manager.send_error_message(
+                            template_id=str(template.id),
+                            version=execution.template_version,
+                            error=message,
+                            result_index=i,
+                            num_results=max_len,
+                        )
+                    if run_index is not None:
+                        responses[i] = message
+                        value_infos[i] = {"error": message}
+                    else:
+                        responses.append(message)
+                        value_infos.append({"error": message})
+                    execution.output = responses
+                    execution.metadata = value_infos
+                    execution.is_draft = False
+                    execution.updated_at = timezone.now()
+                except RunPromptValidationError as exc:
+                    logger.warning("prompt_validation_error", result_index=i)
+                    message = str(exc)
                     cache.set(run_error_key, message, timeout=3600)
                     if not is_sdk:
                         ws_manager.send_error_message(

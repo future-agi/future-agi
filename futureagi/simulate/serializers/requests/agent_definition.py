@@ -204,6 +204,14 @@ def validate_connect_fields(attrs: Any, *, prompt_field: str = "system_prompt") 
         raise serializers.ValidationError({field: str(exc)}) from exc
 
 
+def _validate_credential_input(value: Any) -> Any:
+    from simulate.credential_validation import STORED_PREFIX_ERROR, has_encrypted_prefix
+
+    if has_encrypted_prefix(value):
+        raise serializers.ValidationError(STORED_PREFIX_ERROR)
+    return value
+
+
 class AgentDefinitionCreateRequestSerializer(ProductionProjectFieldsMixin):
     """
     Request serializer for POST /agent-definitions/create/.
@@ -324,6 +332,15 @@ class AgentDefinitionCreateRequestSerializer(ProductionProjectFieldsMixin):
         if not value or not value.strip():
             raise serializers.ValidationError("Agent name is required")
         return value
+
+    def validate_api_key(self, value):
+        return _validate_credential_input(value)
+
+    def validate_livekit_api_key(self, value):
+        return _validate_credential_input(value)
+
+    def validate_livekit_api_secret(self, value):
+        return _validate_credential_input(value)
 
     def validate_commit_message(self, value):
         """Ensure commit_message is not empty or whitespace-only."""
@@ -507,9 +524,7 @@ class AgentDefinitionEditRequestSerializer(ProductionProjectFieldsMixin):
     agent_type = serializers.ChoiceField(
         choices=AgentTypeChoices.choices, required=False
     )
-    description = serializers.CharField(
-        required=False, allow_blank=True, allow_null=True
-    )
+    description = serializers.CharField(required=False, allow_blank=True)
     provider = serializers.CharField(required=False, allow_blank=True, allow_null=True)
     api_key = serializers.CharField(required=False, allow_blank=True, allow_null=True)
     assistant_id = serializers.CharField(
@@ -569,6 +584,15 @@ class AgentDefinitionEditRequestSerializer(ProductionProjectFieldsMixin):
         if value is not None and not value.strip():
             raise serializers.ValidationError("Agent name cannot be empty")
         return value
+
+    def validate_api_key(self, value):
+        return _validate_credential_input(value)
+
+    def validate_livekit_api_key(self, value):
+        return _validate_credential_input(value)
+
+    def validate_livekit_api_secret(self, value):
+        return _validate_credential_input(value)
 
     def validate_language(self, value):
         """Ensure language is a valid choice."""
@@ -701,3 +725,6 @@ class FetchAssistantRequestSerializer(serializers.Serializer):
         default=ProviderChoices.VAPI,
         help_text="Voice provider. One of: vapi, retell, eleven_labs, bland, others.",
     )
+
+    def validate_api_key(self, value):
+        return _validate_credential_input(value)
