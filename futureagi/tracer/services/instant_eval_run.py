@@ -391,7 +391,8 @@ def _summary_key(task, run, status: str, view) -> str:
         f"{task.id}:{status}:{run.answers_version}:{view.unit}:"
         f"{','.join(view.config_ids)}:{view.tz.key}"
     )
-    return "ie-summary:v10:" + hashlib.sha1(raw.encode()).hexdigest()
+    # v11: a summary carries its origin and Topics' groups.
+    return "ie-summary:v11:" + hashlib.sha1(raw.encode()).hexdigest()
 
 
 def _summary_payload(task, run, view, questions, price: float | None) -> dict:
