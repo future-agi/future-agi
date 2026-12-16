@@ -118,6 +118,15 @@ function useSpin(on, setCamera) {
   }, [on, setCamera]);
 }
 
+// The live map's camera, 2D or 3D and the sides its labels took outlive a
+// remount (a filter change, a visit to another page) for the session, one
+// per project, map size and topic page.
+const VIEWS = new Map();
+function savedView(key) {
+  if (!VIEWS.has(key)) VIEWS.set(key, { memo: new Map() });
+  return VIEWS.get(key);
+}
+
 const DAY = new Intl.DateTimeFormat("en-US", {
   month: "short",
   day: "numeric",
@@ -663,12 +672,22 @@ export function MapView({
   );
   // The full map opens tilted; a topic page's map opens flat.
   const full = size === "full";
+  const viewKey = `${projectId ?? ""}|${size}|${topicId ?? ""}`;
+  const saved = useMemo(
+    () => (spatial ? savedView(viewKey) : null),
+    [spatial, viewKey],
+  );
   const [colorId, setMode] = useState(topicId ? "subtopic" : "topic");
   const [fieldId, setFieldId] = useState("");
-  const [is3d, setIs3d] = useState(full);
+  const [is3d, setIs3d] = useState(saved?.is3d ?? full);
   // Dots that land on the same pixel are spread apart, keeping their ids.
   const spread = true;
-  const [camera, setCamera] = useState(full ? HOME : FLAT);
+  const [camera, setCamera] = useState(saved?.camera ?? (full ? HOME : FLAT));
+  useEffect(() => {
+    if (!saved) return;
+    saved.camera = camera;
+    saved.is3d = is3d;
+  }, [saved, camera, is3d]);
   const [selection, setSelection] = useState({});
   const [selecting, setSelecting] = useState(false);
   const [chosen, setChosen] = useState(null);
@@ -865,10 +884,12 @@ export function MapView({
     setFocusLobe(null);
     fly(home);
   };
+  // Opening a group from its label, Show me, the list or Tab flies to it;
+  // a topic page's map keeps its view.
   const flyTo = (id, lobeId = null) => {
     setSelection({ id });
     setFocusLobe(lobeId);
-    setFocus({ id, lobeId, nonce: Date.now() });
+    if (size !== "topic") setFocus({ id, lobeId, nonce: Date.now() });
   };
   const changeDim = (next) => {
     setIs3d(next);
@@ -880,6 +901,11 @@ export function MapView({
     fly({ ...camera, tilt: next ? TILT_3D : 0, yaw: next ? camera.yaw : 0 });
   };
   const unitMany = meta.unit_label?.many ?? "sessions";
+  // The map's name for a screen reader: the server's answer line, else
+  // which grouping it draws.
+  let plotLabel = "Conversation map";
+  if (meta.lens_label) plotLabel = `Map of ${meta.lens_label}`;
+  if (meta.answer?.text) plotLabel = meta.answer.text;
   const mergeTargets = useMemo(
     () =>
       sources
@@ -962,16 +988,14 @@ export function MapView({
         hosted={Boolean(slots)}
       />
       <HowButton popover={how} />
-      {!focusId && (
-        <MapMore
-          showOther={showOther}
-          onShowOther={setShowOther}
-          spin={reducedMotion() ? null : { on: spin, allowed: is3d }}
-          onSpin={setSpin}
-          list={listOpen}
-          onList={setListOpen}
-        />
-      )}
+      <MapMore
+        showOther={showOther}
+        onShowOther={setShowOther}
+        spin={reducedMotion() ? null : { on: spin, allowed: is3d }}
+        onSpin={setSpin}
+        list={listOpen}
+        onList={setListOpen}
+      />
     </>
   );
 
@@ -1214,7 +1238,9 @@ export function MapView({
               focusLobe={focusLobe}
               onFly={fly}
               onFit={fit}
-              onPickLobe={(id, lobeId) => flyTo(id, lobeId)}
+              onOpenGroup={(id, lobeId) => flyTo(id, lobeId)}
+              labelMemo={saved?.memo}
+              mapName={spatial ? plotLabel : undefined}
               size={size}
               focusTopic={focusId}
               moves={moves}
@@ -1330,7 +1356,7 @@ export function MapView({
           group={reading.group}
           meta={meta}
           onClose={() => setReading(null)}
-          onOpenTopic={(topic, id) => onOpenExample?.(topic, id)}
+          onOpenTopic={onOpenExample}
         />
       )}
     </Box>

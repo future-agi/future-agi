@@ -27,9 +27,11 @@ import { placeLabels } from "../mapLabels";
 import {
   cardSpot,
   dotLayers,
+  floorFade,
   groupCount,
   labelCandidates,
   lobeRings,
+  morphPoints,
   moveRings,
   tileDiscs,
 } from "../mapLayers";
@@ -182,6 +184,7 @@ describe("colour by", () => {
   });
 
   it("splits numbers into quartiles and days into a ramp", () => {
+    const { context, ramp } = colors;
     const points = Array.from({ length: 40 }, (_, i) => ({
       id: String(i),
       attrs: { cost: i },
@@ -204,8 +207,9 @@ describe("colour by", () => {
       meta: payload.meta,
     });
     expect(days.kind).toBe("ramp");
-    expect(days.ramp.first).toBe("2026-12-14");
-    const { context, ramp } = colors;
+    // The gradient's ends read as days.
+    expect(days.ramp).toMatchObject({ first: "Dec 14", last: "Dec 15" });
+    expect(days.colorOf(points[0])).toBe(context.toLowerCase());
     expect(mixColor(context, ramp, 0)).toBe(context.toLowerCase());
     expect(mixColor(context, ramp, 1)).toBe(ramp.toLowerCase());
   });
@@ -427,10 +431,63 @@ it("offers What the AI did on the map, with what each grouping holds", () => {
   );
   expect(groupings.map((g) => g.id)).toEqual(["want", "did"]);
   expect(groupings[0].detail).toBe(
-    "Every run, grouped by what the user came to do",
+    "Groups every run by what the user came to do",
   );
   expect(groupings[1]).toMatchObject({
     label: "What the AI did",
     count: "Map only",
+    detail: "The agent’s own steps, grouped by behaviour",
+  });
+});
+
+describe("moving between views", () => {
+  it("fades the floor grid out as the view flattens", () => {
+    expect(floorFade(TILT_3D)).toBeCloseTo(0.55);
+    expect(floorFade(TILT_3D, "dark")).toBeCloseTo(0.3);
+    expect(floorFade(TILT_3D / 2)).toBeCloseTo(0.275);
+    expect(floorFade(0)).toBe(0);
+  });
+
+  it("flies kept dots to their new group and fades new ones in", () => {
+    const origins = new Map([["a", { id: "a", x: 0, y: 0 }]]);
+    const next = [
+      {
+        topic: { id: "g" },
+        points: [
+          { id: "a", x: 100, y: 50 },
+          { id: "n", x: 10, y: 10 },
+        ],
+      },
+    ];
+    const [half] = morphPoints(next, origins, 0.5);
+    expect(half.points[0]).toMatchObject({ x: 50, y: 25 });
+    expect(half.points[0].entering).toBeUndefined();
+    expect(half.points[1]).toMatchObject({ x: 10, entering: true });
+    const [done] = morphPoints(next, origins, 1);
+    expect(done.points[0]).toMatchObject({ x: 100, y: 50 });
+  });
+});
+
+describe("suggested, sorting and failing groups", () => {
+  const at = (id, extra) => ({
+    topic: { id, name: id, kind: "topic", size: 500, flags: {}, ...extra },
+    x: 300,
+    y: 200,
+    radius: 30,
+    points: [{ id: `${id}-1`, x: 300, y: 200 }],
+  });
+
+  it("labels a topic still sorting and a whole failing group", () => {
+    const sorting = at("Price match", { kind: "added" });
+    const whole = at("Spanish calls", {
+      lobes: [{ id: "w", name: "Spanish", whole: true, whole_share: 0.99 }],
+    });
+    const base = { width: 900, height: 400, exact: true, showLobes: true };
+    const [added] = labelCandidates({ ...base, projected: [sorting] });
+    expect(added).toMatchObject({ kind: "added", ring: true });
+    const [failing] = labelCandidates({ ...base, projected: [whole] });
+    expect(failing.whole).toMatchObject({ name: "Spanish" });
+    // Its whole-group outline is not a separate ring.
+    expect(lobeRings(whole)).toEqual([]);
   });
 });

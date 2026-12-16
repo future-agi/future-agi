@@ -3,6 +3,7 @@
 // values, status colours for outcomes, feelings and failing parts, and the
 // discovery colour for suggested groups only.
 import { seriesColor } from "src/theme/data-colors";
+import { formatDay } from "./mapLayers";
 
 export const REGION_LABELS = {
   failed_quietly: "Failed quietly",
@@ -394,11 +395,12 @@ export function mapScale({ colorBy, lens, groups, theme, meta = {}, focus }) {
       id: "day",
       kind: "ramp",
       items: [],
+      // The gradient's ends read as days ("Nov 18", "Dec 1").
       ramp: {
         from: colors.context,
         to: colors.ramp,
-        first: days[0] ?? null,
-        last: days[days.length - 1] ?? null,
+        first: days.length ? formatDay(days[0]) : null,
+        last: days.length ? formatDay(days[days.length - 1]) : null,
       },
       valueOf: step,
       colorOf: (p) =>

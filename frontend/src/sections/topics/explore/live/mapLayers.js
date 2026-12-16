@@ -2,6 +2,7 @@
 // server's clusters: the failing parts' rings, each group's count, which
 // groups get a label and where a hover card goes.
 import { formatCount } from "src/sections/projects/Insights/insightsFormat";
+import { TILT_3D } from "../conversationLayout";
 import { LABEL_LIMIT, ZOOM_ALL, ZOOM_PARTS, labelWidth } from "./mapLabels";
 
 const DAY = new Intl.DateTimeFormat("en-US", {
@@ -285,6 +286,33 @@ export function cardSpot(at, size, frame, avoid) {
     ];
   }
   return { left: spot[0], top: spot[1] };
+}
+
+// The floor grid under the 3D map: faint at the full tilt, fading out as
+// the view flattens, gone from above (2D).
+export function floorFade(tilt, mode = "light") {
+  const tilted = Math.min(1, Math.max(0, tilt / TILT_3D));
+  return tilted * (mode === "dark" ? 0.3 : 0.55);
+}
+
+/**
+ * One frame of the move to another grouping: each dot that was on the map
+ * before part way (`progress`, 0 to 1) from where it was (`origins`, by id)
+ * to its new place; a dot new to the map is marked entering, to fade in.
+ */
+export function morphPoints(projected, origins, progress) {
+  return projected.map((g) => ({
+    ...g,
+    points: g.points.map((p) => {
+      const from = origins.get(p.id);
+      if (!from) return { ...p, entering: true };
+      return {
+        ...p,
+        x: from.x + progress * (p.x - from.x),
+        y: from.y + progress * (p.y - from.y),
+      };
+    }),
+  }));
 }
 
 // The Explore map tile's box.

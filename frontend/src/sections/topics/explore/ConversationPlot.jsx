@@ -13,7 +13,6 @@ import { formatCount } from "src/sections/projects/Insights/insightsFormat";
 import { OUTCOMES } from "./mapEvidence";
 import {
   HOME,
-  TILT_3D,
   cameraMove,
   focusCamera,
   layoutClusters,
@@ -26,9 +25,11 @@ import {
 import { placeLabels } from "./live/mapLabels";
 import { GroupCard, MapDots, MapLabel, PointCard } from "./live/MapMarks";
 import {
+  floorFade,
   groupCount,
   labelCandidates,
   lobeRings,
+  morphPoints,
   moveRings,
   wholeLobe,
 } from "./live/mapLayers";
@@ -81,21 +82,13 @@ function useRegrouping(projected, grouping) {
     step(start);
     return () => cancelAnimationFrame(frame);
   }, [grouping]);
-  const drawn = useMemo(() => {
-    if (!motion) return projected;
-    return projected.map((g) => ({
-      ...g,
-      points: g.points.map((p) => {
-        const from = motion.origins.get(p.id);
-        if (!from) return { ...p, entering: true };
-        return {
-          ...p,
-          x: from.x + motion.progress * (p.x - from.x),
-          y: from.y + motion.progress * (p.y - from.y),
-        };
-      }),
-    }));
-  }, [motion, projected]);
+  const drawn = useMemo(
+    () =>
+      motion
+        ? morphPoints(projected, motion.origins, motion.progress)
+        : projected,
+    [motion, projected],
+  );
   useLayoutEffect(() => {
     previous.current = { grouping, projected: drawn };
   }, [grouping, drawn]);
@@ -259,8 +252,10 @@ export default function ConversationPlot({
   focusLobe = null,
   onFly,
   onFit,
-  onPickLobe,
+  onOpenGroup,
   onOpenPoint,
+  labelMemo = null,
+  mapName = "Session clusters",
   size = "full",
   focusTopic = null,
   moves = null,
@@ -269,7 +264,8 @@ export default function ConversationPlot({
   const surface = useRef(null);
   const gesture = useRef(null);
   const frame = useRef(null);
-  const memo = useRef(new Map());
+  const ownMemo = useRef(new Map());
+  const sides = labelMemo ?? ownMemo.current;
   const view = useRef(null);
   const [hover, setHover] = useState(null);
   const [box, setBox] = useState(null);
@@ -374,8 +370,9 @@ export default function ConversationPlot({
         priority: 85,
       });
     }
-    return placeLabels(candidates, obstacles, width, height, memo.current);
+    return placeLabels(candidates, obstacles, width, height, sides);
   }, [
+    sides,
     compact,
     spatial,
     projected,
@@ -532,15 +529,15 @@ export default function ConversationPlot({
       visible,
     });
   };
+  // A label opens its group (or failing part) and flies there.
   const pickLabel = (label) => {
     if (label.kind === "sub" || label.kind === "move") return;
-    if (label.lobe && onPickLobe) onPickLobe(label.owner, label.lobe.id);
+    if (onOpenGroup) onOpenGroup(label.owner, label.lobe?.id ?? null);
     else onPick(label.owner);
   };
 
-  const tilted = Math.min(1, Math.max(0, camera.tilt / TILT_3D));
   const gridOpacity = spatial
-    ? tilted * (theme.palette.mode === "dark" ? 0.3 : 0.55)
+    ? floorFade(camera.tilt, theme.palette.mode)
     : 0.5;
   const fill = theme.palette.mode === "dark" ? 0.62 : 1;
   const opacityOf = (p) => {
@@ -574,7 +571,7 @@ export default function ConversationPlot({
     <Box
       ref={surface}
       role="group"
-      aria-label="Session clusters"
+      aria-label={mapName}
       tabIndex={0}
       onKeyDown={handleKey}
       sx={{
@@ -989,8 +986,12 @@ ConversationPlot.propTypes = {
   focusLobe: PropTypes.string,
   onFly: PropTypes.func,
   onFit: PropTypes.func,
-  onPickLobe: PropTypes.func,
+  // Opens a group (or its failing part, by id) and flies there.
+  onOpenGroup: PropTypes.func,
   onOpenPoint: PropTypes.func,
+  // The sides labels took, kept across remounts, and the map's name.
+  labelMemo: PropTypes.instanceOf(Map),
+  mapName: PropTypes.string,
   // The map's size ("full", "card", "topic") and a topic page's topic.
   size: PropTypes.string,
   focusTopic: PropTypes.string,

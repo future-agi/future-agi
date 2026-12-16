@@ -36,11 +36,13 @@ export function reportWindow(days, end) {
     end: new Date(end).toISOString(),
   };
 }
-// What each grouping on the map holds, in the project's unit words.
+// What each grouping on the map holds, in the project's unit words (Group
+// by's lines in the hub).
 const MAP_DETAIL = {
-  want: (one) => `Every ${one}, grouped by what the user came to do`,
-  short: (one, many) => `Only ${many} where something went wrong`,
-  feel: (one) => `Every ${one}, grouped by how the user felt at the end`,
+  want: (one) => `Groups every ${one} by what the user came to do`,
+  short: (one, many) =>
+    `Groups ${many} by the way the AI fell short; ${many} with no problem are left out`,
+  feel: (one) => `Groups every ${one} by how the user felt at the end`,
 };
 
 /**
@@ -61,7 +63,7 @@ export function mapGroupings(lenses, config) {
       label: "What the AI did",
       name: "What the AI did",
       count: "Map only",
-      detail: `Every ${one}, grouped by the agent’s own steps: tools, retries, hand-overs`,
+      detail: "The agent’s own steps, grouped by behaviour",
     });
   return out;
 }
