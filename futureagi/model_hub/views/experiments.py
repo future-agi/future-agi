@@ -3585,6 +3585,15 @@ class AddExperimentEvalView(APIView):
             raw_mapping = (
                 raw_config.get("mapping") if isinstance(raw_config, dict) else None
             )
+            # The experiment's Add evaluations drawer maps the source dataset's
+            # columns. As experiment create and update do, point each one the
+            # snapshot copied at its copy; ids with no copy are still refused.
+            if experiment.snapshot_dataset_id and isinstance(raw_mapping, dict):
+                raw_mapping = _translate_eval_mapping(
+                    raw_mapping,
+                    _build_column_mapping_from_snapshot(experiment.snapshot_dataset),
+                )
+                raw_config = {**raw_config, "mapping": raw_mapping}
             try:
                 _validate_experiment_eval_mapping_columns(
                     raw_mapping,
@@ -3645,7 +3654,7 @@ class AddExperimentEvalView(APIView):
             selected_template = template
             try:
                 normalized_config = normalize_eval_runtime_config(
-                    selected_template.config, validated_data.get("config", {})
+                    selected_template.config, raw_config
                 )
                 _validate_eval_metric_mapping(selected_template, normalized_config)
             except ValueError as e:
