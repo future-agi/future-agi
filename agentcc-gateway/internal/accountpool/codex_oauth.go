@@ -49,12 +49,29 @@ func IsExplicitCodexProvider(provider, oauthProvider string) bool {
 	return false
 }
 
+// IsCodexProvider reports whether a (provider, oauthProvider) pair resolves to
+// OpenAI Codex OAuth, matching IsCodexOAuthAccount / IsCodexOAuthProvider.
+func IsCodexProvider(provider, oauthProvider string) bool {
+	if IsExplicitCodexProvider(provider, oauthProvider) {
+		return true
+	}
+	p := strings.ToLower(strings.TrimSpace(provider))
+	op := strings.ToLower(strings.TrimSpace(oauthProvider))
+	return p == "openai" && op == ""
+}
+
 // IsCodexAccount reports whether acct is a ChatGPT / OpenAI Codex subscription account.
+// It is a superset of IsCodexOAuthAccount(acct, CredentialMaterial{}), ensuring every
+// account routed to the ChatGPT Codex backend is governed by the Codex switch and
+// personal-only scope/RBAC gates.
 func IsCodexAccount(acct *Account) bool {
 	if acct == nil {
 		return false
 	}
-	return IsExplicitCodexProvider(acct.Provider, acct.OAuthProvider) || strings.TrimSpace(acct.ChatGPTAccountID) != ""
+	if IsExplicitCodexProvider(acct.Provider, acct.OAuthProvider) || strings.TrimSpace(acct.ChatGPTAccountID) != "" {
+		return true
+	}
+	return IsCodexOAuthAccount(acct, CredentialMaterial{})
 }
 
 // DefaultCodexScopes returns the default OAuth scopes for Codex accounts.

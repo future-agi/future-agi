@@ -602,6 +602,10 @@ func (m *Manager) CreateAccount(caller Caller, req CreateAccountRequest) (*Accou
 	if IsDisallowedOAuthProvider(provider) || IsDisallowedOAuthProvider(req.OAuthProvider) {
 		return nil, fmt.Errorf("%w: Anthropic subscription OAuth is not supported; configure an Anthropic API key in Gateway Providers", ErrUnsupportedProvider)
 	}
+	if IsDisallowedAnthropicOAuthToken(req.OAuthAccessToken) || IsDisallowedAnthropicOAuthToken(req.AccessToken) ||
+		IsDisallowedAnthropicOAuthToken(req.OAuthRefreshToken) || IsDisallowedAnthropicOAuthToken(req.RefreshToken) {
+		return nil, fmt.Errorf("%w: Anthropic subscription OAuth tokens are not supported; configure an Anthropic API key in Gateway Providers", ErrUnsupportedProvider)
+	}
 	if len(provider) > maxProviderLength {
 		return nil, fmt.Errorf("%w: provider exceeds maximum length (%d)", ErrInvalidInput, maxProviderLength)
 	}
@@ -629,7 +633,7 @@ func (m *Manager) CreateAccount(caller Caller, req CreateAccountRequest) (*Accou
 	if err != nil {
 		return nil, fmt.Errorf("%w: invalid scope", ErrInvalidInput)
 	}
-	if IsExplicitCodexProvider(provider, req.OAuthProvider) && scope != ScopePersonal {
+	if IsCodexProvider(provider, req.OAuthProvider) && scope != ScopePersonal {
 		return nil, fmt.Errorf("%w: ChatGPT/Codex subscriptions are restricted to personal scope", ErrInvalidInput)
 	}
 	if scope == ScopeWorkspacePool && !caller.IsAdmin {
@@ -666,15 +670,11 @@ func (m *Manager) CreateAccount(caller Caller, req CreateAccountRequest) (*Accou
 	oauthProv := strings.TrimSpace(req.OAuthProvider)
 	tokenURL := ""
 	if IsOAuthAuthType(authType) {
-		if oauthProv == "" && !strings.EqualFold(provider, "openai") {
+		if oauthProv == "" {
 			oauthProv = NormalizeOAuthProviderID(provider)
 		}
 		if spec, ok := BuiltinOAuthProviders()[oauthProv]; ok {
 			tokenURL = spec.TokenURL
-		} else if strings.EqualFold(provider, "openai") {
-			if spec, ok := BuiltinOAuthProviders()["openai-codex"]; ok {
-				tokenURL = spec.TokenURL
-			}
 		}
 	}
 
@@ -684,7 +684,7 @@ func (m *Manager) CreateAccount(caller Caller, req CreateAccountRequest) (*Accou
 		ExpiresAt:    req.TokenExpiresAt,
 		TokenURL:     tokenURL,
 	}
-	if IsOAuthAuthType(authType) && (IsExplicitCodexProvider(provider, oauthProv) || strings.EqualFold(provider, "openai")) {
+	if IsOAuthAuthType(authType) && (IsCodexProvider(provider, oauthProv) || strings.EqualFold(provider, "openai")) {
 		claims := ExtractOpenAICodexClaims("", accessToken)
 		mat.ChatGPTAccountID = claims.ChatGPTAccountID
 		mat.PlanType = claims.PlanType
@@ -692,10 +692,10 @@ func (m *Manager) CreateAccount(caller Caller, req CreateAccountRequest) (*Accou
 		if claims.ChatGPTAccountID != "" && oauthProv == "" {
 			oauthProv = "openai-codex"
 		}
-		if (IsExplicitCodexProvider(provider, oauthProv) || claims.ChatGPTAccountID != "") && scope != ScopePersonal {
+		if (IsCodexProvider(provider, oauthProv) || claims.ChatGPTAccountID != "") && scope != ScopePersonal {
 			return nil, fmt.Errorf("%w: ChatGPT/Codex subscriptions are restricted to personal scope", ErrInvalidInput)
 		}
-		if IsExplicitCodexProvider(provider, oauthProv) || claims.ChatGPTAccountID != "" {
+		if IsCodexProvider(provider, oauthProv) || claims.ChatGPTAccountID != "" {
 			if mat.ClientID == "" {
 				mat.ClientID = OpenAICodexClientID()
 			}
@@ -722,7 +722,7 @@ func (m *Manager) CreateAccount(caller Caller, req CreateAccountRequest) (*Accou
 		if err != nil {
 			return nil, err
 		}
-	} else if IsOAuthAuthType(authType) && (IsExplicitCodexProvider(provider, oauthProv) || mat.ChatGPTAccountID != "") {
+	} else if IsOAuthAuthType(authType) && (IsCodexProvider(provider, oauthProv) || mat.ChatGPTAccountID != "") {
 		modelsList = codexFallbackModels()
 	} else {
 		modelsList = DefaultModelsForProvider(provider)
@@ -1173,9 +1173,15 @@ func (m *Manager) RefreshAccountOAuth(ctx context.Context, caller Caller, id str
 		_ = m.store.Put(&quarantined)
 		return nil, fmt.Errorf("%w: Anthropic subscription OAuth is not supported; configure an Anthropic API key in Gateway Providers", ErrUnsupportedProvider)
 	}
+	if IsCodexAccount(acct) && !CodexSubscriptionEnabled() {
+		return nil, fmt.Errorf("%w: OpenAI Codex subscription OAuth is disabled (set AGENTCC_CODEX_SUBSCRIPTION_ENABLED=true to enable)", ErrUnsupportedProvider)
+	}
 	mat, err := m.vault.Decrypt(acct.WorkspaceID, acct.ID, acct.Ciphertext)
 	if err != nil {
 		return nil, err
+	}
+	if IsCodexOAuthAccount(acct, mat) && !CodexSubscriptionEnabled() {
+		return nil, fmt.Errorf("%w: OpenAI Codex subscription OAuth is disabled (set AGENTCC_CODEX_SUBSCRIPTION_ENABLED=true to enable)", ErrUnsupportedProvider)
 	}
 	if acct.OAuthProvider != "" {
 		provKey := NormalizeOAuthProviderID(acct.OAuthProvider)
@@ -1775,11 +1781,17 @@ func (m *Manager) refreshSingleAccount(ctx context.Context, a *Account) accountR
 	if a == nil || a.Paused || !IsOAuthAuthType(a.AuthType) {
 		return out
 	}
+	if IsCodexAccount(a) && !CodexSubscriptionEnabled() {
+		return out
+	}
 	mat, err := m.vault.Decrypt(a.WorkspaceID, a.ID, a.Ciphertext)
 	if err != nil || mat.ActiveSecret() == "" {
 		out.failed = true
 		out.errMsg = "failed to decrypt account credentials"
 		m.recordAccountSyncFailure(a.WorkspaceID, a.ID, out.errMsg)
+		return out
+	}
+	if IsCodexOAuthAccount(a, mat) && !CodexSubscriptionEnabled() {
 		return out
 	}
 	// Refresh expiring OAuth tokens before probing upstream /models so valid refreshable
@@ -1914,6 +1926,9 @@ func (m *Manager) RefreshModels(ctx context.Context, caller Caller) (*ModelsRefr
 			continue
 		}
 		if IsDisallowedOAuthProvider(a.Provider) || IsDisallowedOAuthProvider(a.OAuthProvider) {
+			continue
+		}
+		if IsCodexAccount(a) && !CodexSubscriptionEnabled() {
 			continue
 		}
 		connectedProviders[strings.ToLower(strings.TrimSpace(a.Provider))] = true
@@ -2109,6 +2124,9 @@ func (m *Manager) refreshWorkspaceAccounts(ctx context.Context, workspaceID stri
 			continue
 		}
 		if IsDisallowedOAuthProvider(a.Provider) || IsDisallowedOAuthProvider(a.OAuthProvider) {
+			continue
+		}
+		if IsCodexAccount(a) && !CodexSubscriptionEnabled() {
 			continue
 		}
 		targets = append(targets, a)

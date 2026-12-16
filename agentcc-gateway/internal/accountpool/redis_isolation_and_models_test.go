@@ -156,7 +156,7 @@ func TestOME1901_UnverifiedAccountCapProtectsGlobalPool(t *testing.T) {
 
 	for i := 0; i < 2; i++ {
 		if _, err := mgr.CreateAccount(ws1Admin, CreateAccountRequest{
-			Provider: "openai", Label: fmt.Sprintf("u%d", i), AuthType: AuthTypeOAuth2,
+			Provider: "azure", Label: fmt.Sprintf("u%d", i), AuthType: AuthTypeOAuth2,
 			Scope: ScopeWorkspacePool, OAuthAccessToken: fmt.Sprintf("tok-ws1-%d", i),
 		}); err != nil {
 			t.Fatalf("ws1 create %d: %v", i, err)
@@ -164,7 +164,7 @@ func TestOME1901_UnverifiedAccountCapProtectsGlobalPool(t *testing.T) {
 	}
 	// 3rd unverified account in ws-1 is blocked by workspace unverified cap.
 	if _, err := mgr.CreateAccount(ws1Admin, CreateAccountRequest{
-		Provider: "openai", Label: "u2", AuthType: AuthTypeOAuth2,
+		Provider: "azure", Label: "u2", AuthType: AuthTypeOAuth2,
 		Scope: ScopeWorkspacePool, OAuthAccessToken: "tok-ws1-2",
 	}); !errors.Is(err, ErrQuotaExceeded) {
 		t.Fatalf("ws1 3rd unverified create err = %v, want ErrQuotaExceeded", err)
@@ -172,13 +172,13 @@ func TestOME1901_UnverifiedAccountCapProtectsGlobalPool(t *testing.T) {
 
 	// ws-2 can create 1 unverified account (global unverified reaches 3), then 2nd is blocked.
 	if _, err := mgr.CreateAccount(ws2Admin, CreateAccountRequest{
-		Provider: "openai", Label: "b0", AuthType: AuthTypeOAuth2,
+		Provider: "azure", Label: "b0", AuthType: AuthTypeOAuth2,
 		Scope: ScopeWorkspacePool, OAuthAccessToken: "tok-ws2-0",
 	}); err != nil {
 		t.Fatalf("ws2 create 0: %v", err)
 	}
 	if _, err := mgr.CreateAccount(ws2Admin, CreateAccountRequest{
-		Provider: "openai", Label: "b1", AuthType: AuthTypeOAuth2,
+		Provider: "azure", Label: "b1", AuthType: AuthTypeOAuth2,
 		Scope: ScopeWorkspacePool, OAuthAccessToken: "tok-ws2-1",
 	}); !errors.Is(err, ErrQuotaExceeded) {
 		t.Fatalf("ws2 global unverified cap err = %v, want ErrQuotaExceeded", err)
@@ -393,7 +393,7 @@ func TestConnectedAccountsZeroAccountFastPathAndLatencyIsolation(t *testing.T) {
 		for aIdx := 0; aIdx < 10; aIdx++ {
 			admin := Caller{WorkspaceID: wsID, UserID: fmt.Sprintf("admin-%d-%d", wsIdx, aIdx), IsAdmin: true}
 			if _, err := mgr.CreateAccount(admin, CreateAccountRequest{
-				Provider:         "openai",
+				Provider:         "azure",
 				Label:            fmt.Sprintf("acct-%d", aIdx),
 				AuthType:         AuthTypeOAuth2,
 				Scope:            ScopeWorkspacePool,
@@ -421,7 +421,7 @@ func TestConnectedAccountsZeroAccountFastPathAndLatencyIsolation(t *testing.T) {
 	// Backend count error must fail closed on writes.
 	store.failWrites.Store(true)
 	if _, err := mgr.CreateAccount(Caller{WorkspaceID: "ws-failclosed", UserID: "u-fc", IsAdmin: true}, CreateAccountRequest{
-		Provider: "openai", Label: "fc", AuthType: AuthTypeOAuth2, Scope: ScopeWorkspacePool,
+		Provider: "azure", Label: "fc", AuthType: AuthTypeOAuth2, Scope: ScopeWorkspacePool,
 		OAuthAccessToken: "tok-fc", Models: []string{"gpt-4o"},
 	}); err == nil {
 		t.Fatal("expected CreateAccount to fail closed on store error, got nil")
@@ -457,7 +457,7 @@ func TestConnectedAccountsNoSharedGlobalCapAndPerUserUnverifiedCap(t *testing.T)
 
 	for i := 0; i < 2; i++ {
 		if _, err := mgr.CreateAccount(userA, CreateAccountRequest{
-			Provider: "openai", Label: fmt.Sprintf("a-%d", i), AuthType: AuthTypeOAuth2,
+			Provider: "azure", Label: fmt.Sprintf("a-%d", i), AuthType: AuthTypeOAuth2,
 			Scope: ScopeWorkspacePool, OAuthAccessToken: fmt.Sprintf("tok-a-%d", i),
 		}); err != nil {
 			t.Fatalf("userA create %d: %v", i, err)
@@ -465,7 +465,7 @@ func TestConnectedAccountsNoSharedGlobalCapAndPerUserUnverifiedCap(t *testing.T)
 	}
 	// 3rd unverified account by user-a is blocked by per-user unverified cap.
 	if _, err := mgr.CreateAccount(userA, CreateAccountRequest{
-		Provider: "openai", Label: "a-2", AuthType: AuthTypeOAuth2,
+		Provider: "azure", Label: "a-2", AuthType: AuthTypeOAuth2,
 		Scope: ScopeWorkspacePool, OAuthAccessToken: "tok-a-2",
 	}); !errors.Is(err, ErrQuotaExceeded) {
 		t.Fatalf("userA 3rd unverified err = %v, want ErrQuotaExceeded", err)
@@ -474,7 +474,7 @@ func TestConnectedAccountsNoSharedGlobalCapAndPerUserUnverifiedCap(t *testing.T)
 	// user-b in the same workspace can still create 2 unverified accounts (filling ws cap to 4).
 	for i := 0; i < 2; i++ {
 		if _, err := mgr.CreateAccount(userB, CreateAccountRequest{
-			Provider: "openai", Label: fmt.Sprintf("b-%d", i), AuthType: AuthTypeOAuth2,
+			Provider: "azure", Label: fmt.Sprintf("b-%d", i), AuthType: AuthTypeOAuth2,
 			Scope: ScopeWorkspacePool, OAuthAccessToken: fmt.Sprintf("tok-b-%d", i),
 		}); err != nil {
 			t.Fatalf("userB create %d: %v", i, err)
@@ -483,7 +483,7 @@ func TestConnectedAccountsNoSharedGlobalCapAndPerUserUnverifiedCap(t *testing.T)
 	// Another tenant is completely unaffected when ws-tenant-1 is at cap.
 	for i := 0; i < 2; i++ {
 		if _, err := mgr.CreateAccount(otherTenant, CreateAccountRequest{
-			Provider: "openai", Label: fmt.Sprintf("c-%d", i), AuthType: AuthTypeOAuth2,
+			Provider: "azure", Label: fmt.Sprintf("c-%d", i), AuthType: AuthTypeOAuth2,
 			Scope: ScopeWorkspacePool, OAuthAccessToken: fmt.Sprintf("tok-c-%d", i),
 		}); err != nil {
 			t.Fatalf("otherTenant create %d: %v", i, err)
@@ -530,7 +530,7 @@ func TestConnectedAccountsModelsRestrictedToProviderCatalog(t *testing.T) {
 	// Valid catalog model succeeds on CreateAccount and fails on UpdateAccount with unlisted model.
 	created, err := mgr.CreateAccount(admin, CreateAccountRequest{
 		Provider: "openai", Label: "good-model", AuthType: AuthTypeOAuth2,
-		Scope: ScopeWorkspacePool, OAuthAccessToken: "tok-cat-3",
+		Scope: ScopePersonal, OAuthAccessToken: "tok-cat-3",
 		Models: []string{"gpt-4o", "openai/gpt-4o-mini"},
 	})
 	if err != nil {
@@ -612,7 +612,7 @@ func TestRedisStoreAtomicLimitsFailClosedPubSubAndRefreshLeader(t *testing.T) {
 			}
 			caller := Caller{WorkspaceID: "ws-race", UserID: fmt.Sprintf("u-%d", idx), IsAdmin: true}
 			_, err := mgr.CreateAccount(caller, CreateAccountRequest{
-				Provider: "openai", Label: fmt.Sprintf("r-%d", idx), AuthType: AuthTypeOAuth2,
+				Provider: "azure", Label: fmt.Sprintf("r-%d", idx), AuthType: AuthTypeOAuth2,
 				Scope: ScopeWorkspacePool, OAuthAccessToken: fmt.Sprintf("tok-race-%d", idx),
 				Models: []string{"gpt-4o"},
 			})
@@ -759,7 +759,7 @@ func TestOME1901_RedisPreIndexAccountsCountTowardCapsAndRefresh(t *testing.T) {
 
 	create := func(ws, user, label string) error {
 		_, err := mgr.CreateAccount(Caller{WorkspaceID: ws, UserID: user, IsAdmin: true}, CreateAccountRequest{
-			Provider: "openai", Label: label, AuthType: AuthTypeOAuth2,
+			Provider: "azure", Label: label, AuthType: AuthTypeOAuth2,
 			Scope: ScopeWorkspacePool, OAuthAccessToken: "tok-" + label, Models: []string{"gpt-4o"},
 		})
 		return err

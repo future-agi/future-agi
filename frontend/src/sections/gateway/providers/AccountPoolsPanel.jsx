@@ -18,7 +18,10 @@ const CODEX_PROVIDER_IDS = new Set(["codex", "openai-codex", "chatgpt", "openai-
 const isCodexAccount = (acc) => {
   const prov = String(acc?.provider || "").trim().toLowerCase();
   const oauthProv = String(acc?.oauth_provider || "").trim().toLowerCase();
-  return CODEX_PROVIDER_IDS.has(prov) || CODEX_PROVIDER_IDS.has(oauthProv);
+  if (CODEX_PROVIDER_IDS.has(prov) || CODEX_PROVIDER_IDS.has(oauthProv)) {
+    return true;
+  }
+  return prov === "openai" && oauthProv === "";
 };
 
 const errorInfo = (err, fallback) => ({
@@ -123,7 +126,7 @@ export default function AccountPoolsPanel({ onInspectLogs }) {
   };
 
   const connect = async (targetProvider, targetLabel, targetScope) => {
-    const resolvedScope = CODEX_PROVIDER_IDS.has(String(targetProvider || "").trim().toLowerCase())
+    const resolvedScope = isCodexAccount({ provider: targetProvider })
       ? "personal"
       : targetScope;
     setSubmitting(true);
@@ -352,7 +355,9 @@ export default function AccountPoolsPanel({ onInspectLogs }) {
                             <Button size="small" onClick={() => connect(acc.provider, acc.label || "", rowScope)}>Reconnect</Button>
                           )
                         ) : (
-                          <Button size="small" onClick={() => run(() => refreshOAuth(acc.id), "Failed to refresh the account.")}>Refresh</Button>
+                          canReconnect && (
+                            <Button size="small" onClick={() => run(() => refreshOAuth(acc.id), "Failed to refresh the account.")}>Refresh</Button>
+                          )
                         )}
                         <Button size="small" onClick={() => openLimits(acc)}>Limits</Button>
                         <Button size="small" onClick={() => run(() => togglePaused(acc.id, !acc.paused), "Failed to update the account.")}>{acc.paused ? "Resume" : "Pause"}</Button>

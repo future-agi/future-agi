@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -271,6 +272,7 @@ func TestCodexHardening_PersonalOnlyWorkspaceScopeReturnsHTTP400(t *testing.T) {
 		{name: "oauth_provider=codex", provider: "openai", oauthProvider: "codex"},
 		{name: "oauth_provider=openai-codex", provider: "openai", oauthProvider: "openai-codex"},
 		{name: "oauth_provider=chatgpt", provider: "openai", oauthProvider: "chatgpt"},
+		{name: "provider=openai,empty-oauth_provider", provider: "openai", oauthProvider: ""},
 	}
 
 	for _, caller := range []Caller{admin, member} {
@@ -416,5 +418,225 @@ func TestCodexHardening_WorkspacePoolCodexAccountRemainsOwnerOnly(t *testing.T) 
 	sel, err := mgr.Select(context.Background(), alice, SelectRequest{Model: "gpt-5.3-codex"})
 	if err != nil || sel.Account == nil || sel.Account.OwnerUserID != alice.UserID {
 		t.Fatalf("alice Select failed: sel=%+v err=%v", sel, err)
+	}
+}
+
+func TestCodexHardening_GateMatchesRouterForOpenAIEmptyOAuthProvider(t *testing.T) {
+	t.Setenv("AGENTCC_CODEX_SUBSCRIPTION_ENABLED", "")
+
+	// 1. Exhaustive table test: whenever IsCodexOAuthAccount (router) is true,
+	//    IsCodexAccount (gate) MUST also be true — zero gate/router mismatches.
+	providers := []string{"", "openai", "codex", "openai-codex", "chatgpt", "openai-oidc", "google", "azure"}
+	oauthProviders := []string{"", "openai-codex", "codex", "chatgpt", "openai-oidc", "google-oauth", "custom-oidc"}
+	chatGPTIDs := []string{"", "acct_chatgpt_123"}
+	for _, prov := range providers {
+		for _, op := range oauthProviders {
+			for _, cid := range chatGPTIDs {
+				acct := &Account{
+					Provider:         prov,
+					OAuthProvider:    op,
+					AuthType:         AuthTypeOAuth2,
+					ChatGPTAccountID: cid,
+				}
+				routerCodex := IsCodexOAuthAccount(acct, CredentialMaterial{})
+				gateCodex := IsCodexAccount(acct)
+				if routerCodex && !gateCodex {
+					t.Fatalf("gate/router mismatch for provider=%q oauth_provider=%q chatgpt_account_id=%q: router=true gate=false", prov, op, cid)
+				}
+			}
+		}
+	}
+
+	mgr, err := NewManager(nil, nil, nil, nil)
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	admin := Caller{WorkspaceID: "ws-openai-empty-op", UserID: "alice", IsAdmin: true}
+	bob := Caller{WorkspaceID: "ws-openai-empty-op", UserID: "bob", IsAdmin: false}
+
+	// 2. Repro: admin CreateAccount{provider:"openai", auth_type:oauth2, scope:workspace_pool,
+	//    empty oauth_provider, claimless token} MUST be rejected with ErrInvalidInput.
+	if _, err := mgr.CreateAccount(admin, CreateAccountRequest{
+		Provider:         "openai",
+		Label:            "Claimless Shared OpenAI OAuth",
+		AuthType:         AuthTypeOAuth2,
+		Scope:            ScopeWorkspacePool,
+		OAuthAccessToken: "oa-claimless-token-1234",
+		Models:           []string{"gpt-4o"},
+	}); !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("CreateAccount(provider=openai, empty oauth_provider, workspace_pool) err = %v, want ErrInvalidInput", err)
+	}
+
+	// 3. Personal create normalizes provider=openai + empty oauth_provider -> oauth_provider="openai-codex".
+	personalView, err := mgr.CreateAccount(admin, CreateAccountRequest{
+		Provider:         "openai",
+		Label:            "Personal OpenAI OAuth",
+		AuthType:         AuthTypeOAuth2,
+		Scope:            ScopePersonal,
+		OAuthAccessToken: "oa-claimless-personal-1234",
+		Models:           []string{"gpt-4o"},
+	})
+	if err != nil {
+		t.Fatalf("personal CreateAccount(provider=openai) err = %v", err)
+	}
+	if personalView.OAuthProvider != "openai-codex" {
+		t.Fatalf("normalized OAuthProvider = %q, want openai-codex", personalView.OAuthProvider)
+	}
+
+	// 4. Even if a pre-upgrade row sits in storage as provider="openai", oauth_provider="",
+	//    scope="workspace_pool", neither Bob nor Alice can select it while switch is off,
+	//    and Bob can never access or select it even when the switch is enabled.
+	mat := CredentialMaterial{AccessToken: "oa-legacy-openai-empty-op"}
+	ct, err := mgr.vault.Encrypt(admin.WorkspaceID, "pool_legacy_openai_empty_op", mat)
+	if err != nil {
+		t.Fatalf("Encrypt: %v", err)
+	}
+	now := time.Now().UTC()
+	legacyAcct := &Account{
+		ID:          "pool_legacy_openai_empty_op",
+		WorkspaceID: admin.WorkspaceID,
+		OwnerUserID: admin.UserID,
+		Provider:    "openai",
+		Label:       "Legacy Empty OAuthProvider",
+		AuthType:    AuthTypeOAuth2,
+		Scope:       ScopeWorkspacePool,
+		Models:      []string{"gpt-4o"},
+		Weight:      1,
+		Strategy:    StrategyCacheStickyBalanced,
+		Ciphertext:  ct,
+		CreatedAt:   now,
+		UpdatedAt:   now,
+	}
+	if err := mgr.store.Put(legacyAcct); err != nil {
+		t.Fatalf("store.Put: %v", err)
+	}
+	if CanAccess(bob, legacyAcct) {
+		t.Fatalf("CanAccess(bob, legacy provider=openai empty oauth_provider) = true, want false")
+	}
+	if _, err := mgr.Select(context.Background(), bob, SelectRequest{Model: "gpt-4o"}); !errors.Is(err, ErrNoEligibleAccount) {
+		t.Fatalf("Select(bob, switch off) err = %v, want ErrNoEligibleAccount", err)
+	}
+	if _, err := mgr.Select(context.Background(), admin, SelectRequest{Model: "gpt-4o"}); !errors.Is(err, ErrNoEligibleAccount) {
+		t.Fatalf("Select(alice, switch off) err = %v, want ErrNoEligibleAccount", err)
+	}
+	t.Setenv("AGENTCC_CODEX_SUBSCRIPTION_ENABLED", "true")
+	if _, err := mgr.Select(context.Background(), bob, SelectRequest{Model: "gpt-4o"}); !errors.Is(err, ErrNoEligibleAccount) {
+		t.Fatalf("Select(bob, switch on) err = %v, want ErrNoEligibleAccount", err)
+	}
+}
+
+func TestCodexHardening_SwitchOffBlocksManualAndBackgroundRefresh(t *testing.T) {
+	allowInsecureLoopbackForTest.Store(true)
+	defer allowInsecureLoopbackForTest.Store(false)
+	t.Setenv("AGENTCC_CODEX_SUBSCRIPTION_ENABLED", "")
+	t.Setenv("AGENTCC_OPENAI_CODEX_CLIENT_ID", "")
+
+	var codexHits atomic.Int32
+	var nonCodexHits atomic.Int32
+	tokenSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/codex/token":
+			codexHits.Add(1)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"access_token":  "fresh-codex-token",
+				"refresh_token": "fresh-codex-refresh",
+				"expires_in":    3600,
+			})
+		case "/azure/token":
+			nonCodexHits.Add(1)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"access_token":  "fresh-azure-token",
+				"refresh_token": "fresh-azure-refresh",
+				"expires_in":    3600,
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer tokenSrv.Close()
+
+	mgr, err := NewManager(nil, nil, NewOAuthManager(tokenSrv.Client()), nil)
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+
+	alice := Caller{WorkspaceID: "ws-refresh-off", UserID: "alice", IsAdmin: true}
+	expired := time.Now().Add(-10 * time.Minute)
+	now := time.Now().UTC()
+
+	seedAccount := func(id, provider, oauthProvider, tokenURL, clientID string) *Account {
+		mat := CredentialMaterial{
+			AccessToken:  "old-tok-" + id,
+			RefreshToken: "old-rt-" + id,
+			ExpiresAt:    &expired,
+			TokenURL:     tokenURL,
+			ClientID:     clientID,
+		}
+		ct, encErr := mgr.vault.Encrypt(alice.WorkspaceID, id, mat)
+		if encErr != nil {
+			t.Fatalf("Encrypt %s: %v", id, encErr)
+		}
+		acct := &Account{
+			ID:             id,
+			WorkspaceID:    alice.WorkspaceID,
+			OwnerUserID:    alice.UserID,
+			Provider:       provider,
+			OAuthProvider:  oauthProvider,
+			Label:          id,
+			AuthType:       AuthTypeOAuth2,
+			Scope:          ScopePersonal,
+			Models:         []string{"gpt-5.3-codex"},
+			Weight:         1,
+			Strategy:       StrategyCacheStickyBalanced,
+			TokenExpiresAt: &expired,
+			Ciphertext:     ct,
+			CreatedAt:      now,
+			UpdatedAt:      now,
+		}
+		if putErr := mgr.store.Put(acct); putErr != nil {
+			t.Fatalf("store.Put %s: %v", id, putErr)
+		}
+		return acct
+	}
+
+	codexExplicit := seedAccount("pool_codex_explicit", "openai", "openai-codex", tokenSrv.URL+"/codex/token", "legacy-public-client-id")
+	codexImplicit := seedAccount("pool_codex_implicit", "openai", "", tokenSrv.URL+"/codex/token", "legacy-public-client-id")
+	nonCodex := seedAccount("pool_azure_enabled", "azure", "", tokenSrv.URL+"/azure/token", "azure-client-id")
+
+	// 1. Manual RefreshAccountOAuth MUST fail closed with ErrUnsupportedProvider (HTTP 400)
+	//    and zero outbound requests to the token endpoint.
+	h := NewHTTPHandler(mgr, func(_ *http.Request) (Caller, error) { return alice, nil })
+	for _, acct := range []*Account{codexExplicit, codexImplicit} {
+		if _, err := mgr.RefreshAccountOAuth(context.Background(), alice, acct.ID); !errors.Is(err, ErrUnsupportedProvider) {
+			t.Fatalf("RefreshAccountOAuth(%s) err = %v, want ErrUnsupportedProvider", acct.ID, err)
+		}
+		rec := httptest.NewRecorder()
+		h.RefreshOAuth(rec, httptest.NewRequest(http.MethodPost, "/v1/account-pools/"+acct.ID+"/oauth/refresh", nil))
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("HTTP RefreshOAuth(%s) = %d %s, want 400", acct.ID, rec.Code, rec.Body.String())
+		}
+	}
+
+	// 2. Background refresh ticker path (refreshWorkspaceAccounts -> refreshSingleAccount)
+	//    and RefreshModels MUST skip Codex accounts while still refreshing non-Codex OAuth accounts.
+	mgr.refreshWorkspaceAccounts(context.Background(), alice.WorkspaceID, []*Account{codexExplicit, codexImplicit, nonCodex})
+	if _, err := mgr.RefreshModels(context.Background(), alice); err != nil {
+		t.Fatalf("RefreshModels: %v", err)
+	}
+	if got := codexHits.Load(); got != 0 {
+		t.Fatalf("Codex token endpoint received %d hits while switch is off, want 0", got)
+	}
+	if got := nonCodexHits.Load(); got == 0 {
+		t.Fatalf("non-Codex OAuth token endpoint received 0 hits, want >= 1")
+	}
+
+	// 3. Control check: when explicitly enabled, the same token endpoint IS reachable for RefreshAccountOAuth.
+	t.Setenv("AGENTCC_CODEX_SUBSCRIPTION_ENABLED", "true")
+	if _, err := mgr.RefreshAccountOAuth(context.Background(), alice, codexImplicit.ID); err != nil {
+		t.Fatalf("RefreshAccountOAuth(enabled) err = %v", err)
+	}
+	if got := codexHits.Load(); got != 1 {
+		t.Fatalf("Codex token endpoint hits after enabling = %d, want 1", got)
 	}
 }

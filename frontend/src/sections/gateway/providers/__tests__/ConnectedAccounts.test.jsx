@@ -341,5 +341,71 @@ describe("ConnectedAccountsPage", () => {
       fireEvent.click(closeBtn);
       expect(screen.queryByTestId("oauth-only-owner-notice")).toBeNull();
     });
+
+    it("hides Refresh for Codex rows (including provider=openai with empty oauth_provider) when sign-in is disabled and shows it when enabled", async () => {
+      const mixedRows = [
+        {
+          id: "acc_codex_explicit",
+          label: "Codex Explicit",
+          provider: "openai-codex",
+          oauth_provider: "openai-codex",
+          scope: "personal",
+          paused: false,
+        },
+        {
+          id: "acc_openai_implicit",
+          label: "OpenAI Implicit Codex",
+          provider: "openai",
+          oauth_provider: "",
+          scope: "workspace",
+          paused: false,
+        },
+        {
+          id: "acc_gemini_shared",
+          label: "Gemini Shared",
+          provider: "gemini",
+          oauth_provider: "google-oauth",
+          scope: "workspace",
+          paused: false,
+        },
+      ];
+
+      // 1. Switch disabled: Codex rows (explicit + provider=openai empty oauth_provider) hide Refresh,
+      //    lock scope to Personal, while Gemini still shows Refresh.
+      accountsResponse(mixedRows, {
+        codex_subscription_enabled: false,
+        codex_oauth_configured: false,
+        oauth_providers: [{ id: "gemini" }],
+      });
+      const { unmount } = renderPage();
+      expect(await screen.findByText("Codex Explicit")).toBeTruthy();
+      expect(screen.getByText("OpenAI Implicit Codex")).toBeTruthy();
+      expect(screen.getByText("Gemini Shared")).toBeTruthy();
+
+      const implicitRow = screen.getByText("OpenAI Implicit Codex").closest("tr");
+      const explicitRow = screen.getByText("Codex Explicit").closest("tr");
+      const geminiRow = screen.getByText("Gemini Shared").closest("tr");
+
+      expect(explicitRow.textContent).not.toContain("Refresh");
+      expect(implicitRow.textContent).not.toContain("Refresh");
+      expect(geminiRow.textContent).toContain("Refresh");
+
+      const implicitScope = screen.getByLabelText("Scope for OpenAI Implicit Codex");
+      expect(implicitScope.getAttribute("aria-disabled")).toBe("true");
+      expect(implicitScope.textContent).toBe("Personal");
+      unmount();
+
+      // 2. Switch enabled & configured: Refresh reappears on Codex rows too.
+      accountsResponse(mixedRows, {
+        codex_subscription_enabled: true,
+        codex_oauth_configured: true,
+        oauth_providers: [{ id: "openai-codex" }, { id: "gemini" }],
+      });
+      renderPage();
+      expect(await screen.findByText("Codex Explicit")).toBeTruthy();
+      expect(screen.getByText("Codex Explicit").closest("tr").textContent).toContain("Refresh");
+      expect(screen.getByText("OpenAI Implicit Codex").closest("tr").textContent).toContain("Refresh");
+      expect(screen.getByText("Gemini Shared").closest("tr").textContent).toContain("Refresh");
+    });
   });
 });

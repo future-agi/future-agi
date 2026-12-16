@@ -733,6 +733,7 @@ func TestW22_RedisStoreCrossPodSharedState(t *testing.T) {
 }
 
 func TestW22_RealModelRefreshHonestReportingAndTicker(t *testing.T) {
+	t.Setenv("AGENTCC_CODEX_SUBSCRIPTION_ENABLED", "true")
 	allowInsecureLoopbackForTest.Store(true)
 	t.Cleanup(func() { allowInsecureLoopbackForTest.Store(false) })
 

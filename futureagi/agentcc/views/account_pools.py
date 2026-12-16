@@ -30,6 +30,7 @@ from agentcc.services import gateway_client
 from agentcc.services.account_pool_persistence import (
     gateway_policy_payload,
     get_persisted_pool_policy,
+    is_codex_account,
     list_persisted_accounts,
     persist_account_record,
     persist_oauth_client_config,
@@ -268,9 +269,11 @@ def _account_scope(scope):
     return str(scope or "").strip().lower() or "personal"
 
 
-def _codex_personal_scope_error(scope, *providers):
+def _codex_personal_scope_error(
+    scope, provider="", oauth_provider="", *, auth_type="oauth"
+):
     """Enforce personal-only scope on all ChatGPT/Codex connections."""
-    if not _any_codex_provider(*providers):
+    if not is_codex_account(provider, oauth_provider, auth_type):
         return None
     if _account_scope(scope) == "personal":
         return None
@@ -294,7 +297,7 @@ def _with_codex_flags(body):
         out["oauth_providers"] = [
             p
             for p in out["oauth_providers"]
-            if not _is_codex_provider(p.get("id") if isinstance(p, dict) else p)
+            if not is_codex_account(p.get("id") if isinstance(p, dict) else p)
         ]
     return out
 
@@ -454,17 +457,18 @@ class AccountPoolsCollectionView(APIView):
         payload["scope"] = _account_scope(payload.get("scope"))
         blocked = _codex_personal_scope_error(
             payload.get("scope"),
-            data.get("provider"),
-            data.get("oauth_provider"),
             payload.get("provider"),
             payload.get("oauth_provider"),
+            auth_type=payload["auth_type"],
         )
         if blocked is not None:
             return blocked
         if _is_codex_provider(payload.get("provider")):
             payload["provider"] = "openai-codex"
             payload.setdefault("oauth_provider", "openai-codex")
-        elif _is_codex_provider(payload.get("oauth_provider")):
+        elif is_codex_account(
+            payload.get("provider"), payload.get("oauth_provider"), payload["auth_type"]
+        ):
             payload["oauth_provider"] = "openai-codex"
         gw_status, body = _forward_gateway(
             "POST", "/-/account-pools", caller, json_body=payload
@@ -534,12 +538,33 @@ class AccountPoolsDetailView(APIView):
                 if str(patch_data.get("scope") or "").strip()
                 else _account_scope((existing or {}).get("scope"))
             )
+            existing_provider = (existing or {}).get("provider", "")
+            existing_oauth_provider = (existing or {}).get("oauth_provider", "")
+            effective_provider = (
+                patch_data.get("provider")
+                if "provider" in patch_data
+                else existing_provider
+            )
+            effective_oauth_provider = (
+                patch_data.get("oauth_provider")
+                if "oauth_provider" in patch_data
+                else existing_oauth_provider
+            )
+            auth_type = (
+                patch_data.get("auth_type")
+                if "auth_type" in patch_data
+                else (existing or {}).get("auth_type", "oauth")
+            )
             blocked = _codex_personal_scope_error(
                 effective_scope,
-                (existing or {}).get("provider"),
-                (existing or {}).get("oauth_provider"),
-                patch_data.get("provider"),
-                patch_data.get("oauth_provider"),
+                effective_provider,
+                effective_oauth_provider,
+                auth_type=auth_type,
+            ) or _codex_personal_scope_error(
+                effective_scope,
+                existing_provider,
+                existing_oauth_provider,
+                auth_type=auth_type,
             )
             if blocked is not None:
                 return blocked
@@ -669,13 +694,17 @@ class AccountPoolsOAuthStartView(APIView):
         )
         if blocked is not None:
             return blocked
-        if _is_codex_provider(data.get("provider")):
-            data["provider"] = "openai-codex"
-            data.setdefault("auth_url", CODEX_OAUTH_DEFAULTS["auth_url"])
-            data.setdefault("token_url", CODEX_OAUTH_DEFAULTS["token_url"])
-            data.setdefault("scopes", CODEX_OAUTH_DEFAULTS["scopes"])
-        elif _is_codex_provider(data.get("oauth_provider")):
-            data["oauth_provider"] = "openai-codex"
+        if is_codex_account(data.get("provider"), data.get("oauth_provider")):
+            if _is_codex_provider(data.get("provider")) or (
+                str(data.get("provider") or "").strip().lower() == "openai"
+                and not str(data.get("oauth_provider") or "").strip()
+            ):
+                data["provider"] = "openai-codex"
+                data.setdefault("auth_url", CODEX_OAUTH_DEFAULTS["auth_url"])
+                data.setdefault("token_url", CODEX_OAUTH_DEFAULTS["token_url"])
+                data.setdefault("scopes", CODEX_OAUTH_DEFAULTS["scopes"])
+            else:
+                data["oauth_provider"] = "openai-codex"
         gw_status, body = _forward_gateway(
             "POST", "/-/account-pools/oauth/start", caller, json_body=data
         )

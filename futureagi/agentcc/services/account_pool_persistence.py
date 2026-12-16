@@ -21,6 +21,15 @@ def is_codex_provider(*providers):
     return any(str(p or "").strip().lower() in _CODEX_PROVIDERS for p in providers)
 
 
+def is_codex_account(provider="", oauth_provider="", auth_type="oauth"):
+    prov = str(provider or "").strip().lower()
+    oauth_prov = str(oauth_provider or "").strip().lower()
+    if prov in _CODEX_PROVIDERS or oauth_prov in _CODEX_PROVIDERS:
+        return True
+    at = str(auth_type or "").strip().lower()
+    return prov == "openai" and oauth_prov == "" and (not at or at in OAUTH_AUTH_TYPES)
+
+
 logger = structlog.get_logger(__name__)
 
 
@@ -131,7 +140,7 @@ def persist_account_record(
         "label": str(label or ""),
         "auth_type": str(auth_type or "oauth"),
         "scope": "personal"
-        if is_codex_provider(provider, oauth_provider)
+        if is_codex_account(provider, oauth_provider, auth_type)
         else str(scope or "personal"),
         "base_url": str(base_url or ""),
         "models_list": effective_models,
@@ -174,10 +183,23 @@ def update_persisted_account(org_id, gateway_account_id, patch):
     ):
         if field in patch:
             if field == "scope":
-                if is_codex_provider(
+                eff_provider = (
+                    patch.get("provider")
+                    if "provider" in patch
+                    else getattr(rec, "provider", "")
+                )
+                eff_oauth_provider = (
+                    patch.get("oauth_provider")
+                    if "oauth_provider" in patch
+                    else getattr(rec, "oauth_provider", "")
+                )
+                rec_auth_type = getattr(rec, "auth_type", "oauth")
+                if is_codex_account(
+                    eff_provider, eff_oauth_provider, rec_auth_type
+                ) or is_codex_account(
                     getattr(rec, "provider", ""),
-                    patch.get("oauth_provider"),
                     getattr(rec, "oauth_provider", ""),
+                    rec_auth_type,
                 ):
                     setattr(rec, field, "personal")
                     continue
@@ -234,7 +256,7 @@ def list_persisted_accounts(org_id, *, caller_user_id="", role="member"):
         qs = qs.filter(owner_user_id=str(caller_user_id))
     out = []
     for r in qs:
-        is_codex = is_codex_provider(r.provider, r.oauth_provider)
+        is_codex = is_codex_account(r.provider, r.oauth_provider, r.auth_type)
         if (
             caller_user_id
             and is_codex
@@ -442,7 +464,7 @@ def rehydrate_org_accounts_to_gateway(client, org_id, headers, existing_ids=None
             "label": rec.label,
             "auth_type": rec.auth_type,
             "scope": "personal"
-            if is_codex_provider(rec.provider, rec.oauth_provider)
+            if is_codex_account(rec.provider, rec.oauth_provider, rec.auth_type)
             else ((rec.scope or "").strip() or "personal"),
             "owner_user_id": rec.owner_user_id,
             "models": effective_models,

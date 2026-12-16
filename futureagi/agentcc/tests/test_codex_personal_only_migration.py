@@ -72,10 +72,28 @@ def test_codex_accounts_migration_updates_all_codex_rows_to_personal(
         )
         old_record._base_manager.create(
             organization_id=organization.id,
-            gateway_account_id="mig_non_codex_openai_api",
+            gateway_account_id="mig_openai_empty_oauth_prov",
             owner_user_id="u6",
             provider="openai",
             oauth_provider="",
+            auth_type="oauth",
+            scope="workspace_pool",
+        )
+        old_record._base_manager.create(
+            organization_id=organization.id,
+            gateway_account_id="mig_non_codex_openai_api_key",
+            owner_user_id="u7",
+            provider="openai",
+            oauth_provider="",
+            auth_type="api_key",
+            scope="workspace_pool",
+        )
+        old_record._base_manager.create(
+            organization_id=organization.id,
+            gateway_account_id="mig_non_codex_openai_custom_oidc",
+            owner_user_id="u8",
+            provider="openai",
+            oauth_provider="custom-oidc",
             auth_type="oauth",
             scope="workspace_pool",
         )
@@ -97,7 +115,9 @@ def test_codex_accounts_migration_updates_all_codex_rows_to_personal(
         assert scopes_by_id["mig_chatgpt_oauth_prov"] == "personal"
         assert scopes_by_id["mig_blank_scope_codex"] == "personal"
         assert scopes_by_id["mig_non_codex_anthropic"] == "workspace_pool"
-        assert scopes_by_id["mig_non_codex_openai_api"] == "workspace_pool"
+        assert scopes_by_id["mig_openai_empty_oauth_prov"] == "personal"
+        assert scopes_by_id["mig_non_codex_openai_api_key"] == "workspace_pool"
+        assert scopes_by_id["mig_non_codex_openai_custom_oidc"] == "workspace_pool"
 
         # Data migration is idempotent on re-run.
         with connection.schema_editor() as editor:

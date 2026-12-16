@@ -1474,3 +1474,122 @@ def test_patch_with_a_blank_scope_keeps_the_stored_scope():
     sent = gw.account_pools_request.call_args.kwargs["json_body"]
     assert sent["scope"] == ""
     update_record.assert_called_once_with("org-1", "acc_1", {"scope": ""})
+
+
+def test_openai_with_empty_oauth_provider_is_enforced_as_personal_only_codex():
+    from agentcc.services.account_pool_persistence import is_codex_account
+
+    assert is_codex_account("openai", "", "oauth2") is True
+    assert is_codex_account("openai", "", "api_key") is False
+    assert is_codex_account("openai", "custom-oidc", "oauth2") is False
+
+    # POST create with provider="openai", empty oauth_provider, scope="workspace" -> 400
+    resp, gw, _ = _create(
+        {
+            "provider": "openai",
+            "oauth_provider": "",
+            "auth_type": "oauth2",
+            "scope": "workspace",
+            "credentials": {"access_token": "tok_openai_claimless"},
+        },
+        role="admin",
+    )
+    assert resp.status_code == 400
+    assert resp.data["error"]["code"] == "codex_personal_scope_only"
+    gw.account_pools_request.assert_not_called()
+
+    # POST create with personal scope normalizes oauth_provider to openai-codex.
+    resp_ok, gw_ok, _ = _create(
+        {
+            "provider": "openai",
+            "oauth_provider": "",
+            "auth_type": "oauth2",
+            "scope": "personal",
+            "credentials": {"access_token": "tok_openai_personal"},
+        },
+        role="admin",
+    )
+    assert resp_ok.status_code == 201
+    sent = gw_ok.account_pools_request.call_args.kwargs["json_body"]
+    assert sent["oauth_provider"] == "openai-codex"
+    assert sent["scope"] == "personal"
+
+    # PATCH existing provider="openai" empty oauth_provider to workspace -> 400
+    patch_req = factory.patch(
+        "/agentcc/account-pools/acc_openai_1",
+        {"scope": "workspace"},
+        format="json",
+    )
+    force_authenticate(patch_req, user=_fake_user())
+    gw_patch = MagicMock()
+    with (
+        patch(
+            f"{_VIEWS}._verified_caller_context",
+            return_value=(("org-1", "u1", "admin"), None),
+        ),
+        patch(
+            f"{_VIEWS}.list_persisted_accounts",
+            return_value=[
+                {
+                    "id": "acc_openai_1",
+                    "provider": "openai",
+                    "oauth_provider": "",
+                    "auth_type": "oauth2",
+                    "scope": "personal",
+                }
+            ],
+        ),
+        patch(f"{_VIEWS}.gateway_client.get_gateway_client", return_value=gw_patch),
+    ):
+        patch_resp = AccountPoolsDetailView.as_view()(
+            patch_req, account_id="acc_openai_1"
+        )
+    assert patch_resp.status_code == 400
+    assert patch_resp.data["error"]["code"] == "codex_personal_scope_only"
+    gw_patch.account_pools_request.assert_not_called()
+
+    # OAuth start with provider="openai", empty oauth_provider, scope="workspace" -> 400
+    start_req = factory.post(
+        "/agentcc/account-pools/oauth/start",
+        {"provider": "openai", "oauth_provider": "", "scope": "workspace"},
+        format="json",
+    )
+    force_authenticate(start_req, user=_fake_user())
+    gw_start = MagicMock()
+    with (
+        patch(
+            f"{_VIEWS}._verified_caller_context",
+            return_value=(("org-1", "u1", "admin"), None),
+        ),
+        patch(f"{_VIEWS}.gateway_client.get_gateway_client", return_value=gw_start),
+    ):
+        start_resp = AccountPoolsOAuthStartView.as_view()(start_req)
+    assert start_resp.status_code == 400
+    assert start_resp.data["error"]["code"] == "codex_personal_scope_only"
+    gw_start.account_pools_request.assert_not_called()
+
+    # OAuth exchange with provider="openai", empty oauth_provider, scope="workspace" -> 400
+    ex_req = factory.post(
+        "/agentcc/account-pools/oauth/exchange",
+        {
+            "provider": "openai",
+            "oauth_provider": "",
+            "scope": "workspace",
+            "state": "st-1",
+            "code": "cd-1",
+        },
+        format="json",
+    )
+    force_authenticate(ex_req, user=_fake_user())
+    gw_ex = MagicMock()
+    with (
+        patch(
+            f"{_VIEWS}._verified_caller_context",
+            return_value=(("org-1", "u1", "admin"), None),
+        ),
+        patch(f"{_VIEWS}.gateway_client.get_gateway_client", return_value=gw_ex),
+    ):
+        ex_resp = AccountPoolOAuthExchangeView.as_view()(ex_req)
+    assert ex_resp.status_code == 400
+    assert ex_resp.data["error"]["code"] == "codex_personal_scope_only"
+    gw_ex.account_pools_request.assert_not_called()

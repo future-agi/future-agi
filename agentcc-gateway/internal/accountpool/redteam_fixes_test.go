@@ -52,8 +52,8 @@ func TestRedTeamF1_BaseURLAllowlistAndCredentialBinding(t *testing.T) {
 
 	// 2. OAuth account without custom base_url succeeds on CreateAccount.
 	acct, err := mgr.CreateAccount(adminA, CreateAccountRequest{
-		Provider:         "openai",
-		Label:            "Admin A Shared OpenAI",
+		Provider:         "azure",
+		Label:            "Admin A Shared Azure",
 		AuthType:         AuthTypeOAuth2,
 		Scope:            ScopeWorkspacePool,
 		OAuthAccessToken: "oa-test-victim-secret-1234567890",
