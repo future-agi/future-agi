@@ -8,7 +8,7 @@ import React, {
   useState,
 } from "react";
 import PropTypes from "prop-types";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { enqueueSnackbar } from "notistack";
 import {
   Alert,
@@ -37,13 +37,16 @@ import { CustomTabs } from "src/components/tabs/tabs";
 import TraceDetailDrawerV2 from "src/components/traceDetail/TraceDetailDrawerV2";
 import { CAPABILITY, useFeatureDenied } from "src/hooks/useCapabilities";
 import { paths } from "src/routes/paths";
+import axios, { endpoints } from "src/utils/axios";
 import { getSafeActionErrorMessage } from "src/utils/errorUtils";
 import { useInsightsHub } from "src/sections/insights-hub/hubContext";
 import { HUB_TABS, hubPath } from "src/sections/insights-hub/insightsHubLinks";
 import {
   HUB_TARGET,
+  askLink,
   insightsReportLink,
 } from "src/sections/projects/observeHandoff";
+import { splitWindow } from "src/sections/projects/observeScope";
 import {
   VIEWER_CANT_RUN,
   useCanStartRuns,
@@ -62,10 +65,15 @@ import {
   AskKeyMissing,
   AskNoCredits,
   AskRefused,
+  HISTORY_KEY,
   askError,
   findContinuousTask,
+  useInstantEvalHistory,
 } from "../useInstantEval";
 import KeepAnswering from "../results/KeepAnswering";
+import { AgreementChip, HubRunMenu, SplitCard } from "./AskOriginParts";
+import { originBack } from "./askOrigin";
+import { agreement, useAskSplit, useTopicsResolution } from "./useAskOrigin";
 import { AskCrossTab, AskHeatmap, AskPatterns, AskTimeline } from "./viz";
 import { formatShares } from "./viz/askAnswers";
 import { InfoTip } from "./viz/vizParts";
@@ -102,6 +110,8 @@ import {
 const TracesDrawer = lazy(() => import("../../../TracesDrawer/TracesDrawer"));
 
 const CONTENT_WIDTH = 1180;
+// History read for the same question asked again, without its evaluators.
+const NO_CONFIGS = {};
 
 // An alert's reason takes the room beside its buttons. Where the buttons
 // don't fit beside it they drop below it together, each label on one line;
@@ -409,7 +419,7 @@ BigNumber.propTypes = {
  * already in those counts. What the numbers mean sits in the ⓘ (`detail`,
  * one line each), not in lines under them.
  */
-function HubAnswerNumbers({ question, split, unsure, detail }) {
+function HubAnswerNumbers({ question, split, unsure, detail, extra }) {
   const yesNo = question.answerType !== ANSWER_TYPES.CATEGORY;
   const countOf = new Map(
     split.labels.map((entry) => [entry.label, entry.count]),
@@ -495,6 +505,7 @@ function HubAnswerNumbers({ question, split, unsure, detail }) {
           />
         </Box>
       )}
+      {extra}
     </Stack>
   );
 }
@@ -504,6 +515,8 @@ HubAnswerNumbers.propTypes = {
   split: PropTypes.object.isRequired,
   unsure: PropTypes.number.isRequired,
   detail: PropTypes.arrayOf(PropTypes.string).isRequired,
+  // After the numbers: a disagreement with Topics, when there is one.
+  extra: PropTypes.node,
 };
 
 // Pause, resume, stop and retry the failed rows of a run. A stopped run is
@@ -1109,6 +1122,40 @@ export default function AskRunView({
           unit === "users" && USERS_VOTE_WORDS,
         ].filter(Boolean)
       : [];
+  // Where the question came from (kept with the run): the way back, the
+  // split by version a change explanation asked for, and for a sample of a
+  // "did it resolve?" question, how it stands against Topics.
+  const origin = summary?.scope?.origin || null;
+  const back = inHub ? originBack(origin) : null;
+  const runDone = run.status === "done";
+  const versionSplit = useAskSplit({
+    projectId,
+    taskId: run.taskId,
+    tz: run.tz,
+    origin: inHub ? origin : null,
+    done: runDone,
+  });
+  const sampled = Boolean(run.sample?.is_sample);
+  const topicsRate = useTopicsResolution({
+    projectId,
+    origin,
+    window: run.window,
+    topic: askedTopic,
+    enabled: inHub && sampled && runDone,
+  });
+  const yesCount = split?.labels.find((entry) => entry.label === "Yes")?.count;
+  const agreed =
+    topicsRate && split && question?.answerType !== ANSWER_TYPES.CATEGORY
+      ? agreement({
+          yes: yesCount || 0,
+          answered: split.answered,
+          topics: topicsRate.value,
+        })
+      : null;
+  if (agreed && !agreed.differs)
+    numbersDetail.push(
+      `Agrees with Topics: ${(agreed.yes * 100).toFixed(1)}% Yes vs ${(agreed.topics * 100).toFixed(1)}% resolved, give or take ${agreed.margin.toFixed(1)} points.`,
+    );
   // Inside the hub the answer type is a chip at the start of the meta line.
   const answerTypeChip =
     inHub && question
@@ -1488,6 +1535,85 @@ export default function AskRunView({
     }
   };
 
+  // Inside the hub, a "did it resolve?" question asked of the rows in view
+  // leads to the same question on a random 1,000: the run already asked
+  // (newest first), else a new one.
+  const resolutionInView =
+    inHub && origin?.check === "resolution" && !sampled && runDone;
+  const firstQuestion = questions[0];
+  const sameQuestion = useInstantEvalHistory(projectId, NO_CONFIGS, {
+    enabled: resolutionInView && Boolean(firstQuestion?.question),
+    search: firstQuestion?.question || "",
+  });
+  const asksTheSame = (entry) => entry.question === firstQuestion?.question;
+  const isLarger = (item) =>
+    item.taskId !== run.taskId && item.isSample && item.items.some(asksTheSame);
+  const largerRun = resolutionInView ? sameQuestion.runs.find(isLarger) : null;
+  const hubSeed = (extra) => ({
+    unit,
+    filters: splitWindow(summary?.scope?.filters).filters,
+    dateOption: summary?.scope?.date_preset || "Custom",
+    window: run.window,
+    questions: questions.map((item) => ({
+      ...item,
+      question: item.fullQuestion || item.question,
+    })),
+    ...(askedTopic
+      ? {
+          topic: {
+            lens: askedTopic.lens,
+            topicId: askedTopic.topic_id,
+            name: askedTopic.name,
+          },
+        }
+      : {}),
+    ...extra,
+  });
+  const here = `${globalThis.location?.pathname || ""}${globalThis.location?.search || ""}`;
+  const askOnSample = () =>
+    navigate(
+      askLink(
+        projectId,
+        {
+          ...hubSeed({ filters: [], topic: undefined }),
+          check: "resolution",
+          origin: { kind: "ask", label: "The rows in view", href: here },
+        },
+        { target: HUB_TARGET },
+      ),
+    );
+  let larger = null;
+  if (resolutionInView && largerRun)
+    larger = {
+      label: "See 1,000 run",
+      onClick: () =>
+        navigate(
+          `${hubPath(projectId, HUB_TABS.ASK)}?run=${largerRun.taskId}&unit=${largerRun.unit}`,
+        ),
+    };
+  else if (resolutionInView)
+    larger = { label: "Ask on 1,000", onClick: askOnSample };
+  const queryClient = useQueryClient();
+  const [deleting, setDeleting] = useState(false);
+  const deleteRun = async () => {
+    setDeleting(true);
+    setActionError(null);
+    try {
+      await axios.post(endpoints.project.markEvalsDeleted(), {
+        eval_task_ids: [run.taskId],
+      });
+      queryClient.invalidateQueries({ queryKey: [HISTORY_KEY, projectId] });
+      enqueueSnackbar("Run deleted", { variant: "success" });
+      navigate(hubAskLink(projectId, unit));
+    } catch (error) {
+      setActionError(
+        getSafeActionErrorMessage(error, "The run couldn't be deleted."),
+      );
+    } finally {
+      setDeleting(false);
+    }
+  };
+
   return (
     <Box sx={{ px: 3, pt: 2.5, pb: 4, maxWidth: CONTENT_WIDTH, mx: "auto" }}>
       <Stack spacing={2.5}>
@@ -1497,18 +1623,26 @@ export default function AskRunView({
           <Link
             component={RouterLink}
             to={
-              inHub
-                ? hubAskLink(projectId, unit)
-                : sourceViewLink(projectId, unit)
+              back
+                ? back.href
+                : inHub
+                  ? hubAskLink(projectId, unit)
+                  : sourceViewLink(projectId, unit)
             }
-            title={inHub ? "Back to a new question" : undefined}
+            title={
+              back
+                ? `Back to ${back.label}`
+                : inHub
+                  ? "Back to a new question"
+                  : undefined
+            }
             underline="hover"
             color="text.secondary"
             variant="body2"
             sx={{ display: "inline-flex", alignItems: "center", gap: 0.5 }}
           >
             <Iconify icon="solar:arrow-left-linear" width={16} />
-            {inHub ? "Ask" : sourceViewTitle(unit)}
+            {back ? back.label : inHub ? "Ask" : sourceViewTitle(unit)}
           </Link>
           <Stack
             direction="row"
@@ -1643,7 +1777,31 @@ export default function AskRunView({
                     onSaved={liveLookup ? () => liveTask.refetch() : undefined}
                   />
                 )}
-              <MoreMenu questions={questions} onCopyLink={copyLink} />
+              {inHub ? (
+                <HubRunMenu
+                  questions={questions}
+                  larger={larger}
+                  onEditAsNew={() =>
+                    navigate(
+                      askLink(projectId, hubSeed({}), { target: HUB_TARGET }),
+                    )
+                  }
+                  onOpenEvaluator={(item) =>
+                    navigate(`/dashboard/evaluations/${item.templateId}`)
+                  }
+                  onExport={run.taskId ? () => exportCsv() : undefined}
+                  onCopyLink={copyLink}
+                  onDelete={run.taskId && canRun ? deleteRun : undefined}
+                  deleting={deleting}
+                  deleteDisabledReason={
+                    ANSWERING_STATES.has(run.status)
+                      ? "Pause or stop the run first"
+                      : undefined
+                  }
+                />
+              ) : (
+                <MoreMenu questions={questions} onCopyLink={copyLink} />
+              )}
             </Stack>
           </Stack>
           {!canRun && (
@@ -1738,6 +1896,9 @@ export default function AskRunView({
               split={split}
               unsure={lowConfidence}
               detail={numbersDetail}
+              extra={
+                <AgreementChip agreement={agreed} answered={split.answered} />
+              }
             />
           )}
         {answerHeadline.length > 0 && !failedBeforeAnswering && !inHub && (
@@ -1966,6 +2127,14 @@ export default function AskRunView({
           </Alert>
         ) : (
           <>
+            {inHub && (
+              <SplitCard
+                split={versionSplit}
+                question={question}
+                origin={origin}
+                unit={unit}
+              />
+            )}
             <AskChartBoundary name="Timeline" resetKey={summary}>
               <AskTimeline {...chartProps} />
             </AskChartBoundary>

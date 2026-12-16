@@ -54,6 +54,7 @@ import AskRail from "./AskRail";
 import AskRunView from "./AskRunView";
 import { RERUNNABLE_STATES, isNotFound, useAskRun } from "./useAskRun";
 import { rerunScope, seedScope } from "./askScope";
+import { originFromSeed } from "./askOrigin";
 import {
   ASK_QUESTION_PARAM,
   ASK_RUN_PARAM,
@@ -423,6 +424,7 @@ export default function AskPage() {
     window,
     datePreset,
     label,
+    origin,
     onNeedsConfirm,
   }) => {
     const startedAt = new Date().toISOString();
@@ -457,6 +459,7 @@ export default function AskPage() {
         confirmedRows: confirm ? rows : undefined,
         datePreset,
         label,
+        origin: origin || undefined,
       });
       setLaunches((current) => ({
         ...current,
@@ -521,9 +524,11 @@ export default function AskPage() {
     }
   };
 
+  // A question handed over keeps where it came from with its run.
   const askFromComposer = (args) =>
     launchRun({
       ...args,
+      origin: originFromSeed(handedOff),
       onNeedsConfirm: (held) =>
         setComposerConfirm({ args, rows: held.rows, credits: held.credits }),
     });
@@ -561,6 +566,7 @@ export default function AskPage() {
         window: again.window,
         datePreset: again.datePreset,
         label: again.label,
+        origin: asked.origin || undefined,
         onNeedsConfirm: (held) =>
           setRerunConfirm({
             taskId: run.taskId,

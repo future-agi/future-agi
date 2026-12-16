@@ -386,6 +386,7 @@ export async function startAskRun({
   confirmedRows,
   datePreset,
   label,
+  origin,
 }) {
   // A topic is read like a view, by its window alone: never rows by id.
   const handed = topic?.topic_id ? null : ids;
@@ -415,6 +416,9 @@ export async function startAskRun({
         : {}),
       ...(datePreset ? { date_preset: datePreset } : {}),
       ...(label ? { label: String(label).slice(0, 300) } : {}),
+      // Where the question came from: the run's way back, its split by
+      // version and what it checks.
+      ...(origin ? { origin } : {}),
     });
   } catch (error) {
     const known = askError(error);

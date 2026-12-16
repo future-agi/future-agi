@@ -136,8 +136,7 @@ function CategoryChips({
     const value = draft.trim();
     if (!value || categories.length >= maxCategories) return;
     setDraft("");
-    if (categories.some((c) => c.toLowerCase() === value.toLowerCase()))
-      return;
+    if (categories.some((c) => c.toLowerCase() === value.toLowerCase())) return;
     onChange({ categories: [...categories, value], definitions });
   };
   const remove = (label) => {

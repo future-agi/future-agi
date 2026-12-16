@@ -503,15 +503,27 @@ export default function AskRail({
           {/* Filled in the hub, as the design draws it (the design system's
               filled button); outlined on Observe, where the view beside the
               rail keeps the one primary action. */}
-          <Button
-            size="small"
-            variant={inHub ? "contained" : "outlined"}
-            color="primary"
-            startIcon={<Iconify icon="solar:add-linear" width={16} />}
-            onClick={onNew}
-          >
-            New question
-          </Button>
+          {inHub ? (
+            <Button
+              size="small"
+              variant="contained"
+              color="primary"
+              startIcon={<Iconify icon="solar:add-linear" width={16} />}
+              onClick={onNew}
+            >
+              New question
+            </Button>
+          ) : (
+            <Button
+              size="small"
+              variant="outlined"
+              color="primary"
+              startIcon={<Iconify icon="solar:add-linear" width={16} />}
+              onClick={onNew}
+            >
+              New question
+            </Button>
+          )}
           <Tooltip title="Hide past questions" arrow>
             <IconButton
               size="small"

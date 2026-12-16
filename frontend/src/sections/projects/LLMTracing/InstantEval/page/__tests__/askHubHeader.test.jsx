@@ -751,9 +751,7 @@ describe("a hub Ask handed over from a topic", () => {
       wrapper()(composer({ seed: { ...seed, writtenFrom: "root_cause" } })),
     );
     await askButton();
-    fireEvent.mouseOver(
-      screen.getByLabelText("How the question was written"),
-    );
+    fireEvent.mouseOver(screen.getByLabelText("How the question was written"));
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
       "The question was written from this topic’s root cause. Edit it freely.",
     );
@@ -1148,10 +1146,10 @@ describe("a hub Ask on a topic", () => {
     expect(
       screen.getByRole("menuitem", { name: "Today, 120" }),
     ).toBeInTheDocument();
-    const asked = fakes.estimate.mock.calls
-      .slice(before)
-      .map(([args]) => args.datePreset);
-    expect(asked).toEqual(expect.arrayContaining(["Today", "7D", "30D"]));
+    const asked = fakes.estimate.mock.calls.slice(before);
+    expect(asked.map(([args]) => args.datePreset)).toEqual(
+      expect.arrayContaining(["Today", "7D", "30D"]),
+    );
   });
 
   // A topic is read by its date range alone, so nothing it says points to a

@@ -158,9 +158,7 @@ describe("the heatmap inside the hub", () => {
     fireEvent.click(
       within(card).getByRole("button", { name: "Heatmap: day × hour" }),
     );
-    fireEvent.mouseDown(
-      within(card).getByRole("combobox", { name: "Colour" }),
-    );
+    fireEvent.mouseDown(within(card).getByRole("combobox", { name: "Colour" }));
     fireEvent.click(screen.getByRole("option", { name: "Count" }));
     expect(onFocus).not.toHaveBeenCalled();
     expect(
@@ -243,9 +241,7 @@ describe("what stands out inside the hub", () => {
     expect(
       within(list).getAllByRole("button", { name: /^Show \d+$/ }).length,
     ).toBeGreaterThan(0);
-    expect(
-      within(card).getByText(/^Each holds after correcting/),
-    ).toBeTruthy();
+    expect(within(card).getByText(/^Each holds after correcting/)).toBeTruthy();
     expect(within(card).queryByLabelText(/^All: /)).toBeNull();
   });
 });

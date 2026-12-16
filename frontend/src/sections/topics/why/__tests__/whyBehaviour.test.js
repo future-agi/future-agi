@@ -764,6 +764,8 @@ describe("See all", () => {
         answerType: "yes_no",
       },
     ]);
+    // Its run reads "Yes" as the answer that went wrong.
+    expect(seed.problem).toBe("Yes");
     expect(seeAllText(1234)).toBe("See all 1,234");
   });
 

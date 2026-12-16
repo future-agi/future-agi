@@ -10,7 +10,6 @@ import {
   Chip,
   CircularProgress,
   Divider,
-  Drawer,
   IconButton,
   Link,
   MenuItem,
@@ -25,7 +24,7 @@ import {
 import { Link as RouterLink } from "react-router-dom";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip/CustomTooltip";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
+import SideDrawer from "src/components/side-drawer";
 import { paths } from "src/routes/paths";
 import { useInsightsHub } from "src/sections/insights-hub/hubContext";
 import QuestionEditor from "../QuestionEditor";
@@ -178,7 +177,6 @@ function OverCapDrawer({
   onSample,
   onStart,
 }) {
-  const covered = useDrawerCovered(open);
   if (!cost) return null;
   const rows = cost.rows.toLocaleString();
   const cap = estimate?.confirm_rows;
@@ -201,16 +199,11 @@ function OverCapDrawer({
   const reads = `Reads ${every}${rows} ${plural}${each}. ${spend}`;
   const keeps = `Answers land on the timeline as they arrive and keep coming in the background if you leave.${sampleWords}`;
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
       open={open}
       onClose={onClose}
-      sx={coveredDrawerSx(covered)}
-      PaperProps={{
-        sx: { width: 480, maxWidth: "100%" },
-        role: "dialog",
-        "aria-label": title,
-      }}
+      size="sm"
+      PaperProps={{ "aria-label": title }}
     >
       <Stack sx={{ height: "100%" }}>
         <Stack
@@ -271,7 +264,7 @@ function OverCapDrawer({
           </Button>
         </Stack>
       </Stack>
-    </Drawer>
+    </SideDrawer>
   );
 }
 
