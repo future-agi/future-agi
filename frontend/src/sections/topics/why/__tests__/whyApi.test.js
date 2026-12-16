@@ -421,8 +421,10 @@ describe("primaryAction", () => {
     const labels = [
       primaryAction(resultWith(), { worse: true }),
       primaryAction(resultWith(), { worse: true, restore: RESTORE_PLAN }),
+      // Recording a release is never the primary; a replay, once built, is.
       primaryAction(
         resultWith({ verdict: { kind: "unknown" }, cause_event_id: null }),
+        { built: every },
       ),
     ].map((action) => action.label);
     for (const label of labels) {
@@ -1535,9 +1537,7 @@ describe("the headline", () => {
       ).text;
     // The prompt landed ten minutes after the onset's hour began; the model
     // a day and a half later.
-    expect(unsure(base.events)).toBe(
-      "Not sure yet · 1 change fits by timing",
-    );
+    expect(unsure(base.events)).toBe("Not sure yet · 1 change fits by timing");
     const early = { ...base.events[1], id: "m0", at: "2026-11-22T09:00:00Z" };
     expect(unsure([...base.events, early])).toBe(
       "Not sure yet · 2 changes fit by timing",

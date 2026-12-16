@@ -1608,10 +1608,12 @@ describe("Each version's days", () => {
     const readout = screen.getByTestId("why-fork-readout");
     expect(readout).toHaveTextContent("Nov 26, 00:00 UTC · After");
     const rows = within(readout).getAllByTestId("why-fork-readout-row");
+    // With the day's share on the new setting, from both groups' traces.
     expect(rows.map((row) => row.dataset.row)).toEqual([
       "overall",
       "with",
       "without",
+      "share",
     ]);
     for (const row of rows) {
       expect(wordsIn(row)).toBeLessThanOrEqual(6);
@@ -1619,7 +1621,7 @@ describe("Each version's days", () => {
     expect(rows[1]).toHaveTextContent("This change56%");
     expect(screen.getByRole("slider")).toHaveAttribute(
       "aria-valuetext",
-      "Nov 26, 00:00 UTC, After, Overall 61%, This change 56%, Other versions 90%",
+      "Nov 26, 00:00 UTC, After, Overall 61%, This change 56%, Other versions 90%, Share on the new setting 83%",
     );
   });
 
