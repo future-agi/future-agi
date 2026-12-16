@@ -191,6 +191,15 @@ func (s *Service) Update(ctx context.Context, org string, apply func(*State) err
 		if err != nil {
 			return err
 		}
+		if state.ReplayAt == nil {
+			state.ReplayAt = map[string]time.Time{}
+		}
+		ephemeralBefore := 0
+		for k := range state.Replays {
+			if !(state.StickyReplays[k] && isReplayKeyActiveEpoch(state.Endpoints, k)) {
+				ephemeralBefore++
+			}
+		}
 		if err = apply(state); errors.Is(err, unchanged) {
 			return nil
 		} else if err != nil {
@@ -262,7 +271,13 @@ func (s *Service) Update(ctx context.Context, org string, apply func(*State) err
 				}
 			}
 		}
-		if len(state.Jobs) > 1000 || len(state.Replays) > 10000 {
+		ephemeralAfter := 0
+		for k := range state.Replays {
+			if !(state.StickyReplays[k] && isReplayKeyActiveEpoch(state.Endpoints, k)) {
+				ephemeralAfter++
+			}
+		}
+		if len(state.Jobs) > 1000 || ephemeralAfter > 10000 || (len(state.Replays) > 10000 && ephemeralAfter > ephemeralBefore) {
 			return &Error{503, "trigger_queue_full"}
 		}
 		next, err := json.Marshal(state)
@@ -708,11 +723,13 @@ func (s *Service) Accept(ctx context.Context, ep Endpoint, event VerifiedEvent) 
 		}
 		state.Replays[key] = event.Digest
 		state.ReplayAt[key] = at
-		if event.DigestReplay {
+		if event.StickyReplay || event.DigestReplay {
 			if state.StickyReplays == nil {
 				state.StickyReplays = map[string]bool{}
 			}
 			state.StickyReplays[key] = true
+		}
+		if event.DigestReplay {
 			state.Replays[bodyKey] = event.Digest
 			state.ReplayAt[bodyKey] = at
 			state.StickyReplays[bodyKey] = true
