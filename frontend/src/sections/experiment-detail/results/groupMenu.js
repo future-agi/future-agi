@@ -180,8 +180,8 @@ export function buildGroupMenu(group, o) {
     items.push({
       label: o.showReasons ? "Hide reasons" : "Show reasons",
       icon: o.showReasons
-        ? "solar:document-broken-linear"
-        : "solar:document-text-linear",
+        ? "mdi:text-box-remove-outline"
+        : "mdi:text-box-outline",
       onClick: o.toggleReasons,
       divider: true,
     });
@@ -202,14 +202,14 @@ export function buildGroupMenu(group, o) {
   if (group.kind === "eval" && o.openEvalDetails) {
     items.push({
       label: "Eval details",
-      icon: "solar:info-circle-linear",
+      icon: "mdi:information-outline",
       onClick: () => o.openEvalDetails(group),
     });
   }
   if (group.kind === "eval" && o.rerunEval && !o.readOnly) {
     items.push({
       label: "Re-score this eval…",
-      icon: "solar:refresh-linear",
+      icon: "mdi:refresh",
       onClick: () => o.rerunEval(group),
     });
   }
@@ -219,7 +219,7 @@ export function buildGroupMenu(group, o) {
   else
     items.push({
       label: "Hide column",
-      icon: "solar:eye-closed-linear",
+      icon: "mdi:eye-off-outline",
       onClick: o.hide,
       divider: true,
     });

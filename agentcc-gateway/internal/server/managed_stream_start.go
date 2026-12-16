@@ -55,33 +55,13 @@ func waitForManagedStreamStart(ctx context.Context, chunks <-chan models.StreamC
 			select {
 			case chunk, ok = <-chunks:
 			case <-ctx.Done():
-				// As in awaitCanonicalStreamStart: a chunk queued at the same
-				// moment as the cancel is read, so the stream starts (and its
-				// usage is kept) whichever of the two this select saw first.
-				// A closed channel is still the cancel, not an upstream error.
-				queued := false
-				select {
-				case next, more := <-chunks:
-					if more {
-						chunk, ok, queued = next, true, true
-					}
-				default:
+				if outcome := closedStreamOutcome(ctx, errs); outcome.err != nil {
+					return &pending, nil, outcome.err
 				}
-				if !queued {
-					if outcome := closedStreamOutcome(ctx, errs); outcome.err != nil {
-						return &pending, nil, outcome.err
-					}
-					return &pending, nil, ctx.Err()
-				}
+				return &pending, nil, ctx.Err()
 			}
 		}
 		if !ok {
-			// A close read after the request ended is the request's end (the
-			// adapter stops on it): answer it exactly as the ctx.Done case
-			// does, whichever of the two the select above saw first.
-			if ctx.Err() != nil {
-				return &pending, nil, closedStreamOutcome(ctx, errs).err
-			}
 			select {
 			case err := <-errs:
 				if err != nil {

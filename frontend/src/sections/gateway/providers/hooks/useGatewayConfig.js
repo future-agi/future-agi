@@ -108,9 +108,10 @@ function skipCallerErrorWhenSaved(options) {
 // re-reads the config (the save did land), and rejects with
 // SavedButNotAppliedError, whose message the callers' dialogs show in their
 // error Alert.
-export function useGatewayConfigWrite(request, refresh) {
+export function useGatewayConfigWrite(request, refresh, mutationOptions = {}) {
   const queryClient = useQueryClient();
   const mutation = useMutation({
+    ...mutationOptions,
     mutationFn: async (variables) =>
       requireGatewayApplied(await request(variables)),
     onSuccess: () => refresh(queryClient),
@@ -175,16 +176,22 @@ async function postForResult(url, body) {
 }
 
 export function useUpdateProvider() {
-  return useGatewayConfigWrite(async ({ gatewayId, name, config }) => {
-    try {
-      return await postForResult(endpoints.gateway.updateProvider(gatewayId), {
-        name,
-        config,
-      });
-    } catch (err) {
-      throw asRequestError(err, "Saving the provider");
-    }
-  }, refreshWithProviderHealth);
+  return useGatewayConfigWrite(
+    async ({ gatewayId, name, config }) => {
+      try {
+        return await postForResult(endpoints.gateway.updateProvider(gatewayId), {
+          name,
+          config,
+        });
+      } catch (err) {
+        throw asRequestError(err, "Saving the provider");
+      }
+    },
+    refreshWithProviderHealth,
+    // The dialog toasts a failed save itself (a duplicate provider name, a
+    // timeout...), so the app-wide handler must not toast it a second time.
+    { meta: { errorHandled: true } },
+  );
 }
 
 export function useRemoveProvider() {

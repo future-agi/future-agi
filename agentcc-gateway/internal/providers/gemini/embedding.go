@@ -138,14 +138,14 @@ func (p *Provider) doSingleEmbed(ctx context.Context, model string, text string,
 		return nil, models.ErrInternal("gemini: creating embed request: " + withoutURL(err))
 	}
 
-	p.setAuthHeaders(httpReq)
+	sentSecret := p.setAuthHeaders(httpReq)
 
 	resp, err := p.httpClient.Do(httpReq)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, models.ErrGatewayTimeout("gemini: embed request timed out")
 		}
-		return nil, models.ErrUpstreamProvider(0, "gemini: embed request failed: "+withoutURL(err))
+		return nil, models.ErrUpstreamProvider(0, "gemini: embed request failed: "+transportFailure(err))
 	}
 	defer resp.Body.Close()
 
@@ -155,7 +155,10 @@ func (p *Provider) doSingleEmbed(ctx context.Context, model string, text string,
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, parseGeminiError(resp.StatusCode, respBody, p.apiKey)
+		if resp.StatusCode == http.StatusUnauthorized && p.tokenProvider != nil {
+			p.tokenProvider.Invalidate(sentToken(httpReq))
+		}
+		return nil, p.parseError(resp.StatusCode, respBody, sentSecret)
 	}
 
 	var gemResp geminiEmbedResponse
@@ -198,14 +201,14 @@ func (p *Provider) doBatchEmbed(ctx context.Context, model string, texts []strin
 		return nil, models.ErrInternal("gemini: creating batch embed request: " + withoutURL(err))
 	}
 
-	p.setAuthHeaders(httpReq)
+	sentSecret := p.setAuthHeaders(httpReq)
 
 	resp, err := p.httpClient.Do(httpReq)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, models.ErrGatewayTimeout("gemini: batch embed request timed out")
 		}
-		return nil, models.ErrUpstreamProvider(0, "gemini: batch embed request failed: "+withoutURL(err))
+		return nil, models.ErrUpstreamProvider(0, "gemini: batch embed request failed: "+transportFailure(err))
 	}
 	defer resp.Body.Close()
 
@@ -215,7 +218,10 @@ func (p *Provider) doBatchEmbed(ctx context.Context, model string, texts []strin
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, parseGeminiError(resp.StatusCode, respBody, p.apiKey)
+		if resp.StatusCode == http.StatusUnauthorized && p.tokenProvider != nil {
+			p.tokenProvider.Invalidate(sentToken(httpReq))
+		}
+		return nil, p.parseError(resp.StatusCode, respBody, sentSecret)
 	}
 
 	var gemResp geminiBatchEmbedResponse
@@ -234,13 +240,16 @@ func (p *Provider) buildModelURL(model string, action string) string {
 	return p.buildNativeURL(model, action)
 }
 
-// setAuthHeaders sets Content-Type and authentication headers for Gemini requests.
-func (p *Provider) setAuthHeaders(req *http.Request) {
+// setAuthHeaders sets Content-Type and authentication headers for Gemini
+// requests and returns the bearer token on the wire after all provider headers
+// are applied.
+func (p *Provider) setAuthHeaders(req *http.Request) string {
 	req.Header.Set("Content-Type", "application/json")
 	p.setAPIKey(req)
 	for k, v := range p.headers {
 		req.Header.Set(k, v)
 	}
+	return sentToken(req)
 }
 
 // --- Input parsing ---

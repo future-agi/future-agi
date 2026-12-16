@@ -43,7 +43,7 @@ const card = (ref) => ({
   installs30d: 0,
 });
 
-describe("HUB-24: the browse page shows the order the server applied", () => {
+describe("the browse page shows the order the server applied", () => {
   it("shows New in the sort when the server opened on New, and sends no sort itself", async () => {
     respond([
       [
@@ -100,10 +100,10 @@ describe("HUB-24: the browse page shows the order the server applied", () => {
   });
 });
 
-// HUB-23 kept a long command's end by cutting its middle; the Hub now
+// An earlier fix kept a long command's end by cutting its middle; the Hub now
 // shows the whole command instead: it wraps, so its end (the entry and
 // version) and everything before it stay visible (hubFirstVisit.test.jsx).
-describe("HUB-23: a long command keeps its end", () => {
+describe("a long command keeps its end", () => {
   it("shows the whole command, end included, and copies the full command", async () => {
     const text = "omega hub add hub:future-agi/first-agent@1.0.0";
     const long = `omega hub run ${"x".repeat(60)}`;
@@ -128,7 +128,7 @@ describe("HUB-23: a long command keeps its end", () => {
   });
 });
 
-describe("HUB-25: an unverified account is told how to confirm its email", () => {
+describe("an unverified account is told how to confirm its email", () => {
   it("a refused like opens the notice, which mails the link", async () => {
     respond([
       [

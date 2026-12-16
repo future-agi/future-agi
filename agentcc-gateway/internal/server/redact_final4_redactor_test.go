@@ -91,11 +91,14 @@ func TestRedactFinal4_BaseURLSlashInUserinfo(t *testing.T) {
 			if w.Code < 400 {
 				t.Fatalf("status %d, want the call to fail on the base_url: %s", w.Code, got)
 			}
-			if strings.Contains(got, "SYNTH") {
+			if strings.Contains(got, "SYNTH") || strings.Contains(got, "svc:12345") {
 				t.Errorf("a credential reached the client: %s", got)
 			}
-			if !strings.Contains(got, "provider.invalid") {
-				t.Errorf("the host did not stay: %s", got)
+			if strings.Contains(got, "provider.invalid") {
+				t.Errorf("configured upstream host leaked into transport error: %s", got)
+			}
+			if e := rfDecodeError(t, got); !strings.Contains(e.Message, "provider request failed:") {
+				t.Errorf("expected classified transport cause, got: %s", got)
 			}
 		})
 	}

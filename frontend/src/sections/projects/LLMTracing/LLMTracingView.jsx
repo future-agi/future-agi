@@ -1,5 +1,3 @@
-import DeleteTracesDialog from "src/components/traceDetail/DeleteTracesDialog";
-import { deleteTracesAction, useCanDeleteTraces } from "src/components/traceDetail/traceDelete";
 import { getDateRangeDisplayEnd } from "src/components/custom-datepicker/dateRange";
 import {
   Checkbox,
@@ -309,6 +307,10 @@ const refreshGridRef = (gridRef, options) =>
 import TraceGrid from "./TraceGrid";
 import { supportsRuntimeLatencySort } from "./usageSort";
 import SpanGrid from "./SpanGrid";
+import {
+  startObserveDateRangeTimer,
+  startObserveFilterTimer,
+} from "./observeActionTimers";
 import { useAgentGraph } from "src/api/project/agent-graph";
 import CustomDateRangePicker from "src/components/custom-datepicker/DatePicker";
 import ContentSkeleton from "src/components/content-skeleton";
@@ -831,9 +833,6 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
     totalMatchingIsLowerBound: false,
   });
   const [openAnnotateDrawer, setOpenAnnotateDrawer] = useState(false);
-  const canDeleteTraces = useCanDeleteTraces();
-  const [deleteTraceIds, setDeleteTraceIds] = useState([]);
-  const [deleteTracesDialogOpen, setDeleteTracesDialogOpen] = useState(false);
   const [openCustomColumn, setOpenCustomColumn] = useState(false);
   // A link's chip scope seeds extraFilters synchronously, so the trace list's
   // first request already carries it. Seeding it from an effect left a first
@@ -2316,14 +2315,14 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
     }
     // Custom range — show dates
     const dates = raw?.dateFilter;
-    if (!dates || dates.length < 2) return "Past 6M";
+    if (!dates || dates.length < 2) return "Past 7D";
     try {
       const start = new Date(dates[0]);
       const end = getDateRangeDisplayEnd(dates);
-      if (isNaN(start.getTime()) || isNaN(end.getTime())) return "Past 6M";
+      if (isNaN(start.getTime()) || isNaN(end.getTime())) return "Past 7D";
       return `${start.toLocaleDateString()} - ${end.toLocaleDateString()}`;
     } catch {
-      return "Past 6M";
+      return "Past 7D";
     }
   }, [selectedTab, primaryTraceDateFilter, primarySpanDateFilter]);
 
@@ -2776,6 +2775,28 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
     setExtraFilters([]);
     localStorage.removeItem(filtersStorageKey);
   }, [setExtraFilters, filtersStorageKey]);
+  const handlePanelApplyExtraFilters = useCallback(
+    (filters) => {
+      startObserveFilterTimer("panel", filters?.length ?? 0);
+      applyPanelExtraFilters(filters);
+    },
+    [applyPanelExtraFilters],
+  );
+  const handlePanelClearExtraFilters = useCallback(() => {
+    startObserveFilterTimer("panel", 0);
+    clearPrimaryExtraFilters();
+  }, [clearPrimaryExtraFilters]);
+  const handleChipRemoveFilter = useCallback(
+    (idx) => {
+      startObserveFilterTimer("chip_remove");
+      setExtraFilters((prev) => prev.filter((_, i) => i !== idx));
+    },
+    [setExtraFilters],
+  );
+  const handleChipClearFilters = useCallback(() => {
+    startObserveFilterTimer("chip_clear", 0);
+    setExtraFilters([]);
+  }, [setExtraFilters]);
   const clearCompareExtraFilters = useCallback(() => {
     setCompareExtraFilters([]);
     localStorage.removeItem(filtersStorageKey);
@@ -4165,17 +4186,18 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
             // later chips and invalidates a chip-anchored popover ref.
             // Clear it so the popover falls back to the toolbar button anchor.
             setExternalFilterAnchor(null);
-            setExtraFilters((prev) => prev.filter((_, i) => i !== idx));
+            handleChipRemoveFilter(idx);
           }}
           onRemoveFilters={(indices) => {
             // A Skill chip is one correlation group of several items.
             const remove = new Set(indices);
             setExternalFilterAnchor(null);
+            startObserveFilterTimer("chip_remove");
             setExtraFilters((prev) => prev.filter((_, i) => !remove.has(i)));
           }}
           onClearAll={() => {
             setExternalFilterAnchor(null);
-            setExtraFilters([]);
+            handleChipClearFilters();
             try {
               localStorage.removeItem(filtersStorageKey);
             } catch {
@@ -4454,12 +4476,8 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                     hasActiveFilter={extraFilters?.length > 0}
                     extraFilters={extraFilters}
                     fieldLabelMap={filterChipLabelMap}
-                    onRemoveFilter={(idx) =>
-                      setExtraFilters((prev) =>
-                        prev.filter((_, i) => i !== idx),
-                      )
-                    }
-                    onClearFilters={() => setExtraFilters([])}
+                    onRemoveFilter={handleChipRemoveFilter}
+                    onClearFilters={handleChipClearFilters}
                   />
                 )}
                 <Box sx={{ height: 220 }}>
@@ -4644,11 +4662,11 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                   ? primaryTraceDateFilter
                   : primarySpanDateFilter
               }
-              setDateFilter={
-                selectedTab === "trace"
-                  ? setPrimaryTraceDateFilter
-                  : setPrimarySpanDateFilter
-              }
+              setDateFilter={(update) => {
+                startObserveDateRangeTimer();
+                if (selectedTab === "trace") setPrimaryTraceDateFilter(update);
+                else setPrimarySpanDateFilter(update);
+              }}
               hasActiveFilter={hasActiveFilter}
               canSaveView={canSaveViewDeferred}
               onSaveView={handleSaveView}
@@ -4663,8 +4681,8 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                 setExternalFilterAnchor(null);
                 setIsPrimaryFilterOpen(!isPrimaryFilterOpen);
               }}
-              onApplyExtraFilters={applyPanelExtraFilters}
-              onClearExtraFilters={clearPrimaryExtraFilters}
+              onApplyExtraFilters={handlePanelApplyExtraFilters}
+              onClearExtraFilters={handlePanelClearExtraFilters}
               graphFilters={selectPanelGraphFilters(
                 filterTarget,
                 extraFilters,
@@ -4797,15 +4815,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                 // made from whole conversations: first on the trace tab, and
                 // off on the spans tab, with the reason.
                 return selectedTab === "trace"
-                  ? [
-                      evidenceAction,
-                      ...all.filter((a) => a.id !== "annotate"),
-                      deleteTracesAction({
-                        count: traceSelectionCount.count,
-                        canDelete: canDeleteTraces,
-                        allSelected: filterSelectionMode,
-                      }),
-                    ]
+                  ? [evidenceAction, ...all.filter((a) => a.id !== "annotate")]
                   : [
                       {
                         ...evidenceAction,
@@ -5027,18 +5037,6 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                   case "annotate":
                     setOpenAnnotateDrawer(true);
                     break;
-                  case "delete": {
-                    const grid = getLiveGridRefApi(primaryTraceGridRef);
-                    const nodes = grid?.getSelectedNodes?.() || [];
-                    const ids = nodes
-                      .map((n) => n.data?.trace_id)
-                      .filter(Boolean);
-                    if (ids.length > 0) {
-                      setDeleteTraceIds(ids);
-                      setDeleteTracesDialogOpen(true);
-                    }
-                    break;
-                  }
                   default:
                     break;
                 }
@@ -5560,18 +5558,6 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                 }}
               />
             </Suspense>
-            <DeleteTracesDialog
-              open={deleteTracesDialogOpen}
-              onClose={() => setDeleteTracesDialogOpen(false)}
-              projectId={observeId}
-              traceIds={deleteTraceIds}
-              onDeleted={() => {
-                setDeleteTracesDialogOpen(false);
-                setDeleteTraceIds([]);
-                refreshGridRef(primaryTraceGridRef, { purge: true });
-                deselectGridRef(primaryTraceGridRef);
-              }}
-            />
             <Suspense fallback={null}>
               <AnnotateDrawer
                 open={openAnnotateDrawer}

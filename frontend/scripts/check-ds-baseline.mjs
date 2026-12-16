@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+/* eslint-env node */
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -8,7 +9,24 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const frontendDir = path.resolve(__dirname, "..");
 const baselinePath = path.join(__dirname, "ds-lint-baseline.json");
 
-export function summarizeDsResults(results) {
+export function resolveDsArea(filePath, rootDir = frontendDir) {
+  const rel = path.relative(rootDir, filePath).replaceAll(path.sep, "/");
+  const normalized = rel.startsWith("src/")
+    ? rel
+    : filePath.replaceAll("\\", "/");
+  const srcIdx = normalized.indexOf("src/");
+  const underSrc = srcIdx >= 0 ? normalized.slice(srcIdx + 4) : normalized;
+  const parts = underSrc.split("/").filter(Boolean);
+  if (parts[0] === "sections" && parts[1]) {
+    return `sections/${parts[1]}`;
+  }
+  if (parts[0]) {
+    return parts[0];
+  }
+  return "other";
+}
+
+export function summarizeDsResults(results, rootDir = frontendDir) {
   let errors = 0;
   let files = 0;
   const byRule = {
@@ -16,10 +34,17 @@ export function summarizeDsResults(results) {
     "ds-no-bare-dialog": 0,
     "no-restricted-syntax": 0,
   };
+  const byArea = {};
+
   for (const file of results) {
+    const area = resolveDsArea(file.filePath || "", rootDir);
+    if (!(area in byArea)) {
+      byArea[area] = 0;
+    }
     if (file.errorCount > 0) {
       files += 1;
       errors += file.errorCount;
+      byArea[area] += file.errorCount;
     }
     for (const msg of file.messages || []) {
       if (msg.severity !== 2) continue;
@@ -32,7 +57,11 @@ export function summarizeDsResults(results) {
       }
     }
   }
-  return { errors, files, byRule };
+
+  const sortedByArea = Object.fromEntries(
+    Object.entries(byArea).sort(([a], [b]) => a.localeCompare(b)),
+  );
+  return { errors, files, byRule, byArea: sortedByArea };
 }
 
 export function evaluateBaseline(summary, baseline) {
@@ -48,18 +77,33 @@ export function evaluateBaseline(summary, baseline) {
     );
   }
   for (const [rule, maxCount] of Object.entries(baseline.byRule || {})) {
-    const actual = summary.byRule[rule] || 0;
+    const actual = summary.byRule?.[rule] || 0;
     if (actual > maxCount) {
       failures.push(
         `DS lint rule "${rule}" errors (${actual}) exceed committed baseline (${maxCount}).`,
       );
     }
   }
+  const areaCeilings = baseline.byArea || {};
+  const allAreas = new Set([
+    ...Object.keys(areaCeilings),
+    ...Object.keys(summary.byArea || {}),
+  ]);
+  for (const area of [...allAreas].sort()) {
+    const actual = summary.byArea?.[area] || 0;
+    const allowed = Object.prototype.hasOwnProperty.call(areaCeilings, area)
+      ? areaCeilings[area]
+      : 0;
+    if (actual > allowed) {
+      failures.push(
+        `DS lint area "${area}" errors (${actual}) exceed committed baseline (${allowed}).`,
+      );
+    }
+  }
   return { ok: failures.length === 0, failures };
 }
 
-function main() {
-  const baseline = JSON.parse(fs.readFileSync(baselinePath, "utf8"));
+function runFullDsLint() {
   const eslintBin = path.join(frontendDir, "node_modules", ".bin", "eslint");
   let stdout = "";
   try {
@@ -85,13 +129,37 @@ function main() {
       process.exit(2);
     }
   }
+  return JSON.parse(stdout);
+}
 
-  const results = JSON.parse(stdout);
-  const summary = summarizeDsResults(results);
+function main() {
+  const writeBaseline = process.argv.includes("--write");
+  const results = runFullDsLint();
+  const summary = summarizeDsResults(results, frontendDir);
+
+  if (writeBaseline) {
+    const nextBaseline = {
+      maxErrors: summary.errors,
+      maxFiles: summary.files,
+      byRule: summary.byRule,
+      byArea: summary.byArea,
+    };
+    fs.writeFileSync(
+      baselinePath,
+      `${JSON.stringify(nextBaseline, null, 2)}\n`,
+      "utf8",
+    );
+    console.log(
+      `Wrote ${path.relative(frontendDir, baselinePath)}: errors=${summary.errors} files=${summary.files} areas=${Object.keys(summary.byArea).length}`,
+    );
+    return;
+  }
+
+  const baseline = JSON.parse(fs.readFileSync(baselinePath, "utf8"));
   const verdict = evaluateBaseline(summary, baseline);
 
   console.log(
-    `[DS baseline] errors=${summary.errors}/${baseline.maxErrors} files=${summary.files}/${baseline.maxFiles} icons=${summary.byRule["ds-no-non-solar-icon"]}/${baseline.byRule["ds-no-non-solar-icon"]} dialogs=${summary.byRule["ds-no-bare-dialog"]}/${baseline.byRule["ds-no-bare-dialog"]} syntax=${summary.byRule["no-restricted-syntax"]}/${baseline.byRule["no-restricted-syntax"]}`,
+    `[DS baseline] errors=${summary.errors}/${baseline.maxErrors} files=${summary.files}/${baseline.maxFiles} areas=${Object.keys(summary.byArea).length} icons=${summary.byRule["ds-no-non-solar-icon"]}/${baseline.byRule["ds-no-non-solar-icon"]} dialogs=${summary.byRule["ds-no-bare-dialog"]}/${baseline.byRule["ds-no-bare-dialog"]} syntax=${summary.byRule["no-restricted-syntax"]}/${baseline.byRule["no-restricted-syntax"]}`,
   );
 
   if (!verdict.ok) {
@@ -100,9 +168,14 @@ function main() {
     }
     process.exit(1);
   }
-  console.log("PASS: full-tree DS lint is at or below the committed baseline.");
+  console.log(
+    "PASS: full-tree DS lint is at or below the committed per-area baseline.",
+  );
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (
+  process.argv[1] &&
+  path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+) {
   main();
 }

@@ -126,24 +126,38 @@ func TestAuditCommandTextJSONAndStrictBundle(t *testing.T) {
 	}
 }
 
-func TestBuildPruneUnreachableRemovesDeadProvider(t *testing.T) {
+// TestAuditStrictCeilings pins the CI ratchet: a strict audit tolerates as
+// many known findings as its ceilings allow and fails on one more.
+func TestAuditStrictCeilings(t *testing.T) {
 	c := newCopy(t)
-	orig := defaultDNSResolver
-	defer func() { defaultDNSResolver = orig }()
-	defaultDNSResolver = cliFakeResolver{dead: map[string]bool{"mcp.linear.app": true}}
+	generated := "apps/gmail/providers/futureagi-rest/tools.generated.json"
 
-	out := c.run(t, 0, "build", "--date", "2026-10-20", "--source-commit", testCommit, "--prune-unreachable")
-	if !strings.Contains(out, "pruned 1 unreachable providers") {
-		t.Fatalf("expected prune summary in stdout, got:\n%s", out)
+	if out := c.run(t, 0, "audit", "--strict"); !strings.Contains(out, "rest spec issues: 0") {
+		t.Fatalf("the clean fixture should have no REST spec issues:\n%s", out)
 	}
-	bundleBytes, err := os.ReadFile(filepath.Join(c.catalog, bundlePath))
-	if err != nil {
-		t.Fatalf("expected dist/catalog.json to be written: %v", err)
+
+	c.edit(t, generated, `"title": "Search threads"`, `"title": "Search search threads"`)
+	if out := c.run(t, 1, "audit", "--strict"); !strings.Contains(out, "strict audit failed: 1 REST spec hygiene issues") {
+		t.Fatalf("a strict audit with no ceiling should fail on one finding:\n%s", out)
 	}
-	if strings.Contains(string(bundleBytes), "mcp.linear.app") {
-		t.Fatalf("expected pruned mcp.linear.app provider to be absent from built bundle")
+	c.run(t, 0, "audit", "--strict", "--max-rest-spec-issues", "1")
+	if out := c.run(t, 0, "audit", "--strict", "--max-rest-spec-issues", "3"); !strings.Contains(out, "--max-rest-spec-issues is 3 but only 1 findings remain: lower it to 1") {
+		t.Fatalf("a loose ceiling should say how far to lower it:\n%s", out)
 	}
-	if !strings.Contains(string(bundleBytes), "mcp.close.com") {
-		t.Fatalf("expected reachable mcp.close.com provider to remain in built bundle")
+	if out := c.run(t, 1, "audit", "--strict", "--max-duplicates", "1"); !strings.Contains(out, "1 REST spec hygiene issues") {
+		t.Fatalf("a duplicates ceiling should not admit REST spec issues:\n%s", out)
+	}
+
+	c.edit(t, generated, `"title": "Send email"`, `"title": "Send send email"`)
+	if out := c.run(t, 1, "audit", "--strict", "--max-rest-spec-issues", "1"); !strings.Contains(out, "strict audit failed: 2 REST spec hygiene issues (ceiling 1)") {
+		t.Fatalf("a new finding above the ceiling should fail the strict audit:\n%s", out)
+	}
+
+	for _, args := range [][]string{
+		{"audit", "--max-rest-spec-issues", "2"},
+		{"audit", "--max-duplicates", "1"},
+		{"audit", "--strict", "--max-duplicates", "-1"},
+	} {
+		c.run(t, 2, args...)
 	}
 }

@@ -1,5 +1,5 @@
 import React from "react";
-import { Box, Button, IconButton } from "@mui/material";
+import { Box, IconButton } from "@mui/material";
 import PropTypes from "prop-types";
 import { format } from "date-fns";
 import Iconify from "src/components/iconify";
@@ -17,12 +17,15 @@ const STATUS_KEY = {
 };
 const STATUS_ROLE = { Completed: "success" };
 
-// v2.1 g8 (kb:page): a knowledge base with a file that failed is not
-// processing; it says that some files failed (the files list names them).
 export const kbStatusLabel = (value) =>
   value === "PartialCompleted" ? "Some files failed" : value;
 
-export const ProcessingStatusCell = ({ value, data, onRetry }) => {
+export const ProcessingStatusCell = ({
+  value,
+  data,
+  onRetry,
+  retrying = false,
+}) => {
   const status = value === "PartialCompleted" ? "Failed" : value;
 
   return (
@@ -46,7 +49,8 @@ export const ProcessingStatusCell = ({ value, data, onRetry }) => {
           <IconButton
             size="small"
             aria-label={`Indexing error: ${data.error}`}
-            sx={{ p: 0.25 }}
+            onClick={(event) => event.stopPropagation()}
+            sx={{ p: 0.25, color: "text.secondary" }}
           >
             <Iconify
               icon="solar:info-circle-linear"
@@ -58,14 +62,26 @@ export const ProcessingStatusCell = ({ value, data, onRetry }) => {
         </CustomTooltip>
       )}
       {status === "Failed" && typeof onRetry === "function" && (
-        <Button
-          size="small"
-          variant="text"
-          color="inherit"
-          onClick={() => onRetry(data)}
-        >
-          Retry
-        </Button>
+        <CustomTooltip show={true} title="Retry indexing" arrow>
+          <IconButton
+            size="small"
+            aria-label="Retry indexing"
+            data-testid="kb-retry-button"
+            disabled={retrying}
+            onClick={(event) => {
+              event.stopPropagation();
+              onRetry(data);
+            }}
+            sx={{ p: 0.25, color: "text.secondary" }}
+          >
+            <Iconify
+              icon="solar:restart-linear"
+              color="text.secondary"
+              width={14}
+              height={14}
+            />
+          </IconButton>
+        </CustomTooltip>
       )}
     </Box>
   );
@@ -75,6 +91,7 @@ ProcessingStatusCell.propTypes = {
   value: PropTypes.string,
   data: PropTypes.object,
   onRetry: PropTypes.func,
+  retrying: PropTypes.bool,
 };
 
 export const DateFormat = ({ value }) => {

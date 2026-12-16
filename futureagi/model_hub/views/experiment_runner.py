@@ -393,18 +393,41 @@ def check_and_update_experiment_dataset_status(experiment_dataset_id: uuid.UUID)
 
         if running_columns:
             # For each running column, check if it actually has running cells
-            # If no running cells exist, mark the column as completed
-            for col_id in running_columns:
+            # and resolve terminal status from non-deleted cell outcomes.
+            eval_result_sources = {
+                SourceChoices.EVALUATION.value,
+                SourceChoices.EXPERIMENT_EVALUATION.value,
+                SourceChoices.OPTIMISATION_EVALUATION.value,
+            }
+            for col in Column.objects.filter(
+                id__in=running_columns, deleted=False
+            ).only("id", "source"):
+                col_id = col.id
                 running_cells = Cell.objects.filter(
                     column_id=col_id, deleted=False, status=CellStatus.RUNNING.value
                 ).exists()
                 if not running_cells:
-                    # No running cells - column should be completed
+                    next_status = StatusType.COMPLETED.value
+                    if col.source in eval_result_sources:
+                        counts = Cell.objects.filter(
+                            column_id=col_id, deleted=False
+                        ).aggregate(
+                            total=Count("id"),
+                            error=Count("id", filter=Q(status=CellStatus.ERROR.value)),
+                        )
+                        total = counts["total"] or 0
+                        error = counts["error"] or 0
+                        if total > 0 and error == total:
+                            next_status = StatusType.FAILED.value
+                        elif total > 0 and error > 0:
+                            next_status = StatusType.PARTIAL_COMPLETED.value
                     Column.objects.filter(
                         id=col_id, status=StatusType.RUNNING.value, deleted=False
-                    ).update(status=StatusType.COMPLETED.value)
+                    ).update(status=next_status)
                     logger.info(
-                        f"Updated column {col_id} to COMPLETED (no running cells)"
+                        "experiment_column_status_updated",
+                        column_id=str(col_id),
+                        status=next_status,
                     )
 
         # Re-check: Single bulk query to check if any columns are still RUNNING

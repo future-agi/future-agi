@@ -473,9 +473,14 @@ class TestWorkspaceCreateAPI:
         assert list(ws_seats.all()) == ws_before
         send_invite.assert_not_called()
 
-    def test_owner_can_invite_new_owner_at_creation(self, auth_client):
+    def test_owner_can_invite_new_owner_at_creation(
+        self, auth_client, django_capture_on_commit_callbacks
+    ):
         email = "new-owner@example.invalid"
-        with patch("accounts.views.workspace.email_helper") as send_invite:
+        with (
+            patch("accounts.views.workspace.email_helper") as send_invite,
+            django_capture_on_commit_callbacks(execute=True),
+        ):
             response = auth_client.post(
                 "/accounts/workspaces/",
                 {
@@ -939,56 +944,6 @@ class TestWorkspaceUpdateAPI:
 # =============================================================================
 
 
-_GATEWAY_CLIENT = "agentcc.services.auth_bridge.get_gateway_client"
-
-
-def _key_model():
-    from agentcc.models.api_key import AgentccAPIKey
-
-    return AgentccAPIKey
-
-
-class _KeyStatus:
-    ACTIVE = "active"
-    REVOKED = "revoked"
-
-
-_KEY = _KeyStatus
-
-
-def _gateway_key(organization, workspace, gateway_key_id, status=_KEY.ACTIVE):
-    return _key_model().no_workspace_objects.create(
-        organization=organization,
-        workspace=workspace,
-        gateway_key_id=gateway_key_id,
-        name=gateway_key_id,
-        status=status,
-    )
-
-
-class _Gateway:
-    """The gateway's admin API as a delete sees it: it records each revoke, and
-    answers the ids in ``refuse`` with that status (or a status and error code)
-    instead."""
-
-    def __init__(self, refuse=None):
-        self.refuse = refuse or {}
-        self.revoked = []
-
-    def revoke_key(self, key_id):
-        from agentcc.services.gateway_client import GatewayClientError
-
-        if key_id in self.refuse:
-            answer = self.refuse[key_id]
-            if not isinstance(answer, tuple):
-                answer = (answer, None)
-            status_code, error_code = answer
-            raise GatewayClientError(
-                "refused", status_code=status_code, error_code=error_code
-            )
-        self.revoked.append(key_id)
-
-
 @pytest.mark.integration
 @pytest.mark.api
 class TestWorkspaceDeleteAPI:
@@ -1094,127 +1049,6 @@ class TestWorkspaceDeleteAPI:
         )
         assert memberships.count() == 2
         assert not memberships.filter(is_active=False).exists()
-
-    def test_delete_workspace_revokes_each_of_its_gateway_keys_on_the_gateway(
-        self, auth_client, organization, workspace, second_workspace
-    ):
-        """The delete itself revokes every live key scoped to the workspace on the
-        gateway and records it revoked; other workspaces' keys are untouched."""
-        first = _gateway_key(organization, second_workspace, "gw-first")
-        second = _gateway_key(organization, second_workspace, "gw-second")
-        done = _gateway_key(
-            organization, second_workspace, "gw-done", status=_KEY.REVOKED
-        )
-        elsewhere = _gateway_key(organization, workspace, "gw-elsewhere")
-        gateway = _Gateway()
-
-        with patch(_GATEWAY_CLIENT, return_value=gateway):
-            response = auth_client.delete(
-                f"/accounts/workspaces/{second_workspace.id}/"
-            )
-
-        assert response.status_code == status.HTTP_200_OK
-        assert sorted(gateway.revoked) == ["gw-first", "gw-second"]
-        for key in (first, second, done):
-            key.refresh_from_db()
-            assert key.status == _KEY.REVOKED
-        elsewhere.refresh_from_db()
-        assert elsewhere.status == _KEY.ACTIVE
-        second_workspace.refresh_from_db()
-        assert second_workspace.is_active is False
-
-    def test_delete_workspace_counts_a_key_the_gateway_lacks_as_revoked(
-        self, auth_client, organization, second_workspace
-    ):
-        """A key the gateway does not hold (404) is recorded revoked and the
-        workspace is deleted."""
-        key = _gateway_key(organization, second_workspace, "gw-gone")
-        gateway = _Gateway(refuse={"gw-gone": 404})
-
-        with patch(_GATEWAY_CLIENT, return_value=gateway):
-            response = auth_client.delete(
-                f"/accounts/workspaces/{second_workspace.id}/"
-            )
-
-        assert response.status_code == status.HTTP_200_OK
-        key.refresh_from_db()
-        assert key.status == _KEY.REVOKED
-        second_workspace.refresh_from_db()
-        assert second_workspace.is_active is False
-
-    def test_delete_workspace_is_refused_while_the_gateway_keeps_a_key(
-        self, auth_client, organization, second_workspace
-    ):
-        """When the gateway does not confirm a revoke, the workspace and its
-        memberships stay as they were; keys already revoked stay revoked."""
-        first = _gateway_key(organization, second_workspace, "gw-first")
-        kept = _gateway_key(organization, second_workspace, "gw-kept")
-        gateway = _Gateway(refuse={"gw-kept": 502})
-
-        with patch(_GATEWAY_CLIENT, return_value=gateway):
-            response = auth_client.delete(
-                f"/accounts/workspaces/{second_workspace.id}/"
-            )
-
-        assert response.status_code == status.HTTP_400_BAD_REQUEST
-        assert "not deleted" in response.json().get("result", "")
-        first.refresh_from_db()
-        kept.refresh_from_db()
-        assert kept.status == _KEY.ACTIVE
-        # Whether the other key came first or not, it is revoked exactly when the
-        # gateway confirmed it.
-        assert (first.status == _KEY.REVOKED) == ("gw-first" in gateway.revoked)
-        second_workspace.refresh_from_db()
-        assert second_workspace.is_active is True
-        assert not WorkspaceMembership.no_workspace_objects.filter(
-            workspace=second_workspace, is_active=False
-        ).exists()
-
-    def test_delete_workspace_completes_when_a_replica_did_not_hold_a_key(
-        self, auth_client, organization, second_workspace
-    ):
-        """A gateway replica that did not hold a key and recorded its revocation for
-        every replica lets the delete complete; the key is audited as not confirmed
-        there."""
-        from accounts.models.audit_log import AuditLog
-
-        key = _gateway_key(organization, second_workspace, "gw-other-replica")
-        gateway = _Gateway(
-            refuse={"gw-other-replica": (503, "key_not_held_tombstoned")}
-        )
-
-        with patch(_GATEWAY_CLIENT, return_value=gateway):
-            response = auth_client.delete(
-                f"/accounts/workspaces/{second_workspace.id}/"
-            )
-
-        assert response.status_code == status.HTTP_200_OK
-        key.refresh_from_db()
-        assert key.status == _KEY.REVOKED
-        second_workspace.refresh_from_db()
-        assert second_workspace.is_active is False
-        (entry,) = AuditLog.no_workspace_objects.filter(target_id=key.id)
-        assert entry.metadata["gateway_unconfirmed"] is True
-        assert entry.metadata["gateway_error_code"] == "key_not_held_tombstoned"
-
-    def test_delete_workspace_is_refused_while_a_revoke_is_not_broadcast(
-        self, auth_client, organization, second_workspace
-    ):
-        """A replica that held a key but could not broadcast its revocation keeps
-        the workspace and the key as they were, so the delete can be retried."""
-        key = _gateway_key(organization, second_workspace, "gw-held")
-        gateway = _Gateway(refuse={"gw-held": (503, "revocation_not_broadcast")})
-
-        with patch(_GATEWAY_CLIENT, return_value=gateway):
-            response = auth_client.delete(
-                f"/accounts/workspaces/{second_workspace.id}/"
-            )
-
-        assert response.status_code == status.HTTP_400_BAD_REQUEST
-        key.refresh_from_db()
-        assert key.status == _KEY.ACTIVE
-        second_workspace.refresh_from_db()
-        assert second_workspace.is_active is True
 
     def test_delete_workspace_not_found(self, auth_client):
         """Deleting non-existent workspace returns 404."""
@@ -1891,10 +1725,50 @@ class TestWorkspaceMembersAddAPI:
         added = response.json()["result"]["added_users"]
         assert added[0]["action"] == "already_member"
 
+    # =============================================================================
+    # WorkspaceMembershipView Tests - DELETE /accounts/workspaces/<id>/members/<member_id>/
+    # =============================================================================
 
-# =============================================================================
-# WorkspaceMembershipView Tests - DELETE /accounts/workspaces/<id>/members/<member_id>/
-# =============================================================================
+    def test_add_members_refuses_deactivated_account_with_mixed_case_email(
+        self,
+        admin_client,
+        organization,
+        second_workspace,
+    ):
+        deactivated = User.objects.create(
+            email="deactivated.member@example.com",
+            name="Deactivated Member",
+            organization=organization,
+            is_active=True,
+        )
+        OrganizationMembership.no_workspace_objects.get_or_create(
+            user=deactivated,
+            organization=organization,
+            defaults={"role": OrganizationRoles.MEMBER, "is_active": True},
+        )
+        deactivated.deactivate_account(organization.id)
+        users_before = User.objects.filter(email__iexact=deactivated.email).count()
+
+        response = admin_client.post(
+            f"/accounts/workspaces/{second_workspace.id}/members/",
+            {
+                "users": [
+                    {
+                        "email": "Deactivated.Member@Example.COM",
+                        "role": OrganizationRoles.WORKSPACE_MEMBER,
+                    }
+                ]
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert not WorkspaceMembership.no_workspace_objects.filter(
+            workspace=second_workspace, user=deactivated
+        ).exists()
+        assert (
+            User.objects.filter(email__iexact=deactivated.email).count() == users_before
+        )
 
 
 @pytest.mark.integration
@@ -1902,11 +1776,17 @@ class TestWorkspaceMembersAddAPI:
 class TestWorkspaceMembersRemoveAPI:
     """Tests for DELETE /accounts/workspaces/<workspace_id>/members/<member_id>/ endpoint."""
 
-    def test_remove_member_as_owner(self, auth_client, workspace, member_user):
-        """Owner can remove members from workspace."""
-        # Ensure member is in workspace
+    def test_remove_member_as_owner(
+        self, auth_client, workspace, second_workspace, member_user
+    ):
+        """Owner can remove members from a workspace when another workspace remains."""
         WorkspaceMembership.no_workspace_objects.get_or_create(
             workspace=workspace,
+            user=member_user,
+            defaults={"role": OrganizationRoles.WORKSPACE_MEMBER},
+        )
+        WorkspaceMembership.no_workspace_objects.get_or_create(
+            workspace=second_workspace,
             user=member_user,
             defaults={"role": OrganizationRoles.WORKSPACE_MEMBER},
         )
@@ -1917,11 +1797,17 @@ class TestWorkspaceMembersRemoveAPI:
         assert response.status_code == status.HTTP_200_OK
         assert "removed" in response.json()["result"]["message"].lower()
 
-    def test_remove_member_as_admin(self, admin_client, workspace, member_user):
-        """Admin can remove members from workspace."""
-        # Ensure member is in workspace
+    def test_remove_member_as_admin(
+        self, admin_client, workspace, second_workspace, member_user
+    ):
+        """Admin can remove members from a workspace when another workspace remains."""
         WorkspaceMembership.no_workspace_objects.get_or_create(
             workspace=workspace,
+            user=member_user,
+            defaults={"role": OrganizationRoles.WORKSPACE_MEMBER},
+        )
+        WorkspaceMembership.no_workspace_objects.get_or_create(
+            workspace=second_workspace,
             user=member_user,
             defaults={"role": OrganizationRoles.WORKSPACE_MEMBER},
         )

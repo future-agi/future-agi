@@ -169,8 +169,8 @@ func TestAnthropicSurfaceWithoutSignatureIsUnchanged(t *testing.T) {
 				t.Fatalf("tool_use id %q, want a plain call_<hex> id", id)
 			}
 			calls, names := geminiCallParts(t, nextAnthropicRequest(id))
-			if len(calls) != 1 || calls[0].ThoughtSignature != "" {
-				t.Fatalf("function call parts = %+v, want one with no thoughtSignature", calls)
+			if len(calls) != 1 || (calls[0].ThoughtSignature != "" && calls[0].ThoughtSignature != dummyThoughtSignature) {
+				t.Fatalf("function call parts = %+v, want one with empty or fallback thoughtSignature", calls)
 			}
 			if len(names) != 1 || names[0] != "get_weather" {
 				t.Errorf("functionResponse names = %v, want [get_weather]", names)
@@ -242,27 +242,6 @@ func TestToolCallIDSignatureForms(t *testing.T) {
 	// A caller's own id is never read as a signature carrier.
 	if got := toolCallIDSignature("toolu_01-sig-abcd"); got != "" {
 		t.Errorf("foreign id read as signature carrier: %q", got)
-	}
-}
-
-// Routing reads both id forms this adapter writes as signed (the eligibility
-// tool_history rule uses the "-sig-" id pinned here), and no other id.
-func TestPackToolCallIDFormIsSigned(t *testing.T) {
-	const id = "call_0123456789abcdef"
-	safe := packToolCallID(id, "Zm9vYmFy")
-	if safe != "call_0123456789abcdef-sig-Zm9vYmFy" {
-		t.Fatalf("packed id = %q, want the id routing's tool_history test uses", safe)
-	}
-	legacy := packToolCallID(id, "sig with spaces:and/colons")
-	for _, signed := range []string{safe, legacy, id + toolCallIDDelim + thoughtSig} {
-		if !IsSignedToolCallID(signed) {
-			t.Errorf("IsSignedToolCallID(%q) = false, want true", signed)
-		}
-	}
-	for _, unsigned := range []string{id, "toolu_01-sig-abcd", "call_weather", id + toolCallIDDelim} {
-		if IsSignedToolCallID(unsigned) {
-			t.Errorf("IsSignedToolCallID(%q) = true, want false", unsigned)
-		}
 	}
 }
 

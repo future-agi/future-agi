@@ -63,11 +63,6 @@ describe("AG Grid license resolution", () => {
 
     expect(setLicenseKeyMock).toHaveBeenCalledTimes(1);
     expect(setLicenseKeyMock).toHaveBeenCalledWith("test-ag-grid-key");
-    const registered = registerModulesMock.mock.calls[0][0].map(
-      (m) => m.moduleName,
-    );
-    expect(registered).toContain("AllCommunityModule");
-    expect(registered).toContain("ServerSideRowModelModule");
   });
 
   it("does not call LicenseManager.setLicenseKey when key is empty", async () => {
@@ -85,5 +80,19 @@ describe("AG Grid license resolution", () => {
     expect(registered).toContain("AllCommunityModule");
     expect(registered).toContain("ServerSideRowModelModule");
     expect(registered).toContain("ServerSideRowModelApiModule");
+  });
+
+  it("overrides AG Grid loadingError locale text so failed stub rows never display ERR", async () => {
+    await import("../ag-grid-setup");
+
+    expect(provideGlobalGridOptionsMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        localeText: expect.objectContaining({
+          pageSizeSelectorLabel: "Rows per page:",
+          loadingError: "Unable to load rows",
+        }),
+      }),
+      "deep",
+    );
   });
 });

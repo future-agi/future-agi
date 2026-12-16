@@ -109,7 +109,19 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 			if p.keyStore.KeySyncPending(rawKey) {
 				return pipeline.ResultError(middleware.ErrGatewayStarting())
 			}
-			apiKey = p.keyStore.Snapshot(p.keyStore.Authenticate(rawKey))
+			key, err := p.keyStore.AuthenticateContext(ctx, rawKey)
+			if err != nil {
+				// A store that cannot answer (Redis timeout, open breaker) says
+				// nothing about the key: retry, never 401 for a valid key.
+				return pipeline.ResultError(&models.APIError{
+					Status:     http.StatusServiceUnavailable,
+					Type:       models.ErrTypeServer,
+					Code:       "auth_store_unavailable",
+					Message:    "Unable to verify API key state right now; please retry",
+					RetryAfter: "1",
+				})
+			}
+			apiKey = p.keyStore.Snapshot(key)
 		}
 	}
 	if apiKey == nil {

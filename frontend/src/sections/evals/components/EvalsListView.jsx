@@ -8,6 +8,7 @@ import { formatDistanceToNow } from "date-fns";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Iconify from "src/components/iconify";
 import FormSearchField from "src/components/FormSearchField/FormSearchField";
+import ListToolbar from "src/components/list-toolbar";
 import { DataTable, DataTablePagination } from "src/components/data-table";
 import { useDebounce } from "src/hooks/use-debounce";
 import {
@@ -235,8 +236,63 @@ function getInitials(name) {
 const COLUMN_VISIBILITY_STORAGE_KEY = "evals-list-column-visibility";
 const COLUMN_ORDER_STORAGE_KEY = "evals-list-column-order";
 
+const EVAL_NAME_ACRONYMS = {
+  ai: "AI",
+  api: "API",
+  bleu: "BLEU",
+  codebleu: "CodeBLEU",
+  csv: "CSV",
+  faq: "FAQ",
+  gleu: "GLEU",
+  html: "HTML",
+  http: "HTTP",
+  id: "ID",
+  json: "JSON",
+  llm: "LLM",
+  map: "MAP",
+  mcc: "MCC",
+  mrr: "MRR",
+  ndcg: "NDCG",
+  ner: "NER",
+  nli: "NLI",
+  pdf: "PDF",
+  pii: "PII",
+  qa: "QA",
+  rag: "RAG",
+  rouge: "ROUGE",
+  sql: "SQL",
+  url: "URL",
+  wer: "WER",
+  xml: "XML",
+  yaml: "YAML",
+};
+
+export const formatEvalDisplayName = (name, displayName, owner) => {
+  if (displayName && String(displayName).trim()) {
+    return String(displayName).trim();
+  }
+  const raw = String(name || "");
+  if (owner !== "system" || !raw.includes("_")) {
+    return raw;
+  }
+  return raw
+    .split("_")
+    .filter(Boolean)
+    .map((part) => {
+      const low = part.toLowerCase();
+      if (EVAL_NAME_ACRONYMS[low]) return EVAL_NAME_ACRONYMS[low];
+      return part.charAt(0).toUpperCase() + part.slice(1).toLowerCase();
+    })
+    .join(" ");
+};
+
 const normalizeEvalListItem = (item) => {
   const templateType = item.template_type ?? item.templateType;
+  const displayName = formatEvalDisplayName(
+    item.name,
+    item.display_name ?? item.displayName,
+    item.owner,
+  );
   const evalType = item.eval_type ?? item.evalType;
   const outputType = item.output_type ?? item.outputType;
   const createdByName = item.created_by_name ?? item.createdByName;
@@ -250,6 +306,8 @@ const normalizeEvalListItem = (item) => {
 
   return {
     ...item,
+    display_name: displayName,
+    displayName,
     template_type: templateType,
     templateType,
     eval_type: evalType,
@@ -521,7 +579,11 @@ const EvalsListView = () => {
               type="black"
               show
               arrow
-              title={name || ""}
+              title={
+                row.original?.displayName && row.original.displayName !== name
+                  ? `${row.original.displayName} (${name})`
+                  : row.original?.displayName || name || ""
+              }
               placement="top"
             >
               <Link
@@ -541,7 +603,7 @@ const EvalsListView = () => {
                   },
                 }}
               >
-                {name}
+                {row.original?.displayName || name}
               </Link>
             </CustomTooltip>
           );
@@ -862,58 +924,48 @@ const EvalsListView = () => {
       }}
     >
       {/* Top Controls */}
-      <Box
-        sx={{
-          display: "flex",
-          justifyContent: "space-between",
-          alignItems: "center",
-          gap: 1.5,
-        }}
-      >
-        {/* Left: search + filters */}
-        <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
-          <FormSearchField
-            size="small"
-            placeholder="Search"
-            sx={{
-              minWidth: "250px",
-              "& .MuiOutlinedInput-root": { height: "30px" },
-            }}
-            searchQuery={searchQuery}
-            onChange={(e) => {
-              setSearchQuery(e.target.value);
-              setPage(0);
-            }}
-          />
-          <Button
-            size="small"
-            variant="outlined"
-            startIcon={<Iconify icon="solar:filter-linear" width={16} />}
-            endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
-            onClick={(e) => setFilterAnchorEl(e.currentTarget)}
-            sx={{
-              borderColor: activeFilterCount > 0 ? "primary.main" : "divider",
-              color: activeFilterCount > 0 ? "primary.main" : "text.secondary",
-            }}
-          >
-            Filter{activeFilterCount > 0 ? ` (${activeFilterCount})` : ""}
-          </Button>
-          <Button
-            size="small"
-            variant="outlined"
-            startIcon={<Iconify icon="solar:list-check-bold" width={16} />}
-            onClick={(e) => setDisplayAnchorEl(e.currentTarget)}
-            sx={{
-              borderColor:
-                hiddenColumns.length > 0 ? "primary.main" : "divider",
-              color:
-                hiddenColumns.length > 0 ? "primary.main" : "text.secondary",
-            }}
-          >
-            Columns
-          </Button>
-        </Box>
-
+      <ListToolbar flexWrap="wrap" rowGap={1} sx={{ pt: 0, pb: 0 }}>
+        <FormSearchField
+          size="small"
+          placeholder="Search"
+          sx={{
+            minWidth: "250px",
+            "& .MuiOutlinedInput-root": { height: "30px" },
+          }}
+          searchQuery={searchQuery}
+          onChange={(e) => {
+            setSearchQuery(e.target.value);
+            setPage(0);
+          }}
+        />
+        <Button
+          size="small"
+          variant="outlined"
+          startIcon={<Iconify icon="solar:filter-linear" width={16} />}
+          endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
+          onClick={(e) => setFilterAnchorEl(e.currentTarget)}
+          sx={{
+            borderColor: activeFilterCount > 0 ? "primary.main" : "divider",
+            color: activeFilterCount > 0 ? "primary.main" : "text.secondary",
+          }}
+        >
+          Filter{activeFilterCount > 0 ? ` (${activeFilterCount})` : ""}
+        </Button>
+        <Button
+          size="small"
+          variant="outlined"
+          startIcon={<Iconify icon="solar:list-check-bold" width={16} />}
+          onClick={(e) => setDisplayAnchorEl(e.currentTarget)}
+          sx={{
+            borderColor:
+              hiddenColumns.length > 0 ? "primary.main" : "divider",
+            color:
+              hiddenColumns.length > 0 ? "primary.main" : "text.secondary",
+          }}
+        >
+          Columns
+        </Button>
+        <Box sx={{ flex: 1 }} />
         {/* Right: bulk actions or create button */}
         <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
           {selectedItems.length > 0 ? (
@@ -963,7 +1015,7 @@ const EvalsListView = () => {
             </>
           )}
         </Box>
-      </Box>
+      </ListToolbar>
 
       {/* Quick tag filters */}
       <Box
@@ -985,7 +1037,9 @@ const EvalsListView = () => {
               label={tag.label}
               size="small"
               variant={isActive ? "filled" : "outlined"}
-              color={isActive ? "primary" : "default"}
+              color="default"
+              data-selected={isActive ? "true" : "false"}
+              aria-pressed={isActive}
               onClick={() => {
                 if (isActive) {
                   const toRemove = new Set(tagValues);
@@ -1015,7 +1069,14 @@ const EvalsListView = () => {
                 }
                 setPage(0);
               }}
-              sx={{ cursor: "pointer" }}
+              sx={{
+                cursor: "pointer",
+                ...(isActive && {
+                  color: "text.primary",
+                  bgcolor: "action.selected",
+                  borderColor: "text.secondary",
+                }),
+              }}
             />
           );
         })}

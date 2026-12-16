@@ -1,5 +1,6 @@
 """One claimed prompt chat, with in-memory substitutes for its external I/O."""
 
+import json
 from copy import deepcopy
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -7,6 +8,7 @@ from unittest.mock import Mock
 import pytest
 import redis
 import tiktoken
+from django.db.models.expressions import RawSQL
 
 from accounts.models.organization import Organization
 from accounts.models.workspace import Workspace
@@ -15,6 +17,21 @@ from model_hub.models.custom_models import CustomAIModel
 from model_hub.models.run_prompt import PromptVersion
 from simulate.models import CallExecution, ChatMessageModel, RunTest, Scenarios
 from simulate.models.test_execution import TestExecution
+
+_METADATA_MERGE_SQL = "COALESCE(call_metadata, '{}'::jsonb) || %s::jsonb"
+
+
+def _evaluate_metadata_merge(current, expression):
+    """The stored value a JSONB merge UPDATE leaves, as PostgreSQL computes it.
+
+    Only the call metadata merge is understood; any other SQL fails the test.
+    """
+    sql, params = expression.sql, expression.params
+    if sql != _METADATA_MERGE_SQL or len(params) != 1:
+        pytest.fail(f"Unexpected CallExecution SQL update: {sql}")
+    merged = dict(current) if isinstance(current, dict) else {}
+    merged.update(json.loads(params[0]))
+    return merged
 
 
 def claimed_prompt_chat(monkeypatch):
@@ -135,6 +152,8 @@ def claimed_prompt_chat(monkeypatch):
             if not landed:
                 return 0
             for field, value in fields.items():
+                if isinstance(value, RawSQL):
+                    value = _evaluate_metadata_merge(stored.get(field), value)
                 stored[field] = deepcopy(value)
                 setattr(call, field, deepcopy(value))
             return 1
@@ -215,6 +234,10 @@ def claimed_prompt_chat(monkeypatch):
     # catalog sees no custom rows and one synthetic workspace credential.
     no_custom_models = CustomAIModel.objects.none()
     monkeypatch.setattr(CustomAIModel.objects, "get_queryset", lambda: no_custom_models)
+    # The scoped custom-model lookup reads through the unscoped manager.
+    monkeypatch.setattr(
+        CustomAIModel.no_workspace_objects, "get_queryset", lambda: no_custom_models
+    )
     # Shaped like a saved ApiKey row, including the provider it was saved for.
     key = SimpleNamespace(provider="openai", key="fixture", actual_key="fixture")
 
@@ -227,7 +250,9 @@ def claimed_prompt_chat(monkeypatch):
             "workspace__is_active": True,
             "workspace__deleted": False,
         }
-        return SimpleNamespace(first=lambda: key)
+        rows = SimpleNamespace(first=lambda: key)
+        rows.order_by = lambda *fields: rows
+        return rows
 
     monkeypatch.setattr(ApiKey.objects, "filter", workspace_key)
 

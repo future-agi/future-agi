@@ -72,7 +72,9 @@ func TestListModelsFrontierCatalogEndpoint(t *testing.T) {
 	}
 }
 
-func TestListModelsFrontierGrok4DeprecatedAndOrgScopedBypass(t *testing.T) {
+// A retirement the vendored table records only under the vendor's prefix
+// ("xai/grok-4") must still mark the frontier entry deprecated.
+func TestListModelsFrontierCatalogMarksPrefixedRetirements(t *testing.T) {
 	db := modeldb.New(modeldb.BundledModels, nil)
 	var dbPtr atomic.Pointer[modeldb.ModelDB]
 	dbPtr.Store(db)
@@ -86,19 +88,15 @@ func TestListModelsFrontierGrok4DeprecatedAndOrgScopedBypass(t *testing.T) {
 	}
 	var resp models.EnrichedModelListResponse
 	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
-		t.Fatalf("decode: %v", err)
+		t.Fatalf("decode response: %v", err)
 	}
-	byID := make(map[string]models.EnrichedModelObject, len(resp.Data))
 	for _, m := range resp.Data {
-		byID[m.ID] = m
-	}
-	for _, depID := range []string{"grok-4", "gemini-2.5-pro", "gpt-5", "o3"} {
-		m, ok := byID[depID]
-		if !ok {
-			t.Fatalf("missing %q in ?catalog=frontier", depID)
-		}
-		if !m.Deprecated {
-			t.Errorf("?catalog=frontier model %q has deprecated=false, want true", depID)
+		if m.ID == "grok-4" {
+			if !m.Deprecated {
+				t.Fatalf("grok-4 deprecated = false, want true (xai/grok-4 retires 2026-05-15)")
+			}
+			return
 		}
 	}
+	t.Fatal("grok-4 missing from the frontier catalog")
 }

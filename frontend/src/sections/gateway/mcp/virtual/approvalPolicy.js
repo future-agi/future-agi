@@ -1,3 +1,5 @@
+import { globMatch } from "./virtualServers";
+
 export function approvalForm(policy) {
   return {
     require: policy?.require || "none",
@@ -8,7 +10,7 @@ export function approvalForm(policy) {
 }
 
 export function approvalPatch(form) {
-  if (!["none", "listed", "write", "destructive"].includes(form.require)) {
+  if (!["none", "listed", "destructive"].includes(form.require)) {
     throw new Error("Choose when approval is required.");
   }
   if (form.require === "none") return { require: "none" };
@@ -44,129 +46,80 @@ export function approvalPatch(form) {
   };
 }
 
-function matchesPattern(pattern, name) {
-  if (!pattern || !name) return false;
-  if (pattern === name) return true;
-  if (pattern.endsWith("/*")) {
-    return name.startsWith(pattern.slice(0, -1));
+// The gateway's approval decision for one tool (approval_bindings.go,
+// approvalRequired), so the drawer can show it before save. A tool's
+// readOnlyHint and destructiveHint=false count only when its server is
+// marked trusted_annotations; on any other server every tool waits for
+// approval under "write" and "destructive", read-only tools included.
+// tool: { names, annotations }, where names are the names a "listed"
+// pattern may match.
+export function classifyToolApproval({ policy, tool, serverTrusted = false }) {
+  const require = policy?.require || "none";
+  if (require === "none") {
+    return { requiresApproval: false, kind: "none", label: "No approval" };
   }
-  return false;
-}
-
-/**
- * Mirrors gateway approval_bindings.go effective approval decision so the UI
- * previews accurately before save. Upstream readOnlyHint annotations are only
- * trusted when serverTrustedAnnotations is true.
- */
-export function classifyToolApproval({
-  policy,
-  tool,
-  serverTrustedAnnotations = false,
-}) {
-  const requireMode = policy?.require || "none";
-  if (requireMode === "none") {
-    return {
-      requiresApproval: false,
-      classification: "read",
-      label: "No approval",
-      reason: "Approvals are disabled for this virtual server.",
-    };
-  }
-
-  if (requireMode === "listed") {
+  if (require === "listed") {
     const patterns = Array.isArray(policy?.tools) ? policy.tools : [];
-    const toolNames = [tool?.fullName, tool?.name].filter(Boolean);
-    const matched = patterns.some((pat) =>
-      toolNames.some((n) => matchesPattern(pat, n)),
+    const names = (tool?.names || []).filter(Boolean);
+    const listed = patterns.some((pattern) =>
+      names.some((name) => globMatch(pattern, name)),
     );
-    return matched
-      ? {
-          requiresApproval: true,
-          classification: "listed",
-          label: "Needs approval",
-          reason: "Matches the selected approval tool patterns.",
-        }
-      : {
-          requiresApproval: false,
-          classification: "read",
-          label: "No approval",
-          reason: "Not matched by the selected approval tool patterns.",
-        };
+    return listed
+      ? { requiresApproval: true, kind: "listed", label: "Needs approval" }
+      : { requiresApproval: false, kind: "none", label: "No approval" };
   }
-
-  const annotations = tool?.annotations || {};
-  const isDestructive = annotations.destructiveHint === true;
-  const isReadOnly = annotations.readOnlyHint === true;
-  const explicitlyNonDestructive = annotations.destructiveHint === false;
-  const trusted = Boolean(serverTrustedAnnotations);
-
-  if (isDestructive) {
+  if (require !== "write" && require !== "destructive") {
     return {
       requiresApproval: true,
-      classification: "destructive",
+      kind: "unknown",
+      label: "Needs approval (unknown policy)",
+    };
+  }
+  const hints =
+    tool?.annotations && typeof tool.annotations === "object"
+      ? tool.annotations
+      : {};
+  if (hints.destructiveHint === true) {
+    return {
+      requiresApproval: true,
+      kind: "destructive",
       label: "Needs approval (destructive)",
-      reason: "Marked destructiveHint=true.",
     };
   }
-
-  if (!trusted) {
-    if (isReadOnly) {
-      return {
-        requiresApproval: true,
-        classification: "unreviewed_read",
-        label: "Needs approval (unreviewed server)",
-        reason:
-          "Marked readOnlyHint=true, but this server does not have trusted annotations enabled.",
-      };
-    }
+  if (serverTrusted !== true) {
+    const readOnly = hints.readOnlyHint === true;
     return {
       requiresApproval: true,
-      classification: requireMode === "write" ? "write" : "destructive",
-      label: "Needs approval (unreviewed server)",
-      reason: "Server annotations are not trusted.",
+      kind: readOnly ? "unreviewed-read" : "unreviewed",
+      label: readOnly
+        ? "Needs approval (read-only, unreviewed server)"
+        : "Needs approval (unreviewed server)",
     };
   }
-
-  if (isReadOnly) {
+  if (hints.readOnlyHint === true) {
     return {
       requiresApproval: false,
-      classification: "read",
-      label: "Read-only (no approval)",
-      reason: "Verified readOnlyHint=true on a trusted-annotations server.",
+      kind: "read",
+      label: "No approval (read-only)",
     };
   }
-
-  if (requireMode === "write") {
+  if (require === "write") {
     return {
       requiresApproval: true,
-      classification: "write",
+      kind: "write",
       label: "Needs approval (write)",
-      reason: "Non-read-only tools require approval under the write policy.",
     };
   }
-
-  if (requireMode === "destructive") {
-    if (explicitlyNonDestructive) {
-      return {
-        requiresApproval: false,
-        classification: "write",
-        label: "No approval",
-        reason: "Marked destructiveHint=false on a trusted-annotations server.",
-      };
-    }
+  if (hints.destructiveHint === false) {
     return {
-      requiresApproval: true,
-      classification: "destructive",
-      label: "Needs approval (destructive default)",
-      reason:
-        "Missing destructiveHint defaults to destructive until explicitly declared false.",
+      requiresApproval: false,
+      kind: "write",
+      label: "No approval (not destructive)",
     };
   }
-
   return {
     requiresApproval: true,
-    classification: "write",
-    label: "Needs approval",
-    reason: "Unsupported approval mode.",
+    kind: "destructive",
+    label: "Needs approval (no destructive hint)",
   };
 }

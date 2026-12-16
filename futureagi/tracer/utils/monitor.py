@@ -13,13 +13,14 @@ from django.db.models import DurationField, ExpressionWrapper, F, Q
 from django.db.models.functions import Now
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
-from slack_sdk.webhook import WebhookClient
+from opentelemetry.instrumentation.utils import suppress_http_instrumentation
 
 from tfc.routers import force_primary
 from tfc.temporal import temporal_activity
 from tfc.utils.email import email_helper
 from tfc.utils.email_unsubscribe import MONITOR_ALERTS
 from tfc.utils.error_codes import get_error_message
+from tfc.utils.redaction import http_client_span_url_scope
 from tfc.utils.webhook_delivery import post_webhook
 from tracer.models.custom_eval_config import CustomEvalConfig, EvalOutputType
 from tracer.models.monitor import (
@@ -31,6 +32,7 @@ from tracer.models.monitor import (
     UserAlertMonitorLog,
 )
 from tracer.services.clickhouse.query_service import AnalyticsQueryService
+from tracer.validators import validate_slack_webhook_url
 
 logger = structlog.get_logger(__name__)
 
@@ -125,10 +127,7 @@ def get_interval_kind(monitor: UserAlertMonitor) -> str:
     """Calendar bucket kind for the monitor's frequency (Trunc parity)."""
     interval = timedelta(minutes=monitor.alert_frequency)
 
-    if monitor.metric_type in (
-        MonitorMetricTypeChoices.DAILY_TOKENS_SPENT,
-        MonitorMetricTypeChoices.DAILY_COST,
-    ):
+    if monitor.metric_type == MonitorMetricTypeChoices.DAILY_TOKENS_SPENT:
         interval = timedelta(days=1)
     elif monitor.metric_type == MonitorMetricTypeChoices.MONTHLY_TOKENS_SPENT:
         interval = timedelta(days=30)
@@ -184,10 +183,14 @@ def _send_slack_notification(
     monitor: UserAlertMonitor, message: str, alert_type: str
 ) -> None:
     """Sends a Slack notification for an alert."""
-    if not monitor.slack_webhook_url:
+    url = monitor.slack_webhook_url
+    if not url:
         return
-
-    webhook = WebhookClient(monitor.slack_webhook_url)
+    try:
+        validate_slack_webhook_url(url)
+    except DjangoValidationError:
+        logger.warning("monitor_slack_destination_invalid", monitor_id=str(monitor.id))
+        return
 
     title = f"[{alert_type.upper()}] Alert Triggered: {monitor.name}"
 
@@ -212,14 +215,22 @@ def _send_slack_notification(
         )
 
     try:
-        webhook.send(blocks=blocks)
-        logger.info(f"Sent {alert_type} Slack notification for monitor {monitor.id}")
-    except Exception as e:
-        # Broad on purpose: network errors are not SlackApiError, and an escape
-        # here would retry the whole task and double-fire the alert.
-        logger.error(
-            f"Failed to send {alert_type} Slack notification for monitor {monitor.id}: {e}"
-        )
+        # The path carries a Slack token; keep it out of HTTP spans and errors.
+        with (
+            suppress_http_instrumentation(),
+            http_client_span_url_scope(redact_path=True),
+        ):
+            post_webhook(
+                url,
+                json={"blocks": blocks},
+                headers={"Content-Type": "application/json"},
+                timeout=30,
+                expected_status=200,
+            )
+        logger.info("monitor_slack_sent", monitor_id=str(monitor.id))
+    except Exception:  # noqa: BLE001 - best-effort; error text can carry the URL
+        # Best effort: a delivery failure must not retry the whole alert.
+        logger.error("monitor_slack_failed", monitor_id=str(monitor.id))
 
 
 def _send_webhook_notification(
@@ -411,10 +422,7 @@ def _get_metric_value(
 
     # DAILY/MONTHLY are trailing windows regardless of alert_frequency.
     ch_start = start_time
-    if metric_type in (
-        MonitorMetricTypeChoices.DAILY_TOKENS_SPENT,
-        MonitorMetricTypeChoices.DAILY_COST,
-    ):
+    if metric_type == MonitorMetricTypeChoices.DAILY_TOKENS_SPENT:
         ch_start = end_time - timedelta(days=1)
     elif metric_type == MonitorMetricTypeChoices.MONTHLY_TOKENS_SPENT:
         ch_start = end_time - timedelta(days=30)

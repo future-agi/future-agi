@@ -15,7 +15,7 @@ const verifyInteger = z.preprocess(
     return isNaN(parsedValue) ? undefined : parsedValue;
   },
   z
-    .number({ required_error: "Number is required." })
+    .number({ error: "Number is required." })
     .min(0, "At least one digit required")
     .int({
       message:
@@ -31,7 +31,7 @@ const verifyFloat = z.preprocess(
     return isNaN(parsedValue) ? undefined : parsedValue; // Accepts both integers and floats
   },
   z
-    .number({ required_error: "Number is required." })
+    .number({ error: "Number is required." })
     .min(0, "At least one digit required"),
 );
 
@@ -82,7 +82,7 @@ const EditFlotInteger = ({
       return true;
     } catch (err) {
       const errorMessage =
-        err?.errors?.[0]?.message || err?.message || "Invalid value.";
+        err?.issues?.[0]?.message || err?.message || "Invalid value.";
       setError(errorMessage);
       return false;
     }

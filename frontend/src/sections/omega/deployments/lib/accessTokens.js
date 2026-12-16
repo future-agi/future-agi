@@ -6,19 +6,34 @@
 
 const held = new Map();
 const listeners = new Set();
+// Bumped on sign-out. A reply that left before sign-out and arrives after it
+// belongs to the previous session: its token is dropped, never held.
+let sessionEpoch = 0;
 
 const notify = () => listeners.forEach((listener) => listener());
 const known = (value) =>
   value === undefined || value === null || value === "" ? null : String(value);
 
 /**
+ * The session a request starts in. Pass it to keepAccessToken with the reply,
+ * so a token minted for a session that has since signed out is not kept.
+ */
+export function accessTokenSession() {
+  return sessionEpoch;
+}
+
+/**
  * Take the token out of a detail reply; returns the detail without it.
  * Optional `identity` (`{ userId, organizationId }`) binds the token to the
  * active user and organization so another signed-in identity cannot read it.
+ * Optional `session` (from accessTokenSession() when the request started)
+ * drops the token when sign-out ran while the request was in flight; the
+ * detail still comes back without it.
  */
-export function keepAccessToken(detail, identity = {}) {
+export function keepAccessToken(detail, identity = {}, session = sessionEpoch) {
   if (!detail || typeof detail !== "object") return detail;
   const { accessToken, ...rest } = detail;
+  if (session !== sessionEpoch) return rest;
   if (typeof accessToken === "string" && accessToken && rest.id) {
     held.set(rest.id, {
       token: accessToken,
@@ -47,8 +62,12 @@ export function forgetAccessToken(id) {
   if (held.delete(id)) notify();
 }
 
-/** Drop every held deployment access token (called on sign-out). */
+/**
+ * Drop every held deployment access token and end the session, so a reply
+ * still in flight cannot hold one afterwards (called on sign-out).
+ */
 export function forgetAllAccessTokens() {
+  sessionEpoch += 1;
   if (held.size === 0) return;
   held.clear();
   notify();

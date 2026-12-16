@@ -52,6 +52,9 @@ from tracer.services.simulation_recordings import (
     trace_evidence_key,
 )
 from tracer.tests._base_list_parity import filters, old_session_builder
+from tracer.tests.test_recording_evidence_sql_equivalence import (
+    _legacy_evidence_aliases_sql,
+)
 from tracer.tests.test_session_list_bounded_view import (
     _builder_class_mock,
     _view_and_request,
@@ -413,6 +416,76 @@ def test_session_statements_read_every_row_and_bound_time_only_to_derive_keys():
         assert set(params["candidate_session_ids"]) <= {first, second}
     # Both statements over the same sessions have one text.
     assert statements[0][0] == statements[1][0]
+
+
+def test_staged_session_cells_match_legacy_evidence(store):
+    project = str(uuid.uuid4())
+    first, second = _sessions(2)
+    linked = store.trace(project, first)
+    plain = store.trace(project, second)
+    document = json.dumps({"call_execution_id": str(uuid.uuid4())})
+    store._insert(
+        project,
+        first,
+        linked,
+        span="child-",
+        parent="root-0",
+        count=1,
+        strings={"metadata": "\n" + json.dumps("\t" + document)},
+    )
+    query = session_trace_evidence_query(
+        project_id=project,
+        project_ids=None,
+        filters=_window(),
+        candidates=[(project, first), (project, second)],
+    )
+    cells = [SessionCell(first, REST_BUCKET), SessionCell(second, REST_BUCKET)]
+    prefix, params = query._cells_prefix(cells)
+    aggregates = simulation_recordings.evidence_aggregates_sql(
+        simulation_recordings.EVIDENCE_CAP
+    )
+    # Freeze the former grouped read against the same cell identities.
+    legacy_sql = f"""{prefix}
+        SELECT
+            ev_read.ev_project_id AS ev_project_id,
+            ev_read.ev_trace_id AS ev_trace_id,
+            ev_read.evidence_rows AS evidence_rows,
+            ev_read.evidence AS evidence,
+            ev_named.ev_cell_bucket AS ev_bucket,
+            ev_named.ev_cell_sessions AS ev_sessions
+        FROM (
+            WITH {_legacy_evidence_aliases_sql()}
+            SELECT
+                project_id,
+                trace_id,
+                toString(project_id) AS ev_project_id,
+                trace_id AS ev_trace_id,
+                {aggregates}
+            {query._key_rows_sql()}
+        ) AS ev_read
+        INNER JOIN ev_cell_keys AS ev_named
+            ON ev_read.project_id = ev_named.project_id
+            AND ev_read.trace_id = ev_named.trace_id"""  # noqa: S608
+    settings = simulation_recordings.evidence_statement_settings(2)
+
+    def read(sql, bindings):
+        rows = store.execute(sql, bindings, settings, WALL_MS)
+        assert len(rows) == 2
+        return {
+            row["ev_trace_id"]: (
+                row["ev_project_id"],
+                row["evidence_rows"],
+                sorted(row["evidence"]),
+                row["ev_bucket"],
+                sorted(row["ev_sessions"]),
+            )
+            for row in rows
+        }
+
+    expected = read(legacy_sql, params)
+    assert expected[linked][1] == 1 and expected[linked][-1] == [first]
+    assert expected[plain][1] == 0 and expected[plain][-1] == [second]
+    assert read(*query.cells(cells)) == expected
 
 
 # --- I11: the statements never depend on the builder the view holds -------------

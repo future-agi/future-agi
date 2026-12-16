@@ -48,7 +48,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	}
 
 	msg := TextMessage("user", text)
-	client := NewClientWithEgress(agent, p.registry.Egress())
+	client := NewClient(agent)
 
 	task, err := client.SendMessage(ctx, msg)
 	if err != nil {

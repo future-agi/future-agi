@@ -21,6 +21,7 @@ from typing import Any
 
 import structlog
 
+from tracer.services.clickhouse.application_read_policy import application_read_context
 from tracer.services.clickhouse.query_service import AnalyticsQueryService
 from tracer.services.clickhouse.v2 import get_reader
 from tracer.services.clickhouse.v2.span_reader import CHSpan
@@ -34,7 +35,7 @@ logger = structlog.get_logger(__name__)
 # without a separate PG Trace read.
 _SPAN_COLS = (
     "toString(id) AS span_id",
-    "toString(trace_id) AS trace_id",
+    "trace_id",
     "parent_span_id",
     "name",
     "observation_type",
@@ -107,17 +108,31 @@ def _ids_list(trace_ids: Iterable[str]) -> list[str]:
 # raw-SQL reads share it instead of opening a fresh HTTP client per query.
 _analytics = AnalyticsQueryService()
 
-# Per-query CH timeout for the agent's aggregation reads (ms).
-_READ_TIMEOUT_MS = 10000
+# Server-side ClickHouse max_execution_time cap (ms) for cluster_rca reads.
+# Passed as server_execution_cap_ms (while timeout_ms stays for legacy executor
+# compatibility) so ClickHouse bounds statement execution directly, not only
+# the client socket wall and memory ceiling.
+_READ_EXECUTION_CAP_MS = 10000
+_READ_TIMEOUT_MS = _READ_EXECUTION_CAP_MS
 
 
-def _execute_read(query: str, params: dict) -> list:
+def _execute_read(
+    query: str,
+    params: dict,
+    *,
+    server_execution_cap_ms: int = _READ_EXECUTION_CAP_MS,
+) -> list:
     # Route through AnalyticsQueryService (pooled clickhouse-driver). It returns
     # column-keyed dicts; re-tuple in driver column order so the positional
     # consumers in this file keep working unchanged. clickhouse-driver binds a
     # list directly for ``IN %(x)s``, so no tuple normalization is needed.
     try:
-        result = _analytics.execute_ch_query(query, params, timeout_ms=_READ_TIMEOUT_MS)
+        result = _analytics.execute_ch_query(
+            query,
+            params,
+            timeout_ms=_READ_TIMEOUT_MS,
+            server_execution_cap_ms=server_execution_cap_ms,
+        )
         cols = result.columns or []
         return [tuple(row[c] for c in cols) for row in result.data]
     except Exception as e:
@@ -136,11 +151,12 @@ def spans_for_trace(project_id: str, trace_id: str) -> list[dict[str, Any]]:
     # Delegate to the canonical CHSpanReader (v2, FINAL-deduped, project-scoped)
     # instead of a parallel raw-SQL read; alias CHSpan → the agent dict shape.
     try:
-        reader = get_reader()
-        try:
-            spans = reader.list_by_trace(str(trace_id), project_id=str(project_id))
-        finally:
-            reader.close()
+        with application_read_context(execution_cap_ms=_READ_EXECUTION_CAP_MS):
+            reader = get_reader()
+            try:
+                spans = reader.list_by_trace(str(trace_id), project_id=str(project_id))
+            finally:
+                reader.close()
     except Exception as e:
         logger.warning("cluster_rca_ch_span_read_failed", error=str(e))
         return []
@@ -149,15 +165,16 @@ def spans_for_trace(project_id: str, trace_id: str) -> list[dict[str, Any]]:
 
 def read_span(project_id: str, span_id: str) -> dict[str, Any] | None:
     """One span by id, or None if absent / CH unavailable. Delegates to the
-    canonical CHSpanReader (v2, FINAL-deduped, project-scoped)."""
+    canonical CHSpanReader (v2, version-deduped, project-scoped)."""
     if not span_id:
         return None
     try:
-        reader = get_reader()
-        try:
-            span = reader.get(str(span_id), project_id=str(project_id))
-        finally:
-            reader.close()
+        with application_read_context(execution_cap_ms=_READ_EXECUTION_CAP_MS):
+            reader = get_reader()
+            try:
+                span = reader.get(str(span_id), project_id=str(project_id))
+            finally:
+                reader.close()
     except Exception as e:
         logger.warning("cluster_rca_ch_span_read_failed", error=str(e))
         return None
@@ -217,12 +234,12 @@ def list_spans_in_traces(
     cols = ", ".join(query_cols)
     base = (
         "FROM spans WHERE project_id = %(pid)s AND is_deleted = 0 "
-        "AND toString(trace_id) IN %(tids)s"
+        "AND trace_id IN %(tids)s"
     )
     params = {"pid": str(project_id), "tids": ids, "limit": limit, "offset": offset}
     page = _rows_to_dicts(
         _execute_read(
-            f"SELECT {cols} {base} ORDER BY trace_id, start_time "
+            f"SELECT {cols} {base} ORDER BY trace_id, spans.start_time "
             "LIMIT 1 BY id LIMIT %(limit)s OFFSET %(offset)s",
             params,
         ),
@@ -264,9 +281,9 @@ def search_spans_in_traces(
         SELECT {cols}
         FROM spans
         WHERE project_id = %(pid)s AND is_deleted = 0
-          AND toString(trace_id) IN %(tids)s
+          AND trace_id IN %(tids)s
           AND {text_pred}
-        ORDER BY trace_id, start_time
+        ORDER BY trace_id, spans.start_time
         LIMIT 1 BY id
         LIMIT %(limit)s
     """
@@ -303,7 +320,7 @@ def aggregate_span_field(
             SELECT id, {field}
             FROM spans
             WHERE project_id = %(pid)s AND is_deleted = 0
-              AND toString(trace_id) IN %(tids)s
+              AND trace_id IN %(tids)s
               {extra_pred}
             LIMIT 1 BY id
         )
@@ -343,7 +360,7 @@ def trace_roots(project_id: str, trace_ids: Iterable[str]) -> dict[str, dict[str
                        status, start_time, id
                 FROM spans
                 WHERE project_id = %(pid)s AND is_deleted = 0
-                  AND toString(trace_id) IN %(tids)s
+                  AND trace_id IN %(tids)s
                 LIMIT 1 BY id
             )
             GROUP BY trace_id
@@ -399,7 +416,7 @@ def trace_roots(project_id: str, trace_ids: Iterable[str]) -> dict[str, dict[str
                        item_scope_id, payload_encoding, payload_envelope
                 FROM spans
                 WHERE project_id = %(pid)s AND is_deleted = 0
-                  AND toString(trace_id) IN %(tids)s
+                  AND trace_id IN %(tids)s
                 LIMIT 1 BY id
             )
             GROUP BY trace_id
@@ -455,10 +472,10 @@ def aggregate_trace_field(
     query = f"""
         SELECT k, uniqExact(trace_id) AS c
         FROM (
-            SELECT toString(trace_id) AS trace_id, {field} AS k, id
+            SELECT trace_id, {field} AS k, id
             FROM spans
             WHERE project_id = %(pid)s AND is_deleted = 0
-              AND toString(trace_id) IN %(tids)s
+              AND trace_id IN %(tids)s
             LIMIT 1 BY id
         )
         GROUP BY k ORDER BY c DESC
@@ -487,7 +504,7 @@ def timeline_trace_counts(
             FROM (
                 SELECT trace_id, start_time, id FROM spans
                 WHERE project_id = %(pid)s AND is_deleted = 0
-                  AND toString(trace_id) IN %(tids)s
+                  AND trace_id IN %(tids)s
                 LIMIT 1 BY id
             )
             GROUP BY trace_id
@@ -509,7 +526,7 @@ def search_trace_ids(
         SELECT DISTINCT toString(trace_id)
         FROM spans
         WHERE project_id = %(pid)s AND is_deleted = 0
-          AND toString(trace_id) IN %(tids)s
+          AND trace_id IN %(tids)s
           AND (positionCaseInsensitive(input, %(q)s) > 0
             OR positionCaseInsensitive(output, %(q)s) > 0
             OR positionCaseInsensitive(name, %(q)s) > 0)
@@ -531,7 +548,7 @@ def distinct_sessions(project_id: str, trace_ids: Iterable[str]) -> list[str]:
         SELECT DISTINCT toString(trace_session_id)
         FROM spans
         WHERE project_id = %(pid)s AND is_deleted = 0
-          AND toString(trace_id) IN %(tids)s
+          AND trace_id IN %(tids)s
           AND trace_session_id IS NOT NULL
           AND toString(trace_session_id) != ''
     """
@@ -663,7 +680,7 @@ def error_messages_in_traces(
             SELECT id, status_message
             FROM spans
             WHERE project_id = %(pid)s AND is_deleted = 0
-              AND toString(trace_id) IN %(tids)s
+              AND trace_id IN %(tids)s
               AND status = 'ERROR'
               AND notEmpty(ifNull(status_message, ''))
             LIMIT 1 BY id

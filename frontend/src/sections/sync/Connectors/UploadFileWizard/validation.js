@@ -4,14 +4,12 @@ export const MappingValidationSchema = z
   .object({
     conversationId: z
       .string({
-        invalid_type_error: "Conversation ID column name is required",
-        required_error: "Conversation ID column name is required",
+        error: "Conversation ID column name is required",
       })
       .min(1, "Conversation ID column name is required"),
     timestamp: z
       .string({
-        invalid_type_error: "Timestamp column name is required",
-        required_error: "Timestamp column name is required",
+        error: "Timestamp column name is required",
       })
       .min(1, "Timestamp column name is required"),
     prompt: z.array(

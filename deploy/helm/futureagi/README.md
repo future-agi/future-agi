@@ -1072,6 +1072,7 @@ puts back the target revision's copy), reading them back on every upgrade:
 | `AGENTCC_ADMIN_TOKEN` | the gateway's admin API and control-plane sync | as above |
 | `PROPERTY_CATALOG_API_PASSWORD`, `PROPERTY_CATALOG_CONSUMER_PASSWORD` | ClickHouse users of the observed-attribute index (the API reads it, fi-collector writes it) | the bootstrap job resets them |
 | `AGENTCC_WEBHOOK_SECRET` | the gateway sends its request logs to the backend with it | the gateway's request logs are refused until it and the backend restart |
+| `CODE_EXECUTOR_API_TOKEN` | bearer token code-executor requires on every run; the backend and workers send it | code evals are refused until code-executor and the pods that call it restart |
 | `GATEWAY_POOL_MASTER_KEY` | encrypts the gateway's Connected Accounts vault | stored gateway vault entries cannot be decrypted until rehydrated or reconnected |
 
 Bundled datastores get generated passwords in the same Secret. A bundled
@@ -1082,8 +1083,10 @@ To manage the application keys yourself (required with Argo CD),
 create a Secret with all eight keys and set `secrets.existingSecret`
 (`secrets.agentccWebhookSecret` and `secrets.gatewayPoolMasterKey`, when set,
 take the place of `AGENTCC_WEBHOOK_SECRET` and `GATEWAY_POOL_MASTER_KEY`).
-Moving an existing install over? Copy the values out of `<release>-secrets`
-first: new keys sign everyone out and cannot decrypt stored credentials.
+Add `CODE_EXECUTOR_API_TOKEN` to it too: the pods start without it, but
+code-executor then refuses every code eval. Moving an existing install over?
+Copy the values out of `<release>-secrets` first: new keys sign everyone out
+and cannot decrypt stored credentials.
 
 ```sh
 kubectl -n futureagi create secret generic futureagi-app \
@@ -1094,7 +1097,8 @@ kubectl -n futureagi create secret generic futureagi-app \
   --from-literal=PROPERTY_CATALOG_API_PASSWORD="$(openssl rand -hex 16)" \
   --from-literal=PROPERTY_CATALOG_CONSUMER_PASSWORD="$(openssl rand -hex 16)" \
   --from-literal=AGENTCC_WEBHOOK_SECRET="$(openssl rand -hex 24)" \
-  --from-literal=GATEWAY_POOL_MASTER_KEY="$(python3 -c 'import base64,os;print(base64.urlsafe_b64encode(os.urandom(32)).decode())')"
+  --from-literal=GATEWAY_POOL_MASTER_KEY="$(python3 -c 'import base64,os;print(base64.urlsafe_b64encode(os.urandom(32)).decode())')" \
+  --from-literal=CODE_EXECUTOR_API_TOKEN="$(openssl rand -hex 32)"
 ```
 
 Every other credential also takes an existing Secret: `postgres`,
@@ -1491,6 +1495,7 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `config.otel` | `false` | [OTEL_ENABLED] export the platform's own traces over OpenTelemetry (configure OTEL_* in `config.extraEnv`). |
 | `config.usageEvents` | `false` | [USAGE_EVENTS_ENABLED] billing usage events on the Redis stream usage:events, from the backend, workers and fi-collector. Only for installs that run the usage consumer (Future AGI Cloud): anywhere else nothing drains the stream and it fills Redis. |
 | `config.cdcMode` | `"outbox"` | [FI_CDC_MODE] Postgres to ClickHouse change data capture. `outbox`: triggers plus a drain in the Temporal workers (no PeerDB). `off` removes it (Observe views then miss relational data). |
+| `config.hostedSandboxMaxConcurrent` | `80` | [ALK_HOSTED_SANDBOX_MAX_CONCURRENT] platform-wide concurrent hosted sandbox limit across all backend and worker pods (backed by shared Redis leases). `0` disables the cap. |
 | `config.email.mailgunSenderDomain` | `""` | [MAILGUN_SENDER_DOMAIN]. Email stays off until `secrets.mailgunApiKey` is set too; invites then return a link to share yourself. |
 | `config.email.fromEmail` | `""` | [DEFAULT_FROM_EMAIL] sender of every app email (invites, password resets). Empty: `Future AGI <noreply@<mailgunSenderDomain>>`. |
 | `config.email.replyTo` | `""` | [DEFAULT_REPLY_TO_EMAIL] Reply-To of app emails. Empty: no Reply-To header, so replies go to the sender. |
@@ -1607,7 +1612,7 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `redis.bundled.image.tag` | `"7.4.11-alpine"` | Tag of the bundled Redis image: an exact 7.x release. |
 | `redis.bundled.image.digest` | `""` | Digest pinned after the tag; wins over the chart's own pin. Empty: the default tag above runs pinned to the digest the chart was tested with (while `image.pinDigests` is on), and any other tag or repository runs by tag. |
 | `redis.bundled.maxmemory` | `"384mb"` | Redis `maxmemory`; keep it below the memory limit. |
-| `redis.bundled.maxmemoryPolicy` | `"volatile-lru"` | Redis `maxmemory-policy`. volatile-lru evicts only keys with a TTL (cache entries), never locks or state. |
+| `redis.bundled.maxmemoryPolicy` | `"noeviction"` | Redis `maxmemory-policy`. noeviction preserves gateway auth, quota, and budget state under memory pressure. |
 | `redis.bundled.persistence.enabled` | `true` | Keep an append-only file on a volume. Without it a restart drops cache, locks and in-flight state (the app recovers). Install-time only. |
 | `redis.bundled.persistence.size` | `"2Gi"` | Size of the data volume. Install-time only (see "Install-time settings" in README.md). |
 | `redis.bundled.persistence.storageClass` | `""` | StorageClass of the data volume. Empty: `global.storageClass`, else the cluster default. Install-time only. |
@@ -1890,7 +1895,7 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `codeExecutor.image.pullPolicy` | `""` | Pull policy. Empty: `image.pullPolicy`. |
 | `codeExecutor.replicas` | `1` | Replicas. |
 | `codeExecutor.resources` | see values.yaml | Resources of each sandbox pod. |
-| `codeExecutor.allowInternetEgress` | `true` | With `networkPolicy.enabled`: let eval code reach the internet (every private, link-local and metadata range stays blocked). `false` blocks all egress but DNS. |
+| `codeExecutor.allowInternetEgress` | `false` | Let eval code share the pod network and (with `networkPolicy.enabled`) reach the public internet (private, link-local and metadata ranges stay blocked). `false` (default) isolates each nsjail run in its own network namespace and blocks non-DNS egress. |
 | `codeExecutor.extraEnv` | `{}` | Extra environment variables, as `NAME: value`. |
 | `codeExecutor.podAnnotations` | `{}` | Pod annotations. |
 | `codeExecutor.podLabels` | `{}` | Extra pod labels. |

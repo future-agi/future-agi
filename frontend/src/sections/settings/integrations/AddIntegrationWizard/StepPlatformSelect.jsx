@@ -1,13 +1,11 @@
 import PropTypes from "prop-types";
-import { Box, Typography, useTheme } from "@mui/material";
+import { Box, Chip, Typography, useTheme } from "@mui/material";
 import Section from "src/components/section";
 import PlatformLogo from "../PlatformLogo";
-import { INSTALL_FLOWS } from "../constants";
-import useOfferedPlatforms from "../useOfferedPlatforms";
+import { INSTALL_FLOWS, PLATFORMS } from "../constants";
 
 export default function StepPlatformSelect({ data, onUpdate, onNext, onSelectInstall }) {
   const theme = useTheme();
-  const offeredPlatforms = useOfferedPlatforms();
 
   const handleSelect = (platformId) => {
     if (INSTALL_FLOWS[platformId]) {
@@ -30,12 +28,14 @@ export default function StepPlatformSelect({ data, onUpdate, onNext, onSelectIns
         Select the platform you want to connect
       </Typography>
 
-      {offeredPlatforms.map((platform) => (
+      {PLATFORMS.map((platform) => (
         <Section
           key={platform.id}
           variant="panel"
+          disabled={!platform.available}
           onClick={() => handleSelect(platform.id)}
           sx={{
+            opacity: platform.available ? 1 : 0.5,
             borderColor:
               data.platform === platform.id ? "text.primary" : "divider",
             display: "flex",
@@ -55,7 +55,9 @@ export default function StepPlatformSelect({ data, onUpdate, onNext, onSelectIns
               >
                 {platform.name}
               </Typography>
-
+              {!platform.available && (
+                <Chip label="Coming Soon" size="small" variant="outlined" />
+              )}
             </Box>
             <Typography sx={{ typography: "s2", color: "text.tertiary" }}>
               {platform.wizardDescription || platform.description}

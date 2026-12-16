@@ -2911,8 +2911,13 @@ class TestTestExecutionRuntimeContracts:
         call_metadata_before = dict(call_execution.call_metadata or {})
         metadata_before = dict(test_execution.execution_metadata or {})
 
+        manager = (
+            failing_write.all_objects
+            if failing_write is TestExecution
+            else failing_write.objects
+        )
         with patch.object(
-            failing_write.objects,
+            manager,
             "bulk_update",
             side_effect=OperationalError("statement timeout"),
         ):

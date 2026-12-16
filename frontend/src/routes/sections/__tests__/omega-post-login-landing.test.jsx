@@ -39,7 +39,11 @@ vi.mock("@tanstack/react-query", async (orig) => {
   const actual = await orig();
   return {
     ...actual,
-    useQuery: () => ({ data: { mode: "ee" }, isLoading: false, isSuccess: true }),
+    useQuery: () => ({
+      data: { mode: "ee" },
+      isLoading: false,
+      isSuccess: true,
+    }),
   };
 });
 
