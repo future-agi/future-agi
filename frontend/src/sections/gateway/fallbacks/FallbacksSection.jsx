@@ -343,7 +343,7 @@ const ModelTimeoutsEditor = ({ timeouts, onChange, models }) => {
           No model-specific timeouts. Gateway defaults apply.
         </Typography>
       )}
-      <Stack direction="row" spacing={1} alignItems="center">
+      <Stack direction="row" spacing={1} alignItems="flex-end">
         <TextField
           select
           size="small"
@@ -366,10 +366,12 @@ const ModelTimeoutsEditor = ({ timeouts, onChange, models }) => {
           label="Timeout"
           sx={{ width: 140 }}
         />
-        <Button variant="outlined"
+        <Button
+          variant="outlined"
           size="small"
           onClick={handleAdd}
           disabled={!newModel || !newTimeout.trim()}
+          sx={{ height: 32, flexShrink: 0 }}
         >
           Add
         </Button>
@@ -684,7 +686,7 @@ const FallbacksSection = () => {
           onToggle={(v) => updateNested("failover", "enabled", v)}
         >
           <Stack spacing={2}>
-            <Grid container spacing={2}>
+            <Grid container spacing={2} alignItems="flex-end">
               <Grid item xs={12} sm={4}>
                 <TextField
                   label="Max Attempts"
@@ -724,6 +726,7 @@ const FallbacksSection = () => {
               </Grid>
               <Grid item xs={12} sm={4}>
                 <FormControlLabel
+                  sx={{ height: 32 }}
                   control={
                     <Switch
                       size="small"
