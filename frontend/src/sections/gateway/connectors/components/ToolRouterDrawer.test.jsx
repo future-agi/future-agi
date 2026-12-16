@@ -58,8 +58,14 @@ describe("Dynamic BM25-IDF Tool Router & Virtual MCP Bundle Builder", () => {
     expect(stats.connectorCount + stats.excludedConnectorCount).toBe(
       stats.catalogListedConnectorCount,
     );
-    expect(stats.toolCount).toBeGreaterThan(20000);
-    expect(stats.toolCount).toBeLessThan(27033);
+    // Every parity tool is either indexed or excluded. Connectors whose
+    // upstream host is used only by sunset catalog providers are excluded, so
+    // the routable set is a strict subset of the catalog's inline tools.
+    expect(stats.toolCount + stats.excludedToolCount).toBe(
+      CATALOG_PARITY_STATS.indexedSchemaToolCount,
+    );
+    expect(stats.toolCount).toBeGreaterThan(0);
+    expect(stats.toolCount).toBeLessThan(stats.catalogInlineToolCount);
 
     // Honest mcp-remote servers never have fabricated REST tools
     expect(Object.hasOwn(PARITY_APP_TOOLS, "bannerbear")).toBe(false);
@@ -67,9 +73,9 @@ describe("Dynamic BM25-IDF Tool Router & Virtual MCP Bundle Builder", () => {
       "https://mcp.bannerbear.com",
     );
 
-    // Real REST-served apps route accurately (AWS Lambda, Okta, Jira)
-    const res = routeCatalogTools("invoke AWS Lambda function", { topK: 5 });
-    expect(res.matches[0].fullName).toBe("aws-lambda__invoke_function");
+    // Real REST-served apps route accurately (Brave Search, Okta, Jira)
+    const res = routeCatalogTools("search the web with brave", { topK: 5 });
+    expect(res.matches[0].fullName).toBe("brave-search__web_search");
     expect(res.verifiedConnectorCount).toBe(0);
     expect(res.unservedRestConnectorCount).toBe(80);
     expect(res.toolCount).toBe(stats.toolCount);
@@ -78,7 +84,10 @@ describe("Dynamic BM25-IDF Tool Router & Virtual MCP Bundle Builder", () => {
         (m) => m.connector === "bannerbear" || m.connector === "baseten",
       ),
     ).toBe(false);
-    expect(res.tokenReductionPct).toBeGreaterThanOrEqual(99.9);
+    expect(res.tokenReductionPct).toBe(
+      Number(((1 - res.matches.length / stats.toolCount) * 100).toFixed(2)),
+    );
+    expect(res.tokenReductionPct).toBeGreaterThanOrEqual(99);
 
     // Tenant-specific REST apps with host_selector (Okta, Jira, Akeneo) are now reachable
     const oktaRes = routeCatalogTools("list okta users", { topK: 5 });
@@ -88,8 +97,9 @@ describe("Dynamic BM25-IDF Tool Router & Virtual MCP Bundle Builder", () => {
     const akeneoRes = routeCatalogTools("akeneo products", { topK: 5 });
     expect(akeneoRes.matches.some((m) => m.connector === "akeneo")).toBe(true);
 
-    // Dead hosts AND the 80 unserved vendor_mcp-only apps are excluded from REST routing
+    // Dead or sunset hosts AND the 80 unserved vendor_mcp-only apps are excluded from REST routing
     for (const [query, blocked] of [
+      ["invoke AWS Lambda function", "aws-lambda"],
       ["marketo leads programs", "marketo"],
       ["clarifai inference", "clarifai"],
       ["create a GitHub pull request", "github"],

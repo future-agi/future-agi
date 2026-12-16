@@ -380,7 +380,10 @@ describe("model API request recipes", () => {
     expect(screen.getByText(/using your submitted request/i)).toBeInTheDocument();
     expect(requestCode()).toContain("Submitted prompt");
     expect(requestCode()).toContain('"temperature": 0');
-    expect(requestCode()).toMatch(/^curl -N /);
+    // With no personal key filled, the snippet opens with the key hint and
+    // the streaming curl command follows on the next line.
+    expect(requestCode().split("\n")[0]).toMatch(/^# Export AGENTCC_API_KEY /);
+    expect(requestCode().split("\n")[1]).toMatch(/^curl -N /);
     await userEvent.click(screen.getByRole("button", { name: "Python" }));
     expect(requestCode()).toContain("stream=True");
     expect(requestCode()).toContain("max_tokens=42");
