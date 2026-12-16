@@ -286,18 +286,80 @@ def check_collision_error(guardrails, path="guardrails"):
     return " ".join(reasons) or None
 
 
-_GATEWAY_ACTIONS = frozenset({"block", "warn", "log"})
+_GATEWAY_ACTIONS = frozenset({"block", "redact", "warn", "log"})
+
+# The checks that can rewrite a request (the gateway's InputRemediator checks).
+# On any other check the gateway runs a redact action as log.
+REDACT_CHECKS = frozenset({"pii-detection", "secret-detection", "keyword-blocklist"})
 
 
-def gateway_check_action(action):
+def can_redact(name):
+    """Whether the gateway can run the redact action for the check ``name``."""
+    return isinstance(name, str) and canonical_check_name(name) in REDACT_CHECKS
+
+
+def gateway_check_action(action, name=None):
     """The action the gateway runs for a pushed ``action`` value.
 
-    The gateway reads exactly block, warn or log; a missing, empty, unknown or
-    differently cased value runs as log.
+    The gateway reads exactly block, redact, warn or log; a missing, empty,
+    unknown or differently cased value runs as log. Redact runs only on a
+    check that can rewrite the request (``REDACT_CHECKS``); given the check
+    ``name`` of any other check, it is reported as the log it runs as.
     """
-    if isinstance(action, str) and action in _GATEWAY_ACTIONS:
-        return action
-    return "log"
+    if not isinstance(action, str) or action not in _GATEWAY_ACTIONS:
+        return "log"
+    if action == "redact" and name is not None and not can_redact(name):
+        return "log"
+    return action
+
+
+def redact_check_error(name, entry, path):
+    """Reason one check entry asks to redact when it cannot, or None.
+
+    The gateway would run such a check as log and forward the raw text, so a
+    save refuses it. A check turned off is not refused.
+    """
+    if (
+        isinstance(entry, dict)
+        and entry.get("action") == "redact"
+        and entry.get("enabled", True) is not False
+        and not can_redact(name)
+    ):
+        return (
+            f"{path}: the check '{name}' cannot redact content; only "
+            "pii-detection, secret-detection and keyword-blocklist can. "
+            "Choose block, warn or log."
+        )
+    return None
+
+
+def redact_action_error(guardrails, path="guardrails"):
+    """Reason a guardrails section asks a check that cannot redact to redact.
+
+    ``guardrails`` is an org guardrails section: a checks map, a checks list
+    or a rules list.
+    """
+    if not isinstance(guardrails, dict):
+        return None
+    for section in ("checks", "rules"):
+        entries = guardrails.get(section)
+        where = f"{path}.{section}"
+        if isinstance(entries, dict):
+            located = [
+                (name, entry, f"{where}.{name}") for name, entry in entries.items()
+            ]
+        elif isinstance(entries, list):
+            located = [
+                (entry.get("name"), entry, f"{where}[{index}]")
+                for index, entry in enumerate(entries)
+                if isinstance(entry, dict)
+            ]
+        else:
+            continue
+        for name, entry, at in located:
+            if reason := redact_check_error(name, entry, at):
+                return reason
+    return None
 
 
 def runtime_check_actions(guardrails):
@@ -312,7 +374,7 @@ def runtime_check_actions(guardrails):
     checks = guardrails.get("checks")
     if isinstance(checks, dict) and checks:
         return {
-            name: gateway_check_action(entry.get("action"))
+            name: gateway_check_action(entry.get("action"), name)
             for name, entry in checks.items()
             if isinstance(name, str) and isinstance(entry, dict)
         }
@@ -325,7 +387,7 @@ def runtime_check_actions(guardrails):
         return {}
     return {
         entry["name"]: gateway_check_action(
-            entry["action"] if "action" in entry else "block"
+            entry["action"] if "action" in entry else "block", entry["name"]
         )
         for entry in entries
         if isinstance(entry, dict) and isinstance(entry.get("name"), str)
@@ -636,13 +698,30 @@ def _mask_check_config(config: Any) -> Any:
     ``restore_guardrail_config_secrets``). Legacy ``[[key, value]]`` pairs
     lists are masked the same way; every save path refuses them.
     """
+    from agentcc.services.org_config_secrets import (
+        _is_headers_name,
+        _is_url_field,
+        mask_url,
+    )
+
     if isinstance(config, dict):
         masked: dict[Any, Any] = {}
         for key, value in config.items():
-            if isinstance(value, (dict, list)):
+            if _is_headers_name(key) and isinstance(value, dict):
+                masked[key] = {
+                    h_name: (
+                        _GUARDRAIL_ENCRYPTED_SENTINEL
+                        if _has_secret_value(h_name, h_val)
+                        else h_val
+                    )
+                    for h_name, h_val in value.items()
+                }
+            elif isinstance(value, (dict, list)):
                 masked[key] = _mask_check_config(value)
             elif _is_guardrail_secret_key(key) and _has_secret_value(key, value):
                 masked[key] = _GUARDRAIL_ENCRYPTED_SENTINEL
+            elif _is_url_field(key) and isinstance(value, str) and value:
+                masked[key] = mask_url(value)
             else:
                 masked[key] = value
         return masked
@@ -760,6 +839,20 @@ def _restore_config(
         saved = stored if isinstance(stored, dict) else {}
         for key, value in config.items():
             child = f"{path}.{key}"
+            from agentcc.services.org_config_secrets import _is_headers_name
+
+            if _is_headers_name(key) and isinstance(value, dict):
+                saved_headers = saved.get(key)
+                saved_headers = saved_headers if isinstance(saved_headers, dict) else {}
+                for h_name, h_val in list(value.items()):
+                    if h_val != _GUARDRAIL_ENCRYPTED_SENTINEL:
+                        continue
+                    stored_h = saved_headers.get(h_name)
+                    if _has_secret_value(h_name, stored_h):
+                        value[h_name] = stored_h
+                    else:
+                        unresolved.append(f"{child}.{h_name}")
+                continue
             if isinstance(value, (dict, list)):
                 _restore_config(
                     value,
@@ -769,6 +862,21 @@ def _restore_config(
                     blob_restores=blob_restores,
                     top=False,
                 )
+                continue
+            from agentcc.services.org_config_secrets import (
+                _is_headers_name,
+                _is_url_field,
+                mask_url,
+            )
+
+            if _is_url_field(key) and isinstance(value, str):
+                stored_url = saved.get(key)
+                if (
+                    isinstance(stored_url, str)
+                    and stored_url
+                    and value == mask_url(stored_url)
+                ):
+                    config[key] = stored_url
                 continue
             if value != _GUARDRAIL_ENCRYPTED_SENTINEL or not (
                 _is_guardrail_secret_key(key)
@@ -865,6 +973,9 @@ def restore_guardrail_config_secrets(
         if not isinstance(policies, list):
             continue
         saved = stored.get(field)
+        if not isinstance(saved, list):
+            alt_field = "keyPolicies" if field == "key_policies" else "key_policies"
+            saved = stored.get(alt_field)
         saved = saved if isinstance(saved, list) else []
         saved_by_id = {
             policy["id"]: policy

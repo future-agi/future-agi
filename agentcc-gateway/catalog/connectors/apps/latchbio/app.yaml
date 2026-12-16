@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "latchbio"
-version: "1.0.0"
+version: "1.0.1"
 name: "LatchBio"
 description: "Launch cloud bioinformatics workflows, Latch Data buckets, and scRNA tables on LatchBio."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.latch.bio/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.latch.bio/"
