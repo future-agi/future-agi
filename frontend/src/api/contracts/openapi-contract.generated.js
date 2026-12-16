@@ -174481,6 +174481,23 @@ export const OPENAPI_CONTRACT = Object.freeze({
           minLength: 1,
           "x-nullable": true,
         },
+        training_run: {
+          title: "Training run",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        round: {
+          title: "Round",
+          type: "integer",
+          "x-nullable": true,
+        },
+        checkpoint: {
+          title: "Checkpoint",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
         opened_at: {
           title: "Opened at",
           type: "string",
