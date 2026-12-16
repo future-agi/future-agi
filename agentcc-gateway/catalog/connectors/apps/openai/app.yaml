@@ -1,0 +1,23 @@
+schema: "connector-manifest/v1#app"
+id: openai
+version: 1.0.0
+name: OpenAI
+description: "Read OpenAI models, files, batches, fine-tuning jobs and vector stores."
+vendor:
+  name: OpenAI
+  domains: [openai.com]
+  githubOrgs: [openai]
+eeCategory: data
+group: other
+categories: [ai, data]
+tags: [llm, ai-platform]
+docsUrl: https://platform.openai.com/docs/api-reference
+defaultProvider: futureagi-rest
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://platform.openai.com/docs/api-reference/authentication
+    fetchedAt: 2026-11-19
+  - fact: vendor.githubOrgs
+    url: https://github.com/openai/openai-openapi
+    fetchedAt: 2026-11-19

@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "labguru"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/labguru/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-API-Key"
+      secret: true
+      label: "Labguru API key"
+      help: "API credential from your Labguru developer settings."
+      helpUrl: "https://help.labguru.com/en/articles/2246041"
+  verify:
+    tool: "list_lab_experiments"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://help.labguru.com/en/articles/2246041"
+    format: "openapi-3"
+    sha256: "5a33d3cf880c59c2cec9b3c58fbd444ba5292462d595a04941e8e0b5583420af"
+    licence: "Vendor API specification at labguru.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://help.labguru.com/en/articles/2246041"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

@@ -8,13 +8,28 @@ from unittest.mock import MagicMock
 import httpx
 import pytest
 from django.utils import timezone
+from rest_framework.permissions import IsAuthenticated
 from rest_framework.test import APIRequestFactory, force_authenticate
 
 from accounts.models.organization import Organization
 from accounts.models.user import User
+from accounts.models.workspace import Workspace
+from agentcc import permissions
 from agentcc.services import config_push
 from agentcc.services.gateway_client import GatewayClient
 from agentcc.views import gateway
+
+
+@pytest.fixture(autouse=True)
+def _any_signed_in_user_may_probe(monkeypatch):
+    """These probe tests sign in an unsaved user with no organization role.
+
+    The role a probe needs is covered in test_gateway_writes_require_non_viewer.py;
+    here the setting asks only for a signed-in user, so no database is read.
+    """
+    monkeypatch.setattr(
+        permissions, "GATEWAY_SETTINGS_WRITE_PERMISSION", IsAuthenticated
+    )
 
 
 @pytest.mark.unit
@@ -52,6 +67,8 @@ def test_gateway_reports_probe_completion_time(monkeypatch, action, outcome):
         providers = MagicMock()
         providers.count.return_value = 0
         providers.__iter__.return_value = iter([])
+        # The workspace scope narrows the same rows.
+        providers.filter.return_value = providers
         return providers
 
     monkeypatch.setattr(
@@ -63,6 +80,10 @@ def test_gateway_reports_probe_completion_time(monkeypatch, action, outcome):
     method = "post" if action == "health_check" else "get"
     request = getattr(factory, method)("/agentcc/gateways/default/", {}, format="json")
     request.organization = Organization(name="Probe timestamp test")
+    # As authentication leaves it: the provider reads are scoped to a workspace.
+    request.workspace = Workspace(
+        name="Probe timestamp test", organization=request.organization
+    )
     force_authenticate(request, user=User(email="health-check@example.test"))
     view = gateway.AgentccGatewayViewSet.as_view({method: action})
     response = view(request, **({"pk": "default"} if action != "list" else {}))
@@ -120,6 +141,8 @@ def _stub_providers(monkeypatch):
     providers = MagicMock()
     providers.count.return_value = 0
     providers.__iter__.return_value = iter([])
+    # The workspace scope narrows the same rows.
+    providers.filter.return_value = providers
     monkeypatch.setattr(
         gateway.AgentccProviderCredential.no_workspace_objects,
         "filter",
@@ -141,6 +164,10 @@ def _post_health_check():
         "/agentcc/gateways/default/health_check/", {}, format="json"
     )
     request.organization = Organization(name="Health check test")
+    # As authentication leaves it: the provider reads are scoped to a workspace.
+    request.workspace = Workspace(
+        name="Health check test", organization=request.organization
+    )
     force_authenticate(request, user=User(email="health-check@example.test"))
     response = gateway.AgentccGatewayViewSet.as_view({"post": "health_check"})(
         request, pk="default"

@@ -1,0 +1,571 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.buildbuddy.io/docs/api/",
+    "sha256": "43798ccc8748302a799c2a104468db491693da8edf11cbeae2bdb9821df2462c"
+  },
+  "tools": [
+    {
+      "name": "list_bb_invocations",
+      "title": "List BuildBuddy bb invocations",
+      "description": "Retrieve a paginated list of bb invocations from BuildBuddy.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/invocations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bb invocations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.buildbuddy.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bb_invocation",
+      "title": "Get BuildBuddy bb invocation",
+      "description": "Fetch full details for one BuildBuddy bb invocation by invocation_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/invocations/{invocation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "invocation_id": {
+            "type": "string",
+            "description": "BuildBuddy bb invocation identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.buildbuddy.io",
+        "required": [
+          "invocation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_bb_invocation",
+      "title": "Delete BuildBuddy bb invocation",
+      "description": "Permanently delete a bb invocation from BuildBuddy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/invocations/{invocation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "invocation_id": {
+            "type": "string",
+            "description": "BuildBuddy bb invocation identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.buildbuddy.io",
+        "required": [
+          "invocation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bb_targets",
+      "title": "List BuildBuddy bb targets",
+      "description": "Retrieve a paginated list of bb targets from BuildBuddy.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/invocations/{invocation_id}/targets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "invocation_id": {
+            "type": "string",
+            "description": "Bazel invocation UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bb targets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.buildbuddy.io",
+        "required": [
+          "invocation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bb_target",
+      "title": "Get BuildBuddy bb target",
+      "description": "Fetch full details for one BuildBuddy bb target by target_label.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/invocations/{invocation_id}/targets/{target_label}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "invocation_id": {
+            "type": "string",
+            "description": "Bazel invocation UUID"
+          },
+          "target_label": {
+            "type": "string",
+            "description": "BuildBuddy bb target identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.buildbuddy.io",
+        "required": [
+          "invocation_id",
+          "target_label"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bb_workflows",
+      "title": "List BuildBuddy bb workflows",
+      "description": "Retrieve a paginated list of bb workflows from BuildBuddy.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/workflows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bb workflows per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.buildbuddy.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bb_workflow",
+      "title": "Get BuildBuddy bb workflow",
+      "description": "Fetch full details for one BuildBuddy bb workflow by workflow_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/workflows/{workflow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workflow_id": {
+            "type": "string",
+            "description": "BuildBuddy bb workflow identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.buildbuddy.io",
+        "required": [
+          "workflow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bb_workflow",
+      "title": "Create BuildBuddy bb workflow",
+      "description": "Create a new bb workflow record in BuildBuddy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/workflows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repo_url": {
+            "type": "string",
+            "description": "Git repository URL"
+          },
+          "name": {
+            "type": "string",
+            "description": "Workflow label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.buildbuddy.io",
+        "required": [
+          "repo_url",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_bb_workflow",
+      "title": "Delete BuildBuddy bb workflow",
+      "description": "Permanently delete a bb workflow from BuildBuddy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/workflows/{workflow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workflow_id": {
+            "type": "string",
+            "description": "BuildBuddy bb workflow identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.buildbuddy.io",
+        "required": [
+          "workflow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bb_api_keys",
+      "title": "List BuildBuddy bb api keys",
+      "description": "Retrieve a paginated list of bb api keys from BuildBuddy.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/api-keys"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bb api keys per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.buildbuddy.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bb_api_key",
+      "title": "Create BuildBuddy bb api key",
+      "description": "Create a new bb api key record in BuildBuddy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/api-keys"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string",
+            "description": "RBE/cache key label"
+          },
+          "capabilities": {
+            "type": "array",
+            "description": "CACHE_WRITE or CAS_WRITE",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.buildbuddy.io",
+        "required": [
+          "label",
+          "capabilities"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_bb_api_key",
+      "title": "Delete BuildBuddy bb api key",
+      "description": "Permanently delete a bb api key from BuildBuddy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/api-keys/{key_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "key_id": {
+            "type": "string",
+            "description": "BuildBuddy bb api key identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.buildbuddy.io",
+        "required": [
+          "key_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "execute_bb_workflow",
+      "title": "Execute BuildBuddy Bazel workflow",
+      "description": "Trigger a remote Bazel build and test workflow on BuildBuddy runners.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/ExecuteWorkflow"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workflow_id": {
+            "type": "string",
+            "description": "Workflow ID"
+          },
+          "action_names": {
+            "type": "array",
+            "description": "Named actions to run",
+            "items": {
+              "type": "string"
+            }
+          },
+          "branch": {
+            "type": "string",
+            "description": "Git branch"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.buildbuddy.io",
+        "required": [
+          "workflow_id",
+          "action_names",
+          "branch"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_bb_action_logs",
+      "title": "Fetch BuildBuddy build logs",
+      "description": "Retrieve streamed stdout and stderr for a Bazel invocation.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/GetLog"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "invocation_id": {
+            "type": "string",
+            "description": "Invocation UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.buildbuddy.io",
+        "required": [
+          "invocation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_bb_cache_score",
+      "title": "Fetch BuildBuddy cache scorecard",
+      "description": "Analyze CAS/AC remote cache hit ratios and slowest build actions.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/GetCacheScoreCard"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "invocation_id": {
+            "type": "string",
+            "description": "Invocation UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.buildbuddy.io",
+        "required": [
+          "invocation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_bb_test_outputs",
+      "title": "Fetch BuildBuddy test artifacts",
+      "description": "Retrieve undeclared test outputs and XML logs for a Bazel target.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/GetFile"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "uri": {
+            "type": "string",
+            "description": "ByteStream artifact URI"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.buildbuddy.io",
+        "required": [
+          "uri"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

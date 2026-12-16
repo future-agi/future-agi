@@ -1,11 +1,9 @@
-import os
 from datetime import datetime, timedelta
 from uuid import uuid4
 
 import pytest
 from clickhouse_connect.driver.binding import finalize_query
 
-from conftest import _FORWARDED_CH_PORTS, UnsafeClickHouseTestTarget
 from tracer.services.clickhouse.query_builders.session_list import (
     SessionListQueryBuilder,
 )
@@ -193,43 +191,15 @@ def test_bounded_surfaces_apply_attribute_nullness_at_target_grain(
         assert "FROM matching_scalar_traces" not in query
 
 
-def _local_ch25_client():
-    host = os.environ.get("CH25_HOST", "127.0.0.1")
-    if host not in {"127.0.0.1", "localhost", "::1"}:
-        pytest.skip("physical-version proof is restricted to local ClickHouse")
-    # The caller issues DDL: refuse a port an operator forwards a shared
-    # ClickHouse onto before any socket is opened.
-    port = int(os.environ.get("CH25_NATIVE_PORT", "29010"))
-    if port in _FORWARDED_CH_PORTS:
-        raise UnsafeClickHouseTestTarget(
-            f"Refusing ClickHouse test statements on forwarded port {port}."
-        )
-    try:
-        from clickhouse_driver import Client
-
-        client = Client(
-            host=host,
-            port=port,
-            user=os.environ.get("CH25_USER", "default"),
-            password=os.environ.get("CH25_PASSWORD", ""),
-            database="default",
-            connect_timeout=2,
-            send_receive_timeout=10,
-        )
-        client.execute("SELECT 1")
-    except Exception as exc:
-        pytest.skip(f"local ClickHouse is unavailable: {exc!r}")
-    return client
-
-
 @pytest.mark.integration
 def test_trace_attribute_nullness_replays_versions_and_tombstones():
+    # The shared opener reaches only a loopback or proven CI sidecar
+    # ClickHouse, and drops the owned database on exit.
+    from conftest import _ch_test_native_client, _ch_test_owned_database
     from tracer.services.clickhouse.v2.query_builders.filters import (
         ClickHouseFilterBuilderV2,
     )
 
-    client = _local_ch25_client()
-    database = f"test_span_attr_null_rmt_{uuid4().hex}"
     project_id = str(uuid4())
     started_at = datetime(2026, 8, 25, 12)
     traces = {
@@ -238,9 +208,10 @@ def test_trace_attribute_nullness_replays_versions_and_tombstones():
         "added": (0, 1),
     }
 
-    try:
-        client.execute(f"CREATE DATABASE {database}")
-        client.execute(f"USE {database}")
+    with (
+        _ch_test_owned_database("test_span_attr_null_rmt_") as database,
+        _ch_test_native_client(database=database, send_receive_timeout=10) as client,
+    ):
         client.execute(
             """
             CREATE TABLE spans
@@ -330,9 +301,6 @@ def test_trace_attribute_nullness_replays_versions_and_tombstones():
                     },
                 )[0][0]
                 assert result == expected[expected_index]
-    finally:
-        client.execute("USE default")
-        client.execute(f"DROP DATABASE IF EXISTS {database}")
 
 
 @pytest.mark.unit

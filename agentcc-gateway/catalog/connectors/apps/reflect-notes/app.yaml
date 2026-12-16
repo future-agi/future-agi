@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "reflect-notes"
+version: "1.0.0"
+name: "Reflect Notes"
+description: "Encrypted networked notes synced with calendars, daily journals, and backlinks."
+vendor:
+  name: "Reflect App"
+  domains:
+    - "reflect.app"
+    - "reflect.academy"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "notes"
+  - "pkm"
+  - "meeting-notes"
+tags:
+  - "reflect"
+  - "daily-notes"
+  - "backlinks"
+  - "calendar"
+docsUrl: "https://reflect.academy"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://reflect.academy"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

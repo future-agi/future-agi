@@ -16,6 +16,7 @@ from __future__ import annotations
 import uuid
 from typing import Any, NamedTuple
 
+from django.db import transaction
 from django.db.models import Exists, OuterRef, Q
 from temporalio.exceptions import ApplicationError
 
@@ -26,6 +27,7 @@ from model_hub.models.develop_dataset import Cell, Column, Dataset
 from tfc.routers import force_primary
 from tfc.utils.base_viewset import no_rows_q, withholds_workspace_rows
 from tracer.models.project import Project
+from tracer.services.clickhouse.v2.span_reader import ConflictingSpanOwnerError
 
 SCOPE_VERSION = 1
 DENIED_ERROR_TYPE = "DatasetExportDenied"
@@ -199,31 +201,28 @@ def verify_export_scope(
 
 
 def is_export_refusal(error: BaseException) -> bool:
-    """Whether ``error`` is the refusal ``verify_export_scope`` raises."""
-    return isinstance(error, ApplicationError) and error.type == DENIED_ERROR_TYPE
+    """Whether ``error`` is a non-retryable export refusal."""
+    return (
+        isinstance(error, ApplicationError) and error.type == DENIED_ERROR_TYPE
+    ) or isinstance(error, ConflictingSpanOwnerError)
 
 
 def mark_refused_export_columns_failed(
     column_span_mapping_data: Any, *, dataset_id: Any, org_id: Any
 ) -> int:
-    """Set the Failed status on the columns a refused export maps span fields
-    into that hold no rows yet, so the refusal shows on the dataset. Returns
-    how many changed.
+    """Set the Failed status on the columns a refused export owns, so the
+    refusal shows on the dataset. Returns how many changed.
 
-    A column holds a row once it has a live cell, whatever that cell's status,
-    on a live row: an export writes each row with its cells in one
-    transaction. Every column the export created starts with none, as does an
-    existing column no row has reached, so those are marked. A column that
-    already holds rows, from an earlier export or any other writer, keeps its
-    status; so does a column this export created that an earlier chunk of the
-    same export has already filled. The refusal then shows only in the job's
-    failure (``refused_export_failure``).
+    When mappings carry ``created_by_export``, only columns flagged as created
+    by this export (``created_by_export is True``) are marked Failed, even if
+    an earlier chunk of the same export already populated cells in them;
+    pre-existing columns (``created_by_export is False``) are left unchanged.
 
-    Only the status of those columns changes, only from Completed, and only
-    for columns of the payload's dataset in the payload's organization. An
-    existing dataset's other columns, and a column in any other state (such
-    as one another job is running), are left alone. No row or cell is
-    written, and a payload whose ids do not parse changes nothing.
+    For legacy payloads that omit ``created_by_export``, falls back to marking
+    mapped Completed columns that hold no live rows yet.
+
+    The update runs under the dataset row's ``FOR NO KEY UPDATE`` lock so a
+    concurrent valid export cannot observe an unlocked status flip.
     """
     dataset_pk = _as_uuid(dataset_id)
     organization_pk = _as_uuid(org_id)
@@ -231,25 +230,49 @@ def mark_refused_export_columns_failed(
         return 0
     if not isinstance(column_span_mapping_data, list):
         return 0
-    column_pks = {
-        _as_uuid(mapping.get("column_id"))
+    dict_mappings = [
+        mapping
         for mapping in column_span_mapping_data
         if isinstance(mapping, dict) and mapping.get("span_field")
-    }
+    ]
+    if not dict_mappings:
+        return 0
+    has_ownership_flags = any(
+        "created_by_export" in mapping for mapping in dict_mappings
+    )
+    if has_ownership_flags:
+        column_pks = {
+            _as_uuid(mapping.get("column_id"))
+            for mapping in dict_mappings
+            if mapping.get("created_by_export") is True
+        }
+    else:
+        column_pks = {_as_uuid(mapping.get("column_id")) for mapping in dict_mappings}
     column_pks.discard(None)
     if not column_pks:
         return 0
-    holds_a_row = Cell.no_workspace_objects.filter(
-        column_id=OuterRef("pk"), row__deleted=False
-    )
-    columns = Column.no_workspace_objects.using("default").filter(
-        ~Exists(holds_a_row),
-        pk__in=column_pks,
-        dataset_id=dataset_pk,
-        dataset__organization_id=organization_pk,
-        status=StatusType.COMPLETED.value,
-    )
-    return columns.update(status=StatusType.FAILED.value)
+
+    with transaction.atomic(using="default"):
+        list(
+            Dataset.no_workspace_objects.using("default")
+            .select_for_update(no_key=True)
+            .filter(pk=dataset_pk, organization_id=organization_pk)
+            .values("pk")
+        )
+        filters: list[Any] = []
+        if not has_ownership_flags:
+            holds_a_row = Cell.no_workspace_objects.filter(
+                column_id=OuterRef("pk"), row__deleted=False
+            )
+            filters.append(~Exists(holds_a_row))
+        columns = Column.no_workspace_objects.using("default").filter(
+            *filters,
+            pk__in=column_pks,
+            dataset_id=dataset_pk,
+            dataset__organization_id=organization_pk,
+            status=StatusType.COMPLETED.value,
+        )
+        return columns.update(status=StatusType.FAILED.value)
 
 
 def refused_export_failure(
@@ -261,9 +284,12 @@ def refused_export_failure(
     target dataset and how many of its mapped columns were marked Failed
     (None when that mark could not be written). Ids and a count only, never a
     span or cell value; a dataset id that does not parse is recorded as None."""
-    details = error.details if isinstance(error, ApplicationError) else ()
-    first = details[0] if details else None
-    reason = first.get("reason") if isinstance(first, dict) else None
+    if isinstance(error, ConflictingSpanOwnerError):
+        reason: Any = "conflicting_span_owner"
+    else:
+        details = error.details if isinstance(error, ApplicationError) else ()
+        first = details[0] if details else None
+        reason = first.get("reason") if isinstance(first, dict) else None
     dataset_pk = _as_uuid(dataset_id)
     return _denied(
         str(reason),

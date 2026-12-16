@@ -59,6 +59,7 @@ _LIVE_MODULES = (
     "tracer/tests/test_ch25_typed_json_roundtrip.py",
     "tracer/tests/test_continuous_arrival_pager_ch25.py",
     "tracer/tests/test_eval_status_reads_ch25.py",
+    "tracer/tests/test_exact_attribute_detail.py",
     "tracer/tests/test_hourly_aggregate_state_exactness_ch25.py",
     "tracer/tests/test_json_numeric_canonical_band_ch25.py",
     "tracer/tests/test_openrouter_broadcast_list_rollups_ch25.py",
@@ -67,6 +68,7 @@ _LIVE_MODULES = (
     "tracer/tests/test_hourly_aggregate_state_route_live_ch.py",
     "tracer/tests/test_session_user_candidate_reads.py",
     "tracer/tests/test_session_user_scalar_fused_roots.py",
+    "tracer/tests/test_span_attribute_null_target_grain.py",
     "tracer/tests/test_trace_classifier_rmt_identity_ch25.py",
     "tracer/tests/test_trace_session_ch_query.py",
     "tracer/tests/test_user_graph_latest_state_ch25.py",
@@ -78,12 +80,6 @@ _LIVE_MODULES = (
 )
 # Live modules that hand the guarded port to an app client reading CH_PORT.
 _APP_CLIENT_LIVE_MODULES = ("model_hub/tests/test_ground_truth_ch_isolation.py",)
-# Local-only proofs with their own non-forwarded default port. CI never names
-# one, so they skip there; they must still refuse a forwarded port first.
-_LOCAL_DEFAULT_PORT_MODULES = (
-    "tracer/tests/test_exact_attribute_detail.py",
-    "tracer/tests/test_span_attribute_null_target_grain.py",
-)
 
 
 class _RecordingClient:
@@ -470,15 +466,3 @@ def test_app_client_module_takes_its_port_from_the_guard(module):
     proof = source.index("_open_ch_test_native_client(")
     assert proof < source.index("_ch_test_native_port()")
     assert proof < source.index("ClickHouseVectorDB()")
-
-
-@pytest.mark.parametrize("module", _LOCAL_DEFAULT_PORT_MODULES)
-def test_local_default_port_module_refuses_forwarded_ports_first(module):
-    source = (_FUTUREAGI / module).read_text()
-
-    assert not re.search(r"\b(19010|19000|19001|19002|1823[0-2])\b", source)
-    assert not re.search(r"port=int\(", source)
-    refusal = source.index("if port in _FORWARDED_CH_PORTS:")
-    clients = [m.start() for m in re.finditer(r"(?<!\w)Client\(", source)]
-    assert clients
-    assert all(refusal < start for start in clients)

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "depot-dev"
+version: "1.0.0"
+name: "Depot"
+description: "Accelerate Docker image builds and manage Depot BuildKit projects, caches, and build tokens."
+vendor:
+  name: "Depot Technologies"
+  domains:
+    - "depot.dev"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "build-systems"
+  - "containers"
+  - "ci-cd"
+tags:
+  - "depot"
+  - "docker-build"
+  - "buildkit"
+  - "github-runners"
+docsUrl: "https://depot.dev/docs/api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://depot.dev/docs/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

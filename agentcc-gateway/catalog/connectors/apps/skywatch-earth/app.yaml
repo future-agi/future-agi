@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "skywatch-earth"
+version: "1.0.0"
+name: "SkyWatch EarthCache"
+description: "Automate recurring multispectral satellite pipelines and archive imagery delivery via SkyWatch."
+vendor:
+  name: "SkyWatch"
+  domains:
+    - "skywatch.com"
+    - "skywatch.co"
+eeCategory: "research"
+group: "other"
+categories:
+  - "satellite"
+  - "earth-observation"
+  - "agriculture"
+tags:
+  - "skywatch"
+  - "earthcache"
+  - "pipelines"
+  - "multispectral"
+docsUrl: "https://docs.skywatch.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.skywatch.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
