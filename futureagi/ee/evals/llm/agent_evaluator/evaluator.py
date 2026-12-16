@@ -90,6 +90,29 @@ from model_hub.utils.ground_truth_retrieval import GT_CALIBRATION_INSTRUCTION
 # worker also owns a cancellable wall-clock deadline for the whole agent run.
 AGENT_RUN_TIMEOUT_SECONDS = 2 * MANAGED_STREAM_TIMEOUT_SECONDS + MAX_RETRY_AFTER_SECONDS
 
+# Wall-clock budget for one Protect check, all gateway attempts included.
+# Guardrails sit in a request path, so they fail fast instead of stacking
+# client, SDK and gateway retries. Override with PROTECT_TIMEOUT_SECONDS.
+DEFAULT_PROTECT_TIMEOUT_SECONDS = 20.0
+
+
+def _protect_timeout_seconds() -> float:
+    """The configured Protect budget, or the default for an unusable value."""
+    from django.conf import settings
+    from django.core.exceptions import ImproperlyConfigured
+
+    try:
+        raw = getattr(settings, "PROTECT_TIMEOUT_SECONDS", None)
+    except ImproperlyConfigured:
+        raw = None
+    try:
+        value = float(raw) if raw is not None else DEFAULT_PROTECT_TIMEOUT_SECONDS
+    except (TypeError, ValueError):
+        return DEFAULT_PROTECT_TIMEOUT_SECONDS
+    if not math.isfinite(value) or value <= 0:
+        return DEFAULT_PROTECT_TIMEOUT_SECONDS
+    return value
+
 
 def _extract_gateway_diagnostics(exc: BaseException | None) -> dict:
     """Pull gateway request_id / resolved model / status / body off any
@@ -461,6 +484,7 @@ def _build_openai_media_blocks(
     url_to_key: dict | None = None,
     strict_audio: bool = False,
     kept_media: dict | None = None,
+    organization_id: object = None,
 ) -> list:
     """Download detected media URLs and emit OpenAI-compatible content
     blocks. One shape for every caller — any model-specific shaping
@@ -477,9 +501,8 @@ def _build_openai_media_blocks(
         return []
     import base64 as _base64
     import re as _re
-    from urllib.request import Request as _Request
-    from urllib.request import urlopen as _urlopen
 
+    from agentic_eval.core.utils.functions import read_media_url
     from tfc.utils.media_url_redaction import redact_media_error, redact_media_url
 
     media_types = url_media_types or {}
@@ -511,19 +534,20 @@ def _build_openai_media_blocks(
             # Popped so the raw body is not held after its block is built.
             kept = kept_media.pop(img_url, None) if kept_media else None
             if kept is not None:
-                raw_bytes, header = kept
+                body, header = kept
+                content_type = (
+                    header if header is not None else "application/octet-stream"
+                )
             else:
-                req = _Request(url, headers={"User-Agent": "FutureAGI-EvalAgent/1.0"})
-                resp = _urlopen(req, timeout=30)
-                raw_bytes = resp.read()
-                header = resp.headers.get("Content-Type")
-            b64_data = _base64.b64encode(raw_bytes).decode("utf-8")
-            content_type = (
-                (header if header is not None else "application/octet-stream")
-                .split(";")[0]
-                .strip()
-                .lower()
-            )
+                # A URL into the platform's own bucket is read by key for this
+                # organization; any other URL goes through the URL guard.
+                body, content_type = read_media_url(
+                    url,
+                    organization_id,
+                    headers={"User-Agent": "FutureAGI-EvalAgent/1.0"},
+                )
+            b64_data = _base64.b64encode(body).decode("utf-8")
+            content_type = content_type.split(";")[0].strip().lower()
             block = _openai_media_block(url_type, content_type, b64_data)
             blocks.append(_require_readable_audio(block, key, strict_audio))
         except EvalConfigError:
@@ -561,21 +585,19 @@ def _sniff_and_keep_url(url: str, kept_media: dict) -> str | None:
     """
     import requests
 
-    from agentic_eval.core.utils.functions import (
-        _MEDIA_DOWNLOAD_TIMEOUT_SECONDS,
-        _URL_SNIFF_BYTES,
-        classify_sniffed_media,
-    )
-    from tfc.utils.ssrf_guard import SsrfBlocked, safe_fetch
+    from agentic_eval.core.utils import functions as _media_functions
+    from tfc.utils.ssrf_guard import SsrfBlocked
+    from tfc.utils.storage_client import storage_endpoint_address
 
     try:
-        response = safe_fetch(
+        response = _media_functions.safe_fetch(
             url,
             method="GET",
-            timeout=_MEDIA_DOWNLOAD_TIMEOUT_SECONDS,
-            total_timeout=_MEDIA_DOWNLOAD_TIMEOUT_SECONDS,
+            timeout=_media_functions._MEDIA_DOWNLOAD_TIMEOUT_SECONDS,
+            total_timeout=_media_functions._MEDIA_DOWNLOAD_TIMEOUT_SECONDS,
             max_bytes=_KEPT_MEDIA_MAX_BYTES + 1,
             truncate_at_max_bytes=True,
+            refuse_address=storage_endpoint_address,
         )
     except SsrfBlocked as exc:
         logger.warning("sniff_and_keep_url_blocked", url=url[:120])
@@ -590,7 +612,9 @@ def _sniff_and_keep_url(url: str, kept_media: dict) -> str | None:
     content = response.content or b""
     header = response.headers.get("Content-Type")
     header_type = (header or "").split(";")[0].strip().lower()
-    kind = classify_sniffed_media(content[:_URL_SNIFF_BYTES], header_type)
+    kind = _media_functions.classify_sniffed_media(
+        content[: _media_functions._URL_SNIFF_BYTES], header_type
+    )
     if kind in _KEPT_MEDIA_TYPES and len(content) <= _KEPT_MEDIA_MAX_BYTES:
         kept_media[url] = (content, header)
     return kind
@@ -858,6 +882,7 @@ class AgentEvaluator:
         exclude_keys: set | None = None,
         tag_keys: bool = False,
         text_truncate_chars: int = 1500,
+        organization_id: object = None,
     ) -> tuple[str, list[dict]]:
         """Render ``rule_prompt`` and produce OpenAI content blocks for media inputs.
 
@@ -924,6 +949,7 @@ class AgentEvaluator:
             _build_openai_media_blocks(
                 media_urls or None,
                 media_types_map,
+                organization_id=organization_id,
             )
             if media_urls
             else []
@@ -1832,6 +1858,7 @@ class AgentEvaluator:
             input_types,
             is_flash=is_flash,
             max_tokens=protect_max_tokens,
+            organization_id=self.organization_id,
         )
 
         logger.info(
@@ -1843,8 +1870,16 @@ class AgentEvaluator:
         )
 
         # Single LLM call using the resolved alias
-        from agentic_eval.core.llm.llm import LLM, GatewayTransportError
+        from agentic_eval.core.llm.llm import (
+            LLM,
+            GatewayDeadlineExceeded,
+            GatewayTransportError,
+        )
 
+        # The budget starts before the client is built: resolving the
+        # gateway client can itself fetch a service token.
+        timeout_seconds = _protect_timeout_seconds()
+        deadline_monotonic = time.monotonic() + timeout_seconds
         llm = LLM(
             provider="protect" if not is_flash else "protect_flash",
             model_name=alias,
@@ -1860,8 +1895,13 @@ class AgentEvaluator:
                     "max_tokens": protect_max_tokens,
                     "stream": False,
                 },
+                deadline_monotonic=deadline_monotonic,
                 raise_on_transport_failure=True,
             )
+        except GatewayDeadlineExceeded as exc:
+            raise GradingError(
+                "upstream_timeout", timeout_seconds=timeout_seconds
+            ) from exc
         except GatewayTransportError as exc:
             # Only a transport outage (connection, timeout, gateway 5xx after
             # the retries) is retryable upstream unavailability.
@@ -2784,6 +2824,7 @@ class AgentEvaluator:
                 url_to_key,
                 strict_audio=True,
                 kept_media=kept_media,
+                organization_id=self.organization_id,
             )
         )
         # Kept separate from file_images so GT lands before the case prompt.

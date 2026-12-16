@@ -25,6 +25,8 @@ from agentcc.guardrail_config_validation import (
     check_collision_error,
     guardrail_check_config_error,
     guardrails_remediation_error,
+    redact_action_error,
+    redact_check_error,
     restore_guardrail_config_secrets,
 )
 from agentcc.guardrail_settings import (
@@ -586,6 +588,8 @@ def _require_runnable_check(entry, path, name, lookups=None):
     """
     if not isinstance(entry, dict) or entry.get("enabled") is False:
         return
+    if reason := redact_check_error(name, entry, path):
+        raise SettingsRefused(reason)
     if reason := guardrail_settings_error(
         entry, path=path, check_name=name, lookups=lookups
     ):
@@ -736,6 +740,15 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
     # further, split by gateway surface instead of hiding contracts in factories.
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
+    _SUPPORT_REFUSED_ACTIONS = frozenset(
+        {
+            "update_config",
+            "update_provider",
+            "remove_provider",
+            "update_mcp_server",
+            "remove_mcp_server",
+        }
+    )
 
     # The gateway's own configuration: these writes also need an organization
     # Owner or Admin. The health probe, the playground, batches and the MCP
@@ -764,9 +777,13 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
         permissions = list(super().get_permissions())
         if self.action in self._ADMIN_WRITE_ACTIONS:
             permissions.append(IsOrgGatewayAdmin())
-        if self.action == "test_playground":
-            # The playground mints a gateway key for the user, so a session
-            # support started for the user may not run it, as with key create.
+        if (
+            self.action == "test_playground"
+            or self.action in self._SUPPORT_REFUSED_ACTIONS
+        ):
+            # The playground mints a gateway key and these actions mutate
+            # gateway credentials/outbound targets, so a session support
+            # started for the user may not run them.
             permissions.append(RefusesSupportSession())
         return permissions
 
@@ -1252,7 +1269,9 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                             reason = guardrail_check_config_error(value)
                         if reason:
                             raise SettingsRefused(reason)
-                        reason = guardrails_remediation_error(value)
+                        reason = redact_action_error(value)
+                        if not reason:
+                            reason = guardrails_remediation_error(value)
                         if reason:
                             raise SettingsRefused(reason)
                         reason = guardrail_settings_error(
@@ -2026,6 +2045,10 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                         {"rules": [updated]},
                         guardrails,
                     )["rules"][0]
+                    if reason := redact_check_error(
+                        guardrail_name, updated, f"guardrails.{field}[{index}]"
+                    ):
+                        raise SettingsRefused(reason)
                 _require_supported_remediation(updated, guardrail_name)
                 if index < len(rules):
                     rules[index] = updated
@@ -2616,7 +2639,67 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
     )
     @action(detail=True, methods=["get"], url_path="mcp-tools")
     def mcp_tools(self, request, pk=None):
-        return self._gm.success_response([])
+        org = self._current_org(request)
+        if not org:
+            return self._gm.success_response([])
+
+        cfg = AgentccOrgConfig.no_workspace_objects.filter(
+            organization=org, is_active=True, deleted=False
+        ).first()
+        mcp = (cfg.mcp or {}) if cfg and isinstance(cfg.mcp, dict) else {}
+        servers = mcp.get("servers") or {}
+        if (
+            mcp.get("enabled") is not True
+            or not isinstance(servers, dict)
+            or not servers
+        ):
+            return self._gm.success_response([])
+
+        vs = (request.query_params.get("vs") or "").strip() or None
+        try:
+            payload = get_gateway_client().mcp_tools(org_id=str(org.id), vs=vs)
+        except GatewayClientError as e:
+            if e.status_code == 404:
+                if e.error_code == "org_not_found":
+                    return self._gm.success_response([])
+                if e.error_code == "virtual_server_not_found":
+                    return self._gm.custom_error_response(
+                        404,
+                        "Virtual server not found.",
+                        code="virtual_server_not_found",
+                    )
+                return self._gm.custom_error_response(
+                    404,
+                    "Gateway MCP is disabled.",
+                    code="gateway_mcp_disabled",
+                )
+            logger.warning(
+                "mcp_tools_gateway_unavailable",
+                org_id=str(org.id),
+                status_code=e.status_code,
+                error_code=e.error_code,
+            )
+            status_code = 503 if e.status_code is None or e.status_code >= 500 else 502
+            return self._gm.custom_error_response(
+                status_code,
+                "Gateway MCP tools are currently unavailable.",
+                code=e.error_code,
+            )
+
+        if isinstance(payload, dict):
+            raw_tools = payload.get("tools") or []
+        elif isinstance(payload, list):
+            raw_tools = payload
+        else:
+            raw_tools = []
+
+        tools = [
+            tool
+            for tool in raw_tools
+            if isinstance(tool, dict)
+            and (tool.get("server_id") or tool.get("server")) in servers
+        ]
+        return self._gm.success_response(tools)
 
     @validated_request(
         request_serializer=GatewayMCPServerUpdateRequestSerializer,
