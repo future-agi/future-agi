@@ -697,8 +697,8 @@ export function MapView({
   }, [lens, fly, is3d]);
   // A topic page draws its topic and up to three nearest topics.
   const isFocus = (g) => g.topic.topic_id === topicId || g.topic.id === topicId;
-  const focus = topicId ? model.groups.find(isFocus) : null;
-  const focusId = focus?.topic.id ?? null;
+  const pageGroup = topicId ? model.groups.find(isFocus) : null;
+  const focusId = pageGroup?.topic.id ?? null;
   const sources = useMemo(() => {
     const ids = new Set(shown.map((t) => t.id));
     const all = model.groups.filter((g) => ids.has(g.topic.id));
@@ -830,7 +830,7 @@ export function MapView({
     [...visible.values()].flat().reduce((sum, p) => sum + weightOf(p), 0),
   );
   let total = Number.isFinite(meta.total) ? meta.total : drawnSessions;
-  if (focus && Number.isFinite(focus.topic.size)) total = focus.topic.size;
+  if (Number.isFinite(pageGroup?.topic.size)) total = pageGroup.topic.size;
   let shownSessions = total;
   if (Number.isFinite(meta.matched)) shownSessions = meta.matched;
   if (!exact) shownSessions = drawnSessions;

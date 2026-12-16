@@ -314,10 +314,7 @@ export default function ConversationPlot({
   const hovered = hover?.group?.topic.id;
   // Merged suggestions, until the sort run moves them: their dots take the
   // target topic's colour inside a dotted ring.
-  const moving = useMemo(
-    () => moveRings(projected, moves),
-    [projected, moves],
-  );
+  const moving = useMemo(() => moveRings(projected, moves), [projected, moves]);
   const movedTo = useMemo(() => {
     const out = new Map();
     for (const move of moves ?? []) {

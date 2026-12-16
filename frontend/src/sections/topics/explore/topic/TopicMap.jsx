@@ -48,8 +48,8 @@ export default function TopicMap({ projectId, lens, topicId, range }) {
           Map of this topic
         </Typography>
         <Typography variant="s1" color="text.secondary">
-          Each dot ≈ {formatCount(meta.sessions_per_point ?? 1)} {unit}.
-          Similar {unit} sit together; the failing part is pulled out.
+          Each dot ≈ {formatCount(meta.sessions_per_point ?? 1)} {unit}. Similar{" "}
+          {unit} sit together; the failing part is pulled out.
         </Typography>
       </Box>
       {read.isLoading ? (
