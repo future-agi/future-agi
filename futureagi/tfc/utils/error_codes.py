@@ -202,6 +202,7 @@ err_dict = {
     "MISSING_PROPERTY_NAME": ["Property name is required."],
     "DATASET_NOT_FOUND_FOR_INSIGHT": ["No dataset found for this insight."],
     "MISSING_PROMPT": ["Prompt is required."],
+    "MISSING_NAME": ["Name is required."],
     "TEMPLATE_ALREADY_EXIST": ["A template with this name already exists."],
     "MISSING_STATEMENT": ["Statement is required for prompt generation."],
     "EXISTING_PROMTP_REQUIRED": ["Existing prompt is required for prompt generation."],
@@ -231,6 +232,9 @@ err_dict = {
     "FAILED_TO_CANCEL_SUBS": ["Unable to cancel the subscription. Please try again."],
     "COLUMN_DELETED": ["Column has been deleted in this metric: "],
     "ONLY_OWNER_CAN_VIEW_TEAMS": ["Only organization owners can view team members."],
+    "ONLY_OWNER_CAN_DELETE_WORKSPACES": [
+        "Only organization owners can delete workspaces."
+    ],
     "NOT_AUTHORIZED_TO_UPDATE": [
         "You do not have permission to update this annotation."
     ],
