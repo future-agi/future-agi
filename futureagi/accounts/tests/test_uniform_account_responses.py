@@ -440,6 +440,162 @@ def test_a_link_that_cannot_be_withdrawn_fails_with_the_fixed_message(user, sett
 
 @pytest.mark.integration
 @pytest.mark.django_db(transaction=True)
+def test_reset_mail_retry_sends_after_attempt_one_dies_after_commit(
+    user, settings, mailoutbox
+):
+    from accounts.models.auth_token import PASSWORD_RESET_ORIGIN, AuthToken
+    from accounts.services import password_reset
+    from analytics.utils import MixpanelEvents
+
+    settings.EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"
+    requested_at = timezone.now().isoformat()
+    rows = AuthToken.all_objects.filter(user=user, auth_origin=PASSWORD_RESET_ORIGIN)
+    with patch.object(password_reset, "track_mixpanel_event") as track:
+        # Simulate worker death after issue_password_reset commits so _withdraw never runs.
+        with (
+            patch.object(password_reset, "email_helper", side_effect=SystemExit(1)),
+            pytest.raises(SystemExit),
+        ):
+            _mail_attempt(1, user.email, requested_at)
+
+        first = rows.get()
+        assert first.is_active and not first.deleted
+        assert not mailoutbox
+
+        # The retry must not treat attempt 1's undelivered row as already answered.
+        _mail_attempt(2, user.email, requested_at)
+
+    first.refresh_from_db()
+    assert not first.is_active
+    assert rows.count() == 2
+    delivered = rows.get(is_active=True)
+    assert delivered.pk != first.pk
+    assert delivered.last_used_at is not None
+    assert [message.to for message in mailoutbox] == [[user.email]]
+    track.assert_called_once()
+    assert track.call_args.args[0] == MixpanelEvents.RESET_PASS.value
+
+
+@pytest.mark.integration
+@pytest.mark.django_db(transaction=True)
+def test_reset_mail_retry_sends_after_failed_withdrawal(user, settings, mailoutbox):
+    from accounts.models.auth_token import PASSWORD_RESET_ORIGIN, AuthToken
+    from accounts.services import password_reset
+
+    settings.EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"
+    requested_at = timezone.now().isoformat()
+    rows = AuthToken.all_objects.filter(user=user, auth_origin=PASSWORD_RESET_ORIGIN)
+    filter_rows = AuthToken.objects.filter
+
+    def unwritable(*args, **kwargs):
+        if "pk" in kwargs:
+            raise OperationalError(user.email)
+        return filter_rows(*args, **kwargs)
+
+    with patch.object(password_reset, "track_mixpanel_event"):
+        with (
+            patch.object(
+                password_reset, "email_helper", side_effect=OSError(user.email)
+            ),
+            patch.object(AuthToken.objects, "filter", side_effect=unwritable),
+            pytest.raises(password_reset.PasswordResetUnavailable),
+        ):
+            _mail_attempt(1, user.email, requested_at)
+
+        first = rows.get()
+        assert first.is_active and not first.deleted
+        assert not mailoutbox
+
+        _mail_attempt(2, user.email, requested_at)
+
+    first.refresh_from_db()
+    assert not first.is_active
+    assert rows.count() == 2
+    assert rows.get(is_active=True).pk != first.pk
+    assert [message.to for message in mailoutbox] == [[user.email]]
+
+
+@pytest.mark.integration
+@pytest.mark.django_db(transaction=True)
+def test_issue_password_reset_locks_account_with_for_no_key_update(user):
+    import threading
+
+    from django.db import connection, connections, transaction
+    from django.test.utils import CaptureQueriesContext
+
+    from accounts.services import password_reset
+
+    with (
+        patch.object(password_reset, "track_mixpanel_event"),
+        CaptureQueriesContext(connection) as queries,
+    ):
+        issued = password_reset.issue_password_reset(user.email)
+
+    assert issued is not None
+    sqls = [q["sql"] for q in queries.captured_queries]
+    lock_idx = next(
+        (
+            i
+            for i, sql in enumerate(sqls)
+            if "FOR NO KEY UPDATE" in sql.upper() and "accounts_user" in sql.lower()
+        ),
+        None,
+    )
+    token_idx = next(
+        (i for i, sql in enumerate(sqls) if "accounts_auth_token" in sql.lower()),
+        None,
+    )
+    assert lock_idx is not None
+    assert token_idx is not None and lock_idx < token_idx
+
+    # Prove runtime serialization: a concurrent holder of the user row lock
+    # blocks issue_password_reset until the holder commits.
+    lock_held = threading.Event()
+    release_lock = threading.Event()
+    issued_done = threading.Event()
+    results = []
+    errors = []
+
+    def hold_account_lock():
+        try:
+            with transaction.atomic():
+                User.objects.select_for_update(no_key=True).get(pk=user.pk)
+                lock_held.set()
+                release_lock.wait(timeout=5)
+        except Exception as exc:  # pragma: no cover
+            errors.append(exc)
+        finally:
+            connections.close_all()
+
+    def run_issue():
+        try:
+            with patch.object(password_reset, "track_mixpanel_event"):
+                results.append(password_reset.issue_password_reset(user.email))
+        except Exception as exc:  # pragma: no cover
+            errors.append(exc)
+        finally:
+            issued_done.set()
+            connections.close_all()
+
+    holder = threading.Thread(target=hold_account_lock)
+    issuer = threading.Thread(target=run_issue)
+    holder.start()
+    assert lock_held.wait(timeout=5)
+    issuer.start()
+    try:
+        assert not issued_done.wait(timeout=0.25)
+    finally:
+        release_lock.set()
+        holder.join(timeout=5)
+        issuer.join(timeout=5)
+
+    assert not errors
+    assert issued_done.is_set()
+    assert len(results) == 1 and results[0] is not None
+
+
+@pytest.mark.integration
+@pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize(
     ("failure", "reason"),
     [(OperationalError, "database"), (OperationalError, "lock"), (ValueError, "other")],

@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { uncontractedApiPath } from "src/api/contracts/api-surface";
 import { useOrganization } from "src/contexts/OrganizationContext";
 import { useWorkspace } from "src/contexts/WorkspaceContext";
-import axios from "src/utils/axios";
+import axios, { endpoints } from "src/utils/axios";
 
 export const FOLDERS_URL = "/model-hub/dataset-folders/";
 
@@ -52,7 +52,12 @@ export function useRealFolderInventory(enabled) {
       currentOrganizationId,
       currentWorkspaceId,
     ],
-    enabled: Boolean(enabled && currentOrganizationId && currentWorkspaceId),
+    enabled: Boolean(
+      enabled &&
+        currentOrganizationId &&
+        currentWorkspaceId &&
+        endpoints?.develop?.w9?.datasetsQuery,
+    ),
     queryFn: async ({ signal }) => {
       const response = await axios.get(
         uncontractedApiPath("/model-hub/dataset-folders/"),
