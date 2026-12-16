@@ -193,6 +193,64 @@ class TestListAgentDefinitions:
         data = response.json()
         assert data["results"][0]["id"] == str(agent_definition.id)
 
+    def test_pin_agent_definition_id_preserves_all_rows_across_pages(
+        self, auth_client, organization
+    ):
+        from datetime import timedelta
+        from django.utils import timezone
+        from simulate.models import AgentDefinition
+
+        base_time = timezone.now() - timedelta(hours=4)
+        created = []
+        for idx, name in enumerate(["Agent P", "Agent C", "Agent B", "Agent A"]):
+            agent = AgentDefinition.objects.create(
+                organization=organization,
+                agent_name=name,
+                agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+                provider="openai",
+                inbound=False,
+                deleted=False,
+            )
+            AgentDefinition.objects.filter(pk=agent.pk).update(
+                created_at=base_time + timedelta(minutes=idx * 10)
+            )
+            created.append(agent)
+
+        agent_p, agent_c, agent_b, agent_a = created
+
+        def collect_pages(extra_query=""):
+            pages = []
+            page = 1
+            while True:
+                qs = f"?page={page}&limit=2{extra_query}"
+                resp = auth_client.get(f"/simulate/agent-definitions/{qs}")
+                assert resp.status_code == status.HTTP_200_OK
+                body = resp.json()
+                assert body["count"] == 4
+                pages.append([row["id"] for row in body["results"]])
+                if not body.get("next"):
+                    break
+                page += 1
+            return pages
+
+        unpinned_pages = collect_pages()
+        pinned_pages = collect_pages(f"&agent_definition_id={agent_p.id}")
+
+        assert unpinned_pages == [
+            [str(agent_a.id), str(agent_b.id)],
+            [str(agent_c.id), str(agent_p.id)],
+        ]
+        assert pinned_pages == [
+            [str(agent_p.id), str(agent_a.id)],
+            [str(agent_b.id), str(agent_c.id)],
+        ]
+
+        unpinned_ids = [aid for page in unpinned_pages for aid in page]
+        pinned_ids = [aid for page in pinned_pages for aid in page]
+        assert pinned_ids[0] == str(agent_p.id)
+        assert len(pinned_ids) == len(set(pinned_ids)) == 4
+        assert set(pinned_ids) == set(unpinned_ids)
+
     def test_pagination(self, auth_client, agent_definition, agent_definition_text):
         response = auth_client.get("/simulate/agent-definitions/?page=1&limit=1")
         assert response.status_code == status.HTTP_200_OK
