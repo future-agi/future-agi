@@ -2660,7 +2660,7 @@ def test_hosted_harness_launch_returns_attempt_when_mark_running_after_submissio
     monkeypatch.setattr(
         gateway_module.HostedSourceAcquirer,
         "acquire",
-        lambda *_a, **_kw: (b"source-archive", "a" * 64),
+        lambda *_a, **_kw: (b"source-archive", job.payload["source"]["commit_sha"]),
     )
     monkeypatch.setattr(gateway_module, "_platform_simulator_material", lambda: {})
     monkeypatch.setattr(
@@ -2672,7 +2672,7 @@ def test_hosted_harness_launch_returns_attempt_when_mark_running_after_submissio
         lambda: {},
     )
     monkeypatch.setattr(
-        gateway_module, "_mark_running_after_submission", lambda *_a, **_kw: False
+        gateway_module, "_claim_stands_after_submission", lambda *_a, **_kw: False
     )
 
     attempt = HostedHarnessGateway().launch(

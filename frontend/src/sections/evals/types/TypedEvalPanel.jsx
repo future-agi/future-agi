@@ -3,7 +3,8 @@
 // version), so the experiment draft and the session stay where they are.
 import React from "react";
 import PropTypes from "prop-types";
-import { Box, Drawer, IconButton, Stack, Typography } from "@mui/material";
+import { Box, IconButton, Stack, Typography } from "@mui/material";
+import SideDrawer from "src/components/side-drawer";
 import Iconify from "src/components/iconify";
 import { typedEvalLabel } from "src/sections/common/EvalTypes/typedEvalTypes";
 import TypedEvalDetail from "./TypedEvalDetail";
@@ -16,11 +17,11 @@ export default function TypedEvalPanel({
   evalData,
 }) {
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size="lg"
       open={open}
       onClose={onClose}
-      PaperProps={{ sx: { width: "min(880px, 92vw)", p: 2 } }}
+      PaperProps={{ sx: { p: 2 } }}
     >
       <Stack data-testid="typed-eval-panel" gap={1.5}>
         <Stack direction="row" alignItems="center" gap={1}>
@@ -44,7 +45,7 @@ export default function TypedEvalPanel({
           />
         ) : null}
       </Stack>
-    </Drawer>
+    </SideDrawer>
   );
 }
 
