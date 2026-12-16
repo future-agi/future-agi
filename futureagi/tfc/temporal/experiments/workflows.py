@@ -845,7 +845,7 @@ class ProcessPromptV2Workflow:
             experiment_dataset_id = input.experiment_dataset_id
             row_ids = list(input.row_ids)
             messages = list(input.messages or [])
-            model_name = input.model_name
+            model_name: Any = input.model_name
             model_config = dict(input.model_config or {})
             output_format = input.output_format
             run_prompt_config = input.run_prompt_config
