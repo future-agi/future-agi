@@ -381,7 +381,11 @@ class User(AbstractBaseUser, PermissionsMixin):
         the other one's invite link is refused too.
         ``ever_activated_q`` is the same check as a filter.
         """
-        if self.activated_at is not None or self.last_login is not None:
+        if (
+            self.activated_at is not None
+            or self.deactivation_source is not None
+            or self.last_login is not None
+        ):
             return True
         if self.invited_by_id is None and self.organization_id is not None:
             return True
@@ -405,7 +409,9 @@ class User(AbstractBaseUser, PermissionsMixin):
         if self.created_at is None or self.created_at >= ACTIVATED_AT_INTRODUCED:
             return False
         return accepted_invites.filter(
-            target_email__iexact=self.email, accepted_by__isnull=True
+            target_email__iexact=self.email,
+            accepted_by__isnull=True,
+            created_at__gte=self.created_at,
         ).exists()
 
     @classmethod
@@ -431,15 +437,18 @@ class User(AbstractBaseUser, PermissionsMixin):
         unrecorded_accepted_invites = accepted_invites.filter(
             target_email__iexact=models.OuterRef("email"),
             accepted_by__isnull=True,
+            created_at__gte=models.OuterRef("created_at"),
         ).values("pk")
         return (
             models.Q(activated_at__isnull=False)
+            | models.Q(deactivation_source__isnull=False)
             | models.Q(last_login__isnull=False)
             | models.Q(invited_by__isnull=True, organization__isnull=False)
             | models.Q(models.Exists(sign_in_tokens))
             | models.Q(models.Exists(own_accepted_invites))
             | (
-                models.Q(created_at__lt=ACTIVATED_AT_INTRODUCED)
+                models.Q(created_at__isnull=False)
+                & models.Q(created_at__lt=ACTIVATED_AT_INTRODUCED)
                 & models.Q(models.Exists(unrecorded_accepted_invites))
             )
         )
@@ -482,9 +491,15 @@ class User(AbstractBaseUser, PermissionsMixin):
                 if locked is not None:
                     locked.is_active = False
                     locked.deactivation_source = str(source)
-                    locked.save(update_fields=["is_active", "deactivation_source"])
+                    update_fields = ["is_active", "deactivation_source"]
+                    if locked.activated_at is None:
+                        locked.activated_at = timezone.now()
+                        update_fields.append("activated_at")
+                    locked.save(update_fields=update_fields)
                     locked._disable_api_keys()
-        self.refresh_from_db(fields=["is_active", "deactivation_source"])
+        self.refresh_from_db(
+            fields=["is_active", "deactivation_source", "activated_at"]
+        )
         return locked is not None
 
     def _disable_api_keys(self):

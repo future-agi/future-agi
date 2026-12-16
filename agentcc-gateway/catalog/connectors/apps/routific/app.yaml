@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "routific"
-version: "1.0.0"
+version: "1.0.1"
 name: "Routific"
 description: "Optimize multi-stop delivery routes with driver shifts, capacities, and time windows in Routific."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.routific.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.routific.com/"

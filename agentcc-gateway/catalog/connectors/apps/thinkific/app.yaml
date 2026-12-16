@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "thinkific"
-version: "1.0.0"
+version: "1.0.1"
 name: "Thinkific"
 description: "Automate customer academies, course bundles, promo coupons, and enrollments in Thinkific."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developers.thinkific.com/api/api-documentation/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.thinkific.com/api/api-documentation/"
