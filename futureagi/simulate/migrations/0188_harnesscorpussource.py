@@ -84,9 +84,9 @@ class Migration(migrations.Migration):
                 ),
                 (
                     "suite",
-                    models.OneToOneField(
+                    models.ForeignKey(
                         on_delete=django.db.models.deletion.PROTECT,
-                        related_name="corpus_source",
+                        related_name="corpus_sources",
                         to="simulate.harnesssuiterelease",
                     ),
                 ),
@@ -107,7 +107,12 @@ class Migration(migrations.Migration):
                             _connector="OR",
                         ),
                         name="chk_corpus_source_license_ack",
-                    )
+                    ),
+                    models.UniqueConstraint(
+                        condition=models.Q(("deleted", False)),
+                        fields=("suite",),
+                        name="uq_corpus_source_active_suite",
+                    ),
                 ],
             },
         ),

@@ -1822,8 +1822,6 @@ RL_READY_WITHHELD = [
 RL_CLI_HARNESS = _rl_flag("RL_CLI_HARNESS", False)
 # BYO customer-bucket corpus registration (requires legal sign-off before enabling).
 RL_BYO_CORPORA = _rl_flag("RL_BYO_CORPORA", False)
-# Private object-storage bucket hosting Platform-served corpus Parquet & SQLite index shards.
-RL_CORPUS_BUCKET = os.getenv("RL_CORPUS_BUCKET", "").strip()
 # Validate before Save on every draft save where validation is available, not only once a change was decided: the
 # Save bar validates the drafts, then saves the validated versions. Set to false to let an undecided draft save as is.
 HARNESS_REQUIRE_VALIDATE_BEFORE_SAVE = os.getenv(

@@ -31,10 +31,10 @@ class HarnessCorpusSource(BaseModel):
         on_delete=models.CASCADE,
         related_name="harness_corpus_sources",
     )
-    suite = models.OneToOneField(
+    suite = models.ForeignKey(
         "simulate.HarnessSuiteRelease",
         on_delete=models.PROTECT,
-        related_name="corpus_source",
+        related_name="corpus_sources",
     )
     provider = models.CharField(max_length=16, choices=Provider.choices)
     endpoint = models.CharField(max_length=2048, blank=True, default="")
@@ -61,6 +61,11 @@ class HarnessCorpusSource(BaseModel):
             models.CheckConstraint(
                 condition=Q(commercial_use=True) | Q(acknowledged_at__isnull=False),
                 name="chk_corpus_source_license_ack",
+            ),
+            models.UniqueConstraint(
+                fields=["suite"],
+                condition=Q(deleted=False),
+                name="uq_corpus_source_active_suite",
             ),
         ]
         indexes = [

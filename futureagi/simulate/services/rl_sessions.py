@@ -38,7 +38,7 @@ import uuid
 from collections.abc import AsyncIterator, Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, Protocol, runtime_checkable
 from urllib.parse import SplitResult, urlsplit, urlunsplit
 
 import requests
@@ -305,6 +305,17 @@ def release_roster(suite: HarnessSuiteRelease) -> dict[str, str]:
     return dict(_cached_release_roster(suite.digest, entries))
 
 
+@runtime_checkable
+class _CorpusRosterProtocol(Protocol):
+    """Typed protocol implemented by Track C's lazy CorpusRoster (avoids hasattr duck typing)."""
+
+    def train(self) -> list[str]: ...
+
+    def blind(self) -> list[str]: ...
+
+    def counts(self) -> dict[str, int]: ...
+
+
 @dataclass(frozen=True)
 class Playable:
     # None for a ready environment trained on straight from the catalogue.
@@ -423,7 +434,7 @@ class Playable:
 
     def train_tasks(self) -> list[str]:
         # Sorted, as the sandbox orders a split, so an index means the same task on both sides.
-        if hasattr(self.roster, "train") and callable(self.roster.train):
+        if isinstance(self.roster, _CorpusRosterProtocol):
             return self.roster.train()
         return sorted(
             key
@@ -433,7 +444,7 @@ class Playable:
 
     def test_tasks(self) -> list[str]:
         """Held-out test/blind tasks for this playable (lazy corpus blind set or sorted TEST roster)."""
-        if hasattr(self.roster, "blind") and callable(self.roster.blind):
+        if isinstance(self.roster, _CorpusRosterProtocol):
             return list(self.roster.blind())
         return sorted(
             key
@@ -443,7 +454,7 @@ class Playable:
 
     def split_counts(self) -> dict[str, int]:
         """Per-split servable task counts without materializing a corpus roster."""
-        if hasattr(self.roster, "counts") and callable(self.roster.counts):
+        if isinstance(self.roster, _CorpusRosterProtocol):
             return dict(self.roster.counts())
         train = sum(
             1
@@ -459,7 +470,7 @@ class Playable:
 
     def serve_roster(self) -> dict[str, str]:
         """Roster map sent to `/rl/serve` (empty for lazy corpora whose handles are computed)."""
-        if hasattr(self.roster, "blind") and callable(self.roster.blind):
+        if isinstance(self.roster, _CorpusRosterProtocol):
             return {}
         return dict(self.roster)
 
