@@ -1432,6 +1432,30 @@ def _ready_session_for(request, playable: Playable) -> RlSession | None:
     return found
 
 
+def _boot_failure_negative(exc: BaseException) -> dict[str, Any]:
+    """The negative-cache entry for a discovery whose sandbox could not start: the
+    session path's named error, terminal unless the refusal itself was retryable
+    (a full organization, admissions paused), in which case the entry's lifetime is
+    the backoff."""
+    if isinstance(exc, HostedHarnessError):
+        return {
+            "kind": "failed",
+            "code": exc.code,
+            "message": exc.message,
+            # A session's 410 is about that session; the environment's tools are
+            # simply unavailable.
+            "status": 503 if exc.status_code == 410 else exc.status_code,
+            "retryable": bool(exc.retryable),
+        }
+    return {
+        "kind": "failed",
+        "code": "sandbox_start_failed",
+        "message": "the environment's sandbox could not be started",
+        "status": 503,
+        "retryable": False,
+    }
+
+
 def _cached_or_negative(playable: Playable, fmt: str) -> tuple[int, bytes, str] | None:
     cached = _cache_get(_tools_cache_key(playable, fmt))
     if isinstance(cached, (bytes, bytearray)):
@@ -1451,6 +1475,16 @@ def _cached_or_negative(playable: Playable, fmt: str) -> tuple[int, bytes, str] 
                 message="tool discovery timed out while the sandbox was starting",
             )
             return 503, resp.content, "application/json"
+        if isinstance(neg, dict) and neg.get("kind") == "failed":
+            raise HostedHarnessError(
+                str(neg.get("code") or "sandbox_start_failed"),
+                str(
+                    neg.get("message")
+                    or "the environment's sandbox could not be started"
+                ),
+                status_code=int(neg.get("status") or 503),
+                retryable=bool(neg.get("retryable")),
+            )
         raise _refuse(
             "tools_unavailable",
             "the environment's sandbox did not return a tool listing",
@@ -1538,10 +1572,11 @@ def run_tools_discovery(
                     _tools_cache_key(playable, "ors")
                 ) is not None or _cache_get(_tools_negative_key(playable)):
                     return
-                session = open_session_for(
-                    playable, organization=organization, api_key=api_key
-                )
+                session = None
                 try:
+                    session = open_session_for(
+                        playable, organization=organization, api_key=api_key
+                    )
                     try:
                         ready_now = ensure_booting(session)
                     except HostedHarnessError as exc:
@@ -1578,8 +1613,25 @@ def run_tools_discovery(
                             {"kind": "unavailable"},
                             _TOOLS_NEGATIVE_SECONDS,
                         )
+                except Exception as exc:
+                    # A sandbox that could not start (provider unavailable, SDK missing,
+                    # capacity, a failed boot) is remembered like a timeout, so the next
+                    # GET answers with the named error instead of "starting" and does not
+                    # boot again (OME-2209).
+                    _cache_set(
+                        _tools_negative_key(playable),
+                        _boot_failure_negative(exc),
+                        _TOOLS_NEGATIVE_SECONDS,
+                    )
+                    if not isinstance(exc, HostedHarnessError):
+                        logger.exception(
+                            "rl_tools_discovery_boot_failed",
+                            error_type=type(exc).__name__,
+                        )
+                    return
                 finally:
-                    close_session(session)
+                    if session is not None:
+                        close_session(session)
         except LockAcquisitionError:
             return
     finally:
@@ -3770,6 +3822,72 @@ def require_rl_usage(
     )
 
 
+_VOICE_RL_REFUSAL = (
+    "RL sessions run chat environments only; this environment is a voice environment."
+)
+_UNLOCKED_RL_REFUSAL = "This environment has no active lock; lock it to train on it."
+
+
+_LOCK_REFUSAL_CACHE = "rl_access:lock_refusal:"
+_LOCK_REFUSAL_SECONDS = 60
+
+
+def _cached_built_refusal(lock: HarnessLockedVersion) -> str | None:
+    """Cached ``rl_built.refusal`` message for a built lock, or None.
+
+    Caches ``""`` for allowed locks, retryable refusals, and failed reads so
+    polling avoids hitting storage repeatedly.
+    """
+    key = f"{_LOCK_REFUSAL_CACHE}{lock.id}"
+    cached = cache.get(key)
+    if cached is not None:
+        return cached or None
+    try:
+        refusal = rl_built.refusal(lock)
+    except Exception:
+        logger.warning(
+            "rl_access_lock_refusal_failed",
+            lock_id=str(lock.id),
+            exc_info=True,
+        )
+        cache.set(key, "", _LOCK_REFUSAL_SECONDS)
+        return None
+    if refusal is not None and refusal.retryable:
+        cache.set(key, "", _LOCK_REFUSAL_SECONDS)
+        return None
+    message = refusal.message if refusal is not None else ""
+    cache.set(key, message, _LOCK_REFUSAL_SECONDS)
+    return message or None
+
+
+def rl_availability(
+    environment: HostedHarnessJob,
+    lock: HarnessLockedVersion | None,
+    cua_refusal: Any,
+) -> tuple[bool, str | None]:
+    """Whether trainer sessions can run on ``environment``, and a plain reason when not.
+
+    Checks voice modality, CUA refusal, active lock presence, and (for active
+    built locks, matching ``_built_locks`` / ``_built_playable``) cached
+    ``rl_built.refusal(lock)`` (not built or compose-unsupported). Transient
+    storage errors are skipped here; ``_built_playable`` stays the real gate at
+    session open. Does not predict runtime ``create_session`` refusals (not
+    servable, org usage cap, or admissions closed).
+    """
+    from simulate.services.hosted_harness import _resolve_scenario_modality
+
+    if _resolve_scenario_modality(environment, {}) == "voice":
+        return False, _VOICE_RL_REFUSAL
+    if cua_refusal is not None:
+        return False, cua_refusal.message
+    if lock is None:
+        return False, _UNLOCKED_RL_REFUSAL
+    if rl_built.is_built(lock):
+        if (reason := _cached_built_refusal(lock)) is not None:
+            return False, reason
+    return True, None
+
+
 def require_chat_environment(lock: HarnessLockedVersion | None) -> None:
     """RL episodes are chat: a voice environment is refused, as train-my-model refuses it, so a
     session is only ever checked and charged on the chat rail. The modality is read the way the
@@ -3777,12 +3895,7 @@ def require_chat_environment(lock: HarnessLockedVersion | None) -> None:
     from simulate.services.hosted_harness import _resolve_scenario_modality
 
     if lock is not None and _resolve_scenario_modality(lock.environment, {}) == "voice":
-        raise _refuse(
-            "environment_not_chat",
-            "RL sessions run chat environments only; this environment is a voice"
-            " environment.",
-            422,
-        )
+        raise _refuse("environment_not_chat", _VOICE_RL_REFUSAL, 422)
 
 
 def _valid_usage_record(session: RlSession, record: Any) -> dict | None:
@@ -4112,12 +4225,16 @@ def rl_access(
         .order_by("-locked_at")
         .first()
     )
+    cua_refusal = rl_built.cua_rl_refusal(environment)
+    available, reason = rl_availability(environment, lock, cua_refusal)
     body: dict[str, Any] = {
         "environment_id": str(environment.id),
         "locked": lock is not None,
         "lock": None,
         "surface": env_surface,
         "trainer_key": trainer_key_of(environment),
+        "rl_available": available,
+        "reason": reason,
         "sessions": [],
     }
     if lock is None:
@@ -4125,11 +4242,7 @@ def rl_access(
     playable = Playable.of(lock)
     splits = list(playable.roster.values())
     train_tasks = playable.train_tasks()
-    served = (
-        playable.servable
-        and len(train_tasks) > 0
-        and rl_built.cua_rl_refusal(environment) is None
-    )
+    served = playable.servable and len(train_tasks) > 0 and cua_refusal is None
     body["lock"] = {
         "id": str(lock.id),
         "label": lock.label,

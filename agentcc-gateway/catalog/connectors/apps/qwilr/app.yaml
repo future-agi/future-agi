@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "qwilr"
-version: "1.0.0"
+version: "1.0.1"
 name: "Qwilr"
 description: "Interactive web-based sales proposals with dynamic pricing blocks and acceptance tracking."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developers.qwilr.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.qwilr.com/"

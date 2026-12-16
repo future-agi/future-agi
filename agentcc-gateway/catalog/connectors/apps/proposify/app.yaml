@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "proposify"
-version: "1.0.0"
+version: "1.0.1"
 name: "Proposify"
 description: "Sales proposal platform for creating branded proposals, pricing tables, and e-sign closing."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developers.proposify.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.proposify.com/"

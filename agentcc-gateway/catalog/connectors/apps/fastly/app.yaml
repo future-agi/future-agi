@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "fastly"
-version: "1.0.0"
+version: "1.0.1"
 name: "Fastly"
 description: "Inspect Fastly CDN services, backends, and perform instant surrogate-key or full cache purges."
 vendor:
@@ -19,7 +19,8 @@ tags:
 docsUrl: "https://www.fastly.com/documentation/reference/api/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://www.fastly.com/documentation/reference/api/"
