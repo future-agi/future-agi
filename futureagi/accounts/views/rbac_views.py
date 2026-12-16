@@ -2021,7 +2021,8 @@ class MemberRemoveAPIView(APIView):
         from accounts.models.user import OrgApiKey
         from accounts.views.workspace_management import (
             SessionCacheUnavailableError,
-            clear_user_redis_cache,
+            revalidate_user_sockets_best_effort,
+            revoke_user_sessions_in_atomic,
         )
 
         try:
@@ -2087,7 +2088,12 @@ class MemberRemoveAPIView(APIView):
                     enabled=True,
                 ).update(enabled=False)
 
-                clear_user_redis_cache(target_user.id, fail_closed=True)
+                revoke_user_sessions_in_atomic(
+                    target_user.id, organization_id=organization.id
+                )
+                transaction.on_commit(
+                    partial(revalidate_user_sockets_best_effort, target_user.id)
+                )
         except SessionCacheUnavailableError:
             return Response(
                 {
@@ -2338,10 +2344,17 @@ class MemberReactivateAPIView(APIView):
                     target_user.deactivation_source = None
                     target_user.save(update_fields=["is_active", "deactivation_source"])
 
-                # Invalidate session cache
+                # Invalidate session cache for this organization only so sessions
+                # in other organizations remain active.
                 from accounts.views.workspace_management import clear_user_redis_cache
 
-                clear_user_redis_cache(target_user.id)
+                transaction.on_commit(
+                    partial(
+                        clear_user_redis_cache,
+                        target_user.id,
+                        organization_id=organization.id,
+                    )
+                )
 
         log_audit(
             organization=organization,
