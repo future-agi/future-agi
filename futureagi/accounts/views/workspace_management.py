@@ -218,9 +218,7 @@ def revalidate_user_sockets_best_effort(user_id) -> bool:
         return False
 
 
-def clear_user_redis_cache(
-    user_id, *, fail_closed: bool = False, organization_id=None
-):
+def clear_user_redis_cache(user_id, *, fail_closed: bool = False, organization_id=None):
     """
     Clear Redis cache entries for a user (access tokens and refresh tokens).
     When ``organization_id`` is set, only tokens scoped to that organization
