@@ -57268,11 +57268,16 @@ export type modelHubSkillsListResponse428 = {
   status: 428;
 };
 
+export type modelHubSkillsListResponse503 = {
+  data: SkillsErrorApi;
+  status: 503;
+};
+
 export type modelHubSkillsListResponseDefault = {
   data: ManagementAPIErrorResponseApi;
   status: Exclude<
     HTTPStatusCodes,
-    200 | 400 | 401 | 403 | 404 | 409 | 410 | 413 | 422 | 428
+    200 | 400 | 401 | 403 | 404 | 409 | 410 | 413 | 422 | 428 | 503
   >;
 };
 
@@ -57290,6 +57295,7 @@ export type modelHubSkillsListResponseError = (
   | modelHubSkillsListResponse413
   | modelHubSkillsListResponse422
   | modelHubSkillsListResponse428
+  | modelHubSkillsListResponse503
   | modelHubSkillsListResponseDefault
 ) & {
   headers: ApiResponseHeaders;
