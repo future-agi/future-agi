@@ -1212,6 +1212,7 @@ def _ch_span_identity(span_id, *, project_ids):
     read fails (logged, as a failed :func:`_resolve_ch_source_object` read)."""
     from clickhouse_connect.driver.exceptions import ClickHouseError
     from clickhouse_driver.errors import Error as ClickHouseDriverError
+
     from tracer.services.clickhouse.v2 import get_reader
 
     sid = str(span_id)
