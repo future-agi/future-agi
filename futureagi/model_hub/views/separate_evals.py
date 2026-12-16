@@ -7964,6 +7964,128 @@ def _chspan_to_eval_playground_view(ch_span):
     )
 
 
+def _execute_playground_eval(
+    *,
+    runtime_config,
+    mapping,
+    eval_template,
+    org,
+    workspace,
+    model,
+    kb_id,
+    error_localizer,
+    input_data_types,
+    row_context,
+    span_context,
+    trace_context,
+    session_context,
+    call_context,
+    use_working_copy=False,
+    resolved_version=None,
+    playground_call_id=None,
+):
+    """Run a validated playground evaluation with its resolved contexts."""
+    gm = GeneralMethods()
+    try:
+        # Run the evaluation with the provided config
+        response = run_eval_func(
+            runtime_config,
+            mapping,
+            eval_template,
+            org,
+            model=model,
+            error_localizer=error_localizer,
+            source=SourceChoices.EVAL_PLAYGROUND.value,
+            kb_id=kb_id,
+            workspace=workspace,
+            input_data_types=input_data_types,
+            row_context=row_context,
+            span_context=span_context,
+            trace_context=trace_context,
+            session_context=session_context,
+            call_context=call_context,
+            use_working_copy=use_working_copy,
+            resolved_version=resolved_version,
+            # The call found above, by the id it was found by, so a
+            # recalculate from this run's log is checked against it.
+            playground_call_id=playground_call_id,
+        )
+
+        return gm.success_response(
+            response if response else "Evaluation has been updated."
+        )
+    except EvalConfigError as exc:
+        # The runner records the failed call and logs this once at WARNING.
+        return gm.bad_request(str(exc))
+    except UnavailableModelError as exc:
+        # The saved model was retired from the catalog: name it so the
+        # user can pick another; retrying cannot help. The runner logs
+        # this once at WARNING.
+        return gm.bad_request(str(exc))
+    except CodeEvalSetupError as exc:
+        # This install cannot run the code eval (no executor, or no
+        # Node.js for JavaScript); the sandbox's message says how to
+        # fix that, e.g. by turning on the sandbox profile.
+        logger.warning(
+            "eval_playground_code_eval_setup_error",
+            error_type=type(exc).__name__,
+        )
+        return gm.bad_request(str(exc))
+    except MissingProviderKeyError as exc:
+        from model_hub.utils.jev_templates import jev_error_response
+
+        # A missing TypeSafe key is the typed JEV_KEY_MISSING, as on the
+        # SDK path, so the frontend can key off the code.
+        jev_error = jev_error_response(exc)
+        if jev_error is not None:
+            return jev_error
+        # Bring-your-own-key models: say which key to add, from a fixed
+        # template rather than the exception text, pointing to AI Gateway
+        # > Providers as well as Settings > AI Providers.
+        msg = exc.user_message.replace(
+            "in settings.",
+            "in AI Gateway > Providers or Settings > AI Providers.",
+        )
+        return gm.bad_request(msg)
+    except Exception as exc:  # noqa: BLE001 - playground run boundary; fixed reply, class only
+        from agentic_eval.core.llm.provider_keys import ProviderKeyMissingError
+
+        if isinstance(exc, ProviderKeyMissingError):
+            return gm.bad_request(
+                f"No API key configured for provider '{exc.provider}'. "
+                "Add a key in AI Gateway > Providers or Settings > AI Providers."
+            )
+        if isinstance(exc, EvaluationDenied):
+            logger.warning(
+                "eval_playground_usage_limit",
+                error_type=type(exc).__name__,
+            )
+            return exc.response(gm)
+        from model_hub.utils.jev_templates import jev_error_response
+
+        # A failed Jev run says what to fix: a rejected key will never
+        # succeed on retry. The text is fixed per typed code.
+        jev_error = jev_error_response(exc)
+        if jev_error is not None:
+            logger.warning("eval_playground_jev_error", code=jev_error.data["code"])
+            return jev_error
+        status_code = getattr(exc, "status_code", None)
+        if status_code in (401, 403):
+            return gm.bad_request(
+                "Provider rejected the API key. Check your key in AI Gateway > Providers or Settings > AI Providers."
+            )
+        if status_code == 429:
+            return gm.bad_request(
+                "Provider rate limit or quota exceeded. Check your provider account and retry."
+            )
+        logger.error(
+            "eval_playground_execution_failed",
+            error_type=type(exc).__name__,
+            exception_traceback=sanitized_exception_traceback(exc),
+        )
+        return gm.bad_request(EVALUATION_FAILED_REASON)
+
+
 class EvalPlayGroundAPIView(APIView):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
@@ -8553,108 +8675,27 @@ class EvalPlayGroundAPIView(APIView):
                 mapping = without_call_context_urls(mapping)
                 runtime_config = without_call_context_urls(runtime_config)
 
-            try:
-                # Run the evaluation with the provided config
-                response = run_eval_func(
-                    runtime_config,
-                    mapping,
-                    eval_template,
-                    org,
-                    model=model,
-                    error_localizer=error_localizer,
-                    source=SourceChoices.EVAL_PLAYGROUND.value,
-                    kb_id=kb_id,
-                    workspace=getattr(request, "workspace", None),
-                    input_data_types=input_data_types,
-                    row_context=row_context,
-                    span_context=span_context,
-                    trace_context=trace_context,
-                    session_context=session_context,
-                    call_context=call_context,
-                    use_working_copy=use_working_copy,
-                    resolved_version=resolved_version,
-                    # The call found above, by the id it was found by, so a
-                    # recalculate from this run's log is checked against it.
-                    playground_call_id=(
-                        _playground_call.context["id"] if _playground_call else None
-                    ),
-                )
-
-                return self._gm.success_response(
-                    response if response else "Evaluation has been updated."
-                )
-            except EvalConfigError as exc:
-                # The runner records the failed call and logs this once at WARNING.
-                return self._gm.bad_request(str(exc))
-            except UnavailableModelError as exc:
-                # The saved model was retired from the catalog: name it so the
-                # user can pick another; retrying cannot help. The runner logs
-                # this once at WARNING.
-                return self._gm.bad_request(str(exc))
-            except CodeEvalSetupError as exc:
-                # This install cannot run the code eval (no executor, or no
-                # Node.js for JavaScript); the sandbox's message says how to
-                # fix that, e.g. by turning on the sandbox profile.
-                logger.warning(
-                    "eval_playground_code_eval_setup_error",
-                    error_type=type(exc).__name__,
-                )
-                return self._gm.bad_request(str(exc))
-            except MissingProviderKeyError as exc:
-                from model_hub.utils.jev_templates import jev_error_response
-
-                # A missing TypeSafe key is the typed JEV_KEY_MISSING, as on the
-                # SDK path, so the frontend can key off the code.
-                jev_error = jev_error_response(exc)
-                if jev_error is not None:
-                    return jev_error
-                # Bring-your-own-key models: say which key to add, from a fixed
-                # template rather than the exception text, pointing to AI Gateway
-                # > Providers as well as Settings > AI Providers.
-                msg = exc.user_message.replace(
-                    "in settings.",
-                    "in AI Gateway > Providers or Settings > AI Providers.",
-                )
-                return self._gm.bad_request(msg)
-            except Exception as exc:  # noqa: BLE001 - playground run boundary; fixed reply, class only
-                from agentic_eval.core.llm.provider_keys import ProviderKeyMissingError
-
-                if isinstance(exc, ProviderKeyMissingError):
-                    return self._gm.bad_request(
-                        f"No API key configured for provider '{exc.provider}'. "
-                        "Add a key in AI Gateway > Providers or Settings > AI Providers."
-                    )
-                if isinstance(exc, EvaluationDenied):
-                    logger.warning(
-                        "eval_playground_usage_limit",
-                        error_type=type(exc).__name__,
-                    )
-                    return exc.response(self._gm)
-                from model_hub.utils.jev_templates import jev_error_response
-
-                # A failed Jev run says what to fix: a rejected key will never
-                # succeed on retry. The text is fixed per typed code.
-                jev_error = jev_error_response(exc)
-                if jev_error is not None:
-                    logger.warning(
-                        "eval_playground_jev_error", code=jev_error.data["code"]
-                    )
-                    return jev_error
-                status_code = getattr(exc, "status_code", None)
-                if status_code in (401, 403):
-                    return self._gm.bad_request(
-                        "Provider rejected the API key. Check your key in AI Gateway > Providers or Settings > AI Providers."
-                    )
-                if status_code == 429:
-                    return self._gm.bad_request(
-                        "Provider rate limit or quota exceeded. Check your provider account and retry."
-                    )
-                logger.error(
-                    "eval_playground_execution_failed",
-                    error_type=type(exc).__name__,
-                    exception_traceback=sanitized_exception_traceback(exc),
-                )
-                return self._gm.bad_request(EVALUATION_FAILED_REASON)
+            return _execute_playground_eval(
+                runtime_config=runtime_config,
+                mapping=mapping,
+                eval_template=eval_template,
+                org=org,
+                workspace=getattr(request, "workspace", None),
+                model=model,
+                kb_id=kb_id,
+                error_localizer=error_localizer,
+                input_data_types=input_data_types,
+                row_context=row_context,
+                span_context=span_context,
+                trace_context=trace_context,
+                session_context=session_context,
+                call_context=call_context,
+                use_working_copy=use_working_copy,
+                resolved_version=resolved_version,
+                playground_call_id=(
+                    _playground_call.context["id"] if _playground_call else None
+                ),
+            )
 
         except Exception as exc:  # noqa: BLE001 - request boundary; fixed reply, class only
             logger.error(
