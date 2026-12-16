@@ -1,0 +1,38 @@
+# Cal.com's hosted MCP server (streamable HTTP) with MCP OAuth. Its
+# authorization server advertises a registration endpoint (DCR) and client
+# ID metadata documents, with PKCE S256 and public clients. The optional
+# toolsets query parameter is not modelled.
+schema: "connector-manifest/v1#provider"
+app: cal
+id: mcp
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://mcp.cal.com/mcp
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent, user]
+auth:
+  kind: mcp_oauth
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://cal.com/docs/mcp-server
+    fetchedAt: 2026-11-20
+  - fact: transport.url
+    url: https://mcp.cal.com/.well-known/oauth-protected-resource
+    fetchedAt: 2026-11-20
+  - fact: auth.kind
+    url: https://cal.com/docs/mcp-server
+    fetchedAt: 2026-11-20
+  - fact: auth.kind
+    url: https://mcp.cal.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-20
+x-omega: { oss: exclude }

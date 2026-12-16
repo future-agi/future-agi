@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "twilio"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/twilio/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      secret: true
+      label: "Twilio API credential"
+      help: "Credential from your Twilio developer dashboard."
+      helpUrl: "https://www.twilio.com/docs/usage/api"
+  verify:
+    tool: "list_messages"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://www.twilio.com/docs/usage/api"
+    format: "openapi-3"
+    sha256: "3ec6b8db477f7818ac99632cfc0214ddd617d04db1964ebc6662bdb5a96985eb"
+    licence: "Vendor API specification at twilio.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://www.twilio.com/docs/usage/api"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

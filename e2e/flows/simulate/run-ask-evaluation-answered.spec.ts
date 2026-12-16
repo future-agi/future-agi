@@ -62,7 +62,10 @@ interface Summary {
   id: string; status: string; requested: number; pending: number;
   questions: {
     key: string; name: string; labels: string[]; kinds: string[]; counts: Counts;
-    configured_eval: { name: string; mapping: Record<string, string> } | null;
+    configured_eval: {
+      name: string; eval_config_id: string | null; mapping: Record<string, string>;
+      applied_settings: Record<string, unknown> | null;
+    } | null;
   }[];
 }
 interface ResultRow {
@@ -196,7 +199,9 @@ test(
       name: tpl,
       labels: LABELS,
       kinds: ['scenario'],
-      configured_eval: { name: tpl, mapping: { [inputKey]: 'scenario' } },
+      configured_eval: {
+        name: tpl, eval_config_id: null, mapping: { [inputKey]: 'scenario' }, applied_settings: null,
+      },
     })]);
     const counts: Counts = {
       requested: 1, answered: 1, unmeasured: 0, not_applicable: 0, grading_error: 0,

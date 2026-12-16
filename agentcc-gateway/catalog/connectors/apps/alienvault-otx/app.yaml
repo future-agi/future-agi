@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "alienvault-otx"
+version: "1.0.0"
+name: "AlienVault OTX"
+description: "Open Threat Exchange sharing community-vetted threat pulses, malware hashes, and indicator feeds."
+vendor:
+  name: "LevelBlue"
+  domains:
+    - "otx.alienvault.com"
+eeCategory: "research"
+group: "other"
+categories:
+  - "threat-intel"
+  - "security"
+  - "ioc"
+tags:
+  - "alienvault"
+  - "otx"
+  - "pulses"
+  - "threat-exchange"
+docsUrl: "https://otx.alienvault.com/assets/static/external_api.html"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://otx.alienvault.com/assets/static/external_api.html"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

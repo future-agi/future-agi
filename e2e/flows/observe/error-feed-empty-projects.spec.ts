@@ -1,9 +1,23 @@
 import type { Page, Response, Route } from '@playwright/test';
-import type { ScopeActor } from '../../lib/scope-actors';
-// Error Feed is Enterprise-only: the scope owners are licensed customers (lib/licensed-customer.ts).
-import { licensedScopeTest as test, expect } from '../../lib/licensed-customer';
+import { test as base, expect, ScopeActors, type ScopeActor } from '../../lib/scope-actors';
 import { E2E } from '../../lib/env';
 import { flowAnnotation } from '../../lib/flow-meta';
+
+// Error Feed is Enterprise-gated in OSS; use e2e-licensed-* org owners here
+// (settings_e2e.py) while keeping ordinary orgs locked for SET-E2E-009.
+const test = base.extend({
+  scopeActors: async ({}, use, testInfo) => {
+    const scopes = new ScopeActors(`licensed-h1-${testInfo.workerIndex}-${Date.now().toString(36)}`);
+    try {
+      await scopes.provision();
+      await testInfo.attach('seeded-scopes', { contentType: 'application/json', body: JSON.stringify(scopes.evidence()) });
+      await use(scopes);
+    } finally {
+      await testInfo.attach('scope-api-receipt', { contentType: 'application/json', body: JSON.stringify(scopes.evidence()) });
+      await scopes.dispose();
+    }
+  },
+});
 
 // frontend/src/api/errorFeed/error-feed.js and src/api/project/observe-project-list.js.
 const FEED_LIST = '/tracer/feed/issues/';

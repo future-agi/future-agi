@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "workday-financials"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/workday-financials/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Workday Financials API key"
+      help: "API credential from your Workday Financials developer settings."
+      helpUrl: "https://community.workday.com/sites/default/files/file-hosting/restapi/"
+  verify:
+    tool: "list_wd_acct_journals"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://community.workday.com/sites/default/files/file-hosting/restapi/"
+    format: "openapi-3"
+    sha256: "eefcfabd4b72dfe88600549e573d8c5381f5b2b23cbab3086226ff042cf7d4cd"
+    licence: "Vendor API specification at workday.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://community.workday.com/sites/default/files/file-hosting/restapi/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

@@ -1,4 +1,5 @@
 import path from "node:path";
+import process from "node:process";
 import { defineConfig } from "vitest/config";
 import { BaseSequencer } from "vitest/node";
 import { mergeConfig } from "vite";
@@ -26,6 +27,25 @@ class DurationSequencer extends BaseSequencer {
 export default mergeConfig(
   viteConfig,
   defineConfig({
+    resolve: {
+      dedupe: ["react-router", "react-router-dom"],
+      alias: [
+        {
+          find: /^react-router$/,
+          replacement: path.resolve(
+            process.cwd(),
+            "node_modules/react-router/dist/development/index.mjs",
+          ),
+        },
+        {
+          find: /^react-router-dom$/,
+          replacement: path.resolve(
+            process.cwd(),
+            "node_modules/react-router-dom/dist/index.mjs",
+          ),
+        },
+      ],
+    },
     test: {
       globals: true,
       environment: "jsdom",

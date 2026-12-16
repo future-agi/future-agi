@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "raindrop-io"
+version: "1.0.0"
+name: "Raindrop.io"
+description: "Cloud bookmark manager for nested collections, web highlights, and full-text search."
+vendor:
+  name: "Raindrop.io"
+  domains:
+    - "raindrop.io"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "bookmarks"
+  - "knowledge-management"
+  - "research"
+tags:
+  - "raindrop"
+  - "bookmarks"
+  - "collections"
+  - "highlights"
+docsUrl: "https://developer.raindrop.io"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.raindrop.io"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

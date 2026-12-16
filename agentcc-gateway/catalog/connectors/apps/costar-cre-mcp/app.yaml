@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "costar-cre-mcp"
+version: "1.0.0"
+name: "CoStar CRE Intelligence MCP"
+description: "Analyze commercial office, industrial, and retail lease comps and cap rates via CoStar MCP."
+vendor:
+  name: "CoStar Group"
+  domains:
+    - "costar.com"
+eeCategory: "research"
+group: "other"
+categories:
+  - "commercial-real-estate"
+  - "market-data"
+  - "mcp"
+tags:
+  - "costar"
+  - "cap-rates"
+  - "cre"
+  - "mcp"
+docsUrl: "https://www.costar.com/products/costar-suite"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.costar.com/products/costar-suite"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

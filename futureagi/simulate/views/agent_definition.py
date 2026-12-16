@@ -67,6 +67,7 @@ from simulate.services.agent_overview import (
     hydrate_agent_rows,
     observability_on,
     observe_project_detail,
+    public_benchmark_placeholder_ids,
     recent_agent_runs,
     version_list_context,
 )
@@ -82,6 +83,7 @@ from simulate.services.harness_agent_changes import poll_interval_seconds
 from simulate.services.harness_agent_versions import (
     configured_prompt,
     create_agent_version,
+    environment_owned,
     provider_agent,
     provider_agent_key,
     resnapshot_version,
@@ -95,6 +97,7 @@ from simulate.services.production_project import (
     conflict_body,
     extract_project_selection,
     lock_project_row,
+    selection_writes_existing_agent,
 )
 from simulate.services.provider_profile import (
     CONNECTOR_PROVIDERS,
@@ -105,12 +108,25 @@ from simulate.services.provider_profile import (
 from simulate.services.types.agent_definition import ProviderCredentialsInput
 from simulate.services.voice_binding import CURRENT
 from simulate.services.voice_binding_writer import edit_binding, lock_request_agent
+from simulate.utils.safe_errors import AgentOperation, unexpected_error_response
 from tfc.ee_stub import _ee_stub
 
 try:
     from ee.voice.services.vapi_service import VapiService
 except ImportError:
     VapiService = _ee_stub("VapiService")
+try:
+    from ee.voice.exceptions import VapiApiError
+except ImportError:
+
+    class VapiApiError(Exception):  # type: ignore[no-redef]
+        """Placeholder so isinstance checks work when ee/ is absent."""
+
+        def __init__(self, message="", status_code=None, **kwargs):
+            self.status_code = status_code
+            super().__init__(message)
+
+
 from tfc.ee_gating import FeatureUnavailable
 from tfc.routers import primary_required
 from tfc.utils.api_contracts import validated_request
@@ -160,6 +176,76 @@ def _conflict(exc: HostedHarnessError) -> Response:
         build_error_envelope(exc.message, status_code=exc.status_code, code=exc.code),
         status=exc.status_code,
     )
+
+
+PROVIDER_FETCH_FAILED_MESSAGE = "Please recheck your API key and assistant ID"
+PROVIDER_TIMEOUT_MESSAGE = (
+    "The provider did not respond in time. Please try again in a moment."
+)
+PROVIDER_UNREACHABLE_MESSAGE = (
+    "Could not reach the provider. Please try again in a moment."
+)
+PROVIDER_UNAVAILABLE_MESSAGE = (
+    "The provider is temporarily unavailable. Please try again in a moment."
+)
+PROVIDER_INVALID_KEY_MESSAGE = (
+    "The provider rejected this API key. Please check the key and try again."
+)
+PROVIDER_ASSISTANT_NOT_FOUND_MESSAGE = (
+    "No assistant with this ID was found for this API key. "
+    "Please check the assistant ID."
+)
+# Typed code on the 502/504 responses below. Their messages are written here,
+# never copied from the provider, so the web client shows them (errorUtils
+# USER_FACING_ERROR_CODES); other 502/504 bodies still collapse to a fallback.
+PROVIDER_FETCH_ERROR_CODE = "assistant_sync_provider_failed"
+
+
+def _provider_fetch_error_response(gm, exc):
+    """Map a provider lookup failure to a response with an accurate message.
+
+    Never returns 401/403: the web client treats those as its own session
+    failing, so a rejected provider key is reported as a 400.
+    """
+    # ConnectTimeout is both a Timeout and a ConnectionError; check Timeout first.
+    if isinstance(exc, requests.exceptions.Timeout):
+        return gm.custom_error_response(
+            status.HTTP_504_GATEWAY_TIMEOUT,
+            PROVIDER_TIMEOUT_MESSAGE,
+            code=PROVIDER_FETCH_ERROR_CODE,
+        )
+    if isinstance(exc, requests.exceptions.ConnectionError):
+        return gm.custom_error_response(
+            status.HTTP_502_BAD_GATEWAY,
+            PROVIDER_UNREACHABLE_MESSAGE,
+            code=PROVIDER_FETCH_ERROR_CODE,
+        )
+    if isinstance(exc, VapiApiError):
+        if exc.status_code in (401, 403):
+            return gm.bad_request(PROVIDER_INVALID_KEY_MESSAGE)
+        if exc.status_code == 404:
+            return gm.bad_request(PROVIDER_ASSISTANT_NOT_FOUND_MESSAGE)
+        if exc.status_code == 429 or (exc.status_code or 0) >= 500:
+            return gm.custom_error_response(
+                status.HTTP_502_BAD_GATEWAY,
+                PROVIDER_UNAVAILABLE_MESSAGE,
+                code=PROVIDER_FETCH_ERROR_CODE,
+            )
+    return gm.bad_request(PROVIDER_FETCH_FAILED_MESSAGE)
+
+
+def _refuse_environment_owned(agent, selection) -> None:
+    # The environment that made this agent decides its production project; linking or
+    # reserving one here would also move its poller's project. A re-connect that keeps
+    # the project it has writes nothing, so it still answers as connected.
+    if selection_writes_existing_agent(agent, selection) and environment_owned(
+        agent.pk
+    ):
+        raise HostedHarnessError(
+            "managed_by_environment",
+            "An environment manages this agent; change it from there",
+            status_code=409,
+        )
 
 
 def _text(value) -> str:
@@ -384,6 +470,11 @@ class AgentDefinitionView(APIView):
                 validated,
                 workspace=workspace,
             ).select_related("observability_provider__project", "production_project")
+            placeholder_ids = public_benchmark_placeholder_ids(
+                user_organization, workspace=workspace
+            )
+            if placeholder_ids:
+                agents = agents.exclude(id__in=placeholder_ids)
 
             # Apply search filter
             if search_query:
@@ -431,9 +522,7 @@ class AgentDefinitionView(APIView):
         except NotFound:
             raise
         except Exception as e:
-            return self._gm.internal_server_error_response(
-                f"Failed to retrieve agent definitions: {str(e)}"
-            )
+            return unexpected_error_response(AgentOperation.LIST_AGENTS, e)
 
     @viewer_denied("delete agents")
     @validated_request(
@@ -566,6 +655,7 @@ class CreateAgentDefinitionView(APIView):
                         agent_type=validated["agent_type"],
                     )
                 if project_selection.has_any:
+                    _refuse_environment_owned(found, project_selection)
                     with transaction.atomic():
                         apply_production_project_selection(
                             agent_definition=found,
@@ -606,6 +696,7 @@ class CreateAgentDefinitionView(APIView):
                 if found is None:
                     agent, version = create(document)
                 elif project_selection.has_any:
+                    _refuse_environment_owned(found, project_selection)
                     apply_production_project_selection(
                         agent_definition=found,
                         selection=project_selection,
@@ -886,9 +977,7 @@ class AgentDefinitionDetailView(APIView):
         except AgentDefinition.DoesNotExist:
             return self._gm.not_found("Agent definition not found")
         except Exception as e:
-            return self._gm.internal_server_error_response(
-                f"Failed to retrieve agent definition: {str(e)}"
-            )
+            return unexpected_error_response(AgentOperation.GET_AGENT, e)
 
 
 class AgentRunsView(APIView):
@@ -969,16 +1058,22 @@ class AgentDefinitionOperationsViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
         responses={
             400: ApiErrorWithDetailsResponseSerializer,
             404: ApiErrorWithDetailsResponseSerializer,
+            409: ApiErrorWithDetailsResponseSerializer,
             500: ApiErrorWithDetailsResponseSerializer,
         }
     )
     def update(self, request, *args, **kwargs):
-        return super().update(request, *args, **kwargs)
+        # partial_update comes through here too.
+        try:
+            return super().update(request, *args, **kwargs)
+        except HostedHarnessError as exc:
+            return _conflict(exc)
 
     @swagger_auto_schema(
         responses={
             400: ApiErrorWithDetailsResponseSerializer,
             404: ApiErrorWithDetailsResponseSerializer,
+            409: ApiErrorWithDetailsResponseSerializer,
             500: ApiErrorWithDetailsResponseSerializer,
         }
     )
@@ -1161,19 +1256,7 @@ class AgentDefinitionOperationsViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
                 error_type=type(e).__name__,
                 provider_status=provider_status,
             )
-            if provider_status == status.HTTP_429_TOO_MANY_REQUESTS:
-                return self._gm.too_many_requests(
-                    "The provider is limiting requests. Please try again shortly."
-                )
-            if (isinstance(provider_status, int) and provider_status >= 500) or (
-                provider_status is None and isinstance(e, requests.RequestException)
-            ):
-                return self._gm.custom_error_response(
-                    status.HTTP_502_BAD_GATEWAY,
-                    "The provider could not be reached. Please try again later.",
-                    code="provider_unavailable",
-                )
-            return self._gm.bad_request("Please recheck your API key and assistant ID")
+            return _provider_fetch_error_response(self._gm, e)
 
 
 class EditAgentDefinitionView(APIView):
@@ -1216,6 +1299,14 @@ class EditAgentDefinitionView(APIView):
                     if project_selection.project_id is not None:
                         lock_project_row(request_org.pk, project_selection.project_id)
                 agent, workspace = lock_request_agent(request, agent_id, editing=True)
+                # An edit rewrites the active version's provider row in place, which
+                # would change the environment's checked version without a new one.
+                if environment_owned(agent.id):
+                    raise HostedHarnessError(
+                        "managed_by_environment",
+                        "An environment manages this agent; change it from there",
+                        status_code=409,
+                    )
                 validate_agent_edit_changes(agent, validated)
                 if "knowledge_base" in validated:
                     validate_agent_knowledge_base(
@@ -1318,6 +1409,8 @@ class EditAgentDefinitionView(APIView):
             }
             return Response(response_data, status=status.HTTP_200_OK)
 
+        except HostedHarnessError as exc:
+            return _conflict(exc)
         except AgentDefinition.DoesNotExist:
             return self._gm.not_found("Agent definition not found")
         except serializers.ValidationError as error:
@@ -1339,8 +1432,12 @@ class EditAgentDefinitionView(APIView):
             return self._gm.internal_server_error_response(
                 f"Failed to update agent definition: {error}"
             )
-        except Exception:
-            logger.exception("update_agent_definition_failed")
+        except Exception as e:  # noqa: BLE001
+            logger.error(
+                "update_agent_definition_failed",
+                agent_id=str(agent_id),
+                error_type=type(e).__name__,
+            )
             return self._gm.internal_server_error_response(
                 "Failed to update agent definition"
             )

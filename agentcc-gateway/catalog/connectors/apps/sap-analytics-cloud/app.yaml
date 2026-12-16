@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "sap-analytics-cloud"
+version: "1.0.0"
+name: "SAP Analytics Cloud"
+description: "Unified enterprise BI stories, financial planning models, and predictive forecasts."
+vendor:
+  name: "SAP"
+  domains:
+    - "sap.com"
+    - "sapanalytics.cloud"
+eeCategory: "data"
+group: "other"
+categories:
+  - "enterprise-bi"
+  - "planning"
+  - "predictive-analytics"
+tags:
+  - "sap-sac"
+  - "stories"
+  - "planning"
+  - "bi"
+docsUrl: "https://help.sap.com/docs/SAP_ANALYTICS_CLOUD"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://help.sap.com/docs/SAP_ANALYTICS_CLOUD"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

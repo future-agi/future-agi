@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "minio-enterprise"
+version: "1.0.0"
+name: "MinIO Enterprise"
+description: "Administer MinIO S3 object storage buckets, IAM policies, ILM tiers, and erasure healing."
+vendor:
+  name: "MinIO"
+  domains:
+    - "min.io"
+eeCategory: "data"
+group: "other"
+categories:
+  - "object-storage"
+  - "s3-compatible"
+  - "on-prem"
+tags:
+  - "minio"
+  - "s3"
+  - "erasure-coding"
+  - "tiering"
+docsUrl: "https://min.io/docs/minio/linux/developers/minio-drivers.html"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://min.io/docs/minio/linux/developers/minio-drivers.html"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

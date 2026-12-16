@@ -1,0 +1,699 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.global-e.com/",
+    "sha256": "20d7b4c4921fee6791aad44bf447810eaf115c1b45997fe980b453a0aadb07e7"
+  },
+  "tools": [
+    {
+      "name": "list_ge_orders",
+      "title": "List Global-e ge orders",
+      "description": "Retrieve a paginated list of ge orders from Global-e.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/Order/GetOrders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ge orders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.global-e.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ge_order",
+      "title": "Get Global-e ge order",
+      "description": "Fetch full details for one Global-e ge order by order_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/Order/GetOrders/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Global-e ge order identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.global-e.com",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ge_order",
+      "title": "Create Global-e ge order",
+      "description": "Create a new ge order record in Global-e.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/Order/GetOrders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Global-e cross-border order ID"
+          },
+          "country_code": {
+            "type": "string",
+            "description": "Destination ISO country"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.global-e.com",
+        "required": [
+          "order_id",
+          "country_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ge_order",
+      "title": "Update Global-e ge order",
+      "description": "Update fields on an existing Global-e ge order.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/Order/GetOrders/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Global-e cross-border order ID"
+          },
+          "country_code": {
+            "type": "string",
+            "description": "Destination ISO country"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.global-e.com",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ge_products",
+      "title": "List Global-e ge products",
+      "description": "Retrieve a paginated list of ge products from Global-e.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/Catalog/Products"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ge products per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.global-e.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ge_product",
+      "title": "Get Global-e ge product",
+      "description": "Fetch full details for one Global-e ge product by product_code.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/Catalog/Products/{product_code}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_code": {
+            "type": "string",
+            "description": "Global-e ge product identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.global-e.com",
+        "required": [
+          "product_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ge_product",
+      "title": "Create Global-e ge product",
+      "description": "Create a new ge product record in Global-e.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/Catalog/Products"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_code": {
+            "type": "string",
+            "description": "Merchant SKU"
+          },
+          "hs_code": {
+            "type": "string",
+            "description": "Customs HS tariff code"
+          },
+          "origin_country": {
+            "type": "string",
+            "description": "Country of manufacture"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.global-e.com",
+        "required": [
+          "product_code",
+          "hs_code",
+          "origin_country"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ge_product",
+      "title": "Update Global-e ge product",
+      "description": "Update fields on an existing Global-e ge product.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/Catalog/Products/{product_code}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_code": {
+            "type": "string",
+            "description": "Merchant SKU"
+          },
+          "hs_code": {
+            "type": "string",
+            "description": "Customs HS tariff code"
+          },
+          "origin_country": {
+            "type": "string",
+            "description": "Country of manufacture"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.global-e.com",
+        "required": [
+          "product_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ge_product",
+      "title": "Delete Global-e ge product",
+      "description": "Permanently delete a ge product from Global-e.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/Catalog/Products/{product_code}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_code": {
+            "type": "string",
+            "description": "Global-e ge product identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.global-e.com",
+        "required": [
+          "product_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ge_dispatches",
+      "title": "List Global-e ge dispatches",
+      "description": "Retrieve a paginated list of ge dispatches from Global-e.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/Order/Dispatch"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ge dispatches per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.global-e.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ge_dispatch",
+      "title": "Get Global-e ge dispatch",
+      "description": "Fetch full details for one Global-e ge dispatch by dispatch_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/Order/Dispatch/{dispatch_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dispatch_id": {
+            "type": "string",
+            "description": "Global-e ge dispatch identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.global-e.com",
+        "required": [
+          "dispatch_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ge_dispatch",
+      "title": "Create Global-e ge dispatch",
+      "description": "Create a new ge dispatch record in Global-e.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/Order/Dispatch"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Order ID"
+          },
+          "parcels": {
+            "type": "array",
+            "description": "Parcel tracking payloads",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.global-e.com",
+        "required": [
+          "order_id",
+          "parcels"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ge_dispatch",
+      "title": "Delete Global-e ge dispatch",
+      "description": "Permanently delete a ge dispatch from Global-e.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/Order/Dispatch/{dispatch_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dispatch_id": {
+            "type": "string",
+            "description": "Global-e ge dispatch identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.global-e.com",
+        "required": [
+          "dispatch_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_country_prices",
+      "title": "List Global-e country prices",
+      "description": "Retrieve a paginated list of country prices from Global-e.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/Pricing/Markets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum country prices per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.global-e.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_country_price",
+      "title": "Get Global-e country price",
+      "description": "Fetch full details for one Global-e country price by country_iso.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/Pricing/Markets/{country_iso}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "country_iso": {
+            "type": "string",
+            "description": "Global-e country price identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.global-e.com",
+        "required": [
+          "country_iso"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_country_price",
+      "title": "Create Global-e country price",
+      "description": "Create a new country price record in Global-e.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/Pricing/Markets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "country_iso": {
+            "type": "string",
+            "description": "Target market ISO code"
+          },
+          "currency_code": {
+            "type": "string",
+            "description": "Local shopper currency"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.global-e.com",
+        "required": [
+          "country_iso",
+          "currency_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_country_price",
+      "title": "Update Global-e country price",
+      "description": "Update fields on an existing Global-e country price.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/Pricing/Markets/{country_iso}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "country_iso": {
+            "type": "string",
+            "description": "Target market ISO code"
+          },
+          "currency_code": {
+            "type": "string",
+            "description": "Local shopper currency"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.global-e.com",
+        "required": [
+          "country_iso"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "calculate_globale_landed_cost",
+      "title": "Calculate Global-e duties and taxes",
+      "description": "Compute localized currency price, VAT, and import duties for a cross-border cart.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/Checkout/CalculateDuties"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "country_code": {
+            "type": "string",
+            "description": "Destination ISO country"
+          },
+          "currency_code": {
+            "type": "string",
+            "description": "Shopper currency"
+          },
+          "products": {
+            "type": "array",
+            "description": "SKUs and unit prices",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.global-e.com",
+        "required": [
+          "country_code",
+          "currency_code",
+          "products"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "refund_globale_order",
+      "title": "Request Global-e cross-border refund",
+      "description": "Initiate a localized currency refund including duties adjustment on a global order.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/Order/Refund"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Order ID"
+          },
+          "refund_amount": {
+            "type": "number",
+            "description": "Refund amount"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Refund reason"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.global-e.com",
+        "required": [
+          "order_id",
+          "refund_amount",
+          "reason"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}
