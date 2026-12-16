@@ -100,7 +100,7 @@ func TestStreamDialectUsageExcludesCacheTokens(t *testing.T) {
 		{ID: "chatcmpl-s", Choices: []models.StreamChoice{{FinishReason: strPtr("stop")}}},
 		{ID: "chatcmpl-s", Usage: sidecarUsage()},
 	}
-	events, errs := tr.StreamEventsFromCanonical(context.Background(), feedChunks(chunks))
+	events, errs := tr.StreamEventsFromCanonical(context.Background(), nil, feedChunks(chunks))
 	got := collectEvents(t, events, errs)
 	var sawStart, sawDelta bool
 	for _, e := range got {
