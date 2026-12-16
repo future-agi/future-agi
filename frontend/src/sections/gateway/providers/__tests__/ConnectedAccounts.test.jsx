@@ -265,6 +265,55 @@ describe("ConnectedAccountsPage", () => {
       expect(screen.queryByRole("button", { name: "Refresh" })).toBeNull();
     });
 
+    it("preserves scope and label when an admin reconnects a personal account", async () => {
+      const openSpy = vi.spyOn(window, "open").mockImplementation(() => null);
+      accountsResponse([
+        {
+          id: "acc_lost_personal",
+          label: "My Personal Codex",
+          provider: "openai-codex",
+          auth_type: "oauth",
+          scope: "personal",
+          status: "active",
+          needs_reconnect: true,
+        },
+      ]);
+      axios.post.mockResolvedValue({
+        data: {
+          provider: "openai-codex",
+          state: "reconnect-state",
+          authorization_url: "https://auth.openai.com/oauth/authorize?state=reconnect-state",
+          needs_manual_callback: true,
+        },
+      });
+      renderPage();
+      fireEvent.click(
+        await screen.findByTestId("pool-refresh-oauth-btn-acc_lost_personal"),
+      );
+      expect(
+        await screen.findByTestId("pool-scope-option-personal"),
+      ).toHaveAttribute("aria-pressed", "true");
+      expect(
+        screen.getByTestId("pool-scope-option-workspace_pool"),
+      ).toHaveAttribute("aria-pressed", "false");
+      expect(screen.getByTestId("pool-account-label-input")).toHaveValue(
+        "My Personal Codex",
+      );
+      fireEvent.click(screen.getByTestId("pool-start-oauth-btn"));
+      await waitFor(() =>
+        expect(axios.post).toHaveBeenCalledWith(
+          expect.stringContaining("/agentcc/account-pools/oauth/start"),
+          expect.objectContaining({
+            provider: "openai-codex",
+            label: "My Personal Codex",
+            scope: "personal",
+          }),
+          expect.any(Object),
+        ),
+      );
+      openSpy.mockRestore();
+    });
+
     it("opens the OAuth client form when the provider has no client app", async () => {
       accountsResponse([]);
       axios.post.mockRejectedValue({
@@ -279,19 +328,15 @@ describe("ConnectedAccountsPage", () => {
       expect(await screen.findByTestId("pool-oauth-client-id-input")).toBeTruthy();
     });
 
-    it("updates policy toggle for BYOK & Credits fallback", async () => {
+    it("disables balancing select and BYOK & Credits fallback while PUT policy is unavailable on dev", async () => {
       accountsResponse([]);
       axios.put.mockResolvedValue({ data: {} });
       renderPage();
       const checkbox = await screen.findByTestId("byok-fallback-toggle");
+      expect(checkbox).toBeDisabled();
+      expect(screen.getByTestId("pool-strategy-select")).toBeDisabled();
       fireEvent.click(checkbox);
-      await waitFor(() =>
-        expect(axios.put).toHaveBeenCalledWith(
-          expect.stringContaining("/agentcc/account-pools/policy"),
-          { fallback_to_byok: false },
-          expect.any(Object),
-        ),
-      );
+      expect(axios.put).not.toHaveBeenCalled();
     });
 
     it("saves caps from the limits dialog", async () => {
