@@ -867,6 +867,33 @@ describe("The cause rows", () => {
       screen.getByRole("button", { name: "release-42, Nov 27, 10:00 UTC" }),
     );
 
+  it("shows the tools a release removed and added as chips, apart from its notes", () => {
+    state.query = loaded(
+      releaseCause({
+        commit: "abc123",
+        tools_removed: "docs_lookup",
+        tools_added: "code_search, web_fetch",
+      }),
+    );
+    renderPage();
+    openRelease();
+    const tools = screen.getByTestId("why-release-tools");
+    const chips = [...tools.querySelectorAll("[data-side]")];
+    expect(chips.map((chip) => [chip.dataset.side, chip.textContent])).toEqual([
+      ["removed", "− docs_lookup"],
+      ["added", "+ code_search"],
+      ["added", "+ web_fetch"],
+    ]);
+    expect(chips[0]).toHaveAccessibleName("Removed docs_lookup");
+    // The tool lists are not notes too.
+    const notes = screen.getByTestId("why-release-notes");
+    expect(
+      within(notes)
+        .getAllByTestId("why-release-note")
+        .map((item) => item.textContent),
+    ).toEqual(["commitabc123"]);
+  });
+
   it("lists a release's notes as text, linking only its http(s) url", () => {
     state.query = loaded(
       releaseCause({ commit: "abc123", url: "https://ci.example.com/run/42" }),

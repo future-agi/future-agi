@@ -18,6 +18,7 @@ import {
   promptDiffLines,
   promptDiffTitle,
   releaseNotes,
+  releaseTools,
   reportQuestion,
   reportSeed,
   rolloutText,
@@ -827,6 +828,40 @@ describe("alsoMovedOf", () => {
     expect(alsoMovedOf(explanation().result, PROMPT_EVENT)).toEqual([]);
     expect(alsoMovedOf(withMeasures(ALSO_MOVED), "nope")).toEqual([]);
     expect(alsoMovedOf(withMeasures(ALSO_MOVED), null)).toEqual([]);
+  });
+});
+
+describe("releaseTools", () => {
+  const release = (metadata) => ({ ...AGENT_AFTER_EVENT, metadata });
+
+  it("reads the tools a release added and removed, each once", () => {
+    expect(
+      releaseTools(
+        release({
+          tools_added: " code_search, web_fetch,code_search ,",
+          tools_removed: "docs_lookup",
+        }),
+      ),
+    ).toEqual({
+      added: ["code_search", "web_fetch"],
+      removed: ["docs_lookup"],
+    });
+  });
+
+  it("names none for a release without them, or another change", () => {
+    const none = { added: [], removed: [] };
+    expect(releaseTools(release({ commit: "abc123" }))).toEqual(none);
+    expect(
+      releaseTools({ kind: "prompt", metadata: { tools_added: "x" } }),
+    ).toEqual(none);
+    expect(releaseTools(null)).toEqual(none);
+  });
+
+  it("keeps the tool lists out of the notes", () => {
+    const notes = releaseNotes(
+      release({ commit: "abc123", tools_added: "code_search" }),
+    );
+    expect(notes.map((note) => note.key)).toEqual(["commit"]);
   });
 });
 

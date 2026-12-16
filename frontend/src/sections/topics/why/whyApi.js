@@ -2140,6 +2140,30 @@ export function httpLink(value) {
   }
 }
 
+// The marker metadata a release names its tool list's changes in, each a
+// comma-separated list of tool names: `tools_added` and `tools_removed`.
+const TOOLS_ADDED = "tools_added";
+const TOOLS_REMOVED = "tools_removed";
+const TOOL_KEYS = [TOOLS_ADDED, TOOLS_REMOVED];
+const MAX_TOOLS = 10;
+
+/**
+ * The tools a release added and removed, as its marker's metadata names
+ * them (`tools_added`, `tools_removed`: "code_search, web_fetch"): `{ added,
+ * removed }`, each at most MAX_TOOLS names, each once. Empty lists for any
+ * other change or a release that names none.
+ */
+export function releaseTools(event) {
+  const metadata = event?.kind === "agent" ? event.metadata : null;
+  const names = (key) => {
+    const value = isRow(metadata) ? metadata[key] : null;
+    if (!isText(value)) return [];
+    const listed = value.split(",").map((name) => name.trim());
+    return [...new Set(listed.filter(Boolean))].slice(0, MAX_TOOLS);
+  };
+  return { added: names(TOOLS_ADDED), removed: names(TOOLS_REMOVED) };
+}
+
 /**
  * A release's notes from its marker's `metadata`, `{ key, name, text,
  * href }`: at most ten string values, each shown as text. Only the `url`
@@ -2149,7 +2173,7 @@ export function releaseNotes(event) {
   const metadata = event?.kind === "agent" ? event.metadata : null;
   if (!isRow(metadata) || Array.isArray(metadata)) return [];
   return Object.entries(metadata)
-    .filter(([, value]) => isText(value))
+    .filter(([name, value]) => isText(value) && !TOOL_KEYS.includes(name))
     .slice(0, MAX_NOTES)
     .map(([name, value]) => ({
       key: name,
@@ -2221,6 +2245,7 @@ export function causeRows(
         alsoMoved: alsoMovedOf(result, eventId),
         modelTable: single ? modelTableOf(result, eventId, explained) : null,
         notes: single ? releaseNotes(event) : [],
+        tools: single ? releaseTools(event) : { added: [], removed: [] },
         dose: single ? doseModel(result, eventId, model, request) : null,
       };
     });

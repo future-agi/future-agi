@@ -53,6 +53,69 @@ function doseWorse(sign, delta, worse) {
   return !worse;
 }
 
+// The tools a release removed and added, as its marker named them: a chip
+// each, "− docs_lookup" on the danger tint and "+ code_search" on the
+// success tint, as the prompt diff marks its lines.
+const TOOL_CHIP = {
+  removed: {
+    mark: "−",
+    word: "Removed",
+    sx: { bgcolor: "status.danger.bg", color: "status.danger.fg" },
+  },
+  added: {
+    mark: "+",
+    word: "Added",
+    sx: { bgcolor: "status.success.bg", color: "status.success.fg" },
+  },
+};
+
+function ReleaseTools({ tools }) {
+  const removed = tools?.removed ?? [];
+  const added = tools?.added ?? [];
+  if (!removed.length && !added.length) return null;
+  const chips = [
+    ...removed.map((name) => ({ side: "removed", name })),
+    ...added.map((name) => ({ side: "added", name })),
+  ];
+  return (
+    <Box data-testid="why-release-tools">
+      <Typography
+        variant="s3"
+        component="p"
+        sx={{ color: "text.tertiary", mb: 0.5 }}
+      >
+        Tools
+      </Typography>
+      <Stack
+        role="list"
+        aria-label="Tools changed"
+        direction="row"
+        flexWrap="wrap"
+        gap={0.75}
+      >
+        {chips.map(({ side, name }) => (
+          <Chip
+            key={`${side}:${name}`}
+            role="listitem"
+            size="small"
+            label={`${TOOL_CHIP[side].mark} ${name}`}
+            aria-label={`${TOOL_CHIP[side].word} ${name}`}
+            data-side={side}
+            sx={TOOL_CHIP[side].sx}
+          />
+        ))}
+      </Stack>
+    </Box>
+  );
+}
+
+ReleaseTools.propTypes = {
+  tools: PropTypes.shape({
+    added: PropTypes.arrayOf(PropTypes.string),
+    removed: PropTypes.arrayOf(PropTypes.string),
+  }),
+};
+
 // A release's notes as text. Only an http(s) address links, and it opens
 // apart from the page.
 export function ReleaseNotes({ notes }) {
@@ -129,12 +192,15 @@ function CauseRow({ row, unit, digits, delta, worse, focus = null }) {
   const alsoMoved = row.alsoMoved ?? [];
   const table = row.modelTable ?? null;
   const notes = row.notes ?? [];
+  const tools = row.tools ?? null;
+  const toolCount = (tools?.added?.length ?? 0) + (tools?.removed?.length ?? 0);
   const dose = row.dose ?? null;
   const expandable =
     diff.length > 0 ||
     alsoMoved.length > 0 ||
     Boolean(table) ||
     notes.length > 0 ||
+    toolCount > 0 ||
     !!dose;
   const { ref, flash } = useLeadFocus(
     focus,
@@ -296,6 +362,7 @@ function CauseRow({ row, unit, digits, delta, worse, focus = null }) {
             <AlsoMoved items={alsoMoved} />
           )}
           <ReleaseNotes notes={notes} />
+          <ReleaseTools tools={tools} />
         </Stack>
       )}
     </Box>
@@ -353,6 +420,7 @@ CauseRows.propTypes = {
       alsoMoved: PropTypes.array,
       modelTable: PropTypes.object,
       notes: PropTypes.array,
+      tools: PropTypes.object,
       dose: PropTypes.object,
     }),
   ).isRequired,
