@@ -311,7 +311,6 @@ from model_hub.utils.eval_template_visibility import (
     visible_eval_template_ids,
     visible_eval_template_q,
 )
-from tfc.middleware.workspace_context import get_current_workspace
 from model_hub.utils.evals import (
     FUNCTION_CONFIG_EVALS,
     NOT_UI_EVALS,
@@ -351,6 +350,7 @@ from tfc.constants.api_calls import (
 
 # Define a Temporal activity for running the evaluation
 from tfc.ee_gates import strip_turing_from_config_options
+from tfc.middleware.workspace_context import get_current_workspace
 from tfc.routers import primary_required, uses_db
 from tfc.settings.settings import HUGGINGFACE_API_TOKEN
 from tfc.telemetry import wrap_for_thread

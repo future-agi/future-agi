@@ -127,7 +127,6 @@ class ConfigureEvaluationsSerializer(serializers.Serializer):
         if organization is None:
             raise serializers.ValidationError("No organization for this request.")
         workspace = getattr(request, "workspace", None)
-        organization = getattr(request, "organization", None) or user.organization
 
         # A caller that already resolved the template (new-eval) passes it in
         # the context so both use the same row and organization scope.
