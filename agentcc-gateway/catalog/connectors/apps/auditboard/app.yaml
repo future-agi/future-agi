@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "auditboard"
-version: "1.0.0"
+version: "1.0.1"
 name: "AuditBoard"
 description: "Connected risk platform unifying SOX compliance, internal audit, IT risk, and ESG governance."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://help.auditboard.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://help.auditboard.com/"

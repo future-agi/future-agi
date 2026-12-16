@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "uvdesk"
-version: "1.0.0"
+version: "1.0.1"
 name: "UVdesk"
 description: "Ecommerce-ready helpdesk platform connecting marketplace orders, email tickets, and FAQs."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://www.uvdesk.com/en/api/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://www.uvdesk.com/en/api/"
