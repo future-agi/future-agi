@@ -21,6 +21,7 @@ from accounts.authentication import generate_encrypted_message
 from accounts.models.auth_token import AuthToken, AuthTokenOrigin, AuthTokenType
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
+from accounts.services.token_service import record_last_login
 from tfc.settings.settings import get_assertion_url, get_entity_id, get_name_id_format
 
 if TYPE_CHECKING:
@@ -282,12 +283,14 @@ def stale_binder_cookies(cookies: Mapping[str, str]) -> list[str]:
     """
 
     from saml2_auth.models import SamlLoginAttempt
+    from saml2_auth.oauth_state import saml_binder_cookie_prefix
 
     now = timezone.now()
-    names = [name for name in cookies if name.startswith("fai_saml_b_")]
+    cookie_prefix = saml_binder_cookie_prefix()
+    names = [name for name in cookies if name.startswith(cookie_prefix)]
     stale = []
     for name in names[: settings.SAML_MAX_PENDING_COOKIES_PER_BROWSER]:
-        prefix = name.removeprefix("fai_saml_b_")
+        prefix = name.removeprefix(cookie_prefix)
         if len(prefix) != 16 or any(char not in "0123456789abcdef" for char in prefix):
             stale.append(name)
             continue
@@ -543,6 +546,7 @@ def issue_token(
             origin_idp=idp,
             origin_idp_generation=idp.security_generation,
         )
+        record_last_login(user, at=now)
         SamlLoginAttempt.objects.filter(id=attempt.id).update(
             state=SamlLoginAttempt.State.CONSUMED,
             finished_at=now,

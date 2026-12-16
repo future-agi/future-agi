@@ -34,7 +34,7 @@ except ImportError:
         return None
 
 
-from ee.licensing.validator import hash_key
+from ee.licensing.validator import compute_activation_proof, hash_key
 
 if TYPE_CHECKING:
     import httpx
@@ -241,7 +241,6 @@ def _activate() -> ServiceToken | None:
         return _unexpired_cached_token(config)
 
     try:
-        from ee.licensing.validator import derive_activation_proof
         from tfc.deployment_telemetry.config import get_version
         from tfc.deployment_telemetry.state import get_or_create_telemetry_state
 
@@ -259,18 +258,16 @@ def _activate() -> ServiceToken | None:
     license_key = require_configured_license_key()
     key_hash = hash_key(license_key)
     config = (url, key_hash)
+    # The control plane refuses the stored hash as a credential: it takes the
+    # raw key over TLS, hashes it for the lookup, and checks a fresh proof.
+    ts = int(time.time())
     payload = {
         "instance_id": instance_id,
         "version": version,
-        "license_key_hash": key_hash,
+        "license_key": license_key,
+        "activation_timestamp": ts,
+        "activation_proof": compute_activation_proof(license_key, instance_id, ts),
     }
-    headers: dict[str, str] = {}
-    if key_hash and license_key:
-        ts = str(int(time.time()))
-        headers["X-FutureAGI-Activation-Timestamp"] = ts
-        headers["X-FutureAGI-Activation-Proof"] = derive_activation_proof(
-            license_key, instance_id, ts
-        )
 
     retry_after = None
     status = None
@@ -285,7 +282,7 @@ def _activate() -> ServiceToken | None:
 
             post_fn = httpx.post
 
-        response = post_fn(url, json=payload, headers=headers or None, timeout=10.0)
+        response = post_fn(url, json=payload, timeout=10.0)
         status = response.status_code
         if status == 200:
             token = _parse_service_token(response.json(), config)
@@ -423,6 +420,7 @@ def dispatch_managed_request(
     json_body: dict,
     timeout: float,
     on_unauthorized: Callable[[], None],
+    deadline_monotonic: float | None = None,
 ) -> dict:
     """POST to the managed gateway and map failures to typed errors.
 
@@ -443,16 +441,23 @@ def dispatch_managed_request(
     except ImportError:
         post_fn = httpx.post
 
+    headers = {
+        "Authorization": f"Bearer {api_key}",
+        "Content-Type": "application/json",
+    }
+    if deadline_monotonic is not None:
+        # Resolve the remaining budget after any service-token refresh.
+        timeout = min(timeout, deadline_monotonic - time.monotonic())
+        if timeout <= 0:
+            raise ManagedServiceError("GATEWAY_TIMEOUT", "Managed AI gateway timed out")
+        headers["x-agentcc-request-timeout"] = str(max(1, int(timeout * 1000)))
     try:
         mark_paid_dispatch()
         response = post_fn(
             url,
             json=json_body,
             timeout=timeout,
-            headers={
-                "Authorization": f"Bearer {api_key}",
-                "Content-Type": "application/json",
-            },
+            headers=headers,
         )
     except httpx.TimeoutException as exc:
         raise ManagedServiceError(
@@ -463,6 +468,8 @@ def dispatch_managed_request(
             "GATEWAY_UNREACHABLE", "Cannot reach managed AI gateway"
         ) from exc
 
+    if deadline_monotonic is not None and response.status_code in (408, 504):
+        raise ManagedServiceError("GATEWAY_TIMEOUT", "Managed AI gateway timed out")
     _raise_for_managed_status(
         response.status_code,
         on_unauthorized,
@@ -470,8 +477,10 @@ def dispatch_managed_request(
     )
     data = response.json()
     if isinstance(data, dict):
-        headers = getattr(response, "headers", None)
-        cost_header = headers.get("x-agentcc-cost") if headers is not None else None
+        resp_headers = getattr(response, "headers", None)
+        cost_header = (
+            resp_headers.get("x-agentcc-cost") if resp_headers is not None else None
+        )
         if cost_header is not None:
             try:
                 data["_agentcc_cost"] = float(cost_header)
@@ -518,6 +527,7 @@ async def dispatch_managed_stream(
                     retry_after=response.headers.get("Retry-After"),
                 )
                 _raise_for_unmapped_status(response)
+                yielded_chunk = False
                 async for line in response.aiter_lines():
                     if not line.startswith("data:"):
                         continue
@@ -526,7 +536,21 @@ async def dispatch_managed_stream(
                         continue
                     if data == "[DONE]":
                         return
-                    yield json.loads(data)
+                    chunk = json.loads(data)
+                    if "error" in chunk:
+                        raise ManagedServiceError(
+                            "SERVICE_ERROR", "Managed AI reported a stream error"
+                        )
+                    yielded_chunk = True
+                    yield chunk
+                if yielded_chunk:
+                    raise ManagedServiceError(
+                        "INCOMPLETE_STREAM", "Managed AI stream ended before [DONE]"
+                    )
+    except (httpx.ReadError, httpx.RemoteProtocolError) as exc:
+        raise ManagedServiceError(
+            "INCOMPLETE_STREAM", "Managed AI stream was interrupted"
+        ) from exc
     except httpx.TimeoutException as exc:
         raise ManagedServiceError(
             "GATEWAY_TIMEOUT", "Managed AI gateway timed out"
@@ -556,6 +580,7 @@ def call_managed_service(
     *,
     json_body: dict,
     timeout: float = 30.0,
+    deadline_monotonic: float | None = None,
 ) -> dict:
     """Make an authenticated request to the FutureAGI managed gateway.
 
@@ -580,6 +605,7 @@ def call_managed_service(
         json_body=json_body,
         timeout=timeout,
         on_unauthorized=_on_unauthorized,
+        deadline_monotonic=deadline_monotonic,
     )
 
 

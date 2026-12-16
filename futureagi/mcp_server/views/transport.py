@@ -88,11 +88,37 @@ class MCPToolCallView(APIView):
                 status=403,
             )
 
+        from mcp_server.exceptions import SessionRevokedError
+        from mcp_server.usage_helpers import is_session_revoked
+
+        if session_id and is_session_revoked(connection, session_id):
+            return Response(
+                build_error_envelope(
+                    "Session has been revoked",
+                    status_code=403,
+                    code="session_revoked",
+                ),
+                status=403,
+            )
+
         # Rate limit check
         tier = get_rate_limit_tier(organization)
         try:
             check_rate_limit(str(organization.id), tier)
         except RateLimitExceededError as e:
+            try:
+                throttled_session = get_or_create_session(connection, session_id)
+                record_usage(
+                    session=throttled_session,
+                    tool_name=tool_name,
+                    tool_group=tool.group,
+                    params=params,
+                    status="rate_limited",
+                    error_msg=str(e),
+                    latency_ms=0,
+                )
+            except Exception:
+                logger.warning("mcp_rate_limit_usage_record_failed", exc_info=True)
             return Response(
                 build_error_envelope(
                     str(e),
@@ -112,7 +138,17 @@ class MCPToolCallView(APIView):
                 status=403,
             )
 
-        session = get_or_create_session(connection, session_id)
+        try:
+            session = get_or_create_session(connection, session_id)
+        except SessionRevokedError:
+            return Response(
+                build_error_envelope(
+                    "Session has been revoked",
+                    status_code=403,
+                    code="session_revoked",
+                ),
+                status=403,
+            )
 
         # Build context and execute through the existing Django API boundary.
         context = MCPRequestContext(

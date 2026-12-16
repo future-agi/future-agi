@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "axiom-mcp"
-version: "1.0.0"
+version: "1.0.1"
 name: "Axiom Telemetry MCP"
 description: "Official Axiom remote MCP server for executing APL queries across high-volume event datasets."
 vendor:
@@ -21,7 +21,9 @@ tags:
 docsUrl: "https://axiom.co/docs/apps/mcp"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-12"
+  replacedBy: "axiom"
 sources:
   - fact: "vendor.domains"
     url: "https://axiom.co/docs/apps/mcp"

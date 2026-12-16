@@ -1295,6 +1295,8 @@ import type {
   ObserveMediaCollectorRequestApi,
   ObserveMediaCollectorResponseApi,
   ObserveMediaUrlResponseApi,
+  OmegaDeploymentObserveRequestApi,
+  OmegaDeploymentObserveResponseApi,
   OmegaHubInternalCheckerClaimCreateBody,
   OmegaHubInternalCheckerJobsContextCreateBody,
   OmegaHubInternalCheckerJobsHeartbeatCreateBody,
@@ -1514,12 +1516,14 @@ import type {
   RlUiHeldOutApi,
   RlUiHeldOutListApi,
   RlUiHeldOutStartRequestApi,
+  RlUiLockListApi,
   RlUiPassRuleListApi,
   RlUiRunDetailApi,
   RlUiRunListApi,
   RlUiRunLogListApi,
   RlUiScenarioListApi,
   RlUiSupportApi,
+  RlUiWorkspaceRunListApi,
   RollbackPlanRequestApi,
   RootSpansResponseApi,
   RotateRequestApi,
@@ -1740,6 +1744,7 @@ import type {
   SimulateApiRlUiRunsListParams,
   SimulateApiRlUiRunsLogsListParams,
   SimulateApiRlUiScenariosListParams,
+  SimulateApiRlUiWorkspaceRunsListParams,
   SimulateApiRlV1RunsEpisodesListParams,
   SimulateApiRlV1RunsListParams,
   SimulateApiRunTestsListParams,
@@ -89810,6 +89815,11 @@ export type simulateApiAlkSimulateRunTestsProvisionRunTestResponse404 = {
   status: 404;
 };
 
+export type simulateApiAlkSimulateRunTestsProvisionRunTestResponse409 = {
+  data: ApiTextErrorResponseApi;
+  status: 409;
+};
+
 export type simulateApiAlkSimulateRunTestsProvisionRunTestResponse500 = {
   data: ApiTextErrorResponseApi;
   status: 500;
@@ -89817,7 +89827,7 @@ export type simulateApiAlkSimulateRunTestsProvisionRunTestResponse500 = {
 
 export type simulateApiAlkSimulateRunTestsProvisionRunTestResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 500>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 409 | 500>;
 };
 
 export type simulateApiAlkSimulateRunTestsProvisionRunTestResponseSuccess =
@@ -89827,6 +89837,7 @@ export type simulateApiAlkSimulateRunTestsProvisionRunTestResponseSuccess =
 export type simulateApiAlkSimulateRunTestsProvisionRunTestResponseError = (
   | simulateApiAlkSimulateRunTestsProvisionRunTestResponse400
   | simulateApiAlkSimulateRunTestsProvisionRunTestResponse404
+  | simulateApiAlkSimulateRunTestsProvisionRunTestResponse409
   | simulateApiAlkSimulateRunTestsProvisionRunTestResponse500
   | simulateApiAlkSimulateRunTestsProvisionRunTestResponseDefault
 ) & {
@@ -89876,6 +89887,11 @@ export type simulateApiAlkSimulateRunTestsStartTestExecutionResponse404 = {
   status: 404;
 };
 
+export type simulateApiAlkSimulateRunTestsStartTestExecutionResponse409 = {
+  data: ApiTextErrorResponseApi;
+  status: 409;
+};
+
 export type simulateApiAlkSimulateRunTestsStartTestExecutionResponse500 = {
   data: ApiTextErrorResponseApi;
   status: 500;
@@ -89883,7 +89899,7 @@ export type simulateApiAlkSimulateRunTestsStartTestExecutionResponse500 = {
 
 export type simulateApiAlkSimulateRunTestsStartTestExecutionResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 500>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 409 | 500>;
 };
 
 export type simulateApiAlkSimulateRunTestsStartTestExecutionResponseSuccess =
@@ -89893,6 +89909,7 @@ export type simulateApiAlkSimulateRunTestsStartTestExecutionResponseSuccess =
 export type simulateApiAlkSimulateRunTestsStartTestExecutionResponseError = (
   | simulateApiAlkSimulateRunTestsStartTestExecutionResponse400
   | simulateApiAlkSimulateRunTestsStartTestExecutionResponse404
+  | simulateApiAlkSimulateRunTestsStartTestExecutionResponse409
   | simulateApiAlkSimulateRunTestsStartTestExecutionResponse500
   | simulateApiAlkSimulateRunTestsStartTestExecutionResponseDefault
 ) & {
@@ -103805,6 +103822,67 @@ export const simulateApiRlUiReadySupportList = async (
   );
 };
 
+export type simulateApiRlUiWorkspaceRunsListResponse200 = {
+  data: RlUiWorkspaceRunListApi;
+  status: 200;
+};
+
+export type simulateApiRlUiWorkspaceRunsListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type simulateApiRlUiWorkspaceRunsListResponseSuccess =
+  simulateApiRlUiWorkspaceRunsListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiRlUiWorkspaceRunsListResponseError =
+  simulateApiRlUiWorkspaceRunsListResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiRlUiWorkspaceRunsListResponse =
+  | simulateApiRlUiWorkspaceRunsListResponseSuccess
+  | simulateApiRlUiWorkspaceRunsListResponseError;
+
+export const getSimulateApiRlUiWorkspaceRunsListUrl = (
+  params?: SimulateApiRlUiWorkspaceRunsListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/simulate/api/rl-ui/workspace/runs/?${stringifiedParams}`
+    : `/simulate/api/rl-ui/workspace/runs/`;
+};
+
+/**
+ * Runs of every environment of the workspace, for the RL training page.
+ */
+export const simulateApiRlUiWorkspaceRunsList = async (
+  params?: SimulateApiRlUiWorkspaceRunsListParams,
+  options?: RequestInit,
+): Promise<simulateApiRlUiWorkspaceRunsListResponse> => {
+  return apiMutator<simulateApiRlUiWorkspaceRunsListResponse>(
+    getSimulateApiRlUiWorkspaceRunsListUrl(params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
 export type simulateApiRlUiAttemptsListResponse200 = {
   data: RlUiAttemptListApi;
   status: 200;
@@ -104162,6 +104240,49 @@ export const simulateApiRlUiHeldOutRead = async (
 ): Promise<simulateApiRlUiHeldOutReadResponse> => {
   return apiMutator<simulateApiRlUiHeldOutReadResponse>(
     getSimulateApiRlUiHeldOutReadUrl(environmentId, evaluationId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type simulateApiRlUiLocksListResponse200 = {
+  data: RlUiLockListApi;
+  status: 200;
+};
+
+export type simulateApiRlUiLocksListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type simulateApiRlUiLocksListResponseSuccess =
+  simulateApiRlUiLocksListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiRlUiLocksListResponseError =
+  simulateApiRlUiLocksListResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiRlUiLocksListResponse =
+  | simulateApiRlUiLocksListResponseSuccess
+  | simulateApiRlUiLocksListResponseError;
+
+export const getSimulateApiRlUiLocksListUrl = (environmentId: string) => {
+  return `/simulate/api/rl-ui/${environmentId}/locks/`;
+};
+
+/**
+ * Every lock an environment has had, active or not, newest first.
+ */
+export const simulateApiRlUiLocksList = async (
+  environmentId: string,
+  options?: RequestInit,
+): Promise<simulateApiRlUiLocksListResponse> => {
+  return apiMutator<simulateApiRlUiLocksListResponse>(
+    getSimulateApiRlUiLocksListUrl(environmentId),
     {
       ...options,
       method: "GET",
@@ -124855,6 +124976,136 @@ export const observeMediaUrl = async (
     ...options,
     method: "GET",
   });
+};
+
+export type tracerOmegaDeploymentsObserveCreateResponse200 = {
+  data: OmegaDeploymentObserveResponseApi;
+  status: 200;
+};
+
+export type tracerOmegaDeploymentsObserveCreateResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type tracerOmegaDeploymentsObserveCreateResponse403 = {
+  data: ApiErrorResponseApi;
+  status: 403;
+};
+
+export type tracerOmegaDeploymentsObserveCreateResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type tracerOmegaDeploymentsObserveCreateResponse409 = {
+  data: ApiErrorResponseApi;
+  status: 409;
+};
+
+export type tracerOmegaDeploymentsObserveCreateResponse500 = {
+  data: ApiErrorResponseApi;
+  status: 500;
+};
+
+export type tracerOmegaDeploymentsObserveCreateResponse503 = {
+  data: ApiErrorResponseApi;
+  status: 503;
+};
+
+export type tracerOmegaDeploymentsObserveCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500 | 503>;
+};
+
+export type tracerOmegaDeploymentsObserveCreateResponseSuccess =
+  tracerOmegaDeploymentsObserveCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type tracerOmegaDeploymentsObserveCreateResponseError = (
+  | tracerOmegaDeploymentsObserveCreateResponse400
+  | tracerOmegaDeploymentsObserveCreateResponse403
+  | tracerOmegaDeploymentsObserveCreateResponse404
+  | tracerOmegaDeploymentsObserveCreateResponse409
+  | tracerOmegaDeploymentsObserveCreateResponse500
+  | tracerOmegaDeploymentsObserveCreateResponse503
+  | tracerOmegaDeploymentsObserveCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type tracerOmegaDeploymentsObserveCreateResponse =
+  | tracerOmegaDeploymentsObserveCreateResponseSuccess
+  | tracerOmegaDeploymentsObserveCreateResponseError;
+
+export const getTracerOmegaDeploymentsObserveCreateUrl = (
+  deploymentId: string,
+) => {
+  return `/tracer/omega/deployments/${deploymentId}/observe/`;
+};
+
+/**
+ * Get or create the Observe project and default monitors for one workspace deployment.
+ */
+export const tracerOmegaDeploymentsObserveCreate = async (
+  deploymentId: string,
+  omegaDeploymentObserveRequestApi: OmegaDeploymentObserveRequestApi,
+  options?: RequestInit,
+): Promise<tracerOmegaDeploymentsObserveCreateResponse> => {
+  return apiMutator<tracerOmegaDeploymentsObserveCreateResponse>(
+    getTracerOmegaDeploymentsObserveCreateUrl(deploymentId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(omegaDeploymentObserveRequestApi),
+    },
+  );
+};
+
+export type tracerOmegaDeploymentsRunEventsOutcomesListResponse200 = {
+  data: void;
+  status: 200;
+};
+
+export type tracerOmegaDeploymentsRunEventsOutcomesListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type tracerOmegaDeploymentsRunEventsOutcomesListResponseSuccess =
+  tracerOmegaDeploymentsRunEventsOutcomesListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type tracerOmegaDeploymentsRunEventsOutcomesListResponseError =
+  tracerOmegaDeploymentsRunEventsOutcomesListResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type tracerOmegaDeploymentsRunEventsOutcomesListResponse =
+  | tracerOmegaDeploymentsRunEventsOutcomesListResponseSuccess
+  | tracerOmegaDeploymentsRunEventsOutcomesListResponseError;
+
+export const getTracerOmegaDeploymentsRunEventsOutcomesListUrl = (
+  deploymentId: string,
+) => {
+  return `/tracer/omega/deployments/${deploymentId}/run-events/outcomes/`;
+};
+
+/**
+ * Webhook delivery outcome of each run notice of one linked deployment.
+ */
+export const tracerOmegaDeploymentsRunEventsOutcomesList = async (
+  deploymentId: string,
+  options?: RequestInit,
+): Promise<tracerOmegaDeploymentsRunEventsOutcomesListResponse> => {
+  return apiMutator<tracerOmegaDeploymentsRunEventsOutcomesListResponse>(
+    getTracerOmegaDeploymentsRunEventsOutcomesListUrl(deploymentId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
 };
 
 export type tracerProjectVersionListResponse200 = {

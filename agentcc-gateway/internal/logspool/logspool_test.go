@@ -164,6 +164,33 @@ func TestSizeEvictionKeepsTheEvictedSpend(t *testing.T) {
 	}
 }
 
+// When two batches share the same SpooledAt millisecond and the newer batch's
+// ID sorts before the older batch's ID, size eviction still evicts the older
+// batch rather than stopping early on the newly inserted batch.
+func TestSizeEvictionEvictsOtherBatchOnSameMillisecondTie(t *testing.T) {
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	first := batch(t, entry("org-a", "req-1", 1.5, now))
+	first.ID = "zzzz-first"
+	first.SpooledAt = now
+	first.Seal(testKey)
+	raw, _ := json.Marshal(first)
+	s, _ := testStore(t, "monthly", int64(len(raw))+64)
+	if n, err := s.Put(ctx, first); err != nil || n != 0 {
+		t.Fatalf("first Put = %d, %v", n, err)
+	}
+	second := batch(t, entry("org-a", "req-2", 2.0, now))
+	second.ID = "aaaa-second"
+	second.SpooledAt = now
+	second.Seal(testKey)
+	if n, err := s.Put(ctx, second); err != nil || n != 1 {
+		t.Fatalf("second Put evicted %d (%v), want 1", n, err)
+	}
+	if got := total(spendOf(t, s, "monthly"), "org-a"); got != 3.5 {
+		t.Fatalf("spool spend = %v, want 3.5", got)
+	}
+}
+
 // A 2xx marks the batch delivered in the removal's own script; a
 // batch marked but not removed (the lease was lost) is never counted again,
 // and a later drain removes it.

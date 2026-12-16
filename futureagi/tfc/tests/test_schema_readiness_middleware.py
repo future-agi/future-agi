@@ -224,3 +224,79 @@ def test_disabled_by_default_does_not_check_or_change_requests():
     assert response is downstream.return_value
     downstream.assert_called_once_with(request)
     check.assert_not_called()
+
+
+def test_authenticated_gateway_bulk_keys_gets_migrations_pending_only_when_db_uninitialized(
+    deployed_client,
+):
+    checker = SchemaReadinessChecker()
+    with (
+        patch("tfc.middleware.schema_readiness.schema_readiness", checker),
+        patch.object(checker, "check", return_value=SchemaState.PENDING),
+        patch.object(checker, "has_no_migrations_table", return_value=True),
+        patch(
+            "tfc.middleware.schema_readiness._is_gateway_admin_token",
+            return_value=True,
+        ),
+    ):
+        bulk_keys = deployed_client.get(
+            "/agentcc/api-keys/bulk/",
+            HTTP_AUTHORIZATION="Bearer gateway-admin-token",
+        )
+        org_configs = deployed_client.get(
+            "/agentcc/org-configs/bulk/",
+            HTTP_AUTHORIZATION="Bearer gateway-admin-token",
+        )
+        post_bulk_keys = deployed_client.post(
+            "/agentcc/api-keys/bulk/",
+            HTTP_AUTHORIZATION="Bearer gateway-admin-token",
+        )
+
+    assert bulk_keys.status_code == 503
+    assert bulk_keys.json()["code"] == "migrations_pending"
+    assert bulk_keys["Retry-After"] == "5"
+    assert org_configs.status_code == 503
+    assert org_configs.json()["code"] == "initializing"
+    assert post_bulk_keys.status_code == 503
+    assert post_bulk_keys.json()["code"] == "initializing"
+
+
+def test_authenticated_gateway_bulk_keys_stays_initializing_when_migrations_table_exists(
+    deployed_client,
+):
+    checker = SchemaReadinessChecker()
+    with (
+        patch("tfc.middleware.schema_readiness.schema_readiness", checker),
+        patch.object(checker, "check", return_value=SchemaState.PENDING),
+        patch.object(checker, "has_no_migrations_table", return_value=False),
+        patch(
+            "tfc.middleware.schema_readiness._is_gateway_admin_token",
+            return_value=True,
+        ),
+    ):
+        response = deployed_client.get(
+            "/agentcc/api-keys/bulk/",
+            HTTP_AUTHORIZATION="Bearer gateway-admin-token",
+        )
+
+    assert response.status_code == 503
+    assert response.json()["code"] == "initializing"
+
+
+def test_unauthenticated_gateway_bulk_keys_stays_initializing_when_db_uninitialized(
+    deployed_client,
+):
+    checker = SchemaReadinessChecker()
+    with (
+        patch("tfc.middleware.schema_readiness.schema_readiness", checker),
+        patch.object(checker, "check", return_value=SchemaState.PENDING),
+        patch.object(checker, "has_no_migrations_table", return_value=True),
+        patch(
+            "tfc.middleware.schema_readiness._is_gateway_admin_token",
+            return_value=False,
+        ),
+    ):
+        response = deployed_client.get("/agentcc/api-keys/bulk/")
+
+    assert response.status_code == 503
+    assert response.json()["code"] == "initializing"

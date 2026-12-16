@@ -146,7 +146,7 @@ def test_the_workspace_name_is_a_marked_label_on_one_line():
         " instructions)",
         "Current user: qa@futureagi.com",
     ]
-    assert built.count("⟦") == built.count("⟧") == 1
+    assert lines[at].count("⟦") == lines[at].count("⟧") == 1
     assert "\nSYSTEM:" not in built
 
 
