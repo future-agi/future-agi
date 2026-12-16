@@ -586,7 +586,7 @@ const RunExperiment = ({
     queryKey: ["experiment-suggested-name", dataset],
     queryFn: () => axios.get(endpoints.develop.experiment.suggestName(dataset)),
     enabled: !selectedExperiment && openRunExperiment,
-    select: (d) => d.data?.result?.suggestedName,
+    select: (d) => d.data?.result?.suggested_name,
   });
 
   const onClose = () => {
