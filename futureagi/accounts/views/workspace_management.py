@@ -1317,12 +1317,17 @@ class UserRoleUpdateAPIView(APIView):
             target_user_id = data["user_id"]
             new_role = data["new_role"]
 
-            try:
-                target_user = User.objects.get(
-                    id=target_user_id, organization=organization
-                )
-            except User.DoesNotExist:
+            target_membership = (
+                OrganizationMembership.all_objects.select_related("user")
+                .filter(user_id=target_user_id, organization=organization)
+                .order_by("deleted", "-is_active", "-updated_at")
+                .first()
+            )
+            if target_membership is None:
                 return self._gm.not_found("User not found in organization")
+            if target_membership.deleted:
+                return self._gm.bad_request(get_error_message("MEMBER_NOT_IN_ORG"))
+            target_user = target_membership.user
 
             # Prevent changing own role
             if target_user == user:
@@ -1511,38 +1516,27 @@ class UserRoleUpdateAPIView(APIView):
                 ),
                 None,
             )
-            target_has_any_row = any(
-                row.user_id == target_user.pk for row in locked.org_memberships
-            )
+            if target_membership is None:
+                return self._gm.bad_request(get_error_message("MEMBER_NOT_IN_ORG"))
             target_level = locked_org_level(
                 target_user,
                 organization,
                 locked.org_memberships,
                 include_inactive=True,
             )
-            # Only accounts with no membership row at all are read from the
-            # legacy user fields. A target whose rows here are all deleted is
-            # not a member of this organization, as on the members endpoint.
-            if target_membership is None and target_has_any_row:
-                return self._gm.bad_request(get_error_message("MEMBER_NOT_IN_ORG"))
             # A member whose org row is inactive with no pending invite was
             # removed or deactivated; reactivate them first, as on the members
             # endpoint. A pending invitee's row is inactive until they accept.
-            if (
-                target_membership is not None
-                and not target_membership.is_active
-                and not _has_pending_invite(organization, target_user.id)
+            if not target_membership.is_active and not _has_pending_invite(
+                organization, target_user.id
             ):
                 return self._gm.bad_request(
                     get_error_message("MEMBER_DEACTIVATED_ROLE_UPDATE")
                 )
             # Workspace rows written below are active only with an active org
-            # membership (or none, for an account read from the legacy
-            # fields); a pending invitee's rows stay inactive until the invite
-            # is accepted.
-            target_is_active = target_membership is None or bool(
-                target_membership.is_active
-            )
+            # membership; a pending invitee's rows stay inactive until the
+            # invite is accepted.
+            target_is_active = bool(target_membership.is_active)
 
             if new_role in organization_level_roles:
                 # Update organization-level role
@@ -1573,26 +1567,12 @@ class UserRoleUpdateAPIView(APIView):
                 ):
                     return self._gm.bad_request("Cannot demote the last owner")
 
-                target_user.organization_role = new_role
-                target_user.save()
-                if target_membership:
-                    target_membership.role = new_role
-                    target_membership.level = new_level
-                    target_membership.save(update_fields=["role", "level"])
-                else:
-                    # An account with no membership row gets one at the
-                    # new level, so the workspace write below does not
-                    # add a Viewer row in its place.
-                    target_membership = (
-                        OrganizationMembership.no_workspace_objects.create(
-                            user=target_user,
-                            organization=organization,
-                            role=new_role,
-                            level=new_level,
-                            invited_by=user,
-                            is_active=True,
-                        )
-                    )
+                if target_user.organization_id == organization.pk:
+                    target_user.organization_role = new_role
+                    target_user.save(update_fields=["organization_role"])
+                target_membership.role = new_role
+                target_membership.level = new_level
+                target_membership.save(update_fields=["role", "level"])
                 # Admin/Owner hold workspace admin in every workspace.
                 # Leaving Admin/Owner lowers each of the target's workspace
                 # rows in this organization to at most the new role's
@@ -1896,12 +1876,28 @@ class ResendInviteAPIView(APIView):
 
             target_user_id = data["user_id"]
 
-            try:
-                target_user = User.objects.get(
-                    id=target_user_id, organization=organization
+            target_membership = (
+                OrganizationMembership.no_workspace_objects.select_related("user")
+                .filter(
+                    user_id=target_user_id,
+                    organization=organization,
+                    deleted=False,
                 )
-            except User.DoesNotExist:
-                return self._gm.not_found("User not found in organization")
+                .order_by("-is_active", "-updated_at")
+                .first()
+            )
+            if target_membership is not None:
+                target_user = target_membership.user
+            else:
+                candidate = User.objects.filter(id=target_user_id).first()
+                if (
+                    candidate is None
+                    or not OrganizationInvite.pending_for(candidate)
+                    .filter(organization=organization)
+                    .exists()
+                ):
+                    return self._gm.not_found("User not found in organization")
+                target_user = candidate
 
             # Get current workspace context
             current_workspace = get_current_workspace()
@@ -1943,13 +1939,24 @@ class ResendInviteAPIView(APIView):
             with transaction.atomic():
                 locked_user = (
                     User.objects.select_for_update(no_key=True)
-                    .filter(pk=target_user.pk, organization=organization)
+                    .filter(pk=target_user.pk)
                     .first()
+                )
+                has_org_link = locked_user is not None and (
+                    OrganizationMembership.no_workspace_objects.filter(
+                        user=locked_user,
+                        organization=organization,
+                        deleted=False,
+                    ).exists()
+                    or OrganizationInvite.pending_for(locked_user)
+                    .filter(organization=organization)
+                    .exists()
                 )
                 if (
                     locked_user is None
                     or locked_user.is_deactivated
                     or locked_user.is_active
+                    or not has_org_link
                 ):
                     return self._sent_response(target_user_id, current_workspace)
                 invalidate_challenges(locked_user)
