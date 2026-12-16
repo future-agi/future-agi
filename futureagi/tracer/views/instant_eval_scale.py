@@ -399,6 +399,71 @@ class InstantEvalEstimateResponseSerializer(serializers.Serializer):
     result = InstantEvalEstimateSerializer()
 
 
+ORIGIN_KINDS = ("why", "topic", "view", "ask")
+# What the question checks, when it is one Topics also measures: a "did it
+# resolve?" question is compared with Topics' resolution rate.
+ORIGIN_CHECKS = ("resolution",)
+
+
+class InstantEvalOriginSplitSerializer(serializers.Serializer):
+    # The split a change explanation's question asks for, as the summary's
+    # ``split`` parameter reads it.
+    by = serializers.ChoiceField(choices=summary_service.SPLIT_BY)
+    value = serializers.CharField(max_length=255, required=False, allow_blank=True)
+    at = serializers.CharField(max_length=64, required=False, allow_blank=True)
+    # How the split's newer side is named ("Prompt v2.4").
+    label = serializers.CharField(max_length=200, required=False, allow_blank=True)
+
+
+class InstantEvalOriginSerializer(serializers.Serializer):
+    """Where a question came from, kept with its run so the run can lead back
+    there and ask what its origin asked: a change explanation (its split by
+    version), a topic, an Observe view, or another run."""
+
+    kind = serializers.ChoiceField(choices=ORIGIN_KINDS)
+    # The way back's words ("The explanation", the topic's name, "Sessions").
+    label = serializers.CharField(max_length=200, required=False, allow_blank=True)
+    # The way back: a path in this app.
+    href = serializers.CharField(max_length=2000, required=False, allow_blank=True)
+    split = InstantEvalOriginSplitSerializer(required=False, allow_null=True)
+    check = serializers.ChoiceField(
+        choices=ORIGIN_CHECKS, required=False, allow_null=True
+    )
+    # The answer that means something went wrong ("Yes" to "Did this trace
+    # fail?"); "No" when left out.
+    problem = serializers.CharField(max_length=100, required=False, allow_blank=True)
+
+    def validate_href(self, value):
+        value = (value or "").strip()
+        if value and (not value.startswith("/") or value.startswith("//")):
+            raise serializers.ValidationError("The way back is a path in this app.")
+        return value
+
+    def validate_split(self, value):
+        if not value:
+            return None
+        raw = {key: value[key] for key in ("by", "value", "at") if value.get(key)}
+        try:
+            summary_service.parse_split(raw)
+        except summary_service.BadFilter as exc:
+            raise serializers.ValidationError(str(exc)) from None
+        return value
+
+
+def clean_origin(origin) -> dict | None:
+    """The origin as a run keeps it: only the parts it said, blanks dropped."""
+    if not origin:
+        return None
+    kept = {"kind": origin["kind"]}
+    for key in ("label", "href", "check", "problem"):
+        if origin.get(key):
+            kept[key] = origin[key]
+    split = origin.get("split")
+    if split:
+        kept["split"] = {key: split[key] for key in split if split.get(key)}
+    return kept
+
+
 class InstantEvalStartRequestSerializer(InstantEvalScopeSerializer):
     config_ids = serializers.ListField(
         child=serializers.UUIDField(), min_length=1, max_length=MAX_QUESTIONS
@@ -408,6 +473,9 @@ class InstantEvalStartRequestSerializer(InstantEvalScopeSerializer):
     # read more than that asks again with the server's numbers, so a confirm
     # never covers more than it said.
     confirmed_rows = serializers.IntegerField(min_value=0, required=False)
+    # Where the question came from (a change explanation, a topic, a view):
+    # the run's way back, its split by version and what it checks.
+    origin = InstantEvalOriginSerializer(required=False, allow_null=True)
 
 
 class InstantEvalStartSerializer(serializers.Serializer):
@@ -1249,6 +1317,9 @@ class InstantEvalStartView(InstantEvalLicenseRequired, APIView):
             # The run reads the topic as it stands now; it is named for it.
             filters["instant_topic"] = topic
             label = topic["name"]
+        if origin := clean_origin(data.get("origin")):
+            # Where it came from: its way back, its split and what it checks.
+            filters["instant_origin"] = origin
         with transaction.atomic():
             # Two starts at once both passed the check above. The organization's
             # row lock serializes them, and the count is taken again under it.

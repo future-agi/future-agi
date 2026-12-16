@@ -461,6 +461,11 @@ def _summary_payload(task, run, view, questions, price: float | None) -> dict:
     topic = (task.filters or {}).get("instant_topic")
     if not isinstance(topic, dict):
         topic = None
+    # Where the question came from (its way back, its split by version and
+    # what it checks), as the start kept it.
+    origin = (task.filters or {}).get("instant_origin")
+    if not isinstance(origin, dict):
+        origin = None
     asked_ids: list[str] | None = None
     if topic is None:
         asked_ids = (
@@ -521,6 +526,7 @@ def _summary_payload(task, run, view, questions, price: float | None) -> dict:
             "sample_size": run.sample_size,
             "ids": asked_ids,
             "topic": topic,
+            "origin": origin,
         },
         "questions": questions,
     }

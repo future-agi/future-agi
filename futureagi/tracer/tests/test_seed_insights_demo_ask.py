@@ -129,6 +129,14 @@ def test_answers_are_fixed_per_unit_and_follow_its_reading():
     assert any(score < 0.6 for score in partial)
 
 
+def test_only_the_resolution_question_is_compared_with_topics():
+    assert demo_ask.ask_origin(QUESTIONS["resolve"]) == {
+        "kind": "ask",
+        "check": "resolution",
+    }
+    assert demo_ask.ask_origin(QUESTIONS["reason"]) is None
+
+
 # ── The seeded runs ─────────────────────────────────────────────────────────
 def test_two_completed_runs_are_saved_as_the_ask_page_saves_them(
     organization, workspace, clickhouse, sampler
@@ -147,6 +155,8 @@ def test_two_completed_runs_are_saved_as_the_ask_page_saves_them(
         assert task.row_type == "sessions"
         (config,) = task.evals.all()
         assert task.filters["instant_config_ids"] == [str(config.id)]
+        # The resolution run says so, for its comparison with Topics.
+        assert task.filters.get("instant_origin") == demo_ask.ask_origin(question)
         asked = config.config["instant_eval"]
         assert asked == {
             "question": question.text,

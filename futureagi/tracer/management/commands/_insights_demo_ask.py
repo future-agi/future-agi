@@ -182,6 +182,16 @@ def answer(question: Question, entry: dict) -> tuple[str, float, str]:
     return "No", score, NO_REASONS.get(why, NO_REASONS["unresolved"])
 
 
+# ── Where the question came from ────────────────────────────────────────────
+def ask_origin(question: Question) -> dict | None:
+    """The origin a run keeps, as the start keeps one: "did it resolve?" is
+    a question Topics also measures, so its run is compared with Topics'
+    resolution rate. The category question checks nothing Topics measures."""
+    if question.key != "resolve":
+        return None
+    return {"kind": "ask", "check": "resolution"}
+
+
 # ── The saved question ──────────────────────────────────────────────────────
 def template_name(question: str, at: datetime) -> str:
     """Instant eval's ``evaluatorName``: the question's first eight words as
@@ -374,6 +384,7 @@ def _seed_run(plan: Plan, question: Question, timeline: seed.Timeline, user) -> 
     )
     population = len(plan.sessions)
     requested = min(question.sample, population)
+    origin = ask_origin(question)
     task = EvalTask.objects.create(
         id=seed.ask_id(project.id, question.key, "task"),
         project=project,
@@ -382,6 +393,7 @@ def _seed_run(plan: Plan, question: Question, timeline: seed.Timeline, user) -> 
             "project_id": str(project.id),
             rows_service.RUN_MARKER: True,
             "instant_config_ids": [str(saved.id)],
+            **({"instant_origin": origin} if origin else {}),
         },
         sampling_rate=100,
         spans_limit=requested,
