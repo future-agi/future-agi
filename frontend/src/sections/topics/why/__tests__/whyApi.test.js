@@ -555,6 +555,44 @@ describe("primaryAction", () => {
     expect(primaryAction(resultWith({ family: "users" }))).toBeNull();
   });
 
+  // As the server words it: a new kind of request is never compared, so
+  // with nothing measured it stays a lead "not checked" and the verdict
+  // fits by timing, with no family.
+  it("opens a new kind of request that only fits by timing", () => {
+    const cancel = {
+      id: "traffic:t9:20261125T0000",
+      kind: "traffic",
+      at: "2026-11-25T00:00:00+00:00",
+      label: "Cancel subscription",
+      ramp: null,
+      origin: "from Topics",
+      ref: "t9",
+      diff: { topic_id: "t9", lens: "want", name: "Cancel subscription" },
+    };
+    const row = (state, eventId) => ({
+      source: "traffic",
+      origin: "from Topics",
+      event_id: eventId,
+      state,
+      word: "Cancel subscription, Nov 25, not checked",
+    });
+    const timing = (sources) =>
+      noCause("timing", { family: null, events: [cancel], sources });
+    expect(
+      primaryAction(timing([row("not_tested", cancel.id)]), { worse: true }),
+    ).toMatchObject({
+      id: ACTION.OPEN_TOPIC,
+      label: "Open Cancel subscription",
+      topic: { lens: "want", topicId: "t9" },
+    });
+    expect(
+      primaryAction(timing([row("not_tested", cancel.id)]), { worse: false }),
+    ).toMatchObject({ id: ACTION.OPEN_TOPIC });
+    // Ruled out, or a row that names no change, opens nothing.
+    expect(primaryAction(timing([row("not_it", cancel.id)]))).toBeNull();
+    expect(primaryAction(timing([row("not_tested", null)]))).toBeNull();
+  });
+
   it("offers the replay, once built, for changes that landed together, whichever way it moved and whatever led", () => {
     for (const family of [null, "agent", "measurement", "users"]) {
       const overlap = noCause("overlap", { family });

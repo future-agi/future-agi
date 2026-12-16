@@ -87,7 +87,7 @@ const evalReads = () =>
 
 // With a role, the page is rendered for someone signed in with it; without
 // one, before the role is known (as WhyPage.test renders it).
-function renderPage({ role } = {}) {
+function renderPage({ role, user = null } = {}) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
@@ -107,7 +107,7 @@ function renderPage({ role } = {}) {
     <ThemeProvider theme={theme}>
       <QueryClientProvider client={client}>
         {role ? (
-          <AuthContext.Provider value={{ authenticated: true, role }}>
+          <AuthContext.Provider value={{ authenticated: true, role, user }}>
             {page}
           </AuthContext.Provider>
         ) : (
@@ -567,5 +567,129 @@ describe("Alerts from an explanation", () => {
     renderPage();
     expect(screen.getByText("not found page")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "More actions" })).toBeNull();
+  });
+});
+
+describe("A topic's alert from its explanation", () => {
+  const TOPIC_ID = "5b1e7c2a-0000-4000-8000-0000000000a1";
+  const TOPIC_ALERTS = "/tracer/topics/alerts/";
+  const NAME = "Resolution rate on Refund status drops 10+ points";
+
+  // A live topic's daily resolution rate that dropped and has recovered
+  // since, so a repeat can be watched for whatever the day.
+  const topicExplanation = () => {
+    const base = explanation();
+    const metric = {
+      type: "topic_measure",
+      id: "resolution_rate",
+      topic_id: TOPIC_ID,
+      lens: "want",
+      name: "Refund status",
+      unit: "sessions",
+      higher_is_better: true,
+      measure_label: "Resolution rate",
+    };
+    return explanation({
+      metric,
+      truth_status: "recovered",
+      request: {
+        ...base.request,
+        metric,
+        label: "Resolution rate",
+        window: { ...base.request.window, bucket: "day" },
+      },
+    });
+  };
+
+  function listTopicAlerts(alerts) {
+    vi.mocked(axios.get).mockImplementation(async (url) =>
+      url === TOPIC_ALERTS
+        ? { data: { status: true, result: { alerts } } }
+        : { data: { status: true, result: null } },
+    );
+  }
+
+  const topicReads = () =>
+    vi.mocked(axios.get).mock.calls.filter(([url]) => url === TOPIC_ALERTS);
+
+  beforeEach(() => {
+    state.query = loaded(topicExplanation());
+    listTopicAlerts([]);
+    vi.mocked(axios.post).mockResolvedValue({
+      data: { status: true, result: { alert: { id: "a1" } } },
+    });
+  });
+
+  it("creates Topics' own drop alert, sent to the email given", async () => {
+    renderPage({ user: { email: "ana@example.com" } });
+    const drawer = await openAlert("Alert on repeat");
+    // No eval list: a topic's alert is Topics' own.
+    expect(evalReads()).toHaveLength(0);
+    expect(within(drawer).getByTestId("why-alert-name")).toHaveTextContent(
+      NAME,
+    );
+    expect(
+      within(drawer).getByText("Checked every hour, on the last 24 hours"),
+    ).toBeInTheDocument();
+    const email = await within(drawer).findByRole("textbox", {
+      name: /Email recipient/,
+    });
+    expect(email).toHaveValue("ana@example.com");
+    expect(topicReads()[0][1]).toMatchObject({
+      params: { project_id: "p1", topic_id: TOPIC_ID },
+    });
+    create(drawer);
+
+    await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(1));
+    expect(axios.post).toHaveBeenCalledWith(TOPIC_ALERTS, {
+      project_id: "p1",
+      topic_id: TOPIC_ID,
+      lens: "want",
+      kind: "measure_drop_points",
+      measure: "resolution_rate",
+      threshold: 0.1,
+      name: NAME,
+      emails: ["ana@example.com"],
+    });
+    await waitFor(() => expect(toasts("success")).toHaveLength(1));
+    expect(toasts("success")[0][0]).toBe(`Alert created: ${NAME}`);
+    await closed("Alert on repeat");
+  });
+
+  it("asks for an email before creating one", async () => {
+    renderPage();
+    const drawer = await openAlert("Alert on repeat");
+    const email = await within(drawer).findByRole("textbox", {
+      name: /Email recipient/,
+    });
+    expect(createButton(drawer)).toBeDisabled();
+    fireEvent.change(email, { target: { value: "ops@example.com" } });
+    expect(createButton(drawer)).toBeEnabled();
+  });
+
+  it("says it changes the topic's alert already watching a drop, and keeps where it sends", async () => {
+    listTopicAlerts([
+      {
+        id: "old",
+        name: "Topic · Refund status · resolution rate drops 5 points",
+        topic_id: TOPIC_ID,
+        lens: "want",
+        kind: "measure_drop_points",
+      },
+    ]);
+    renderPage({ user: { email: "ana@example.com" } });
+    const drawer = await openAlert("Alert on repeat");
+    const replaces = await within(drawer).findByTestId("why-alert-replaces");
+    expect(replaces).toHaveTextContent(
+      "Topic · Refund status · resolution rate drops 5 points",
+    );
+    expect(within(drawer).queryByRole("textbox")).toBeNull();
+    fireEvent.click(
+      within(drawer).getByRole("button", { name: "Update alert" }),
+    );
+    await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(1));
+    expect(axios.post.mock.calls[0][1]).not.toHaveProperty("emails");
+    await waitFor(() => expect(toasts("success")).toHaveLength(1));
+    expect(toasts("success")[0][0]).toBe(`Alert updated: ${NAME}`);
   });
 });

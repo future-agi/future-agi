@@ -1,6 +1,13 @@
 import { useQuery } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
-import { changeIsWorse, changeOf, formatValue, metricLabel } from "./whyApi";
+import {
+  changeIsWorse,
+  changeOf,
+  formatValue,
+  metricLabel,
+  topicMeasureName,
+  unitOf,
+} from "./whyApi";
 
 // Alerts made from a saved change explanation. Each one is an ordinary alert
 // in Alerts with a fixed threshold read off the explanation: the normal
@@ -8,7 +15,9 @@ import { changeIsWorse, changeOf, formatValue, metricLabel } from "./whyApi";
 // worse that has since recovered, or the level before a change for the
 // better. Only a number an alert type reads the same way gets one: a
 // pass/fail eval's Passed share or a score eval's mean, explained hour by
-// hour. Error rate, cost, span count and latency have no alert
+// hour, and a live topic's rate measure (resolution rate, escalation rate,
+// a pass/fail eval's share), which Topics' own alerts read over the last
+// 24 hours. Error rate, cost, span count and latency have no alert
 // type that reads the same number (span response time is an average, not a
 // percentile), so they get none.
 
@@ -28,7 +37,33 @@ export const ALERT_LABEL = {
 /** The alert types (Alerts' metric types) an explanation can map to. */
 export const MONITOR_TYPE = Object.freeze({
   EVAL: "evaluation_metrics",
+  TOPIC: "topic_measure",
 });
+
+/** The conditions a topic alert (Topics' own alerts) can watch. */
+export const TOPIC_CONDITION = Object.freeze({
+  BELOW: "measure_below",
+  // Fires when the measure crosses from below to above it.
+  ABOVE: "measure_above",
+  // Fires when the last 24 hours read this many points under the 7 days
+  // before yesterday.
+  DROP: "measure_drop_points",
+});
+
+/** The drawer's line for a topic alert. */
+export const TOPIC_CHECKED = "Checked every hour, on the last 24 hours";
+
+// The longest name Topics keeps for a topic alert, in characters.
+export const TOPIC_NAME_MAX = 200;
+
+// A repeat of a drop is watched for at half the drop, in points, and at most
+// this many: "drops 10+ points".
+export const REPEAT_POINTS_MAX = 10;
+
+// The days a topic drop alert compares the last 24 hours with: from 8 days
+// ago to 1 day ago.
+const DROP_BASE = Object.freeze({ fromDays: 8, toDays: 1 });
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 // How often an alert checks its number, in minutes, per explanation bucket.
 // An alert reads the interval before each check, which is an explanation's
@@ -122,8 +157,8 @@ function roundAs(value, unit) {
 // The alert's name: the number's name, then the condition. A name longer than
 // Alerts keeps loses the end of the number's name, never the condition.
 // Counted in characters, so a cut never splits one.
-function alertName(label, condition) {
-  const room = NAME_MAX - Array.from(condition).length - 1;
+function alertName(label, condition, max = NAME_MAX) {
+  const room = max - Array.from(condition).length - 1;
   const chars = Array.from(label);
   const head =
     chars.length <= room
@@ -145,9 +180,13 @@ function alertName(label, condition) {
  * explained, gets none. `value` is in the page's unit, `threshold` in the
  * alert's (an eval's share is 0–1, not 0–100). `every` is the explanation's
  * bucket and `frequency` the alert's check interval in minutes. An eval's
- * alert is only offered once alertOnOffer confirms it.
+ * alert is only offered once alertOnOffer confirms it. A live topic's rate
+ * measure gets Topics' own alert instead (topicAlertPlan).
  */
-export function alertPlan(explanation) {
+export function alertPlan(explanation, { now = Date.now() } = {}) {
+  if (explanation?.request?.metric?.type === "topic_measure") {
+    return topicAlertPlan(explanation, { now });
+  }
   const monitor = monitorFor(explanation);
   if (!monitor || !wholeProject(explanation)) return null;
   const every = explanation?.request?.window?.bucket;
@@ -197,6 +236,193 @@ export function alertPlan(explanation) {
     name: alertName(monitor.name, condition),
     every,
     frequency,
+  };
+}
+
+// A topic explanation asked inside filters reads only some of the topic's
+// units; a topic alert reads all of them.
+function filteredRequest(request) {
+  const scope = request?.scope;
+  if (Array.isArray(scope?.filters) && scope.filters.length > 0) return true;
+  return Number(scope?.filter_count) > 0;
+}
+
+/**
+ * What a topic alert watches for this explanation: `{ type, topicId, lens,
+ * measure, higherIsBetter, name }`, or null. Only a live topic's measure
+ * read in percent, over all its units, which way is better known: Topics'
+ * alerts read a rate's share of the units of the last 24 hours. A report's
+ * sample (`run_id`) is not watched.
+ */
+export function topicMonitorFor(explanation) {
+  const request = explanation?.request;
+  const metric = request?.metric;
+  if (metric?.type !== "topic_measure" || isText(metric.run_id)) return null;
+  if (!isText(metric.id) || !isText(metric.topic_id) || !isText(metric.lens)) {
+    return null;
+  }
+  if (typeof metric.higher_is_better !== "boolean") return null;
+  if (unitOf(explanation?.result) !== "%") return null;
+  if (filteredRequest(request)) return null;
+  const measure =
+    topicMeasureName(request) ||
+    (isText(metric.measure_label) ? metric.measure_label.trim() : "");
+  const topic = isText(metric.name) ? metric.name.trim() : "";
+  const named = capitalised(measure) || "Measure";
+  return {
+    type: MONITOR_TYPE.TOPIC,
+    topicId: metric.topic_id,
+    lens: metric.lens,
+    measure: metric.id,
+    higherIsBetter: metric.higher_is_better,
+    name: topic ? `${named} on ${topic}` : named,
+  };
+}
+
+/**
+ * The points a repeat of a drop is watched for: half the drop, rounded
+ * down, between 1 and REPEAT_POINTS_MAX.
+ */
+export function repeatPoints(delta) {
+  if (!isNumber(delta)) return null;
+  const half = Math.floor(Math.abs(delta) / 2);
+  return Math.min(REPEAT_POINTS_MAX, Math.max(1, half));
+}
+
+// The share of the days a drop alert compares with that came before the
+// change began: that much of this drop reads as a new one at once.
+function baseShareBefore(onset, now) {
+  const at = Date.parse(onset);
+  if (!Number.isFinite(at) || !Number.isFinite(now)) return 1;
+  const from = now - DROP_BASE.fromDays * DAY_MS;
+  const span = (DROP_BASE.fromDays - DROP_BASE.toDays) * DAY_MS;
+  return Math.min(1, Math.max(0, (at - from) / span));
+}
+
+/**
+ * The topic alert this explanation offers, or null: `{ kind, label,
+ * monitor, condition, value, threshold, name, checked, frequency }`, with
+ * `threshold` a fraction as Topics' alerts read it.
+ *
+ * - Normal ups and downs: an alert when the measure leaves the normal
+ *   range on its bad side.
+ * - A drop in a measure where higher is better: an alert when it drops
+ *   again by half as much, at most 10 points ("drops 10+ points"). The drop
+ *   alert compares the last 24 hours with the 7 days before yesterday, so
+ *   it is offered only when what of this drop is still in those days reads
+ *   under its threshold, or the measure has recovered.
+ * - A rise in a measure where lower is better: an alert when it crosses
+ *   halfway past the change again (at most 10 points past the level
+ *   before), which Topics' alert sends on the crossing, not while it stays
+ *   there.
+ * - A change for the better: an alert when it is back past the level
+ *   before.
+ *
+ * A change in how it is measured, or one not yet explained, gets none.
+ */
+export function topicAlertPlan(explanation, { now = Date.now() } = {}) {
+  const monitor = topicMonitorFor(explanation);
+  if (!monitor) return null;
+  const result = explanation?.result;
+  const verdict = result?.verdict?.kind;
+  if (!isText(verdict)) return null;
+  if (verdict === "unknown" || result.family === "measurement") return null;
+  const up = monitor.higherIsBetter;
+  let kind;
+  let condition;
+  let raw = null;
+  let points = null;
+  if (verdict === "noise") {
+    const band = bandOf(result);
+    if (!band) return null;
+    kind = ALERT_KIND.OUTSIDE;
+    condition = up ? TOPIC_CONDITION.BELOW : TOPIC_CONDITION.ABOVE;
+    raw = up ? band.lo : band.hi;
+  } else {
+    const change = changeOf(result);
+    const worse = changeIsWorse(explanation?.request, change?.delta);
+    if (worse === true) {
+      kind = ALERT_KIND.REPEAT;
+      points = repeatPoints(change.delta);
+      if (up) {
+        const onset = result?.change?.onset?.t;
+        const reads = Math.abs(change.delta) * baseShareBefore(onset, now);
+        const recovered = explanation?.truth_status === "recovered";
+        if (!recovered && reads >= points) return null;
+        condition = TOPIC_CONDITION.DROP;
+      } else {
+        condition = TOPIC_CONDITION.ABOVE;
+        raw = change.before + points;
+      }
+    } else if (worse === false) {
+      kind = ALERT_KIND.REVERSED;
+      condition = up ? TOPIC_CONDITION.BELOW : TOPIC_CONDITION.ABOVE;
+      raw = change.before;
+    } else {
+      return null;
+    }
+  }
+  let value;
+  let words;
+  if (condition === TOPIC_CONDITION.DROP) {
+    value = points;
+    words = `drops ${points}+ points`;
+  } else {
+    value = roundAs(raw, "%");
+    // A share is from 0% to 100%, and one past either end never comes.
+    if (value === null || value <= 0 || value >= 100) return null;
+    const word = condition === TOPIC_CONDITION.BELOW ? "below" : "above";
+    words = `${word} ${formatValue(value, "%")}`;
+  }
+  return {
+    kind,
+    label: ALERT_LABEL[kind],
+    monitor,
+    condition,
+    value,
+    threshold: Number((value / 100).toFixed(4)),
+    name: alertName(monitor.name, words, TOPIC_NAME_MAX),
+    checked: TOPIC_CHECKED,
+    frequency: ALERT_EVERY_MINUTES.hour,
+  };
+}
+
+/**
+ * The topic's alert already watching what the plan would, from Topics'
+ * list of the topic's alerts: Topics keeps one alert per topic, grouping
+ * and condition, and a second one changes it. Null when there is none.
+ */
+export function sameTopicAlert(plan, alerts) {
+  if (plan?.monitor?.type !== MONITOR_TYPE.TOPIC || !Array.isArray(alerts)) {
+    return null;
+  }
+  const topicId = String(plan.monitor.topicId).toLowerCase();
+  return (
+    alerts.find(
+      (alert) =>
+        String(alert?.topic_id ?? "").toLowerCase() === topicId &&
+        alert?.kind === plan.condition &&
+        alert?.lens === plan.monitor.lens,
+    ) ?? null
+  );
+}
+
+/**
+ * The body that creates the plan's topic alert in Topics (it is listed in
+ * Alerts too). `emails` is where a new alert is sent; an alert already
+ * watching the same keeps where it sends when none is given.
+ */
+export function topicAlertPayload(plan, { projectId, emails = [] } = {}) {
+  const { monitor } = plan;
+  return {
+    project_id: projectId,
+    topic_id: monitor.topicId,
+    lens: monitor.lens,
+    kind: plan.condition,
+    measure: monitor.measure,
+    threshold: plan.threshold,
+    name: plan.name,
+    ...(emails.length ? { emails } : {}),
   };
 }
 

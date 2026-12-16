@@ -3635,8 +3635,8 @@ const ALERT_ACTION = { id: ACTION.ALERT, label: "Set alert", tip: "" };
  * Topics, when the change names its topic (the traffic lane keeps its
  * `{ topic_id, lens, name }` as the change's `diff`). Null otherwise.
  */
-export function openTopicAction(result) {
-  const event = eventById(result, leadEventId(result));
+export function openTopicAction(result, eventId = leadEventId(result)) {
+  const event = eventById(result, eventId);
   const diff = event?.diff;
   if (event?.kind !== "traffic") return null;
   if (!isText(diff?.topic_id) || !isText(diff?.lens)) return null;
@@ -3647,6 +3647,23 @@ export function openTopicAction(result) {
     tip: "Opens the topic in Topics, where its fix plan is",
     topic: { lens: diff.lens, topicId: diff.topic_id },
   };
+}
+
+/**
+ * "Open Cancel subscription" when nothing was measured but a new kind of
+ * request fits by timing: the server cannot compare one (it has no group
+ * of runs without it), so it stays a lead "not checked" in the Kinds of
+ * requests row, and its topic is where to look next. Null otherwise.
+ */
+export function timingTopicAction(result) {
+  const rows = Array.isArray(result?.sources) ? result.sources : [];
+  const row = rows.find(
+    (item) =>
+      item?.source === "traffic" &&
+      item?.state === "not_tested" &&
+      isText(item?.event_id),
+  );
+  return row ? openTopicAction(result, row.event_id) : null;
 }
 // The way to the prompt behind the cause: it opens in Prompts, where its
 // earlier versions are. Only a version Prompts knows (the change carries
@@ -3873,7 +3890,8 @@ export function verdictSentence(explanation) {
  * primary: as in the design, it is always in the ⋯ menu instead. A
  * change in how it is measured is marked as expected. Changes that fit
  * only by timing, or none at all, go the way of changes that landed
- * together. A change for the better is marked as expected; a change in
+ * together, except that a new kind of request fitting by timing opens its
+ * topic. A change for the better is marked as expected; a change in
  * the kinds of requests opens its topic; a prompt that caused a change
  * for the worse is restored to the version before it when `restore` (the
  * server's plan, for those who can change Prompts) names one, else opens
@@ -3893,8 +3911,9 @@ export function primaryAction(
   else if (kind === "overlap") candidates = findOne;
   else if (result.family === "measurement") {
     candidates = [MARK_EXPECTED_ACTION];
-  } else if (NO_CAUSE_VERDICTS.includes(kind)) candidates = findOne;
-  else if (worse === false) candidates = [MARK_EXPECTED_ACTION];
+  } else if (NO_CAUSE_VERDICTS.includes(kind)) {
+    candidates = [timingTopicAction(result), ...findOne];
+  } else if (worse === false) candidates = [MARK_EXPECTED_ACTION];
   else if (result.family === "users") candidates = [openTopicAction(result)];
   else if (kind === "cause" && worse === true) {
     candidates = [

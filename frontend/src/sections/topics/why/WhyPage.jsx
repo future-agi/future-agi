@@ -67,7 +67,12 @@ import Waterfall, { waterfallCaption } from "./Waterfall";
 import WhereItDropped from "./WhereItDropped";
 import WhyDelta from "./WhyDelta";
 import { useReleaseMarkers } from "./releaseMarkers";
-import { alertOnOffer, alertPlan, useAlertEvals } from "./whyAlerts";
+import {
+  MONITOR_TYPE,
+  alertOnOffer,
+  alertPlan,
+  useAlertEvals,
+} from "./whyAlerts";
 import { useWhyExplainerFlag } from "./whyExplainerFlag";
 import { shareText, subjectHint } from "./whyList";
 import { topicScopeText, useLensName } from "./whyTopics";
@@ -499,6 +504,17 @@ function AlertMenuItem({ candidate, projectId, onPick, ...other }) {
     evals.isSuccess && evals.isFetchedAfterMount && !evals.isFetching;
   const plan = alertOnOffer(candidate, current ? evals.data : undefined);
   if (!plan) return null;
+  return <AlertItem plan={plan} onPick={onPick} {...other} />;
+}
+
+AlertMenuItem.propTypes = {
+  /** alertPlan(explanation), before the eval list confirms it. */
+  candidate: PropTypes.object.isRequired,
+  projectId: PropTypes.string.isRequired,
+  onPick: PropTypes.func.isRequired,
+};
+
+function AlertItem({ plan, onPick, ...other }) {
   return (
     <MenuItem {...other} onClick={() => onPick(plan)}>
       <ListItemIcon>
@@ -509,10 +525,8 @@ function AlertMenuItem({ candidate, projectId, onPick, ...other }) {
   );
 }
 
-AlertMenuItem.propTypes = {
-  /** alertPlan(explanation), before the eval list confirms it. */
-  candidate: PropTypes.object.isRequired,
-  projectId: PropTypes.string.isRequired,
+AlertItem.propTypes = {
+  plan: PropTypes.object.isRequired,
   onPick: PropTypes.func.isRequired,
 };
 
@@ -608,17 +622,27 @@ function PageMenu({
           </ListItemIcon>
           {MARK_CHANGE}
         </MenuItem>
-        {/* After an item that always shows, which takes the menu's focus. */}
-        {alertOffer && (
-          <AlertMenuItem
-            candidate={alertOffer.candidate}
-            projectId={alertOffer.projectId}
-            onPick={(plan) => {
-              setAnchorEl(null);
-              alertOffer.onPick(plan);
-            }}
-          />
-        )}
+        {/* After an item that always shows, which takes the menu's focus.
+            A topic's alert is Topics' own and needs no eval list. */}
+        {alertOffer &&
+          (alertOffer.candidate.monitor?.type === MONITOR_TYPE.TOPIC ? (
+            <AlertItem
+              plan={alertOffer.candidate}
+              onPick={(plan) => {
+                setAnchorEl(null);
+                alertOffer.onPick(plan);
+              }}
+            />
+          ) : (
+            <AlertMenuItem
+              candidate={alertOffer.candidate}
+              projectId={alertOffer.projectId}
+              onPick={(plan) => {
+                setAnchorEl(null);
+                alertOffer.onPick(plan);
+              }}
+            />
+          ))}
         <MenuItem
           onClick={() => {
             setMethodAnchor(anchorEl);
