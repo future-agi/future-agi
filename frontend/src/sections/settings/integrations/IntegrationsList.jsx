@@ -1,14 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
-import {
-  Alert,
-  Box,
-  Button,
-  Grid,
-  Typography,
-  useTheme,
-} from "@mui/material";
+import { Alert, Box, Button, Grid, Typography, useTheme } from "@mui/material";
 import ErrorState from "src/components/error-state";
 import PageHeader from "src/components/page-header";
 import Section from "src/components/section";

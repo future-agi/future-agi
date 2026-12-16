@@ -386,15 +386,7 @@ class DataConsumer(AsyncJsonWebsocketConsumer):
                 )
                 return
             if access is None:
-                await self.send_json(
-                    {
-                        "type": "subscription_denied",
-                        "uuid": str(template_id),
-                        "reason": "unknown_target",
-                        "message": "Subscription unavailable",
-                    }
-                )
-                return
+                template_id = None
 
         previous = self.current_subscription
         channel_name = self._uuid_group_name(uuid)

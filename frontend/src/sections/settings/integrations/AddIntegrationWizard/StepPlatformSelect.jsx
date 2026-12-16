@@ -55,7 +55,6 @@ export default function StepPlatformSelect({ data, onUpdate, onNext, onSelectIns
               >
                 {platform.name}
               </Typography>
-
             </Box>
             <Typography sx={{ typography: "s2", color: "text.tertiary" }}>
               {platform.wizardDescription || platform.description}
