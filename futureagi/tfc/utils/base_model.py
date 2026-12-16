@@ -111,9 +111,9 @@ class BaseModelManager(models.Manager):
             # gets no row of a model with a workspace field. Other contexts
             # (tasks, jobs, management commands) are left unchanged.
             queryset = queryset.none()
-        elif _has_db_field(model, "workspace"):
+        else:
             current_organization = get_current_organization()
-            if current_organization is not None:
+            if current_organization is not None and _has_db_field(model, "workspace"):
                 queryset = queryset.filter(
                     organization_scope_q(model, current_organization)
                 )
@@ -137,9 +137,9 @@ class AllObjectsManager(models.Manager):
             # The same rule as BaseModelManager: no workspace row for a
             # context marked no_workspace_access.
             queryset = queryset.none()
-        elif _has_db_field(model, "workspace"):
+        else:
             current_organization = get_current_organization()
-            if current_organization is not None:
+            if current_organization is not None and _has_db_field(model, "workspace"):
                 queryset = queryset.filter(
                     organization_scope_q(model, current_organization)
                 )

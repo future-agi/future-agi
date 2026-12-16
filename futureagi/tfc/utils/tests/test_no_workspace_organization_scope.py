@@ -329,6 +329,17 @@ def test_org_bound_without_workspace_supports_nested_in_subqueries():
     assert run_b.pk not in visible_run_ids
 
 
+def test_unbound_context_skips_model_meta_field_lookup():
+    """Unbound contexts must not touch model._meta before apps finish loading."""
+    clear_workspace_context()
+    with patch(
+        "tfc.utils.base_model._has_db_field",
+        side_effect=AssertionError("must not inspect _meta without tenant context"),
+    ):
+        Scenarios.objects.all()
+        Scenarios.all_objects.all()
+
+
 def test_alk_start_test_execution_rejects_foreign_simulator_for_no_ws_admin():
     """An org Admin with no default workspace authenticating via Bearer token
     cannot bind another organization's SimulatorAgent to a test execution."""
