@@ -74,6 +74,7 @@ from simulate.models.hosted_harness import MAX_SCENARIOS_PER_JOB
 from simulate.services import harness_capacity, url_gym
 from simulate.services import harness_reviewed_builds as reviewed_builds
 from simulate.services.agent_contracts import (
+    CONTRACT_MAX_BYTES,
     approved_design_ignored,
     store_build_contract,
 )
@@ -94,6 +95,7 @@ from simulate.services.harness_credential_probes import (
     AGENTCC_DEFAULT_HOST,
     ANTHROPIC_BASE_ALIASES,
     GEMINI_BASE_ALIASES,
+    MODEL_PROVIDER_API_KEYS,
     OPENAI_BASE_ALIASES,
     configured_base,
     number_spelled_host,
@@ -599,6 +601,15 @@ def _empty_workspace_archive() -> bytes:
     with tarfile.open(fileobj=stream, mode="w:gz"):
         pass
     return stream.getvalue()
+
+
+_AUTHORING_DURATION_EXPORT = "ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS"
+
+
+def _authoring_duration_export() -> str:
+    # The setting holds the duration derived to fit the provider's lifetime limit; the
+    # copied operator variable can be raw or absent.
+    return str(int(getattr(settings, _AUTHORING_DURATION_EXPORT, 3600)))
 
 
 def _authoring_ttl_seconds(provider_name: str | None = None) -> int:
@@ -2869,6 +2880,27 @@ _SDK_CALLS_MAX = 50
 _SDK_DEFINITION_BEFORE = re.compile(r"""\b(?:class|def|function)\s+\Z""")
 _CALL_BRACKETS = re.compile(r"""[()\[\]{}]""")
 _GOOGLE_SDK_KEYS = frozenset({"GEMINI_API_KEY", "GOOGLE_API_KEY"})
+_PY_SDK_CTOR_KEYS: Mapping[str, str] = {
+    "AsyncOpenAI": "OPENAI_API_KEY",
+    "OpenAI": "OPENAI_API_KEY",
+    "ChatOpenAI": "OPENAI_API_KEY",
+    "OpenAIChat": "OPENAI_API_KEY",
+    "OpenAIServerModel": "OPENAI_API_KEY",
+    "AsyncAnthropic": "ANTHROPIC_API_KEY",
+    "Anthropic": "ANTHROPIC_API_KEY",
+    "ChatAnthropic": "ANTHROPIC_API_KEY",
+    "ChatGoogleGenerativeAI": "GOOGLE_API_KEY",
+    "GoogleGenerativeAI": "GOOGLE_API_KEY",
+    "ChatGroq": "GROQ_API_KEY",
+    "Groq": "GROQ_API_KEY",
+    "ChatMistralAI": "MISTRAL_API_KEY",
+    "Mistral": "MISTRAL_API_KEY",
+    "ChatCohere": "CO_API_KEY",
+    "AzureChatOpenAI": "AZURE_OPENAI_API_KEY",
+}
+_JS_CONTROL_TOKEN = re.compile(
+    r"""(?:\b(?:if|else|switch|return|function|const|let|var|export|import|class)\b|=>|\?\?|\?\.|\?:|[?:,;{}()\[\]\n])"""
+)
 _PY_BASE_SETTINGS_KEY = re.compile(r"""^[A-Z][A-Z0-9_]*_API_KEY$""")
 _SETTINGS_ENV_NAME_MAX = 128
 
@@ -3276,16 +3308,357 @@ def _is_agent_key_source(path: str, subfolder: str | None, entry: str = "") -> b
     return not any(_is_sample_folder(part) for part in below.split("/")[:-1])
 
 
+def _py_sdk_call_key(call: ast.Call) -> str | None:
+    func = call.func
+    if isinstance(func, ast.Attribute):
+        if func.attr == "Client" and _ast_node_name(func.value) == "genai":
+            return "GEMINI_API_KEY"
+        return _PY_SDK_CTOR_KEYS.get(func.attr)
+    if isinstance(func, ast.Name):
+        return _PY_SDK_CTOR_KEYS.get(func.id)
+    return None
+
+
+def _py_call_passes_key(call: ast.Call) -> bool:
+    for kw in call.keywords:
+        if kw.arg is None:
+            return True
+        if kw.arg == "vertexai":
+            if not (isinstance(kw.value, ast.Constant) and kw.value.value is False):
+                return True
+        elif kw.arg == "api_key" or kw.arg.endswith("_api_key"):
+            if not (isinstance(kw.value, ast.Constant) and kw.value.value is None):
+                return True
+    return False
+
+
+def _split_py_sdk_implied_keys(
+    text: str, sdk_required: set[str]
+) -> tuple[set[str], set[str]]:
+    """Split a Python file's SDK-implied required keys into ``(hard, alternatives)``.
+
+    Only keys implied solely from conditional branches (``if``/``match``/ternary/
+    ``lambda``) or guard-clause fallback ``return`` statements after a branched
+    ``return`` in the same function qualify as ``alternatives`` (and only when
+    2+ distinct model-provider vendors remain). Always-on constructors anywhere
+    unconditional (module top level, class body, or unbranched function body)
+    stay ``hard`` so preflight still fast-fails missing keys.
+    """
+    if (
+        len(sdk_required) < 2
+        or not (sdk_required <= MODEL_PROVIDER_API_KEYS)
+        or sdk_required <= _GOOGLE_SDK_KEYS
+    ):
+        return set(sdk_required), set()
+    try:
+        tree = ast.parse(text)
+    except (SyntaxError, ValueError, RecursionError):
+        return set(sdk_required), set()
+
+    unconditional_keys: set[str] = set()
+    conditional_keys: set[str] = set()
+
+    def _subtree_has_sdk_return(root: ast.AST) -> bool:
+        pending: list[ast.AST] = [root]
+        while pending:
+            cur = pending.pop()
+            if isinstance(cur, ast.Return):
+                ret_pending: list[ast.AST] = [cur]
+                while ret_pending:
+                    sub = ret_pending.pop()
+                    if isinstance(sub, ast.Call):
+                        key = _py_sdk_call_key(sub)
+                        if key in sdk_required and not _py_call_passes_key(sub):
+                            return True
+                    ret_pending.extend(ast.iter_child_nodes(sub))
+                continue
+            if not isinstance(
+                cur, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+            ):
+                pending.extend(ast.iter_child_nodes(cur))
+        return False
+
+    def _return_sdk_keys(ret: ast.Return) -> set[str]:
+        found: set[str] = set()
+        pending: list[ast.AST] = [ret]
+        while pending:
+            cur = pending.pop()
+            if isinstance(cur, ast.Call):
+                key = _py_sdk_call_key(cur)
+                if key in sdk_required and not _py_call_passes_key(cur):
+                    found.add(key)
+            if not isinstance(cur, (ast.IfExp, ast.Lambda)):
+                pending.extend(ast.iter_child_nodes(cur))
+        return found
+
+    stack: list[tuple[ast.AST, bool]] = [(tree, False)]
+    while stack:
+        node, in_branch = stack.pop()
+        if isinstance(node, ast.Call):
+            key = _py_sdk_call_key(node)
+            if key in sdk_required and not _py_call_passes_key(node):
+                if in_branch:
+                    conditional_keys.add(key)
+                else:
+                    unconditional_keys.add(key)
+            for child in ast.iter_child_nodes(node):
+                stack.append((child, in_branch))
+            continue
+
+        if isinstance(node, (ast.If, ast.IfExp)):
+            stack.append((node.test, in_branch))
+            for child in ast.iter_child_nodes(node):
+                if child is not node.test:
+                    stack.append((child, True))
+            continue
+
+        if isinstance(node, ast.Match):
+            stack.append((node.subject, in_branch))
+            for case in node.cases:
+                stack.append((case, True))
+            continue
+
+        if isinstance(node, ast.Lambda):
+            for child in ast.iter_child_nodes(node):
+                stack.append((child, True))
+            continue
+
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            saw_branch_return = False
+            for stmt in node.body:
+                is_fallback_return = (
+                    saw_branch_return
+                    and isinstance(stmt, ast.Return)
+                    and len(_return_sdk_keys(stmt)) <= 1
+                )
+                stack.append((stmt, in_branch or is_fallback_return))
+                if isinstance(stmt, (ast.If, ast.Match)) and _subtree_has_sdk_return(
+                    stmt
+                ):
+                    saw_branch_return = True
+            for dec in node.decorator_list:
+                stack.append((dec, in_branch))
+            for default in (
+                *node.args.defaults,
+                *(d for d in node.args.kw_defaults if d is not None),
+            ):
+                stack.append((default, in_branch))
+            continue
+
+        for child in ast.iter_child_nodes(node):
+            stack.append((child, in_branch))
+
+    alternatives = (sdk_required - unconditional_keys) & conditional_keys
+    hard = sdk_required - alternatives
+    if len(alternatives) < 2 or alternatives <= _GOOGLE_SDK_KEYS:
+        return set(sdk_required), set()
+    return hard, alternatives
+
+
+def _split_js_sdk_implied_keys(
+    code: str, sdk_required: set[str]
+) -> tuple[set[str], set[str]]:
+    """Split a JS/TS file's SDK-implied required keys into ``(hard, alternatives)``.
+
+    Walks control-flow tokens linearly so only calls inside a conditional branch
+    (``if``/``else``/``switch``/ternary) or a fallback ``return`` after a
+    branched SDK ``return`` in the same function qualify as ``alternatives``;
+    unrelated branches, ternaries, or ``export default`` never downgrade
+    always-on clients.
+    """
+    if (
+        len(sdk_required) < 2
+        or not (sdk_required <= MODEL_PROVIDER_API_KEYS)
+        or sdk_required <= _GOOGLE_SDK_KEYS
+    ):
+        return set(sdk_required), set()
+
+    blanked = _blank_strings(_script_code_only(code))
+    calls: list[tuple[int, str]] = []
+    for pat, keys in _JS_SDK_IMPLIED_KEY_PATTERNS:
+        key = keys[0]
+        if key not in sdk_required:
+            continue
+        for match in itertools.islice(pat.finditer(blanked), _SDK_CALLS_MAX):
+            if _SDK_DEFINITION_BEFORE.search(
+                blanked, max(0, match.start() - 12), match.start()
+            ):
+                continue
+            start = match.end()
+            limit = min(len(blanked), start + _CALL_ARGS_MAX_CHARS)
+            close = _matching_close(blanked, start, limit)
+            if not _JS_CALL_KEY_ARG_PASSED.search(
+                blanked[start : limit if close is None else close]
+            ):
+                calls.append((match.start(), key))
+    if not calls:
+        return set(sdk_required), set()
+    calls.sort(key=lambda item: item[0])
+
+    unconditional_keys: set[str] = set()
+    conditional_keys: set[str] = set()
+    # Each stack frame is [kind, has_branch_sdk_return], kind in {"branch", "fn", "other"}.
+    stack: list[list[Any]] = []
+    # Each ternary entry is [paren_depth, brace_depth, state, else_start].
+    ternary_stack: list[list[Any]] = []
+    paren_depth = 0
+    pending_brace: str | None = None
+    in_stmt_branch = False
+    stmt_branch_start = 0
+    stmt_branch_paren = 0
+    stmt_branch_brace = 0
+    in_return = False
+    skip_until = 0
+    call_idx = 0
+
+    def _fn_has_branch_return() -> bool:
+        for frame in reversed(stack):
+            if frame[0] == "fn":
+                return bool(frame[1])
+        return False
+
+    def _mark_fn_branch_return() -> None:
+        for frame in reversed(stack):
+            if frame[0] == "fn":
+                frame[1] = True
+                return
+
+    def _drain_calls_before(limit_pos: int) -> None:
+        nonlocal call_idx
+        while call_idx < len(calls) and calls[call_idx][0] < limit_pos:
+            _pos, key = calls[call_idx]
+            in_branch_ctx = (
+                in_stmt_branch
+                or bool(ternary_stack)
+                or any(frame[0] == "branch" for frame in stack)
+            )
+            if in_branch_ctx:
+                conditional_keys.add(key)
+                if in_return:
+                    _mark_fn_branch_return()
+            elif in_return and _fn_has_branch_return():
+                conditional_keys.add(key)
+            else:
+                unconditional_keys.add(key)
+            call_idx += 1
+
+    for tok in _JS_CONTROL_TOKEN.finditer(blanked):
+        if tok.start() < skip_until:
+            continue
+        _drain_calls_before(tok.start())
+        token = tok.group(0)
+        if token in ("if", "switch"):
+            pos = tok.end()
+            while pos < len(blanked) and blanked[pos].isspace():
+                pos += 1
+            body_start = tok.end()
+            if pos < len(blanked) and blanked[pos] == "(":
+                close = _matching_close(
+                    blanked,
+                    pos + 1,
+                    min(len(blanked), pos + 1 + _CALL_ARGS_MAX_CHARS),
+                )
+                if close is not None:
+                    skip_until = close + 1
+                    body_start = close + 1
+            pending_brace = "branch"
+            if token == "if":
+                in_stmt_branch = True
+                stmt_branch_start = body_start
+                stmt_branch_paren = paren_depth
+                stmt_branch_brace = len(stack)
+        elif token == "else":
+            pending_brace = "branch"
+            in_stmt_branch = True
+            stmt_branch_start = tok.end()
+            stmt_branch_paren = paren_depth
+            stmt_branch_brace = len(stack)
+        elif token in ("function", "=>"):
+            pending_brace = "fn"
+        elif token == "?":
+            ternary_stack.append([paren_depth, len(stack), "then", -1])
+        elif token == ":":
+            if (
+                ternary_stack
+                and ternary_stack[-1][0] == paren_depth
+                and ternary_stack[-1][1] == len(stack)
+                and ternary_stack[-1][2] == "then"
+            ):
+                ternary_stack[-1][2] = "else"
+                ternary_stack[-1][3] = tok.end()
+        elif token == ",":
+            while (
+                ternary_stack
+                and ternary_stack[-1][0] == paren_depth
+                and ternary_stack[-1][1] == len(stack)
+            ):
+                ternary_stack.pop()
+        elif token in ("(", "["):
+            paren_depth += 1
+        elif token in (")", "]"):
+            paren_depth = max(0, paren_depth - 1)
+            while ternary_stack and ternary_stack[-1][0] > paren_depth:
+                ternary_stack.pop()
+        elif token == "return":
+            in_return = True
+        elif token == "{":
+            stack.append([pending_brace or "other", False])
+            pending_brace = None
+            in_stmt_branch = False
+            in_return = False
+        elif token == "}":
+            if stack:
+                stack.pop()
+            while ternary_stack and ternary_stack[-1][1] > len(stack):
+                ternary_stack.pop()
+            pending_brace = None
+            in_stmt_branch = False
+            in_return = False
+        elif token == "\n":
+            if (
+                in_stmt_branch
+                and paren_depth == stmt_branch_paren
+                and len(stack) == stmt_branch_brace
+                and blanked[stmt_branch_start : tok.start()].strip()
+            ):
+                in_stmt_branch = False
+                in_return = False
+                pending_brace = None
+            while (
+                ternary_stack
+                and ternary_stack[-1][2] == "else"
+                and ternary_stack[-1][0] == paren_depth
+                and ternary_stack[-1][1] == len(stack)
+                and blanked[ternary_stack[-1][3] : tok.start()].strip()
+            ):
+                ternary_stack.pop()
+        elif token in (";", "const", "let", "var", "export", "import", "class"):
+            ternary_stack.clear()
+            pending_brace = None
+            in_stmt_branch = False
+            in_return = False
+
+    _drain_calls_before(len(blanked) + 1)
+
+    alternatives = (sdk_required - unconditional_keys) & conditional_keys
+    hard = sdk_required - alternatives
+    if len(alternatives) < 2 or alternatives <= _GOOGLE_SDK_KEYS:
+        return set(sdk_required), set()
+    return hard, alternatives
+
+
 def detect_source_api_key_reads(
     archive: bytes, *, subfolder: str | None = None, entry: str | None = None
 ) -> tuple[list[str], list[str], list[str]]:
     """The API keys the code reads: required ones, optional ones read only via
-    Python nullable lookups or JS fallback reads, and required ones read only via
-    nullable JS/TS ``process.env`` lookups (eligible for a multi-model OR choice)."""
+    Python nullable lookups or JS fallback reads, and required ones eligible for
+    a multi-model OR choice (nullable JS/TS ``process.env`` lookups or a single
+    source file selecting between 2+ distinct model-provider SDK constructors)."""
     hard: set[str] = set()
     nullable: set[str] = set()
     optional: set[str] = set()
-    implied: set[str] = set()
+    implied_hard: set[str] = set()
+    implied_alt_groups: list[set[str]] = []
     implied_optional: set[str] = set()
     vertex_mode = False
     entry_path = _relative_source_path(entry or "")
@@ -3307,7 +3680,10 @@ def detect_source_api_key_reads(
                 sdk_required, sdk_optional = _sdk_implied_keys(
                     code, _JS_SDK_IMPLIED_KEY_PATTERNS, _JS_CALL_KEY_ARG_PASSED
                 )
-                implied |= sdk_required
+                file_hard, file_alts = _split_js_sdk_implied_keys(code, sdk_required)
+                implied_hard |= file_hard
+                if file_alts:
+                    implied_alt_groups.append(file_alts)
                 implied_optional |= sdk_optional
             elif name.endswith(".py"):
                 for read in _HARD_API_KEY_READS:
@@ -3320,7 +3696,10 @@ def detect_source_api_key_reads(
                 sdk_required, sdk_optional = _sdk_implied_keys(
                     code, _PY_SDK_IMPLIED_KEY_PATTERNS, _PY_CALL_KEY_ARG_PASSED
                 )
-                implied |= sdk_required
+                file_hard, file_alts = _split_py_sdk_implied_keys(text, sdk_required)
+                implied_hard |= file_hard
+                if file_alts:
+                    implied_alt_groups.append(file_alts)
                 implied_optional |= sdk_optional
             else:
                 for read in _HARD_API_KEY_READS:
@@ -3329,9 +3708,19 @@ def detect_source_api_key_reads(
         return [], [], []
     if vertex_mode:
         optional -= _GOOGLE_SDK_KEYS
-        implied -= _GOOGLE_SDK_KEYS
+        implied_hard -= _GOOGLE_SDK_KEYS
+        implied_alt_groups = [group - _GOOGLE_SDK_KEYS for group in implied_alt_groups]
         implied_optional -= _GOOGLE_SDK_KEYS
-    hard |= implied
+    for group in implied_alt_groups:
+        if (
+            len(group) >= 2
+            and group <= MODEL_PROVIDER_API_KEYS
+            and not (group <= _GOOGLE_SDK_KEYS)
+        ):
+            nullable |= group
+        else:
+            hard |= group
+    hard |= implied_hard
     optional |= implied_optional
     required = hard | nullable
     return sorted(required), sorted(optional - required), sorted(nullable - hard)
@@ -3437,8 +3826,11 @@ def _apply_failure_attribution(
     from simulate.services.harness_failure_attribution import (
         AUTHORING_VALIDATION_FAILED,
         Attribution,
+        agent_domain_failure,
         attribute,
         attribution_enabled,
+        enrich_guest_from_failure_dict,
+        harness_owned_failure,
         new_incident_ref,
         strip_untrusted_public_keys,
     )
@@ -3447,16 +3839,24 @@ def _apply_failure_attribution(
         return None, []
 
     failure = attempt.terminal_failure
+    raw_details = failure.get("details")
+    details: Mapping[str, Any] = raw_details if isinstance(raw_details, Mapping) else {}
+    is_authoring_validation = failure.get("code") == AUTHORING_VALIDATION_FAILED
     verdict = attribute(
         exit_code=exit_code,
         platform_cause=platform_cause,
-        guest=_coerce_guest_record(guest),
+        guest=enrich_guest_from_failure_dict(_coerce_guest_record(guest), failure),
         preflight_reason=preflight_reason,
         message=(
-            str(failure.get("message") or "")
-            if failure.get("code") == AUTHORING_VALIDATION_FAILED
+            str(failure.get("message") or "") if is_authoring_validation else None
+        ),
+        log_tail=(
+            str(details.get("guest_log_tail") or "")
+            if is_authoring_validation
             else None
         ),
+        harness_owned=harness_owned_failure(failure),
+        agent_domain=agent_domain_failure(failure),
     )
     attempt.failure_attribution = verdict.attribution
     attempt.failure_signature = verdict.signature
@@ -3514,11 +3914,11 @@ def _emit_attribution_side_effects(
                 "attribution": str(verdict.attribution),
                 "code": verdict.code,
                 "exit_code": str(exit_code) if exit_code is not None else "none",
+                "incident_ref": attempt.incident_ref,
             },
             extra={
                 "job_id": str(attempt.job_id),
                 "attempt_id": str(attempt.id),
-                "incident_ref": attempt.incident_ref,
             },
         )
 
@@ -4513,17 +4913,46 @@ def _is_target_model_secret(alias: str) -> bool:
 
 
 def _model_hosts(
-    secrets_map: Mapping[str, Any], simulator_env: Mapping[str, Any]
+    secrets_map: Mapping[str, Any],
+    simulator_env: Mapping[str, Any],
+    payload: Mapping[str, Any] | None = None,
 ) -> tuple[str, ...]:
-    """The hosts the agent's model calls go to that the sandbox would not know as model APIs:
-    the platform's model gateway, and the host of any model base URL the agent declares."""
+    """The hosts the agent's model calls go to that the sandbox would not know as model
+    APIs: the platform's model gateway, and the host of any model base URL the agent
+    declares, in the run's resolved secrets, its non-secret environment values or the
+    agent's config.
+
+    Only hostnames, and only for measurement: nothing here widens what the sandbox may
+    reach.
+    """
+    payload = payload or {}
+    declared = (
+        secrets_map,
+        (payload.get("source") or {}).get("environment_values"),
+        (payload.get("agent") or {}).get("config"),
+    )
     hosts = {_hostname_from_url(simulator_env.get("AGENTCC_BASE_URL"))}
     hosts.update(
         _hostname_from_url(value)
-        for alias, value in secrets_map.items()
+        for values in declared
+        if isinstance(values, Mapping)
+        for alias, value in values.items()
         if _MODEL_BASE_URL_ALIAS.fullmatch(str(alias).upper())
     )
-    return tuple(sorted(host for host in hosts if host))
+    return tuple(
+        sorted({wire for host in hosts if host and (wire := _wire_host(host))})
+    )
+
+
+def _wire_host(host: str) -> str | None:
+    """The host as a request names it: an internationalized name as its IDNA A-label,
+    since the run's mark carries ASCII only, or None when it has no such form. One host
+    that cannot be written so is left out; it never costs the run its mark."""
+    try:
+        wire = host.encode("idna").decode("ascii").lower()
+    except UnicodeError:
+        return None
+    return wire if wire.isascii() and wire.isprintable() else None
 
 
 def _is_model_api_host(host: str) -> bool:
@@ -4633,22 +5062,27 @@ def _agent_egress_domains(
 
 
 def _with_egress_allowed_hosts(
-    payload: Mapping[str, Any], allowed_domains: Iterable[str]
+    payload: Mapping[str, Any], allowed_domains: Iterable[str] | None
 ) -> dict[str, Any]:
     """A copy of the document naming the hosts the sandbox allows, so the harness points the agent at a proxy that
     refuses and logs every other host.
 
     Cloud browser provider API/WSS hosts are never exposed in the agent proxy's allowlist (K3).
+    Passing ``None`` explicitly sets ``metadata.egress_allowed_hosts`` to ``None`` so the guest
+    harness does not fall back to ``security.allowed_egress_domains`` when egress is unrestricted.
     """
     document = dict(payload)
     metadata = dict(document.get("metadata") or {})
-    provider_hosts = _remote_browser_provider_hosts(metadata)
-    agent_domains = (
-        _agent_egress_domains(allowed_domains, provider_hosts)
-        if provider_hosts
-        else allowed_domains
-    )
-    metadata["egress_allowed_hosts"] = sorted(agent_domains)
+    if allowed_domains is None:
+        metadata["egress_allowed_hosts"] = None
+    else:
+        provider_hosts = _remote_browser_provider_hosts(metadata)
+        agent_domains = (
+            _agent_egress_domains(allowed_domains, provider_hosts)
+            if provider_hosts
+            else allowed_domains
+        )
+        metadata["egress_allowed_hosts"] = sorted(agent_domains)
     document["metadata"] = metadata
     return document
 
@@ -4809,7 +5243,14 @@ _MAX_EGRESS_DOMAINS = 20
 _PRIVATE_HOST_PATTERNS = re.compile(
     r"^(10\.|172\.(1[6-9]|2\d|3[01])\.|192\.168\.|127\.|0\.|"
     r"169\.254\.|localhost$|.*\.localhost$|host\.docker\.internal$|"
-    r"host\.containers\.internal$)"
+    r"host\.containers\.internal$|(?:.*\.)?docker\.internal$|"
+    r"(?:.*\.)?containers\.internal$|metadata\.google\.internal$)"
+)
+_EGRESS_DNS_LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+# Multi-label DNS hostnames and subdomain wildcards (`*.a.b`), excluding bare
+# `*`, bare-TLD wildcards (`*.com`), commas, single-label names, and bad labels.
+_EGRESS_HOSTNAME_PATTERN = re.compile(
+    rf"^(?:\*\.)?(?:{_EGRESS_DNS_LABEL}\.)+{_EGRESS_DNS_LABEL}$"
 )
 _GOOGLE_REGION = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
 # Vertex AI multi-region locations are served from their own hosts, not "{location}-aiplatform".
@@ -4831,12 +5272,13 @@ def _normalize_egress_domains(domains: Iterable[str]) -> set[str]:
     wildcard_suffixes = {
         domain[2:]
         for domain in normalized
-        if domain.startswith("*.") and len(domain) > 2
+        if domain.startswith("*.") and _EGRESS_HOSTNAME_PATTERN.fullmatch(domain)
     }
     return {
         domain
         for domain in normalized
         if domain.startswith("*.")
+        or not _EGRESS_HOSTNAME_PATTERN.fullmatch(domain)
         or not any(domain.endswith(f".{suffix}") for suffix in wildcard_suffixes)
     }
 
@@ -4892,11 +5334,12 @@ def _add_livekit_host(domains: set[str], host: str | None) -> None:
     if not host:
         return
     domains.add(host)
-    if host.endswith(".livekit.cloud"):
-        domains.update({"*.livekit.cloud", "*.turn.livekit.cloud"})
-    elif host == "livekit-eu.futureagi.com":
-        # Self-hosted server: rtc.turn_servers (coturn) plus the built-in TURN domain.
-        domains.update({"coturn.turn-eu.futureagi.com", "turn-eu.futureagi.com"})
+    if _EGRESS_HOSTNAME_PATTERN.fullmatch(host) and not host.startswith("*."):
+        if host.endswith(".livekit.cloud"):
+            domains.update({"*.livekit.cloud", "*.turn.livekit.cloud"})
+        elif host == "livekit-eu.futureagi.com":
+            # Self-hosted server: rtc.turn_servers (coturn) and built-in TURN domain.
+            domains.update({"coturn.turn-eu.futureagi.com", "turn-eu.futureagi.com"})
 
 
 def _runs_hosted_entrypoint(
@@ -5079,24 +5522,65 @@ def _connector_egress_domains(
 
 
 def _validate_egress_host(domain: str) -> None:
-    host = domain[2:] if domain.startswith("*.") else domain
-    if _PRIVATE_HOST_PATTERNS.match(host):
+    normalized = domain.strip().lower().rstrip(".")
+    if not normalized or normalized != domain.lower().rstrip("."):
+        raise HostedHarnessError(
+            "egress_domain_invalid",
+            f"invalid egress host {domain!r}",
+            status_code=400,
+        )
+    is_wildcard = normalized.startswith("*.")
+    host = normalized[2:] if is_wildcard else normalized
+    address: ipaddress.IPv4Address | ipaddress.IPv6Address | None = None
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        address = None
+    if address is not None:
+        if is_wildcard:
+            raise HostedHarnessError(
+                "egress_domain_invalid",
+                f"invalid egress host {domain!r}",
+                status_code=400,
+            )
+        mapped = (
+            address.ipv4_mapped if isinstance(address, ipaddress.IPv6Address) else None
+        )
+        targets: tuple[ipaddress.IPv4Address | ipaddress.IPv6Address, ...] = (
+            (address, mapped) if mapped is not None else (address,)
+        )
+        if any(
+            item.is_private
+            or item.is_loopback
+            or item.is_link_local
+            or item.is_unspecified
+            or item.is_reserved
+            or item.is_multicast
+            for item in targets
+        ):
+            raise HostedHarnessError(
+                "egress_domain_private",
+                f"private/reserved host {domain!r} is not allowed in egress",
+                status_code=400,
+            )
+        return
+    if host == "localhost":
         raise HostedHarnessError(
             "egress_domain_private",
             f"private/reserved host {domain!r} is not allowed in egress",
             status_code=400,
         )
-    try:
-        address = ipaddress.ip_address(host)
-    except ValueError:
-        return
     if (
-        address.is_private
-        or address.is_loopback
-        or address.is_link_local
-        or address.is_unspecified
-        or address.is_reserved
+        len(host) > 253
+        or not _EGRESS_HOSTNAME_PATTERN.fullmatch(normalized)
+        or host.rsplit(".", 1)[-1].isdigit()
     ):
+        raise HostedHarnessError(
+            "egress_domain_invalid",
+            f"invalid egress host {domain!r}",
+            status_code=400,
+        )
+    if _PRIVATE_HOST_PATTERNS.match(host):
         raise HostedHarnessError(
             "egress_domain_private",
             f"private/reserved host {domain!r} is not allowed in egress",
@@ -5119,8 +5603,10 @@ def _validate_egress_domains(domains: list[str]) -> None:
 def _validate_resolved_egress_domains(
     domains: Iterable[str], *, max_domains: int | None = _MAX_EGRESS_DOMAINS
 ) -> None:
-    """Enforce the selected sandbox provider's resolved-domain limit."""
+    """Enforce the selected sandbox provider's resolved-domain limit and host rules."""
     normalized = _normalize_egress_domains(domains)
+    for domain in normalized:
+        _validate_egress_host(domain)
     if max_domains is not None and len(normalized) > max_domains:
         raise HostedHarnessError(
             "egress_domain_limit_exceeded",
@@ -5129,8 +5615,6 @@ def _validate_resolved_egress_domains(
             f"the selected sandbox provider supports at most {max_domains}",
             status_code=400,
         )
-    for domain in normalized:
-        _validate_egress_host(domain)
 
 
 def _provider_egress_domains(secrets_map: Mapping[str, Any]) -> set[str]:
@@ -6684,7 +7168,8 @@ class HostedHarnessGateway:
         stamp_built_commit(job, commit_sha)
         # Bundle authoring is performed inside the sandbox. The platform sends source plus any
         # frozen authoring inputs; it does not select or execute a host-side bundle.
-        secrets_map = PlatformSecretResolver().resolve(job)
+        customer_secrets = PlatformSecretResolver().resolve(job)
+        secrets_map = dict(customer_secrets)
         from simulate.services.rl_runs import (
             POLICY_SECRET_ALIAS,
             policy_launch,
@@ -6907,7 +7392,9 @@ class HostedHarnessGateway:
                 max_egress_domains=self.client.max_egress_domains,
             )
         simulation_mark, mark_accepted = _simulation_mark(
-            job, export_plan, model_hosts=_model_hosts(all_secrets_map, simulator_env)
+            job,
+            export_plan,
+            model_hosts=_model_hosts(all_secrets_map, simulator_env, payload),
         )
         if not mark_accepted:
             # A guest must never get our key without the dictionary that says what to do
@@ -7088,6 +7575,8 @@ class HostedHarnessGateway:
                     dispatch_payload,
                     _agent_egress_domains(agent_allowed_domains, provider_hosts),
                 )
+            else:
+                dispatch_payload = _with_egress_allowed_hosts(dispatch_payload, None)
             launch_spec = SandboxLaunchSpec(
                 cpu_units=capacity.cpu_units,
                 memory_mb=capacity.memory_mb,
@@ -7547,17 +8036,23 @@ class HostedHarnessGateway:
                     )
                     key_handed_off = True
                     return stopped_attempt, True
-                try:
-                    if self.client.delete(sandbox, timeout=120, wait=True):
-                        release_slot_by_provider_ref(str(sandbox.id), reason="canceled")
-                except SandboxNotFoundError:
-                    release_slot_by_provider_ref(str(sandbox.id), reason="canceled")
-                except Exception:
-                    logger.exception(
-                        "stopped launch cleanup failed job=%s provider_ref=%s",
-                        job.id,
-                        sandbox.id,
+                deleted = self._delete_stopped_sandbox_ref(pending_attempt_id, sandbox)
+                if not deleted:
+                    deleted = self._delete_stopped_sandbox_ref(
+                        pending_attempt_id, sandbox
                     )
+                if deleted:
+                    release_slot_by_provider_ref(str(sandbox.id), reason="canceled")
+                else:
+                    ref = str(sandbox.id)
+                    try:
+                        stop_detached_sandbox(pending_attempt_id, ref)
+                    except Exception:  # noqa: BLE001 - logged with the sandbox to find
+                        logger.exception(
+                            "stopped launch cleanup failed job=%s provider_ref=%s",
+                            job.id,
+                            ref,
+                        )
                 raise
             except NothingToLaunch as settled:
                 try:
@@ -7600,7 +8095,9 @@ class HostedHarnessGateway:
         cache_attempt_redaction_values(
             attempt.id,
             redaction_values(
-                {**secrets_map, **simulator_env},
+                customer_secrets,
+                secrets_map,
+                simulator_env,
                 extra=export_plan.redaction_values,
             ),
         )
@@ -7814,11 +8311,7 @@ class HostedHarnessGateway:
             authoring_exports["PATH"] = _CHAT_RUNTIME_PATH
             # The control processes (build and adaptation) otherwise wait ALK's own 55-minute
             # default, not the authoring budget this deployment sized the sandbox for.
-            authoring_exports["ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS"] = str(
-                int(
-                    getattr(settings, "ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS", 3600)
-                )
-            )
+            authoring_exports[_AUTHORING_DURATION_EXPORT] = _authoring_duration_export()
             if overlay is not None:
                 authoring_exports["PYTHONPATH"] = "/work/alk-src"
             if getattr(settings, "ALK_BUILD_INTERACTIVE_INPUT", False):
@@ -8336,6 +8829,31 @@ class HostedHarnessGateway:
         attempt.job = job
         return proceed
 
+    def _delete_stopped_sandbox_ref(self, target_id: Any, sandbox: Any) -> bool:
+        """Delete ``sandbox`` and confirm it is gone; False when cleanup must retry."""
+        ref = str(sandbox.id)
+        try:
+            if self.client.delete(sandbox, timeout=120, wait=True):
+                return True
+            # Some providers return no acknowledgement even when deletion worked.
+            self.client.get(ref, request_timeout=_PROVIDER_POLL_TIMEOUT_SECONDS)
+            return False
+        except SandboxNotFoundError:
+            return True
+        except Exception:  # noqa: BLE001 - logged and handed to retry/reap cleanup
+            logger.exception(
+                "hosted stopped launch could not delete sandbox "
+                "attempt=%s provider_ref=%s",
+                target_id,
+                ref,
+            )
+            return False
+
+    def _delete_stopped_sandbox(
+        self, attempt: HostedHarnessAttempt, sandbox: Any
+    ) -> bool:
+        return self._delete_stopped_sandbox_ref(attempt.id, sandbox)
+
     def _end_stopped_launch(
         self,
         attempt: HostedHarnessAttempt,
@@ -8347,30 +8865,31 @@ class HostedHarnessGateway:
         sandbox and starting its guest: nothing more starts in the sandbox, and it is
         deleted here. The attempt is handed back for the workflow's stop to finish.
 
-        If this delete fails, a Stop whose cleanup has not run yet finds the recorded
-        sandbox and deletes it. A Stop whose cleanup already settled the job before the
-        sandbox was recorded (as the direct fallback cancel can) does not run again, and
-        nothing else deletes it: the sandbox then lasts until its launch TTL ends.
+        If the first delete fails or does not confirm removal, it is retried once here
+        and, if still not confirmed gone, handed to durable detached-sandbox cleanup so
+        even a launch raced by a direct fallback cancel cannot leave a sandbox behind.
         """
         from simulate.services.sandbox_ephemeral_key import (
             revoke_ephemeral_sandbox_key,
         )
 
         revoke_ephemeral_sandbox_key(f"job-{attempt.job_id}", key_id=ephemeral_key_id)
-        deleted = False
-        try:
-            deleted = self.client.delete(sandbox, timeout=120, wait=True) is not False
-        except SandboxNotFoundError:
-            deleted = True
-        except Exception:  # noqa: BLE001 - logged with the sandbox to find
-            logger.exception(
-                "hosted stopped launch could not delete sandbox "
-                "attempt=%s provider_ref=%s",
-                attempt.id,
-                sandbox.id,
-            )
+        deleted = self._delete_stopped_sandbox(attempt, sandbox)
+        if not deleted:
+            deleted = self._delete_stopped_sandbox(attempt, sandbox)
         if deleted:
             release_slot_by_provider_ref(str(sandbox.id), reason="canceled")
+        else:
+            ref = str(sandbox.id)
+            try:
+                stop_detached_sandbox(attempt.id, ref)
+            except Exception:  # noqa: BLE001 - logged with the sandbox to find
+                logger.exception(
+                    "hosted stopped launch could not schedule sandbox cleanup "
+                    "attempt=%s provider_ref=%s",
+                    attempt.id,
+                    ref,
+                )
         attempt.job.refresh_from_db()
         return attempt
 
@@ -8528,6 +9047,7 @@ class HostedHarnessGateway:
         }
         chat_exports["PATH"] = _CHAT_RUNTIME_PATH
         chat_exports["ALK_SPEND_JOURNAL"] = _BUILDER_SPEND_PATH
+        chat_exports[_AUTHORING_DURATION_EXPORT] = _authoring_duration_export()
         if overlay is not None:
             chat_exports["PYTHONPATH"] = "/work/alk-chat-src"
         command = sandbox.process.execute_session_command(
@@ -9260,6 +9780,7 @@ class HostedHarnessGateway:
             }
             chat_exports["PATH"] = _CHAT_RUNTIME_PATH
             chat_exports["ALK_SPEND_JOURNAL"] = _BUILDER_SPEND_PATH
+            chat_exports[_AUTHORING_DURATION_EXPORT] = _authoring_duration_export()
             if overlay is not None:
                 chat_exports["PYTHONPATH"] = "/work/alk-src"
             command = sandbox.process.execute_session_command(
@@ -9336,9 +9857,13 @@ class HostedHarnessGateway:
                 target_secrets = PlatformSecretResolver().resolve(attempt.job)
                 # A path-B run's trainer key is scrubbed from the sandbox's logs too.
                 policy = policy_launch(attempt.job)
+                policy_secrets: dict[str, str] = {}
                 if policy is not None:
-                    target_secrets = {**target_secrets, POLICY_SECRET_ALIAS: policy[1]}
+                    policy_secrets[POLICY_SECRET_ALIAS] = policy[1]
                 simulator_secrets = resolve_platform_simulator_secrets()
+                from simulate.services.phone_telephony import sandbox_phone_telephony
+
+                telephony_secrets = sandbox_phone_telephony(attempt.job.payload or {})
                 browser_provider_secrets = {
                     provider: value
                     for provider, env_name in (
@@ -9350,11 +9875,11 @@ class HostedHarnessGateway:
                 secret_values = cache_attempt_redaction_values(
                     attempt.id,
                     redaction_values(
-                        {
-                            **target_secrets,
-                            **simulator_secrets,
-                            **browser_provider_secrets,
-                        },
+                        target_secrets,
+                        policy_secrets,
+                        simulator_secrets,
+                        telephony_secrets,
+                        browser_provider_secrets,
                         extra=_ingest_key_values(attempt.job.organization_id),
                     ),
                 )
@@ -9647,15 +10172,18 @@ class HostedHarnessGateway:
                         "sandbox control request payload must be an object",
                         status_code=400,
                     )
-                if payload.get("operation") == "provision":
-                    result = provision_scenarios(attempt, payload)
-                elif payload.get("operation") == "begin":
-                    # An earlier request in this pass may have committed provisioning;
-                    # check the begin against the job as it is now, not a stale copy.
+                operation = payload.get("operation")
+                if operation in ("provision", "begin"):
+                    # An earlier request in this pass or a concurrent update may
+                    # have modified the job; check each mailbox operation against
+                    # the job as it is now, not a stale copy.
                     attempt.job = HostedHarnessJob.no_workspace_objects.get(
                         id=attempt.job_id
                     )
-                    result = begin_scenarios(attempt, payload)
+                    if operation == "provision":
+                        result = provision_scenarios(attempt, payload)
+                    else:
+                        result = begin_scenarios(attempt, payload)
                 else:
                     raise HostedHarnessError(
                         "offline_control_operation_unknown",
@@ -9664,10 +10192,16 @@ class HostedHarnessGateway:
                     )
                 response = result
             except HostedHarnessError as exc:
-                response = {
-                    "error": {"code": exc.code, "message": exc.message},
+                error_payload: dict[str, Any] = {
+                    "code": exc.code,
+                    "message": exc.message,
+                    "status_code": exc.status_code,
+                    "retryable": exc.retryable,
                 }
-            except Exception as exc:  # noqa: BLE001 - return a bounded typed response to guest
+                if exc.details:
+                    error_payload["details"] = exc.details
+                response = {"error": error_payload}
+            except Exception:  # noqa: BLE001 - return a bounded error to guest
                 logger.exception(
                     "offline hosted control failed attempt=%s request=%s",
                     attempt.id,
@@ -9676,7 +10210,9 @@ class HostedHarnessGateway:
                 response = {
                     "error": {
                         "code": "offline_control_failed",
-                        "message": str(exc)[:1000],
+                        "message": "platform error",
+                        "status_code": 500,
+                        "retryable": True,
                     }
                 }
             sandbox.fs.upload_file(
@@ -10763,8 +11299,14 @@ class HostedHarnessGateway:
             confirm_cancel(job)
         elif stop_pending(job):
             # The phone rooms may still be open: the stop is not confirmed as ended.
-            # A later Stop whose hang-up succeeds confirms it.
+            # Record CLEANUP_FAILED and queue a background hang-up retry so a Stop
+            # during RETRY_WAIT (or any post-cleanup stop) retries the hang-up.
             record_confirmation(job.id, Confirmation.CLEANUP_FAILED)
+            from simulate.tasks.hosted_harness_cancel import (
+                schedule_phone_hangup_retry,
+            )
+
+            schedule_phone_hangup_retry(str(job.id))
         return job
 
     def _cancel(
@@ -11840,8 +12382,9 @@ class HostedHarnessGateway:
                     else f"guest entrypoint exited {exit_code}"
                 )
             )
-            # Kept as a diagnostic only: the tested agent runs as the same OS user and can
-            # write the record, so it never becomes the stored cause or decides anything.
+            # Kept as a diagnostic: the tested agent runs as the same OS user and can
+            # write the record, so attribution only reads domain="agent" (never
+            # domain="harness", so a guest can never self-waive its build charge).
             record = self._failure_record(attempt)
             cause = guest_failure_cause(guest_logs)
             held_failure = platform_set_failure(attempt)
@@ -12836,9 +13379,35 @@ class HostedHarnessGateway:
                         removed = locked_inputs.pop(open_qid, None)
                         locked_meta["build_inputs"] = locked_inputs
                         if isinstance(removed, Mapping) and removed.get(
-                            "secret_ref_alias"
+                            "agent_version_id"
                         ):
-                            locked_meta.pop("pending_agent_version_id", None)
+                            remaining_ids = [
+                                str(entry["agent_version_id"])
+                                for entry in locked_inputs.values()
+                                if isinstance(entry, Mapping)
+                                and entry.get("agent_version_id")
+                            ]
+                            if not remaining_ids:
+                                locked_meta.pop("pending_agent_version_id", None)
+                            elif len(remaining_ids) == 1:
+                                locked_meta["pending_agent_version_id"] = remaining_ids[
+                                    0
+                                ]
+                            else:
+                                from simulate.models import AgentVersion
+
+                                latest_id = (
+                                    AgentVersion.no_workspace_objects.filter(
+                                        id__in=remaining_ids,
+                                        organization_id=locked.organization_id,
+                                    )
+                                    .order_by("-version_number", "-created_at")
+                                    .values_list("id", flat=True)
+                                    .first()
+                                )
+                                locked_meta["pending_agent_version_id"] = (
+                                    str(latest_id) if latest_id else remaining_ids[-1]
+                                )
                         locked.payload = {
                             **(locked.payload or {}),
                             "metadata": locked_meta,
@@ -12914,9 +13483,25 @@ class HostedHarnessGateway:
 
 def _refuses_retry(status_code: object) -> bool:
     """A 4xx other than a timeout or rate limit is a decision on the request, not
-    transient infrastructure: the same launch is not retried."""
+    transient infrastructure: the same launch is not retried.
+
+    Verified against the pinned SDK exception hierarchies:
+    - daytona==0.207.0: DaytonaError subclasses accept ``status_code: int | None = None``.
+      HTTP error subclasses carry an integer status when raised from an HTTP response;
+      transport/timeout errors (DaytonaConnectionError, DaytonaTimeoutError,
+      DaytonaConnectionTimeoutError, DaytonaProcessExecutionTimeoutError) default to
+      ``status_code=None`` and must stay retryable.
+    - e2b==2.67.1: SandboxException subclasses (including TimeoutException,
+      SandboxNotRunningException, SandboxUnreachableException) default ``status_code=None``
+      when no HTTP status is present, and RateLimitException / GuestUnresponsiveException /
+      ServiceBusyException define no ``status_code`` parameter at all.
+
+    Any missing or non-integer status (including ``None``) returns ``False`` so
+    status-less transport and timeout errors remain retryable.
+    """
     return (
         isinstance(status_code, int)
+        and not isinstance(status_code, bool)
         and 400 <= status_code < 500
         and status_code not in {408, 429}
     )
@@ -13265,9 +13850,28 @@ def authored_contract(body: bytes) -> dict[str, Any]:
                 ),
                 None,
             )
-            handle = archive.extractfile(member) if member is not None else None
-            contract = json.load(handle) if handle is not None else {}
-    except (tarfile.TarError, json.JSONDecodeError, OSError, TypeError):
+            if member is None:
+                return {}
+            if member.size > CONTRACT_MAX_BYTES:
+                logger.warning(
+                    "authored_contract_too_large size_bytes=%d max_bytes=%d",
+                    member.size,
+                    CONTRACT_MAX_BYTES,
+                )
+                return {}
+            handle = archive.extractfile(member)
+            if handle is None:
+                return {}
+            raw = handle.read(CONTRACT_MAX_BYTES + 1)
+            if len(raw) > CONTRACT_MAX_BYTES:
+                logger.warning(
+                    "authored_contract_too_large size_bytes=%d max_bytes=%d",
+                    len(raw),
+                    CONTRACT_MAX_BYTES,
+                )
+                return {}
+            contract = json.loads(raw)
+    except (tarfile.TarError, ValueError, OSError, TypeError):
         return {}
     return contract if isinstance(contract, dict) else {}
 

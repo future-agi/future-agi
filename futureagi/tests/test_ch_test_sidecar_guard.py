@@ -59,6 +59,7 @@ _LIVE_MODULES = (
     "tracer/tests/test_ch25_typed_json_roundtrip.py",
     "tracer/tests/test_continuous_arrival_pager_ch25.py",
     "tracer/tests/test_eval_status_reads_ch25.py",
+    "tracer/tests/test_exact_attribute_detail.py",
     "tracer/tests/test_hourly_aggregate_state_exactness_ch25.py",
     "tracer/tests/test_json_numeric_canonical_band_ch25.py",
     "tracer/tests/test_openrouter_broadcast_list_rollups_ch25.py",
@@ -67,12 +68,18 @@ _LIVE_MODULES = (
     "tracer/tests/test_hourly_aggregate_state_route_live_ch.py",
     "tracer/tests/test_session_user_candidate_reads.py",
     "tracer/tests/test_session_user_scalar_fused_roots.py",
+    "tracer/tests/test_span_attribute_null_target_grain.py",
+    "tracer/tests/test_trace_classifier_rmt_identity_ch25.py",
+    "tracer/tests/test_trace_session_ch_query.py",
     "tracer/tests/test_user_graph_latest_state_ch25.py",
     "tracer/tests/test_users_matching_walk_ch25.py",
     "tracer/tests/test_users_matching_walk_differential_ch25.py",
     "tracer/tests/test_users_seeded_page_read_settings_ch25.py",
+    "tracer/tests/test_v2_trace_user_enrichment.py",
     "tracer/tests/test_voice_trace_detail_bounded_ch25.py",
 )
+# Live modules that hand the guarded port to an app client reading CH_PORT.
+_APP_CLIENT_LIVE_MODULES = ("model_hub/tests/test_ground_truth_ch_isolation.py",)
 
 
 class _RecordingClient:
@@ -447,3 +454,15 @@ def test_live_module_takes_its_clients_from_the_guard(module):
         r"|_open_ch_test_native_client|_open_ch_test_http_client)\(",
         source,
     )
+
+
+@pytest.mark.parametrize("module", _APP_CLIENT_LIVE_MODULES)
+def test_app_client_module_takes_its_port_from_the_guard(module):
+    source = (_FUTUREAGI / module).read_text()
+
+    assert not re.search(r"\b(19010|19000|19001|19002|1823[0-2]|9000)\b", source)
+    assert not re.search(r"(?<!\w)Client\(|get_client\(", source)
+    # The sidecar proves itself before the port reaches the app client.
+    proof = source.index("_open_ch_test_native_client(")
+    assert proof < source.index("_ch_test_native_port()")
+    assert proof < source.index("ClickHouseVectorDB()")

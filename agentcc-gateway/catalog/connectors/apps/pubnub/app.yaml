@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "pubnub"
-version: "1.0.0"
+version: "1.0.1"
 name: "PubNub"
 description: "Global real-time pub/sub messaging and presence API powering live chat, alerts, and sync."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://www.pubnub.com/docs/general/reference/rest-api"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://www.pubnub.com/docs/general/reference/rest-api"

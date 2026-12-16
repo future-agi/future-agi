@@ -25,9 +25,11 @@ from simulate.credential_validation import (
     MAX_AGENT_ENV_NAMES,
     MAX_CHOICE_NAMES,
     MAX_ENV_CHOICES,
+    STORED_PREFIX_ERROR,
     check_credential_values,
     check_variable_values,
     filter_user_environment_names,
+    has_encrypted_prefix,
     is_runner_reserved_environment,
     is_sensitive_environment_name,
     usable_env_choices,
@@ -377,7 +379,7 @@ class HarnessSourceSerializer(serializers.Serializer):
     build_options = HarnessBuildOptionsSerializer(required=False, allow_null=True)
 
     def validate_environment_values(self, values):
-        problems = check_variable_values(values)
+        problems = check_credential_values(values)
         if problems:
             raise serializers.ValidationError(problems[0])
         sensitive = sorted(
@@ -390,6 +392,8 @@ class HarnessSourceSerializer(serializers.Serializer):
                 "(or credential_values / agent.secret_refs): "
                 f"{', '.join(sensitive)}"
             )
+        if any(has_encrypted_prefix(item) for item in values.values()):
+            raise serializers.ValidationError(STORED_PREFIX_ERROR)
         return values
 
     def validate(self, attrs):
@@ -1357,11 +1361,39 @@ class HarnessJobCreateSerializer(serializers.Serializer):
         # An alias may not appear in BOTH the inline plaintext
         # source.environment_values (Channel 1) and agent.secret_refs — only
         # here are both operands visible (secret_refs lives on the sibling agent).
+        # Because to_internal_value already seeds non-blank credential_values
+        # into agent.secret_refs, an exact-name clash with a non-blank
+        # credential_values entry is also refused here.
         source_environment = attrs["source"].get("environment_values") or {}
         if set(source_environment) & set(attrs["agent"]["secret_refs"]):
             raise serializers.ValidationError(
                 "an environment variable cannot be both uploaded and a secret reference"
             )
+        if (
+            source_environment
+            and attrs["source"]["kind"] in {"github", "archive", "bundle"}
+            and agent["connector"] not in {"phone", HOSTED_AGENT}
+        ):
+            # Merge inline environment_values into credential_values while keeping
+            # source.environment_values intact. On preflight, credential_values may
+            # carry blank placeholders; never let a blank entry overwrite a value
+            # supplied via source.environment_values.
+            existing_credentials = attrs.get("credential_values") or {}
+            merged_credentials = dict(source_environment)
+            for alias, value in existing_credentials.items():
+                if value or alias not in merged_credentials:
+                    merged_credentials[alias] = value
+            problems = check_credential_values(merged_credentials)
+            if problems:
+                raise serializers.ValidationError({"credential_values": problems})
+            attrs["credential_values"] = merged_credentials
+            refs = dict(attrs["agent"].get("secret_refs") or {})
+            for name in sorted(source_environment):
+                if name not in refs:
+                    refs[name] = agent_version_secret_ref(
+                        name, purpose=infer_credential_purpose(name, attrs)
+                    )
+            attrs["agent"] = {**attrs["agent"], "secret_refs": refs}
         self._apply_parallelism_belt(attrs, runtime)
         return attrs
 
@@ -2226,7 +2258,7 @@ class HarnessPublicFailureSerializer(serializers.Serializer):
     fields = HarnessPublicFailureFieldsSerializer(required=False)  # type: ignore[assignment]
     actions = serializers.ListField(
         child=serializers.ChoiceField(
-            choices=("retry", "answer", "edit_source", "contact_support")
+            choices=("retry", "answer", "edit_source", "contact_support", "continue")
         )
     )
     incident_ref = serializers.CharField(allow_null=True)

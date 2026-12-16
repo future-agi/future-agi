@@ -42848,6 +42848,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           404: {
             $ref: "#/definitions/ApiTextErrorResponse",
           },
+          409: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
           500: {
             $ref: "#/definitions/ApiTextErrorResponse",
           },
@@ -42874,6 +42877,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/ApiTextErrorResponse",
           },
           404: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          409: {
             $ref: "#/definitions/ApiTextErrorResponse",
           },
           500: {
@@ -90009,6 +90015,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
           default: [],
         },
+        search: {
+          title: "Search",
+          type: "object",
+          default: {},
+          additionalProperties: true,
+        },
         sort: {
           type: "array",
           items: {
@@ -126169,6 +126181,17 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
           default: [],
         },
+        example_trajectories: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: {
+              type: "string",
+              "x-nullable": true,
+            },
+          },
+          default: [],
+        },
         trigger_phrases: {
           type: "array",
           items: {
@@ -150262,6 +150285,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "boolean",
           "x-nullable": true,
         },
+        oauth_providers: {
+          $ref: "#/definitions/OAuthProviders",
+        },
       },
     },
     TelemetryUser: {
@@ -168768,6 +168794,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Error rate",
           type: "number",
         },
+        rate_limited_count: {
+          title: "Rate limited count",
+          type: "integer",
+          default: 0,
+        },
         active_sessions: {
           title: "Active sessions",
           type: "integer",
@@ -168798,6 +168829,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "integer",
           default: 0,
         },
+        rate_limited_count: {
+          title: "Rate limited count",
+          type: "integer",
+          default: 0,
+        },
         avg_latency_ms: {
           title: "Avg latency ms",
           type: "number",
@@ -168825,6 +168861,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
         error_rate: {
           title: "Error rate",
           type: "number",
+        },
+        rate_limited_count: {
+          title: "Rate limited count",
+          type: "integer",
+          default: 0,
         },
       },
     },
@@ -196770,6 +196811,20 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Description",
           type: "string",
           minLength: 1,
+        },
+      },
+    },
+    OAuthProviders: {
+      required: ["google", "github"],
+      type: "object",
+      properties: {
+        google: {
+          title: "Google",
+          type: "boolean",
+        },
+        github: {
+          title: "Github",
+          type: "boolean",
         },
       },
     },
