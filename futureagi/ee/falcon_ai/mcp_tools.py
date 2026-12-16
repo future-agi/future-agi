@@ -205,6 +205,10 @@ class MCPToolWrapper(BaseTool):
         # Prefix with connector name to avoid collisions with built-in tools
         self.name = _model_tool_name(connector.name, tool_name)
         self._remote_tool_name = tool_name  # original name for the MCP call
+        raw_annotations = tool_schema.get("annotations")
+        self.annotations: dict[str, Any] = (
+            dict(raw_annotations) if isinstance(raw_annotations, dict) else {}
+        )
 
         raw_description = str(tool_schema.get("description") or tool_name).strip()
         if len(raw_description) > _MAX_TOOL_DESCRIPTION_LENGTH:
