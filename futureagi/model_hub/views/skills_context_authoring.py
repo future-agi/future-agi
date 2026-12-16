@@ -4,6 +4,7 @@ from django.conf import settings
 from django.db.models import Q
 from rest_framework.response import Response
 
+from model_hub.selectors.skills_hub import any_label_q, any_tag_q
 from model_hub.selectors.skills_hub_v12 import get_resource, resources_for_scope
 from model_hub.serializers import skills_context_authoring as s
 from model_hub.serializers import skills_hub as leaf
@@ -142,10 +143,12 @@ class ContextListView(ContextHumanView):
                 Q(name__icontains=query["search"])
                 | Q(description__icontains=query["search"])
             )
+        # Several values match a context with any of them. Contexts have no
+        # virtual latest label: every name is matched as stored.
         if query.get("tag"):
-            rows = rows.filter(tags__contains=[query["tag"]])
+            rows = rows.filter(any_tag_q(query["tag"]))
         if query.get("label"):
-            rows = rows.filter(labels__name=query["label"])
+            rows = rows.filter(any_label_q(query["label"]))
         sort_field = {"updated": "updated_at", "created": "created_at", "name": "name"}[
             query["sort"]
         ]

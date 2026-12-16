@@ -108,6 +108,10 @@ def test_actual_success_and_error_payloads_match_schema(client, make_skill_files
             },
         )
     )
+    # Repeated filter keys leave the page shape unchanged.
+    assert_contract(
+        client.get(BASE, {"tag": ["a", "b"], "label": ["latest", "production"]})
+    )
     assert_contract(client.get(BASE + "templates/"))
     assert_contract(client.get(path + "draft/"))
     assert_contract(
@@ -164,6 +168,37 @@ def test_actual_success_and_error_payloads_match_schema(client, make_skill_files
             format="multipart",
         )
     )
+
+
+def test_list_queries_declare_tag_and_label_as_repeated_keys():
+    """Both list routes, as the generator documents them from current code.
+
+    Generated clients must send ?tag=a&tag=b: bracket keys are unknown fields.
+    """
+    from django.urls import path
+    from drf_yasg import openapi
+    from drf_yasg.generators import OpenAPISchemaGenerator
+
+    from model_hub.views import skills_context_authoring as contexts
+    from model_hub.views import skills_hub as views
+
+    schema = OpenAPISchemaGenerator(
+        info=openapi.Info(title="Skills lists", default_version="v1"),
+        patterns=[
+            path("model-hub/skills/", views.SkillListView.as_view()),
+            path("model-hub/skills/contexts/", contexts.ContextListView.as_view()),
+        ],
+    ).get_schema(request=None, public=True)
+    contract = json.loads(json.dumps(schema))
+    operations = [item["get"] for item in contract["paths"].values()]
+    assert len(operations) == 2
+    for operation in operations:
+        parameters = {row["name"]: row for row in operation["parameters"]}
+        for name in ("tag", "label"):
+            parameter = parameters[name]
+            assert (parameter["in"], parameter["type"]) == ("query", "array"), name
+            assert parameter["items"]["type"] == "string", name
+            assert parameter["collectionFormat"] == "multi", name
 
 
 @pytest.mark.parametrize(

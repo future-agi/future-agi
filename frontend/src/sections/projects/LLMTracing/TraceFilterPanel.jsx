@@ -1425,6 +1425,14 @@ const panelOperatorForAi = (operator, allowed) => {
 const isNumberText = (value) =>
   String(value).trim() !== "" && isCompleteNumericValue(value);
 
+// A pick-several property that also takes typed values (a shared-panel
+// `enum` with `multiple` and allowCustomValue: true; see fieldSchema) keeps
+// its value list even with no choices loaded, whose "+ Specify" takes each
+// typed value, where a text box would take one. Tracing's own properties
+// never set `multiValue`, so their string rows keep the text box.
+const listsTypedValues = (property) =>
+  Boolean(property?.multiValue && property.allowCustomValue === true);
+
 // The answer's value as the property's row holds it, as `{ value, kept }`:
 // nothing for a no-value operator, two bounds for a range, text for a typed
 // box and for a number, date or boolean, and a list for a value picker (one
@@ -1456,14 +1464,17 @@ const schemaAiRowValue = (value, { property, rowType, opDef, source }) => {
     value: rowValue,
     ...(values.length > 1 ? { kept: values[0] } : {}),
   });
-  // As FilterRow: a typed box only for a property with no fixed choices.
+  // As FilterRow: a typed box only for a property with no fixed choices that
+  // does not list typed values (listsTypedValues), whose row keeps the list.
   const hasFixedChoices =
     property.category !== "annotation" &&
     Array.isArray(property.choices) &&
     property.choices.length > 0;
   if (
     ["number", "date", "boolean"].includes(type) ||
-    (!hasFixedChoices && usesFreeTextValue(rowType, source))
+    (!hasFixedChoices &&
+      !listsTypedValues(property) &&
+      usesFreeTextValue(rowType, source))
   )
     return keepFirst(String(values[0]));
   return property.singleValue || SINGLE_VALUE_OPS.has(opDef.value)
@@ -5138,7 +5149,9 @@ function FilterRow({
 
     // Dataset columns provide their own suggestions; do not bypass that picker.
     // A field with fixed choices (a pick-several enum on the shared panel)
-    // lists them in the picker instead of asking for typed text.
+    // lists them in the picker instead of asking for typed text, and so does
+    // a pick-several field that takes typed values, even with no choices yet
+    // (listsTypedValues): one text box would hold one value of its list.
     const hasFixedChoices =
       selectedProp?.category !== "annotation" &&
       Array.isArray(selectedProp?.choices) &&
@@ -5146,6 +5159,7 @@ function FilterRow({
     if (
       !ValuePickerOverride &&
       !hasFixedChoices &&
+      !listsTypedValues(selectedProp) &&
       usesFreeTextValue(filter.fieldType, source)
     ) {
       return (
@@ -5816,6 +5830,10 @@ const TraceFilterPanel = ({
         ...(p.rowGroup ? { rowGroup: p.rowGroup } : {}),
         ...(p.choiceLabels ? { choiceLabels: p.choiceLabels } : {}),
         ...(p.caseSensitive ? { caseSensitive: true } : {}),
+        // A pick-several schema field: a token for it on "in" joins the
+        // list of the "in" token it already has, rather than being refused
+        // by its row group.
+        ...(p.multiValue ? { multiValue: true } : {}),
         // Fixed values (a schema field with allowCustomValue: false; never
         // the allowCustomValue above, false for most Tracing fields): the
         // value is an option, never typed text, and the screen's own read

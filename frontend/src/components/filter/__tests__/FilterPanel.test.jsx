@@ -96,6 +96,34 @@ describe("fieldSchema", () => {
     expect(property.type).toBe("string");
   });
 
+  it("marks only a pick-several enum as multiValue", () => {
+    const [several, typed, one, plain, text, selectable] = fieldsToProperties([
+      { id: "a", label: "A", type: "enum", multiple: true, options: ["x"] },
+      {
+        id: "b",
+        label: "B",
+        type: "enum",
+        multiple: true,
+        options: [],
+        allowCustomValue: true,
+      },
+      { id: "c", label: "C", type: "enum", multiple: false, options: ["x"] },
+      { id: "d", label: "D", type: "enum", options: ["x"] },
+      { id: "e", label: "E", type: "text", multiple: true },
+      {
+        id: "f",
+        label: "F",
+        type: "enum",
+        multiple: true,
+        typeSelectable: true,
+      },
+    ]);
+    expect(several).toMatchObject({ multiValue: true, allowCustomValue: false });
+    expect(typed).toMatchObject({ multiValue: true, allowCustomValue: true });
+    for (const property of [one, plain, text, selectable])
+      expect(property).not.toHaveProperty("multiValue");
+  });
+
   it("adds a category sidebar only when fields come from several groups", () => {
     expect(fieldsToCategories(fields)).toEqual([]);
     const grouped = fieldsToCategories(
@@ -906,6 +934,95 @@ describe("FilterPanel opt-ins", () => {
     renderPanel({ fields: agentField({ loading: true }) });
     await toAgentValue("loading values...");
     expect(queryValueStatus()).toHaveTextContent("Loading values…");
+  });
+
+  // A pick-several field that takes typed values, with a row group of its
+  // own, as a Tag field is; and its one row, holding `value`.
+  const tagFields = (more = {}) => [
+    {
+      id: "tag",
+      label: "Tag",
+      type: "enum",
+      multiple: true,
+      options: ["billing"],
+      allowCustomValue: true,
+      operators: ["in"],
+      rowGroup: "tag",
+      ...more,
+    },
+    { id: "kind", label: "Kind", type: "text" },
+  ];
+  // The same field as one typed value, as before it took several.
+  const oneTextTag = () =>
+    tagFields({ type: "text", multiple: undefined, options: undefined });
+  const tagRow = (value) => [
+    { field: "tag", fieldType: "string", operator: "in", value },
+  ];
+
+  it("keeps a pick-several field's value list for typed values while it has no options", async () => {
+    const without = renderPanel({ fields: oneTextTag(), value: tagRow([]) });
+    expect(screen.getByPlaceholderText("Enter text...")).toBeInTheDocument();
+    without.unmount();
+
+    const { onChange } = renderPanel({
+      fields: tagFields({ options: [] }),
+      value: tagRow([]),
+    });
+    expect(screen.queryByPlaceholderText("Enter text...")).toBeNull();
+    fireEvent.click(
+      document.querySelector('[data-filter-value-trigger="tag"]'),
+    );
+    // "+ Specify" takes each typed value, and the list stays open between them.
+    for (const typed of ["billing", "ops"]) {
+      fireEvent.change(screen.getByPlaceholderText("Search values..."), {
+        target: { value: typed },
+      });
+      fireEvent.click(
+        document.querySelector(`[data-filter-value-option="${typed}"]`),
+      );
+    }
+    await waitFor(() =>
+      expect(onChange).toHaveBeenLastCalledWith([
+        expect.objectContaining({ field: "tag", value: ["billing", "ops"] }),
+      ]),
+    );
+  });
+
+  it("adds a Query token's value for a pick-several field to its row's list, and × takes the row", async () => {
+    // A field that takes one value: its token holds the group, as before.
+    const without = renderPanel({
+      fields: oneTextTag(),
+      value: tagRow(["billing"]),
+    });
+    await openQueryFields();
+    expect(offered("Tag")).toBe(false);
+    without.unmount();
+
+    const { onChange } = renderPanel({
+      fields: tagFields(),
+      value: tagRow(["billing"]),
+    });
+    await openQueryFields();
+    expect(offered("Tag")).toBe(true);
+    await queryStep("Tag", "pick operator...");
+    const input = await queryStep("equals", "type or pick value...");
+    fireEvent.change(input, { target: { value: "ops" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() =>
+      expect(onChange).toHaveBeenLastCalledWith([
+        expect.objectContaining({
+          field: "tag",
+          operator: "in",
+          value: ["billing", "ops"],
+        }),
+      ]),
+    );
+    // One token for the one row, its values joined; nothing was refused.
+    expect(queryTokens()).toHaveLength(1);
+    expect(queryTokens()[0]).toHaveTextContent("Tag equals billing – ops");
+    expect(screen.queryByText(/was not added/)).toBeNull();
+    fireEvent.click(queryTokens()[0].querySelector(".MuiChip-deleteIcon"));
+    await waitFor(() => expect(onChange.mock.lastCall[0] ?? []).toEqual([]));
   });
 });
 
