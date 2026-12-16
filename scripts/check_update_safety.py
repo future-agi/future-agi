@@ -1076,9 +1076,9 @@ def operation_risks(
         )
     risks = []
 
-    def add(table, risk, **detail):
+    def add(table, risk, *, any_table=False, **detail):
         row = {"table": "postgres:" + table, "risk_class": risk, "operation": kind, **detail}
-        if table in pg and table not in fresh and row not in risks:
+        if (any_table or table in pg) and table not in fresh and row not in risks:
             risks.append(row)
 
     if isinstance(operation, migrations.SeparateDatabaseAndState):
@@ -1270,11 +1270,28 @@ def operation_risks(
         if (new.db_index and not old.db_index) or (new.unique and not old.unique):
             add(table, "index")
         if ((getattr(new, "db_constraint", False) and not getattr(old, "db_constraint", False)) or
+                (getattr(old, "db_constraint", False) and not getattr(new, "db_constraint", False)) or
                 (new.primary_key and not old.primary_key) or
                 getattr(new.remote_field, "model", None) != getattr(old.remote_field, "model", None) or
                 getattr(new, "to_fields", None) != getattr(old, "to_fields", None) or
                 getattr(new, "from_fields", None) != getattr(old, "from_fields", None)):
             add(table, "constraint")
+        owner = after.models[(app, model.lower())].options
+        if owner.get("managed", True) and not owner.get("proxy", False):
+            old_parents = fk_parents(state, app, model, table, operation.name, old)
+            new_parents = fk_parents(after, app, model, table, operation.name, new)
+            old_set = set(old_parents)
+            new_set = set(new_parents)
+            retargeted_fields = (
+                getattr(new, "to_fields", None) != getattr(old, "to_fields", None)
+                or getattr(new, "from_fields", None) != getattr(old, "from_fields", None)
+            )
+            for parent, via in new_parents:
+                if (parent, via) not in old_set or retargeted_fields:
+                    add(parent, "constraint", lock=FK_PARENT_LOCK, via="postgres:" + via)
+            for parent, via in old_parents:
+                if (parent, via) not in new_set:
+                    add(parent, "constraint", lock=FK_PARENT_LOCK, via="postgres:" + via)
         if getattr(new, "generated", False) and old.deconstruct() != new.deconstruct():
             add(table, "table_rewrite")
     elif isinstance(operation, migrations.AddField):
@@ -1322,7 +1339,7 @@ def operation_risks(
         if getattr(field, "generated", False):
             add(table, "table_rewrite")
         if not field.null and getattr(field, "db_default", NOT_PROVIDED) is NOT_PROVIDED:
-            add(table, "not_null")
+            add(table, "not_null", any_table=True)
     elif kind in ("AddIndex", "AddIndexConcurrently", "RemoveIndex", "RemoveIndexConcurrently", "RenameIndex"):
         add(table, "index")
     elif kind in ("AlterIndexTogether", "AlterUniqueTogether"):
@@ -1381,7 +1398,7 @@ def operation_risks(
     return risks
 
 
-def migration_entry(loader, key, migration):
+def migration_entry(loader, key, migration, replay_cache=None):
     from django.db import migrations
     from django.db.migrations.state import ProjectState
 
@@ -1391,7 +1408,23 @@ def migration_entry(loader, key, migration):
         return isinstance(operation, (migrations.RemoveField, migrations.DeleteModel))
 
     if not any(map(drops_storage, migration.operations)):
-        state = loader.project_state(key, at_end=False)
+        if replay_cache is None:
+            state = loader.project_state(key, at_end=False)
+        else:
+            state_cache = replay_cache.setdefault("state_cache", {})
+            post_states = replay_cache.setdefault("post_states", {})
+            parents = [node.key for node in loader.graph.node_map[key].parents]
+            if not parents:
+                # Same real_apps as loader.project_state: a child reusing this post-state
+                # must still see the unmigrated apps its foreign keys may point at.
+                state = ProjectState(real_apps=set(loader.unmigrated_apps))
+            elif len(parents) == 1 and parents[0] in post_states:
+                state = post_states[parents[0]].clone()
+            else:
+                cache_key = tuple(parents)
+                if cache_key not in state_cache:
+                    state_cache[cache_key] = loader.project_state(parents)
+                state = state_cache[cache_key].clone()
         return state, MigrationFKs(state)
 
     state = ProjectState(real_apps=loader.unmigrated_apps)
@@ -1410,13 +1443,22 @@ def migration_entry(loader, key, migration):
     return state, fks
 
 
-def lint_migrations(loader, paths, root, registry, mapping=None, *, inventory="oss", deferred=None):
+def lint_migrations(loader, paths, root, registry, mapping=None, *, inventory="oss", deferred=None,
+                    replay_cache=None):
     """`deferred` collects EE-only paths the OSS loader cannot see, for the EE pass.
 
     Without a list they fail here rather than go unlinted.
+
+    `replay_cache` is an optional dict shared across calls on the same loader
+    (the loader child lints one path per call) so ProjectState replay stays
+    bounded across the whole run; states are cloned on read and on store.
     """
     result = []
     by_path = {Path(inspect.getfile(type(m))).resolve(): (key, m) for key, m in loader.disk_migrations.items()}
+    if replay_cache is None:
+        replay_cache = {}
+    state_cache = replay_cache.setdefault("state_cache", {})
+    post_states = replay_cache.setdefault("post_states", {})
     for relative in paths:
         path = (root / relative).resolve()
         if path not in by_path and mapping:
@@ -1431,14 +1473,16 @@ def lint_migrations(loader, paths, root, registry, mapping=None, *, inventory="o
         require(path in by_path, f"{relative}: added migration is not in the active {inventory.upper()} MigrationLoader",
                 "that migration or deploy/update/migration-apps.json (EE-only apps are linted by the separate EE loader pass)")
         key, migration = by_path[path]
-        app, _ = key
-        state, fks = migration_entry(loader, key, migration)
+        app, name = key
+        state, fks = migration_entry(loader, key, migration, replay_cache=replay_cache)
         risks, fresh = [], set()
         for operation in migration.operations:
             risks += operation_risks(operation, app, state, registry, fresh, fks)
             operation.state_forwards(app, state)
         value = declaration(path.read_text(), relative)
         validate_declaration(value, risks, registry, relative)
+        # Only after the path passed: a GateError above leaves no post-state behind.
+        post_states[(app, name)] = state.clone()
         if value:
             result.append({"path": relative, "tables": value["tables"], "risk_classes": value["risk_classes"], "large_volume_rehearsal": True})
     return result
@@ -1834,11 +1878,12 @@ try:
             # Today's registry matches today's models only, never a historical tag's.
             gate.check_registry_models(apps, data["registry"], data["mapping"], inventory=inventory)
         findings, requirements, deferred = [], [], []
+        replay_cache = {}  # One replay memo for every path, not one per lint_migrations call.
         for path in data["paths"]:
             skipped = []
             try:
                 required = gate.lint_migrations(loader, [path], source_root, data["registry"], data["mapping"],
-                                                inventory=inventory, deferred=skipped)
+                                                inventory=inventory, deferred=skipped, replay_cache=replay_cache)
             except gate.GateError as exc:
                 if mode == "strict":
                     raise
@@ -1866,6 +1911,7 @@ def loader_child(source_root, inventory, paths, mapping, registry, *, strict, ti
     strict: a crash, nonzero exit, timeout or unreadable result is a GateError.
     Otherwise it is returned as a not-loaded result and nothing is raised.
     """
+    timed_out = False
     try:
         with tempfile.TemporaryDirectory(prefix="update-safety-gate-loader-") as temporary:
             inputs = Path(temporary) / "inputs.json"
@@ -1881,13 +1927,17 @@ def loader_child(source_root, inventory, paths, mapping, registry, *, strict, ti
         message = error or (process.stderr or "")[-4000:] or f"exit {process.returncode} without a result"
     except subprocess.TimeoutExpired:
         # Not str(exc): that repeats the whole child source.
+        timed_out = True
         message = f"timed out after {timeout} s"
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         message = f"{type(exc).__name__}: {exc}"[-4000:]
     message = f"{inventory.upper()} loader child: {message}"
     if strict:
         raise GateError(f"{message}; update the affected migration/settings (deploy/update/UPDATE_SAFETY.md)")
-    return {"real_django_loader": False, "loader_error": message}
+    failure = {"real_django_loader": False, "loader_error": message}
+    if timed_out:
+        failure["timed_out"] = True
+    return failure
 
 
 def django_gate(root, paths, mapping, registry):
@@ -1945,7 +1995,10 @@ def calibrate_releases(root):
                         target.parent.mkdir(parents=True, exist_ok=True)
                         with target.open("xb") as output, stream.extractfile(member) as content:
                             shutil.copyfileobj(content, output, length=1024 * 1024)
-            oss = loader_child(source, "oss", paths, mapping, registry, strict=False, timeout=180)
+            oss_timeout = 180
+            oss_started = time.perf_counter()
+            oss = loader_child(source, "oss", paths, mapping, registry, strict=False, timeout=oss_timeout)
+            oss_elapsed = round(max(0.0, time.perf_counter() - oss_started), 3)
             deferred = oss.get("deferred_ee", [])
             ee = None
             if deferred:
@@ -1973,7 +2026,10 @@ def calibrate_releases(root):
                       "clickhouse_source_changes_requiring_review": [row["path"] for row in candidates],
                       "clickhouse_statement_reviews": candidates,
                       "data_operation_source_inventory": literal_requirements}
-            report.update({key: oss[key] for key in ("real_django_loader", "loader_error", "migrations", "deferred_ee") if key in oss})
+            report["calibration_seconds"] = oss_elapsed
+            report["calibration_timeout_seconds"] = oss_timeout
+            report["calibration_margin_seconds"] = round(max(0.0, oss_timeout - oss_elapsed), 3)
+            report.update({key: oss[key] for key in ("real_django_loader", "loader_error", "timed_out", "migrations", "deferred_ee") if key in oss})
             if ee is not None:
                 report["ee"] = ee
             findings = report.get("migrations", [])
@@ -1990,9 +2046,13 @@ def calibrate_releases(root):
                         "source inventory alone is not a schema-risk count."}
             reports.append(report)
         previous = tag
-    return {"status": "calibrated" if all(r["real_django_loader"] and
-            r["developer_cost"]["exact_migration_cost_verified"] for r in reports) else "blocked",
-            "qualification": False, "releases": reports}
+    if any(r.get("timed_out") for r in reports):
+        status = "timeout"
+    elif all(r["real_django_loader"] and r["developer_cost"]["exact_migration_cost_verified"] for r in reports):
+        status = "calibrated"
+    else:
+        status = "blocked"
+    return {"status": status, "qualification": False, "releases": reports}
 
 
 def main(argv=None):

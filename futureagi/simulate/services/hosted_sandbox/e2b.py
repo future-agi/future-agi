@@ -1,14 +1,21 @@
 from __future__ import annotations
 
+import inspect
+import random
+import re
 import shlex
+import threading
+import time
 import uuid
 from collections.abc import Callable, Iterator, Sequence
+from types import SimpleNamespace
 from typing import Any
 
 import structlog
 from django.conf import settings
 
 from .base import (
+    SandboxCapacityError,
     SandboxCommand,
     SandboxCommandLogs,
     SandboxCommandRequest,
@@ -21,35 +28,589 @@ from .base import (
     SandboxPreview,
     SandboxProviderConfigurationError,
     SandboxProviderError,
+    SandboxProviderRetryableError,
     SandboxProviderUnavailableError,
     SandboxRuntimeProvider,
 )
 from .command_env import hosted_command_env
+from .guest_files import capped_file_head
 
 logger = structlog.get_logger(__name__)
 
+# The guest sizes this log. Stay above hosted_harness_diagnostics' 2 MiB and
+# 512 KiB cuts.
+_COMMAND_LOG_CEILING_BYTES = 16 * 1024 * 1024
+# Time to move a whole ceiling's base64 out of the guest; a caller may allow more.
+_COMMAND_LOG_READ_TIMEOUT_SECONDS = 60
+_COMMAND_LOG_OVER_CEILING = (
+    f"[command log exceeded the {_COMMAND_LOG_CEILING_BYTES >> 20} MiB read ceiling]"
+)
+# An exit status is a few digits.
+_EXIT_FILE_CAP_BYTES = 32
+
+_E2B_STATUS_PREFIX_RE = re.compile(r"^(\d{3}):")
+_PLATFORM_SLOT_KEY = "alk:hosted_sandbox:e2b:slots"
+_DEFAULT_PLATFORM_CONCURRENCY_CAP = 80
+_PENDING_SLOT_MIN_LEASE_SECONDS = 180
+_SLOT_TTL_BUFFER_SECONDS = 60
+_MIN_SLOT_LEASE_SECONDS = 120
+
+# The key holds every live lease, so its expiry must outlive the longest one.
+# Scripts only ever raise the key TTL (PTTL is -1 right after ZADD creates the
+# key), so a short lease written after a long one never drops the long lease.
+_GROW_KEY_TTL_LUA = """
+local function grow_key_ttl(key, ttl_ms)
+    if redis.call("PTTL", key) < ttl_ms then
+        redis.call("PEXPIRE", key, ttl_ms)
+    end
+end
+"""
+
+_ACQUIRE_SLOT_LUA = (
+    _GROW_KEY_TTL_LUA
+    + """
+local key = KEYS[1]
+local now = tonumber(ARGV[1])
+local expires_at = tonumber(ARGV[2])
+local cap = tonumber(ARGV[3])
+local slot_id = ARGV[4]
+local key_ttl_ms = tonumber(ARGV[5])
+redis.call("ZREMRANGEBYSCORE", key, "-inf", now)
+if redis.call("ZSCORE", key, slot_id) then
+    redis.call("ZADD", key, expires_at, slot_id)
+    grow_key_ttl(key, key_ttl_ms)
+    return {1, redis.call("ZCARD", key)}
+end
+local active = redis.call("ZCARD", key)
+if active >= cap then
+    return {0, active}
+end
+redis.call("ZADD", key, expires_at, slot_id)
+grow_key_ttl(key, key_ttl_ms)
+return {1, active + 1}
+"""
+)
+
+_REKEY_SLOT_LUA = (
+    _GROW_KEY_TTL_LUA
+    + """
+local key = KEYS[1]
+local now = tonumber(ARGV[1])
+local expires_at = tonumber(ARGV[2])
+local old_id = ARGV[3]
+local new_id = ARGV[4]
+local key_ttl_ms = tonumber(ARGV[5])
+redis.call("ZREMRANGEBYSCORE", key, "-inf", now)
+redis.call("ZREM", key, old_id)
+redis.call("ZADD", key, expires_at, new_id)
+grow_key_ttl(key, key_ttl_ms)
+return redis.call("ZCARD", key)
+"""
+)
+
+_EXTEND_SLOT_LUA = (
+    _GROW_KEY_TTL_LUA
+    + """
+local key = KEYS[1]
+local now = tonumber(ARGV[1])
+local expires_at = tonumber(ARGV[2])
+local slot_id = ARGV[3]
+local key_ttl_ms = tonumber(ARGV[4])
+redis.call("ZREMRANGEBYSCORE", key, "-inf", now)
+if redis.call("ZSCORE", key, slot_id) then
+    redis.call("ZADD", key, expires_at, slot_id)
+    grow_key_ttl(key, key_ttl_ms)
+    return 1
+end
+return 0
+"""
+)
+
+
+def _resolve_default_redis_client() -> Any | None:
+    try:
+        from django.core.cache.backends.base import InvalidCacheBackendError
+        from django_redis import get_redis_connection
+    except ImportError:
+        return None
+    try:
+        return get_redis_connection("default")
+    except (InvalidCacheBackendError, NotImplementedError, AttributeError, OSError):
+        return None
+    except Exception:  # noqa: BLE001 - safe fallback when default cache is not Redis
+        return None
+
+
+class _PlatformSandboxSlotStore:
+    """Platform-wide concurrent E2B sandbox admission semaphore.
+
+    Backed by a shared Redis ZSET of ``slot_id -> expires_at`` leases using
+    atomic Lua scripts so all backend and Temporal worker pods enforce a single
+    platform-wide limit and expired sandboxes auto-reclaim. Falls back to a
+    thread-safe TTL-aware in-process map only when Django's default cache is
+    not Redis (for example, unit tests using LocMemCache).
+    """
+
+    def __init__(
+        self,
+        *,
+        redis_client: Any = None,
+        clock: Callable[[], float] | None = None,
+        key: str = _PLATFORM_SLOT_KEY,
+    ) -> None:
+        self._explicit_redis = redis_client
+        self._clock = clock or time.time
+        self._key = key
+        self._local_lock = threading.Lock()
+        self._local_slots: dict[str, float] = {}
+
+    def _redis(self) -> Any | None:
+        if self._explicit_redis is not None:
+            return self._explicit_redis
+        return _resolve_default_redis_client()
+
+    def _now(self) -> float:
+        return float(self._clock())
+
+    @staticmethod
+    def _normalize_ttl(lease_ttl_seconds: int | float) -> float:
+        return float(max(_MIN_SLOT_LEASE_SECONDS, int(lease_ttl_seconds)))
+
+    @staticmethod
+    def _key_ttl_ms(ttl_s: float) -> int:
+        return max(60_000, int((ttl_s + 300.0) * 1000))
+
+    def _grow_key_ttl(self, client: Any, key_ttl_ms: int) -> None:
+        """Raise the key TTL to ``key_ttl_ms``; never shorten it."""
+        if not callable(getattr(client, "pexpire", None)):
+            return
+        if callable(getattr(client, "pttl", None)):
+            current = client.pttl(self._key)
+            if current is not None and int(current) >= key_ttl_ms:
+                return
+        client.pexpire(self._key, key_ttl_ms)
+
+    def _prune_local_locked(self, now: float) -> None:
+        expired = [sid for sid, exp in self._local_slots.items() if exp <= now]
+        for sid in expired:
+            self._local_slots.pop(sid, None)
+
+    def acquire(
+        self, slot_id: str, *, cap: int, lease_ttl_seconds: int | float
+    ) -> bool:
+        if cap <= 0:
+            return False
+        now = self._now()
+        ttl_s = self._normalize_ttl(lease_ttl_seconds)
+        expires_at = now + ttl_s
+        key_ttl_ms = self._key_ttl_ms(ttl_s)
+        client = self._redis()
+        if client is not None:
+            try:
+                if callable(getattr(client, "eval", None)):
+                    try:
+                        raw = client.eval(
+                            _ACQUIRE_SLOT_LUA,
+                            1,
+                            self._key,
+                            str(now),
+                            str(expires_at),
+                            str(cap),
+                            slot_id,
+                            str(key_ttl_ms),
+                        )
+                        if int(raw[0]) != 1:
+                            raise SandboxCapacityError(
+                                f"E2B platform concurrency cap reached ({cap})",
+                                status_code=429,
+                            )
+                        return True
+                    except NotImplementedError:
+                        pass
+                with self._local_lock:
+                    client.zremrangebyscore(self._key, "-inf", now)
+                    if client.zscore(self._key, slot_id) is None:
+                        active = int(client.zcard(self._key))
+                        if active >= cap:
+                            raise SandboxCapacityError(
+                                f"E2B platform concurrency cap reached ({cap})",
+                                status_code=429,
+                            )
+                    client.zadd(self._key, {slot_id: expires_at})
+                    self._grow_key_ttl(client, key_ttl_ms)
+                    return True
+            except SandboxProviderRetryableError:
+                raise
+            except Exception as exc:  # noqa: BLE001 - degrade gracefully if Redis fails
+                logger.warning(
+                    "e2b_platform_slot_redis_acquire_fallback",
+                    error_type=type(exc).__name__,
+                )
+
+        with self._local_lock:
+            self._prune_local_locked(now)
+            if slot_id not in self._local_slots and len(self._local_slots) >= cap:
+                raise SandboxCapacityError(
+                    f"E2B platform concurrency cap reached ({cap})",
+                    status_code=429,
+                )
+            self._local_slots[slot_id] = expires_at
+        return True
+
+    def rekey(
+        self,
+        old_id: str,
+        new_id: str,
+        *,
+        lease_ttl_seconds: int | float,
+    ) -> None:
+        if not new_id:
+            return
+        now = self._now()
+        ttl_s = self._normalize_ttl(lease_ttl_seconds)
+        expires_at = now + ttl_s
+        key_ttl_ms = self._key_ttl_ms(ttl_s)
+        client = self._redis()
+        if client is not None:
+            try:
+                if callable(getattr(client, "eval", None)):
+                    try:
+                        client.eval(
+                            _REKEY_SLOT_LUA,
+                            1,
+                            self._key,
+                            str(now),
+                            str(expires_at),
+                            old_id,
+                            new_id,
+                            str(key_ttl_ms),
+                        )
+                        return
+                    except NotImplementedError:
+                        pass
+                with self._local_lock:
+                    client.zremrangebyscore(self._key, "-inf", now)
+                    if old_id:
+                        client.zrem(self._key, old_id)
+                    client.zadd(self._key, {new_id: expires_at})
+                    self._grow_key_ttl(client, key_ttl_ms)
+                    return
+            except Exception as exc:  # noqa: BLE001 - best-effort Redis rekey
+                logger.warning(
+                    "e2b_platform_slot_redis_rekey_fallback",
+                    error_type=type(exc).__name__,
+                )
+
+        with self._local_lock:
+            self._prune_local_locked(now)
+            self._local_slots.pop(old_id, None)
+            self._local_slots[new_id] = expires_at
+
+    def extend(self, slot_id: str, *, lease_ttl_seconds: int | float) -> None:
+        if not slot_id:
+            return
+        now = self._now()
+        ttl_s = self._normalize_ttl(lease_ttl_seconds)
+        expires_at = now + ttl_s
+        key_ttl_ms = self._key_ttl_ms(ttl_s)
+        client = self._redis()
+        if client is not None:
+            try:
+                if callable(getattr(client, "eval", None)):
+                    try:
+                        client.eval(
+                            _EXTEND_SLOT_LUA,
+                            1,
+                            self._key,
+                            str(now),
+                            str(expires_at),
+                            slot_id,
+                            str(key_ttl_ms),
+                        )
+                        return
+                    except NotImplementedError:
+                        pass
+                with self._local_lock:
+                    client.zremrangebyscore(self._key, "-inf", now)
+                    if client.zscore(self._key, slot_id) is not None:
+                        client.zadd(self._key, {slot_id: expires_at})
+                        self._grow_key_ttl(client, key_ttl_ms)
+                    return
+            except Exception as exc:  # noqa: BLE001 - best-effort Redis extend
+                logger.warning(
+                    "e2b_platform_slot_redis_extend_fallback",
+                    error_type=type(exc).__name__,
+                )
+
+        with self._local_lock:
+            self._prune_local_locked(now)
+            if slot_id in self._local_slots:
+                self._local_slots[slot_id] = expires_at
+
+    def release(self, slot_id: str) -> None:
+        if not slot_id:
+            return
+        with self._local_lock:
+            self._local_slots.pop(slot_id, None)
+        client = self._redis()
+        if client is not None:
+            try:
+                client.zrem(self._key, slot_id)
+            except Exception as exc:  # noqa: BLE001 - TTL guarantees eventual expiry
+                logger.warning(
+                    "e2b_platform_slot_redis_release_failed",
+                    error_type=type(exc).__name__,
+                )
+
+    def active_count(self) -> int:
+        now = self._now()
+        client = self._redis()
+        if client is not None:
+            try:
+                client.zremrangebyscore(self._key, "-inf", now)
+                return int(client.zcard(self._key))
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(
+                    "e2b_platform_slot_redis_count_failed",
+                    error_type=type(exc).__name__,
+                )
+        with self._local_lock:
+            self._prune_local_locked(now)
+            return len(self._local_slots)
+
+    def clear(self) -> None:
+        with self._local_lock:
+            self._local_slots.clear()
+        client = self._redis()
+        if client is not None:
+            try:
+                client.delete(self._key)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(
+                    "e2b_platform_slot_redis_clear_failed",
+                    error_type=type(exc).__name__,
+                )
+
+
+_PLATFORM_SLOT_STORE = _PlatformSandboxSlotStore()
+
+
+def reset_platform_slots() -> None:
+    """Clear all active platform sandbox leases (intended for tests)."""
+    _PLATFORM_SLOT_STORE.clear()
+
+
+def _platform_concurrency_cap() -> int:
+    raw = getattr(
+        settings, "ALK_HOSTED_SANDBOX_MAX_CONCURRENT", _DEFAULT_PLATFORM_CONCURRENCY_CAP
+    )
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
+        return _DEFAULT_PLATFORM_CONCURRENCY_CAP
+    try:
+        return max(0, int(raw))
+    except (TypeError, ValueError):
+        return _DEFAULT_PLATFORM_CONCURRENCY_CAP
+
+
+def _reserve_platform_slot(
+    slot_id: str, *, lease_ttl_seconds: int | float = _PENDING_SLOT_MIN_LEASE_SECONDS
+) -> bool:
+    cap = _platform_concurrency_cap()
+    if cap <= 0:
+        return False
+    return _PLATFORM_SLOT_STORE.acquire(
+        slot_id, cap=cap, lease_ttl_seconds=lease_ttl_seconds
+    )
+
+
+def _rekey_platform_slot(
+    old_id: str,
+    new_id: str,
+    *,
+    lease_ttl_seconds: int | float = _MIN_SLOT_LEASE_SECONDS,
+) -> None:
+    if not new_id:
+        return
+    _PLATFORM_SLOT_STORE.rekey(old_id, new_id, lease_ttl_seconds=lease_ttl_seconds)
+
+
+def _extend_platform_slot(slot_id: str, *, lease_ttl_seconds: int | float) -> None:
+    if not slot_id:
+        return
+    _PLATFORM_SLOT_STORE.extend(
+        slot_id, lease_ttl_seconds=int(lease_ttl_seconds) + _SLOT_TTL_BUFFER_SECONDS
+    )
+
+
+def _release_platform_slot(slot_id: str) -> None:
+    if not slot_id:
+        return
+    _PLATFORM_SLOT_STORE.release(slot_id)
+
+
+def _sandbox_id_of(sandbox: Any) -> str:
+    return str(getattr(sandbox, "sandbox_id", None) or getattr(sandbox, "id", "") or "")
+
+
+def _supports_kwarg(fn: Callable[..., Any], name: str) -> bool:
+    try:
+        sig = inspect.signature(fn)
+    except (TypeError, ValueError):
+        return False
+    for param in sig.parameters.values():
+        if param.kind == inspect.Parameter.VAR_KEYWORD or param.name == name:
+            return True
+    return False
+
+
+def _extract_retry_after(exc: Exception) -> float | None:
+    raw = getattr(exc, "retry_after", None)
+    if raw is None:
+        resp = getattr(exc, "response", None)
+        headers = getattr(resp, "headers", None)
+        if headers and hasattr(headers, "get"):
+            raw = headers.get("retry-after") or headers.get("Retry-After")
+    if raw is None:
+        return None
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return None
+    return value if value >= 0 else None
+
+
+def _parse_e2b_status_code(exc: Exception) -> int | None:
+    status_code = getattr(exc, "status_code", None)
+    if isinstance(status_code, int):
+        return status_code
+    match = _E2B_STATUS_PREFIX_RE.match(str(exc).strip())
+    if match:
+        return int(match.group(1))
+    return None
+
 
 def _translate_error(exc: Exception) -> SandboxProviderError | None:
-    from e2b import FileNotFoundException, SandboxException, SandboxNotFoundException
+    import e2b as e2b_sdk
 
-    status_code = getattr(exc, "status_code", None)
-    if isinstance(exc, SandboxNotFoundException):
-        return SandboxNotFoundError(str(exc), status_code=status_code)
-    if isinstance(exc, FileNotFoundException):
-        return SandboxFileNotFoundError(str(exc), status_code=status_code)
-    if isinstance(exc, SandboxException):
+    sandbox_not_found = getattr(e2b_sdk, "SandboxNotFoundException", None)
+    not_running = getattr(e2b_sdk, "SandboxNotRunningException", None)
+    file_not_found = getattr(e2b_sdk, "FileNotFoundException", None)
+    rate_limit = getattr(e2b_sdk, "RateLimitException", None)
+    service_busy = getattr(e2b_sdk, "ServiceBusyException", None)
+    auth_error = getattr(e2b_sdk, "AuthenticationException", None)
+    invalid_arg = getattr(e2b_sdk, "InvalidArgumentException", None)
+    template_error = getattr(e2b_sdk, "TemplateException", None)
+    timeout_error = getattr(e2b_sdk, "TimeoutException", None)
+    not_enough_space = getattr(e2b_sdk, "NotEnoughSpaceException", None)
+    sandbox_error = getattr(e2b_sdk, "SandboxException", None)
+
+    status_code = _parse_e2b_status_code(exc)
+    retry_after = _extract_retry_after(exc)
+    if (rate_limit is not None and isinstance(exc, rate_limit)) or type(
+        exc
+    ).__name__ == "RateLimitException":
+        return SandboxCapacityError(
+            str(exc),
+            status_code=status_code or 429,
+            retry_after_seconds=retry_after,
+        )
+    if auth_error is not None and isinstance(exc, auth_error):
+        return SandboxProviderError(str(exc), status_code=status_code or 401)
+    if invalid_arg is not None and isinstance(exc, invalid_arg):
+        return SandboxProviderError(str(exc), status_code=status_code or 400)
+    if template_error is not None and isinstance(exc, template_error):
+        return SandboxProviderError(str(exc), status_code=status_code or 422)
+    if (sandbox_not_found is not None and isinstance(exc, sandbox_not_found)) or (
+        not_running is not None and isinstance(exc, not_running)
+    ):
+        return SandboxNotFoundError(str(exc), status_code=status_code or 404)
+    if file_not_found is not None and isinstance(exc, file_not_found):
+        return SandboxFileNotFoundError(str(exc), status_code=status_code or 404)
+    if timeout_error is not None and isinstance(exc, timeout_error):
+        return SandboxProviderError(str(exc), status_code=status_code or 408)
+    if not_enough_space is not None and isinstance(exc, not_enough_space):
+        return SandboxProviderError(str(exc), status_code=status_code or 507)
+    if status_code == 429:
+        return SandboxCapacityError(
+            str(exc),
+            status_code=429,
+            retry_after_seconds=retry_after,
+        )
+    is_service_busy = (
+        service_busy is not None and isinstance(exc, service_busy)
+    ) or type(exc).__name__ == "ServiceBusyException"
+    if is_service_busy or (isinstance(status_code, int) and 500 <= status_code < 600):
+        return SandboxProviderRetryableError(
+            str(exc),
+            status_code=status_code if isinstance(status_code, int) else 503,
+            retry_after=retry_after,
+        )
+    if sandbox_error is not None and isinstance(exc, sandbox_error):
         return SandboxProviderError(str(exc), status_code=status_code)
     return None
 
 
-def _call(operation: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
+def _retry_delay_seconds(attempt: int, retry_after: float | None) -> float:
+    base = float(getattr(settings, "ALK_HOSTED_SANDBOX_RETRY_BASE_SECONDS", 0.5))
+    cap = float(getattr(settings, "ALK_HOSTED_SANDBOX_RETRY_MAX_SECONDS", 15.0))
+    if retry_after is not None:
+        return min(cap, max(0.0, retry_after))
+    if base <= 0:
+        return 0.0
+    ceiling = min(cap, base * (2**attempt))
+    return random.uniform(ceiling * 0.5, ceiling)
+
+
+def _call(
+    operation: Callable[..., Any],
+    *args: Any,
+    retry_capacity: bool = True,
+    **kwargs: Any,
+) -> Any:
+    max_attempts = max(
+        1, int(getattr(settings, "ALK_HOSTED_SANDBOX_RETRY_ATTEMPTS", 4) or 1)
+    )
+    for attempt in range(max_attempts):
+        try:
+            return operation(*args, **kwargs)
+        except Exception as exc:
+            translated = _translate_error(exc)
+            if translated is None:
+                raise
+            if not retry_capacity and isinstance(translated, SandboxCapacityError):
+                raise translated from exc
+            if (
+                isinstance(translated, SandboxProviderRetryableError)
+                and attempt + 1 < max_attempts
+            ):
+                delay = _retry_delay_seconds(attempt, translated.retry_after)
+                logger.warning(
+                    "e2b_retryable_error",
+                    attempt=attempt + 1,
+                    max_attempts=max_attempts,
+                    status_code=translated.status_code,
+                    delay_seconds=round(delay, 3),
+                )
+                if delay > 0:
+                    time.sleep(delay)
+                continue
+            raise translated from exc
+    raise AssertionError("unreachable")
+
+
+def _call_sandbox(
+    sandbox_id: str | None,
+    operation: Callable[..., Any],
+    *args: Any,
+    retry_capacity: bool = True,
+    **kwargs: Any,
+) -> Any:
     try:
-        return operation(*args, **kwargs)
-    except Exception as exc:
-        translated = _translate_error(exc)
-        if translated is None:
-            raise
-        raise translated from exc
+        return _call(operation, *args, retry_capacity=retry_capacity, **kwargs)
+    except SandboxNotFoundError:
+        if sandbox_id:
+            _release_platform_slot(sandbox_id)
+        raise
 
 
 class E2BFilesystem:
@@ -58,7 +619,13 @@ class E2BFilesystem:
         self._os_user = os_user
 
     def upload_file(self, data: bytes, path: str) -> None:
-        _call(self._sandbox.files.write, path, data, user=self._os_user)
+        _call_sandbox(
+            _sandbox_id_of(self._sandbox),
+            self._sandbox.files.write,
+            path,
+            data,
+            user=self._os_user,
+        )
 
     def download_file(self, path: str, timeout: int | None = None) -> bytes:
         try:
@@ -71,6 +638,8 @@ class E2BFilesystem:
             translated = _translate_error(exc)
             if translated is None:
                 raise
+            if isinstance(translated, SandboxNotFoundError):
+                _release_platform_slot(_sandbox_id_of(self._sandbox))
             raise translated from exc
         return bytes(body)
 
@@ -90,6 +659,8 @@ class E2BFilesystem:
             translated = _translate_error(exc)
             if translated is None:
                 raise
+            if isinstance(translated, SandboxNotFoundError):
+                _release_platform_slot(_sandbox_id_of(self._sandbox))
             raise translated from exc
 
 
@@ -99,6 +670,56 @@ class E2BProcess:
     _ISOLATION_MARKER = "/opt/alk/process-isolation"
     # What that harness holds: start a declared user, then stop and remove what it owns.
     _ISOLATION_CAPABILITIES = "+chown,+dac_override,+fowner,+kill,+setgid,+setuid"
+    # Atomic no-follow exit-file writer: walks parent directories with O_NOFOLLOW,
+    # creates a fresh 0600 file, transfers ownership on the open fd, then replaces
+    # the exit path via renameat so a guest-planted link is never followed.
+    _WRITE_EXIT_FILE_SCRIPT = "\n".join(
+        (
+            "import os, pwd, secrets, sys",
+            "path, code, user = sys.argv[1], sys.argv[2], sys.argv[3]",
+            'parts = [p for p in path.split("/") if p]',
+            'if not path.startswith("/") or not parts:',
+            '    raise ValueError("invalid exit path")',
+            'if any(p in (".", "..") for p in parts):',
+            '    raise ValueError("invalid exit path")',
+            "name = parts.pop()",
+            "dflags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW",
+            'dfd = os.open("/", os.O_RDONLY | os.O_DIRECTORY)',
+            "try:",
+            "    for p in parts:",
+            "        nxt = os.open(p, dflags, dir_fd=dfd)",
+            "        os.close(dfd)",
+            "        dfd = nxt",
+            '    tmp = f".{name}.{secrets.token_hex(8)}.tmp"',
+            "    fflags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW",
+            "    fd = os.open(tmp, fflags, 0o600, dir_fd=dfd)",
+            "    replaced = False",
+            "    try:",
+            "        try:",
+            "            os.fchmod(fd, 0o600)",
+            "            data = code.encode()",
+            "            while data:",
+            "                written = os.write(fd, data)",
+            "                if written <= 0:",
+            '                    raise OSError("short write")',
+            "                data = data[written:]",
+            "            if os.geteuid() == 0:",
+            "                pw = pwd.getpwnam(user)",
+            "                os.fchown(fd, pw.pw_uid, pw.pw_gid)",
+            "        finally:",
+            "            os.close(fd)",
+            "        os.replace(tmp, name, src_dir_fd=dfd, dst_dir_fd=dfd)",
+            "        replaced = True",
+            "    finally:",
+            "        if not replaced:",
+            "            try:",
+            "                os.unlink(tmp, dir_fd=dfd)",
+            "            except OSError:",
+            "                pass",
+            "finally:",
+            "    os.close(dfd)",
+        )
+    )
 
     def __init__(self, sandbox: Any, os_user: str) -> None:
         self._sandbox = sandbox
@@ -116,7 +737,8 @@ class E2BProcess:
             f"set +e; ( {command} ); _futureagi_code=$?; "
             f"printf '\\n{marker}%s\\n' \"$_futureagi_code\"; exit 0"
         )
-        result = _call(
+        result = _call_sandbox(
+            _sandbox_id_of(self._sandbox),
             self._sandbox.commands.run,
             wrapped,
             timeout=timeout or 60,
@@ -186,7 +808,8 @@ class E2BProcess:
                 'exit "$_futureagi_code"'
             )
             user = self._os_user
-        handle = _call(
+        handle = _call_sandbox(
+            _sandbox_id_of(self._sandbox),
             self._sandbox.commands.run,
             wrapped,
             background=True,
@@ -196,13 +819,21 @@ class E2BProcess:
         )
         return SandboxCommand(cmd_id=f"{handle.pid}:{command_token}", status="running")
 
+    @classmethod
+    def _write_exit_file_command(cls, exit_path: str, os_user: str) -> str:
+        return (
+            f"python3 -I -c {shlex.quote(cls._WRITE_EXIT_FILE_SCRIPT)} "
+            f'{shlex.quote(exit_path)} "$_futureagi_code" {shlex.quote(os_user)}'
+        )
+
     def _isolated_command(
         self, steps: Sequence[SandboxCommandStep], log_path: str, exit_path: str
     ) -> str:
-        """The root shell of an isolated session. It only wraps each step: every step runs as the
-        sandbox user, and only a harness step holds the capabilities and asks for isolation. Root
-        locks /work down first, since it can hold files a declared user owns, and writes the exit
-        file, so a step that could not even start still ends with its code."""
+        """The root shell of an isolated session. It only wraps each step: every step
+        runs as the sandbox user, and only a harness step holds the capabilities and
+        asks for isolation. Root locks /work down first, since it can hold files a
+        declared user owns, and writes the exit file without following links, so a
+        step that could not even start still ends with its code."""
         name = self._os_user
         user = shlex.quote(name)
         caps = self._ISOLATION_CAPABILITIES
@@ -213,22 +844,29 @@ class E2BProcess:
                 if step.harness
                 else "--inh-caps=-all --ambient-caps=-all "
             )
-            required = " ALK_PROCESS_ISOLATION=required" if step.harness else ""
+            step_env = dict(step.env)
+            if step.harness:
+                step_env.setdefault("ALK_PROCESS_ISOLATION", "required")
+            extra = "".join(
+                f" {env_key}={shlex.quote(str(env_val))}"
+                for env_key, env_val in step_env.items()
+                if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", str(env_key))
+            )
             return (
                 f"setpriv --reuid={user} --regid={user} --init-groups {grant}-- "
-                f"env HOME=/home/{name} USER={name} LOGNAME={name}{required} "
+                f"env HOME=/home/{name} USER={name} LOGNAME={name}{extra} "
                 f"sh -c {shlex.quote(f'umask 077; {step.command}')}"
             )
 
         chain = " && ".join(drop(step) for step in steps)
-        log, exit_file = shlex.quote(log_path), shlex.quote(exit_path)
+        log = shlex.quote(log_path)
+        write_exit = self._write_exit_file_command(exit_path, name)
         return (
             f"install -d -m 0700 -o {user} -g {user} {shlex.quote(self._COMMAND_DIR)} && "
             f"install -m 0600 -o {user} -g {user} /dev/null {log}; set +e; "
             f"( chmod -R go-rwx /work && chmod 0711 /work && {chain} ) >> {log} 2>&1; "
             "_futureagi_code=$?; "
-            f"printf '%s' \"$_futureagi_code\" > {exit_file}; "
-            f"chown {user}:{user} {exit_file}; "
+            f"{write_exit}; "
             'exit "$_futureagi_code"'
         )
 
@@ -248,26 +886,30 @@ class E2BProcess:
         pid, token = self._command_parts(command_id)
         exit_path = f"{self._COMMAND_DIR}/{token}.exit"
         try:
-            value = self._sandbox.files.read(
+            # Capped, as the guest can write it; through this adapter's exec, so the
+            # read runs as the sandbox user, in the caller's time or exec's 60 s.
+            body = capped_file_head(
+                SimpleNamespace(process=self),
                 exit_path,
-                request_timeout=request_timeout,
-                user=self._os_user,
+                request_timeout or 60,
+                _EXIT_FILE_CAP_BYTES,
             )
-        except Exception as exc:
-            if _is_file_not_found(exc):
-                pass
-            else:
-                translated = _translate_error(exc)
-                if translated is None:
-                    raise
-                raise translated from exc
+        except SandboxFileNotFoundError:
+            pass
         else:
+            if body is None:
+                # No exit status is this long: it fails as a malformed marker does.
+                raise ValueError(f"E2B command {command_id!r} exit marker is too long")
             return SandboxCommand(
                 cmd_id=command_id,
-                exit_code=int(str(value).strip()),
+                exit_code=int(body.decode("utf-8", errors="replace").strip()),
                 status="finished",
             )
-        processes = _call(self._sandbox.commands.list, request_timeout=request_timeout)
+        processes = _call_sandbox(
+            _sandbox_id_of(self._sandbox),
+            self._sandbox.commands.list,
+            request_timeout=request_timeout,
+        )
         running = any(int(getattr(process, "pid", -1)) == pid for process in processes)
         if not running:
             raise SandboxProviderError(
@@ -288,20 +930,20 @@ class E2BProcess:
         _, token = self._command_parts(command_id)
         log_path = f"{self._COMMAND_DIR}/{token}.log"
         try:
-            output = self._sandbox.files.read(
+            # Through this adapter's exec, so the read runs as the sandbox user.
+            body = capped_file_head(
+                SimpleNamespace(process=self),
                 log_path,
-                request_timeout=request_timeout,
-                user=self._os_user,
+                max(request_timeout or 0, _COMMAND_LOG_READ_TIMEOUT_SECONDS),
+                _COMMAND_LOG_CEILING_BYTES,
             )
-        except Exception as exc:
-            if _is_file_not_found(exc):
-                output = ""
-            else:
-                translated = _translate_error(exc)
-                if translated is None:
-                    raise
-                raise translated from exc
-        return SandboxCommandLogs(output=str(output or ""))
+        except SandboxFileNotFoundError:
+            body = b""
+        if body is None:
+            # Nothing of it: a cut could end inside a secret redaction then misses.
+            return SandboxCommandLogs(output=_COMMAND_LOG_OVER_CEILING)
+        # UTF-8 with invalid bytes replaced, as E2B's text read gave a UTF-8 file.
+        return SandboxCommandLogs(output=body.decode("utf-8", errors="replace"))
 
 
 class E2BSandbox:
@@ -315,7 +957,12 @@ class E2BSandbox:
         self.process = E2BProcess(sandbox, os_user)
 
     def delete(self) -> None:
-        _call(self._sandbox.kill)
+        try:
+            _call_sandbox(self.id, self._sandbox.kill)
+        except SandboxNotFoundError:
+            _release_platform_slot(self.id)
+            raise
+        _release_platform_slot(self.id)
 
 
 class E2BSandboxRuntimeProvider(SandboxRuntimeProvider):
@@ -326,7 +973,11 @@ class E2BSandboxRuntimeProvider(SandboxRuntimeProvider):
 
     def renew_ttl(self, sandbox: E2BSandbox, ttl_seconds: int) -> None:
         self.validate_requested_resources(*self.configured_resources(), ttl_seconds)
-        _call(sandbox._sandbox.set_timeout, ttl_seconds)
+        _call_sandbox(sandbox.id, sandbox._sandbox.set_timeout, ttl_seconds)
+        _extend_platform_slot(sandbox.id, lease_ttl_seconds=ttl_seconds)
+
+    def release_slot(self, sandbox_id: str) -> None:
+        _release_platform_slot(sandbox_id)
 
     def __init__(self) -> None:
         # Every method below imports `e2b` lazily; check it once here so a
@@ -444,17 +1095,41 @@ class E2BSandboxRuntimeProvider(SandboxRuntimeProvider):
             if spec.runtime_name and spec.runtime_name != self.template_reference
             else needs_template
         )
-        sandbox = _call(
-            Sandbox.create,
-            template=template,
-            timeout=spec.ttl_seconds,
-            secure=True,
-            allow_internet_access=True,
-            network=network,
-            metadata=spec.labels,
-            api_key=self.api_key,
-            request_timeout=timeout,
+        pending_slot = f"pending-{uuid.uuid4().hex}"
+        pending_lease = max(
+            int(timeout or 0) + _SLOT_TTL_BUFFER_SECONDS,
+            _PENDING_SLOT_MIN_LEASE_SECONDS,
         )
+        reserved = _reserve_platform_slot(pending_slot, lease_ttl_seconds=pending_lease)
+        create_kwargs: dict[str, Any] = {
+            "template": template,
+            "timeout": spec.ttl_seconds,
+            "secure": True,
+            "allow_internet_access": True,
+            "network": network,
+            "metadata": spec.labels,
+            "api_key": self.api_key,
+            "request_timeout": timeout,
+        }
+        if _supports_kwarg(Sandbox.create, "idempotency_key"):
+            create_kwargs["idempotency_key"] = pending_slot
+        try:
+            sandbox = _call(Sandbox.create, retry_capacity=False, **create_kwargs)
+        except Exception:
+            if reserved:
+                _release_platform_slot(pending_slot)
+            raise
+        sandbox_id = str(getattr(sandbox, "sandbox_id", "") or "")
+        sandbox_lease = max(
+            int(spec.ttl_seconds or 0) + _SLOT_TTL_BUFFER_SECONDS,
+            _MIN_SLOT_LEASE_SECONDS,
+        )
+        if reserved:
+            _rekey_platform_slot(
+                pending_slot,
+                sandbox_id or pending_slot,
+                lease_ttl_seconds=sandbox_lease,
+            )
         try:
             initialized = _call(
                 sandbox.commands.run,
@@ -478,20 +1153,46 @@ class E2BSandboxRuntimeProvider(SandboxRuntimeProvider):
                     "E2B sandbox runtime initialization failed",
                     status_code=502,
                 )
-        except Exception:
+        except Exception as exc:
             try:
-                _call(sandbox.kill)
+                _call_sandbox(sandbox_id, sandbox.kill)
+            except SandboxNotFoundError:
+                if reserved:
+                    _release_platform_slot(sandbox_id)
+                    _release_platform_slot(pending_slot)
             except Exception:
-                pass
+                logger.warning(
+                    "e2b_init_cleanup_kill_failed",
+                    sandbox_id=sandbox_id,
+                    exc_info=True,
+                )
+                if sandbox_id and isinstance(exc, SandboxProviderError):
+                    exc.unverified_sandbox_id = sandbox_id
+                elif sandbox_id:
+                    raise SandboxProviderError(
+                        str(exc), unverified_sandbox_id=sandbox_id
+                    ) from exc
+            else:
+                if reserved:
+                    _release_platform_slot(sandbox_id)
+                    _release_platform_slot(pending_slot)
             raise
         return E2BSandbox(sandbox, spec.os_user)
 
-    def get(self, sandbox_id: str, *, request_timeout: int | None = None) -> E2BSandbox:
+    def get(
+        self,
+        sandbox_id: str,
+        *,
+        request_timeout: int | None = None,
+        fail_fast_429: bool = False,
+    ) -> E2BSandbox:
         from e2b import Sandbox
 
-        sandbox = _call(
+        sandbox = _call_sandbox(
+            sandbox_id,
             Sandbox.connect,
             sandbox_id,
+            retry_capacity=not fail_fast_429,
             api_key=self.api_key,
             request_timeout=request_timeout,
         )
@@ -502,13 +1203,23 @@ class E2BSandboxRuntimeProvider(SandboxRuntimeProvider):
 
     def delete(self, sandbox: E2BSandbox, *, timeout: int, wait: bool) -> bool:
         del timeout, wait
-        return bool(_call(sandbox._sandbox.kill))
+        sandbox_id = str(getattr(sandbox, "id", "") or "")
+        try:
+            deleted = bool(_call_sandbox(sandbox_id, sandbox._sandbox.kill))
+        except SandboxNotFoundError:
+            _release_platform_slot(sandbox_id)
+            raise
+        if deleted:
+            _release_platform_slot(sandbox_id)
+        return deleted
 
     def create_preview_url(
         self, sandbox: E2BSandbox, port: int, *, expires_in_seconds: int
     ) -> SandboxPreview:
         del expires_in_seconds
-        host = str(_call(sandbox._sandbox.get_host, port) or "").strip()
+        host = str(
+            _call_sandbox(sandbox.id, sandbox._sandbox.get_host, port) or ""
+        ).strip()
         if not host or not sandbox.traffic_access_token:
             raise SandboxProviderError(
                 "E2B sandbox did not return a traffic access token for its public host",

@@ -23,6 +23,10 @@ from tracer.services.clickhouse.query_service import QueryResult
 from tracer.services.clickhouse.v2.query_builders.span_list import (
     SpanListQueryBuilderV2,
 )
+from tracer.services.simulation_visibility import (
+    RESOURCE_MARK_KEY,
+    SIMULATION_ORIGIN_VALUE,
+)
 from tracer.views.observation_span import (
     _merge_span_page_content,
     _span_cursor_order_for_partial_page,
@@ -433,6 +437,31 @@ def test_engine_cross_hour_and_equal_version_winner_coherence(engine):
         for value in actual
     ] == expected
     assert len(execute(*target.build_filter_match_query(["span"]))) == 2
+
+
+@pytest.mark.integration
+def test_engine_content_flag_covers_every_stored_version(engine):
+    execute, insert = engine
+    add_span_metadata(execute)
+    mark = json.dumps({RESOURCE_MARK_KEY: SIMULATION_ORIGIN_VALUE})
+    # The mark sits only in the resource attributes of the older version.
+    insert(resource_attrs=mark, input="old")
+    insert(_version=2, resource_attrs="{}", input="new")
+    # The same public span id under another service holds no mark in any
+    # version, and its flag stays unset.
+    insert(service_name="service-b", resource_attrs="{}", input="old")
+    insert(service_name="service-b", _version=2, resource_attrs="{}", input="new")
+    target = builder()
+    page = [row(), row(service_name="service-b")]
+    identities = [target.bounded_filter_row_identity(value) for value in page]
+    content = execute(*target.build_content_query(["span"], span_identities=identities))
+    # One row per span, from its latest version, with the flag set when any
+    # stored version of that span holds the mark.
+    flags = sorted(
+        (value["service_name"], value["input"], value["has_resource_mark"])
+        for value in content
+    )
+    assert flags == [("service-a", "new", 1), ("service-b", "new", 0)]
 
 
 @pytest.mark.integration

@@ -1,0 +1,737 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://app.swaggerhub.com/apis/portainer/portainer-ce/",
+    "sha256": "efbc4ce3f60b8d4ac7d47e69b18ca221544593a96de0ecf8279dc6136ebb2bbb"
+  },
+  "tools": [
+    {
+      "name": "list_ptnr_endpoints",
+      "title": "List Portainer ptnr endpoints",
+      "description": "Retrieve a paginated list of ptnr endpoints from Portainer.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/endpoints"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ptnr endpoints per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.portainer.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ptnr_endpoint",
+      "title": "Get Portainer ptnr endpoint",
+      "description": "Fetch full details for one Portainer ptnr endpoint by endpoint_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/endpoints/{endpoint_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "endpoint_id": {
+            "type": "string",
+            "description": "Portainer ptnr endpoint identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.portainer.io",
+        "required": [
+          "endpoint_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ptnr_endpoint",
+      "title": "Create Portainer ptnr endpoint",
+      "description": "Create a new ptnr endpoint record in Portainer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/endpoints"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "Name": {
+            "type": "string",
+            "description": "Environment name"
+          },
+          "EndpointCreationType": {
+            "type": "integer",
+            "description": "1=Docker, 2=Agent, 5=K8s"
+          },
+          "URL": {
+            "type": "string",
+            "description": "Agent endpoint URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.portainer.io",
+        "required": [
+          "Name",
+          "EndpointCreationType"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ptnr_endpoint",
+      "title": "Update Portainer ptnr endpoint",
+      "description": "Update fields on an existing Portainer ptnr endpoint.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/endpoints/{endpoint_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "endpoint_id": {
+            "type": "string",
+            "description": "Portainer ptnr endpoint identifier"
+          },
+          "Name": {
+            "type": "string",
+            "description": "Environment name"
+          },
+          "EndpointCreationType": {
+            "type": "integer",
+            "description": "1=Docker, 2=Agent, 5=K8s"
+          },
+          "URL": {
+            "type": "string",
+            "description": "Agent endpoint URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.portainer.io",
+        "required": [
+          "endpoint_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ptnr_endpoint",
+      "title": "Delete Portainer ptnr endpoint",
+      "description": "Permanently delete a ptnr endpoint from Portainer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/endpoints/{endpoint_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "endpoint_id": {
+            "type": "string",
+            "description": "Portainer ptnr endpoint identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.portainer.io",
+        "required": [
+          "endpoint_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ptnr_stacks",
+      "title": "List Portainer ptnr stacks",
+      "description": "Retrieve a paginated list of ptnr stacks from Portainer.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/stacks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ptnr stacks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.portainer.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ptnr_stack",
+      "title": "Get Portainer ptnr stack",
+      "description": "Fetch full details for one Portainer ptnr stack by stack_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/stacks/{stack_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stack_id": {
+            "type": "string",
+            "description": "Portainer ptnr stack identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.portainer.io",
+        "required": [
+          "stack_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ptnr_stack",
+      "title": "Create Portainer ptnr stack",
+      "description": "Create a new ptnr stack record in Portainer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/stacks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "Name": {
+            "type": "string",
+            "description": "Compose/K8s stack name"
+          },
+          "EndpointId": {
+            "type": "integer",
+            "description": "Target endpoint ID"
+          },
+          "StackFileContent": {
+            "type": "string",
+            "description": "YAML stack definition"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.portainer.io",
+        "required": [
+          "Name",
+          "EndpointId",
+          "StackFileContent"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ptnr_stack",
+      "title": "Update Portainer ptnr stack",
+      "description": "Update fields on an existing Portainer ptnr stack.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/stacks/{stack_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stack_id": {
+            "type": "string",
+            "description": "Portainer ptnr stack identifier"
+          },
+          "Name": {
+            "type": "string",
+            "description": "Compose/K8s stack name"
+          },
+          "EndpointId": {
+            "type": "integer",
+            "description": "Target endpoint ID"
+          },
+          "StackFileContent": {
+            "type": "string",
+            "description": "YAML stack definition"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.portainer.io",
+        "required": [
+          "stack_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ptnr_stack",
+      "title": "Delete Portainer ptnr stack",
+      "description": "Permanently delete a ptnr stack from Portainer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/stacks/{stack_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stack_id": {
+            "type": "string",
+            "description": "Portainer ptnr stack identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.portainer.io",
+        "required": [
+          "stack_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ptnr_registries",
+      "title": "List Portainer ptnr registries",
+      "description": "Retrieve a paginated list of ptnr registries from Portainer.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/registries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ptnr registries per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.portainer.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ptnr_registry",
+      "title": "Get Portainer ptnr registry",
+      "description": "Fetch full details for one Portainer ptnr registry by registry_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/registries/{registry_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "registry_id": {
+            "type": "string",
+            "description": "Portainer ptnr registry identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.portainer.io",
+        "required": [
+          "registry_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ptnr_registry",
+      "title": "Create Portainer ptnr registry",
+      "description": "Create a new ptnr registry record in Portainer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/registries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "Name": {
+            "type": "string",
+            "description": "Registry label"
+          },
+          "URL": {
+            "type": "string",
+            "description": "Registry host"
+          },
+          "Type": {
+            "type": "integer",
+            "description": "Registry type enum"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.portainer.io",
+        "required": [
+          "Name",
+          "URL",
+          "Type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ptnr_registry",
+      "title": "Delete Portainer ptnr registry",
+      "description": "Permanently delete a ptnr registry from Portainer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/registries/{registry_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "registry_id": {
+            "type": "string",
+            "description": "Portainer ptnr registry identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.portainer.io",
+        "required": [
+          "registry_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ptnr_edge_groups",
+      "title": "List Portainer ptnr edge groups",
+      "description": "Retrieve a paginated list of ptnr edge groups from Portainer.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/edge_groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ptnr edge groups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.portainer.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ptnr_edge_group",
+      "title": "Get Portainer ptnr edge group",
+      "description": "Fetch full details for one Portainer ptnr edge group by edge_group_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/edge_groups/{edge_group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "edge_group_id": {
+            "type": "string",
+            "description": "Portainer ptnr edge group identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.portainer.io",
+        "required": [
+          "edge_group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ptnr_edge_group",
+      "title": "Create Portainer ptnr edge group",
+      "description": "Create a new ptnr edge group record in Portainer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/edge_groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "Name": {
+            "type": "string",
+            "description": "Edge device group name"
+          },
+          "Dynamic": {
+            "type": "boolean",
+            "description": "Tag-based dynamic membership"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.portainer.io",
+        "required": [
+          "Name",
+          "Dynamic"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ptnr_edge_group",
+      "title": "Delete Portainer ptnr edge group",
+      "description": "Permanently delete a ptnr edge group from Portainer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/edge_groups/{edge_group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "edge_group_id": {
+            "type": "string",
+            "description": "Portainer ptnr edge group identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.portainer.io",
+        "required": [
+          "edge_group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "start_ptnr_stack",
+      "title": "Start Portainer stack",
+      "description": "Start all stopped containers belonging to a Portainer Compose stack.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/stacks/{stack_id}/start"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stack_id": {
+            "type": "integer",
+            "description": "Stack ID"
+          },
+          "endpointId": {
+            "type": "integer",
+            "description": "Endpoint ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.portainer.io",
+        "required": [
+          "stack_id",
+          "endpointId"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "pull_ptnr_git_stack",
+      "title": "Redeploy Portainer Git stack",
+      "description": "Pull latest Git commit and redeploy a GitOps-backed Portainer stack.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/api/stacks/{stack_id}/git/redeploy"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stack_id": {
+            "type": "integer",
+            "description": "Stack ID"
+          },
+          "endpointId": {
+            "type": "integer",
+            "description": "Endpoint ID"
+          },
+          "pullImage": {
+            "type": "boolean",
+            "description": "Force image pull"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.portainer.io",
+        "required": [
+          "stack_id",
+          "endpointId"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

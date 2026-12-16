@@ -734,7 +734,13 @@ def start_next_batch(
     starting state is blocked when the import keeps such cases blocked. The rest
     go to one builder turn; a batch with none left moves on to the next."""
     from simulate.selectors.evidence_import import is_production
-    from simulate.services.evidence_import import lock_import_environment, read_batch
+    from simulate.services.evidence_import import (
+        RepeatReads,
+        lock_import_environment,
+        read_batch,
+        read_repeat_candidates,
+        source_keys,
+    )
     from simulate.services.hosted_harness_conversation import enqueue_message
     from simulate.services.hosted_harness_ingress import _public_base_url
     from simulate.tasks.hosted_harness_conversation import (
@@ -763,6 +769,28 @@ def start_next_batch(
         if not batch:
             return None
         evidence = read_batch_evidence(evidence_import, batch)
+        # The cases a source not read yet may repeat are read now too, so none is
+        # read again under the environment's lock. A batch read at import (as the
+        # first one is) has nothing to match, and nothing is read for it. The
+        # reads are always passed on, empty when none were made: under the lock a
+        # case with no read is taken as unchanged, never read there.
+        unread = [case for case in batch if case.parts is None]
+        # Only the unread first variants are matched under the lock.
+        unread_evidence = {
+            case.source_id: evidence[case.source_id]
+            for case in unread
+            if case.variant == 0 and case.source_id in evidence
+        }
+        repeat_reads = (
+            read_repeat_candidates(
+                evidence_import.environment_id,
+                keys=source_keys(evidence_import, unread),
+                evidence=unread_evidence,
+                exclude_ids=[case.id for case in batch],
+            )
+            if unread
+            else RepeatReads()
+        )
         with transaction.atomic():
             environment = lock_import_environment(evidence_import.environment_id)
             locked = (
@@ -780,7 +808,7 @@ def start_next_batch(
                 )
                 .order_by("position", "variant")
             )
-            read_batch(locked, cases, evidence)
+            read_batch(locked, cases, evidence, reads=repeat_reads)
             ready = [c for c in cases if c.status == EvidenceImportCase.Status.QUEUED]
             if locked.starting_data == EvidenceImport.StartingData.BLOCKED:
                 # No source records its starting state yet, so every case is held.

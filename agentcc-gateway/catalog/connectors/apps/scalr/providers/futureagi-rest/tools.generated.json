@@ -1,0 +1,700 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.scalr.io/reference/introduction",
+    "sha256": "709a0af3a57d4745fb524875b07ca515892a736a114e76efd72079c9173e3fca"
+  },
+  "tools": [
+    {
+      "name": "list_scalr_workspaces",
+      "title": "List Scalr scalr workspaces",
+      "description": "Retrieve a paginated list of scalr workspaces from Scalr.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/iacp/v3/workspaces"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum scalr workspaces per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.scalr.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_scalr_workspace",
+      "title": "Get Scalr scalr workspace",
+      "description": "Fetch full details for one Scalr scalr workspace by workspace_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/iacp/v3/workspaces/{workspace_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Scalr scalr workspace identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.scalr.io",
+        "required": [
+          "workspace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_scalr_workspace",
+      "title": "Create Scalr scalr workspace",
+      "description": "Create a new scalr workspace record in Scalr.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/iacp/v3/workspaces"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Workspace name"
+          },
+          "environment_id": {
+            "type": "string",
+            "description": "Scalr environment ID"
+          },
+          "terraform_version": {
+            "type": "string",
+            "description": "Terraform/OpenTofu semver"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.scalr.io",
+        "required": [
+          "name",
+          "environment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_scalr_workspace",
+      "title": "Update Scalr scalr workspace",
+      "description": "Update fields on an existing Scalr scalr workspace.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/iacp/v3/workspaces/{workspace_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Scalr scalr workspace identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Workspace name"
+          },
+          "environment_id": {
+            "type": "string",
+            "description": "Scalr environment ID"
+          },
+          "terraform_version": {
+            "type": "string",
+            "description": "Terraform/OpenTofu semver"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.scalr.io",
+        "required": [
+          "workspace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_scalr_workspace",
+      "title": "Delete Scalr scalr workspace",
+      "description": "Permanently delete a scalr workspace from Scalr.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/iacp/v3/workspaces/{workspace_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Scalr scalr workspace identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.scalr.io",
+        "required": [
+          "workspace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_scalr_environments",
+      "title": "List Scalr scalr environments",
+      "description": "Retrieve a paginated list of scalr environments from Scalr.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/iacp/v3/environments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum scalr environments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.scalr.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_scalr_environment",
+      "title": "Get Scalr scalr environment",
+      "description": "Fetch full details for one Scalr scalr environment by env_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/iacp/v3/environments/{env_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "env_id": {
+            "type": "string",
+            "description": "Scalr scalr environment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.scalr.io",
+        "required": [
+          "env_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_scalr_environment",
+      "title": "Create Scalr scalr environment",
+      "description": "Create a new scalr environment record in Scalr.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/iacp/v3/environments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Environment name"
+          },
+          "account_id": {
+            "type": "string",
+            "description": "Scalr account ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.scalr.io",
+        "required": [
+          "name",
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_scalr_environment",
+      "title": "Delete Scalr scalr environment",
+      "description": "Permanently delete a scalr environment from Scalr.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/iacp/v3/environments/{env_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "env_id": {
+            "type": "string",
+            "description": "Scalr scalr environment identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.scalr.io",
+        "required": [
+          "env_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_scalr_runs",
+      "title": "List Scalr scalr runs",
+      "description": "Retrieve a paginated list of scalr runs from Scalr.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/iacp/v3/runs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum scalr runs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.scalr.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_scalr_run",
+      "title": "Get Scalr scalr run",
+      "description": "Fetch full details for one Scalr scalr run by run_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/iacp/v3/runs/{run_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "description": "Scalr scalr run identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.scalr.io",
+        "required": [
+          "run_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_scalr_run",
+      "title": "Create Scalr scalr run",
+      "description": "Create a new scalr run record in Scalr.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/iacp/v3/runs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "message": {
+            "type": "string",
+            "description": "Run trigger note"
+          },
+          "is_dry": {
+            "type": "boolean",
+            "description": "Speculative plan-only flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.scalr.io",
+        "required": [
+          "workspace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_scalr_vars",
+      "title": "List Scalr scalr vars",
+      "description": "Retrieve a paginated list of scalr vars from Scalr.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/iacp/v3/vars"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum scalr vars per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.scalr.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_scalr_var",
+      "title": "Get Scalr scalr var",
+      "description": "Fetch full details for one Scalr scalr var by var_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/iacp/v3/vars/{var_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "var_id": {
+            "type": "string",
+            "description": "Scalr scalr var identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.scalr.io",
+        "required": [
+          "var_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_scalr_var",
+      "title": "Create Scalr scalr var",
+      "description": "Create a new scalr var record in Scalr.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/iacp/v3/vars"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Variable key"
+          },
+          "value": {
+            "type": "string",
+            "description": "Variable value"
+          },
+          "category": {
+            "type": "string",
+            "description": "terraform or shell"
+          },
+          "sensitive": {
+            "type": "boolean",
+            "description": "Mask variable"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.scalr.io",
+        "required": [
+          "key",
+          "value",
+          "category"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_scalr_var",
+      "title": "Update Scalr scalr var",
+      "description": "Update fields on an existing Scalr scalr var.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/iacp/v3/vars/{var_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "var_id": {
+            "type": "string",
+            "description": "Scalr scalr var identifier"
+          },
+          "key": {
+            "type": "string",
+            "description": "Variable key"
+          },
+          "value": {
+            "type": "string",
+            "description": "Variable value"
+          },
+          "category": {
+            "type": "string",
+            "description": "terraform or shell"
+          },
+          "sensitive": {
+            "type": "boolean",
+            "description": "Mask variable"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.scalr.io",
+        "required": [
+          "var_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_scalr_var",
+      "title": "Delete Scalr scalr var",
+      "description": "Permanently delete a scalr var from Scalr.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/iacp/v3/vars/{var_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "var_id": {
+            "type": "string",
+            "description": "Scalr scalr var identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.scalr.io",
+        "required": [
+          "var_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "apply_scalr_run",
+      "title": "Apply confirmed Scalr run",
+      "description": "Confirm and apply a planned Terraform/OpenTofu execution in Scalr.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/iacp/v3/runs/{run_id}/actions/apply"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "description": "Run ID"
+          },
+          "comment": {
+            "type": "string",
+            "description": "Approval comment"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.scalr.io",
+        "required": [
+          "run_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "discard_scalr_run",
+      "title": "Discard Scalr planned run",
+      "description": "Cancel a planned Scalr Terraform run without applying changes.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/api/iacp/v3/runs/{run_id}/actions/discard"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "description": "Run ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.scalr.io",
+        "required": [
+          "run_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

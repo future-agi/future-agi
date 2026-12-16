@@ -19,7 +19,11 @@ from agentcc.permissions import IsAdminToken
 NON_ASCII = "tést-secret".encode().decode("latin-1")
 
 
-@pytest.mark.parametrize("configured", ["admin-secret", "tést-secret"])
+STRONG_CURRENT = "0123456789abcdef0123456789abcdef"
+STRONG_PREVIOUS = "fedcba9876543210fedcba9876543210"
+
+
+@pytest.mark.parametrize("configured", [STRONG_CURRENT, "tést-secret"])
 def test_admin_token_refuses_a_non_ascii_bearer(configured):
     request = RequestFactory().get("/", HTTP_AUTHORIZATION=f"Bearer {NON_ASCII}")
     with patch("agentcc.permissions.AGENTCC_ADMIN_TOKEN", configured):
@@ -27,25 +31,25 @@ def test_admin_token_refuses_a_non_ascii_bearer(configured):
 
 
 def test_admin_token_accepts_the_configured_token():
-    request = RequestFactory().get("/", HTTP_AUTHORIZATION="Bearer admin-secret")
-    with patch("agentcc.permissions.AGENTCC_ADMIN_TOKEN", "admin-secret"):
+    request = RequestFactory().get("/", HTTP_AUTHORIZATION=f"Bearer {STRONG_CURRENT}")
+    with patch("agentcc.permissions.AGENTCC_ADMIN_TOKEN", STRONG_CURRENT):
         assert IsAdminToken().has_permission(request, None) is True
 
 
 @pytest.mark.parametrize(
     ("current", "previous", "header", "allowed"),
     [
-        ("new", "old", "Bearer new", True),
-        ("new", "old", "Bearer old", True),
-        ("new", "old", "Bearer other", False),
-        ("new", "old", "old", False),
-        ("new", "", "Bearer new", True),
-        ("new", "", "Bearer old", False),
-        ("new", "", "Bearer ", False),
-        ("new", "", "", False),
-        ("new", "", None, False),
-        ("", "old", "Bearer old", False),
-        ("", "old", "Bearer ", False),
+        (STRONG_CURRENT, STRONG_PREVIOUS, f"Bearer {STRONG_CURRENT}", True),
+        (STRONG_CURRENT, STRONG_PREVIOUS, f"Bearer {STRONG_PREVIOUS}", True),
+        (STRONG_CURRENT, STRONG_PREVIOUS, "Bearer other", False),
+        (STRONG_CURRENT, STRONG_PREVIOUS, STRONG_PREVIOUS, False),
+        (STRONG_CURRENT, "", f"Bearer {STRONG_CURRENT}", True),
+        (STRONG_CURRENT, "", f"Bearer {STRONG_PREVIOUS}", False),
+        (STRONG_CURRENT, "", "Bearer ", False),
+        (STRONG_CURRENT, "", "", False),
+        (STRONG_CURRENT, "", None, False),
+        ("", STRONG_PREVIOUS, f"Bearer {STRONG_PREVIOUS}", False),
+        ("", STRONG_PREVIOUS, "Bearer ", False),
         ("", "", "", False),
         ("", "", None, False),
     ],
@@ -73,12 +77,20 @@ def test_key_sync_accepts_both_tokens_from_the_startup_environment():
 
         django.setup()
         from rest_framework.test import APIRequestFactory
+        from agentcc.models import AgentccAPIKey
         from agentcc.views.api_key_bulk import APIKeyBulkView
 
         factory = APIRequestFactory()
         view = APIKeyBulkView.as_view()
-        with patch("agentcc.views.api_key_bulk.gateway_loadable_keys", return_value=[]):
-            for token, want in [("old", 200), ("new", 200), ("other", 403)]:
+        with patch(
+            "agentcc.views.api_key_bulk._live_keys",
+            return_value=AgentccAPIKey.no_workspace_objects.none(),
+        ):
+            for token, want in [
+                ("fedcba9876543210fedcba9876543210", 200),
+                ("0123456789abcdef0123456789abcdef", 200),
+                ("other", 403),
+            ]:
                 request = factory.get(
                     "/agentcc/api-keys/bulk/", HTTP_AUTHORIZATION=f"Bearer {token}"
                 )
@@ -90,8 +102,8 @@ def test_key_sync_accepts_both_tokens_from_the_startup_environment():
         env={
             **os.environ,
             "DJANGO_SETTINGS_MODULE": "tfc.settings.test",
-            "AGENTCC_ADMIN_TOKEN": "new",
-            "AGENTCC_ADMIN_TOKEN_PREVIOUS": "old",
+            "AGENTCC_ADMIN_TOKEN": STRONG_CURRENT,
+            "AGENTCC_ADMIN_TOKEN_PREVIOUS": STRONG_PREVIOUS,
         },
         check=True,
         timeout=120,

@@ -1,8 +1,8 @@
 """Seed one built, versioned Environment the way production gets one, with no sandbox.
 
-``e2e/lib/simulate-seed.ts`` copies this file into the stack's backend container and
-runs it there. The stack starts no simulation runner, so an Environment cannot be
-built for real. Instead this does what a finished build leaves behind and what the
+``e2e/lib/simulate-seed.ts`` packages this entry point and its source fixture for
+execution in the stack's backend container. Instead of waiting for a build, this
+creates what a finished build leaves behind and what the
 versions backfill reads, as the backend tests build one
 (``simulate/tests/test_harness_versioning_backfill.py::_legacy``):
 
@@ -27,6 +27,47 @@ Every row belongs to the given organization and workspace. Prints one JSON line.
 import json
 import os
 import sys
+from pathlib import Path
+
+_LIB_DIR = str(Path(__file__).resolve().parent)
+if _LIB_DIR not in sys.path:
+    sys.path.insert(0, _LIB_DIR)
+
+try:
+    from fixture_github_source import fixture_github_source  # noqa: E402
+except ModuleNotFoundError:
+    _FIXTURE_COMMIT = "a" * 40
+
+    def fixture_github_source(
+        organization, workspace, suffix, *, refuse_at_launch=False
+    ):
+        """Standalone fallback when copied into a container without sibling helpers."""
+        from simulate.services.code_archives import (
+            store_commit_archive,
+            stored_commit_archive,
+        )
+        from simulate.services.harness_versioning.archives import pack_archive
+
+        source = {
+            "kind": "github",
+            "repository": f"e2e/agent-{suffix}",
+            "ref": "e2e..invalid" if refuse_at_launch else "main",
+            "visibility": "public",
+        }
+        if refuse_at_launch:
+            return source
+        source["commit_sha"] = _FIXTURE_COMMIT
+        identity = {
+            "organization_id": organization.id,
+            "workspace_id": workspace.id,
+            "repository": source["repository"],
+            "commit_sha": source["commit_sha"],
+        }
+        body = pack_archive({"source/agent.py": b"# Fixture agent\n"})
+        stored = store_commit_archive(**identity, body=body)
+        if not stored or stored_commit_archive(**identity) != body:
+            raise RuntimeError("Environment seed could not store and read its source")
+        return source
 
 TOOLS = ("lookup_order", "issue_refund")
 SUB_GOALS = [
@@ -224,15 +265,10 @@ TRIAL_STATES = {
 }
 
 
-def _payload(count):
+def _payload(count, source):
     return {
         "schema_version": "futureagi.harness-job.v1",
-        "source": {
-            "kind": "github",
-            "repository": "acme/agent",
-            "ref": "main",
-            "visibility": "public",
-        },
+        "source": source,
         "agent": {"connector": "auto", "config": {}, "secret_refs": {}},
         "scenario_count": count,
         "seed": 42,
@@ -493,6 +529,7 @@ def seed_environment(
     refunds=1,
     lookups=1,
     certified=True,
+    refuse_source_at_launch=False,
     production_only=None,
     failed_check=None,
     pending_check=False,
@@ -504,6 +541,7 @@ def seed_environment(
     workers=None,
     refund_worker_budget=False,
     chat_calls=None,
+    chat_eval=None,
     completed_runs=None,
     batches=None,
     editable_scenarios=False,
@@ -518,6 +556,10 @@ def seed_environment(
     run with one completed chat call per item, the n-th on the n-th scenario, its transcript the
     customer's line then that reply (no transcript at all when the reply is None), and the run's task
     checks ending in that outcome.
+
+    ``chat_eval`` (``{"name": str}``, with ``chat_calls``) gives that run a live eval config of that name, and
+    every chat call then carries ``"eval": "passed" | "failed" | "input_missing"``: its result for that eval,
+    stored in the shape the eval writer stores it, so the run's analytics count it as they count a graded run.
 
     ``proofs`` (``{key: format-2 entry}``) is the default pair's validation; without it every
     case is proved, so a flow about something else is not held back for validation. A key the
@@ -545,6 +587,7 @@ def seed_environment(
     documents = _documents(
         refunds, lookups, suffix, refund_worker_budget=refund_worker_budget
     )
+    _check_chat_options(chat_calls, chat_eval, trial, len(documents))
     if actors:
         documents = _with_actor(documents)
     if use_cases:
@@ -557,9 +600,12 @@ def seed_environment(
         for document in documents:
             if document["scenario_key"] in resolved_must_pass:
                 document["must_pass"] = True
+    source = fixture_github_source(
+        organization, workspace, suffix, refuse_at_launch=refuse_source_at_launch
+    )
     environment, _ = create_hosted_job(
         organization,
-        _payload(len(documents)),
+        _payload(len(documents), source),
         idempotency_key=f"e2e-harness-seed-{suffix}",
         workspace=workspace,
     )
@@ -670,14 +716,11 @@ def seed_environment(
         if trial
         else {}
     )
-    if chat_calls is not None:
-        if trial:
-            raise ValueError("chat_calls and trial each make the run; pick one")
-        if len(chat_calls) > len(documents):
-            raise ValueError(
-                "chat_calls needs a scenario per call; raise refunds or lookups"
-            )
-        trial_ids = _finished_chat_calls(environment, definition, documents, chat_calls)
+    if chat_calls:
+        # Checked with _check_chat_options before the Environment was built.
+        trial_ids = _finished_chat_calls(
+            environment, definition, documents, chat_calls, chat_eval
+        )
     completed_run_ids = (
         _seed_completed_runs(environment, documents, completed_runs)
         if completed_runs
@@ -950,20 +993,110 @@ def _seed_batches(environment, documents, batches):
     return results
 
 
-def _finished_chat_calls(environment, definition, documents, calls):
-    """One finished run of the Environment with a completed chat call per item, the n-th on the n-th scenario,
-    each carrying its scenario key (so the run's table can tick it), its transcript as a chat run stores it (the
-    customer's line, then the agent's reply; nothing when the reply is None) and the outcome the run's task checks
-    gave it."""
-    from simulate.models import Scenarios
-    from simulate.models.chat_message import ChatMessageModel
-    from simulate.models.test_execution import CallExecution, TestExecution
+CHAT_EVAL_RESULTS = ("passed", "failed", "input_missing")
 
+
+def _chat_eval_output(result, config):
+    """A call's stored result for one eval config, as the eval writer stores it.
+
+    An input-missing row is built by the writer's own builder from the evaluator's own refusal of an empty
+    summary; a graded row carries the output type the writer derives for the template. Held to the writer by
+    futureagi/simulate/tests/test_e2e_seed_chat_eval.py."""
+    from model_hub.utils.eval_input_validation import (
+        MissingEvalInputError,
+        validate_eval_inputs,
+    )
+    from simulate.utils.eval_summary import derive_kpi_output_type
+    from simulate.utils.processing_outcomes import (
+        build_missing_input_eval_output_payload,
+    )
+
+    output_type = derive_kpi_output_type(config.eval_template)
+    if result == "input_missing":
+        try:
+            validate_eval_inputs(config.eval_template, {"summary": ""})
+        except MissingEvalInputError as refusal:
+            return build_missing_input_eval_output_payload(
+                eval_name=config.name,
+                reason=str(refusal),
+                fields=refusal.fields,
+                output_type=output_type,
+            )
+        raise RuntimeError("the seeded eval's template did not refuse an empty summary")
+    return {"status": "completed", "output": result.capitalize(), "output_type": output_type, "name": config.name}
+
+
+def _check_chat_calls(calls, chat_eval):
+    """Refuse chat calls (and their eval results) the seed cannot write, before anything is written."""
+    if chat_eval is not None and not (isinstance(chat_eval.get("name"), str) and chat_eval["name"]):
+        raise ValueError("chat_eval needs the eval's name")
     for one in calls:
         if one.get("outcome") not in ("passed", "failed"):
             raise ValueError(f"a chat call's outcome is passed or failed, not {one.get('outcome')!r}")
         if one.get("reply") is not None and not isinstance(one["reply"], str):
             raise ValueError("a chat call's reply is text or None")
+        if chat_eval is None and "eval" in one:
+            raise ValueError("a chat call's eval result needs chat_eval")
+        if chat_eval is not None and one.get("eval") not in CHAT_EVAL_RESULTS:
+            raise ValueError(f"a chat call's eval is one of {CHAT_EVAL_RESULTS}, not {one.get('eval')!r}")
+
+
+def _check_chat_options(chat_calls, chat_eval, trial, scenario_count):
+    """seed_environment's chat options, checked before it builds anything: a refused seed leaves no half-built
+    Environment in the worker's org."""
+    if chat_eval is not None and not chat_calls:
+        raise ValueError("chat_eval grades the chat_calls run; give chat_calls too")
+    if not chat_calls:
+        return
+    if trial:
+        raise ValueError("chat_calls and trial each make the run; pick one")
+    if len(chat_calls) > scenario_count:
+        raise ValueError("chat_calls needs a scenario per call; raise refunds or lookups")
+    _check_chat_calls(chat_calls, chat_eval)
+
+
+def _chat_eval_template_name(name):
+    """A user eval's name is lowercase letters, digits, '-' and '_' (model_hub.utils.eval_validators)."""
+    slug = "".join(ch if ch.isascii() and (ch.isalnum() or ch in "-_") else "-" for ch in name.lower())
+    return f"{slug.strip('-') or 'e2e-eval'}-template"
+
+
+def _chat_eval_config(environment, chat_eval):
+    """A live eval config on the Environment's run, named by the flow, mapping a field of the call. Its template is
+    a pass/fail user eval of the worker's org and workspace, so no other org's catalog lists it."""
+    from model_hub.models.choices import OwnerChoices, StatusType
+    from model_hub.models.evals_metric import EvalTemplate
+    from simulate.models.eval_config import SimulateEvalConfig
+
+    template = EvalTemplate.objects.create(
+        name=_chat_eval_template_name(chat_eval["name"]),
+        config={"prompt": "Judge the summary", "required_keys": ["summary"]},
+        output_type_normalized="pass_fail",
+        owner=OwnerChoices.USER.value,
+        organization=environment.organization,
+        workspace=environment.workspace,
+    )
+    return SimulateEvalConfig.objects.create(
+        name=chat_eval["name"],
+        eval_template=template,
+        run_test_id=environment.run_test_id,
+        mapping={"summary": "call.call_summary"},
+        config={},
+        status=StatusType.COMPLETED.value,
+    )
+
+
+def _finished_chat_calls(environment, definition, documents, calls, chat_eval=None):
+    """One finished run of the Environment with a completed chat call per item, the n-th on the n-th scenario,
+    each carrying its scenario key (so the run's table can tick it), its transcript as a chat run stores it (the
+    customer's line, then the agent's reply; nothing when the reply is None) and the outcome the run's task checks
+    gave it. With ``chat_eval``, the run has that live eval config and each call its ``eval`` result for it."""
+    from simulate.models import Scenarios
+    from simulate.models.chat_message import ChatMessageModel
+    from simulate.models.test_execution import CallExecution, TestExecution
+
+    _check_chat_calls(calls, chat_eval)
+    config = _chat_eval_config(environment, chat_eval) if chat_eval is not None else None
     execution = TestExecution.objects.create(
         run_test_id=environment.run_test_id,
         status=TestExecution.ExecutionStatus.COMPLETED,
@@ -989,9 +1122,13 @@ def _finished_chat_calls(environment, definition, documents, calls):
                 "harness_scenario_key": document["scenario_key"],
                 "harness_trial_index": 0,
                 "harness_outcome_status": one["outcome"],
+                **({"eval_started": True, "eval_completed": True} if config else {}),
             },
-            # Not a live eval config, so it does not move the call's outcome.
-            eval_outputs={"e2e_seed_check": {"output_bool": one["outcome"] == "passed"}},
+            # e2e_seed_check is not a live eval config, so it does not move the call's outcome; chat_eval's is.
+            eval_outputs={
+                "e2e_seed_check": {"output_bool": one["outcome"] == "passed"},
+                **({str(config.id): _chat_eval_output(one["eval"], config)} if config else {}),
+            },
         )
         if one.get("reply") is not None:
             for role, text in (
@@ -1012,6 +1149,7 @@ def _finished_chat_calls(environment, definition, documents, calls):
         "runTestId": str(environment.run_test_id),
         "testExecutionId": str(execution.id),
         "callIds": call_ids,
+        **({"evalConfigId": str(config.id)} if config else {}),
     }
 
 

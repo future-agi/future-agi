@@ -128,6 +128,64 @@ async def test_view_is_async_and_serves_authenticated_async_client(
     assert len(billed) == 1
 
 
+PROPOSER = "openai/gpt-6.1-sol"
+
+
+def _pin_proposer(fix_run: AgentFixRun, proposer: str) -> None:
+    request = dict(fix_run.request)
+    request["proposer_model"] = proposer
+    AgentFixRun.no_workspace_objects.filter(id=fix_run.id).update(request=request)
+    fix_run.refresh_from_db()
+
+
+@pytest.mark.parametrize(
+    ("engine_models", "expected"),
+    [
+        ([ENGINE_MODEL, PROPOSER], PROPOSER),
+        # Taken off the engine list after launch: the engine's own choice stands.
+        ([ENGINE_MODEL], ENGINE_MODEL),
+    ],
+    ids=["routed", "proposer-delisted"],
+)
+async def test_pinned_proposer_answers_every_engine_call(
+    async_client, source_run, gateway, billed, settings, engine_models, expected
+):
+    settings.AGENT_FIX_ENGINE_MODELS = engine_models
+    fix_run = await sync_to_async(_create_armed_run)(source_run)
+    await sync_to_async(_pin_proposer)(fix_run, PROPOSER)
+
+    # The engine asks for its own planner model; the Epoch was launched with PROPOSER.
+    response = await async_client.post(
+        f"{ENGINE}/{fix_run.id}/v1/chat/completions",
+        data=_payload(),
+        content_type="application/json",
+        headers=_auth_headers(),
+    )
+
+    assert response.status_code == 200, response.content
+    sent = json.loads(gateway.await_args.kwargs["content"])
+    assert sent["model"] == expected
+    assert len(billed) == 1
+    assert billed[0].properties["model"] == expected
+
+
+async def test_no_proposer_keeps_the_engine_model(
+    async_client, source_run, gateway, billed, settings
+):
+    settings.AGENT_FIX_ENGINE_MODELS = [ENGINE_MODEL, PROPOSER]
+    fix_run = await sync_to_async(_create_armed_run)(source_run)
+
+    response = await async_client.post(
+        f"{ENGINE}/{fix_run.id}/v1/chat/completions",
+        data=_payload(),
+        content_type="application/json",
+        headers=_auth_headers(),
+    )
+
+    assert response.status_code == 200, response.content
+    assert json.loads(gateway.await_args.kwargs["content"])["model"] == ENGINE_MODEL
+
+
 @pytest.mark.parametrize(
     ("token", "expires_in", "expected_error"),
     [
@@ -422,19 +480,23 @@ async def test_concurrent_slow_completions_run_without_serializing(
     async def call_one() -> int:
         called = 0
         sent = []
+        done = asyncio.Event()
 
         async def receive():
             nonlocal called
             called += 1
             if called == 1:
                 return {"type": "http.request", "body": body, "more_body": False}
-            await asyncio.sleep(5)
+            await done.wait()
             return {"type": "http.disconnect"}
 
         async def send(message):
             sent.append(message)
 
-        await handler(scope, receive, send)
+        try:
+            await handler(scope, receive, send)
+        finally:
+            done.set()
         return sent[0]["status"]
 
     statuses = await asyncio.gather(*(call_one() for _ in range(concurrency)))

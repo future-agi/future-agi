@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "paymo"
+version: "1.0.0"
+name: "Paymo"
+description: "Agency work management uniting project boards, timesheets, and resource calendars."
+vendor:
+  name: "Paymo"
+  domains:
+    - "paymoapp.com"
+    - "github.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "project-management"
+  - "time-tracking"
+  - "invoicing"
+tags:
+  - "paymo"
+  - "tasks"
+  - "timesheets"
+  - "agencies"
+docsUrl: "https://github.com/paymoapp/api"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://github.com/paymoapp/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

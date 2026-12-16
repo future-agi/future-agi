@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "toast-pos"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/toast-pos/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Toast POS API key"
+      help: "API credential from your Toast POS developer settings."
+      helpUrl: "https://doc.toasttab.com/openapi/"
+  verify:
+    tool: "list_toast_orders"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://doc.toasttab.com/openapi/"
+    format: "openapi-3"
+    sha256: "64bf645e23ba829fa542bb486aa315a80e1ea0f55a24b24973bfc028484c2aae"
+    licence: "Vendor API specification at pos.toasttab.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://doc.toasttab.com/openapi/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

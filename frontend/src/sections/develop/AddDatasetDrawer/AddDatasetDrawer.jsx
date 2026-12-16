@@ -1,4 +1,4 @@
-import { Box, Drawer, IconButton, Typography, Link } from "@mui/material";
+import { Box, IconButton, Typography, Link } from "@mui/material";
 import PropTypes from "prop-types";
 import React, { useState } from "react";
 import Iconify from "src/components/iconify";
@@ -13,7 +13,7 @@ import SyntheticDataDrawer from "../AddRowDrawer/CreateSyntheticData";
 import { trackEvent, Events, PropertyName } from "src/utils/Mixpanel";
 import ExistingDatasetModal from "../AddRowDrawer/ExistingDatasetModal";
 import { useFeatureLocked, CAPABILITY } from "src/hooks/useCapabilities";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
+import SideDrawer from "src/components/side-drawer";
 
 const options = [
   {
@@ -100,7 +100,6 @@ const AddDatasetDrawer = ({ open, onClose, refreshGrid }) => {
     ? options.filter((o) => o.id !== "synthetic-data")
     : options;
 
-  const covered = useDrawerCovered(open);
   return (
     <>
       <AddSDKModal
@@ -140,18 +139,15 @@ const AddDatasetDrawer = ({ open, onClose, refreshGrid }) => {
         datasetId={null}
         refreshGrid={refreshGrid}
       />
-      <Drawer
-        anchor="right"
+      <SideDrawer
         open={open}
-        sx={coveredDrawerSx(covered)}
         onClose={onClose}
+        size="sm"
         PaperProps={{
           sx: {
             height: "100vh",
             position: "fixed",
             zIndex: 9999,
-            borderRadius: "8px",
-            backgroundColor: "background.paper",
           },
         }}
         ModalProps={{
@@ -278,7 +274,7 @@ const AddDatasetDrawer = ({ open, onClose, refreshGrid }) => {
             closeDrawer={onClose}
           />
         </Box>
-      </Drawer>
+      </SideDrawer>
     </>
   );
 };

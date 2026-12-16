@@ -289,7 +289,10 @@ files/counts. The review cost uses the same keyword classifier, not every edit t
 a client wrapper. A separate source inventory is explicitly not loader evidence.
 If the locked dependencies/settings cannot initialize a historical loader, the
 command exits nonzero with `status: blocked`, a real error and **null** exact
-migration declaration cost, not an invented zero. Current exact-blob exclusions
+migration declaration cost, not an invented zero. A loader child that runs past
+its timeout reports `status: timeout` instead (still exit 1). Each release records
+`calibration_seconds`, `calibration_timeout_seconds` and
+`calibration_margin_seconds` for its OSS loader child. Current exact-blob exclusions
 may need fresh test/non-ClickHouse inspection for historical versions; those
 conservative candidates remain visible. This is developer-cost visibility, never
 real large-volume qualification or a claim that Phase 1 is complete. EE-only

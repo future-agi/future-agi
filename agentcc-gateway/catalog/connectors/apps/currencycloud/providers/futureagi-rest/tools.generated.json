@@ -1,0 +1,686 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.currencycloud.com/api-reference/",
+    "sha256": "5ea5a8792ca6ec6e18cf7e1345847ce63938da4e18eb4c8640a66ce6dfa0d378"
+  },
+  "tools": [
+    {
+      "name": "list_cc_conversions",
+      "title": "List Visa Currencycloud cc conversions",
+      "description": "Retrieve a paginated list of cc conversions from Visa Currencycloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/conversions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "awaiting_funds/trade_settled"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cc conversions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.currencycloud.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cc_conversion",
+      "title": "Get Visa Currencycloud cc conversion",
+      "description": "Fetch full details for one Visa Currencycloud cc conversion by cc_conversion_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/conversions/{cc_conversion_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "awaiting_funds/trade_settled"
+          },
+          "cc_conversion_id": {
+            "type": "string",
+            "description": "Visa Currencycloud cc conversion identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.currencycloud.com",
+        "required": [
+          "cc_conversion_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cc_conversion",
+      "title": "Create Visa Currencycloud cc conversion",
+      "description": "Create a new cc conversion record in Visa Currencycloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/conversions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "awaiting_funds/trade_settled"
+          },
+          "buy_currency": {
+            "type": "string",
+            "description": "Currency to buy"
+          },
+          "sell_currency": {
+            "type": "string",
+            "description": "Currency to sell"
+          },
+          "amount": {
+            "type": "string",
+            "description": "Decimal notional"
+          },
+          "fixed_side": {
+            "type": "string",
+            "description": "buy or sell"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.currencycloud.com",
+        "required": [
+          "buy_currency",
+          "sell_currency",
+          "amount",
+          "fixed_side"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_cc_conversion",
+      "title": "Update Visa Currencycloud cc conversion",
+      "description": "Update fields on an existing Visa Currencycloud cc conversion.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/conversions/{cc_conversion_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "awaiting_funds/trade_settled"
+          },
+          "cc_conversion_id": {
+            "type": "string",
+            "description": "Visa Currencycloud cc conversion identifier"
+          },
+          "buy_currency": {
+            "type": "string",
+            "description": "Currency to buy"
+          },
+          "sell_currency": {
+            "type": "string",
+            "description": "Currency to sell"
+          },
+          "amount": {
+            "type": "string",
+            "description": "Decimal notional"
+          },
+          "fixed_side": {
+            "type": "string",
+            "description": "buy or sell"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.currencycloud.com",
+        "required": [
+          "cc_conversion_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cc_beneficiaries",
+      "title": "List Visa Currencycloud cc beneficiaries",
+      "description": "Retrieve a paginated list of cc beneficiaries from Visa Currencycloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/beneficiaries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cc beneficiaries per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.currencycloud.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cc_beneficiary",
+      "title": "Get Visa Currencycloud cc beneficiary",
+      "description": "Fetch full details for one Visa Currencycloud cc beneficiary by cc_beneficiary_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/beneficiaries/{cc_beneficiary_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cc_beneficiary_id": {
+            "type": "string",
+            "description": "Visa Currencycloud cc beneficiary identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.currencycloud.com",
+        "required": [
+          "cc_beneficiary_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cc_beneficiary",
+      "title": "Create Visa Currencycloud cc beneficiary",
+      "description": "Create a new cc beneficiary record in Visa Currencycloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/beneficiaries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Beneficiary nickname"
+          },
+          "bank_country": {
+            "type": "string",
+            "description": "ISO bank country"
+          },
+          "currency": {
+            "type": "string",
+            "description": "Payout currency"
+          },
+          "iban": {
+            "type": "string",
+            "description": "IBAN or account number"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.currencycloud.com",
+        "required": [
+          "name",
+          "bank_country",
+          "currency",
+          "iban"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cc_beneficiary",
+      "title": "Delete Visa Currencycloud cc beneficiary",
+      "description": "Permanently delete a cc beneficiary from Visa Currencycloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/beneficiaries/{cc_beneficiary_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cc_beneficiary_id": {
+            "type": "string",
+            "description": "Visa Currencycloud cc beneficiary identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.currencycloud.com",
+        "required": [
+          "cc_beneficiary_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cc_payments",
+      "title": "List Visa Currencycloud cc payments",
+      "description": "Retrieve a paginated list of cc payments from Visa Currencycloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/payments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ready_to_send/completed/failed"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cc payments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.currencycloud.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cc_payment",
+      "title": "Get Visa Currencycloud cc payment",
+      "description": "Fetch full details for one Visa Currencycloud cc payment by cc_payment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/payments/{cc_payment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ready_to_send/completed/failed"
+          },
+          "cc_payment_id": {
+            "type": "string",
+            "description": "Visa Currencycloud cc payment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.currencycloud.com",
+        "required": [
+          "cc_payment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cc_payment",
+      "title": "Create Visa Currencycloud cc payment",
+      "description": "Create a new cc payment record in Visa Currencycloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/payments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ready_to_send/completed/failed"
+          },
+          "currency": {
+            "type": "string",
+            "description": "Payment currency"
+          },
+          "beneficiary_id": {
+            "type": "string",
+            "description": "Beneficiary UUID"
+          },
+          "amount": {
+            "type": "string",
+            "description": "Decimal payment value"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Payment purpose"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.currencycloud.com",
+        "required": [
+          "currency",
+          "beneficiary_id",
+          "amount",
+          "reason"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cc_payment",
+      "title": "Delete Visa Currencycloud cc payment",
+      "description": "Permanently delete a cc payment from Visa Currencycloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/payments/{cc_payment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ready_to_send/completed/failed"
+          },
+          "cc_payment_id": {
+            "type": "string",
+            "description": "Visa Currencycloud cc payment identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.currencycloud.com",
+        "required": [
+          "cc_payment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cc_balances",
+      "title": "List Visa Currencycloud cc balances",
+      "description": "Retrieve a paginated list of cc balances from Visa Currencycloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/balances"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scope": {
+            "type": "string",
+            "description": "own or all"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cc balances per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.currencycloud.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cc_balance",
+      "title": "Get Visa Currencycloud cc balance",
+      "description": "Fetch full details for one Visa Currencycloud cc balance by cc_balance_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/balances/{cc_balance_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scope": {
+            "type": "string",
+            "description": "own or all"
+          },
+          "cc_balance_id": {
+            "type": "string",
+            "description": "Visa Currencycloud cc balance identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.currencycloud.com",
+        "required": [
+          "cc_balance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_cc_balances",
+      "title": "Search Visa Currencycloud cc balances",
+      "description": "Search and filter Visa Currencycloud cc balances by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/balances/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scope": {
+            "type": "string",
+            "description": "own or all"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for cc balances"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.currencycloud.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "quote_cc_fx_rate",
+      "title": "Fetch Currencycloud Live FX Quote",
+      "description": "Retrieve executable wholesale bid/offer FX rate for a currency pair.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/rates/detailed"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "buy_currency": {
+            "type": "string",
+            "description": "Buy ISO currency"
+          },
+          "sell_currency": {
+            "type": "string",
+            "description": "Sell ISO currency"
+          },
+          "fixed_side": {
+            "type": "string",
+            "description": "buy or sell"
+          },
+          "amount": {
+            "type": "string",
+            "description": "Amount"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.currencycloud.com",
+        "required": [
+          "buy_currency",
+          "sell_currency",
+          "fixed_side",
+          "amount"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "cancel_cc_conversion",
+      "title": "Cancel Currencycloud FX Trade",
+      "description": "Cancel an unsettled Currencycloud FX conversion with quote.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/conversions/{conversion_id}/cancel"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "conversion_id": {
+            "type": "string",
+            "description": "Conversion UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.currencycloud.com",
+        "required": [
+          "conversion_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}
