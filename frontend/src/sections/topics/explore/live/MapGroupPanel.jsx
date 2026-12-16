@@ -545,9 +545,7 @@ export default function MapGroupPanel({
   const change = kind === "cluster" && topic ? sizeChange(topic) : null;
   const since =
     explain?.when?.label &&
-    (kind === "lobe" ||
-      topic?.kind === "emerging" ||
-      (kind === "cluster" && topic?.flags?.new));
+    (kind === "lobe" || topic?.kind === "emerging" || topic?.flags?.new);
   const pair = lens === "want" ? "did" : "want";
   const links = kind === "selection" ? [] : explain?.links ?? [];
   const linksFirst = links.length > 0 && lens !== "want";
@@ -697,11 +695,7 @@ export default function MapGroupPanel({
                 "This group couldn't be explained right now.",
               )}
             </Typography>
-            <Button
-              size="small"
-              color="inherit"
-              onClick={() => read.refetch()}
-            >
+            <Button size="small" color="inherit" onClick={() => read.refetch()}>
               Retry
             </Button>
           </Stack>
@@ -717,11 +711,7 @@ export default function MapGroupPanel({
           >
             <Stack direction="row" flexWrap="wrap" gap={0.5}>
               {keywords.map((k) => (
-                <Tooltip
-                  key={k.term}
-                  title={keywordTip(kind, k)}
-                  describeChild
-                >
+                <Tooltip key={k.term} title={keywordTip(kind, k)} describeChild>
                   <Chip size="small" label={k.term} />
                 </Tooltip>
               ))}

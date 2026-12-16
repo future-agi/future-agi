@@ -111,6 +111,29 @@ export function PickMenu({
       ),
     }))
     .filter((section) => section.items.length);
+  // The menu's rows: each section's heading, then its groups.
+  const rows = shown.flatMap((section) => {
+    const items = section.items.map((item) => (
+      <MenuItem
+        key={`${section.title ?? ""}:${item.id}`}
+        onClick={() => onPick(item)}
+      >
+        <Box sx={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" }}>
+          {item.name}
+        </Box>
+        {Number.isFinite(item.size) && (
+          <Typography variant="s3" color="text.secondary" sx={{ pl: 2 }}>
+            {formatCount(item.size)} {unit}
+          </Typography>
+        )}
+      </MenuItem>
+    ));
+    if (!section.title) return items;
+    const head = (
+      <ListSubheader key={`h:${section.title}`}>{section.title}</ListSubheader>
+    );
+    return [head, ...items];
+  });
   return (
     <Menu
       anchorEl={anchor}
@@ -130,28 +153,7 @@ export function PickMenu({
           />
         </Box>
       )}
-      {shown.flatMap((section) => [
-        section.title ? (
-          <ListSubheader key={`h:${section.title}`}>
-            {section.title}
-          </ListSubheader>
-        ) : null,
-        ...section.items.map((item) => (
-          <MenuItem
-            key={`${section.title ?? ""}:${item.id}`}
-            onClick={() => onPick(item)}
-          >
-            <Box sx={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" }}>
-              {item.name}
-            </Box>
-            {Number.isFinite(item.size) && (
-              <Typography variant="s3" color="text.secondary" sx={{ pl: 2 }}>
-                {formatCount(item.size)} {unit}
-              </Typography>
-            )}
-          </MenuItem>
-        )),
-      ])}
+      {rows}
     </Menu>
   );
 }

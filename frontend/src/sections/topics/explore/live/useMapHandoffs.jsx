@@ -90,18 +90,22 @@ export function useMapHandoffs({
     Boolean(topic?.topic_id) && !mapOnly && !NO_PAGE.has(topic.kind);
   const say = (text, variant = "success", action) =>
     enqueueSnackbar(text, { variant, ...(action ? { action } : {}) });
-  const undoAction = (onUndo) => (key) => (
-    <Button
-      color="inherit"
-      size="small"
-      onClick={() => {
-        closeSnackbar(key);
-        onUndo();
-      }}
-    >
-      Undo
-    </Button>
-  );
+  function undoAction(onUndo) {
+    return function UndoAction(key) {
+      return (
+        <Button
+          color="inherit"
+          size="small"
+          onClick={() => {
+            closeSnackbar(key);
+            onUndo();
+          }}
+        >
+          Undo
+        </Button>
+      );
+    };
+  }
 
   const ask = (points, topic = null) => {
     if (routed(topic) && range) {
