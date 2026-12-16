@@ -207,6 +207,24 @@ export const actionChoicesText = (name) => {
 export const MASK_ACTION_WARNING =
   "The gateway treats the Mask action as Log. This action does not mask content.";
 
+export function isCloudFutureAgiBaseUrl(rawUrl) {
+  const value = String(rawUrl || "").trim();
+  if (!value) return false;
+  try {
+    const parsed = new URL(value);
+    const host = parsed.hostname.toLowerCase();
+    return host === "futureagi.com" || host.endsWith(".futureagi.com");
+  } catch {
+    return /^https?:\/\/(?:[\w-]+\.)*futureagi\.com(?:[:/]|$)/i.test(value);
+  }
+}
+
+export function isSelfHostedOrigin() {
+  if (typeof window === "undefined" || !window.location?.hostname) return false;
+  const host = window.location.hostname.toLowerCase();
+  return host !== "futureagi.com" && !host.endsWith(".futureagi.com");
+}
+
 export const hasBuiltinConfigEditor = (name) =>
   Object.hasOwn(BUILTIN_CONFIG_HELP, canonicalCheckName(name));
 export const builtinConfigHelp = (name) => {
