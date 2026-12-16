@@ -764,6 +764,7 @@ _AUTH_HEADER_NAMES = (
     b"x-api-key",
     b"x-secret-key",
     b"x-workspace-id",
+    b"mcp-session-id",
 )
 
 

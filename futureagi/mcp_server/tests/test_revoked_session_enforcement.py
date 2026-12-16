@@ -41,7 +41,12 @@ def streamable_oauth_client(user, workspace, monkeypatch):
         from mcp_server.oauth_utils import generate_oauth_token
 
         token, _ = await sync_to_async(generate_oauth_token)(
-            user.id, user.organization_id, workspace.id, "revoke-test-client", scope
+            user.id,
+            user.organization_id,
+            workspace.id,
+            "revoke-test-client",
+            scope,
+            session_hash=user.get_session_auth_hash(),
         )
         headers = {"Authorization": f"Bearer {token}", **(extra_headers or {})}
         monkeypatch.setattr(mcp_app, "_streamable_app", None)
