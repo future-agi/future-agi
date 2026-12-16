@@ -233,6 +233,15 @@ class _RemovedMembershipRefused(Exception):
     pass
 
 
+def _is_org_account(account, organization) -> bool:
+    return (
+        account.organization_id == organization.pk
+        or OrganizationMembership.all_objects.filter(
+            user=account, organization=organization
+        ).exists()
+    )
+
+
 def _invite_target(address, organization, inviter, *, for_update=False):
     account = resolve_invite_account(
         address, allow_new=True, for_update=for_update, repeat_in=organization
@@ -240,7 +249,9 @@ def _invite_target(address, organization, inviter, *, for_update=False):
     if account is None:
         return _pending_target_email(organization, address.lower(), None), None
     if account.is_deactivated:
-        raise InviteAddressRefused
+        if _is_org_account(account, organization):
+            raise InviteAddressRefused
+        return account.email, account
     if account.pk == inviter.pk:
         raise _SelfInviteRefused
     if (
@@ -544,7 +555,8 @@ class InviteCreateAPIView(APIView):
             else:
                 result["invited"].append(email)
                 if (
-                    message.link
+                    message is not None
+                    and message.link
                     and message.account.organization_id == organization.pk
                     and ee_gating.is_oss()
                 ):
@@ -572,6 +584,8 @@ class InviteCreateAPIView(APIView):
         key, recipient = _invite_target(address, organization, inviter, for_update=True)
         if key != target_email or (expected_account and recipient != expected_account):
             raise InviteAddressRefused
+        if recipient is not None and recipient.is_deactivated:
+            return None, False
         new_account = recipient is None
         if recipient is None:
             email = address.lower()
