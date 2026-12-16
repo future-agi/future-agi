@@ -33,6 +33,7 @@ from tfc.utils.api_serializers import ApiTextErrorResponseSerializer
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.payload_storage import PAYLOAD_DEFAULT_TTL, payload_storage
 from tracer.utils.normalization import CONTRACT, requires_immutable_admission
+from tracer.utils.otlp_file_evidence import sanitize_otlp_proto
 from tracer.utils.trace_ingestion import bulk_create_observation_span_task
 
 
@@ -194,7 +195,8 @@ class OTLPTraceView(APIView):
                     request, "Empty request body", status.HTTP_400_BAD_REQUEST
                 )
 
-            # Convert to JSON for processing
+            # Scrub the wire attributes before serializing anything to Redis.
+            sanitize_otlp_proto(otlp_request)
             request_dict = MessageToDict(otlp_request, preserving_proto_field_name=True)
 
             # Count spans for response
