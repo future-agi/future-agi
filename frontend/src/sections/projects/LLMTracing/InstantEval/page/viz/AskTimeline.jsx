@@ -1547,6 +1547,7 @@ export default function AskTimeline({
   running,
   window: viewWindow,
   unit: unitProp,
+  problemAnswer,
 }) {
   const theme = useTheme();
   const { inHub } = useInsightsHub();
@@ -1589,9 +1590,15 @@ export default function AskTimeline({
   const legend = legendAnswers(summary, question);
   const run = runTally(summary, question);
 
-  // Inside the hub a Yes/No question's "No" is the problem answer, as Track
-  // as topic takes it: its swatch is ringed red.
-  const problem = inHub && isYesNo(question) ? "No" : null;
+  // Inside the hub a Yes/No question's problem answer (the one you want less
+  // of) is ringed red: "No" unless the run says otherwise, none for a
+  // neutral question (null).
+  const problem =
+    inHub && isYesNo(question)
+      ? problemAnswer === undefined
+        ? "No"
+        : problemAnswer
+      : null;
   const answers = legend.map((entry) => ({
     key: entry.answer,
     answer: entry.answer,
@@ -1932,4 +1939,6 @@ AskTimeline.propTypes = {
   running: PropTypes.bool,
   unit: PropTypes.oneOf(["traces", "spans", "sessions", "users"]),
   window: PropTypes.array,
+  // The answer you want less of: "No" when left out, none when null.
+  problemAnswer: PropTypes.string,
 };

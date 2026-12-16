@@ -192,6 +192,22 @@ describe("the timeline legend inside the hub", () => {
     );
   });
 
+  it("rings Yes on a run whose problem answer is Yes, and none on a neutral one", () => {
+    const { unmount } = renderViz(AskTimeline, {
+      hub: true,
+      problemAnswer: "Yes",
+    });
+    let card = screen.getByRole("region", { name: "Timeline of answers" });
+    const yes = within(card).getByRole("button", { name: /^Yes/ });
+    expect(yes.querySelector('[data-problem="true"]')).not.toBeNull();
+    const no = within(card).getByRole("button", { name: /^No/ });
+    expect(no.querySelector('[data-problem="true"]')).toBeNull();
+    unmount();
+    renderViz(AskTimeline, { hub: true, problemAnswer: null });
+    card = screen.getByRole("region", { name: "Timeline of answers" });
+    expect(card.querySelector('[data-problem="true"]')).toBeNull();
+  });
+
   it("keeps its hint line and plain swatches on Observe", () => {
     renderViz(AskTimeline);
     const card = screen.getByRole("region", { name: "Timeline of answers" });
@@ -230,6 +246,19 @@ describe("what stands out inside the hub", () => {
     );
     fireEvent.click(rows[0]);
     expect(onSelect).toHaveBeenCalledTimes(1);
+  });
+
+  it("tones no delta on a neutral question", async () => {
+    renderViz(AskPatterns, { hub: true, problemAnswer: null });
+    const card = screen.getByRole("region", { name: "Patterns" });
+    const list = await within(card).findByRole("list", {
+      name: "Strongest patterns",
+    });
+    const tones = [...list.querySelectorAll("[data-tone]")].map(
+      (chip) => chip.dataset.tone,
+    );
+    expect(tones.length).toBeGreaterThan(0);
+    expect(new Set(tones)).toEqual(new Set(["flat"]));
   });
 
   it("keeps its sentences and Show buttons on Observe", async () => {

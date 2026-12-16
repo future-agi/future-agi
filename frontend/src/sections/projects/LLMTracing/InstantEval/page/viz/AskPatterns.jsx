@@ -512,6 +512,7 @@ export default function AskPatterns({
   running,
   window,
   unit: unitProp,
+  problemAnswer,
 }) {
   const colorOf = useAnswerColor();
   const { inHub } = useInsightsHub();
@@ -623,7 +624,10 @@ export default function AskPatterns({
   const tally = runTally(counts, question);
   const overallOf = (label) =>
     tally.answered ? (tally.byLabel.get(label) || 0) / tally.answered : 0;
-  const problem = isYesNo(question) ? "No" : null;
+  // The answer you want less of: "No" unless the run says, none when null.
+  let problem = null;
+  if (isYesNo(question))
+    problem = problemAnswer === undefined ? "No" : problemAnswer;
   const noun = rowsNoun(unit, sample, 2);
   const chance = result.chance || [];
   const chanceNames = chance
@@ -996,4 +1000,6 @@ AskPatterns.propTypes = {
   running: PropTypes.bool,
   unit: PropTypes.oneOf(["traces", "spans", "sessions", "users"]),
   window: PropTypes.array,
+  // The answer you want less of: "No" when left out, none when null.
+  problemAnswer: PropTypes.string,
 };

@@ -51,9 +51,10 @@ export function checkEverySeed(topic, rows) {
     label: `Topic is ${topic.name} · ${counted}`,
     source: "Topics",
     questions: [{ question: checkQuestion(topic), answerType: "yes_no" }],
-    // Where the question came from, for the composer's ⓘ.
+    // Where the question came from, for the composer's ⓘ; "Yes" (the cause
+    // shows) is then the answer you want less of.
     ...(String(topic.insight?.root_cause ?? "").trim()
-      ? { writtenFrom: "root_cause" }
+      ? { writtenFrom: "root_cause", problem: "Yes" }
       : {}),
   };
 }

@@ -696,6 +696,18 @@ function focusOf(focus, questions) {
  *  delta, p, q}; `filter` selects the group's rows on the rows endpoint.
  * Pass the server's `summary`, or `records` to build one.
  */
+// The groups "too few to tell" counts: those a person would name.
+const CHANCE_DIMENSIONS = new Set([
+  "day",
+  "weekday",
+  "weekpart",
+  "tod",
+  "model",
+  "turns",
+  "error",
+  "question",
+]);
+
 export function findPatterns({
   summary: given,
   records,
@@ -869,13 +881,29 @@ export function findPatterns({
   let passing = tests.filter((t) => t.q < Q_MAX && passesEffect(t));
   // Groups whose gap is big enough to matter but could still be chance: too
   // few rows to tell. Counted beside the callouts, widest gap first, so a
-  // larger run can settle them.
+  // larger run can settle them. Only groups a person would name (a day, a
+  // weekday, a time of day, a model, a turn count, errors, another answer),
+  // each once: overlapping stretches of a day, a model since each day and
+  // users picked for their extremes would count one gap many times.
+  const chanceSeen = new Set();
   const chance = tests
-    .filter((t) => t.q >= Q_MAX && passesEffect(t))
+    .filter(
+      (t) =>
+        t.q >= Q_MAX &&
+        passesEffect(t) &&
+        CHANCE_DIMENSIONS.has(t.group.dimension),
+    )
     .sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta))
+    .filter((t) => {
+      const key = t.group.where;
+      if (chanceSeen.has(key)) return false;
+      chanceSeen.add(key);
+      return true;
+    })
     .map((t) => ({
       key: `${t.label}|${t.group.key}`,
       label: t.label,
+      dimension: t.group.dimension,
       where: t.group.where,
       n: t.n,
     }));

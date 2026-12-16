@@ -1132,6 +1132,11 @@ export default function AskRunView({
   // "did it resolve?" question, how it stands against Topics.
   const origin = summary?.scope?.origin || null;
   const back = inHub ? originBack(origin) : null;
+  // The answer you want less of, for the charts' red ring and tones: what
+  // the origin names ("Yes" to "Did this trace fail …?"), "No" for a "did it
+  // resolve?" check, else none (a question typed here is neutral).
+  const problem =
+    origin?.problem || (origin?.check === "resolution" ? "No" : null);
   const runDone = run.status === "done";
   const versionSplit = useAskSplit({
     projectId,
@@ -1526,6 +1531,7 @@ export default function AskRunView({
     running,
     window: run.window,
     unit,
+    problemAnswer: problem,
   };
 
   // A user question exports its users, or with `sessions` their sessions.
@@ -2160,6 +2166,8 @@ export default function AskRunView({
             <AskChartBoundary name="Heatmap" resetKey={summary}>
               <AskHeatmap
                 {...chartProps}
+                // Shaded by the problem answer, else by "No".
+                problemAnswer={problem || "No"}
                 onReadMore={
                   canRun && run.sample?.can_extend && run.status !== "cancelled"
                     ? () =>

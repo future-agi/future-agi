@@ -52,6 +52,7 @@ describe("the topic hand-off seeds", () => {
     expect(seed).not.toHaveProperty("window");
     // The composer's ⓘ says the question came from the root cause.
     expect(seed.writtenFrom).toBe("root_cause");
+    expect(seed.problem).toBe("Yes");
     expect(checkEverySeed(TOPIC, ROWS)).not.toHaveProperty("writtenFrom");
   });
 

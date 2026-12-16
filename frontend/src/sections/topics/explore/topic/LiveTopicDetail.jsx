@@ -1005,6 +1005,8 @@ function ScopedTopic({ cohort, filters, start, end }) {
     },
   ];
   const writtenFrom = cause ? "root_cause" : "resolution";
+  // The answer you want less of: the cause showing, or not resolving.
+  const problem = cause ? "Yes" : "No";
   const handoff = async (ask) => {
     if (busy) return;
     setError(null);
@@ -1033,6 +1035,7 @@ function ScopedTopic({ cohort, filters, start, end }) {
             back: backToTopic,
             questions: askQuestions,
             writtenFrom,
+            problem,
           },
           { target: "hub" },
         ),
@@ -1081,7 +1084,7 @@ function ScopedTopic({ cohort, filters, start, end }) {
         ask
           ? askLink(
               projectId,
-              { ...base, questions: askQuestions, writtenFrom },
+              { ...base, questions: askQuestions, writtenFrom, problem },
               { target: "hub" },
             )
           : insightsReportLink(

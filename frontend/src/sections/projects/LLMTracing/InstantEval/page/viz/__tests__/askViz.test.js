@@ -318,6 +318,29 @@ describe("findPatterns", () => {
     focus: { configId: RESOLVED, answer: null },
   });
 
+  it("counts the groups too small to tell once each, by the names people use", () => {
+    const named = new Set([
+      "day",
+      "weekday",
+      "weekpart",
+      "tod",
+      "model",
+      "turns",
+      "error",
+      "question",
+    ]);
+    expect(Array.isArray(result.chance)).toBe(true);
+    result.chance.forEach((group) => {
+      expect(named.has(group.dimension)).toBe(true);
+      expect(group.n).toBeGreaterThan(0);
+    });
+    const places = result.chance.map((group) => group.where);
+    expect(new Set(places).size).toBe(places.length);
+    // None of them is a callout already shown.
+    const shown = new Set(result.patterns.map((p) => p.key));
+    expect(result.chance.some((group) => shown.has(group.key))).toBe(false);
+  });
+
   it("finds the outage afternoon among the strongest, with its counts", () => {
     expect(result.answer).toBe("No");
     const first = result.patterns.find((p) => p.dimension === "window");

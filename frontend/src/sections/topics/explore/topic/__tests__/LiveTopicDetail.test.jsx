@@ -641,6 +641,8 @@ describe("live topic page header", () => {
     await waitFor(() => expect(pathname()).toBe("/dashboard/insights/p1/ask"));
     const seed = readHandoff(search().get("seed"));
     expect(seed.writtenFrom).toBe("root_cause");
+    // The cause showing is the answer you want less of.
+    expect(seed.problem).toBe("Yes");
     expect(seed.questions).toEqual([
       {
         answerType: "yes_no",
