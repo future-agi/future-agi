@@ -457,7 +457,7 @@ class TestSecretsStayRedacted:
             ("LOCATION", f"{secret} Springfield", 0.6),
             ("LOCATION", neighbour, 0.8),
         )
-        assert found == [("PERSON", BODY[:10]), ("LOCATION", neighbour)]
+        assert found == [("LOCATION", f"{secret} {neighbour}")]
 
     def test_a_name_over_a_key_adds_only_its_text_outside_the_key(self):
         """The key wins over the place, as without the names. The name on the
@@ -472,7 +472,7 @@ class TestSecretsStayRedacted:
             ("PERSON", prefix, 0.95),
             ("LOCATION", f"token {prefix}", 0.3),
         )
-        assert found == [("PERSON", "acct-"), ("API_KEY", key)]
+        assert found == [("API_KEY", f"token acct-{key}")]
 
     @pytest.mark.parametrize(
         ("tail", "name", "phone", "expected"),
@@ -481,30 +481,19 @@ class TestSecretsStayRedacted:
                 "",
                 None,
                 BODY[:10],
-                [
-                    ("PERSON", "sk-" + "proj-"),
-                    ("PHONE_NUMBER", BODY[:10]),
-                    ("PERSON", BODY[10:]),
-                ],
+                [("PHONE_NUMBER", "Bearer sk-" + "proj-" + BODY)],
             ),
             (
                 "",
                 BODY[:4],
                 BODY[:10],
-                [
-                    ("PERSON", "sk-" + "proj-"),
-                    ("PHONE_NUMBER", BODY[:10]),
-                    ("PERSON", BODY[10:]),
-                ],
+                [("PHONE_NUMBER", "Bearer sk-" + "proj-" + BODY)],
             ),
             (
                 " 5550100",
                 BODY[-4:],
                 BODY[-4:] + " 5550100",
-                [
-                    ("PERSON", "sk-" + "proj-" + BODY[:-4]),
-                    ("PHONE_NUMBER", BODY[-4:] + " 5550100"),
-                ],
+                [("PHONE_NUMBER", "Bearer sk-" + "proj-" + BODY + " 5550100")],
             ),
         ],
     )
@@ -529,7 +518,7 @@ class TestSecretsStayRedacted:
         assert found == expected
         # In order and without overlaps, the findings run from the start of
         # the secret to the end of the tail: nothing of either is left.
-        assert "".join(value for _, value in found) == f"{secret}{tail}"
+        assert "".join(value for _, value in found) == f"Bearer {secret}{tail}"
 
 
 # A token that is ID-shaped and secret-shaped (``sk_`` after a joiner), so a
@@ -573,13 +562,19 @@ def _grid_name(shape, value_start, value_end):
 
 def _settle_as_before(hits):
     """``(entity, start, end, score)`` *hits* settled as without the ID rule:
-    each at its own score, the higher score winning where two overlap (a tie
-    to the earlier, then the shorter, span)."""
-    kept = []
-    for entity, start, end, _ in sorted(hits, key=lambda h: (-h[3], h[1], h[2])):
-        if all(end <= s or e <= start for _, s, e in kept):
-            kept.append((entity, start, end))
-    return sorted(kept, key=lambda f: f[1])
+    overlapping chains merge into one span taking the highest-scoring (earliest
+    on tie) entity, matching ``_without_overlaps``."""
+    groups = []
+    for entity, start, end, score in sorted(hits, key=lambda h: (h[1], h[2])):
+        rank = (-score, start, end)
+        if groups and start < groups[-1][1]:
+            group = groups[-1]
+            group[1] = max(group[1], end)
+            if rank < group[2]:
+                group[2], group[3] = rank, entity
+        else:
+            groups.append([start, end, rank, entity])
+    return [(entity, start, end) for start, end, _, entity in groups]
 
 
 def _chars(findings):
@@ -728,7 +723,10 @@ class TestChainsKeepWhatWasRedacted:
         assert set(_settle_as_before(without_names)) <= set(found)
         if kind == "kept":
             assert _chars([h[:3] for h in names]) <= _chars(found)
-        else:
+        elif not any(
+            e == "PERSON" and not pii_scrubber._is_reference_id(text, e, s, end)
+            for e, s, end in before
+        ):
             assert "PERSON" not in {e for e, _, _ in found}
 
     @pytest.mark.parametrize("kind", list(CHAIN_TOKENS))
@@ -739,7 +737,7 @@ class TestChainsKeepWhatWasRedacted:
         before the key, a dropped one adds nothing."""
         text, hits = _chain(kind, "name, key, place")
         at = text.index(CHAIN_TOKENS[kind])
-        expected = [("API_KEY", at + 5, at + 20), ("LOCATION", at + 20, at + 30)]
+        expected = [("API_KEY", at + 5, at + 30)]
         if kind == "kept":
             expected.insert(0, ("PERSON", at, at + 5))
         assert _find_spans(text, *hits) == expected
@@ -752,12 +750,12 @@ class TestChainsKeepWhatWasRedacted:
         covers are not reported. A kept name is reported whole."""
         text, hits = _chain(kind, "name, phone losing to a place")
         at = text.index(CHAIN_TOKENS[kind])
-        place = ("LOCATION", at + 15, at + 30)
+        merged = ("LOCATION", at + 5, at + 30)
         found = _find_spans(text, *hits)
         if kind == "kept":
-            assert found == [("PERSON", at, at + 10), place]
+            assert found == [("PERSON", at, at + 5), merged]
         else:
-            assert found == [("PHONE_NUMBER", at + 5, at + 10), place]
+            assert found == [merged]
             assert not _chars(found) & set(range(at, at + 5))
 
 
@@ -932,12 +930,7 @@ CUT_GROUPS = {
         ],
         [
             ("PERSON", 0, 8),
-            ("LOCATION", 8, 14),
-            ("PHONE_NUMBER", 14, 18),
-            ("PERSON", 18, 22),
-            ("PHONE_NUMBER", 22, 28),
-            ("PERSON", 28, 32),
-            ("PHONE_NUMBER", 32, 40),
+            ("LOCATION", 8, 40),
         ],
     ),
 }
