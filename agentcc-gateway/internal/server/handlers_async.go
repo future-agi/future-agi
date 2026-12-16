@@ -185,6 +185,9 @@ func (h *Handlers) AsyncMiddleware(w http.ResponseWriter, r *http.Request, rc *m
 // admitted the request. It never resolves a provider itself.
 func (h *Handlers) asyncExecutor(reqCtx context.Context, header http.Header, rc *models.RequestContext, provider providers.Provider, orgCfg *tenant.OrgConfig) async.Executor {
 	jobRC := rc.CloneRequest()
+	if orgCfg != nil {
+		jobRC.AddLogSecrets(orgCfg.ProviderSecrets()...)
+	}
 	// Async results are JSON, and only a non-stream request runs the
 	// post-plugins (cost, credits, logging) inside the pipeline.
 	jobRC.IsStream = false
@@ -197,6 +200,7 @@ func (h *Handlers) asyncExecutor(reqCtx context.Context, header http.Header, rc 
 
 	return func(ctx context.Context) (*async.Execution, error) {
 		jobRC.StartTime = time.Now()
+		models.AddContextLogSecrets(ctx, jobRC.LogSecrets()...)
 		jobCtx := withAsyncJobContext(routing.WithRetryOverrides(middleware.WithAuthorizationOf(ctx, admitted), retries))
 		// A key rotation promoted since the job was queued: run on the
 		// instance serving now (an org's own provider stays as captured).
@@ -212,6 +216,7 @@ func (h *Handlers) asyncExecutor(reqCtx context.Context, header http.Header, rc 
 				jobRC.Response = nil
 			}
 		}
+		models.AddContextLogSecrets(ctx, jobRC.LogSecrets()...)
 		result := &async.Execution{
 			Response:         jobRC.Response,
 			Provider:         jobRC.Provider,
