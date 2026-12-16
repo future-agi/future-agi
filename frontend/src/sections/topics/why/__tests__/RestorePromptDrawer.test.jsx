@@ -79,7 +79,9 @@ describe("Restore's confirmation", () => {
     expect(
       within(panel).getByRole("heading", { name: "Restore v2.3" }),
     ).toBeInTheDocument();
-    expect(within(panel).getByText("Prompts · Support")).toBeInTheDocument();
+    expect(
+      within(panel).getByText("Lands in Prompts › Support"),
+    ).toBeInTheDocument();
     const only = within(panel).getByTestId("why-restore-new-only");
     expect(only).toHaveTextContent(/^New sessions only$/);
     fireEvent.mouseOver(only);
