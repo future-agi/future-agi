@@ -27,7 +27,11 @@ function formatCooldown(cooldownUntil) {
 }
 
 function isTokenExpired(account) {
-  if (account?.status === "reauth_required" || account?.status === "expired") {
+  if (
+    account?.needs_reconnect ||
+    account?.status === "reauth_required" ||
+    account?.status === "expired"
+  ) {
     return true;
   }
   if (!account?.token_expires_at) return false;
@@ -182,6 +186,8 @@ export default function AccountPoolRow({
   account,
   mobile,
   busy,
+  canMutate = true,
+  canToggleScope = true,
   onToggleScope,
   onTogglePause,
   onRemove,
@@ -190,23 +196,47 @@ export default function AccountPoolRow({
   onRefreshOAuth,
   onReconnect,
 }) {
-  const isWorkspace = account.scope === "workspace_pool";
+  const isWorkspace =
+    account.scope === "workspace_pool" || account.scope === "workspace";
   const isPaused = Boolean(account.paused || account.status === "paused");
   const scopeLabel = isWorkspace ? "Team Pool" : "Only Me";
   const health = getLiveHealth(account);
   const needsReauth = health.label === "Re-auth needed";
+  const ownerName = account.owner_name || "";
+  const ownerEmail = account.email || account.owner_email || "";
   const secondaryIdentity =
-    account.email ||
-    account.owner_email ||
+    ownerName ||
+    ownerEmail ||
     (isWorkspace ? "Team subscription" : "Personal subscription");
+  const renderIdentitySubtitle = () =>
+    ownerName && ownerEmail && ownerEmail !== ownerName ? (
+      <>
+        <span>{ownerName}</span>
+        {" · "}
+        <span>{ownerEmail}</span>
+      </>
+    ) : (
+      secondaryIdentity
+    );
 
   const scopePill = (
-    <Tooltip title="Click to switch between Team Pool and Only Me">
+    <Tooltip
+      title={
+        canToggleScope
+          ? "Click to switch between Team Pool and Only Me"
+          : "Only organization admins can change Team Pool sharing"
+      }
+    >
       <Chip
         clickable
         size="small"
-        disabled={busy}
-        onClick={() => onToggleScope(account)}
+        disabled={busy || !canToggleScope}
+        aria-disabled={busy || !canToggleScope ? "true" : undefined}
+        onClick={() => {
+          if (canToggleScope && !busy) {
+            onToggleScope(account);
+          }
+        }}
         data-testid={`pool-scope-toggle-${account.id}`}
         label={scopeLabel}
         color={isWorkspace ? "primary" : "default"}
@@ -264,7 +294,7 @@ export default function AccountPoolRow({
         <Button
           size="small"
           variant="outlined"
-          disabled={busy}
+          disabled={busy || !canMutate}
           onClick={() =>
             needsReauth && onReconnect
               ? onReconnect(account)
@@ -279,7 +309,7 @@ export default function AccountPoolRow({
         <Button
           size="small"
           variant="outlined"
-          disabled={busy}
+          disabled={busy || !canMutate}
           onClick={() => onEditLimits(account)}
           data-testid={`pool-limits-btn-${account.id}`}
         >
@@ -290,7 +320,7 @@ export default function AccountPoolRow({
         <Button
           size="small"
           variant="outlined"
-          disabled={busy}
+          disabled={busy || !canMutate}
           onClick={() => onTogglePause(account)}
           data-testid={`pool-pause-toggle-${account.id}`}
         >
@@ -300,7 +330,7 @@ export default function AccountPoolRow({
       <Button
         size="small"
         variant="outlined"
-        disabled={busy}
+        disabled={busy || !canMutate}
         onClick={() => onRemove(account)}
         data-testid={`pool-remove-btn-${account.id}`}
       >
@@ -328,7 +358,7 @@ export default function AccountPoolRow({
             </Typography>
             {secondaryIdentity && secondaryIdentity !== account.label && (
               <Typography variant="s3" color="text.secondary" noWrap>
-                {secondaryIdentity}
+                {renderIdentitySubtitle()}
               </Typography>
             )}
           </Box>
@@ -357,7 +387,7 @@ export default function AccountPoolRow({
               sx={{ display: "block" }}
               noWrap
             >
-              {secondaryIdentity}
+              {renderIdentitySubtitle()}
             </Typography>
           )}
         </Box>
@@ -376,6 +406,8 @@ AccountPoolRow.propTypes = {
   account: PropTypes.object.isRequired,
   mobile: PropTypes.bool,
   busy: PropTypes.bool,
+  canMutate: PropTypes.bool,
+  canToggleScope: PropTypes.bool,
   onToggleScope: PropTypes.func.isRequired,
   onTogglePause: PropTypes.func,
   onRemove: PropTypes.func.isRequired,

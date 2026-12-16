@@ -29,9 +29,10 @@ vi.mock("notistack", async (importOriginal) => ({
   enqueueSnackbar: vi.fn(),
 }));
 
+let mockCanEdit = true;
 vi.mock("../../hooks/useGatewayAdmin", async (importOriginal) => ({
   ...(await importOriginal()),
-  useGatewayAdmin: () => ({ canEdit: true, isLoading: false }),
+  useGatewayAdmin: () => ({ canEdit: mockCanEdit, isLoading: false }),
 }));
 
 const renderPage = (initialEntry = "/dashboard/gateway/accounts") => {
@@ -52,6 +53,7 @@ const renderPage = (initialEntry = "/dashboard/gateway/accounts") => {
 describe("ConnectedAccountsPage", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockCanEdit = true;
     axios.get.mockImplementation((url) => {
       const normalized = String(url || "").replace(/\/+$/, "");
       if (normalized.endsWith("/agentcc/account-pools/analytics")) {
@@ -187,7 +189,7 @@ describe("ConnectedAccountsPage", () => {
       });
     };
 
-    it("shows owner email and status, never raw user ids", async () => {
+    it("shows owner names and limits, never raw user ids", async () => {
       const uuid = "9f46c1d2-0000-4000-8000-123456789abc";
       accountsResponse([
         {
@@ -197,14 +199,17 @@ describe("ConnectedAccountsPage", () => {
           auth_type: "oauth",
           scope: "workspace_pool",
           owner_user_id: uuid,
-          owner_email: "ann@example.com",
+          owner_name: "Ann Admin",
+          daily_token_cap: 5000,
+          monthly_usd_cap: 20,
           status: "active",
           quota: { rpm_limit: 100, rpm_remaining: 80, headroom_pct: 80 },
         },
       ]);
       const { container } = renderPage();
-      expect(await screen.findByText("ann@example.com")).toBeTruthy();
+      expect(await screen.findByText("Ann Admin")).toBeTruthy();
       expect(container.textContent).not.toContain(uuid);
+      expect(screen.getByText("5,000 tokens/day · $20/month")).toBeTruthy();
       expect(screen.getByText("80/100 RPM")).toBeTruthy();
     });
 
@@ -248,7 +253,8 @@ describe("ConnectedAccountsPage", () => {
           provider: "openai",
           auth_type: "oauth",
           scope: "personal",
-          status: "reauth_required",
+          status: "active",
+          needs_reconnect: true,
         },
       ]);
       renderPage();
@@ -275,12 +281,12 @@ describe("ConnectedAccountsPage", () => {
 
     it("updates policy toggle for BYOK & Credits fallback", async () => {
       accountsResponse([]);
-      axios.post.mockResolvedValue({ data: {} });
+      axios.put.mockResolvedValue({ data: {} });
       renderPage();
       const checkbox = await screen.findByTestId("byok-fallback-toggle");
       fireEvent.click(checkbox);
       await waitFor(() =>
-        expect(axios.post).toHaveBeenCalledWith(
+        expect(axios.put).toHaveBeenCalledWith(
           expect.stringContaining("/agentcc/account-pools/policy"),
           { fallback_to_byok: false },
           expect.any(Object),
@@ -371,6 +377,90 @@ describe("ConnectedAccountsPage", () => {
       const closeBtn = notice.querySelector("button");
       fireEvent.click(closeBtn);
       expect(screen.queryByTestId("oauth-only-owner-notice")).toBeNull();
+    });
+
+    it("lets members connect and manage personal accounts while gating workspace-pool and policy controls", async () => {
+      mockCanEdit = false;
+      axios.patch.mockResolvedValue({ data: {} });
+      accountsResponse([
+        {
+          id: "acc_ws",
+          label: "Team Claude",
+          provider: "anthropic",
+          auth_type: "oauth",
+          scope: "workspace_pool",
+          paused: false,
+          status: "active",
+        },
+        {
+          id: "acc_me",
+          label: "My Personal Codex",
+          provider: "openai-codex",
+          auth_type: "oauth",
+          scope: "personal",
+          paused: false,
+          status: "active",
+        },
+      ]);
+      renderPage();
+      expect(await screen.findByText("Team Claude")).toBeTruthy();
+
+      // Policy controls are gated on canEdit
+      expect(screen.getByTestId("byok-fallback-toggle").disabled).toBe(true);
+      expect(screen.getByTestId("codex-sharing-toggle").disabled).toBe(true);
+      expect(screen.getByTestId("pool-strategy-select")).toBeDisabled();
+
+      // Workspace-pool account controls & scope toggles stay disabled for members
+      const wsScopePill = screen.getByTestId("pool-scope-toggle-acc_ws");
+      expect(wsScopePill).toHaveAttribute("aria-disabled", "true");
+      fireEvent.click(wsScopePill);
+      expect(axios.patch).not.toHaveBeenCalled();
+      expect(screen.getByTestId("pool-pause-toggle-acc_ws").disabled).toBe(true);
+      expect(screen.getByTestId("pool-limits-btn-acc_ws").disabled).toBe(true);
+      expect(screen.getByTestId("pool-remove-btn-acc_ws").disabled).toBe(true);
+      expect(screen.getByTestId("pool-refresh-oauth-btn-acc_ws").disabled).toBe(
+        true,
+      );
+
+      // Personal account management (Pause/Limits/Refresh/Disconnect) stays open to members
+      expect(screen.getByTestId("pool-scope-toggle-acc_me")).toHaveAttribute(
+        "aria-disabled",
+        "true",
+      );
+      expect(screen.getByTestId("pool-pause-toggle-acc_me").disabled).toBe(
+        false,
+      );
+      expect(screen.getByTestId("pool-limits-btn-acc_me").disabled).toBe(false);
+      expect(screen.getByTestId("pool-remove-btn-acc_me").disabled).toBe(false);
+      expect(screen.getByTestId("pool-refresh-oauth-btn-acc_me").disabled).toBe(
+        false,
+      );
+
+      fireEvent.click(screen.getByTestId("pool-pause-toggle-acc_me"));
+      await waitFor(() =>
+        expect(axios.patch).toHaveBeenCalledWith(
+          expect.stringContaining("/agentcc/account-pools/acc_me"),
+          { paused: true },
+          expect.any(Object),
+        ),
+      );
+
+      // Personal connect entry points stay enabled, defaulting AddPoolAccountDialog to personal scope
+      const addClaudeBtn = screen.getByTestId("pool-group-add-anthropic");
+      expect(addClaudeBtn.disabled).toBe(false);
+      expect(screen.getByTestId("featured-oauth-btn-anthropic").disabled).toBe(
+        false,
+      );
+      fireEvent.click(addClaudeBtn);
+      expect(
+        await screen.findByTestId("pool-scope-option-personal"),
+      ).toHaveAttribute("aria-pressed", "true");
+      const teamOption = screen.getByTestId("pool-scope-option-workspace_pool");
+      expect(teamOption).toHaveAttribute("aria-disabled", "true");
+      fireEvent.click(teamOption);
+      expect(
+        screen.getByTestId("pool-scope-option-personal"),
+      ).toHaveAttribute("aria-pressed", "true");
     });
   });
 });
