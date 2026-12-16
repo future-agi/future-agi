@@ -393,6 +393,12 @@ def _other_org_client() -> tuple[Organization, Workspace, WorkspaceAwareAPIClien
     return other_org, other_ws, client
 
 
+@pytest.fixture(autouse=True)
+def _pin_in_process_executor(settings):
+    """Keep existing in-process unit tests pinned to the in_process executor."""
+    settings.HARNESS_CONTAINER_IMAGE_EXECUTOR = "in_process"
+
+
 class TestImageRefRuntimeAndSlugValidation:
     @pytest.mark.parametrize(
         "ref",
