@@ -25,6 +25,8 @@ from agentcc.guardrail_config_validation import (
     check_collision_error,
     guardrail_check_config_error,
     guardrails_remediation_error,
+    redact_action_error,
+    redact_check_error,
     restore_guardrail_config_secrets,
 )
 from agentcc.guardrail_settings import (
@@ -586,6 +588,8 @@ def _require_runnable_check(entry, path, name, lookups=None):
     """
     if not isinstance(entry, dict) or entry.get("enabled") is False:
         return
+    if reason := redact_check_error(name, entry, path):
+        raise SettingsRefused(reason)
     if reason := guardrail_settings_error(
         entry, path=path, check_name=name, lookups=lookups
     ):
@@ -1265,7 +1269,9 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                             reason = guardrail_check_config_error(value)
                         if reason:
                             raise SettingsRefused(reason)
-                        reason = guardrails_remediation_error(value)
+                        reason = redact_action_error(value)
+                        if not reason:
+                            reason = guardrails_remediation_error(value)
                         if reason:
                             raise SettingsRefused(reason)
                         reason = guardrail_settings_error(
@@ -2039,6 +2045,10 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                         {"rules": [updated]},
                         guardrails,
                     )["rules"][0]
+                    if reason := redact_check_error(
+                        guardrail_name, updated, f"guardrails.{field}[{index}]"
+                    ):
+                        raise SettingsRefused(reason)
                 _require_supported_remediation(updated, guardrail_name)
                 if index < len(rules):
                     rules[index] = updated
