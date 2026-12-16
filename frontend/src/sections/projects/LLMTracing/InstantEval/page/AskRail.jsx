@@ -401,6 +401,88 @@ RunCard.propTypes = {
 };
 
 /**
+ * A question answered live (a "Keep answering" task): its answers so far on
+ * the bar, and a live dot with how many it has answered. It opens its task.
+ */
+function LiveCard({ runItem }) {
+  const item = runItem.items[0];
+  const [question] = displayQuestions(
+    runItem.items.map((entry) => entry.question),
+  );
+  const noun = runItem.unit === "spans" ? "span" : "trace";
+  const answered = runItem.answered || 0;
+  const since = runItem.createdAt
+    ? new Date(runItem.createdAt).toLocaleDateString(undefined, {
+        month: "short",
+        day: "numeric",
+      })
+    : "";
+  const tip = `Answers every new ${noun} as it arrives · ${answered.toLocaleString()} since ${since}. Saved as an eval in Evals › Instant eval.`;
+  return (
+    <Box
+      component={RouterLink}
+      to={`/dashboard/tasks/${runItem.taskId}`}
+      aria-label={`Open the live question: ${question}`}
+      sx={{
+        display: "flex",
+        flexDirection: "column",
+        gap: 0.5,
+        p: 1.5,
+        borderRadius: "8px",
+        border: "1px solid transparent",
+        borderBottomColor: "divider",
+        color: "inherit",
+        textDecoration: "none",
+        "&:hover": { borderColor: "border.hover" },
+        "&:focus-visible": {
+          outline: "2px solid",
+          outlineColor: "border.focus",
+          outlineOffset: 2,
+        },
+      }}
+    >
+      <Typography
+        variant="subtitle2"
+        title={item?.question}
+        sx={{
+          display: "-webkit-box",
+          WebkitLineClamp: 2,
+          WebkitBoxOrient: "vertical",
+          overflow: "hidden",
+        }}
+      >
+        {question}
+      </Typography>
+      {item && runItem.counts?.[item.configId] && (
+        <Stack direction="row" spacing={1} alignItems="center">
+          <Box sx={{ flex: 1, minWidth: 0 }}>
+            <SplitBar item={item} counts={runItem.counts[item.configId]} />
+          </Box>
+          <Typography
+            variant="caption"
+            color="text.secondary"
+            sx={{ flexShrink: 0, fontVariantNumeric: "tabular-nums" }}
+          >
+            {topAnswer(item, runItem.counts[item.configId], true)}
+          </Typography>
+        </Stack>
+      )}
+      <Tooltip title={tip} arrow describeChild placement="right">
+        <Box component="span" sx={{ alignSelf: "flex-start" }}>
+          <StatusBadge
+            status="live"
+            variant="dot"
+            label={`Live · ${answered.toLocaleString()} answered`}
+          />
+        </Box>
+      </Tooltip>
+    </Box>
+  );
+}
+
+LiveCard.propTypes = { runItem: PropTypes.object.isRequired };
+
+/**
  * Past Instant eval runs of the project beside the open one, newest first and
  * grouped by day, with search and a collapse toggle.
  */
@@ -409,6 +491,7 @@ export default function AskRail({
   configsById,
   selectedId,
   selectedQuestion,
+  liveRuns,
   collapsed,
   onToggle,
   onNew,
@@ -440,6 +523,87 @@ export default function AskRail({
     });
     return out;
   }, [history.runs]);
+  // Inside the hub the questions answered live sit under "Always on", after
+  // Today's runs. A search narrows them too.
+  const needle = query.toLowerCase();
+  const asksIt = (entry) => entry.question.toLowerCase().includes(needle);
+  const live = (empty ? [] : liveRuns || []).filter(
+    (runItem) => !query || runItem.items.some(asksIt),
+  );
+  const liveAt = groups[0]?.name === "Today" ? 1 : 0;
+  // One day's runs under its heading; inside the hub each question asked in
+  // one pass has its own card, opening the same run on that question.
+  const renderGroup = (group) => (
+    <Box key={group.name}>
+      <Typography
+        variant="s3"
+        color="text.secondary"
+        component="h2"
+        fontWeight="fontWeightMedium"
+        sx={{
+          display: "block",
+          mb: 0.75,
+          ...(inHub && { letterSpacing: "0.02em" }),
+        }}
+      >
+        {group.name}
+      </Typography>
+      <Stack spacing={1}>
+        {group.runs.flatMap((runItem) => {
+          const progress =
+            runItem.taskId === selectedId && openProgress?.taskId === selectedId
+              ? openProgress
+              : null;
+          const indexes =
+            inHub && runItem.items.length > 1
+              ? runItem.items.map((_, index) => index)
+              : [null];
+          return indexes.map((index) => {
+            const configId = runItem.items[index ?? 0]?.configId;
+            const onQuestion =
+              index == null ||
+              (selectedQuestion ? configId === selectedQuestion : index === 0);
+            return (
+              <RunCard
+                key={`${runItem.taskId}-${index ?? "run"}`}
+                runItem={runItem}
+                itemIndex={index}
+                selected={runItem.taskId === selectedId && onQuestion}
+                onOpen={onOpen}
+                onRecreate={onRecreate}
+                now={now}
+                progress={progress}
+              />
+            );
+          });
+        })}
+      </Stack>
+    </Box>
+  );
+  const alwaysOn = live.length > 0 && (
+    <Box key="always-on">
+      <Tooltip
+        title="Answers every new trace as it arrives"
+        placement="right"
+        arrow
+      >
+        <Typography
+          variant="s3"
+          color="text.secondary"
+          component="h2"
+          fontWeight="fontWeightMedium"
+          sx={{ display: "block", mb: 0.75, letterSpacing: "0.02em" }}
+        >
+          Always on
+        </Typography>
+      </Tooltip>
+      <Stack spacing={1}>
+        {live.map((runItem) => (
+          <LiveCard key={runItem.taskId} runItem={runItem} />
+        ))}
+      </Stack>
+    </Box>
+  );
 
   if (collapsed)
     return (
@@ -580,61 +744,11 @@ export default function AskRail({
               Retry
             </Link>
           </Typography>
-        ) : groups.length ? (
+        ) : groups.length || alwaysOn ? (
           <Stack spacing={2}>
-            {groups.map((group) => (
-              <Box key={group.name}>
-                <Typography
-                  variant="s3"
-                  color="text.secondary"
-                  component="h2"
-                  fontWeight="fontWeightMedium"
-                  sx={{
-                    display: "block",
-                    mb: 0.75,
-                    ...(inHub && { letterSpacing: "0.02em" }),
-                  }}
-                >
-                  {group.name}
-                </Typography>
-                <Stack spacing={1}>
-                  {group.runs.flatMap((runItem) => {
-                    const progress =
-                      runItem.taskId === selectedId &&
-                      openProgress?.taskId === selectedId
-                        ? openProgress
-                        : null;
-                    // Inside the hub each question asked in one pass has
-                    // its own card; they open the same run on that
-                    // question.
-                    const indexes =
-                      inHub && runItem.items.length > 1
-                        ? runItem.items.map((_, index) => index)
-                        : [null];
-                    return indexes.map((index) => {
-                      const configId = runItem.items[index ?? 0]?.configId;
-                      const onQuestion =
-                        index == null ||
-                        (selectedQuestion
-                          ? configId === selectedQuestion
-                          : index === 0);
-                      return (
-                        <RunCard
-                          key={`${runItem.taskId}-${index ?? "run"}`}
-                          runItem={runItem}
-                          itemIndex={index}
-                          selected={runItem.taskId === selectedId && onQuestion}
-                          onOpen={onOpen}
-                          onRecreate={onRecreate}
-                          now={now}
-                          progress={progress}
-                        />
-                      );
-                    });
-                  })}
-                </Stack>
-              </Box>
-            ))}
+            {groups.slice(0, liveAt).map(renderGroup)}
+            {alwaysOn}
+            {groups.slice(liveAt).map(renderGroup)}
             {history.hasMore && (
               <Button
                 size="small"
@@ -679,6 +793,8 @@ AskRail.propTypes = {
   selectedId: PropTypes.string,
   // Inside the hub: the open run's question in focus, whose card is ringed.
   selectedQuestion: PropTypes.string,
+  // Inside the hub: the questions answered live, for "Always on".
+  liveRuns: PropTypes.array,
   collapsed: PropTypes.bool,
   onToggle: PropTypes.func.isRequired,
   onNew: PropTypes.func.isRequired,

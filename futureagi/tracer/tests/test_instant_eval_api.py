@@ -240,6 +240,50 @@ def test_history_leaves_out_a_keep_answering_task(
     assert [r["task_id"] for r in runs] == [str(session_task.id)]
 
 
+@pytest.mark.django_db
+def test_live_lists_only_the_questions_still_answered_live(
+    auth_client, observe_project, session_task, question
+):
+    """The hub's "Always on" cards: the "Keep answering" tasks still
+    answering, with what they answered so far, and never a run."""
+
+    def live_task(status):
+        task = EvalTask.objects.create(
+            project=observe_project,
+            name="Instant eval (live) · q",
+            filters={"project_id": str(observe_project.id)},
+            sampling_rate=100,
+            spans_limit=10,
+            run_type=RunType.CONTINUOUS,
+            status=status,
+            row_type=RowType.SESSIONS,
+        )
+        task.evals.add(question)
+        return task
+
+    running = live_task(EvalTaskStatus.RUNNING)
+    paused = live_task(EvalTaskStatus.PAUSED)
+    EvalLogger.objects.bulk_create(
+        [
+            log(running, question, str(uuid.uuid4()), "Yes"),
+            log(running, question, str(uuid.uuid4()), "No"),
+            log(paused, question, str(uuid.uuid4()), "Yes"),
+        ]
+    )
+    project = str(observe_project.id)
+    runs = auth_client.get(RUNS, {"project_id": project, "live": "true"}).json()[
+        "result"
+    ]["runs"]
+    assert [r["task_id"] for r in runs] == [str(running.id)]
+    (line,) = runs
+    assert line["run_type"] == "continuous"
+    assert line["answered"] == 2
+    assert line["counts"][str(question.id)] == {"Yes": 1, "No": 1}
+    # History itself still lists the run only.
+    history = auth_client.get(RUNS, {"project_id": project}).json()["result"]["runs"]
+    assert [r["task_id"] for r in history] == [str(session_task.id)]
+
+
 class _FakeCursor:
     """Every run on the page stored three rows."""
 

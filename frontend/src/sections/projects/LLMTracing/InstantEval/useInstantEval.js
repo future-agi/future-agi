@@ -752,6 +752,37 @@ export function historyRun(run, configsById = {}) {
   };
 }
 
+export const LIVE_KEY = "instant-eval-live";
+// Live questions are read again this often while the rail shows them.
+const LIVE_REFRESH_MS = 30_000;
+
+/**
+ * The questions this project answers live ("Keep answering" tasks still
+ * running), newest first, each with what it answered so far: the hub's
+ * "Always on" cards.
+ */
+export function useInstantEvalLive(projectId, configsById, { enabled = true }) {
+  const query = useQuery({
+    queryKey: [LIVE_KEY, projectId],
+    enabled: Boolean(projectId) && enabled,
+    queryFn: async ({ signal }) => {
+      const response = await axios.get(endpoints.project.instantEvalRuns(), {
+        params: { project_id: projectId, live: true, page_size: 20 },
+        signal,
+      });
+      return result(response)?.runs || [];
+    },
+    staleTime: 10_000,
+    refetchInterval: LIVE_REFRESH_MS,
+    meta: { errorHandled: true },
+  });
+  const runs = useMemo(
+    () => (query.data || []).map((run) => historyRun(run, configsById)),
+    [query.data, configsById],
+  );
+  return { runs, isLoading: query.isLoading };
+}
+
 /**
  * Past Instant eval runs of this project and view, newest first, page by page,
  * each with its answer split. `search` matches the run's question.

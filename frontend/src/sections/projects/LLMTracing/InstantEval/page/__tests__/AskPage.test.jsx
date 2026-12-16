@@ -114,6 +114,8 @@ vi.mock("../../useInstantEval", async (importOriginal) => ({
     loadMore: () => {},
     refetch: () => {},
   }),
+  // No question is answered live in these pages.
+  useInstantEvalLive: () => ({ runs: [], isLoading: false }),
 }));
 vi.mock("../useAskRun", async (importOriginal) => {
   const actual = await importOriginal();

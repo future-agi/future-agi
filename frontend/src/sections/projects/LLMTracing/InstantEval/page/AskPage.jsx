@@ -45,6 +45,7 @@ import {
   SAVED_QUESTIONS_KEY,
   startAskRun,
   useInstantEvalHistory,
+  useInstantEvalLive,
   useInstantEvals,
 } from "../useInstantEval";
 import { answerLabels } from "../instantEvalPayloads";
@@ -328,6 +329,11 @@ export default function AskPage() {
     !Object.values(launches).some((launched) =>
       launched.questions?.some((item) => item.configId === question.configId),
     );
+
+  // Inside the hub the rail also lists the questions answered live.
+  const live = useInstantEvalLive(observeId, configsById, {
+    enabled: inHub && !collapsed,
+  });
 
   // With nothing chosen, open the most recent run.
   const latest = useInstantEvalHistory(observeId, configsById, {
@@ -727,6 +733,7 @@ export default function AskPage() {
           configsById={configsById}
           selectedId={isNew ? null : runId}
           selectedQuestion={questionParam}
+          liveRuns={inHub ? live.runs : undefined}
           openProgress={openProgress}
           collapsed={collapsed}
           onToggle={toggleRail}

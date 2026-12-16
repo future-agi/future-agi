@@ -353,6 +353,40 @@ describe("the rail's cards inside the hub", () => {
     expect(onOpen).toHaveBeenLastCalledWith(run, undefined);
   });
 
+  it("lists the questions answered live under Always on, after Today", () => {
+    history.runs = [done()];
+    const live = item({
+      taskId: "live-task",
+      status: "running",
+      unit: "traces",
+      createdAt: "2026-12-01T17:14:00Z",
+      answered: 312,
+      items: [
+        {
+          ...item().items[0],
+          question: "Did the agent hand over when asked?",
+        },
+      ],
+      counts: { q1: { Yes: 181, No: 131 } },
+    });
+    renderRail(vi.fn(), { liveRuns: [live] }, true);
+    const headings = screen.getAllByRole("heading", { level: 2 });
+    const names = headings.map((heading) => heading.textContent);
+    expect(names.indexOf("Always on")).toBe(names.indexOf("Today") + 1);
+    const card = screen.getByRole("link", {
+      name: "Open the live question: Did the agent hand over when asked?",
+    });
+    expect(card).toHaveAttribute("href", "/dashboard/tasks/live-task");
+    expect(within(card).getByText("Live · 312 answered")).toBeInTheDocument();
+    expect(within(card).getByText("181 Yes")).toBeInTheDocument();
+  });
+
+  it("shows no Always on group without live questions or outside the hub", () => {
+    history.runs = [done()];
+    renderRail(vi.fn(), { liveRuns: [] }, true);
+    expect(screen.queryByText("Always on")).toBeNull();
+  });
+
   it("fills its New question button", () => {
     renderRail(vi.fn(), {}, true);
     expect(screen.getByRole("button", { name: "New question" })).toHaveClass(
