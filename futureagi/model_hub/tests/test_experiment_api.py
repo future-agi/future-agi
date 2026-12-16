@@ -2348,7 +2348,7 @@ class TestRunAdditionalEvaluationsView:
 
         with (
             patch("tfc.temporal.experiments.start_experiment_workflow"),
-            patch("tfc.temporal.experiments.start_experiment_v2_workflow"),
+            patch("tfc.temporal.experiments.start_experiment_v2_workflow") as start_v2,
         ):
             response = auth_client.post(
                 f"/model-hub/experiments/{experiment.id}/run-evaluations/",
@@ -2357,6 +2357,10 @@ class TestRunAdditionalEvaluationsView:
             )
 
         assert response.status_code == status.HTTP_200_OK
+        start_v2.assert_called_once_with(
+            experiment_id=str(experiment.id),
+            rerun_eval_template_ids=[str(eval_metric.id)],
+        )
 
     def test_run_additional_evaluations_missing_eval_ids(
         self, auth_client, experiment, experiment_dataset

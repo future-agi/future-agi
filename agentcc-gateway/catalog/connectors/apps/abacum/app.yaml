@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "abacum"
-version: "1.0.0"
+version: "1.0.1"
 name: "Abacum"
 description: "Collaborative mid-market FP&A platform automating actuals consolidation, headcount, and forecasts."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developers.abacum.io/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.abacum.io/"
