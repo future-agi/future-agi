@@ -322,7 +322,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			chunk, done, err := state.parseStreamPayload(msg)
 			if err != nil {
 				slog.Warn("bedrock: error parsing stream event",
-					"error", models.RedactSecrets(err.Error()),
+					"error", models.RedactForContext(ctx, err.Error(), p.logSecrets()...),
 					"provider", p.id,
 				)
 				// Bedrock exceptions are fatal.
@@ -372,4 +372,21 @@ func (p *Provider) errorSecrets() []string {
 		p.credentials.SecretAccessKey,
 		p.credentials.SessionToken,
 	}
+}
+
+func (p *Provider) logSecrets() []string {
+	if p == nil || p.credentials == nil {
+		return nil
+	}
+	var out []string
+	if p.credentials.AccessKeyID != "" {
+		out = append(out, p.credentials.AccessKeyID)
+	}
+	if p.credentials.SecretAccessKey != "" {
+		out = append(out, p.credentials.SecretAccessKey)
+	}
+	if p.credentials.SessionToken != "" {
+		out = append(out, p.credentials.SessionToken)
+	}
+	return out
 }

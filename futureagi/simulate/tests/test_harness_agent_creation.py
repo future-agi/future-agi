@@ -273,6 +273,56 @@ class TestCreate:
         assert metadata["build_agent_version_id"] == str(version.id)
         assert PlatformSecretResolver().resolve(job) == VALUES
 
+    def test_source_environment_values_reach_secret_refs_resolver_launch_and_egress(
+        self, client, user, workspace, gates, settings
+    ):
+        from simulate.services.hosted_harness_gateway import (
+            _resolved_egress_domains,
+            prepare_dispatch_payload,
+        )
+
+        settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = []
+        settings.ALK_HOSTED_SIMULATOR_SECRET_ENV = {}
+        body = _body(values={"GEMINI_API_KEY": "val-gemini-1"})
+        body["source"]["environment_values"] = {
+            "MODEL_NAME": "gemini-2.5-flash",
+            "GOOGLE_GEMINI_BASE_URL": "https://proxy.example.com/v1beta",
+            "GOOGLE_GENAI_USE_VERTEXAI": "false",
+        }
+        gates.scan.return_value = (
+            [],
+            ["GOOGLE_APPLICATION_CREDENTIALS_JSON"],
+            5,
+            [],
+            [],
+            [],
+        )
+
+        job = _job(_post(client, workspace, body))
+
+        assert job.payload["agent"]["secret_refs"][
+            "MODEL_NAME"
+        ] == agent_version_secret_ref("MODEL_NAME")
+        assert job.payload["agent"]["secret_refs"][
+            "GOOGLE_GEMINI_BASE_URL"
+        ] == agent_version_secret_ref("GOOGLE_GEMINI_BASE_URL")
+        resolved = PlatformSecretResolver().resolve(job)
+        assert resolved["MODEL_NAME"] == "gemini-2.5-flash"
+        assert resolved["GOOGLE_GEMINI_BASE_URL"] == "https://proxy.example.com/v1beta"
+        assert resolved["GOOGLE_GENAI_USE_VERTEXAI"] == "false"
+        assert resolved["GEMINI_API_KEY"] == "val-gemini-1"
+
+        dispatched = prepare_dispatch_payload(job.payload, resolved, job=job)
+        env_names = dispatched["metadata"]["environment_value_names"]
+        assert "MODEL_NAME" in env_names
+        assert "GOOGLE_GEMINI_BASE_URL" in env_names
+        assert "GOOGLE_GENAI_USE_VERTEXAI" in env_names
+
+        egress = _resolved_egress_domains(
+            job.payload, resolved, {}, "callback.example.test", browser_sites=[]
+        )
+        assert "proxy.example.com" in egress
+
     def test_a_replay_returns_the_job_without_reading_credentials_again(
         self, client, user, workspace, gates
     ):
@@ -798,6 +848,26 @@ class TestFlagOff:
         assert _job(again).id == job.id
         assert HostedHarnessSecret.objects.count() == stored
 
+    def test_source_environment_values_are_minted_when_versioning_off(
+        self, client, user, workspace, gates, settings
+    ):
+        settings.HARNESS_VERSIONING_ENABLED = False
+        body = _body(values={"GEMINI_API_KEY": "val-gemini-1"})
+        body["source"]["environment_values"] = {"MODEL_NAME": "gemini-2.5-flash"}
+
+        job = _job(_post(client, workspace, body, key="off-env"))
+
+        refs = job.payload["agent"]["secret_refs"]
+        assert set(refs) == {"GEMINI_API_KEY", "MODEL_NAME"}
+        assert all(ref["key"].startswith("harness-") for ref in refs.values())
+        assert not any(
+            ref["key"].startswith("harness-agent-version:") for ref in refs.values()
+        )
+        assert PlatformSecretResolver().resolve(job) == {
+            "GEMINI_API_KEY": "val-gemini-1",
+            "MODEL_NAME": "gemini-2.5-flash",
+        }
+
 
 class TestSerializer:
     def _errors(self, body, serializer=HarnessJobCreateSerializer):
@@ -856,6 +926,138 @@ class TestSerializer:
             "requested_agent_definition_id",
         ):
             assert "metadata" in self._errors(_body(metadata={name: "x"}))
+
+    def test_source_environment_values_fold_into_credential_values_preserving_source(
+        self,
+    ):
+        body = _body(values={"GEMINI_API_KEY": "val-gemini-1"})
+        body["source"]["environment_values"] = {
+            "MODEL_NAME": "gemini-2.5-flash",
+            "GOOGLE_GEMINI_BASE_URL": "https://proxy.example.com",
+        }
+        for serializer_cls in (HarnessJobCreateSerializer, HarnessPreflightSerializer):
+            serializer = serializer_cls(data=body)
+            assert serializer.is_valid(), serializer.errors
+            data = serializer.validated_data
+            assert data["credential_values"] == {
+                "MODEL_NAME": "gemini-2.5-flash",
+                "GOOGLE_GEMINI_BASE_URL": "https://proxy.example.com",
+                "GEMINI_API_KEY": "val-gemini-1",
+            }
+            assert data["source"]["environment_values"] == {
+                "MODEL_NAME": "gemini-2.5-flash",
+                "GOOGLE_GEMINI_BASE_URL": "https://proxy.example.com",
+            }
+            assert data["agent"]["secret_refs"][
+                "MODEL_NAME"
+            ] == agent_version_secret_ref("MODEL_NAME")
+            assert data["agent"]["secret_refs"][
+                "GOOGLE_GEMINI_BASE_URL"
+            ] == agent_version_secret_ref("GOOGLE_GEMINI_BASE_URL")
+
+    def test_distinct_case_names_and_preflight_blank_handling(self):
+        # Distinct-case names remain separate entries and each receives a ref.
+        body = _body(values={"MODEL_NAME": "from-credentials"})
+        body["source"]["environment_values"] = {"model_name": "from-env"}
+        serializer = HarnessJobCreateSerializer(data=body)
+        assert serializer.is_valid(), serializer.errors
+        assert serializer.validated_data["credential_values"] == {
+            "model_name": "from-env",
+            "MODEL_NAME": "from-credentials",
+        }
+        assert serializer.validated_data["agent"]["secret_refs"] == {
+            "MODEL_NAME": agent_version_secret_ref("MODEL_NAME"),
+            "model_name": agent_version_secret_ref("model_name"),
+        }
+        assert serializer.validated_data["source"]["environment_values"] == {
+            "model_name": "from-env"
+        }
+
+        # On preflight, a blank credential_values entry does not clobber a non-empty
+        # value in source.environment_values.
+        preflight_body = _body(values={"MODEL_NAME": "", "GEMINI_API_KEY": ""})
+        preflight_body["source"]["environment_values"] = {
+            "MODEL_NAME": "gemini-2.5-flash"
+        }
+        preflight_serializer = HarnessPreflightSerializer(data=preflight_body)
+        assert preflight_serializer.is_valid(), preflight_serializer.errors
+        assert preflight_serializer.validated_data["credential_values"] == {
+            "MODEL_NAME": "gemini-2.5-flash",
+            "GEMINI_API_KEY": "",
+        }
+
+    def test_source_environment_values_rejects_simulator_prefix_and_combined_limit(
+        self,
+    ):
+        sim_body = _body()
+        sim_body["source"]["environment_values"] = {"SIMULATOR_MODEL": "override"}
+        assert "source" in self._errors(sim_body)
+
+        too_many = _body(values={f"CRED_{i}": "v" for i in range(60)})
+        too_many["source"]["environment_values"] = {f"ENV_{i}": "v" for i in range(41)}
+        assert "credential_values" in self._errors(too_many)
+
+    def test_non_code_sources_and_phone_targets_do_not_fold_environment_values(self):
+        import socket
+
+        cases = [
+            _body(
+                source={
+                    "kind": "remote",
+                    "endpoint": "https://a.example.com",
+                    "environment_values": {"MODEL_NAME": "gemini-2.5-flash"},
+                }
+            ),
+            _body(
+                "livekit",
+                mode="connect_only",
+                config={
+                    "phone_number": "+14155550100",
+                    "target_system_prompt": "You are the clinic line.",
+                },
+                source={
+                    "kind": "provider",
+                    "visibility": "public",
+                    "environment_values": {"FOO_SETTING": "bar"},
+                },
+            ),
+            _body(
+                "auto",
+                source={
+                    "kind": "website",
+                    "website": {
+                        "url": "https://shop.example.com",
+                        "authorization_attested": True,
+                    },
+                    "environment_values": {"MODEL_NAME": "gemini-2.5-flash"},
+                },
+            ),
+            _body(
+                "livekit",
+                mode="connect_only",
+                config={
+                    "phone_number": "+14155550100",
+                    "target_system_prompt": "You are the clinic line.",
+                },
+                source={
+                    "kind": "github",
+                    "repository": "acme/agent",
+                    "visibility": "public",
+                    "environment_values": {"FOO_SETTING": "bar"},
+                },
+            ),
+        ]
+        with patch(
+            "tfc.utils.ssrf_guard.socket.getaddrinfo",
+            return_value=[
+                (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0))
+            ],
+        ):
+            for body in cases:
+                serializer = HarnessJobCreateSerializer(data=body)
+                assert serializer.is_valid(), serializer.errors
+                assert "credential_values" not in serializer.validated_data
+                assert serializer.validated_data["agent"]["secret_refs"] == {}
 
 
 class TestPreflightParity:
@@ -992,6 +1194,67 @@ class TestPreflightParity:
         response = self._report(client, workspace, body)
         assert response.status_code == 200
         assert self._status(response, "VAPI_API_KEY") == "configured"
+
+    def test_preflight_uses_gemini_base_url_and_vertex_off_from_source_environment_values(
+        self, client, workspace, settings
+    ):
+        import socket
+        from unittest.mock import Mock
+
+        settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = []
+        settings.ALK_HOSTED_SIMULATOR_SECRET_ENV = {}
+        settings.HARNESS_PREFLIGHT_SOURCE_INSPECTION_ENABLED = False
+        body = _body(values={"GEMINI_API_KEY": "val-gemini-1"})
+        body["source"]["environment_values"] = {
+            "GOOGLE_GEMINI_BASE_URL": "https://proxy.example.com",
+            "GOOGLE_GENAI_USE_VERTEXAI": "false",
+            "MODEL_NAME": "gemini-2.5-flash",
+        }
+        with (
+            patch(
+                "simulate.services.harness_provider._preflight_source_connectors",
+                return_value=(
+                    [],
+                    ["GOOGLE_APPLICATION_CREDENTIALS_JSON"],
+                    5,
+                    [],
+                    [],
+                    [],
+                ),
+            ),
+            patch(
+                "agentcc.services.url_safety.socket.getaddrinfo",
+                return_value=[
+                    (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0))
+                ],
+            ),
+            patch(
+                "simulate.services.harness_credential_probes._request",
+                return_value=Mock(status_code=200),
+            ) as provider_request,
+            patch(
+                "simulate.services.harness_provider._scan_required_env_spec",
+                return_value=(["MODEL_NAME"], []),
+            ),
+        ):
+            response = self._report(client, workspace, body)
+
+        assert response.status_code == 200, response.content
+        report = response.json()
+        assert report["ready_to_submit"] is True
+        assert report["credential_files"] == []
+        assert self._status(response, "MODEL_NAME") == "configured"
+        assert provider_request.called
+        called_urls = [call.args[1] for call in provider_request.call_args_list]
+        assert any(url.startswith("https://proxy.example.com/") for url in called_urls)
+        assert all("googleapis.com" not in url for url in called_urls)
+        gemini_probes = [
+            item
+            for item in report["credentials"]["probe"]
+            if item["provider"] == "gemini"
+        ]
+        assert len(gemini_probes) == 1
+        assert gemini_probes[0]["ok"] is True
 
 
 class TestSandboxProvider:
@@ -1153,6 +1416,63 @@ class TestSandboxProvider:
         assert created.status_code == 503
         assert b"cancelled" in created.content
         cancel.assert_called_once_with("unrecorded-job")
+
+    def test_source_environment_values_are_minted_for_sandbox_provider(
+        self, client, user, workspace, settings
+    ):
+        settings.HARNESS_PROVIDER = "sandbox"
+        body = _body(values={"GEMINI_API_KEY": "val-gemini-1"})
+        body["source"]["environment_values"] = {"MODEL_NAME": "gemini-2.5-flash"}
+        with (
+            patch(
+                "simulate.services.harness_sandbox.HarnessSandboxClient.submit",
+                return_value={"job_id": "sandbox-env-job"},
+            ) as submit,
+            patch(
+                "simulate.services.harness_sandbox.HarnessSandboxClient.preflight",
+                return_value={},
+            ) as preflight,
+            patch(
+                "simulate.services.harness_provider._sandbox_preflight_body",
+                return_value={},
+            ),
+        ):
+            created = _post(client, workspace, body)
+            checked = client.post(
+                PREFLIGHT_URL,
+                body,
+                format="json",
+                HTTP_X_WORKSPACE_ID=str(workspace.id),
+            )
+
+        assert created.status_code == 202
+        assert checked.status_code == 200
+        for sent in (submit.call_args.args[0], preflight.call_args.args[0]):
+            refs = sent["secret_refs"]
+            assert set(refs) == {"GEMINI_API_KEY", "MODEL_NAME"}
+            assert not any(
+                ref["key"].startswith("harness-agent-version:") for ref in refs.values()
+            )
+        created_refs = submit.call_args.args[0]["secret_refs"]
+        assert PlatformSecretResolver().resolve(
+            SimpleNamespace(
+                organization=user.organization,
+                organization_id=user.organization_id,
+                workspace=workspace,
+                agent_version_id=None,
+                environment_id=None,
+                payload={"agent": {"secret_refs": created_refs}},
+            )
+        ) == {
+            "GEMINI_API_KEY": "val-gemini-1",
+            "MODEL_NAME": "gemini-2.5-flash",
+        }
+        checked_keys = [
+            ref["key"] for ref in preflight.call_args.args[0]["secret_refs"].values()
+        ]
+        assert not HostedHarnessSecret.all_objects.filter(
+            name__in=checked_keys
+        ).exists()
 
 
 class TestSecretHygiene:

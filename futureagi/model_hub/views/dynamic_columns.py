@@ -68,6 +68,7 @@ from model_hub.utils.api_column_errors import (
     handled_api_column_error,
 )
 from model_hub.utils.api_column_request import (
+    SECRET_NOT_FOUND_MESSAGE,
     VECTOR_DB_UNAVAILABLE_MESSAGE,
     VECTOR_DB_URL_SUB_TYPES,
     ApiColumnError,
@@ -193,6 +194,36 @@ def _request_column_queryset(request):
 
 def _request_dataset(request, dataset_id):
     return _request_dataset_queryset(request).filter(id=dataset_id).first()
+
+
+def _dataset_column(dataset, column_id):
+    """Return a non-deleted column belonging to ``dataset``, else None."""
+    if dataset is None or not column_id:
+        return None
+    try:
+        parsed_id = uuid.UUID(str(column_id))
+    except (ValueError, TypeError, AttributeError):
+        return None
+    return Column.objects.filter(id=parsed_id, dataset=dataset, deleted=False).first()
+
+
+def _conditional_branch_column_ids_valid(config, dataset) -> bool:
+    """Return False if any conditional branch names a column outside ``dataset``."""
+    if not isinstance(config, list):
+        return True
+    for branch in config:
+        if not isinstance(branch, dict):
+            continue
+        node_config = branch.get("branch_node_config")
+        if not isinstance(node_config, dict):
+            continue
+        branch_cfg = node_config.get("config")
+        if not isinstance(branch_cfg, dict):
+            continue
+        branch_col_id = branch_cfg.get("column_id")
+        if branch_col_id and _dataset_column(dataset, branch_col_id) is None:
+            return False
+    return True
 
 
 class AddVectorDBColumnView(APIView):
@@ -1775,15 +1806,22 @@ class ConditionalColumnView(APIView):
             # Get source column if specified
             source_column = None
             if config.get("column_id"):
-                source_column = Column.objects.get(id=config["column_id"])
+                source_column = _dataset_column(row.dataset, config["column_id"])
+                if source_column is None:
+                    return None, {"reason": get_error_message("COLUMN_NOT_FOUND")}
 
             if output_type == "static_value":
                 return config.get("value"), None
 
             elif output_type == "column_value":
-                if not config.get("column_id"):
+                if not source_column:
                     return None, None
-                cell = Cell.objects.get(column_id=config["column_id"], row=row)
+                cell = Cell.objects.get(
+                    column=source_column,
+                    row=row,
+                    dataset_id=row.dataset_id,
+                    deleted=False,
+                )
                 return cell.value, None
 
             elif output_type == "classification":
@@ -1979,6 +2017,9 @@ class ConditionalColumnView(APIView):
             config_error = conditional_api_config_error(config, dataset)
             if config_error:
                 return self._gm.bad_request(config_error)
+
+            if not _conditional_branch_column_ids_valid(config, dataset):
+                return self._gm.not_found(get_error_message("COLUMN_NOT_FOUND"))
 
             if Column.objects.filter(
                 name=new_column_name, dataset=dataset, deleted=False
@@ -2291,12 +2332,10 @@ class RerunOperationView(APIView):
                 provider_error = vector_db_config_error(provider_config)
                 if provider_error:
                     return self._gm.bad_request(provider_error)
-                provided_api_key = (
-                    metadata.get("api_key") if isinstance(metadata, dict) else None
-                )
-                if provided_api_key:
+                effective_api_key = effective_metadata.get("api_key")
+                if effective_api_key:
                     scoped_secret = _resolve_scoped_vector_db_secret(
-                        column.dataset, provided_api_key
+                        column.dataset, effective_api_key
                     )
                     if not scoped_secret:
                         return self._gm.bad_request(
@@ -2307,6 +2346,22 @@ class RerunOperationView(APIView):
             config_error = self._rerun_config_error(operation_type, effective_metadata)
             if config_error:
                 return self._gm.bad_request(get_error_message(config_error))
+            if operation_type in {
+                "classify",
+                "extract_entities",
+                "extract_json",
+                "vector_db",
+            }:
+                if (
+                    _dataset_column(column.dataset, effective_metadata.get("column_id"))
+                    is None
+                ):
+                    return self._gm.not_found(get_error_message("COLUMN_NOT_FOUND"))
+            if operation_type == "conditional":
+                if not _conditional_branch_column_ids_valid(
+                    effective_metadata.get("config"), column.dataset
+                ):
+                    return self._gm.not_found(get_error_message("COLUMN_NOT_FOUND"))
             if operation_type == "api_call":
                 api_error = api_config_error(
                     self._api_call_config(effective_metadata), column.dataset
@@ -2677,9 +2732,14 @@ def classify_column_async(
     view = ClassifyColumnView()
     # Process cells concurrently with select_related for optimization
     source_cells = list(
-        Cell.objects.filter(column_id=column_id, deleted=False).select_related(
-            "row", "column"
-        )
+        Cell.objects.filter(
+            column_id=column_id,
+            column__dataset_id=dataset_id,
+            column__deleted=False,
+            dataset_id=dataset_id,
+            row__dataset_id=dataset_id,
+            deleted=False,
+        ).select_related("row", "column")
     )
     total_processed = 0
     failed_cells = 0
@@ -2817,9 +2877,14 @@ def extract_async(
     concurrency = bounded_concurrency(concurrency)
     # Process cells concurrently with select_related (optimization)
     source_cells = list(
-        Cell.objects.filter(column_id=source_column_id, deleted=False).select_related(
-            "row", "column"
-        )
+        Cell.objects.filter(
+            column_id=source_column_id,
+            column__dataset_id=dataset_id,
+            column__deleted=False,
+            dataset_id=dataset_id,
+            row__dataset_id=dataset_id,
+            deleted=False,
+        ).select_related("row", "column")
     )
     total_processed = 0
     failed_cells = 0
@@ -2959,7 +3024,14 @@ def extract_json_async(
     view = ExtractJsonColumnView()
     # Process cells concurrently
     Column.objects.filter(id=new_column_id).update(status=StatusType.RUNNING.value)
-    source_cells = Cell.objects.filter(column_id=column_id, deleted=False)
+    source_cells = Cell.objects.filter(
+        column_id=column_id,
+        column__dataset_id=dataset_id,
+        column__deleted=False,
+        dataset_id=dataset_id,
+        row__dataset_id=dataset_id,
+        deleted=False,
+    )
     total_processed = 0
     failed_cells = 0
 
@@ -3348,8 +3420,10 @@ def add_vector_db_column_async(
     if isinstance(config, str):
         config = json.loads(config)
     view = AddVectorDBColumnView()
-    input_column = Column.objects.get(id=input_column_id)
-    rows = Row.objects.filter(dataset_id=dataset_id, deleted=False)
+    input_column = Column.objects.filter(
+        id=input_column_id, dataset_id=dataset_id, deleted=False
+    ).first()
+    rows = list(Row.objects.filter(dataset_id=dataset_id, deleted=False))
     total_processed = 0
     failed_cells = 0
     Column.objects.filter(id=new_column_id).update(status=StatusType.RUNNING.value)
@@ -3362,6 +3436,42 @@ def add_vector_db_column_async(
         if is_rerun
         else {}
     )
+    dataset = Dataset.no_workspace_objects.filter(id=dataset_id).first()
+    refusal_reason = None
+    if input_column is None:
+        refusal_reason = get_error_message("COLUMN_NOT_FOUND")
+    elif config.get("api_key") and (
+        dataset is None
+        or _resolve_scoped_vector_db_secret(dataset, config.get("api_key")) is None
+    ):
+        refusal_reason = SECRET_NOT_FOUND_MESSAGE
+    if refusal_reason is not None:
+        refused_cells = []
+        info_json = json.dumps({"reason": refusal_reason})
+        for row in rows:
+            cell = existing.get(row.id)
+            if cell is None:
+                refused_cells.append(
+                    Cell(
+                        dataset_id=dataset_id,
+                        column_id=new_column_id,
+                        row=row,
+                        value=None,
+                        status=CellStatus.ERROR.value,
+                        value_infos=info_json,
+                    )
+                )
+            else:
+                cell.value = None
+                cell.status = CellStatus.ERROR.value
+                cell.value_infos = info_json
+                cell.save(
+                    update_fields=["value", "status", "value_infos", "updated_at"]
+                )
+        if refused_cells:
+            Cell.objects.bulk_create(refused_cells)
+        Column.objects.filter(id=new_column_id).update(status=StatusType.FAILED.value)
+        return
     new_cells = []
     wrapped_process_row = wrap_for_thread(view._process_row)
     with ThreadPoolExecutor(max_workers=concurrency) as executor:
