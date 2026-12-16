@@ -2112,11 +2112,10 @@ def execute_sandboxed_python(
     code: str, input_data: dict, timeout: int = DEFAULT_TIMEOUT_SECONDS
 ) -> dict:
     """
-    Execute Python code in a production-grade sandbox.
+    Execute Python code on the nsjail code-executor service.
 
-    Runs on the nsjail code-executor service (Tier 1: full namespace isolation).
-    Uses the RestrictedPython subprocess sandbox (Tier 2) only when the executor
-    is unreachable and the local fallback is enabled.
+    Fails closed with ``EGRESS_POLICY_UNAVAILABLE`` when the executor is
+    unreachable; local in-worker fallback execution is disabled in production.
     """
     result = _call_executor_service(code, input_data, "python", timeout)
     if result is not None:

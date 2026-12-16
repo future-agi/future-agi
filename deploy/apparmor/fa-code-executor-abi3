@@ -45,9 +45,10 @@ profile fa-code-executor flags=(attach_disconnected,mediate_deleted) {
   # the read-only bind of the container's root and of the run's script
   # (-R; MS_BIND|MS_REC, cmdline.cc:807, mnt.cc:208),
   mount options=(rbind),
-  # their read-only remount (MS_REMOUNT|MS_BIND, mnt.cc:271-279). Explicit
-  # mount flags so AppArmor 3.x parsers compile all remount flag transitions.
-  remount options in (ro, bind, rbind, nosuid, nodev, noexec, sync, dirsync, mand, noatime, nodiratime, relatime, strictatime, silent, iversion),
+  # their bind remounts (MS_REMOUNT|MS_BIND, mnt.cc:271-279; rw on /tmp and
+  # ro on / and the script bind). Under AppArmor 3.x parsers the remount
+  # keyword omits MS_BIND, so match mount with explicit remount+bind flags.
+  mount options=(remount, bind) options in (ro, rw, nosuid, nodev, noexec, sync, dirsync, mand, noatime, nodiratime, relatime, strictatime, silent, iversion),
   # Every other mount (other file system types, moves) stays refused.
   # umount2 of the tmp directory and of the old root (mnt.cc:416, 436).
   umount,

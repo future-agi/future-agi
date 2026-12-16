@@ -23,10 +23,12 @@ securityContext does:
   /sys/kernel/security/apparmor/policy/profiles; nothing is loaded or changed.
 
 Then one Python and one JavaScript eval go through POST /execute. Each must
-answer its expected value, from inside a jail: the eval reads its own hostname
-(nsjail's UTS namespace names it NSJAIL) and whether /proc/self exists (each run
-gets an empty /proc); the subprocess fallback would see the container's
-hostname and its procfs. With a token set the server never uses the fallback.
+answer its expected value, from inside a jail: the Python eval reads its own
+hostname (nsjail's UTS namespace names it NSJAIL) and whether /proc/self exists
+(each run gets an empty /proc); the JavaScript eval runs without ``require``
+(which is undefined inside ``new Function``) and checks ``process.pid === 1``
+(nsjail's PID namespace) and ``process.cwd() === "/tmp"``. With a token set the
+server never uses the fallback.
 
 Opt-in (builds an image, needs Docker):
 
@@ -73,8 +75,7 @@ PYTHON_EVAL = (
 )
 JAVASCRIPT_EVAL = (
     "function evaluate() {\n"
-    "  const os = require('os'); const fs = require('fs');\n"
-    "  return {sum: 6 * 7, host: os.hostname(), proc_self: fs.existsSync('/proc/self')};\n"
+    "  return {sum: 6 * 7, pid: process.pid, cwd: process.cwd()};\n"
     "}\n"
 )
 
@@ -220,17 +221,19 @@ class HardenedExecutorImageTest(unittest.TestCase):
         self.assertEqual(answer.get("status"), "success", f"{answer}\n{self.logs()}")
         return answer["data"]
 
-    def assert_jailed(self, result: dict) -> None:
+    def test_python_eval_runs_in_nsjail_and_answers(self) -> None:
+        result = self.run_eval("python", PYTHON_EVAL)
         self.assertEqual(result.get("sum"), 42, result)
         # nsjail's UTS namespace and empty per-run /proc; the fallback has neither.
         self.assertEqual(result.get("host"), "NSJAIL", result)
         self.assertIs(result.get("proc_self"), False, result)
 
-    def test_python_eval_runs_in_nsjail_and_answers(self) -> None:
-        self.assert_jailed(self.run_eval("python", PYTHON_EVAL))
-
     def test_javascript_eval_runs_in_nsjail_and_answers(self) -> None:
-        self.assert_jailed(self.run_eval("javascript", JAVASCRIPT_EVAL))
+        result = self.run_eval("javascript", JAVASCRIPT_EVAL)
+        self.assertEqual(result.get("sum"), 42, result)
+        # nsjail's PID namespace starts the jailed runtime at PID 1 (the fallback never does).
+        self.assertEqual(result.get("pid"), 1, result)
+        self.assertEqual(result.get("cwd"), "/tmp", result)
 
 
 if __name__ == "__main__":

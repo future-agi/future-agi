@@ -349,7 +349,15 @@ class AppArmorProfileTest(unittest.TestCase):
         self.assertNotIn("abi <abi/4.0>", rules)
         self.assertNotIn("userns", rules)
         self.assertNotIn("remount", rules)
-        self.assertTrue(any(r.startswith("remount options in (") and "rbind" in r for r in rules))
+        self.assertTrue(
+            any(
+                r.startswith("mount options=(remount, bind) options in (")
+                and "ro" in r
+                and "rw" in r
+                and "relatime" in r
+                for r in rules
+            )
+        )
         for required in ("pivot_root", "umount", "capability sys_admin", "capability net_admin"):
             self.assertIn(required, rules)
 

@@ -1323,6 +1323,14 @@ When you upgrade from an earlier release, note these changes:
   [`Code executor refused the request`](#code-evals-fail-with-code-executor-refused-the-request).
   Helm generates one in `<release>-secrets`; with
   `secrets.existingSecret`, add the key to that Secret.
+- On Linux hosts with AppArmor, `code-executor` runs unprivileged under the
+  `fa-code-executor` AppArmor profile. `./bin/install` loads it automatically,
+  but existing Standalone installs that update via `./bin/update` do not run
+  the installer's profile step, so Docker cannot start `code-executor` until
+  the profile is loaded on the host. Run `sudo bash bin/lib/sandbox-profile.sh`
+  to load it, or set `CODE_EXECUTOR_APPARMOR_PROFILE=fa-code-executor-relaxed`
+  (or `unconfined`) in `.env`; see
+  [Code evals and the sandbox](#code-evals-and-the-sandbox).
 
 On Helm: `helm upgrade futureagi oci://ghcr.io/future-agi/charts/futureagi --version X.Y.Z --namespace futureagi -f my-values.yaml --timeout 20m`,
 always with your values file (never `--reuse-values` across versions);
