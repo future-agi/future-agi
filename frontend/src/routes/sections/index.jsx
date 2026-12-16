@@ -28,6 +28,9 @@ import { useOmegaConsole } from "src/sections/omega/shell/useOmegaConsole";
 let useSentryRoutes;
 
 const OAuthConsent = lazyWithRetry(() => import("src/pages/mcp/OAuthConsent"));
+const GatewayOAuthConsent = lazyWithRetry(
+  () => import("src/pages/mcp/GatewayOAuthConsent"),
+);
 const SharedView = lazyWithRetry(() => import("src/pages/shared/SharedView"));
 const OssSetupView = lazyWithRetry(
   () => import("src/sections/oss-first-run/OssSetupView"),
@@ -128,6 +131,19 @@ export default function Router() {
           <AuthGuard>
             <Suspense fallback={<SplashScreen />}>
               <OAuthConsent />
+            </Suspense>
+          </AuthGuard>
+        ),
+      },
+
+      // Gateway MCP OAuth consent: the backend sends MCP clients that
+      // authorise against the gateway MCP endpoint to this path.
+      {
+        path: "/gateway/mcp/authorize",
+        element: (
+          <AuthGuard>
+            <Suspense fallback={<SplashScreen />}>
+              <GatewayOAuthConsent />
             </Suspense>
           </AuthGuard>
         ),
