@@ -12,20 +12,6 @@ class Migration(migrations.Migration):
     ]
 
     operations = [
-        migrations.AlterModelOptions(
-            name="agentccapikey",
-            options={
-                "base_manager_name": "unscoped_objects",
-                "ordering": ["-created_at"],
-            },
-        ),
-        migrations.AlterModelManagers(
-            name="agentccapikey",
-            managers=[
-                ("objects", models.Manager()),
-                ("unscoped_objects", models.Manager()),
-            ],
-        ),
         migrations.AlterField(
             model_name="agentccapikey",
             name="user",
