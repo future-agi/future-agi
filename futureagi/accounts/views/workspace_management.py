@@ -433,7 +433,6 @@ class WorkspaceInviteAPIView(APIView):
         responses={200: WorkspaceInviteResponseSerializer, **ACCOUNTS_ERROR_RESPONSES},
         reject_unknown_fields=True,
     )
-    @transaction.atomic
     def post(self, request):
         """Invite users to workspaces"""
         try:
@@ -879,26 +878,34 @@ class WorkspaceInviteAPIView(APIView):
                             )
                             continue
 
-                if pending_emails:
-                    emails_to_send = list(pending_emails)
-
-                    def _send_batch_emails() -> None:
-                        for subject, template, ctx, recipients in emails_to_send:
-                            try:
-                                email_helper(subject, template, ctx, recipients)
-                            except (
-                                OSError,
-                                RuntimeError,
-                                ValueError,
-                                TypeError,
-                            ) as exc:
-                                logger.error(
-                                    "workspace_invite_email_failed",
-                                    organization_id=str(organization.id),
-                                    error_type=type(exc).__name__,
-                                )
-
-                    transaction.on_commit(_send_batch_emails)
+            # Send invite emails after the invite transaction commits so the
+            # caller sees per-address delivery failures instead of silent success.
+            if pending_emails:
+                failed_email_recipients: set[str] = set()
+                for subject, template, ctx, recipients in pending_emails:
+                    try:
+                        email_helper(subject, template, ctx, recipients)
+                    except (
+                        OSError,
+                        RuntimeError,
+                        ValueError,
+                        TypeError,
+                    ) as exc:
+                        logger.error(
+                            "workspace_invite_email_failed",
+                            organization_id=str(organization.id),
+                            error_type=type(exc).__name__,
+                        )
+                        failed_email_recipients.update(
+                            r.strip().lower() for r in recipients if isinstance(r, str)
+                        )
+                if failed_email_recipients:
+                    for item in results:
+                        if (
+                            item.get("email", "").strip().lower()
+                            in failed_email_recipients
+                        ):
+                            item["status"] = "invite_saved_email_not_sent"
 
             response_data = {
                 "results": results,
