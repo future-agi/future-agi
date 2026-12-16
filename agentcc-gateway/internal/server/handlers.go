@@ -1551,6 +1551,7 @@ func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 	// --- Phase 12A: Advanced routing pipeline ---
 	// A refusal from here to the pipeline is a route-stage refusal
 	// (routeRefusal): logged once the key authenticates.
+	callerModel := rc.Model
 	provider, _, err := h.resolveRoute(ctx, r, rc, orgCfg, "chat")
 	if err != nil {
 		h.failChat(w, rc, h.routeRefusal(ctx, rc, providerFailure(rc, err)))
@@ -1558,6 +1559,9 @@ func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 	}
 	if apiErr := h.checkRoutedRequest(rc); apiErr != nil { // Managed routing fields and allowlist
 		h.failChat(w, rc, h.routeRefusal(ctx, rc, apiErr))
+		return
+	}
+	if !h.enforceQualifiedModelAccess(w, ctx, rc, orgCfg, callerModel) {
 		return
 	}
 	if apiErr := capbudget.QualifyCapChat(rc, h.Deps().Prices, int(math.Round(h.managedMarkupPercent*100)), 4096); apiErr != nil {
