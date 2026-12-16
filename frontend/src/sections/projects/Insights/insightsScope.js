@@ -337,21 +337,39 @@ export function sampleTip({ sampleSize, total, isLowerBound, handedOver }) {
   return `Reads ${isLowerBound ? "at most " : ""}${percent}% of them, ${picked}`;
 }
 
+// How Topics reads a unit to sort it, by its reading model: Fast is a small
+// model, the others read with a larger one but only enough to sort it, and
+// Basic reads with no model at all.
+const TOPICS_READ = {
+  basic: "without a model",
+  fast: "with a small model",
+};
+const TOPICS_SHORT_READ = "with a short read";
+
 /**
  * Why a report on a topic's units costs more than Topics did to sort them,
  * as the design says it under a topic's New report. The credits come from
  * the project's prices (E38: per 1,000 units) where it is billed; Topics'
- * at the model it reads with.
+ * at the model it reads with (none in Basic mode).
  */
-export function topicCostNote({ one = "session", pricing, model = "fast" }) {
+export function topicCostNote({
+  one = "session",
+  pricing,
+  model,
+  basic = false,
+}) {
   const perK = pricing?.billed ? pricing.per_1k || {} : {};
+  const reading = model || "fast";
   const each = Number.isFinite(perK.reports) ? perK.reports / 1000 : null;
-  const sort = perK.topics?.[model];
+  const sort = basic ? null : perK.topics?.[reading];
   const credits = (n) =>
     `about ${Number(n.toFixed(n < 10 ? 1 : 0)).toLocaleString("en-US")} ${n === 1 ? "credit" : "credits"}`;
   const report = each === null ? "" : `, ${credits(each)} each`;
   const topics = Number.isFinite(sort) ? `, ${credits(sort)} per 1,000` : "";
-  return `Why it costs more than Topics: a report reads each ${one} in depth with a larger model${report}. Topics sorts every ${one} with a small model${topics}.`;
+  const how = basic
+    ? TOPICS_READ.basic
+    : TOPICS_READ[reading] || TOPICS_SHORT_READ;
+  return `Why it costs more than Topics: a report reads each ${one} in depth with a larger model${report}. Topics sorts every ${one} ${how}${topics}.`;
 }
 
 /**

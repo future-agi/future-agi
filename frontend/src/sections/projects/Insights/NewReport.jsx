@@ -801,6 +801,7 @@ export default function NewReport({
                         one: UNITS[draft.unit]?.noun,
                         pricing: topicPricing.data,
                         model: topicsConfig.data?.reading_model,
+                        basic: topicsConfig.data?.reading_mode === "basic",
                       })
                     : undefined
                 }

@@ -23,8 +23,9 @@ export function headlinesFrom(result) {
   (result?.projects || []).forEach((row) => {
     const text = headlineText(row?.measure?.value);
     if (!row?.project_id || !text) return;
+    // The read's window is the past week, beside the card's 30-day count.
     byProject.set(String(row.project_id), {
-      label: row.measure.label || "Resolution rate",
+      label: `${row.measure.label || "Resolution rate"} · 7 days`,
       text,
     });
   });

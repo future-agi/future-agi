@@ -115,7 +115,11 @@ describe("the sample's words", () => {
       "Why it costs more than Topics: a report reads each session in depth with a larger model, about 1 credit each. Topics sorts every session with a small model, about 2 credits per 1,000.",
     );
     expect(topicCostNote({ one: "call", pricing, model: "thorough" })).toMatch(
-      /each call .* about 3\.5 credits per 1,000\.$/,
+      /each call .* with a short read, about 3\.5 credits per 1,000\.$/,
+    );
+    // Basic mode reads with no model, so it names no price.
+    expect(topicCostNote({ one: "session", pricing, basic: true })).toMatch(
+      /Topics sorts every session without a model\.$/,
     );
   });
 

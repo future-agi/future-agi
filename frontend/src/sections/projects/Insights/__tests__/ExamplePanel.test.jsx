@@ -339,6 +339,14 @@ describe("ExamplePanel", () => {
       expect(context.openExample).toHaveBeenCalledWith("sess_031");
     });
 
+    it("marks the quote it was cited for when it kept no evidence", () => {
+      renderPanel(unit({ category_id: "c1" }), cited(), hub);
+      expect(screen.getByText("Evidence is highlighted")).toBeInTheDocument();
+      expect(document.querySelector("mark")).toHaveTextContent(
+        "Yes, the export is running",
+      );
+    });
+
     it("keeps the title for an example the report does not cite", () => {
       renderPanel(
         unit({ unit_id: "sess_999", category_id: "c9" }),

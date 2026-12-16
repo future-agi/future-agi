@@ -522,16 +522,18 @@ describe("the Topics pick page and landing, by the topicsTab flag", () => {
   it("shows each project's headline measure, as Topics measured it", () => {
     setTopicsTabOverride(true);
     state.headlines = new Map([
-      ["p1", { label: "Resolution rate", text: "71%" }],
+      ["p1", { label: "Resolution rate · 7 days", text: "71%" }],
     ]);
     renderAt("/dashboard/insights/reports");
     expect(state.headlinesAsked).toContain(true);
     const alpha = card("Alpha");
     expect(within(alpha).getByText("1,234")).toBeInTheDocument();
     expect(within(alpha).getByText("71%")).toBeInTheDocument();
-    expect(within(alpha).getByText("Resolution rate")).toBeInTheDocument();
+    expect(
+      within(alpha).getByText("Resolution rate · 7 days"),
+    ).toBeInTheDocument();
     // A project Topics measured nothing for keeps its count alone.
-    expect(within(card("Beta")).queryByText("Resolution rate")).toBeNull();
+    expect(within(card("Beta")).queryByText(/Resolution rate/)).toBeNull();
   });
 
   it("reads no measure while the flag is off", () => {

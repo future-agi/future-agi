@@ -10,7 +10,8 @@ import {
 } from "src/utils/test-utils";
 import React from "react";
 import { Route, Routes } from "react-router-dom";
-import ObserveTabBar, { typingInto } from "../ObserveTabBar";
+import ObserveTabBar from "../ObserveTabBar";
+import { typingInto } from "../shortcutGuards";
 import { ObserveHeaderContext } from "src/sections/project/context/ObserveHeaderContext";
 import { setInsightsHubOverride } from "src/sections/insights-hub/insightsHubFlag";
 import { setTopicsTabOverride } from "src/sections/topics/topicsTabFlag";

@@ -115,9 +115,8 @@ SortableViewTab.propTypes = {
 // ---------------------------------------------------------------------------
 // ObserveTabBar
 // ---------------------------------------------------------------------------
-// The shortcuts' guards (typing, an open overlay) are shared with the
-// Insights hub, which answers the same keys.
-export { typingInto };
+// The shortcuts' guards (typing, an open overlay) live in shortcutGuards.js,
+// shared with the Insights hub, which answers the same keys.
 
 const HUB_TAB_LABELS = {
   [HUB_TABS.TOPICS]: "Topics",

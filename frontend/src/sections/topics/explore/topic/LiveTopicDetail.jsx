@@ -1121,8 +1121,10 @@ function ScopedTopic({ cohort, filters, start, end }) {
       if (!controller.signal.aborted) setBusy(false);
     }
   };
-  // What ?action=report starts (above): nothing for a topic with no sessions.
-  startReport.current = topic.sessions > 0 ? () => handoff(false) : null;
+  // What ?action=report starts (above), for those who may start runs (as the
+  // ⋯ menu's New report): nothing for a topic with no sessions.
+  startReport.current =
+    canRun && topic.sessions > 0 ? () => handoff(false) : null;
   // The ⋯ menu's changes, each with its message, where the page goes after
   // it, and where Undo brings it back.
   const editTopic = (body, extra = {}) => {

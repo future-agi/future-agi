@@ -389,7 +389,13 @@ export default function ExamplePanel({ open, unitId, onClose }) {
     inHub && unit !== "traces" && isExcerpt(content, data?.metrics?.turns);
   // Quotes are marked in the content where they are found and listed when
   // not; an image (v2 media evidence) is always shown on its own.
-  const quotes = evidence.filter((item) => item?.quote);
+  const ownQuotes = evidence.filter((item) => item?.quote);
+  // In the hub, a unit that kept no evidence of its own shows the quote the
+  // report cited it for, marked in its content where it is found.
+  const quotes =
+    inHub && !ownQuotes.length && preview?.quote
+      ? [{ quote: preview.quote }]
+      : ownQuotes;
   const images = evidence.filter(
     (item) => item?.kind === "media" && item.media,
   );

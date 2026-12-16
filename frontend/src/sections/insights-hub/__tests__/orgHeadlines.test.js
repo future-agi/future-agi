@@ -13,8 +13,9 @@ describe("each project's headline measure on its pick card", () => {
     const byProject = headlinesFrom({
       projects: [row("p1", 0.712), row("p2", 0.5)],
     });
+    // Its window named, beside the card's 30-day count.
     expect(byProject.get("p1")).toEqual({
-      label: "Resolution rate",
+      label: "Resolution rate · 7 days",
       text: "71%",
     });
     expect(byProject.get("p2").text).toBe("50%");
