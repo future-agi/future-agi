@@ -207,6 +207,8 @@ const PARTITIONS = new Set([
   "weekday",
   "weekpart",
   "tod",
+  "topic",
+  "attr",
 ]);
 
 // When two time groups hold the same cells, the one kept says it best.
@@ -462,6 +464,33 @@ export function buildGroups(summary, questions, question, unit) {
         : "when the trace had no error";
     },
   );
+  // What Topics knows of the rows (the server reads it once a run has
+  // settled): each row's topic, and each attribute its reading kept, one
+  // partition per attribute ("where channel is chat").
+  facet(
+    "topic",
+    () => true,
+    (entry) => `where topic is ${entry.label || entry.key}`,
+  );
+  groupEntries(summary, "attr").forEach((entry) => {
+    if (!entry.attr) return;
+    const t = tally(entry, configId, labels);
+    const name = String(entry.attr_label || entry.attr).toLowerCase();
+    const value = entry.value ?? entry.label;
+    add({
+      key: `attr:${entry.key}`,
+      dimension: "attr",
+      partition: `attr:${entry.attr}`,
+      entryKey: entry.key,
+      name: value,
+      where: `where ${name} is ${value}`,
+      filter: { group: `attr:${entry.key}` },
+      n: t.n,
+      answered: t.answered,
+      errors: t.errors,
+      byLabel: t.byLabel,
+    });
+  });
 
   // Each model since each day, against the same model before it: a change
   // that starts on a day (a deploy) rather than one spread over the run.
@@ -706,6 +735,8 @@ const CHANCE_DIMENSIONS = new Set([
   "turns",
   "error",
   "question",
+  "topic",
+  "attr",
 ]);
 
 export function findPatterns({

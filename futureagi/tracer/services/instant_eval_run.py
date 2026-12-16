@@ -209,6 +209,7 @@ def _view(task, run, params) -> tuple[summary_service.RunView, list[dict]]:
         rows_expected=run.rows_requested if run and unit != "users" else None,
         rows_version=run.answers_version if run else 0,
         live=_status(task, run) in ACTIVE,
+        project_id=str(task.project_id),
     )
     return view, questions
 

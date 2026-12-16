@@ -63,6 +63,8 @@ const DIMENSION_ICON = {
   turns: "solar:chat-round-line-linear",
   error: "solar:danger-circle-linear",
   question: "solar:question-circle-linear",
+  topic: "solar:widget-4-linear",
+  attr: "solar:tag-linear",
 };
 
 const qText = (q) =>
@@ -224,9 +226,12 @@ PatternRow.propTypes = {
   dense: PropTypes.bool,
 };
 
-// Where a callout's group is, as a label: "On Tue, Oct 13".
-const groupLabel = (where) =>
-  where ? `${where.charAt(0).toUpperCase()}${where.slice(1)}` : "";
+// Where a callout's group is, as a label: "On Tue, Oct 13", "Topic is
+// Refund status" (its "where" leads a sentence's clause).
+const groupLabel = (where) => {
+  const text = where?.startsWith("where ") ? where.slice(6) : where;
+  return text ? `${text.charAt(0).toUpperCase()}${text.slice(1)}` : "";
+};
 
 // A change in points as a toned chip: red where the problem answer grows (or
 // another answer shrinks), green the other way, neutral without a problem
@@ -710,7 +715,7 @@ export default function AskPatterns({
         arrow
         describeChild
         placement="top-start"
-        title={`No day, time, user, model, turn count, error or other answer has a clearly different share of ${everyLabel ? "any answer" : quoted(answer)}${running ? " yet" : ""}.`}
+        title={`No day, time, topic, attribute, user, model, turn count, error or other answer has a clearly different share of ${everyLabel ? "any answer" : quoted(answer)}${running ? " yet" : ""}.`}
       >
         <Typography
           variant="s1"

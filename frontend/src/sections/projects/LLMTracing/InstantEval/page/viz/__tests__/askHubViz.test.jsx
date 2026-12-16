@@ -7,6 +7,7 @@ import { palette } from "src/theme/palette";
 import { typography } from "src/theme/typography";
 import { AskHeatmap, AskPatterns, AskTimeline } from "../index";
 import { marginPoints, pointsText } from "../askAnswers";
+import { summarizeRecords } from "../askSummary";
 import { QUESTIONS, RESOLVED, syntheticRun } from "./fixtures/syntheticRun";
 
 vi.mock("src/components/iconify", () => ({ default: () => null }));
@@ -246,6 +247,35 @@ describe("what stands out inside the hub", () => {
     );
     fireEvent.click(rows[0]);
     expect(onSelect).toHaveBeenCalledTimes(1);
+  });
+
+  it("names a topic group as Topic is …", async () => {
+    const summary = summarizeRecords({
+      records: run.records,
+      questions: QUESTIONS,
+    });
+    const topic = {
+      key: "topic-1",
+      label: "Refund status",
+      n: 30,
+      errors: 0,
+      failed: 0,
+      pending: 0,
+      counts: { [RESOLVED]: { No: 30 } },
+    };
+    renderViz(AskPatterns, {
+      hub: true,
+      records: undefined,
+      summary: { ...summary, groups: { ...summary.groups, topic: [topic] } },
+      focus: { configId: RESOLVED, answer: "No" },
+    });
+    const card = screen.getByRole("region", { name: "Patterns" });
+    const list = await within(card).findByRole("list", {
+      name: "Strongest patterns",
+    });
+    expect(
+      within(list).getByText("Topic is Refund status"),
+    ).toBeInTheDocument();
   });
 
   it("tones no delta on a neutral question", async () => {
