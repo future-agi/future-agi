@@ -1,4 +1,5 @@
 import json
+from typing import Any
 
 import structlog
 from django.contrib.auth import get_user_model
@@ -740,7 +741,7 @@ class BulkAnnotationView(APIView):
                         relational_scope,
                         tuple_filter,
                         default_review_q,
-                        annotator_id=current_user_id,
+                        annotator_id=request.user.id,
                         organization=organization,
                         deleted=False,
                     )
@@ -760,7 +761,7 @@ class BulkAnnotationView(APIView):
                         collector_scope,
                         tuple_filter,
                         default_review_q,
-                        annotator_id=current_user_id,
+                        annotator_id=request.user.id,
                         organization=organization,
                         deleted=False,
                     )
@@ -831,7 +832,7 @@ class BulkAnnotationView(APIView):
         ch_spans = {}
         try:
             with get_reader() as reader:
-                copies = {}
+                copies: dict[str, list[Any]] = {}
                 for start in range(0, len(span_ids), _CH_TRACE_ID_BATCH):
                     for ch_span in reader.list_by_ids(
                         span_ids[start : start + _CH_TRACE_ID_BATCH],
@@ -894,7 +895,7 @@ class BulkAnnotationView(APIView):
     def _process_records(self, request, records, prefetch_data):
         """Process all records and collect annotations/notes to create and any errors."""
         annotations_to_create = []
-        notes_to_create = []
+        notes_to_create: list[SpanNotes] = []
         annotations_to_update = []
         errors = []
         warnings = []
