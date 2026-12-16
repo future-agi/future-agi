@@ -21,7 +21,7 @@ const EvaluateCellRenderer = (props) => {
         meta={data?.meta}
         isFutureAgiEval={colDef.isFutureAgiEval}
         cellData={{ ...data, cellValue: value }}
-        originType={colDef.originType}
+        originType={colDef?.context?.originType ?? colDef.originType}
         choicesMap={colDef.choicesMap}
       />
     </Box>
