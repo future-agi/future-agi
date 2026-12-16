@@ -32,8 +32,8 @@ Covers every store sharing this key set across installed apps:
 - ``enc:v1:``-prefixed secrets stored inside ``JSONField`` columns:
   - ``tracer.ExternalEvalConfig.credentials["langfuse_secret_key"]``
 - Any additional installed ``BinaryField``, ``TextField``, ``CharField``
-  columns prefixed with ``encrypted_`` or using ``EncryptedDeliveryField``
-  that share this key set.
+  columns prefixed with ``encrypted_``, or using ``EncryptedDeliveryField`` or
+  ``EncryptedTokenField``, that share this key set.
 
 A retired key may be removed from ``INTEGRATION_ENCRYPTION_KEYS`` /
 ``INTEGRATION_ENCRYPTION_PREVIOUS_KEYS`` ONLY once ``remaining`` is 0 and

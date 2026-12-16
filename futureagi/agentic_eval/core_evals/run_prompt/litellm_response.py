@@ -3,6 +3,7 @@ import json
 import os
 import re
 import time
+from contextlib import AsyncExitStack, ExitStack
 
 from agentic_eval.core_evals.fi_utils.token_count_helper import calculate_total_cost
 from model_hub.queries.tts_voices import resolve_voice_id
@@ -39,6 +40,10 @@ from model_hub.utils.custom_model_credentials import (
     service_account_info,
     vertex_location,
     vertex_token_exchange_error,
+)
+from model_hub.utils.litellm_client_guard import (
+    async_guarded_litellm_client,
+    guarded_litellm_client,
 )
 from model_hub.utils.utils import MyCustomLLM, convert_messages_to_text_only
 from model_hub.utils.websocket_manager import get_websocket_manager
@@ -627,7 +632,12 @@ class RunPrompt:
 
         # Call litellm image_generation
         try:
-            response = litellm.image_generation(**image_params, drop_params=True)
+            with guarded_litellm_client(
+                image_params, provider=provider, operation="image_generation"
+            ) as client_kwargs:
+                response = litellm.image_generation(
+                    **image_params, drop_params=True, **client_kwargs
+                )
         except Exception as e:
             logger.error(f"Image generation failed: {str(e)}")
             raise
@@ -1181,10 +1191,14 @@ class RunPrompt:
 
         # Buffer for accumulating chunks before sending
         chunk_buffer = ""
+        guard_stack = ExitStack()
         try:
+            client_kwargs = guard_stack.enter_context(guarded_litellm_client(payload))
             response = None
             with litellm_try_except():
-                response = litellm.completion(**payload, drop_params=True)
+                response = litellm.completion(
+                    **payload, drop_params=True, **client_kwargs
+                )
 
             tool_calls = []
             tool_calls_str = ""
@@ -1414,6 +1428,8 @@ class RunPrompt:
                 logger.error(f"Failed to cache error response: {str(cache_error)}")
 
             raise Exception(concise_error) from auth_safe_cause(e)
+        finally:
+            guard_stack.close()
 
         # Send any remaining buffered chunks
         if chunk_buffer:
@@ -1508,8 +1524,8 @@ class RunPrompt:
             return response_content, value_info
 
         response = None
-        with litellm_try_except():
-            response = litellm.completion(**payload, drop_params=True)
+        with litellm_try_except(), guarded_litellm_client(payload) as client_kwargs:
+            response = litellm.completion(**payload, drop_params=True, **client_kwargs)
 
         # Validate that response is not None
         if response is None:
@@ -2133,9 +2149,14 @@ class RunPrompt:
                                     ]
 
                         completion_response = None
-                        with litellm_try_except():
+                        with (
+                            litellm_try_except(),
+                            guarded_litellm_client(
+                                fallback_payload, provider=provider
+                            ) as client_kwargs,
+                        ):
                             completion_response = litellm.completion(
-                                **fallback_payload, drop_params=True
+                                **fallback_payload, drop_params=True, **client_kwargs
                             )
 
                         audio_data = completion_response.choices[0].message.audio.data
@@ -2200,9 +2221,16 @@ class RunPrompt:
 
                             # Call completion endpoint
                             completion_response = None
-                            with litellm_try_except():
+                            with (
+                                litellm_try_except(),
+                                guarded_litellm_client(
+                                    fallback_payload, provider=provider
+                                ) as client_kwargs,
+                            ):
                                 completion_response = litellm.completion(
-                                    **fallback_payload, drop_params=True
+                                    **fallback_payload,
+                                    drop_params=True,
+                                    **client_kwargs,
                                 )
 
                             # Extract audio data from the correct location in the response (OpenAI)
@@ -2581,9 +2609,12 @@ class RunPrompt:
                                         {"type": "text", "text": content}
                                     ]
 
-                        completion_response = await litellm.acompletion(
-                            **fallback_payload, drop_params=True
-                        )
+                        async with async_guarded_litellm_client(
+                            fallback_payload, provider=provider
+                        ) as client_kwargs:
+                            completion_response = await litellm.acompletion(
+                                **fallback_payload, drop_params=True, **client_kwargs
+                            )
 
                         audio_data = completion_response.choices[0].message.audio.data
                         response, value_info = await sync_to_async(
@@ -2695,9 +2726,14 @@ class RunPrompt:
                                     ]
 
                             # Call completion endpoint
-                            completion_response = await litellm.acompletion(
-                                **fallback_payload, drop_params=True
-                            )
+                            async with async_guarded_litellm_client(
+                                fallback_payload, provider=provider
+                            ) as client_kwargs:
+                                completion_response = await litellm.acompletion(
+                                    **fallback_payload,
+                                    drop_params=True,
+                                    **client_kwargs,
+                                )
 
                             # Extract audio data from the correct location in the response (OpenAI)
                             audio_data = completion_response.choices[
@@ -2917,8 +2953,14 @@ class RunPrompt:
         payload["stream_options"] = {"include_usage": True}
 
         chunk_buffer = ""
+        guard_stack = AsyncExitStack()
         try:
-            response = await litellm.acompletion(**payload, drop_params=True)
+            client_kwargs = await guard_stack.enter_async_context(
+                async_guarded_litellm_client(payload)
+            )
+            response = await litellm.acompletion(
+                **payload, drop_params=True, **client_kwargs
+            )
             tool_calls = []
             tool_calls_str = ""
 
@@ -3146,6 +3188,8 @@ class RunPrompt:
                 logger.error(f"Failed to cache error response: {str(cache_error)}")
 
             raise Exception(concise_error) from auth_safe_cause(e)
+        finally:
+            await guard_stack.aclose()
 
         if chunk_buffer:
             await ws_manager.send_running_message(
