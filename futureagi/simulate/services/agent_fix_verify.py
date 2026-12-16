@@ -1583,7 +1583,6 @@ def _score_and_finish(
 
 def _dispatch_check_run(run: HostedHarnessJob) -> None:
     """Start the verification check run's gateway workflow; fail immediately if scheduling fails."""
-    from simulate.services.hosted_harness_ingress import public_base_url
 
     retry = run.payload["retry"]
     try:

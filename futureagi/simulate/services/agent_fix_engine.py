@@ -904,7 +904,6 @@ def _finished_earlier(
 def dispatch_run(run: HostedHarnessJob) -> None:
     """Start the check run's workflow; if it cannot start, the run fails at once instead of
     waiting queued for a workflow that will never come."""
-    from simulate.services.hosted_harness_ingress import public_base_url
 
     retry = run.payload["retry"]
     try:
