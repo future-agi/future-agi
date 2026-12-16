@@ -210,7 +210,7 @@ describe("AddPoolAccountDialog (Vorflux OAuth-Only 2-Step Modal)", () => {
 
   it("uses the same workspace OAuth Client ID subject and next step for both missing-client paths", async () => {
     const expectedMessage =
-      "No workspace OAuth Client ID is configured for Google Gemini yet — add a Custom OAuth Client below or connect via Terminal / CLI.";
+      "No workspace OAuth Client ID is configured for Google Gemini yet — add a Custom OAuth Client below.";
 
     // Path 1: authorization_url returned without client_id
     mockPost.mockResolvedValueOnce({

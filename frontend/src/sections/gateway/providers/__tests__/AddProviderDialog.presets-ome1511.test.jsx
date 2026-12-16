@@ -60,6 +60,6 @@ describe("AddProviderDialog OME-1511 presets and unknown-card safety", () => {
     renderDialog({ initialPreset: "nonexistent-vendor" });
     expect(screen.getByTestId("unknown-preset-alert")).toBeInTheDocument();
     expect(screen.queryByDisplayValue("https://api.openai.com/v1")).toBeNull();
-    expect(screen.getByRole("button", { name: /Save|Add/i })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Add provider" })).toBeDisabled();
   });
 });
