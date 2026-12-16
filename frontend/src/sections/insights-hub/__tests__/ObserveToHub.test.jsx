@@ -2,14 +2,15 @@ import React from "react";
 import { cleanup, render, screen } from "@testing-library/react";
 import {
   MemoryRouter,
+  Outlet,
   Route,
   Routes,
   useLocation,
+  useSearchParams,
 } from "react-router-dom";
 import { afterEach, describe, expect, it } from "vitest";
 import ObserveToHub from "../ObserveToHub";
 import { setInsightsHubOverride } from "../insightsHubFlag";
-import { HUB_TABS } from "../insightsHubLinks";
 
 // Where the router ended up, and the state it carried.
 function Landed() {
@@ -22,26 +23,38 @@ function Landed() {
   );
 }
 
+// Like ObservePage: it writes `tab=` to the address when it mounts, which
+// is what pulled a redirect made from inside it back to Observe.
+function ObserveProject() {
+  const [, setSearchParams] = useSearchParams();
+  React.useEffect(() => {
+    setSearchParams({ tab: "insights" }, { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  return (
+    <div>
+      <div>Observe project</div>
+      <Outlet />
+    </div>
+  );
+}
+
 const renderAt = (entry) =>
   render(
     <MemoryRouter initialEntries={[entry]}>
       <Routes>
         <Route
-          path="/dashboard/observe/:observeId/insights"
+          path="/dashboard/observe/:observeId"
           element={
-            <ObserveToHub tab={HUB_TABS.REPORTS}>
-              <div>Observe insights page</div>
+            <ObserveToHub>
+              <ObserveProject />
             </ObserveToHub>
           }
-        />
-        <Route
-          path="/dashboard/observe/:observeId/ask"
-          element={
-            <ObserveToHub tab={HUB_TABS.ASK}>
-              <div>Observe ask page</div>
-            </ObserveToHub>
-          }
-        />
+        >
+          <Route path="insights" element={<div>Observe insights page</div>} />
+          <Route path="ask" element={<div>Observe ask page</div>} />
+          <Route path="llm-tracing" element={<div>Observe traces</div>} />
+        </Route>
         <Route path="/dashboard/insights/*" element={<Landed />} />
       </Routes>
     </MemoryRouter>,
@@ -65,7 +78,7 @@ describe("ObserveToHub", () => {
     renderAt(
       "/dashboard/observe/p1/insights?report=r1&run=u2&category=c3&example=e4&tab=insights#top",
     );
-    expect(screen.queryByText("Observe insights page")).toBeNull();
+    expect(screen.queryByText("Observe project")).toBeNull();
     expect(screen.getByTestId("at")).toHaveTextContent(
       "/dashboard/insights/p1/reports?report=r1&run=u2&category=c3&example=e4#top",
     );
@@ -74,7 +87,7 @@ describe("ObserveToHub", () => {
   it("opens the project's Ask in the hub, keeping the run and the hand-off", () => {
     setInsightsHubOverride(true);
     renderAt("/dashboard/observe/p1/ask?new=1&seed=k1&unit=sessions&tab=sessions");
-    expect(screen.queryByText("Observe ask page")).toBeNull();
+    expect(screen.queryByText("Observe project")).toBeNull();
     expect(screen.getByTestId("at")).toHaveTextContent(
       "/dashboard/insights/p1/ask?new=1&seed=k1&unit=sessions",
     );
@@ -82,33 +95,23 @@ describe("ObserveToHub", () => {
 
   it("opens the hub's tab with no query when Observe's had only its tab", () => {
     setInsightsHubOverride(true);
-    renderAt("/dashboard/observe/p1/insights?tab=insights");
+    renderAt("/dashboard/observe/p1/insights/?tab=insights");
     expect(screen.getByTestId("at").textContent).toBe(
       "/dashboard/insights/p1/reports",
     );
   });
 
+  it("leaves the project's other pages in Observe", () => {
+    setInsightsHubOverride(true);
+    renderAt("/dashboard/observe/p1/llm-tracing?tab=traces");
+    expect(screen.getByText("Observe project")).toBeInTheDocument();
+    expect(screen.getByText("Observe traces")).toBeInTheDocument();
+    expect(screen.queryByTestId("at")).toBeNull();
+  });
+
   it("keeps the navigation state", () => {
     setInsightsHubOverride(true);
-    render(
-      <MemoryRouter
-        initialEntries={[
-          { pathname: "/dashboard/observe/p1/ask", state: { from: "traces" } },
-        ]}
-      >
-        <Routes>
-          <Route
-            path="/dashboard/observe/:observeId/ask"
-            element={
-              <ObserveToHub tab={HUB_TABS.ASK}>
-                <div>Observe ask page</div>
-              </ObserveToHub>
-            }
-          />
-          <Route path="/dashboard/insights/*" element={<Landed />} />
-        </Routes>
-      </MemoryRouter>,
-    );
+    renderAt({ pathname: "/dashboard/observe/p1/ask", state: { from: "traces" } });
     expect(screen.getByTestId("state")).toHaveTextContent('{"from":"traces"}');
   });
 });

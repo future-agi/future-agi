@@ -13,25 +13,34 @@ vi.mock("src/components/loading-screen", () => ({
 
 import ObserveToHub from "../ObserveToHub";
 
+const renderAt = (entry) =>
+  render(
+    <MemoryRouter initialEntries={[entry]}>
+      <Routes>
+        <Route
+          path="/dashboard/observe/:observeId/*"
+          element={
+            <ObserveToHub>
+              <div>Observe project</div>
+            </ObserveToHub>
+          }
+        />
+        <Route path="/dashboard/insights/*" element={<div>hub</div>} />
+      </Routes>
+    </MemoryRouter>,
+  );
+
 describe("ObserveToHub while the flag is still loading", () => {
-  it("waits instead of showing Observe's page and then jumping", () => {
-    render(
-      <MemoryRouter initialEntries={["/dashboard/observe/p1/insights?report=r1"]}>
-        <Routes>
-          <Route
-            path="/dashboard/observe/:observeId/insights"
-            element={
-              <ObserveToHub tab="reports">
-                <div>Observe insights page</div>
-              </ObserveToHub>
-            }
-          />
-          <Route path="/dashboard/insights/*" element={<div>hub</div>} />
-        </Routes>
-      </MemoryRouter>,
-    );
+  it("waits on Observe's Insights instead of showing it and then jumping", () => {
+    renderAt("/dashboard/observe/p1/insights?report=r1");
     expect(screen.getByText("loading hub flag")).toBeInTheDocument();
-    expect(screen.queryByText("Observe insights page")).toBeNull();
+    expect(screen.queryByText("Observe project")).toBeNull();
     expect(screen.queryByText("hub")).toBeNull();
+  });
+
+  it("does not hold the project's other pages", () => {
+    renderAt("/dashboard/observe/p1/llm-tracing");
+    expect(screen.getByText("Observe project")).toBeInTheDocument();
+    expect(screen.queryByText("loading hub flag")).toBeNull();
   });
 });

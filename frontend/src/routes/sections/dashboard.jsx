@@ -1317,7 +1317,12 @@ export const dashboardRoutes = (
     },
     {
       path: "observe/:observeId",
-      element: <ObserverWrapper />,
+      // With the Insights hub on, its Ask and Insights pages open the hub.
+      element: (
+        <ObserveToHub>
+          <ObserverWrapper />
+        </ObserveToHub>
+      ),
       children: [
         {
           index: true,
@@ -1349,26 +1354,23 @@ export const dashboardRoutes = (
         },
         // Insights and Instant eval are Enterprise: without the capability
         // (e.g. open source) the route shows the upgrade gate, as Error Feed.
-        // With the Insights hub on, both open the project's hub tab instead.
+        // With the Insights hub on, both open the project's hub tab instead
+        // (ObserveToHub, around this project's routes).
         {
           path: "insights",
           element: (
-            <ObserveToHub tab={HUB_TABS.REPORTS}>
-              <CapabilityGate feature={CAPABILITY.INSIGHTS}>
-                <InsightsView />
-              </CapabilityGate>
-            </ObserveToHub>
+            <CapabilityGate feature={CAPABILITY.INSIGHTS}>
+              <InsightsView />
+            </CapabilityGate>
           ),
         },
         // Instant eval: a question answered for every row of a view.
         {
           path: "ask",
           element: (
-            <ObserveToHub tab={HUB_TABS.ASK}>
-              <CapabilityGate feature={CAPABILITY.INSTANT_EVAL}>
-                <AskPage />
-              </CapabilityGate>
-            </ObserveToHub>
+            <CapabilityGate feature={CAPABILITY.INSTANT_EVAL}>
+              <AskPage />
+            </CapabilityGate>
           ),
         },
       ],
