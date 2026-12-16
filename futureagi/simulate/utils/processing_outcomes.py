@@ -59,7 +59,9 @@ def build_missing_input_eval_output_payload(
     return payload
 
 
-def record_missing_eval_input(call_execution, eval_config, error) -> dict | None:
+def record_missing_eval_input(
+    call_execution, eval_config, error, *, expected_reset: str | None = None
+) -> dict | None:
     """Store an eval refused for an empty input on the call, and return what was stored.
 
     The eval itself is fine, so its config's status is left as it is. The row
@@ -78,7 +80,9 @@ def record_missing_eval_input(call_execution, eval_config, error) -> dict | None
         output_type=derive_kpi_output_type(eval_config.eval_template),
     )
     key = str(eval_config.id)
-    if not locked_store_eval_row(call_execution, key, payload):
+    if not locked_store_eval_row(
+        call_execution, key, payload, expected_reset=expected_reset
+    ):
         return None
     stored: dict = call_execution.eval_outputs[key]
     return stored
