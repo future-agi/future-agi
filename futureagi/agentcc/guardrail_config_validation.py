@@ -700,6 +700,8 @@ def mask_guardrail_config_secrets(guardrails: Any) -> Any:
     if not isinstance(guardrails, dict):
         return guardrails
     masked = copy.deepcopy(guardrails)
+    from agentcc.services.org_config_secrets import mask_guardrail_secrets
+
     for section in ("checks", "rules"):
         if section in masked:
             masked[section] = _mask_check_collection(masked[section])
@@ -713,7 +715,7 @@ def mask_guardrail_config_secrets(guardrails: Any) -> Any:
             for section in ("checks", "rules"):
                 if section in policy:
                     policy[section] = _mask_check_collection(policy[section])
-    return masked
+    return mask_guardrail_secrets(masked)
 
 
 class GuardrailSecretNotKept(ValueError):
