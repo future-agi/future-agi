@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "luma-dream-machine"
-version: "1.0.0"
+version: "1.0.1"
 name: "Luma Dream Machine"
 description: "Generate cinematic AI video clips, keyframe transitions, and Ray renders via Luma Dream Machine."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.lumalabs.ai/docs/api"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.lumalabs.ai/docs/api"
