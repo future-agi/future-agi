@@ -483,6 +483,7 @@ def _build_openai_media_blocks(
     url_media_types: dict | None,
     url_to_key: dict | None = None,
     strict_audio: bool = False,
+    organization_id: object = None,
 ) -> list:
     """Download detected media URLs and emit OpenAI-compatible content
     blocks. One shape for every caller — any model-specific shaping
@@ -498,9 +499,8 @@ def _build_openai_media_blocks(
         return []
     import base64 as _base64
     import re as _re
-    from urllib.request import Request as _Request
-    from urllib.request import urlopen as _urlopen
 
+    from agentic_eval.core.utils.functions import read_media_url
     from tfc.utils.media_url_redaction import redact_media_error, redact_media_url
 
     media_types = url_media_types or {}
@@ -529,16 +529,15 @@ def _build_openai_media_blocks(
             if not url.startswith(("http://", "https://")):
                 continue
 
-            req = _Request(url, headers={"User-Agent": "FutureAGI-EvalAgent/1.0"})
-            resp = _urlopen(req, timeout=30)
-            raw_bytes = resp.read()
-            b64_data = _base64.b64encode(raw_bytes).decode("utf-8")
-            content_type = (
-                resp.headers.get("Content-Type", "application/octet-stream")
-                .split(";")[0]
-                .strip()
-                .lower()
+            # A URL into the platform's own bucket is read by key for this
+            # organization; any other URL goes through the URL guard.
+            body, content_type = read_media_url(
+                url,
+                organization_id,
+                headers={"User-Agent": "FutureAGI-EvalAgent/1.0"},
             )
+            b64_data = _base64.b64encode(body).decode("utf-8")
+            content_type = content_type.split(";")[0].strip().lower()
             block = _openai_media_block(url_type, content_type, b64_data)
             blocks.append(_require_readable_audio(block, key, strict_audio))
         except EvalConfigError:
@@ -791,6 +790,7 @@ class AgentEvaluator:
         exclude_keys: set | None = None,
         tag_keys: bool = False,
         text_truncate_chars: int = 1500,
+        organization_id: object = None,
     ) -> tuple[str, list[dict]]:
         """Render ``rule_prompt`` and produce OpenAI content blocks for media inputs.
 
@@ -857,6 +857,7 @@ class AgentEvaluator:
             _build_openai_media_blocks(
                 media_urls or None,
                 media_types_map,
+                organization_id=organization_id,
             )
             if media_urls
             else []
@@ -1755,6 +1756,7 @@ class AgentEvaluator:
             input_types,
             is_flash=is_flash,
             max_tokens=protect_max_tokens,
+            organization_id=self.organization_id,
         )
 
         logger.info(
@@ -2714,7 +2716,11 @@ class AgentEvaluator:
             []
             if self.read_inputs_as_text
             else _build_openai_media_blocks(
-                image_urls, url_media_types, url_to_key, strict_audio=True
+                image_urls,
+                url_media_types,
+                url_to_key,
+                strict_audio=True,
+                organization_id=self.organization_id,
             )
         )
         # Kept separate from file_images so GT lands before the case prompt.
