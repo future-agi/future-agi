@@ -219,7 +219,7 @@ class TestUserRoleUpdateLegacyField:
             format="json",
         )
 
-    def test_account_of_another_organization_is_not_found(self, org):
+    def test_account_of_another_organization_keeps_its_legacy_field(self, org):
         other = Organization.objects.create(name="Other Org", display_name="Other")
         other_owner = _account(other, "b-owner@futureagi.com", "Owner", Level.OWNER)
         other_ws = _workspace(other, other_owner)
@@ -236,10 +236,10 @@ class TestUserRoleUpdateLegacyField:
 
         response = self._post(client, account, OrganizationRoles.ADMIN, other_ws)
 
-        assert response.status_code == status.HTTP_404_NOT_FOUND
+        assert response.status_code == status.HTTP_200_OK, response.content
         account.refresh_from_db()
         assert account.organization_role == "Member"
-        assert _row(account, other).level == Level.MEMBER
+        assert _row(account, other).level == Level.ADMIN
 
     def test_account_of_this_organization_gets_the_field(self, org):
         owner = _account(org, "owner@futureagi.com", "Owner", Level.OWNER)

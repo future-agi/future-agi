@@ -115,6 +115,9 @@ def own_script_bind(argv, jail_script):
 
 
 class Jail:
+    """Stands in for _run_nsjail_bounded: records each nsjail command and what
+    its run directory holds while the run is going."""
+
     def __init__(self, executor, barrier=None, error=None):
         self.executor = executor
         self.barrier = barrier
@@ -142,9 +145,7 @@ class Jail:
             self.barrier.wait(timeout=10)
         if self.error is not None:
             raise self.error
-        if "stdout" in kwargs and kwargs["stdout"] is not None:
-            kwargs["stdout"].write(SUCCESS.encode())
-        return types.SimpleNamespace(stdout=SUCCESS, stderr="", returncode=0)
+        return (SUCCESS, "", 0, False)
 
 
 def marker_of(call):
@@ -182,7 +183,7 @@ def assert_sees_only_its_own_run(executor, language, this, other):
 @pytest.mark.parametrize("language", sorted(LAUNCHERS))
 def test_each_run_mounts_only_its_own_script(executor, language):
     jail = Jail(executor)
-    with mock.patch.object(executor.subprocess, "run", jail):
+    with mock.patch.object(executor, "_run_nsjail_bounded", jail):
         for marker in MARKERS:
             result = run(executor, language, marker)
             assert result["status"] == "success", result
@@ -203,7 +204,7 @@ def test_overlapping_runs_do_not_see_each_other(executor, language):
     def one(marker):
         results.append(run(executor, language, marker))
 
-    with mock.patch.object(executor.subprocess, "run", jail):
+    with mock.patch.object(executor, "_run_nsjail_bounded", jail):
         threads = [threading.Thread(target=one, args=(marker,)) for marker in MARKERS]
         for thread in threads:
             thread.start()
@@ -233,7 +234,7 @@ def test_overlapping_runs_do_not_see_each_other(executor, language):
 )
 def test_run_script_is_removed_on_timeout_and_error(executor, language, error, message):
     jail = Jail(executor, error=error)
-    with mock.patch.object(executor.subprocess, "run", jail):
+    with mock.patch.object(executor, "_run_nsjail_bounded", jail):
         result = run(executor, language, MARKERS[0])
 
     assert result["status"] == "error"
@@ -244,9 +245,27 @@ def test_run_script_is_removed_on_timeout_and_error(executor, language, error, m
 
 
 @pytest.mark.parametrize("language", sorted(LAUNCHERS))
+def test_script_directory_remains_empty_when_the_script_cannot_be_written(
+    executor, language
+):
+    with (
+        mock.patch.object(
+            executor, "_write_run_script", side_effect=OSError("disk full")
+        ),
+        mock.patch.object(executor, "_run_nsjail_bounded") as jail,
+    ):
+        result = run(executor, language, MARKERS[0])
+
+    assert result["status"] == "error"
+    assert "disk full" in result["data"]
+    jail.assert_not_called()
+    assert os.listdir(executor.JAIL_SCRIPTS_DIR) == []
+
+
+@pytest.mark.parametrize("language", sorted(LAUNCHERS))
 def test_nsjail_runs_enforce_process_budget(executor, language):
     jail = Jail(executor)
-    with mock.patch.object(executor.subprocess, "run", jail):
+    with mock.patch.object(executor, "_run_nsjail_bounded", jail):
         result = run(executor, language, MARKERS[0])
 
     assert result["status"] == "success", result
@@ -266,7 +285,7 @@ def test_nsjail_isolates_network_namespace_by_default(monkeypatch, tmp_path):
     monkeypatch.setattr(executor, "JAIL_SCRIPTS_DIR", str(tmp_path))
     monkeypatch.setattr(executor, "_prepare_network", lambda: None)
     jail = Jail(executor)
-    with mock.patch.object(executor.subprocess, "run", jail):
+    with mock.patch.object(executor, "_run_nsjail_bounded", jail):
         executor._execute_python_nsjail("def evaluate(**kw): return 1", {}, 10)
     jail_args = jail.calls[0]["argv"][: jail.calls[0]["argv"].index("--")]
     assert "-N" not in jail_args
@@ -284,7 +303,7 @@ def test_nsjail_allows_network_only_when_explicitly_enabled(
     monkeypatch.setattr(executor, "JAIL_SCRIPTS_DIR", str(tmp_path))
     monkeypatch.setattr(executor, "_prepare_network", lambda: None)
     jail = Jail(executor)
-    with mock.patch.object(executor.subprocess, "run", jail):
+    with mock.patch.object(executor, "_run_nsjail_bounded", jail):
         executor._execute_python_nsjail("def evaluate(**kw): return 1", {}, 10)
     jail_args = jail.calls[0]["argv"][: jail.calls[0]["argv"].index("--")]
     assert "-N" in jail_args
@@ -304,7 +323,7 @@ def test_nsjail_blocks_user_created_network_namespaces(
     monkeypatch.setattr(executor, "JAIL_SCRIPTS_DIR", str(tmp_path))
     monkeypatch.setattr(executor, "_prepare_network", lambda: None)
     jail = Jail(executor)
-    with mock.patch.object(executor.subprocess, "run", jail):
+    with mock.patch.object(executor, "_run_nsjail_bounded", jail):
         executor._execute_python_nsjail("def evaluate(**kw): return 1", {}, 10)
     jail_args = jail.calls[0]["argv"][: jail.calls[0]["argv"].index("--")]
     assert "--seccomp_string" in jail_args
@@ -320,7 +339,7 @@ def test_nsjail_blocks_user_created_network_namespaces(
 @pytest.mark.parametrize("language", sorted(LAUNCHERS))
 def test_nsjail_runs_apply_namespace_seccomp_policy(executor, language):
     jail = Jail(executor)
-    with mock.patch.object(executor.subprocess, "run", jail):
+    with mock.patch.object(executor, "_run_nsjail_bounded", jail):
         result = run(executor, language, MARKERS[0])
 
     assert result["status"] == "success", result
@@ -340,7 +359,7 @@ def test_nsjail_mounts_writable_tmpfs_and_sets_tmp_cwd_and_env(
     monkeypatch.setenv("TMPDIR", "/host/tmp")
     monkeypatch.setenv("HOST_SECRET", "must-not-leak")
     jail = Jail(executor)
-    with mock.patch.object(executor.subprocess, "run", jail):
+    with mock.patch.object(executor, "_run_nsjail_bounded", jail):
         result = run(executor, language, MARKERS[0])
 
     assert result["status"] == "success", result

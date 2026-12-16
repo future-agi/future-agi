@@ -369,10 +369,9 @@ class JailCommandTests(unittest.TestCase):
         server.NODE_PATH = "/synthetic/node"
         seen = {}
 
-        def fake_run(argv, **kwargs):
+        def fake_run(argv, timeout, *, cwd=None, max_output_bytes=None):
             seen["argv"] = list(argv)
-            kwargs["stdout"].write(b'{"status": "success", "data": {"result": 1.0}}')
-            return SimpleNamespace(returncode=0)
+            return ('{"status": "success", "data": {"result": 1.0}}', "", 0, False)
 
         def write_run_script(script, suffix):
             seen["host_script"] = f"/sandbox/scripts/eval_{'0' * 32}{suffix}"
@@ -385,7 +384,7 @@ class JailCommandTests(unittest.TestCase):
             ),
             mock.patch.object(server.os, "makedirs"),
             mock.patch("builtins.open", mock.mock_open()),
-            mock.patch.object(server.subprocess, "run", side_effect=fake_run),
+            mock.patch.object(server, "_run_nsjail_bounded", side_effect=fake_run),
         ):
             result = run(server)
         self.assertEqual(result["status"], "success")
@@ -550,33 +549,64 @@ class JailOutputTests(unittest.TestCase):
         ).encode()
 
     def run_printing(self, execute, code, printed):
-        """Run code with a fake nsjail whose run prints the given bytes to wherever the
-        server sends its output. Returns the answer and how many bytes of that output
-        the server took in."""
-        sinks = []
+        """Run code with a fake pipe-backed nsjail whose run prints the given bytes.
+        Returns the answer and how many bytes of that output _run_nsjail_bounded read."""
+        import threading
 
-        def nsjail(argv, **kwargs):
-            sink = kwargs.get("stdout")
-            sinks.append(sink)
-            if hasattr(sink, "write"):
-                sink.write(printed)
-                return SimpleNamespace(returncode=0)
-            return SimpleNamespace(stdout=printed.decode(), stderr="", returncode=0)
+        r_out, w_out = os.pipe()
+        r_err, w_err = os.pipe()
+        os.close(w_err)
+
+        def feed():
+            try:
+                view = memoryview(printed)
+                pos = 0
+                while pos < len(view):
+                    pos += os.write(w_out, view[pos : pos + 65536])
+            except BrokenPipeError:
+                pass
+            finally:
+                try:
+                    os.close(w_out)
+                except OSError:
+                    pass
+
+        writer = threading.Thread(target=feed, daemon=True)
+        out_stream = os.fdopen(r_out, "rb", buffering=0)
+        err_stream = os.fdopen(r_err, "rb", buffering=0)
+        proc = SimpleNamespace(
+            pid=0,
+            returncode=0,
+            stdout=out_stream,
+            stderr=err_stream,
+            wait=lambda timeout=None: 0,
+        )
+        read_counts = [0]
+        real_read = self.server.os.read
+
+        def counting_read(fd, n):
+            chunk = real_read(fd, n)
+            if fd == out_stream.fileno():
+                read_counts[0] += len(chunk)
+            return chunk
+
+        def popen(*args, **kwargs):
+            writer.start()
+            return proc
 
         with (
             mock.patch.object(self.server, "_prepare_network", return_value=None),
             mock.patch.object(
                 self.server, "_write_run_script", return_value="/x/eval.py"
             ),
-            mock.patch.object(self.server.tempfile, "TemporaryFile", CountingFile),
-            mock.patch.object(self.server.subprocess, "run", side_effect=nsjail),
+            mock.patch.object(self.server.os, "remove"),
+            mock.patch.object(self.server, "_kill_session"),
+            mock.patch.object(self.server.os, "read", side_effect=counting_read),
+            mock.patch.object(self.server.subprocess, "Popen", side_effect=popen),
         ):
             answer = execute(code, {}, 5)
-        [sink] = sinks
-        if hasattr(sink, "write"):
-            return answer, sink.bytes_read
-        # Through a pipe, the server takes in every byte the run prints.
-        return answer, len(printed)
+        writer.join(timeout=5)
+        return answer, read_counts[0]
 
     def test_a_jailed_runs_output_is_read_up_to_the_limit_only(self):
         answer, taken = self.run_printing(

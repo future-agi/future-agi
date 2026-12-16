@@ -143,19 +143,14 @@ def test_nsjail_does_not_forward_retired_link_setting_or_other_environment(tmp_p
     ):
         executor = load_executor()
 
-        def fake_nsjail(_argv, **kwargs):
-            kwargs["stdout"].write(b'{"status":"success","data":1}')
-            return types.SimpleNamespace(returncode=0)
-
         with (
             mock.patch.object(executor, "prepare_egress"),
             mock.patch.object(executor.os, "makedirs"),
             mock.patch("builtins.open", mock.mock_open()),
             mock.patch.object(executor.os, "remove"),
-            mock.patch.object(
-                executor.subprocess, "run", side_effect=fake_nsjail
-            ) as run,
+            mock.patch.object(executor, "_run_nsjail_bounded") as run,
         ):
+            run.return_value = ('{"status":"success","data":1}', "", 0, False)
             executor._execute_python_nsjail(
                 "def evaluate(**kw): return 1", {"allowed_hosts": ["other.example"]}, 10
             )

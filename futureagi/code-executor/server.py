@@ -67,6 +67,7 @@ import logging
 import os
 import re
 import secrets
+import selectors
 import shutil
 import signal
 import socket
@@ -519,6 +520,24 @@ _NSJAIL_SECCOMP_POLICY = (
 )
 
 
+def _nsjail_command(
+    limits: list, command: list, script_path: str, jail_script: str
+) -> list:
+    """Build an nsjail argv with confinement limits, single-script mounts, and command."""
+    return [
+        NSJAIL_PATH,
+        "-Mo",
+        "-Q",
+        *limits,
+        "--user",
+        str(EVAL_UID),
+        "--group",
+        str(EVAL_UID),
+        *_jail_mounts(script_path, jail_script),
+        "--",
+    ] + command
+
+
 def _jail_mounts(script_path: str, jail_script: str) -> list:
     """nsjail flags for one run's file system. The root is the container's, read only.
     The run gets its own empty /tmp and /dev/shm, a scripts directory that holds only
@@ -561,32 +580,28 @@ def _execute_python_nsjail(code: str, input_data: dict, timeout: int) -> dict:
     jail_script = f"{JAIL_SCRIPTS_DIR}/run.py"
 
     try:
-        cmd = [
-            NSJAIL_PATH,
-            "-Mo",  # Standalone once mode
-            "-Q",  # Really quiet (only fatal logs)
-            "--rlimit_as",
-            "1024",  # 1 GB virtual address space (nltk/numpy/scipy reserve lots of VM)
-            "--rlimit_cpu",
-            str(timeout),  # CPU time limit
-            "--rlimit_fsize",
-            str(_output_limit_mb()),  # File writes: the limit, rounded up to whole MB
-            "--rlimit_nofile",
-            "64",  # Max open files (needs more for network)
-            "--rlimit_nproc",
-            str(FALLBACK_MAX_PROCESSES),
-            "--time_limit",
-            str(timeout),  # Wall clock limit
-            *(
-                ["-N"] if _allow_network_setting() else []
-            ),  # Share ONLY the network protected by prepare_egress.
-            "--user",
-            str(EVAL_UID),
-            "--group",
-            str(EVAL_UID),
-            *_jail_mounts(script_path, jail_script),
-            "--",
-        ] + _network_command([PYTHON_PATH, "-I", jail_script])
+        cmd = _nsjail_command(
+            [
+                "--rlimit_as",
+                "1024",  # 1 GB virtual address space (nltk/numpy/scipy reserve lots of VM)
+                "--rlimit_cpu",
+                str(timeout),  # CPU time limit
+                "--rlimit_fsize",
+                str(_output_limit_mb()),  # File writes: the limit, rounded up to whole MB
+                "--rlimit_nofile",
+                "64",  # Max open files (needs more for network)
+                "--rlimit_nproc",
+                str(FALLBACK_MAX_PROCESSES),
+                "--time_limit",
+                str(timeout),  # Wall clock limit
+                *(
+                    ["-N"] if _allow_network_setting() else []
+                ),  # Share ONLY the network protected by prepare_egress.
+            ],
+            _network_command([PYTHON_PATH, "-I", jail_script]),
+            script_path,
+            jail_script,
+        )
 
         return _run_jail(cmd, timeout, "Exit code")
 
@@ -781,6 +796,86 @@ def _kill_session(pid: int) -> None:
         pass
 
 
+def _run_nsjail_bounded(
+    cmd: list,
+    timeout: int,
+    *,
+    cwd: str | None = None,
+    max_output_bytes: int | None = None,
+) -> tuple[str, str, int, bool]:
+    """Run ``cmd`` draining stdout and stderr under one combined byte budget.
+
+    Stops reading and terminates and reaps the child's process group as soon as
+    ``len(stdout) + len(stderr)`` exceeds ``max_output_bytes`` (defaulting to
+    ``MAX_OUTPUT_BYTES``), or when ``timeout`` expires, so a noisy child cannot
+    exhaust worker memory before collection completes.
+    """
+    budget = MAX_OUTPUT_BYTES if max_output_bytes is None else max_output_bytes
+    proc = subprocess.Popen(
+        cmd,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        cwd=cwd,
+        close_fds=True,
+        start_new_session=True,
+    )
+    assert proc.stdout is not None and proc.stderr is not None
+
+    selector = selectors.DefaultSelector()
+    selector.register(proc.stdout, selectors.EVENT_READ, "stdout")
+    selector.register(proc.stderr, selectors.EVENT_READ, "stderr")
+
+    stdout_chunks: list[bytes] = []
+    stderr_chunks: list[bytes] = []
+    total_bytes = 0
+    overflowed = False
+    deadline = time.monotonic() + timeout
+
+    try:
+        while selector.get_map() and not overflowed:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise subprocess.TimeoutExpired(cmd=cmd, timeout=timeout)
+            events = selector.select(timeout=remaining)
+            if not events:
+                raise subprocess.TimeoutExpired(cmd=cmd, timeout=timeout)
+            for key, _ in events:
+                read_size = min(65536, budget - total_bytes + 1)
+                try:
+                    chunk = os.read(key.fd, read_size)
+                except InterruptedError:
+                    continue
+                if not chunk:
+                    selector.unregister(key.fileobj)
+                    stream = proc.stdout if key.data == "stdout" else proc.stderr
+                    stream.close()
+                    continue
+                total_bytes += len(chunk)
+                if total_bytes > budget:
+                    overflowed = True
+                    break
+                if key.data == "stdout":
+                    stdout_chunks.append(chunk)
+                else:
+                    stderr_chunks.append(chunk)
+
+        if not overflowed:
+            remaining = max(0.0, deadline - time.monotonic())
+            proc.wait(timeout=remaining)
+    finally:
+        selector.close()
+        for stream in (proc.stdout, proc.stderr):
+            if not stream.closed:
+                stream.close()
+        _kill_session(proc.pid)
+        proc.wait()
+
+    stdout = b"".join(stdout_chunks).decode("utf-8", errors="replace")
+    stderr = b"".join(stderr_chunks).decode("utf-8", errors="replace")
+    return stdout, stderr, proc.returncode, overflowed
+
+
 def _read_capped(stream, limit: int) -> str:
     stream.seek(0)
     return stream.read(limit).decode("utf-8", errors="replace")
@@ -791,23 +886,17 @@ def _run_jail(
 ) -> dict:
     """Run one nsjail command and return the run's parsed JSON result.
 
-    The run's output goes to unlinked temp files, so the server reads back at
-    most MAX_OUTPUT_BYTES + 1 bytes of it however much the run prints.
+    Drains stdout and stderr under the combined MAX_OUTPUT_BYTES budget and
+    rejects outputs that hit or exceed MAX_OUTPUT_BYTES (--rlimit_fsize cutoff).
     """
-    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
-        # nsjail ends the run at its own time limit; this one is the backstop.
-        result = subprocess.run(
-            cmd, stdout=out, stderr=err, timeout=timeout + 5, cwd=cwd
-        )
-        stdout = _read_capped(out, MAX_OUTPUT_BYTES + 1).strip()
-        stderr = _read_capped(err, 4096).strip()[:500]
-        printed_bytes = os.fstat(out.fileno()).st_size
-    if not stdout:
-        return _no_output_error(exit_label, result.returncode, stderr)
-    # Both jails' --rlimit_fsize stops a run's output at MAX_OUTPUT_BYTES, rounded
-    # up to whole MB, so output that reaches MAX_OUTPUT_BYTES is cut off or over it.
-    if printed_bytes >= MAX_OUTPUT_BYTES:
+    stdout, stderr, returncode, overflowed = _run_nsjail_bounded(
+        cmd, timeout=timeout + 5, cwd=cwd
+    )
+    if overflowed or len(stdout.encode("utf-8")) >= MAX_OUTPUT_BYTES:
         return {"status": "error", "data": "Output too large"}
+    stdout = stdout.strip()
+    if not stdout:
+        return _no_output_error(exit_label, returncode, stderr.strip()[:500])
     try:
         return json.loads(stdout)
     except json.JSONDecodeError:
@@ -939,32 +1028,28 @@ def _execute_javascript(code: str, input_data: dict, timeout: int) -> dict:
     jail_script = f"{JAIL_SCRIPTS_DIR}/run.js"
 
     try:
-        cmd = [
-            NSJAIL_PATH,
-            "-Mo",
-            "-Q",
-            "--rlimit_as",
-            str(FALLBACK_NODE_AS_MB),  # node needs it to start and use its heap
-            "--rlimit_cpu",
-            str(timeout),
-            "--rlimit_fsize",
-            str(_output_limit_mb()),  # File writes: the limit, rounded up to whole MB
-            "--rlimit_nofile",
-            "64",
-            "--rlimit_nproc",
-            str(FALLBACK_MAX_PROCESSES),
-            "--time_limit",
-            str(timeout),
-            *(
-                ["-N"] if _allow_network_setting() else []
-            ),  # Share ONLY the network protected by prepare_egress.
-            "--user",
-            str(EVAL_UID),
-            "--group",
-            str(EVAL_UID),
-            *_jail_mounts(script_path, jail_script),
-            "--",
-        ] + _network_command([NODE_PATH, "--max-old-space-size=64", jail_script])
+        cmd = _nsjail_command(
+            [
+                "--rlimit_as",
+                str(FALLBACK_NODE_AS_MB),  # node needs it to start and use its heap
+                "--rlimit_cpu",
+                str(timeout),
+                "--rlimit_fsize",
+                str(_output_limit_mb()),  # File writes: the limit, rounded up to whole MB
+                "--rlimit_nofile",
+                "64",
+                "--rlimit_nproc",
+                str(FALLBACK_MAX_PROCESSES),
+                "--time_limit",
+                str(timeout),
+                *(
+                    ["-N"] if _allow_network_setting() else []
+                ),  # Share ONLY the network protected by prepare_egress.
+            ],
+            _network_command([NODE_PATH, "--max-old-space-size=64", jail_script]),
+            script_path,
+            jail_script,
+        )
 
         return _run_jail(cmd, timeout, "Exit", cwd="/tmp")
 
