@@ -2,7 +2,104 @@ import React, { useState } from "react";
 import PropTypes from "prop-types";
 import { Box, ButtonBase, Stack, Typography, useTheme } from "@mui/material";
 import { seriesColor } from "src/theme/data-colors";
-import { metric, shortDay } from "./exploreModel";
+import { deltaText, metric, shortDay } from "./exploreModel";
+
+// "↓ 30 pp vs day before", "same vs day before".
+const changeText = (value, before, unit) =>
+  `${value === before ? "same" : deltaText(value - before, unit)} vs day before`;
+
+/**
+ * The day at the crosshair as a hover card beside it: the date, then each
+ * topic in view with its value (which leads) and its change against the day
+ * before. It flips to the crosshair's left in the chart's right half and
+ * never takes the pointer.
+ */
+function TimelineTip({ day, rows, unit, left }) {
+  const theme = useTheme();
+  return (
+    <Box
+      aria-hidden="true"
+      data-testid="topic-timeline-tip"
+      sx={{
+        position: "absolute",
+        top: 0,
+        left: `${left}%`,
+        transform:
+          left > 55 ? "translateX(calc(-100% - 12px))" : "translateX(12px)",
+        zIndex: 2,
+        pointerEvents: "none",
+        minWidth: 180,
+        maxWidth: 320,
+        p: 1.5,
+        borderRadius: "8px",
+        bgcolor: "background.paper",
+        border: "1px solid",
+        borderColor: theme.palette.border?.default || "divider",
+        boxShadow: theme.customShadows?.dropdown,
+      }}
+    >
+      <Typography
+        variant="s1"
+        sx={{ display: "block", fontWeight: 600, mb: 0.5 }}
+      >
+        {shortDay(day)}
+      </Typography>
+      <Stack spacing={0.5}>
+        {rows.map(({ id, name, color, value, before }) => (
+          <Stack key={id} direction="row" alignItems="center" spacing={0.75}>
+            <Box
+              component="span"
+              sx={{
+                width: 12,
+                height: 2,
+                borderRadius: 1,
+                bgcolor: color,
+                flexShrink: 0,
+              }}
+            />
+            <Typography
+              variant="s1"
+              color="text.secondary"
+              noWrap
+              sx={{ flexGrow: 1, minWidth: 0 }}
+            >
+              {name}
+            </Typography>
+            <Typography
+              variant="s1"
+              sx={{
+                fontWeight: 600,
+                fontVariantNumeric: "tabular-nums",
+                pl: 1,
+              }}
+            >
+              {metric(value, unit)}
+            </Typography>
+            {Number.isFinite(value) && Number.isFinite(before) && (
+              <Typography
+                variant="s3"
+                color="text.secondary"
+                sx={{
+                  fontVariantNumeric: "tabular-nums",
+                  whiteSpace: "nowrap",
+                }}
+              >
+                {changeText(value, before, unit)}
+              </Typography>
+            )}
+          </Stack>
+        ))}
+      </Stack>
+    </Box>
+  );
+}
+
+TimelineTip.propTypes = {
+  day: PropTypes.string.isRequired,
+  rows: PropTypes.array.isRequired,
+  unit: PropTypes.string,
+  left: PropTypes.number.isRequired,
+};
 
 // Keep the visual comparison readable even with hundreds of taxonomy rows.
 // The full daily table, and its individual topic links, stay below.
@@ -125,6 +222,10 @@ export default function TopicTimeline({ topics, measure }) {
               ),
             );
           }}
+          // The card goes with the pointer or the focus; the legend then
+          // reads the last day again.
+          onPointerLeave={() => setIndex(null)}
+          onBlur={() => setIndex(null)}
           onKeyDown={(event) => {
             const next = {
               ArrowLeft: at - 1,
@@ -217,6 +318,22 @@ export default function TopicTimeline({ topics, measure }) {
                   }}
                 />
               ),
+          )}
+          {index != null && (
+            <TimelineTip
+              day={days[at]}
+              unit={unit}
+              left={x(at)}
+              rows={series
+                .filter(({ topic }) => !focus || focus === topic.id)
+                .map(({ topic, color, values }) => ({
+                  id: topic.id,
+                  name: topic.name,
+                  color,
+                  value: values[at],
+                  before: at > 0 ? values[at - 1] : undefined,
+                }))}
+            />
           )}
         </Box>
       </Box>
