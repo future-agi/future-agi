@@ -1372,3 +1372,16 @@ urlpatterns = [
         name="experiments-v2-feedback-submit",
     ),
 ]
+
+# Dataset collaboration reads: audit history and row activity.
+from model_hub.views.dataset_audit import DatasetAuditView  # noqa: E402
+from model_hub.views.row_activity import RowActivityView  # noqa: E402
+
+urlpatterns += [
+    path("audit/", DatasetAuditView.as_view(), name="dataset-audit"),
+    path(
+        "datasets/<uuid:dataset_id>/rows/<uuid:row_id>/activity/",
+        RowActivityView.as_view(),
+        name="dataset-row-activity",
+    ),
+]
