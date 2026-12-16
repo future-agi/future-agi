@@ -29,9 +29,10 @@ import {
 // The line without the change moved too when, the same way as the number,
 // it moved past its own likely range, at least this share of the change,
 // and at least DRIFT_POINTS points for a rate or DRIFT_SHARE of the level
-// before for anything else: something both groups share moved. Before the
-// change every session was without it, so the project's level before is
-// that group's own.
+// before for anything else: something both groups share moved. The
+// project's level before is that group's own only when every session
+// before was without the change: when the change landed in the onset's own
+// hour or day, or the one before it. Otherwise nothing is flagged.
 const DRIFT_PART = 0.15;
 const DRIFT_POINTS = 3;
 const DRIFT_SHARE = 0.05;
@@ -43,9 +44,14 @@ const DRIFT_SHARE = 0.05;
  * checked: refund_lookup slower, Nov 25."), or null. The open leads are the
  * waterfall's, with their lanes' words.
  */
-function sharedDrift(result, line) {
+function sharedDrift(result, line, landedNear) {
   const change = changeOf(result);
-  if (!change || !isNumber(line?.value) || line.role !== "without") {
+  if (
+    !landedNear ||
+    !change ||
+    !isNumber(line?.value) ||
+    line.role !== "without"
+  ) {
     return null;
   }
   const moved = line.value - change.before;
@@ -559,9 +565,16 @@ export function forkChartModel(
       },
     );
   }
-  // The line without the change that moved too carries the flag.
+  // The line without the change that moved too carries the flag, when the
+  // change landed no earlier than the bucket before the onset's.
+  const step = daily ? DAY_MS : HOUR_MS;
+  const landed = timeOf(event?.at);
+  const landedNear =
+    found !== null &&
+    landed !== null &&
+    landed >= Math.floor(found / step) * step - step;
   forkLines.forEach((line, index) => {
-    const drift = sharedDrift(result, line);
+    const drift = sharedDrift(result, line, landedNear);
     if (drift) forkLines[index] = { ...line, drift };
   });
   let band = null;

@@ -1513,13 +1513,25 @@ describe("the headline", () => {
     ).toBe("Prompt v2.4 · explains 100%");
   });
 
-  it("words normal ups and downs as the design does", () => {
-    expect(headlineOf(verdict("noise", "Not a real change"))).toEqual({
+  it("words normal ups and downs as the design does, when the run read a range", () => {
+    const band = { normal_band: { lo: 80, hi: 95, method: "before_change" } };
+    const none = { normal_band: { lo: null, hi: null, method: "none" } };
+    const noise = (headline, change) => ({
+      ...verdict("noise", headline),
+      change,
+    });
+    expect(headlineOf(noise("Not a real change", band))).toEqual({
       text: "Inside the normal range",
       points: null,
     });
+    // With no range read, nothing says it is inside one.
+    for (const change of [undefined, none]) {
+      expect(headlineOf(noise("Not a real change", change)).text).toBe(
+        "Not a real change",
+      );
+    }
     // A last point outside the range keeps the server's words.
-    expect(headlineOf(verdict("noise", "Not a lasting change")).text).toBe(
+    expect(headlineOf(noise("Not a lasting change", band)).text).toBe(
       "Not a lasting change",
     );
   });

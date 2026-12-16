@@ -1253,7 +1253,16 @@ function togetherAmount(result) {
 // words it, or null to keep the server's.
 function designHeadline(result, text, bucket) {
   const kind = result?.verdict?.kind;
-  if (kind === "noise" && text === NOISE_HEADLINE) return INSIDE_RANGE;
+  // Only a run that read a normal range can say the number sits inside it.
+  const band = result?.change?.normal_band;
+  if (
+    kind === "noise" &&
+    text === NOISE_HEADLINE &&
+    isNumber(band?.lo) &&
+    isNumber(band?.hi)
+  ) {
+    return INSIDE_RANGE;
+  }
   if ((kind === "unknown" || kind === "timing") && text === NOT_SURE) {
     // Changes that fit by timing only: no same-days comparison read them.
     const unread = (event) => !comparisonFor(result, event?.id);

@@ -652,6 +652,17 @@ describe("ForkChart", () => {
       ],
     };
     expect(forkChartModel(result).forkLines[1].drift.glyph).toBe("↓");
+    // A change that landed days before the onset had sessions before it
+    // too, so the level before is not the group's own: nothing is flagged.
+    const early = {
+      ...result,
+      events: result.events.map((event) =>
+        event.id === PROMPT_EVENT
+          ? { ...event, at: "2026-11-22T22:10:00+00:00" }
+          : event,
+      ),
+    };
+    expect(forkChartModel(early).forkLines[1].drift).toBeUndefined();
     // Inside its own range, or the other way, it is not flagged.
     expect(
       forkChartModel(withoutAt(80, 13)).forkLines[1].drift,
