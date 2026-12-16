@@ -300,7 +300,7 @@ class RehearsalDriverTests(unittest.TestCase):
         driver.app_python=mock.Mock()
         registry=rehearsal.load_high_volume_registry()
         reviewed=(shipping.USAGE_REFERENCE_MODELS.keys() | shipping.TRACE_REFERENCE_MODELS.keys()
-                  | shipping.ERROR_FEED_REFERENCE_MODELS.keys() | shipping.EVAL_TASK_REFERENCE_MODELS.keys()
+                  | shipping.ERROR_FEED_REFERENCE_MODELS.keys() | shipping.EVAL_TASK_REFERENCE_MODELS.keys() | shipping.CELL_REFERENCE_MODELS.keys()
                   | shipping.INVESTIGATION_REFERENCE_MODELS.keys() | shipping.APPEND_ONLY_MODELS
                   | {('simulate','CallExecutionSnapshot'),('simulate','TestExecution'),('simulate','CallExecution')})
         unavailable=[r for r in registry if r['database']!='postgres'
@@ -338,6 +338,8 @@ class RehearsalDriverTests(unittest.TestCase):
         self.assertEqual(inventory['scripts/update_rehearsal_call_snapshot_reference.py'],hashlib.sha256(Path(snapshot_reference.__file__).read_bytes()).hexdigest())
         from scripts import update_rehearsal_test_execution_reference as execution_reference
         self.assertEqual(inventory['scripts/update_rehearsal_test_execution_reference.py'],hashlib.sha256(Path(execution_reference.__file__).read_bytes()).hexdigest())
+        from scripts import update_rehearsal_cell_reference as cell_reference
+        self.assertEqual(inventory['scripts/update_rehearsal_cell_reference.py'],hashlib.sha256(Path(cell_reference.__file__).read_bytes()).hexdigest())
 
     def test_failure_counts_are_only_completed_assertions_not_an_adapter_verdict(self):
         class IncompleteExecutor:
