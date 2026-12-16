@@ -39,11 +39,11 @@ class AgentccWebhookViewSet(
     _gm = GeneralMethods()
 
     def get_permissions(self):
-        permission_classes = list(self.permission_classes)
+        permissions = list(super().get_permissions())
         request = getattr(self, "request", None)
         if request is not None and request.method not in SAFE_METHODS:
-            permission_classes.append(RefusesSupportSession)
-        return [permission() for permission in permission_classes]
+            permissions.append(RefusesSupportSession())
+        return permissions
 
     def list(self, request, *args, **kwargs):
         try:
@@ -212,11 +212,11 @@ class AgentccWebhookEventViewSet(
     _gm = GeneralMethods()
 
     def get_permissions(self):
-        permission_classes = list(self.permission_classes)
+        permissions = list(super().get_permissions())
         request = getattr(self, "request", None)
         if request is not None and request.method not in SAFE_METHODS:
-            permission_classes.append(RefusesSupportSession)
-        return [permission() for permission in permission_classes]
+            permissions.append(RefusesSupportSession())
+        return permissions
 
     def get_queryset(self):
         qs = super().get_queryset()
