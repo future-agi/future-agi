@@ -442,9 +442,9 @@ describe("Share", () => {
       cause: { id: "3f1c9a52-0000-4000-8000-000000000024", version: "v2.4" },
       restore: { id: "r1", version: "v2.3", is_default: false },
     };
-    expect(
-      shareLines(explanation({ prompt_restore: plan }), LINK)[1],
-    ).toBe(`${SENTENCE} Restoring v2.3 should bring it near 91%. Likely.`);
+    expect(shareLines(explanation({ prompt_restore: plan }), LINK)[1]).toBe(
+      `${SENTENCE} Restoring v2.3 should bring it near 91%. Likely.`,
+    );
     // Once restored, there is nothing left to bring back.
     const done = { ...plan, restore: { ...plan.restore, is_default: true } };
     expect(shareLines(explanation({ prompt_restore: done }), LINK)[1]).toBe(

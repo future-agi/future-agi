@@ -15,6 +15,7 @@ import { PairedBars } from "./ChipPopover";
 import DoseChart from "./DoseChart";
 import ModelTable from "./ModelTable";
 import PromptDiff from "./PromptDiff";
+import { flashSx, useLeadFocus } from "./leadFocus";
 import { LANE_ICON, formatPart, formatSpan, sourceTip } from "./whyApi";
 
 // One row per measured part under the waterfall: the change's icon, name
@@ -121,7 +122,7 @@ ReleaseNotes.propTypes = {
   ).isRequired,
 };
 
-function CauseRow({ row, unit, digits, delta, worse }) {
+function CauseRow({ row, unit, digits, delta, worse, focus = null }) {
   const [open, setOpen] = useState(false);
   const bodyId = useId();
   const diff = row.diff ?? [];
@@ -135,6 +136,12 @@ function CauseRow({ row, unit, digits, delta, worse }) {
     Boolean(table) ||
     notes.length > 0 ||
     !!dose;
+  const { ref, flash } = useLeadFocus(
+    focus,
+    row.eventIds ?? (row.eventId ? [row.eventId] : []),
+    setOpen,
+    expandable,
+  );
   const lane = row.lanes[0];
   const tip = sourceTip(row.lanes, row.at, row.until);
   const when = formatSpan(row.at, row.until);
@@ -163,10 +170,16 @@ function CauseRow({ row, unit, digits, delta, worse }) {
   );
   return (
     <Box
+      ref={ref}
       data-testid="why-cause-row"
       data-event={row.eventId ?? undefined}
       data-open={expandable && open ? "true" : undefined}
-      sx={{ borderBottom: "1px solid", borderColor: "divider" }}
+      data-flash={flash ? "true" : undefined}
+      sx={{
+        borderBottom: "1px solid",
+        borderColor: "divider",
+        ...flashSx(flash),
+      }}
     >
       <Stack
         direction="row"
@@ -295,6 +308,7 @@ CauseRow.propTypes = {
   digits: PropTypes.number,
   delta: PropTypes.number,
   worse: PropTypes.bool,
+  focus: PropTypes.object,
 };
 
 export default function CauseRows({
@@ -303,6 +317,7 @@ export default function CauseRows({
   digits = 0,
   delta = 0,
   worse = null,
+  focus = null,
 }) {
   if (!rows.length) return null;
   return (
@@ -315,6 +330,7 @@ export default function CauseRows({
           digits={digits}
           delta={delta}
           worse={worse}
+          focus={focus}
         />
       ))}
     </Box>
@@ -346,4 +362,9 @@ CauseRows.propTypes = {
   /** The whole change, which way the parts pull. */
   delta: PropTypes.number,
   worse: PropTypes.bool,
+  /**
+   * `{ eventId, n }`: the change a strip chip was double-clicked on; its
+   * row opens, scrolls into view and is highlighted.
+   */
+  focus: PropTypes.shape({ eventId: PropTypes.string, n: PropTypes.number }),
 };

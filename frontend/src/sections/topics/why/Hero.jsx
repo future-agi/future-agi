@@ -130,6 +130,7 @@ export default function Hero({
   marked = false,
   openLane = null,
   onOpenChip,
+  onFocusLead,
   transition,
   onTransition,
   releases,
@@ -166,6 +167,7 @@ export default function Hero({
       worse={worse}
       openLane={openLane}
       onOpen={onOpenChip}
+      onFocusLead={onFocusLead}
     />
   );
   return (
@@ -287,6 +289,8 @@ Hero.propTypes = {
   /** The lane whose popover is open, if any. */
   openLane: PropTypes.string,
   onOpenChip: PropTypes.func,
+  /** (source) when a strip chip is double-clicked: jump to its row. */
+  onFocusLead: PropTypes.func,
   /** The project's releases in the window, drawn on the chart. */
   releases: PropTypes.array,
   /**

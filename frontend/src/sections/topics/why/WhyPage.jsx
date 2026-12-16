@@ -56,7 +56,7 @@ import MarkExpectedButton from "./MarkExpectedButton";
 import MethodPopover, { METHOD_TITLE } from "./MethodPopover";
 import ReleaseMarkerDrawer from "./ReleaseMarkerDrawer";
 import RestorePromptDrawer, { useCanEditPrompts } from "./RestorePromptDrawer";
-import RevertEvalDialog, { REVERT_LABEL } from "./RevertEvalDialog";
+import RevertEvalDialog from "./RevertEvalDialog";
 import RuledOut from "./RuledOut";
 import SaveExplanationButton from "./SaveExplanationButton";
 import VerdictAction from "./VerdictAction";
@@ -576,7 +576,7 @@ function PageMenu({
             <ListItemIcon>
               <Iconify icon="solar:restart-linear" width={16} />
             </ListItemIcon>
-            {REVERT_LABEL}
+            Revert eval
           </MenuItem>
         )}
         {/* After the first item, which takes the menu's focus. */}
@@ -947,6 +947,7 @@ function CausedSection({
   label = "",
   lowerWorse = null,
   onOpenLead,
+  focus = null,
 }) {
   const model = useMemo(() => waterfallModel(result), [result]);
   const rows = causeRows(result, model, explanation?.request, label);
@@ -984,12 +985,14 @@ function CausedSection({
         digits={model?.partDecimals}
         delta={model?.delta}
         worse={worse}
+        focus={focus}
       />
       <RuledOut
         rows={ruled}
         unit={unitOf(result)}
         lowerWorse={lowerWorse}
         result={result}
+        focus={focus}
       />
     </Section>
   );
@@ -1009,6 +1012,8 @@ CausedSection.propTypes = {
   /** Which side of the measure is worse, for the grid's tint. */
   lowerWorse: PropTypes.bool,
   onOpenLead: PropTypes.func,
+  /** `{ eventId, n }`: the change a strip chip jumped to. */
+  focus: PropTypes.object,
 };
 
 // Read refusals a cached answer gives way to: no licence, no access, or not
@@ -1125,6 +1130,20 @@ export default function WhyPage() {
   const restoreOpen = openRestore === shown;
   // The explanation the eval's revert was opened on, or null while closed.
   const [openRevert, setOpenRevert] = useState(null);
+  // The change a strip chip was last double-clicked on, `{ shown, eventId,
+  // n }`: its row under the waterfall opens and scrolls into view.
+  const [leadFocus, setLeadFocus] = useState(null);
+  const focusLead = useCallback(
+    (source) => {
+      setChip(null);
+      setLeadFocus((last) => ({
+        shown,
+        eventId: source.eventId,
+        n: (last?.n ?? 0) + 1,
+      }));
+    },
+    [shown],
+  );
   // Closed for good once the page moves on, so coming back does not reopen
   // them.
   useEffect(() => {
@@ -1437,6 +1456,7 @@ export default function WhyPage() {
             selectedSource?.lane ?? (markerFrom === "chip" ? "agent" : null)
           }
           onOpenChip={openChip}
+          onFocusLead={focusLead}
           releases={releases}
           actions={heroActions}
         />
@@ -1463,6 +1483,7 @@ export default function WhyPage() {
         label={metricLabel(explanation)}
         lowerWorse={lowerIsWorse(explanation.request)}
         onOpenLead={openLead}
+        focus={leadFocus?.shown === shown ? leadFocus : null}
       />
       <WhereItDropped
         // A split picked on one explanation does not carry to the next. No

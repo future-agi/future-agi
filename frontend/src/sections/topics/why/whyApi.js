@@ -399,23 +399,24 @@ export function howChecks(result) {
 export function checkedFooter(explanation) {
   const result = explanation?.result;
   if (!Array.isArray(result?.sources) || !result.sources.length) return "";
-  const read = stripSources(result).filter(
-    (source) => source.state !== STATE.NOT_CONNECTED,
-  ).length;
+  const isRead = (source) => source.state !== STATE.NOT_CONNECTED;
+  const read = stripSources(result).filter(isRead).length;
   const events = Array.isArray(result?.events) ? result.events.length : 0;
-  const window = explanation?.request?.window ?? {};
-  const start = timeOf(window.start);
-  const end = timeOf(window.end);
+  const range = explanation?.request?.window ?? {};
+  const start = timeOf(range.start);
+  const end = timeOf(range.end);
   const days =
     start !== null && end !== null && end > start
       ? Math.round((end - start) / (24 * HOUR_MS))
       : null;
+  const plural = (n) => (n === 1 ? "" : "s");
+  const span = days ? ` in ${days} day${plural(days)}` : "";
   const parts = [
-    `${read} source${read === 1 ? "" : "s"} checked`,
-    `${events} change${events === 1 ? "" : "s"}${days ? ` in ${days} day${days === 1 ? "" : "s"}` : ""}`,
+    `${read} source${plural(read)} checked`,
+    `${events} change${plural(events)}${span}`,
   ];
   if (result?.verdict?.kind !== "noise" && changeOf(result)) {
-    const near = timingFits(result, window.bucket).length;
+    const near = timingFits(result, range.bucket).length;
     parts.push(`${near} near when it started`);
   }
   return `${parts.join(" · ")}.`;
@@ -2180,6 +2181,8 @@ export function causeRows(
         label: column.label,
         lanes: column.lanes,
         eventId,
+        // Every change the row stands for, so a strip chip can find it.
+        eventIds: column.eventIds,
         at: landed.at,
         until: landed.until,
         shown: column.shown,

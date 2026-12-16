@@ -29,13 +29,9 @@ import axios from "src/utils/axios";
 import { closeSnackbar, enqueueSnackbar } from "src/components/snackbar";
 import { AuthContext } from "src/auth/context/jwt/auth-context";
 import { Events, trackEvent } from "src/utils/Mixpanel";
-import SaveExplanationButton, {
-  SAVED_TIP,
-  SAVE_TIP,
-  VIEWER_CANT_SAVE,
-} from "../SaveExplanationButton";
+import SaveExplanationButton from "../SaveExplanationButton";
 import { whyKeys } from "../whyApi";
-import { whyListKeys } from "../whyList";
+import { SAVED_TIP, SAVE_TIP, VIEWER_CANT_SAVE, whyListKeys } from "../whyList";
 import { explanation } from "./whyFixtures";
 
 const theme = createTheme({ palette: palette("light") });

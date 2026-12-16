@@ -9,31 +9,20 @@ import { paths } from "src/routes/paths";
 import { Events, trackEvent } from "src/utils/Mixpanel";
 import { actionErrorMessage } from "src/sections/projects/requestErrors";
 import { useCanStartRuns } from "src/sections/projects/runPermission";
+import { saveExplanation, unsaveExplanation, whyKeys } from "./whyApi";
 import {
-  formatWhen,
-  saveExplanation,
-  unsaveExplanation,
-  whyKeys,
-} from "./whyApi";
-import { whyListKeys } from "./whyList";
+  SAVED_TIP,
+  SAVE_TIP,
+  VIEWER_CANT_SAVE,
+  savedToast,
+  whyListKeys,
+} from "./whyList";
 
 // Save: keeps a completed explanation in What changed this week, past the
 // newest ones, with a Saved mark on its card. Clicking "Saved" stops
 // keeping it there. Saving changes nothing in the explanation itself. The
-// toast after a save has "Open", which goes to that list.
-
-export const SAVE_TIP = "Keep in What changed this week";
-// Once saved, the tooltip says what a click does now.
-export const SAVED_TIP = "Saved in What changed this week. Click to remove it.";
-export const VIEWER_CANT_SAVE = "Viewers can read this but can't save it.";
-
-/** The toast once saved: where it went, and when its numbers are from. */
-export function savedToast(explanation) {
-  const asOf = formatWhen(explanation?.snapshot_at);
-  return asOf
-    ? `Saved to What changed this week. Numbers as of ${asOf}.`
-    : "Saved to What changed this week.";
-}
+// toast after a save has "Open", which goes to that list. Its words live in
+// whyList.js, so this file exports only the button.
 
 export default function SaveExplanationButton({
   explanation,

@@ -127,6 +127,7 @@ import {
   ALL_STATES_SOURCES,
   BASELINE_SOURCE,
   PROMPT_EVENT,
+  breakdownExplanation,
   comparedExplanation,
   explanation,
   scopedExplanation,
@@ -2876,6 +2877,58 @@ describe("Share", () => {
     state.query = loaded(explanation({ status: "running" }));
     renderPage();
     expect(screen.queryByRole("button", { name: "Share" })).toBeNull();
+  });
+});
+
+describe("A strip chip's way to its change", () => {
+  it("jumps to the change's row under the waterfall on a double click", () => {
+    state.query = loaded(breakdownExplanation());
+    renderPage();
+    const row = screen
+      .getAllByTestId("why-cause-row")
+      .find((item) => item.getAttribute("data-event") === PROMPT_EVENT);
+    expect(row).not.toHaveAttribute("data-open");
+    const chip = chipOf("prompt");
+    fireEvent.click(chip);
+    fireEvent.click(chip);
+    fireEvent.doubleClick(chip);
+    // The popover the clicks opened gives way to the row, which opens and
+    // is highlighted.
+    expect(screen.queryByTestId("why-chip-popover")).toBeNull();
+    expect(row).toHaveAttribute("data-open", "true");
+    expect(row).toHaveAttribute("data-flash", "true");
+    expect(within(row).getByTestId("why-cause-name")).toHaveFocus();
+  });
+
+  it("opens the prompt version in Prompts from its popover", () => {
+    state.promptVersion = {
+      data: {
+        id: "3f1c9a52-0000-4000-8000-000000000024",
+        template_version: "v2.4",
+        original_template: "9a0b1c2d-0000-4000-8000-000000000007",
+      },
+      isPending: false,
+      isError: false,
+    };
+    renderPage();
+    fireEvent.click(chipOf("prompt"));
+    const popover = screen.getByTestId("why-chip-popover");
+    const open = within(popover).getByRole("link", { name: "Open in Prompts" });
+    expect(open).toHaveAttribute(
+      "href",
+      "/dashboard/workbench/create/9a0b1c2d-0000-4000-8000-000000000007",
+    );
+    fireEvent.click(open);
+    expect(
+      screen.getByText("prompt template 9a0b1c2d-0000-4000-8000-000000000007"),
+    ).toBeInTheDocument();
+  });
+
+  it("offers no link for a change no page holds", () => {
+    renderPage();
+    fireEvent.click(chipOf("model"));
+    const popover = screen.getByTestId("why-chip-popover");
+    expect(within(popover).queryByRole("link")).toBeNull();
   });
 });
 

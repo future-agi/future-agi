@@ -407,9 +407,9 @@ describe("primaryAction", () => {
     for (const family of [null, "agent", "measurement", "users"]) {
       const overlap = noCause("overlap", { family });
       expect(primaryAction(overlap, { worse: false })).toBeNull();
-      expect(
-        primaryAction(overlap, { worse: false, built: every })?.id,
-      ).toBe(ACTION.REPLAY);
+      expect(primaryAction(overlap, { worse: false, built: every })?.id).toBe(
+        ACTION.REPLAY,
+      );
     }
   });
 
@@ -925,7 +925,11 @@ describe("howChecks", () => {
       howChecks({
         verdict: { kind: "eval_changed" },
         checks: [
-          { id: "same_days", label: "Re-scored old sessions", state: "not_run" },
+          {
+            id: "same_days",
+            label: "Re-scored old sessions",
+            state: "not_run",
+          },
         ],
       }),
     ).toEqual([
@@ -1531,7 +1535,9 @@ describe("the headline", () => {
       ).text;
     // The prompt landed ten minutes after the onset's hour began; the model
     // a day and a half later.
-    expect(unsure(base.events)).toBe("Not sure yet · 1 change fits by timing");
+    expect(unsure(base.events)).toBe(
+      "Not sure yet · 1 change fits by timing",
+    );
     const early = { ...base.events[1], id: "m0", at: "2026-11-22T09:00:00Z" };
     expect(unsure([...base.events, early])).toBe(
       "Not sure yet · 2 changes fit by timing",

@@ -7,6 +7,7 @@ import {
   CONFIDENCE,
   CONFIDENCE_WORD,
   OPEN_STATUSES,
+  formatWhen,
   metricLabel,
   questionOf,
   shouldRetry,
@@ -337,6 +338,22 @@ export function runBadge(row) {
   if (row?.status === "running") return { status: "running", label: "Running" };
   if (row?.status === "failed") return { status: "failed", label: "Failed" };
   return null;
+}
+
+// ---------------------------------------------------------------- save
+
+// The Save button's words, as it says them.
+export const SAVE_TIP = "Keep in What changed this week";
+// Once saved, the tooltip says what a click does now.
+export const SAVED_TIP = "Saved in What changed this week. Click to remove it.";
+export const VIEWER_CANT_SAVE = "Viewers can read this but can't save it.";
+
+/** The toast once saved: where it went, and when its numbers are from. */
+export function savedToast(explanation) {
+  const asOf = formatWhen(explanation?.snapshot_at);
+  return asOf
+    ? `Saved to What changed this week. Numbers as of ${asOf}.`
+    : "Saved to What changed this week.";
 }
 
 // ---------------------------------------------------------------- share

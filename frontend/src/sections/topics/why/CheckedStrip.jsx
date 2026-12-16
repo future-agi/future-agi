@@ -148,6 +148,7 @@ export default function CheckedStrip({
   worse = null,
   openLane = null,
   onOpen,
+  onFocusLead,
 }) {
   const groups = groupSources(sources);
   return (
@@ -203,6 +204,13 @@ export default function CheckedStrip({
                     icon={<StateGlyph state={source.state} worse={worse} />}
                     label={LANE_WORD[source.lane]}
                     onClick={(event) => onOpen?.(source, event.currentTarget)}
+                    // A double click jumps to the change's row under the
+                    // waterfall.
+                    onDoubleClick={
+                      source.eventId && onFocusLead
+                        ? () => onFocusLead(source)
+                        : undefined
+                    }
                     sx={{
                       bgcolor: unconnected ? "transparent" : "background.muted",
                       borderStyle: unconnected ? "dashed" : undefined,
@@ -247,4 +255,6 @@ CheckedStrip.propTypes = {
   openLane: PropTypes.string,
   /** (source, anchorElement) when a chip is clicked. */
   onOpen: PropTypes.func,
+  /** (source) when a chip with a change is double-clicked. */
+  onFocusLead: PropTypes.func,
 };

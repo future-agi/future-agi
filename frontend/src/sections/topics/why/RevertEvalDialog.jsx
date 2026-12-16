@@ -11,14 +11,12 @@ import { revertEval } from "./whyApi";
 // change, from now on, and past scores stay as they are. The confirmation
 // says where it lands first.
 
-export const REVERT_LABEL = "Revert eval";
-
-export function revertContent(name) {
+function revertContent(name) {
   return `Lands in Evals › ${name}. Scoring goes back to the earlier version from now on. Past scores stay as they are.`;
 }
 
 // The toast once the server has pinned the earlier version.
-export function revertedToast(done) {
+function revertedToast(done) {
   if (done?.version && done?.lands) {
     return `Scoring went back to ${done.version} in ${done.lands}. Past scores stay as they are.`;
   }
