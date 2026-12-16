@@ -110,6 +110,8 @@ def _seed(organization, workspace, **options) -> str:
     options.setdefault("scale", SCALE)
     options.setdefault("end", _end())
     options.setdefault("span_units", SPAN_UNITS)
+    # The map's vectors and layout are covered in test_seed_insights_demo.
+    options.setdefault("map_units", 0)
     call_command(
         "seed_insights_demo",
         org_id=str(organization.id),

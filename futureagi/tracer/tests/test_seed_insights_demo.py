@@ -2,6 +2,7 @@
 saved explanation and the report all read the seeded story back, and a reset
 rebuilds the same rows without touching anything else."""
 
+import math
 import re
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -22,6 +23,8 @@ from tracer.models.topics import (
     Topic,
     TopicAssignment,
     TopicConfig,
+    TopicMapLayout,
+    TopicMapPoint,
     TopicSessionFact,
 )
 from tracer.models.why import ChangeMarker, WhyExplanation
@@ -52,11 +55,14 @@ def _fresh_cache():
 
 def _run(organization, workspace, **options) -> str:
     """Runs the seed. Without ``span_units`` it writes no spans, so these
-    cases need no ClickHouse (``test_seed_insights_demo_spans`` covers it)."""
+    cases need no ClickHouse (``test_seed_insights_demo_spans`` covers it);
+    without ``map_units`` it writes no map vectors and lays out no map (the
+    map cases below ask for them)."""
     out = StringIO()
     options.setdefault("scale", SMALL_SCALE)
     options.setdefault("end", _end())
     options.setdefault("span_units", 0)
+    options.setdefault("map_units", 0)
     call_command(
         "seed_insights_demo",
         org_id=str(organization.id),
@@ -609,6 +615,7 @@ def test_email_finds_the_organization_and_its_default_workspace(
         scale=SMALL_SCALE,
         end=_end(),
         span_units=0,
+        map_units=0,
         stdout=out,
     )
     project = _project(organization, workspace)
@@ -631,6 +638,10 @@ def test_scope_and_scale_are_checked(organization, workspace):
         )
     with pytest.raises(CommandError, match="--end"):
         _run(organization, workspace, end="not a time")
+    with pytest.raises(CommandError, match="--map-units"):
+        _run(organization, workspace, map_units=seed.MAX_MAP_UNITS + 1)
+    with pytest.raises(CommandError, match="--map-units"):
+        _run(organization, workspace, map_units=-1)
     assert not Project._base_manager.filter(
         pk=seed.project_id(organization.id, workspace.id, "support")
     ).exists()
@@ -673,3 +684,257 @@ def test_the_explanation_takes_the_id_the_live_read_gives_its_cause(
     assert old not in explanation.result["comparisons"]
     # A second run finds the ids already agree and changes nothing.
     assert seed.align_cause(project, prompt) == ""
+
+
+# ── The conversation map ────────────────────────────────────────────────────
+MAP_UNITS = 300
+
+
+def _cos(a, b) -> float:
+    return sum(x * y for x, y in zip(a, b, strict=True))
+
+
+def _pairs(vectors) -> float:
+    """The mean cosine of every pair."""
+    found = [_cos(a, b) for n, a in enumerate(vectors) for b in vectors[n + 1 :]]
+    return sum(found) / len(found)
+
+
+def _within_and_across(groups: dict) -> tuple[float, float]:
+    """(mean cosine of pairs inside a group, mean cosine of pairs across
+    two groups)."""
+    within = [_pairs(vectors) for vectors in groups.values()]
+    keys = sorted(groups)
+    across = [
+        _cos(a, b)
+        for n, key in enumerate(keys)
+        for other in keys[n + 1 :]
+        for a in groups[key]
+        for b in groups[other]
+    ]
+    return sum(within) / len(within), sum(across) / len(across)
+
+
+def test_what_the_ai_did_follows_the_designed_rules():
+    support, coding, voice = (
+        seed.DID_SPECS[key] for key in ("support", "coding", "voice")
+    )
+    pick = support.pick
+    assert pick("refund-status", "tool-failed", "unresolved") == "said-done-pending"
+    assert pick("track-order", "timeout", "partial") == "retry-done"
+    assert pick("cancel-sub", "repeated", "unresolved") == "discount-loop"
+    assert pick("cancel-sub", "", "resolved") == "kb-answer"
+    assert pick("login", "wrong-policy", "unresolved") == "old-policy"
+    # A falls-short topic with no group of its own stays in Other.
+    assert pick("login", "other", "unresolved") == ""
+    assert pick("promo-code", "", "escalated") == "handoff-1"
+    assert pick("refund-status", "", "resolved") == "lookup-answer"
+    assert pick("product-questions", "", "resolved") == "kb-answer"
+    assert coding.pick("explain", "", "resolved") == "explain-only"
+    assert coding.pick("fix-test", "fake-api", "unresolved") == "made-up-api"
+    assert coding.pick("fix-test", "", "escalated") == "handed-back"
+    assert voice.pick("book", "", "resolved") == "calendar-booked"
+    assert voice.pick("hours", "misheard", "partial") == "readback-no"
+    assert support.said("said-done-pending", 3) == (
+        "it said it was refunded but the tool said pending"
+    )
+    assert support.name("") == "Other"
+    # Every group a rule can pick has a name of its own.
+    named = {key for key, *_ in support.behaviours}
+    picked = {group for _, group in support.from_short} | {
+        support.escalated,
+        support.tool,
+        support.fallback,
+    }
+    assert picked <= named
+
+
+def test_map_vectors_gather_by_group_and_the_release_failures_together():
+    line = seed.Timeline(datetime(2026, 12, 1, 12, 0, tzinfo=UTC))
+
+    def writer():
+        return seed.ProjectSeed(
+            seed.SUPPORT, None, line, scale=1.0, batch=seed.DEFAULT_BATCH, user=None
+        )
+
+    support = writer()
+    topics = {topic.key: topic for topic in seed.SUPPORT.want}
+    shorts = {short.key: short for short in seed.SUPPORT.short}
+
+    def vectors(index, topic, *, sub=None, short=None, feeling="neutral", **rest):
+        return support._embeddings(
+            index,
+            topics[topic],
+            sub,
+            shorts.get(short or ""),
+            feeling,
+            rest.get("did", "kb-answer"),
+            rest.get("release", False),
+        )
+
+    want = {
+        key: [vectors(n * 100 + i, key)["want"] for i in range(20)]
+        for n, key in enumerate(("track-order", "refund-status", "login", "warranty"))
+    }
+    within, across = _within_and_across(want)
+    assert within > across + 0.4
+    feel = {
+        feeling: [
+            vectors(500 + n * 100 + i, "track-order", feeling=feeling)["feel"]
+            for i in range(20)
+        ]
+        for n, feeling in enumerate(seed.FEELINGS)
+    }
+    within, across = _within_and_across(feel)
+    assert within > across + 0.4
+    did = {
+        group: [
+            vectors(1000 + n * 100 + i, "login", did=group)["did"] for i in range(20)
+        ]
+        for n, group in enumerate(("lookup-answer", "handoff-1", "repeat-reply"))
+    }
+    within, across = _within_and_across(did)
+    assert within > across + 0.4
+    # Units in no group are spread out, as Other is.
+    other = [vectors(2000 + i, "login", did="")["did"] for i in range(20)]
+    assert _pairs(other) < _pairs(did["lookup-answer"]) - 0.3
+
+    # The release's refund failures sit closer together than other refund
+    # failures, in each grouping they are read in.
+    def failure(index, release):
+        return vectors(
+            index,
+            "refund-status",
+            sub=0,
+            short="tool-failed",
+            feeling="frustrated",
+            did="said-done-pending",
+            release=release,
+        )
+
+    plain = [failure(3000 + i, False) for i in range(20)]
+    release = [failure(4000 + i, True) for i in range(20)]
+    for lens in ("want", "short", "did"):
+        assert _pairs([v[lens] for v in release]) > _pairs([v[lens] for v in plain])
+
+    # Unit length, the seed's width, and the same vectors for the same unit.
+    one = plain[0]
+    assert set(one) == {"want", "short", "feel", "did"}
+    for vector in one.values():
+        assert len(vector) == seed.EMBED_DIMS
+        assert math.isclose(math.sqrt(_cos(vector, vector)), 1.0, abs_tol=1e-3)
+    again = writer()._embeddings(
+        3000,
+        topics["refund-status"],
+        0,
+        shorts["tool-failed"],
+        "frustrated",
+        "said-done-pending",
+        False,
+    )
+    assert again == one
+    assert "short" not in vectors(9000, "login")
+
+
+def test_the_seed_gives_map_vectors_and_lays_out_every_grouping(
+    organization, workspace
+):
+    from tracer.services.topics import analytics, map_read
+
+    end = _end()
+    out = _run(organization, workspace, end=end, map_units=MAP_UNITS)
+    project = _project(organization, workspace)
+    config = TopicConfig._base_manager.get(project=project)
+    assert list(config.lenses) == ["want", "short", "feel"]
+    facts = TopicSessionFact._base_manager.filter(project=project)
+    total = facts.count()
+    mapped = facts.exclude(embed_model="")
+    # An even hash-picked share of about MAP_UNITS units.
+    assert abs(mapped.count() - min(MAP_UNITS, total)) <= 0.2 * MAP_UNITS
+    assert not facts.filter(embed_model="").exclude(embeddings={}).exists()
+
+    short_facts = set(
+        TopicAssignment._base_manager.filter(project=project, lens="short").values_list(
+            "fact_id", flat=True
+        )
+    )
+    for fact_id, embeddings, model in mapped.values_list(
+        "id", "embeddings", "embed_model"
+    ):
+        assert model == seed.EMBED_MODEL
+        lenses = {"want", "feel", "did"}
+        if fact_id in short_facts:
+            lenses.add("short")
+        assert set(embeddings) == lenses
+        assert all(len(vector) == seed.EMBED_DIMS for vector in embeddings.values())
+
+    # Every unit is read in the two groupings the map adds.
+    for lens, topics in (
+        ("feel", len(seed.FEEL_TOPICS)),
+        ("did", len(seed.DID_SPECS["support"].behaviours)),
+    ):
+        assert Topic._base_manager.filter(project=project, lens=lens).count() == topics
+        assert (
+            TopicAssignment._base_manager.filter(project=project, lens=lens).count()
+            == total
+        )
+
+    # The map's own job laid out each grouping: one position per unit that
+    # carries the grouping's vector, and the map reads them back.
+    window = (end - timedelta(days=14), end)
+    for lens in seed.MAP_LENSES:
+        layout = TopicMapLayout._base_manager.get(project=project, lens=lens)
+        points = TopicMapPoint._base_manager.filter(
+            project=project, lens=lens, layout_version=layout.layout_version
+        )
+        assert points.count() == mapped.filter(embeddings__has_key=lens).count()
+        model = map_read.map_model(
+            project,
+            lens,
+            window=window,
+            unit_ids=None,
+            topic_id=None,
+            max_points=6000,
+            compare=False,
+        )
+        assert model["meta"]["state"] == "ok"
+        assert model["points"]
+        assert any(cluster["dots"] for cluster in model["clusters"])
+    assert "Map of support-agent: want" in out
+
+    # "How it feels" reads as a grouping of the Topics tab.
+    feel = analytics.overview(
+        project,
+        "feel",
+        window=(end - timedelta(days=7), end),
+        compare="prev7",
+        measure_id="resolution_rate",
+        unit_ids=None,
+        sort=None,
+        with_why=False,
+    )
+    assert feel["topics"]
+    assert {row["name"] for row in feel["topics"]} <= set(seed.FEEL_NAMES.values())
+    assert feel["other"]["sessions"] == 0
+
+    # A reset writes the same vectors again and replaces the layouts.
+    before = dict(mapped.values_list("id", "embeddings"))
+    _run(organization, workspace, end=end, map_units=MAP_UNITS, reset=True)
+    after = dict(facts.exclude(embed_model="").values_list("id", "embeddings"))
+    assert after == before
+    assert TopicMapLayout._base_manager.filter(project=project).count() == len(
+        seed.MAP_LENSES
+    )
+
+
+def test_no_map_units_write_no_vectors_and_no_layout(organization, workspace):
+    out = _run(organization, workspace, map_units=0)
+    ids = [
+        seed.project_id(organization.id, workspace.id, spec.key)
+        for spec in seed.PROJECTS
+    ]
+    assert not TopicSessionFact._base_manager.filter(project_id__in=ids).exclude(
+        embed_model=""
+    ).exists()
+    assert not TopicMapLayout._base_manager.filter(project_id__in=ids).exists()
+    assert "Map of" not in out

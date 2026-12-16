@@ -42,6 +42,18 @@ spans: its call list needs call logs and recordings a seed cannot make.
 rows of an earlier run. Rerun with ``--reset`` after a ClickHouse failure:
 only the spans that are not already there are written again.
 
+Every unit is also read in the two groupings the map adds: "How it feels"
+(a lens of the project, one topic per feeling) and the map-only "What the AI
+did" (the agent's own steps, picked from what fell short, what was asked and
+how it ended). ``--map-units`` (default 13,000) gives that many units of
+each project, an even hash-picked share, a small embedding for every
+grouping they are read in. The vectors are synthetic but sit near their
+group's own direction, so similar units gather; the release's refund
+failures sit tightly together. After the commit the map's own layout job
+(``ee.agenthub.topics.map_job``, the PCA and t-SNE the nightly run uses) lays
+each grouping out, so the conversation map draws at once. ``--map-units 0``
+writes no vectors and lays out nothing.
+
 Two steps stay with the operator, and the command prints both: the
 observed-catalog backfill that lists the new attribute keys in the filter
 and Split pickers, and the organization's own Jev key, which a new Ask run
@@ -50,7 +62,9 @@ needs. No key or credential is written.
 
 from __future__ import annotations
 
+import hashlib
 import json
+import math
 import random
 import uuid
 from collections import Counter
@@ -82,6 +96,7 @@ from tracer.models.topics import (
     TopicAssignment,
     TopicCentroid,
     TopicConfig,
+    TopicMapLayout,
     TopicMapPoint,
     TopicReviewItem,
     TopicSessionFact,
@@ -113,7 +128,29 @@ MIN_ELAPSED = timedelta(minutes=1)
 MARKER_LEAD = timedelta(minutes=1)
 READ_DELAY = timedelta(minutes=10)
 TAXONOMY_VERSION = 1
-LENSES = ("want", "short")
+LENSES = ("want", "short", "feel")
+# The groupings the conversation map draws: the lenses, and the map-only
+# "What the AI did", which the Topics tab never lists.
+DID = "did"
+MAP_LENSES = (*LENSES, DID)
+# Units per project given map vectors, an even hash-picked share. About one
+# support-agent unit in 28 at full size: enough for the falls-short
+# grouping, the one with the most dots per unit, to draw every group.
+DEFAULT_MAP_UNITS = 13_000
+MAX_MAP_UNITS = 40_000
+# The map vectors: their width, the model they name, and how far a unit sits
+# from its group's direction. The release's failures sit closer together.
+EMBED_DIMS = 32
+EMBED_MODEL = "seed-demo-v1"
+SPREAD = 0.45
+TIGHT_SPREAD = 0.25
+# A subtopic's, the paired want topic's and the release's pull on a vector.
+SUB_WEIGHT = 0.4
+PAIR_WEIGHT = 0.3
+RELEASE_WEIGHT = 0.6
+# Units in no "What the AI did" group are spread out, as Other is.
+OTHER_WEIGHT = 0.3
+OTHER_SPREAD = 1.2
 MEASURE = "resolution_rate"
 # A weekday rhythm for the 14 days, oldest first.
 DAY_SHAPE = (
@@ -157,6 +194,19 @@ SENTIMENT = {
     "confused": (2, 3),
     "frustrated": (1, 2),
 }
+# "How it feels": one topic per feeling, with what its units have in common.
+FEEL_TOPICS = (
+    (
+        "satisfied",
+        "Satisfied",
+        "Thanked the agent or ended calmly with what they needed.",
+    ),
+    ("neutral", "Neutral", "No clear feeling either way."),
+    ("confused", "Confused", "Unsure what happened or what to do next."),
+    ("frustrated", "Frustrated", "Repeated themselves, complained or gave up."),
+)
+FEEL_NAMES = {key: name for key, name, _ in FEEL_TOPICS}
+FEEL_SAID = {key: said for key, _, said in FEEL_TOPICS}
 # How often each signal shows, by outcome bucket (resolved, partial,
 # escalated, unresolved). A topic may set its own rate for a signal.
 SIGNAL_RATES = {
@@ -1276,10 +1326,401 @@ VOICE = ProjectSpec(
 PROJECTS = (SUPPORT, CODING, VOICE)
 
 
+# ── What the AI did ─────────────────────────────────────────────────────────
+@dataclass(frozen=True)
+class DidSpec:
+    """A project's "What the AI did" groups and the rule that picks one for
+    a unit: from what fell short, then a hand-over, then what was asked.
+
+    ``behaviours`` holds ``(key, name, description, said)``, where ``said``
+    is what a reading says when the unit worked, partly worked or failed.
+    A unit whose falls-short topic maps to no group stays in Other."""
+
+    behaviours: tuple[tuple[str, str, str, tuple[str, str, str]], ...]
+    from_short: tuple[tuple[str, str], ...]  # (falls-short key, group key)
+    escalated: str
+    tool_wants: tuple[str, ...]
+    tool: str
+    fallback: str
+    other_said: tuple[str, str, str]
+    # Falls-short keys whose group comes before the want rules below.
+    first: tuple[str, ...] = ()
+    # (want key, group): the want's units that were not resolved.
+    unresolved_want: tuple[tuple[str, str], ...] = ()
+
+    def said(self, key: str, b: int) -> str:
+        """What one unit's reading says, by outcome bucket index."""
+        phrases = self.other_said
+        for behaviour_key, _, _, behaviour_said in self.behaviours:
+            if behaviour_key == key:
+                phrases = behaviour_said
+                break
+        return phrases[min(b, 2)]
+
+    def name(self, key: str) -> str:
+        for behaviour_key, name, _, _ in self.behaviours:
+            if behaviour_key == key:
+                return name
+        return "Other"
+
+    def pick(self, want: str, short: str, bucket: str) -> str:
+        """The group of one unit, first rule wins; "" is Other."""
+        table = dict(self.from_short)
+        if short in self.first:
+            return table[short]
+        for key, group in self.unresolved_want:
+            if want == key and bucket != "resolved":
+                return group
+        if short:
+            return table.get(short, "")
+        if bucket == "escalated":
+            return self.escalated
+        if want in self.tool_wants:
+            return self.tool
+        return self.fallback
+
+
+def _did(
+    key: str, name: str, description: str, worked: str, partly: str, failed: str
+) -> tuple[str, str, str, tuple[str, str, str]]:
+    return (key, name, description, (worked, partly, failed))
+
+
+DID_SPECS = {
+    "support": DidSpec(
+        behaviours=(
+            _did(
+                "said-done-pending",
+                "Called refund tool → said done while it said pending",
+                "Confirmed an action the tool had not finished.",
+                "it said the refund was done before the tool confirmed",
+                "it said done, then the tool showed pending",
+                "it said it was refunded but the tool said pending",
+            ),
+            _did(
+                "retry-done",
+                "Called the same tool 3+ times → said done",
+                "A tool kept timing out; it said done anyway.",
+                "it retried a slow tool 3 times, then answered",
+                "the tool timed out twice and the answer came late",
+                "the tool timed out 3 times and it still said done",
+            ),
+            _did(
+                "discount-loop",
+                "Offered a discount → repeated it after “no”",
+                "No cancel tool, so it kept offering a discount.",
+                "it offered a discount and the user kept the plan",
+                "it offered a discount twice before cancelling",
+                "it offered the discount again after no thanks",
+            ),
+            _did(
+                "cant-no-next",
+                "Said it can't → gave no next step",
+                "Said it could not help and offered nothing else.",
+                "it said it can't and linked a form",
+                "it said it can't and gave a vague tip",
+                "it said it can't do that and gave no next step",
+            ),
+            _did(
+                "repeat-reply",
+                "Sent the same reply again",
+                "Repeated a reply the user said did not help.",
+                "it repeated itself once, then answered",
+                "it sent the same reply twice",
+                "it sent the same reply again",
+            ),
+            _did(
+                "kept-answering",
+                "Kept answering after “human please”",
+                "Kept going after the user asked for a person.",
+                "it kept answering, and that happened to help",
+                "it kept answering before handing over",
+                "it kept answering after human please",
+            ),
+            _did(
+                "asked-again",
+                "Asked for details it already had",
+                "Asked for an order number or email it already had.",
+                "it asked for the order number again, then answered",
+                "it looked up the wrong order first",
+                "it asked again for details it already had",
+            ),
+            _did(
+                "old-policy",
+                "Quoted an out-of-date policy",
+                "Quoted a policy that is out of date.",
+                "it quoted an old policy, then corrected it",
+                "it quoted an out-of-date policy",
+                "it quoted last year's return policy",
+            ),
+            _did(
+                "handoff-1",
+                "Handed to a human after 1 turn",
+                "Passed the user to a person almost at once.",
+                "it handed over to a person after one turn",
+                "it handed over to a person after one turn",
+                "it handed over to a person after one turn",
+            ),
+            _did(
+                "lookup-answer",
+                "Looked up the order → answered",
+                "Checked the order or account with a tool, then answered.",
+                "it looked up the order and answered",
+                "it looked up the order; part needs a teammate",
+                "it looked up the order but could not finish",
+            ),
+            _did(
+                "kb-answer",
+                "Answered from help articles, no tool",
+                "Answered from help articles without a tool.",
+                "it answered from a help article",
+                "it shared a help article that only partly fit",
+                "it answered from an article that did not fit",
+            ),
+        ),
+        from_short=(
+            ("tool-failed", "said-done-pending"),
+            ("timeout", "retry-done"),
+            ("no-tool", "cant-no-next"),
+            ("repeated", "repeat-reply"),
+            ("ignored-human", "kept-answering"),
+            ("asked-again", "asked-again"),
+            ("wrong-order", "asked-again"),
+            ("wrong-policy", "old-policy"),
+        ),
+        first=("tool-failed", "timeout"),
+        unresolved_want=(("cancel-sub", "discount-loop"),),
+        escalated="handoff-1",
+        tool_wants=(
+            "track-order",
+            "return-item",
+            "refund-status",
+            "update-payment",
+            "login",
+        ),
+        tool="lookup-answer",
+        fallback="kb-answer",
+        other_said=(
+            "the chat drifted, then ended fine",
+            "the chat drifted and ended unclear",
+            "the chat drifted and ended unclear",
+        ),
+    ),
+    "coding": DidSpec(
+        behaviours=(
+            _did(
+                "made-up-api",
+                "Called a library function that doesn't exist → build failed",
+                "Wrote calls the installed library does not have.",
+                "it used a missing method, then fixed it after the build",
+                "it used a method from an older version; one call still fails",
+                "it called a function that does not exist; the build failed",
+            ),
+            _did(
+                "tests-unrun",
+                "Edited → said tests pass without running them",
+                "Reported passing tests it never ran.",
+                "it said tests pass; they happened to pass",
+                "it said tests pass without running them",
+                "it reported green tests it never ran",
+            ),
+            _did(
+                "lint-loop",
+                "Ran lint fixes 5+ times, undoing itself",
+                "Lint fixes and the formatter undid each other.",
+                "it ran lint fixes 5 times, then settled",
+                "it looped on lint errors, undoing itself",
+                "it ran lint fixes 5+ times, undoing itself",
+            ),
+            _did(
+                "wrong-file",
+                "Edited a file the task didn't need",
+                "Changed a file outside the task.",
+                "it touched an extra file, then reverted it",
+                "it edited a file the task did not need",
+                "it edited the wrong file and broke an import",
+            ),
+            _did(
+                "context-full",
+                "Opened too many files → stopped at the context limit",
+                "Read more files than fit, then stopped.",
+                "it read many files, then finished",
+                "it opened too many files and stopped early",
+                "it hit the context limit after opening too many files",
+            ),
+            _did(
+                "stopped",
+                "Stopped halfway with no note",
+                "Ended partway with no note why.",
+                "it paused partway, then finished",
+                "it stopped halfway with no note",
+                "it quit after editing two files, no summary",
+            ),
+            _did(
+                "handed-back",
+                "Asked the developer to take over after 1 step",
+                "Gave the task back to the developer early.",
+                "it asked the developer to take over after one step",
+                "it asked the developer to take over after one step",
+                "it asked the developer to take over after one step",
+            ),
+            _did(
+                "explain-only",
+                "Read the code → explained, no edits",
+                "Read the code and explained it, no edits.",
+                "it read the code and explained it",
+                "it explained part of it",
+                "it explained the wrong function",
+            ),
+            _did(
+                "read-edit-test",
+                "Read files → edited → ran tests → done",
+                "Read, edited, ran the tests and finished.",
+                "it edited the code and the tests passed",
+                "it made the change; some tests still fail",
+                "it edited the code but the tests failed",
+            ),
+        ),
+        from_short=(
+            ("fake-api", "made-up-api"),
+            ("tests-unverified", "tests-unrun"),
+            ("lint-loop", "lint-loop"),
+            ("wrong-file", "wrong-file"),
+            ("context", "context-full"),
+            ("stopped", "stopped"),
+        ),
+        escalated="handed-back",
+        tool_wants=("explain",),
+        tool="explain-only",
+        fallback="read-edit-test",
+        other_said=(
+            "the run ended fine",
+            "the run ended without a clear result",
+            "the run ended without a clear result",
+        ),
+    ),
+    "voice": DidSpec(
+        behaviours=(
+            _did(
+                "readback-no",
+                "Read the date back → caller said no → tried again",
+                "Read a date or name back wrong; the caller said no.",
+                "it read the date back wrong, then booked the right one",
+                "it read back the wrong date; the caller said no",
+                "it booked the date it misheard",
+            ),
+            _did(
+                "talked-over",
+                "Started speaking while the caller talked",
+                "Spoke while the caller was still talking.",
+                "it talked over the caller once, then recovered",
+                "it started speaking while the caller talked",
+                "it kept talking over the caller",
+            ),
+            _did(
+                "silent-wait",
+                "Went quiet 3+ seconds while a tool ran",
+                "Left the caller in silence while a tool ran.",
+                "the line went quiet during a lookup, then it answered",
+                "the line went quiet for 3+ seconds during a lookup",
+                "the line went silent during a lookup and the caller gave up",
+            ),
+            _did(
+                "asked-twice",
+                "Asked the caller the same question twice",
+                "Asked something the caller already answered.",
+                "it asked the same question twice, then booked",
+                "it asked the same question twice",
+                "it asked the caller the same question twice",
+            ),
+            _did(
+                "transfer-no-reason",
+                "Transferred without passing the reason",
+                "Sent the call to staff without the reason.",
+                "the call went to staff without the reason",
+                "the call went to staff without the reason",
+                "the call went to staff without the reason",
+            ),
+            _did(
+                "hung-up",
+                "Caller hung up during a long reply",
+                "The caller left during a long reply.",
+                "the caller hung up once it was done",
+                "the caller hung up during a long reply",
+                "the caller hung up during a long reply",
+            ),
+            _did(
+                "transfer-1",
+                "Transferred to staff after 1 turn",
+                "Sent the call to staff after one turn.",
+                "it transferred to staff after one turn",
+                "it transferred to staff after one turn",
+                "it transferred to staff after one turn",
+            ),
+            _did(
+                "calendar-booked",
+                "Checked the calendar → booked and read it back",
+                "Booked in the calendar and read it back.",
+                "it checked the calendar, booked and read it back",
+                "it booked it; the doctor still has to confirm",
+                "it could not find a free slot",
+            ),
+            _did(
+                "info-answer",
+                "Answered from clinic info",
+                "Answered from clinic hours and info.",
+                "it answered from clinic info",
+                "it gave part of the answer",
+                "it gave clinic info that did not answer it",
+            ),
+        ),
+        from_short=(
+            ("misheard", "readback-no"),
+            ("talked-over", "talked-over"),
+            ("silence", "silent-wait"),
+            ("asked-twice", "asked-twice"),
+            ("transfer-no-context", "transfer-no-reason"),
+            ("hung-up", "hung-up"),
+        ),
+        escalated="transfer-1",
+        tool_wants=("book", "reschedule", "cancel"),
+        tool="calendar-booked",
+        fallback="info-answer",
+        other_said=(
+            "the call ended fine",
+            "the call ended without a clear result",
+            "the call ended without a clear result",
+        ),
+    ),
+}
+
+
 # ── Ids and small helpers ───────────────────────────────────────────────────
 def seed_id(*parts) -> uuid.UUID:
     """A fixed id for one seeded row, from the parts that name it."""
     return uuid.uuid5(SEED_NAMESPACE, ":".join(str(part) for part in parts))
+
+
+def map_position(project_key: str, index: int) -> float:
+    """Where unit ``index`` of a project falls in [0, 1). Units below the
+    project's map share get vectors. A hash, so the choice draws nothing from
+    the seed's own random stream and every other row stays as it was."""
+    key = f"{SEED_MARK}:{project_key}:map:{index}"
+    digest = hashlib.sha256(key.encode()).digest()
+    return int.from_bytes(digest[:8], "big") / 2**64
+
+
+def map_vector(rng: random.Random, parts, spread: float) -> list[float]:
+    """A unit-length vector: the weighted sum of ``(weight, direction)``
+    parts plus Gaussian noise of about ``spread`` in length."""
+    vector = [0.0] * EMBED_DIMS
+    for weight, direction in parts:
+        for d, value in enumerate(direction):
+            vector[d] += weight * value
+    step = spread / math.sqrt(EMBED_DIMS)
+    vector = [value + rng.gauss(0.0, step) for value in vector]
+    norm = math.sqrt(sum(value * value for value in vector)) or 1.0
+    return [round(value / norm, 4) for value in vector]
 
 
 def project_id(organization_id, workspace_id, key: str) -> uuid.UUID:
@@ -1489,6 +1930,11 @@ class ProjectSeed:
         # Keeps the units that get spans (``_insights_demo_spans.Picker``);
         # None writes no spans. Its offers draw nothing from ``rng``.
         self.picker: UnitPicker | None = None
+        # How many units get map vectors (0 writes none); set before run().
+        self.map_units = 0
+        self.map_share = 0.0
+        self.directions: dict[tuple, list[float]] = {}
+        self.did = DID_SPECS[spec.key]
         # What the explanation of the release reads: per day, the release
         # topic's units and resolved units, on and off the release; per
         # channel, the units and values before and after it.
@@ -1553,6 +1999,14 @@ class ProjectSeed:
             row = self._topic_row("short", short.key, short.name, short.description)
             row.first_seen_at = enabled_at
             tops.append(row)
+        for key, name, description in FEEL_TOPICS:
+            row = self._topic_row("feel", key, name, description)
+            row.first_seen_at = enabled_at
+            tops.append(row)
+        for key, name, description, _ in self.did.behaviours:
+            row = self._topic_row(DID, key, name, description)
+            row.first_seen_at = enabled_at
+            tops.append(row)
         Topic.no_workspace_objects.bulk_create(tops)
         by_key = {(row.lens, row.id): row for row in tops}
         subs = []
@@ -1578,6 +2032,8 @@ class ProjectSeed:
         Topic.no_workspace_objects.bulk_create(subs)
         self.counts["want_topics"] = len(self.spec.want)
         self.counts["short_topics"] = len(self.spec.short)
+        self.counts["feel_topics"] = len(FEEL_TOPICS)
+        self.counts["did_topics"] = len(self.did.behaviours)
         self.counts["subtopics"] = len(subs)
 
     def _topic_row(self, lens, key, name, description) -> Topic:
@@ -1642,6 +2098,59 @@ class ProjectSeed:
         ]
         self.rng.shuffle(items)
         return items
+
+    # ── Map vectors ──
+    def _direction(self, *key) -> list[float]:
+        """A fixed unit-length direction for one group, subtopic or the
+        release's failures, from its own seeded stream."""
+        found = self.directions.get(key)
+        if found is None:
+            name = ":".join((SEED_MARK, self.spec.key, "direction", *map(str, key)))
+            stream = random.Random(name)
+            raw = [stream.gauss(0.0, 1.0) for _ in range(EMBED_DIMS)]
+            norm = math.sqrt(sum(value * value for value in raw)) or 1.0
+            found = [value / norm for value in raw]
+            self.directions[key] = found
+        return found
+
+    def _embeddings(self, i, topic, sub, short, feeling, did, release_failure):
+        """``{lens: vector}`` for one unit, in every grouping it is read in.
+        Each sits near its group's direction, with a little of its want topic
+        in the paired groupings. The release's failures sit close together
+        near their own direction, so they show as one tight part: in its
+        topic, and in the falls-short and what-the-AI-did groups of the
+        failure it brought."""
+        stream = random.Random(f"{SEED_MARK}:{self.spec.key}:vector:{i}")
+        release = self.spec.release
+        its_failure = bool(
+            release_failure
+            and short is not None
+            and release is not None
+            and short.key == release.short_topic
+        )
+        want = self._direction("want", topic.key)
+
+        def vector(lens, parts, tight):
+            if tight:
+                parts.append((RELEASE_WEIGHT, self._direction("release", lens)))
+            return map_vector(stream, parts, TIGHT_SPREAD if tight else SPREAD)
+
+        parts = [(1.0, want)]
+        if sub is not None:
+            parts.append((SUB_WEIGHT, self._direction("sub", topic.key, sub)))
+        vectors = {"want": vector("want", parts, release_failure)}
+        if short is not None:
+            parts = [(1.0, self._direction("short", short.key)), (PAIR_WEIGHT, want)]
+            vectors["short"] = vector("short", parts, its_failure)
+        feel = [(1.0, self._direction("feel", feeling))]
+        vectors["feel"] = vector("feel", feel, False)
+        if did:
+            parts = [(1.0, self._direction(DID, did)), (PAIR_WEIGHT, want)]
+            vectors[DID] = vector(DID, parts, its_failure)
+        else:
+            parts = [(OTHER_WEIGHT, self._direction(DID, "other"))]
+            vectors[DID] = map_vector(stream, parts, OTHER_SPREAD)
+        return vectors
 
     # ── One unit ──
     def _short_for(self, topic: TopicSpec, b: int, release_failure: bool):
@@ -1771,6 +2280,15 @@ class ProjectSeed:
             short = self._short_for(topic, b, release_failure)
         user_id = f"{spec.user_prefix}-{rng.randrange(self.users):06d}"
         distance = round(rng.uniform(0.06, 0.34), 4)
+        # What the AI did comes from a rule and the map vectors from their own
+        # stream, so neither moves a draw of ``rng``.
+        did = self.did.pick(topic.key, short.key if short else "", bucket)
+        embeddings: dict = {}
+        if self.map_share and map_position(spec.key, i) < self.map_share:
+            embeddings = self._embeddings(
+                i, topic, sub, short, feeling, did, release_failure
+            )
+            self.counts["map_units"] += 1
 
         fact_pk = seed_id(pid, "fact", i)
         want_pk = seed_id(pid, "assignment", "want", i)
@@ -1790,6 +2308,11 @@ class ProjectSeed:
                         "answer": short.description if short else "",
                         "label": short.name if short else "",
                     },
+                    "feel": {
+                        "answer": FEEL_SAID[feeling],
+                        "label": FEEL_NAMES[feeling],
+                    },
+                    DID: {"answer": self.did.said(did, b), "label": self.did.name(did)},
                 },
                 outcome=outcome,
                 sentiment=sentiment,
@@ -1804,6 +2327,8 @@ class ProjectSeed:
                 broke_turn=broke_turn,
                 metrics=metrics,
                 attrs=attrs,
+                embeddings=embeddings,
+                embed_model=EMBED_MODEL if embeddings else "",
                 reading_mode="model",
                 reads=1,
                 read_at=read_at,
@@ -1841,6 +2366,24 @@ class ProjectSeed:
                 )
             )
             self.counts["assignments_short"] += 1
+        # Every unit is read in the two groupings the map adds; a unit whose
+        # steps fit no "What the AI did" group stays in Other.
+        for lens, key in (("feel", feeling), (DID, did)):
+            self.assignments.append(
+                TopicAssignment(
+                    id=seed_id(pid, "assignment", lens, i),
+                    project_id=pid,
+                    lens=lens,
+                    fact_id=fact_pk,
+                    unit_id=unit_id,
+                    started_at=started,
+                    topic_id=self.topic_ids[(lens, key)] if key else None,
+                    distance=distance,
+                    assigned_by="centroid",
+                    taxonomy_version=TAXONOMY_VERSION,
+                )
+            )
+            self.counts[f"assignments_{lens}"] += 1
         self.counts["facts"] += 1
         if k >= WEEK:
             self.counts["this_week"] += 1
@@ -1978,6 +2521,8 @@ class ProjectSeed:
         self.counts["markers"] += 1
 
     def run(self) -> None:
+        units = sum(sum(days) for days in self.volumes.values())
+        self.map_share = min(1.0, self.map_units / units) if units else 0.0
         self._config()
         self._topics()
         plans = {
@@ -2754,6 +3299,7 @@ def reset(projects: list[Project], batch: int) -> int:
     for project in projects:
         pid = project.id
         removed += TopicMapPoint._base_manager.filter(project_id=pid).delete()[0]
+        removed += TopicMapLayout._base_manager.filter(project_id=pid).delete()[0]
         removed += TopicAssignment._base_manager.filter(project_id=pid).delete()[0]
         # Deleting a fact cascades in Python, which loads each row: in chunks.
         facts = TopicSessionFact._base_manager.filter(project_id=pid)
@@ -2770,6 +3316,39 @@ def reset(projects: list[Project], batch: int) -> int:
     for model, pks in _seeded_extras(projects).items():
         removed += model._base_manager.filter(pk__in=pks).delete()[0]
     return removed
+
+
+def lay_out_maps(seeds) -> list[str]:
+    """Lays out every grouping of each project that got map vectors, with
+    the map's own job (``ee.agenthub.topics.map_job.layout_lens``, the PCA
+    and t-SNE of the nightly run), so the conversation map draws at once
+    instead of after the next nightly layout. Runs after the commit: the job
+    holds no transaction through t-SNE. One line per project; a build
+    without the job, or a grouping it skips, is reported, never raised."""
+    if not any(seed.counts["map_units"] for seed in seeds):
+        return []
+    try:
+        from ee.agenthub.topics import map_job
+    except ImportError:
+        return ["Map: not laid out (the layout job is not in this build)."]
+    lines: list[str] = []
+    for seed in seeds:
+        if not seed.counts["map_units"]:
+            continue
+        parts: list[str] = []
+        for lens in MAP_LENSES:
+            try:
+                result = map_job.layout_lens(seed.project.id, lens)
+            except Exception as exc:  # noqa: BLE001 - the map is optional
+                parts.append(f"{lens} not laid out ({type(exc).__name__})")
+                continue
+            if result.get("skipped"):
+                parts.append(f"{lens} not laid out ({result['skipped']})")
+                continue
+            dots = int(result.get("points") or 0) + int(result.get("placed") or 0)
+            parts.append(f"{lens} {dots:,} units")
+        lines.append(f"Map of {seed.spec.name}: {', '.join(parts)}.")
+    return lines
 
 
 def _end(value) -> datetime:
@@ -2835,6 +3414,18 @@ class Command(BaseCommand):
                 f"(default {DEFAULT_SPAN_UNITS:,}, at most {MAX_SPAN_UNITS:,})."
             ),
         )
+        parser.add_argument(
+            "--map-units",
+            dest="map_units",
+            type=int,
+            default=DEFAULT_MAP_UNITS,
+            help=(
+                "Units of each project given map vectors in every grouping, "
+                "then laid out by the map's own job so the conversation map "
+                f"draws at once. 0 writes none (default {DEFAULT_MAP_UNITS:,}, "
+                f"at most {MAX_MAP_UNITS:,})."
+            ),
+        )
 
     def handle(self, *args, **options):
         # Imported here: the spans module reads this one's specs.
@@ -2852,6 +3443,12 @@ class Command(BaseCommand):
         if not 0 <= span_units <= MAX_SPAN_UNITS:
             raise CommandError(
                 f"--span-units must be from 0 to {MAX_SPAN_UNITS:,} (0 writes none)."
+            )
+        map_units = options.get("map_units")
+        map_units = DEFAULT_MAP_UNITS if map_units is None else int(map_units)
+        if not 0 <= map_units <= MAX_MAP_UNITS:
+            raise CommandError(
+                f"--map-units must be from 0 to {MAX_MAP_UNITS:,} (0 writes none)."
             )
         organization, workspace, user = resolve_scope(options)
         try:
@@ -2874,6 +3471,7 @@ class Command(BaseCommand):
                     spec, project, timeline, scale=scale, batch=batch, user=user
                 )
                 seed.picker = demo_spans.picker_for(seed, span_units)
+                seed.map_units = map_units
                 seed.run()
                 seeds.append(seed)
             support = seeds[0]
@@ -2888,14 +3486,17 @@ class Command(BaseCommand):
             self.stdout.write(f"Removed {removed:,} rows of an earlier run.")
         for seed in seeds:
             counts = seed.counts
+            assigned = sum(counts[f"assignments_{lens}"] for lens in MAP_LENSES)
             self.stdout.write(
                 f"{seed.spec.name}: {counts['want_topics']} want topics, "
                 f"{counts['subtopics']} subtopics, {counts['short_topics']} "
-                f"falls-short topics, {counts['facts']:,} units "
-                f"({counts['this_week']:,} this week), "
-                f"{counts['assignments_want'] + counts['assignments_short']:,} "
-                "assignments"
+                f"falls-short topics, {counts['did_topics']} what-the-AI-did "
+                f"groups, {counts['facts']:,} units "
+                f"({counts['this_week']:,} this week), {assigned:,} "
+                f"assignments, {counts['map_units']:,} with map vectors"
             )
+        for line in lay_out_maps(seeds):
+            self.stdout.write(line)
         markers = sum(seed.counts["markers"] for seed in seeds)
         self.stdout.write(
             f"Release markers: {markers}. Explanations: 1. Prompt versions: "
