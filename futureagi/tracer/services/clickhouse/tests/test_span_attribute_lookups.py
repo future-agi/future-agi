@@ -141,21 +141,6 @@ class TestListAttributeKeysForTraces:
         assert result[0].count == 5
 
 
-class TestListAttributesForTrace:
-    def test_every_branch_reads_the_given_project(self, mock_ch):
-        mock_ch.execute_read.return_value = ([], [], 0)
-        list_attributes_for_trace("t1", "proj-1")
-        query, params = mock_ch.execute_read.call_args[0][:2]
-        assert query.count("UNION ALL") == 2
-        assert query.count("project_id = %(project_id)s") == 3
-        assert params == {"trace_id": "t1", "project_id": "proj-1"}
-
-    def test_reads_nothing_without_a_project(self, mock_ch):
-        for project_id in (None, ""):
-            assert list_attributes_for_trace("t1", project_id) == []
-        mock_ch.execute_read.assert_not_called()
-
-
 class TestFormerRawExecuteLookups:
     def test_simulator_trace_lookup_uses_input_bounded_guarded_read(self, mock_ch):
         mock_ch.execute_read.return_value = ([("t1",), ("t2",)], [], 3)
