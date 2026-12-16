@@ -1598,9 +1598,7 @@ def _persist_run_prompt_api_call_status(api_call_log_row, status):
 
     try:
         updated = (
-            type(api_call_log_row)
-            .objects.filter(pk=api_call_pk)
-            .update(status=status)
+            type(api_call_log_row).objects.filter(pk=api_call_pk).update(status=status)
         )
         if updated != 1:
             raise RuntimeError("API call row was not updated")
