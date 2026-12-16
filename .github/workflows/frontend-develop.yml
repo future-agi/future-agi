@@ -207,7 +207,7 @@ jobs:
   quality-and-tests:
     needs: changes
     if: needs.changes.outputs.frontend == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && vars.MQ_FAST_RUNNER == 'gce' && '["self-hosted", "fagi-mq-fast"]' || '"ubuntu-latest"') }}
     defaults:
       run:
         working-directory: frontend
@@ -298,6 +298,19 @@ jobs:
       - name: Test contract code generation
         run: yarn test:contracts-codegen
 
+      - name: Audit runtime dependencies (no high/critical)
+        shell: bash
+        run: |
+          set +e
+          yarn audit --groups dependencies --level high
+          rc=$?
+          set -e
+          # Yarn v1 audit exit code bitmask: 1=info, 2=low, 4=moderate, 8=high, 16=critical.
+          if (( (rc & 24) != 0 )); then
+            echo "::error::High or critical runtime dependency vulnerability found (yarn audit exit $rc)"
+            exit 1
+          fi
+
       # Run the real compiler, but keep existing contract-schema diagnostics
       # advisory until the schema defaults and index-signature debt are resolved.
       - name: Type check (advisory)
@@ -321,7 +334,7 @@ jobs:
     name: vitest-shard-${{ matrix.shard }}
     needs: changes
     if: needs.changes.outputs.frontend == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && vars.MQ_FAST_RUNNER == 'gce' && '["self-hosted", "fagi-mq-fast"]' || '"ubuntu-latest"') }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
@@ -347,7 +360,7 @@ jobs:
           SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
           COVERAGE: ${{ github.event_name != 'pull_request' && github.event_name != 'merge_group' }}
           CI_VITEST_INVENTORY: ci-vitest/inventory.json
-          NODE_OPTIONS: --max-old-space-size=4096
+          NODE_OPTIONS: --max-old-space-size=6144
         run: |
           set -euo pipefail
           mkdir -p ci-vitest
@@ -366,9 +379,9 @@ jobs:
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          # No run attempt in the name: a re-run of a failed shard replaces
-          # its own inventory and keeps the passed shards' ones.
-          name: vitest-inventory-${{ matrix.shard }}
+          # Include run_attempt so re-running a failed shard uploads a fresh
+          # artifact that supersedes attempt 1 without colliding across attempts.
+          name: vitest-inventory-${{ matrix.shard }}-a${{ github.run_attempt }}
           path: frontend/ci-vitest/
           if-no-files-found: error
           overwrite: true
@@ -429,7 +442,7 @@ jobs:
       artifact_id: ${{ steps.upload.outputs.artifact-id }}
       artifact_digest: ${{ steps.upload.outputs.artifact-digest }}
       attempt: ${{ steps.identity.outputs.attempt }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && vars.MQ_FAST_RUNNER == 'gce' && '["self-hosted", "fagi-mq-fast"]' || '"ubuntu-latest"') }}
     defaults:
       run:
         working-directory: frontend
@@ -544,7 +557,7 @@ jobs:
 
   # Summary for develop branch
   develop-summary:
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && vars.MQ_FAST_RUNNER == 'gce' && '["self-hosted", "fagi-mq-fast"]' || '"ubuntu-latest"') }}
     needs:
       [quality-and-tests, vitest, vitest-count, build-check, performance-tests]
     if: always() && github.event_name != 'merge_group'

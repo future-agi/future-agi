@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "radar-geo"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/radar-geo/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-API-Key"
+      secret: true
+      label: "Radar API key"
+      help: "API credential from your Radar developer settings."
+      helpUrl: "https://radar.com/documentation/api"
+  verify:
+    tool: "list_radar_geofences"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://radar.com/documentation/api"
+    format: "openapi-3"
+    sha256: "1caa0d376cf0cac3ef6585dd0db6dd1d685e1ad97b88c4ae294902234ccc7caf"
+    licence: "Vendor API specification at radar.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://radar.com/documentation/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

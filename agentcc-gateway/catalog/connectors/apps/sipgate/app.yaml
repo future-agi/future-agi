@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "sipgate"
+version: "1.0.0"
+name: "sipgate"
+description: "Programmable European VoIP, SIP, SMS, and cloud fax platform for modern business telephony."
+vendor:
+  name: "sipgate GmbH"
+  domains:
+    - "sipgate.io"
+    - "sipgate.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "programmable-voip"
+  - "sip"
+  - "communications"
+tags:
+  - "sip"
+  - "sms"
+  - "fax"
+  - "europe-voip"
+docsUrl: "https://api.sipgate.com/v2/doc"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://api.sipgate.com/v2/doc"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

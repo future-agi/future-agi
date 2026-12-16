@@ -11,6 +11,7 @@ import { DEFAULT_BRANCH, REPO_VISIBILITY } from "../../repoProviders";
 import DrawerEnvValues from "./DrawerEnvValues";
 import useDrawerForm from "./useDrawerForm";
 import { ChipToggle, Field, FormCard, Label, ToggleRow } from "./formBits";
+import { PREFLIGHT_FIELD } from "../../panels/preflightChecks";
 
 const initial = {
   repo: "",
@@ -83,12 +84,14 @@ export default function RepoForm({ onBusyChange }) {
       canRun={!!parsed && !subfolderError}
       blockedReason="Paste the repository link to run preflight."
       onRun={() => build.runPreflight(buildSource())}
+      onSelectSubfolder={set("subfolder")}
       hint={parsed ? subfolderError : "Paste the repository link"}
       onBusyChange={onBusyChange}
     >
       <Stack spacing={1.5}>
         <Field
           label="Repository link"
+          inputProps={{ id: PREFLIGHT_FIELD.repo }}
           required
           mono
           value={repo}

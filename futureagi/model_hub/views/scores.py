@@ -32,6 +32,7 @@ from model_hub.utils.annotation_queue_helpers import (
     pinned_source_project_ids,
     resolve_default_queue_item_for_source,
     resolve_source_object,
+    resolve_source_organization_and_workspace,
     source_project,
     span_source_trace_id,
     tracer_project_id_for_source,
@@ -243,9 +244,30 @@ def _auto_create_queue_items_for_default_queues(
     )
     from model_hub.models.choices import AnnotationQueueStatusChoices
 
+    if organization is None:
+        return
+
     fk_field = SOURCE_TYPE_FK_MAP.get(source_type)
     if not fk_field:
         return
+
+    source_org, source_workspace = resolve_source_organization_and_workspace(
+        source_type, source_obj, organization=organization
+    )
+    if source_org is None:
+        return
+    if source_org.pk != organization.pk:
+        logger.warning(
+            "auto_create_queue_items_source_org_mismatch",
+            source_type=source_type,
+            expected_org=str(organization.pk),
+            actual_org=str(source_org.pk),
+        )
+        return
+    if source_workspace is not None:
+        source_ws_org_id = getattr(source_workspace, "organization_id", None)
+        if source_ws_org_id != source_org.pk:
+            return
 
     # Build scope filters for default queues this source belongs to
     scope_q = Q()
@@ -253,13 +275,13 @@ def _auto_create_queue_items_for_default_queues(
     # Project-scoped: trace, observation_span, trace_session. Their CH duck-typed
     # sources carry only ``project_id`` (no ``.project`` relation), so resolve the
     # Project row org-scoped rather than reading a relation that's always None.
-    project = source_project(source_obj, organization)
+    project = source_project(source_obj, source_org)
     if project:
         scope_q |= Q(project=project)
 
     # Dataset-scoped: dataset_row has dataset FK
     dataset = getattr(source_obj, "dataset", None)
-    if dataset:
+    if dataset and getattr(dataset, "organization_id", None) == source_org.pk:
         scope_q |= Q(dataset=dataset)
 
     # Agent-definition-scoped: call_execution → test_execution → agent_definition
@@ -268,7 +290,9 @@ def _auto_create_queue_items_for_default_queues(
         if test_execution:
             agent_definition = getattr(test_execution, "agent_definition", None)
             if agent_definition:
-                scope_q |= Q(agent_definition=agent_definition)
+                agent_org_id = getattr(agent_definition, "organization_id", None)
+                if agent_org_id == source_org.pk:
+                    scope_q |= Q(agent_definition=agent_definition)
 
     # Agent-definition-scoped via voice observability:
     # trace/span → project → observability_provider → agent_definition
@@ -277,8 +301,9 @@ def _auto_create_queue_items_for_default_queues(
             from simulate.models.agent_definition import AgentDefinition
 
             agent_def_ids = list(
-                AgentDefinition.objects.filter(
+                AgentDefinition.no_workspace_objects.filter(
                     observability_provider__project=project,
+                    organization=source_org,
                     deleted=False,
                 ).values_list("id", flat=True)
             )
@@ -293,9 +318,22 @@ def _auto_create_queue_items_for_default_queues(
     if not scope_q:
         return
 
+    if source_workspace is not None:
+        workspace_q = Q(workspace=source_workspace)
+        if getattr(source_workspace, "is_default", False):
+            workspace_q |= Q(workspace__isnull=True)
+    else:
+        default_ws_q = Q(
+            workspace__is_default=True,
+            workspace__organization=source_org,
+        )
+        workspace_q = Q(workspace__isnull=True) | default_ws_q
+
     # Find default queues for this scope that include any of these labels
-    default_queues = AnnotationQueue.objects.filter(
+    default_queues = AnnotationQueue.no_workspace_objects.filter(
         scope_q,
+        workspace_q,
+        organization=source_org,
         is_default=True,
         deleted=False,
         status=AnnotationQueueStatusChoices.ACTIVE.value,
@@ -304,14 +342,18 @@ def _auto_create_queue_items_for_default_queues(
     ).distinct()
 
     for queue in default_queues:
-        item, _ = QueueItem.objects.get_or_create(
+        item, _ = QueueItem.no_workspace_objects.get_or_create(
             queue=queue,
             source_type=source_type,
             **{f"{fk_field}_id": source_obj.pk},
             deleted=False,
             defaults={
-                "organization": queue.organization,
+                "organization": source_org,
                 "workspace": queue.workspace,
+                "project_id": (
+                    getattr(project, "id", None)
+                    or getattr(source_obj, "project_id", None)
+                ),
                 "status": QueueItemStatus.PENDING.value,
             },
         )
@@ -321,7 +363,7 @@ def _auto_create_queue_items_for_default_queues(
             label_id__in=queue.queue_labels.filter(deleted=False).values_list(
                 "label_id", flat=True
             ),
-            organization=queue.organization,
+            organization=source_org,
             queue_item__isnull=True,
             deleted=False,
         ).update(queue_item=item)
@@ -374,6 +416,7 @@ class ScoreViewSet(viewsets.ModelViewSet):
     @validated_request(
         query_serializer=ScoreListQuerySerializer,
         auto_schema=ExplicitQueryAutoSchema,
+        framework_query_params=("page", "limit"),
     )
     def list(self, request, *args, **kwargs):
         self._validated_score_list_query = request.validated_query_data
@@ -686,8 +729,11 @@ class ScoreViewSet(viewsets.ModelViewSet):
             # mirror the voice/trace-call note wouldn't reload on reopen.
             # The SpanNote stays as legacy/cross-queue context.
             from model_hub.models.annotation_queues import QueueItemNote
+            from model_hub.views.annotation_queues import _user_exclusively_in_org
 
-            if span_notes_target is not None:
+            if span_notes_target is not None and _user_exclusively_in_org(
+                request.user, request.organization
+            ):
                 if span_notes:
                     SpanNotes.objects.update_or_create(
                         span_id=span_notes_pk,
@@ -981,14 +1027,19 @@ class ScoreViewSet(viewsets.ModelViewSet):
                 )
 
             # Legacy SpanNotes (annotator never wrote a queue-scoped note
-            # for this span) — keep them in the list as backward-compat
-            # context until the SpanNotes backfill runs. Gated on the
-            # org-scoped span check above so cross-org callers can't read
-            # this org's legacy notes. SpanNotes carry no project, so a pinned
-            # read keeps them on every copy.
+            # for this span) — keep only rows whose tenant ownership can be
+            # proven for this organization (and workspace) as backward-compat
+            # context until the SpanNotes schema migration/backfill runs.
+            from model_hub.views.annotation_queues import _proven_org_span_notes
+
             legacy_notes = (
                 (
-                    SpanNotes.objects.filter(span_id=source_id)
+                    _proven_org_span_notes(
+                        source_id,
+                        request.organization,
+                        workspace=getattr(request, "workspace", None),
+                        pinned_project_ids=pinned_project_ids,
+                    )
                     .exclude(created_by_user_id__in=users_with_queue_notes)
                     .select_related("created_by_user")
                     .order_by("-created_at")

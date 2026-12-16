@@ -544,13 +544,20 @@ browsers.
 
 On S3 and S3-compatible services, the app creates the bucket on the first
 upload with a policy that lets anyone read an object by its URL, except what
-the app reads only with its own keys: agent code under `agent-fix/`,
-`harness-sources/`, `code-archives/`, `harness-conversations/` and
-`agent-contracts/`, and the harness archives and records under
-`harness-environments/`, `harness-suites/`, `harness-authoring/`,
-`harness-sealed/`, `harness-assembled/`, `harness-bundles/`,
-`harness-releases/` and `harness-diagnostics/`. Those stay private to the
-app's own credentials. Nobody can list or write without the app's keys.
+the app reads only with its own keys or serves through short-lived signed
+links: agent code under `agent-fix/`, `harness-sources/`, `code-archives/`,
+`harness-conversations/` and `agent-contracts/`; Falcon attachments under
+`falcon-ai/`; the harness archives and records under `harness-environments/`,
+`harness-suites/`, `harness-authoring/`, `harness-sealed/`,
+`harness-assembled/`, `harness-bundles/`, `harness-bundle-uploads/`,
+`harness-releases/` and `harness-diagnostics/`; environment source files and
+design documents under `environment-source-imports/`,
+`environment-source-snapshots/` and `harness-design-documents/`; trial
+screenshots and replay videos under `harness-trial-media/`; and knowledge base
+files under `knowledge-base/`. Those stay private to the app's own
+credentials: models read knowledge base files through short-lived signed
+links, and users download them through the app. Nobody can list or write
+without the app's keys.
 
 With `objectStorage.mode=bundled`, the app also keeps the policy of an
 existing bucket current. Each backend and worker process checks it once, on
@@ -574,6 +581,7 @@ with your bucket's name in place of `futureagi`. If it already has a
     "arn:aws:s3:::futureagi/harness-sources/*",
     "arn:aws:s3:::futureagi/code-archives/*",
     "arn:aws:s3:::futureagi/harness-conversations/*",
+    "arn:aws:s3:::futureagi/falcon-ai/*",
     "arn:aws:s3:::futureagi/agent-contracts/*",
     "arn:aws:s3:::futureagi/harness-environments/*",
     "arn:aws:s3:::futureagi/harness-suites/*",
@@ -581,8 +589,14 @@ with your bucket's name in place of `futureagi`. If it already has a
     "arn:aws:s3:::futureagi/harness-sealed/*",
     "arn:aws:s3:::futureagi/harness-assembled/*",
     "arn:aws:s3:::futureagi/harness-bundles/*",
+    "arn:aws:s3:::futureagi/harness-bundle-uploads/*",
     "arn:aws:s3:::futureagi/harness-releases/*",
-    "arn:aws:s3:::futureagi/harness-diagnostics/*"
+    "arn:aws:s3:::futureagi/harness-diagnostics/*",
+    "arn:aws:s3:::futureagi/environment-source-imports/*",
+    "arn:aws:s3:::futureagi/environment-source-snapshots/*",
+    "arn:aws:s3:::futureagi/harness-design-documents/*",
+    "arn:aws:s3:::futureagi/harness-trial-media/*",
+    "arn:aws:s3:::futureagi/knowledge-base/*"
   ],
   "Condition": {"StringEquals": {"aws:principaltype": ["Anonymous"]}}
 }
@@ -708,11 +722,12 @@ pod's own IP (which load balancers that health-check pods directly send as
 the Host: an AWS ALB with `target-type: ip`, GKE), and `CORS_ALLOWED_ORIGINS`
 the UI's origin (`http://localhost:3000` while it is port-forwarded, and
 `https://localhost:3000` with `frontend.tls.enabled`): never
-`*` by default. Only an install without public URLs may set
-`config.allowedHosts` or `config.corsAllowedOrigins` to `"*"` for the old
-allow-all behaviour; with a public URL the chart refuses it. A production
-install on an external PostgreSQL needs public URLs (or explicit
-`config.allowedHosts` and `config.corsAllowedOrigins`).
+`*` by default. List any additional hostnames in `config.allowedHosts` or
+browser origins in `config.corsAllowedOrigins` explicitly. Only an install
+without public URLs may set either to `"*"` for the old allow-all behaviour;
+with a public URL, an Ingress or a Gateway API route the chart refuses it.
+A production install on an external PostgreSQL needs public URLs (or
+explicit `config.allowedHosts` and `config.corsAllowedOrigins`).
 
 ### Gateway API (recommended)
 
@@ -1061,17 +1076,21 @@ puts back the target revision's copy), reading them back on every upgrade:
 | `AGENTCC_ADMIN_TOKEN` | the gateway's admin API and control-plane sync | as above |
 | `PROPERTY_CATALOG_API_PASSWORD`, `PROPERTY_CATALOG_CONSUMER_PASSWORD` | ClickHouse users of the observed-attribute index (the API reads it, fi-collector writes it) | the bootstrap job resets them |
 | `AGENTCC_WEBHOOK_SECRET` | the gateway sends its request logs to the backend with it | the gateway's request logs are refused until it and the backend restart |
+| `CODE_EXECUTOR_API_TOKEN` | bearer token code-executor requires on every run; the backend and workers send it | code evals are refused until code-executor and the pods that call it restart |
+| `GATEWAY_POOL_MASTER_KEY` | encrypts the gateway's Connected Accounts vault | stored gateway vault entries cannot be decrypted until rehydrated or reconnected |
 
 Bundled datastores get generated passwords in the same Secret. A bundled
 PostgreSQL keeps the password it was initialized with: set
 `postgres.password` before the first install if you want a specific one.
 
 To manage the application keys yourself (required with Argo CD),
-create a Secret with all seven keys and set `secrets.existingSecret`
-(`secrets.agentccWebhookSecret`, when set, takes the place of
-`AGENTCC_WEBHOOK_SECRET`). Moving an existing install over? Copy the seven
-values out of `<release>-secrets` first: new keys sign everyone out and cannot
-decrypt stored credentials.
+create a Secret with all eight keys and set `secrets.existingSecret`
+(`secrets.agentccWebhookSecret` and `secrets.gatewayPoolMasterKey`, when set,
+take the place of `AGENTCC_WEBHOOK_SECRET` and `GATEWAY_POOL_MASTER_KEY`).
+Add `CODE_EXECUTOR_API_TOKEN` to it too: the pods start without it, but
+code-executor then refuses every code eval. Moving an existing install over?
+Copy the values out of `<release>-secrets` first: new keys sign everyone out
+and cannot decrypt stored credentials.
 
 ```sh
 kubectl -n futureagi create secret generic futureagi-app \
@@ -1081,7 +1100,9 @@ kubectl -n futureagi create secret generic futureagi-app \
   --from-literal=AGENTCC_ADMIN_TOKEN="$(openssl rand -hex 32)" \
   --from-literal=PROPERTY_CATALOG_API_PASSWORD="$(openssl rand -hex 16)" \
   --from-literal=PROPERTY_CATALOG_CONSUMER_PASSWORD="$(openssl rand -hex 16)" \
-  --from-literal=AGENTCC_WEBHOOK_SECRET="$(openssl rand -hex 24)"
+  --from-literal=AGENTCC_WEBHOOK_SECRET="$(openssl rand -hex 24)" \
+  --from-literal=GATEWAY_POOL_MASTER_KEY="$(python3 -c 'import base64,os;print(base64.urlsafe_b64encode(os.urandom(32)).decode())')" \
+  --from-literal=CODE_EXECUTOR_API_TOKEN="$(openssl rand -hex 32)"
 ```
 
 Every other credential also takes an existing Secret: `postgres`,
@@ -1206,13 +1227,13 @@ From an install made with a git checkout of this chart:
   in-cluster names of the backend and the pod's IP (`$(POD_IP)`, from a new
   `POD_IP` variable, for load balancers that health-check pods by IP). A
   request with any other Host gets `400 Bad Request`: add the other names
-  your clients or proxies use to `config.allowedHosts`, or set it to `"*"`
-  for the old behaviour.
+  your clients or proxies use to `config.allowedHosts` (wildcard `"*"` is
+  refused when a public URL is configured).
 - **`CORS_ALLOWED_ORIGINS` is derived.** With `config.corsAllowedOrigins`
   empty and a public UI URL, only the UI's origin (plus
   `config.extraCsrfOrigins`) may call the API with credentials, not every
-  origin: list other browser origins in `config.corsAllowedOrigins`, or set
-  it to `"*"`.
+  origin: list other browser origins explicitly in `config.corsAllowedOrigins`
+  (wildcard `"*"` is refused when a public URL is configured).
 - The bundled PostgreSQL and Redis restart once, onto images pinned by
   digest (`postgres:16.15-trixie`, `redis:7.4.11-alpine`); their data stays.
   MinIO keeps the same pinned image, but an `objectStorage.bundled.image.tag`
@@ -1498,7 +1519,7 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `config.allowedHosts` | `""` | [ALLOWED_HOSTS], comma-separated. `*` accepts any Host header. A list also gets localhost and the in-cluster service names, which the probes and the workers use, and the pod's own IP (`$(POD_IP)`), which load balancers that health-check pods directly send as the Host. Empty: those names plus the API host (`urls.api`, `gatewayApi.api.host` or `ingress.api.host`, else localhost), never `*`. |
 | `config.corsAllowedOrigins` | `""` | [CORS_ALLOWED_ORIGINS] browser origins allowed to call the API with credentials, comma-separated. `*`: every origin. Empty: the UI's origin (`urls.app`, `gatewayApi.app.host` or `ingress.app.host`, else the port-forwarded `http://localhost:3000`, and `https://localhost:3000` too with `frontend.tls.enabled`) plus `extraCsrfOrigins`, never every origin. |
 | `config.extraCsrfOrigins` | `""` | [EXTRA_CSRF_ORIGINS] in addition to the UI URL, comma-separated. |
-| `config.telemetry` | `true` | Deployment telemetry: an instance id, the version, admin emails and usage counts every 6 hours, never traces, prompts or other content. `false` sets FUTURE_AGI_TELEMETRY_DISABLED=true (one minimal ping remains). |
+| `config.telemetry` | `false` | Opt-in deployment telemetry (default `false`): when `true` (and not air-gapped), sets FUTURE_AGI_ANALYTICS=true and FUTURE_AGI_TELEMETRY_DISABLED=false to send pseudonymized usage counts and version metadata every 6 hours, never traces, prompts or other content. |
 | `config.recaptcha` | `false` | [RECAPTCHA_ENABLED] reCAPTCHA on sign-up, login and token refresh, for every Host but localhost. Needs `secrets.extra.RECAPTCHA_SECRET_KEY` (without it every such login is refused) and a frontend site key, VITE_GOOGLE_SITE_KEY, built into the image or set in the frontend container environment (the published image has none built in, so without one its logins fail). |
 | `config.otel` | `false` | [OTEL_ENABLED] export the platform's own traces over OpenTelemetry (configure OTEL_* in `config.extraEnv`). |
 | `config.usageEvents` | `false` | [USAGE_EVENTS_ENABLED] billing usage events on the Redis stream usage:events, from the backend, workers and fi-collector. Only for installs that run the usage consumer (Future AGI Cloud): anywhere else nothing drains the stream and it fills Redis. |
@@ -1512,7 +1533,7 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `config.email.existingSecretKey` | `"MAILGUN_API_KEY"` | Key of the Mailgun API key in `existingSecret`. |
 | `config.extraEnv` | `{}` | Extra environment variables for the backend, workers and bootstrap job, as `NAME: value`. Every supported key: https://docs.futureagi.com/docs/self-hosting/configuration/reference (rows marked H). |
 | `config.extraEnvFrom` | `[]` | Extra `envFrom` sources for the backend, workers and bootstrap job, e.g. `[{secretRef: {name: my-env}}]`. |
-| `secrets.existingSecret` | `""` | Existing Secret with the application keys: SECRET_KEY, INTEGRATION_ENCRYPTION_KEY, AGENTCC_INTERNAL_API_KEY, AGENTCC_ADMIN_TOKEN, PROPERTY_CATALOG_API_PASSWORD, PROPERTY_CATALOG_CONSUMER_PASSWORD and AGENTCC_WEBHOOK_SECRET (unless `agentccWebhookSecret` is set). Empty: generated. Required with Argo CD, which cannot `lookup` the generated Secret. |
+| `secrets.existingSecret` | `""` | Existing Secret with the application keys: SECRET_KEY, INTEGRATION_ENCRYPTION_KEY, AGENTCC_INTERNAL_API_KEY, AGENTCC_ADMIN_TOKEN, PROPERTY_CATALOG_API_PASSWORD, PROPERTY_CATALOG_CONSUMER_PASSWORD, AGENTCC_WEBHOOK_SECRET (unless `agentccWebhookSecret` is set) and GATEWAY_POOL_MASTER_KEY (unless `gatewayPoolMasterKey` is set). Empty: generated. Required with Argo CD, which cannot `lookup` the generated Secret. |
 | `secrets.llm.existingSecret` | `""` | Existing Secret with any of OPENAI_API_KEY, ANTHROPIC_API_KEY, GOOGLE_API_KEY, AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY (missing keys are fine). Overrides the values below. |
 | `secrets.llm.openaiApiKey` | `""` | [OPENAI_API_KEY] server-wide key for built-in evals and the gateway. Workspaces can also add their own in the UI. |
 | `secrets.llm.anthropicApiKey` | `""` | [ANTHROPIC_API_KEY] |
@@ -1523,6 +1544,7 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `secrets.eeLicenseKey` | `""` | Deprecated: use `license.key` or `license.existingSecret`. [EE_LICENSE_KEY] Enterprise Edition license, still honoured when `license.*` is empty. |
 | `secrets.mailgunApiKey` | `""` | [MAILGUN_API_KEY] turns email on, with `config.email`. `config.email.existingSecret` wins. |
 | `secrets.agentccWebhookSecret` | `""` | [AGENTCC_WEBHOOK_SECRET] shared secret the gateway sends its request logs to the backend with. Empty: read from `existingSecret` when that is set, else generated. |
+| `secrets.gatewayPoolMasterKey` | `""` | [GATEWAY_POOL_MASTER_KEY] encryption key for the gateway's Connected Accounts vault (32 random bytes, URL-safe base64). Empty: read from `existingSecret` when that is set, else generated. |
 | `secrets.extra` | `{}` | Any other secret environment variables for the backend, workers and bootstrap job, as `NAME: value` (e.g. SENTRY_DSN, DAYTONA_API_KEY). Stored in <fullname>-secrets. |
 | `edition` | `"oss"` | `oss` or `ee`. `ee` requires a license (`license.key` or `license.existingSecret`) and shows the license and SSO settings in the install notes. It never changes the image. |
 | `license.key` | `""` | [EE_LICENSE_KEY] Enterprise license key, stored in <fullname>-secrets. Prefer `existingSecret`. Setting a license also turns on the Enterprise apps, whose migrations the bootstrap job runs. |
@@ -1714,9 +1736,10 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `worker.gracefulShutdownSeconds` | `60` | [TEMPORAL_GRACEFUL_SHUTDOWN_TIMEOUT] seconds a stopping worker lets running activities finish. The pod's grace period is this plus `preStopSleepSeconds` plus 30 s. A `queues` entry can set its own. |
 | `worker.preStopSleepSeconds` | `15` | Seconds each worker pod sleeps before it stops (preStop). 0: none. A `queues` entry can set its own. |
 | `worker.priorityClassName` | `""` | PriorityClass of every worker pod. Empty: the top-level `priorityClassName`. A `queues` entry can set its own. |
+| `worker.metricsPort` | `0` | Optional port (for example `9091`) exposing Temporal SDK Prometheus `/metrics` [TEMPORAL_METRICS_PROMETHEUS_BIND_ADDRESS]. `0`: disabled. |
 | `worker.allQueues.enabled` | `true` | One Deployment polling every generic queue (default, tasks_s, tasks_l, tasks_xl, trace_ingestion, agent_compass). This worker also drains the outbox CDC. |
 | `worker.allQueues.replicas` | `1` | Replicas when autoscaling is off. |
-| `worker.allQueues.excludedQueues` | `["simulation_runner"]` | [TEMPORAL_EXCLUDED_QUEUES] queues it does not poll. simulation_runner needs the separate simulation-runner image (a `queues` entry with its own image). |
+| `worker.allQueues.excludedQueues` | see values.yaml | [TEMPORAL_EXCLUDED_QUEUES] queues it does not poll. simulation_runner, simulation_runner_launch and simulation_runner_poll need the separate simulation-runner image (`queues` entries with their own image). |
 | `worker.allQueues.excludeDedicatedQueues` | `true` | Also exclude every `queues` entry [TEMPORAL_EXCLUDED_QUEUES], so heavy queues run only on their own Deployments. `false`: the all-queues worker polls them too. |
 | `worker.allQueues.maxConcurrentActivities` | `50` | [TEMPORAL_MAX_CONCURRENT_ACTIVITIES] activity slots per queue. |
 | `worker.allQueues.maxConcurrentWorkflowTasks` | `50` | [TEMPORAL_MAX_CONCURRENT_WORKFLOW_TASKS] workflow-task slots per queue. |
@@ -1842,6 +1865,9 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `agentccGateway.config` | see values.yaml | Gateway configuration (agentcc-gateway/config.example.yaml documents every field). `${VAR}` expands from the environment: provider keys come from `secrets.llm`. `server.port` is also the container port: the chart pins it with the AGENTCC_PORT variable, which wins over an `existingConfigMap` too. |
 | `agentccGateway.controlPlaneSync` | `true` | Pull keys and org settings from the backend on start [AGENTCC_CONTROL_PLANE_URL, AGENTCC_SYNC_ON_STARTUP], so every replica and a restarted pod serve the same keys. |
 | `agentccGateway.allowPrivateProviderURLs` | `false` | Let org providers use base URLs on private networks, such as a local Ollama or vLLM [AGENTCC_ALLOW_PRIVATE_PROVIDER_URLS], for the gateway and the backend. Loopback, link-local and cloud metadata addresses stay refused. Only when everyone who can add a provider is trusted: it puts every in-cluster service in reach of a provider URL. Gateway and backend images from before this setting ignore it and refuse every private URL. |
+| `agentccGateway.hostedMcpQualification` | `""` | Optional 64-hex SHA-256 digest of a sealed security qualification record authorizing hosted MCP, managed servers, and connector triggers [AGENTCC_HOSTED_MCP_QUALIFICATION]. Empty keeps those hosted surfaces fail-closed. |
+| `agentccGateway.hostedToolsQualification` | `""` | Optional 64-hex SHA-256 digest of a sealed security qualification record authorizing hosted gateway tools [AGENTCC_HOSTED_TOOLS_QUALIFICATION]. Empty keeps hosted tools fail-closed. |
+| `agentccGateway.deploymentEnvironment` | `""` | Optional typed deployment environment (for example `staging` or `production`) paired with hosted qualification digests [AGENTCC_DEPLOYMENT_ENVIRONMENT]. Empty leaves it unset. |
 | `agentccGateway.redis.enabled` | `"auto"` | Keep rate limits, budgets and other shared gateway state in the release's Redis [AGENTCC_REDIS_ADDRESS, AGENTCC_REDIS_PASSWORD, AGENTCC_REDIS_DB]. `auto`: on when the gateway runs more than one replica (`replicas` above 1 or autoscaling), off with `redis.external.tls` (the gateway has no Redis TLS): give it a Redis without TLS with AGENTCC_REDIS_ADDRESS in `extraEnv` instead (examples/cloud/aks.yaml). The chart refuses more than one replica without either. |
 | `agentccGateway.redis.db` | `4` | [AGENTCC_REDIS_DB] Redis database of the gateway, apart from the app's 0-3. |
 | `agentccGateway.gcpCredentials.existingSecret` | `""` | Existing Secret with a GCP service-account JSON for Vertex AI, mounted read-only [GOOGLE_APPLICATION_CREDENTIALS]. |
@@ -1859,6 +1885,7 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `agentccGateway.autoscaling.behavior` | `{}` | HorizontalPodAutoscaler `behavior` (autoscaling/v2), e.g. `{scaleDown: {stabilizationWindowSeconds: 300}}`. Empty: the Kubernetes defaults. |
 | `agentccGateway.pdb.enabled` | `true` | PodDisruptionBudget for the gateway. |
 | `agentccGateway.pdb.maxUnavailable` | `1` | At most this many gateway pods down during voluntary disruptions. |
+| `agentccGateway.poolStorePath` | `"/tmp/account-pools.json"` | [GATEWAY_POOL_STORE_PATH] path inside the gateway pod for the encrypted Connected Accounts store. Defaults to `/tmp/account-pools.json` (writable on the read-only rootfs); point to a mounted persistent volume for pod-local durability alongside Postgres rehydration. |
 | `agentccGateway.extraEnv` | `{}` | Extra environment variables (AGENTCC_* and provider keys referenced by `config`), as `NAME: value`. |
 | `agentccGateway.extraEnvFrom` | `[]` | Extra `envFrom` sources, e.g. a Secret with more provider keys. |
 | `agentccGateway.podAnnotations` | `{}` | Pod annotations. |

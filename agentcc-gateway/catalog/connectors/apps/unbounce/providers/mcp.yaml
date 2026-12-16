@@ -1,0 +1,40 @@
+# Unbounce's hosted MCP server (streamable HTTP) with MCP OAuth. WEAKER SOURCE (probe-only): no Unbounce documentation page for the MCP URL was found, so every fact rests on unauthenticated probes of mcp.unbounce.com, a host under the vendor's own domain unbounce.com. Ownership is inferred from that domain, not from a vendor page. The scope unbounce is the only one the server advertises and MCP OAuth declares none in the record. Responses saved under /tmp/b20/unbounce/:
+#   POST https://mcp.unbounce.com/mcp (initialize, no credential): 401, WWW-Authenticate Bearer resource_metadata="https://mcp.unbounce.com/.well-known/oauth-protected-resource"
+#     sha256 08ae9a5ebf1ed8bef8108cc53ab20ead11a1bf18c4f3680ec507bb27c6ea9adc  (body, 2026-11-22)
+#     sha256 917972df01e3d27bfab3f5cfb3ac0cea8ee7896cd126b7e147bf12fa79269a58  (headers, 2026-11-22)
+#   https://mcp.unbounce.com/.well-known/oauth-protected-resource
+#     sha256 0038d0b14017e9466d720d4f580b303b01095503d3724dbe9cf447a04f6755f1  (2026-11-22)
+#   https://mcp.unbounce.com/.well-known/oauth-authorization-server
+#     sha256 692cafb659cbd7a5026679be857968559ea48c4d2a5921f706037677b8a46df9  (2026-11-22)
+#     lists registration_endpoint and code_challenge_methods_supported [S256]; the registration endpoint was never called.
+schema: "connector-manifest/v1#provider"
+app: unbounce
+id: mcp
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://mcp.unbounce.com/mcp
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent, user]
+auth:
+  kind: mcp_oauth
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://mcp.unbounce.com/.well-known/oauth-protected-resource
+    fetchedAt: 2026-11-22
+  - fact: auth.kind
+    url: https://mcp.unbounce.com/.well-known/oauth-protected-resource
+    fetchedAt: 2026-11-22
+  - fact: auth.kind
+    url: https://mcp.unbounce.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-22
+x-omega: { oss: exclude }

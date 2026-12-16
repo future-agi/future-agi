@@ -1,5 +1,6 @@
 eval_id: 104
 name: recall_score
+display_name: "Recall Score"
 description: 'Recall: Out of all ground-truth relevant chunks, what fraction was retrieved.'
 criteria: Check if the generated recall score is correct. If the generated recall score is not correct then return Failed
   else return Passed

@@ -515,4 +515,34 @@ describe("user-info refusals and the tab's selection", () => {
       }
     },
   );
+
+  it("dispatches no-workspace-access and avoids logout on 403 no_workspace_access from user-info", async () => {
+    mocks.resetPostHogUser.mockClear();
+    localStorage.setItem("accessToken", "synthetic-access");
+    const received = [];
+    const listener = (event) => received.push(event.detail);
+    window.addEventListener("no-workspace-access", listener);
+    const payload = {
+      code: "no_workspace_access",
+      detail: "Ask an admin to add you to a workspace.",
+    };
+    const config = { url: "/accounts/user-info/", method: "get" };
+    try {
+      await expect(
+        rejectedHandler()({
+          config,
+          response: { status: 403, data: payload, config },
+        }),
+      ).rejects.toMatchObject({
+        code: "no_workspace_access",
+        statusCode: 403,
+      });
+      expect(received).toEqual([payload]);
+      expect(mocks.resetPostHogUser).not.toHaveBeenCalled();
+      expect(localStorage.getItem("accessToken")).toBe("synthetic-access");
+    } finally {
+      window.removeEventListener("no-workspace-access", listener);
+      localStorage.clear();
+    }
+  });
 });
