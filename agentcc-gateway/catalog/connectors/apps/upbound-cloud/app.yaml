@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "upbound-cloud"
-version: "1.0.0"
+version: "1.0.1"
 name: "Upbound Cloud"
 description: "Provision Upbound managed Crossplane control planes, configurations, robots, and repositories."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.upbound.io/api/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.upbound.io/api/"

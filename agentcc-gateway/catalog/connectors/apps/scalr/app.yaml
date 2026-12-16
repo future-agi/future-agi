@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "scalr"
-version: "1.0.0"
+version: "1.0.1"
 name: "Scalr"
 description: "Automate Scalr remote Terraform and OpenTofu workspaces, environments, provider configs, and runs."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.scalr.io/reference/introduction"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.scalr.io/reference/introduction"
