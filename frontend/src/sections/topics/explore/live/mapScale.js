@@ -66,7 +66,12 @@ export function mapColors(theme) {
     suggested: status.discovery.solid,
     other: seriesColor(theme, OTHER_INDEX),
     failing: status.danger.solid,
-    context: status.neutral.border,
+    // Context dots (nearby topics, the day ramp's first day) stay visible
+    // on a dark surface too.
+    context:
+      theme.palette.mode === "dark"
+        ? status.neutral.solid
+        : status.neutral.border,
     ramp: seriesColor(theme, 0),
   };
 }

@@ -256,6 +256,7 @@ function ClusterPanel({
   onClose,
   onOpenTopic,
   onOpenExample,
+  canFollow = true,
 }) {
   const { sessions, outcomes, subtopics } = useMemo(
     () => summarizePoints(points),
@@ -494,7 +495,7 @@ function ClusterPanel({
           ))}
         </Stack>
       )}
-      {next && !topic.grouping && (
+      {canFollow && next && !topic.grouping && (
         <Button
           size="small"
           variant="outlined"
@@ -607,6 +608,8 @@ ClusterPanel.propTypes = {
   onClose: PropTypes.func.isRequired,
   onOpenTopic: PropTypes.func.isRequired,
   onOpenExample: PropTypes.func,
+  // The live map keeps its groupings in Group by: no regrouping by a field.
+  canFollow: PropTypes.bool,
 };
 
 const COLOR_NAMES = {
@@ -991,8 +994,8 @@ export function MapView({
         overflow: "hidden",
       }}
     >
-      {spatial && slots?.lead && createPortal(lead, slots.lead)}
-      {spatial && slots?.end && createPortal(end, slots.end)}
+      {spatial && slots?.lead && <>{createPortal(lead, slots.lead)}</>}
+      {spatial && slots?.end && <>{createPortal(end, slots.end)}</>}
       {spatial && !slots && (
         <Stack {...row} sx={{ px: 1.5, py: 1 }}>
           {lead}
@@ -1262,6 +1265,7 @@ export function MapView({
                 onClose={clear}
                 onOpenTopic={onOpenTopic}
                 onOpenExample={onOpenExample}
+                canFollow={!spatial}
               />
             )}
           </Stack>

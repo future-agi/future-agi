@@ -204,9 +204,38 @@ describe("live conversation map", () => {
     expect(rows[0]).toHaveTextContent("Refunds");
     expect(rows[1]).toHaveTextContent("Promo code");
     fireEvent.click(rows[1]);
+    const panel = screen.getByRole("complementary", {
+      name: "Cluster details",
+    });
+    expect(panel).toHaveTextContent("Promo code");
+    // The live map keeps its groupings in Group by: no regrouping here.
     expect(
-      screen.getByRole("complementary", { name: "Cluster details" }),
-    ).toHaveTextContent("Promo code");
+      within(panel).queryByRole("button", { name: /See how these ended/ }),
+    ).toBeNull();
+  });
+
+  it("offers no topic page for a group of What the AI did", () => {
+    const meta = { ...payload.meta, lens: "did" };
+    const did = semanticCloud({ ...payload, meta }, 7);
+    render(
+      <ThemeProvider theme={theme}>
+        <MapView
+          model={did}
+          shown={did.groups.map((g) => g.topic)}
+          projectId="p1"
+          onOpenTopic={vi.fn()}
+        />
+      </ThemeProvider>,
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Promo code, 9,000 sessions" }),
+    );
+    const panel = screen.getByRole("complementary", {
+      name: "Cluster details",
+    });
+    expect(
+      within(panel).queryByRole("button", { name: "Open topic" }),
+    ).toBeNull();
   });
 
   it("says how the map is made, with a way to the group settings", () => {

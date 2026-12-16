@@ -332,13 +332,17 @@ export function semanticCloud(
   const byCluster = new Map();
   const actions = new Map(behaviours.map((item) => [item.id, item.name]));
   const groups = [];
+  // What the AI did is map-only: its groups have no topic page to open.
+  const lens = payload?.meta?.lens ?? null;
+  const pages = lens !== "did";
   for (const cluster of payload?.clusters ?? []) {
     if (!cluster.id || byCluster.has(cluster.id)) continue;
     const group = {
       spatial: true,
       topic: {
         id: cluster.id,
-        topic_id: cluster.topic_id ?? null,
+        topic_id: pages ? cluster.topic_id ?? null : null,
+        lens,
         name: cluster.name || "Other",
         chips: cluster.kind === "emerging" ? ["new"] : [],
         emerging: cluster.emerging ?? null,
