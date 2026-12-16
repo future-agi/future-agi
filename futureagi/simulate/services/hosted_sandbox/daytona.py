@@ -179,6 +179,8 @@ class DaytonaSandboxRuntimeProvider(SandboxRuntimeProvider):
     supports_public_ingress = True
     # The lifetime is fixed at create; renew_ttl is the base no-op.
     supports_lease_renewal = False
+    supports_memory_pause = False
+    supports_snapshot_retention = False
 
     def __init__(self) -> None:
         try:
@@ -288,3 +290,32 @@ class DaytonaSandboxRuntimeProvider(SandboxRuntimeProvider):
             port, expires_in_seconds=expires_in_seconds
         )
         return SandboxPreview(url=str(getattr(preview, "url", "") or ""))
+
+    def pause(
+        self,
+        sandbox: DaytonaSandbox,
+        *,
+        keep_memory: bool = False,
+        retention_seconds: int | None = None,
+    ) -> bool:
+        if keep_memory:
+            raise SandboxProviderConfigurationError(
+                "Daytona does not support memory-preserving pause"
+            )
+        if retention_seconds is not None:
+            raise SandboxProviderConfigurationError(
+                "Daytona does not support paused retention configuration"
+            )
+        _call(sandbox._sandbox.pause)
+        return True
+
+    def resume(
+        self,
+        sandbox_id: str,
+        *,
+        timeout: int = 60,
+        request_timeout: int | None = None,
+    ) -> DaytonaSandbox:
+        sandbox = self.get(sandbox_id, request_timeout=request_timeout)
+        _call(sandbox._sandbox.start, timeout=timeout)
+        return sandbox

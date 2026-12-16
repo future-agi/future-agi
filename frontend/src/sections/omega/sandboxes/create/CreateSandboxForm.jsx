@@ -377,6 +377,19 @@ export default function CreateSandboxForm({
         inputProps={{ "data-testid": "create-name", maxLength: 120 }}
       />
 
+      <TextField
+        size="small"
+        label="Labels (optional)"
+        placeholder="e.g. env=staging, team=evals"
+        value={form.metadataText || ""}
+        onChange={set("metadataText")}
+        error={Boolean(errors.metadataText)}
+        helperText={
+          errors.metadataText || "Comma-separated key=value pairs for filtering."
+        }
+        inputProps={{ "data-testid": "create-metadata" }}
+      />
+
       <SourcePicker
         caps={caps}
         form={form}
