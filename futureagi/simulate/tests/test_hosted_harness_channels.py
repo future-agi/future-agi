@@ -1987,7 +1987,12 @@ def test_artifact_upload_is_content_addressed_and_manifest_is_acked(organization
     required_entries, storage = _upload_required_artifacts(
         client, capability, _headers(capability)
     )
-    assert storage.put_object.call_count == 3
+    promoted_keys = [
+        c.kwargs["object_name"]
+        for c in storage.put_object.call_args_list
+        if "/.staging/" not in c.kwargs["object_name"]
+    ]
+    assert len(promoted_keys) == 3
 
     terminal_payload = {
         "stage": "completed",
@@ -2754,7 +2759,7 @@ def test_evidence_kinds_are_hard_capped_per_attempt(organization, settings):
 
     capability.attempt.refresh_from_db()
     assert capability.attempt.uploaded_artifact_bytes == 1100
-    storage.remove_object.assert_not_called()
+    assert all("/.staging/" in c.args[1] for c in storage.remove_object.call_args_list)
 
 
 @pytest.mark.django_db

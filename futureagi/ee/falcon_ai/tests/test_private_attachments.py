@@ -20,12 +20,12 @@ SYNTHETIC_PNG = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDRfake-png-bytes"
 
 class _FakeObjectResponse:
     def __init__(self, payload: bytes):
-        self._payload = payload
+        self._stream = io.BytesIO(payload)
         self.closed = False
         self.released = False
 
-    def read(self) -> bytes:
-        return self._payload
+    def read(self, amt: int = -1) -> bytes:
+        return self._stream.read(amt)
 
     def close(self) -> None:
         self.closed = True
@@ -314,6 +314,11 @@ class TestPrivateFalconAttachments:
             storage_url=f"http://localhost:9005/{UPLOAD_BUCKET_NAME}/{object_key}",
         )
 
+        from ee.falcon_ai import consumers as falcon_consumers
+
+        monkeypatch.setattr(
+            falcon_consumers, "_get_attachment_storage_client", lambda: sdk
+        )
         monkeypatch.setattr(
             "httpx.get",
             Mock(side_effect=AssertionError("Must not fetch private image over HTTP")),
@@ -324,6 +329,7 @@ class TestPrivateFalconAttachments:
         consumer.organization = user.organization
         consumer.organization_id = str(user.organization_id)
         consumer.workspace = workspace
+        consumer.workspace_id = str(workspace.id)
 
         loaded = await consumer._load_file_contents([str(falcon_file.id)])
         assert len(loaded["images"]) == 1

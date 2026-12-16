@@ -55,6 +55,7 @@ from simulate.services.harness_versioning.versions import (
     actors_enabled,
     default_pair,
     lock_environment,
+    pair_default_since,
 )
 from simulate.services.hosted_harness import (
     HostedHarnessError,
@@ -1217,6 +1218,40 @@ def lock_preview(job: HostedHarnessJob) -> LockPreview:
         )
         preview["comparable_with_ready"] = line.comparable
     return preview
+
+
+class LockDrift(TypedDict):
+    """Whether a lock's environment has moved on since it was locked."""
+
+    stale: bool
+    changed_at: str | None
+
+
+def lock_drift(
+    lock: HarnessLockedVersion,
+    environment: HostedHarnessJob,
+    current: DefaultPair | None,
+) -> LockDrift:
+    """Stale when ``current``, the environment's default_pair (the environment and suite
+    versions a lock freezes), is no longer the pair ``lock`` froze: a new scenario version
+    or a new environment version. A rename or any other edit that leaves the pair alone is
+    not a change, and neither is an environment with no default pair to compare. The caller
+    reads ``current`` once for every lock of the environment.
+
+    ``changed_at`` is when the current pair became the default, as the environment's pair
+    log records it, else the environment's last content change (an environment started
+    from a prebuilt one keeps no pair log); null when neither is after the lock. The pair
+    log re-stamps a pair when its default agent changes, so ``changed_at`` then reads the
+    agent change rather than the version move; ``stale`` is unaffected."""
+    if current is None or (
+        current.environment.id == lock.environment_version_id
+        and current.suite.id == lock.suite_version_id
+    ):
+        return LockDrift(stale=False, changed_at=None)
+    changed = pair_default_since(environment, current) or environment.content_updated_at
+    if changed is None or changed <= lock.locked_at:
+        return LockDrift(stale=True, changed_at=None)
+    return LockDrift(stale=True, changed_at=changed.isoformat())
 
 
 class SplitBoardTask(TypedDict):

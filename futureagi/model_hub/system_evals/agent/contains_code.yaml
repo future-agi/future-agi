@@ -1,5 +1,6 @@
 eval_id: 85
 name: contains_code
+display_name: "Contains Code"
 description: Checks whether the output is valid code or contains expected code snippets.
 criteria: "You are evaluating whether the output contains valid, executable code.\n\n## Criteria\n\n1. Code presence: The\
   \ output must contain recognizable code in a known programming language.\n   - Pass: A Python function with proper syntax.\n\

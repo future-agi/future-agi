@@ -128,7 +128,7 @@ export default function TwoFactorVerifyView() {
     await login({ status: 200, data });
 
     localStorage.setItem("initial-render", "done");
-    router.push(postLoginPath);
+    router.push(data?.new_org ? paths.auth.jwt.setup_org : postLoginPath);
     localStorage.removeItem("redirectUrl");
   };
 

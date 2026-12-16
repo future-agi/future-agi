@@ -20,6 +20,7 @@ and the judge stay on our models, and each episode is graded as any run's is.
 
 from __future__ import annotations
 
+import json
 import uuid
 from collections.abc import Mapping
 from typing import Any
@@ -27,7 +28,8 @@ from urllib.parse import urlsplit
 
 import structlog
 from django.conf import settings
-from django.db.models import Prefetch
+from django.db.models import F, Prefetch, Window
+from django.db.models.functions import RowNumber
 
 from agentcc.services.url_safety import ensure_public_http_url
 from simulate.models import (
@@ -675,8 +677,20 @@ def _observations(body: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+MAX_EPISODES_WITH_TOOL_CALLS = 50
+MAX_EPISODE_TRANSCRIPT_TURNS = 200
+MAX_EPISODE_TRANSCRIPT_BYTES = 131_072
+TRUNCATED_TRANSCRIPT_MARKER: dict[str, Any] = {
+    "role": "system",
+    "content": "[truncated]",
+}
+
+
 def _episode(
-    run: HostedHarnessJob, execution, *, include_tool_calls: bool = False
+    run: HostedHarnessJob,
+    execution,
+    *,
+    include_tool_calls: bool = False,
 ) -> dict[str, Any]:
     task = execution.source_scenario.scenario_key
     receipt = getattr(execution, "receipt", None)
@@ -742,13 +756,61 @@ def _episode(
             "observations": _observations(body if value is not None else {}),
         },
         transcript=_transcript(
-            execution.call_execution, include_tool_calls=include_tool_calls
+            execution.call_execution,
+            include_tool_calls=include_tool_calls,
+            max_turns=MAX_EPISODE_TRANSCRIPT_TURNS,
+            max_bytes=MAX_EPISODE_TRANSCRIPT_BYTES,
         ),
     )
     return episode
 
 
-def _transcript(call, *, include_tool_calls: bool = False) -> list[dict[str, Any]]:
+def _transcript_entry_bytes(entry: dict[str, Any]) -> int:
+    total = len(str(entry.get("role") or "").encode("utf-8")) + len(
+        str(entry.get("content") or "").encode("utf-8")
+    )
+    if "tool_calls" in entry and entry["tool_calls"] is not None:
+        total += len(
+            json.dumps(entry["tool_calls"], default=str, separators=(",", ":")).encode(
+                "utf-8"
+            )
+        )
+    return total
+
+
+def _cap_transcript(
+    entries: list[dict[str, Any]],
+    *,
+    max_turns: int | None,
+    max_bytes: int | None,
+) -> list[dict[str, Any]]:
+    if max_turns is None and max_bytes is None:
+        return entries
+    out: list[dict[str, Any]] = []
+    used_bytes = 0
+    truncated = False
+    for entry in entries:
+        if max_turns is not None and len(out) >= max_turns:
+            truncated = True
+            break
+        entry_bytes = _transcript_entry_bytes(entry)
+        if max_bytes is not None and used_bytes + entry_bytes > max_bytes:
+            truncated = True
+            break
+        out.append(entry)
+        used_bytes += entry_bytes
+    if truncated:
+        out.append(dict(TRUNCATED_TRANSCRIPT_MARKER))
+    return out
+
+
+def _transcript(
+    call,
+    *,
+    include_tool_calls: bool = False,
+    max_turns: int | None = None,
+    max_bytes: int | None = None,
+) -> list[dict[str, Any]]:
     """The episode's conversation. A hosted chat run stores it as chat messages, one row per
     exchange with each turn in ``content``; a spoken one as transcript lines."""
     prefetched = getattr(call, "_prefetched_objects_cache", {})
@@ -761,7 +823,7 @@ def _transcript(call, *, include_tool_calls: bool = False) -> list[dict[str, Any
         {"role": line.speaker_role, "content": line.content} for line in transcripts_qs
     ]
     if lines:
-        return lines
+        return _cap_transcript(lines, max_turns=max_turns, max_bytes=max_bytes)
     out: list[dict[str, Any]] = []
     chat_qs = (
         call.chat_messages.all()
@@ -801,7 +863,7 @@ def _transcript(call, *, include_tool_calls: bool = False) -> list[dict[str, Any
                     "tool_calls": row.tool_calls,
                 }
             )
-    return out
+    return _cap_transcript(out, max_turns=max_turns, max_bytes=max_bytes)
 
 
 def _episodes_queryset(run: HostedHarnessJob, *, finished: bool | None):
@@ -846,21 +908,39 @@ def _episodes_slice(
     offset: int,
     include_tool_calls: bool,
 ) -> list[dict[str, Any]]:
-    effective_limit = 100 if limit is None else max(1, limit)
+    default_limit = MAX_EPISODES_WITH_TOOL_CALLS if include_tool_calls else 100
+    effective_limit = default_limit if limit is None else max(1, limit)
+    if include_tool_calls:
+        effective_limit = min(effective_limit, MAX_EPISODES_WITH_TOOL_CALLS)
     effective_offset = max(0, offset)
+    row_cap = MAX_EPISODE_TRANSCRIPT_TURNS + 1
+    bounded_transcripts = (
+        CallTranscript.objects.annotate(
+            _turn_num=Window(
+                expression=RowNumber(),
+                partition_by=[F("call_execution_id")],
+                order_by=[F("start_time_ms").asc(), F("id").asc()],
+            )
+        )
+        .filter(_turn_num__lte=row_cap)
+        .order_by("start_time_ms", "id")
+        .only("call_execution_id", "speaker_role", "content")
+    )
+    bounded_chat_messages = (
+        ChatMessageModel.objects.annotate(
+            _msg_num=Window(
+                expression=RowNumber(),
+                partition_by=[F("call_execution_id")],
+                order_by=[F("created_at").asc(), F("id").asc()],
+            )
+        )
+        .filter(_msg_num__lte=row_cap)
+        .order_by("created_at", "id")
+        .only("call_execution_id", "role", "content", "tool_calls", "created_at")
+    )
     page = executions.prefetch_related(
-        Prefetch(
-            "call_execution__transcripts",
-            queryset=CallTranscript.objects.order_by("start_time_ms", "id").only(
-                "call_execution_id", "speaker_role", "content"
-            ),
-        ),
-        Prefetch(
-            "call_execution__chat_messages",
-            queryset=ChatMessageModel.objects.order_by("created_at", "id").only(
-                "call_execution_id", "role", "content", "tool_calls", "created_at"
-            ),
-        ),
+        Prefetch("call_execution__transcripts", queryset=bounded_transcripts),
+        Prefetch("call_execution__chat_messages", queryset=bounded_chat_messages),
     ).order_by("source_scenario__scenario_key", "trial_index", "id")[
         effective_offset : effective_offset + effective_limit
     ]
