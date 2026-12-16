@@ -34,6 +34,11 @@ class StandalonePermissionsTests(unittest.TestCase):
         )
         self.assertIn("-exec chown -h appuser:appuser {} +", start_script)
         self.assertNotIn("chown -R appuser:appuser /app/backend/tfc/logs", start_script)
+        # The log directory is handed over only by the find above: no recursive
+        # chown, which would also change hard links to files outside it, names it.
+        for line in start_script.splitlines():
+            if "chown -R" in line:
+                self.assertNotIn("tfc/logs", line)
         self.assertIn("AGENTCC_CONFIG_FILE", start_script)
         self.assertIn("STANDALONE_VERTEX_CREDENTIALS", start_script)
 
