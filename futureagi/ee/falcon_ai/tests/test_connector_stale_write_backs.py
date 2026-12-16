@@ -561,6 +561,14 @@ class TestFinishingSignIn:
         )
 
     def _callback(self, auth_client, connector):
+        from ee.falcon_ai.views_connectors import (
+            bind_oauth_browser,
+            oauth_browser_cookie_name,
+        )
+
+        auth_client.cookies[oauth_browser_cookie_name()] = bind_oauth_browser(
+            connector.id, STATE
+        )
         return auth_client.get(
             f"{LIST_URL}{connector.id}/oauth/callback/",
             {"code": "synthetic-code", "state": STATE},
