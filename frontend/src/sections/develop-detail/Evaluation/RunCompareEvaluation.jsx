@@ -1,11 +1,7 @@
 import SideDrawer from "src/components/side-drawer";
-import {
-  Box,
-  Button,
-  Collapse,
-  useMediaQuery,
-  useTheme,
-} from "@mui/material";
+import { Box, Button, Collapse } from "@mui/material";
+import useMediaQuery from "@mui/material/useMediaQuery";
+import { useTheme } from "@mui/material/styles";
 import PropTypes from "prop-types";
 import React, { useState } from "react";
 import EvaluationTypes from "../Common/EvaluationType/EvaluationTypes";

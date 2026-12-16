@@ -132,7 +132,8 @@ const EditColumnName = ({ onSuccess }) => {
   };
 
   return (
-    <ClosableDialog closeLabel="Close edit column name"
+    <ClosableDialog
+      closeLabel="Close edit column name"
       open={Boolean(editColumnName)}
       onClose={isPending ? undefined : handleClose}
       maxWidth={false}

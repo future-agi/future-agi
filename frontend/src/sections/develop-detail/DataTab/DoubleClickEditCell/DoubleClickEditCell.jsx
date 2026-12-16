@@ -1,10 +1,6 @@
 import React, { useMemo } from "react";
-import {
-  Box,
-  DialogTitle,
-  Stack,
-  Typography,
-} from "@mui/material";
+import { Box, DialogTitle, Typography } from "@mui/material";
+import Stack from "@mui/material/Stack";
 import { ClosableDialog } from "src/components/custom-dialog";
 import { useTheme } from "@mui/material/styles";
 import EditImageZoom from "./EditImageZoom";

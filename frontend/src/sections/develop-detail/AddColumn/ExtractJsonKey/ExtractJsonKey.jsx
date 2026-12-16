@@ -1,10 +1,6 @@
 import SideDrawer from "src/components/side-drawer";
-import {
-  Box,
-  IconButton,
-  Typography,
-  useMediaQuery,
-} from "@mui/material";
+import { Box, IconButton, Typography } from "@mui/material";
+import useMediaQuery from "@mui/material/useMediaQuery";
 import React, { useEffect, useMemo, useState } from "react";
 import { useForm } from "react-hook-form";
 import Iconify from "src/components/iconify";
