@@ -20,7 +20,14 @@ export default function McpAnalyticsKpiStrip({ summary }) {
   return (
     <Box data-testid="mcp-analytics-kpi-strip" sx={{ minWidth: 0 }}>
       <MetricStrip
-        wrap
+        sx={{
+          gridTemplateColumns: {
+            xs: "1fr",
+            sm: "repeat(2, minmax(0, 1fr))",
+            md: "repeat(3, minmax(0, 1fr))",
+            lg: "repeat(6, minmax(0, 1fr))",
+          },
+        }}
         items={[
           {
             key: "total-calls",
