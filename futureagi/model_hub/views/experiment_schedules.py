@@ -1,3 +1,4 @@
+from django.db import IntegrityError, transaction
 from django.utils import timezone
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
@@ -14,6 +15,7 @@ from model_hub.views.experiments import _scoped_experiment_queryset
 from tfc.constants.roles import RolePermissions
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.general_methods import GeneralMethods
+from tracer.models.monitor import mask_delivery_credential
 
 
 def _iso(value):
@@ -25,7 +27,13 @@ def _default_timezone(user):
     return name if name and schedules.valid_timezone(name) else "UTC"
 
 
-def _payload(schedule, user):
+def _is_admin(request):
+    workspace = request_workspace(request)
+    role = request.user.get_workspace_role(workspace) if workspace else None
+    return role in RolePermissions.ADMIN_ROLES
+
+
+def _payload(schedule, user, *, include_webhook=True):
     if schedule is None or schedule.frequency not in schedules.FREQUENCIES:
         return {
             "frequency": "off",
@@ -39,6 +47,15 @@ def _payload(schedule, user):
             "last_run_at": _iso(schedule.last_run_at) if schedule else None,
         }
     clock = schedules._clock(schedule.time).strftime("%H:%M")
+    webhook = (
+        schedule.webhook_url
+        if include_webhook
+        else (
+            mask_delivery_credential(schedule.webhook_url)
+            if schedule.webhook_url
+            else None
+        )
+    )
     return {
         "frequency": schedule.frequency,
         "time": clock,
@@ -46,7 +63,7 @@ def _payload(schedule, user):
         "timezone": schedule.timezone,
         "threshold": schedule.threshold,
         "notification_emails": list(schedule.notification_emails or []),
-        "webhook_url": schedule.webhook_url,
+        "webhook_url": webhook,
         "next_run_at": _iso(
             schedules.next_run_at(
                 schedule.frequency,
@@ -60,8 +77,54 @@ def _payload(schedule, user):
     }
 
 
+def _save_schedule(experiment, user, data):
+    fields = {
+        "frequency": data["frequency"],
+        "time": data["time"],
+        "weekday": data["weekday"],
+        "timezone": data["timezone"] or _default_timezone(user),
+        "threshold": data["threshold"],
+        "notification_emails": data["notification_emails"],
+        "webhook_url": data["webhook_url"],
+    }
+    timetable = ("frequency", "time", "weekday", "timezone")
+    for attempt in range(2):
+        try:
+            with transaction.atomic():
+                schedule = (
+                    ExperimentSchedule.no_workspace_objects.select_for_update()
+                    .filter(experiment=experiment)
+                    .first()
+                )
+                changed = schedule is None or any(
+                    str(getattr(schedule, key))[: 5 if key == "time" else None]
+                    != str(fields[key])
+                    for key in timetable
+                )
+                if schedule is None:
+                    schedule = ExperimentSchedule(experiment=experiment)
+                for key, value in fields.items():
+                    setattr(schedule, key, value)
+                if changed:
+                    # Slots already past when the timetable is saved are not replayed.
+                    schedule.last_slot_at = schedules.latest_slot(
+                        fields["frequency"],
+                        fields["time"],
+                        fields["weekday"],
+                        fields["timezone"],
+                        timezone.now(),
+                    )
+                schedule.save()
+                schedule.refresh_from_db()
+                return schedule
+        except IntegrityError:
+            if attempt == 1:
+                raise
+    raise AssertionError("unreachable")
+
+
 class ExperimentScheduleView(APIView):
-    """Read or replace the timetable that re-runs an experiment."""
+    """Read, update, or clear an experiment's schedule configuration."""
 
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
@@ -80,10 +143,12 @@ class ExperimentScheduleView(APIView):
         },
         operation_id="experiment_schedule_read",
         operation_description=(
-            "Read the experiment's schedule: how often it re-runs, when next, "
-            "and where regression alerts go. An experiment with no schedule "
-            "reads as frequency off. An experiment outside the caller's "
-            "organization or workspace is a 404."
+            "Read the experiment's saved schedule configuration. An experiment "
+            "with no saved schedule reads as frequency off. Non-admin members "
+            "receive a masked webhook_url. Automated run dispatch and alerts "
+            "are not triggered by this CRUD endpoint and require the schedule "
+            "dispatcher worker. An experiment outside the caller's "
+            "organization or workspace returns 404."
         ),
     )
     def get(self, request, experiment_id):
@@ -93,7 +158,9 @@ class ExperimentScheduleView(APIView):
         schedule = ExperimentSchedule.no_workspace_objects.filter(
             experiment=experiment
         ).first()
-        return self._gm.success_response(_payload(schedule, request.user))
+        return self._gm.success_response(
+            _payload(schedule, request.user, include_webhook=_is_admin(request))
+        )
 
     @validated_request(
         request_serializer=ExperimentScheduleWriteSerializer,
@@ -104,20 +171,19 @@ class ExperimentScheduleView(APIView):
         reject_unknown_fields=True,
         operation_id="experiment_schedule_write",
         operation_description=(
-            "Replace the experiment's schedule. frequency off clears it. When "
-            "due, one new run starts against the newest saved dataset version, "
-            "and a finished run with more regressed cases than threshold versus "
-            "the baseline alerts the listed emails and the https webhook once. "
-            "Requires a workspace Owner, Admin or workspace admin."
+            "Create or replace the experiment's saved schedule configuration "
+            "(timetable, threshold, emails, and https webhook URL). Setting "
+            "frequency to off clears the saved schedule. Saving configuration "
+            "does not start scheduled runs or deliver alerts on its own; "
+            "execution and alerting follow in the schedule dispatcher. "
+            "Requires a workspace Owner, Admin, or workspace admin."
         ),
     )
     def put(self, request, experiment_id):
         experiment = self._experiment(request, experiment_id)
         if experiment is None:
             return self._gm.not_found("Experiment not found")
-        workspace = request_workspace(request)
-        role = request.user.get_workspace_role(workspace) if workspace else None
-        if role not in RolePermissions.ADMIN_ROLES:
+        if not _is_admin(request):
             return self._gm.forbidden_response(
                 "Only a workspace admin can change a schedule."
             )
@@ -126,38 +192,36 @@ class ExperimentScheduleView(APIView):
             ExperimentSchedule.no_workspace_objects.filter(
                 experiment=experiment
             ).delete()
-            return self._gm.success_response(_payload(None, request.user))
-        fields = {
-            "frequency": data["frequency"],
-            "time": data["time"],
-            "weekday": data["weekday"],
-            "timezone": data["timezone"] or _default_timezone(request.user),
-            "threshold": data["threshold"],
-            "notification_emails": data["notification_emails"],
-            "webhook_url": data["webhook_url"],
-        }
-        timetable = ("frequency", "time", "weekday", "timezone")
-        schedule = ExperimentSchedule.no_workspace_objects.filter(
-            experiment=experiment
-        ).first()
-        changed = schedule is None or any(
-            str(getattr(schedule, key))[: 5 if key == "time" else None]
-            != str(fields[key])
-            for key in timetable
-        )
-        if schedule is None:
-            schedule = ExperimentSchedule(experiment=experiment)
-        for key, value in fields.items():
-            setattr(schedule, key, value)
-        if changed:
-            # Slots already past when the timetable is saved are not replayed.
-            schedule.last_slot_at = schedules.latest_slot(
-                fields["frequency"],
-                fields["time"],
-                fields["weekday"],
-                fields["timezone"],
-                timezone.now(),
+            return self._gm.success_response(
+                _payload(None, request.user, include_webhook=True)
             )
-        schedule.save()
-        schedule.refresh_from_db()
-        return self._gm.success_response(_payload(schedule, request.user))
+        schedule = _save_schedule(experiment, request.user, data)
+        return self._gm.success_response(
+            _payload(schedule, request.user, include_webhook=True)
+        )
+
+    @validated_request(
+        responses={
+            200: ExperimentScheduleResponseSerializer,
+            **MODEL_HUB_ERROR_RESPONSES,
+        },
+        operation_id="experiment_schedule_delete",
+        operation_description=(
+            "Clear the experiment's saved schedule configuration and reset "
+            "frequency to off. Requires a workspace Owner, Admin, or "
+            "workspace admin. An experiment outside the caller's organization "
+            "or workspace returns 404."
+        ),
+    )
+    def delete(self, request, experiment_id):
+        experiment = self._experiment(request, experiment_id)
+        if experiment is None:
+            return self._gm.not_found("Experiment not found")
+        if not _is_admin(request):
+            return self._gm.forbidden_response(
+                "Only a workspace admin can change a schedule."
+            )
+        ExperimentSchedule.no_workspace_objects.filter(experiment=experiment).delete()
+        return self._gm.success_response(
+            _payload(None, request.user, include_webhook=True)
+        )

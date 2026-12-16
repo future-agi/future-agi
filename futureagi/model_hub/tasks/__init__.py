@@ -7,7 +7,6 @@ from .annotation_automation import *  # noqa: F403
 from .agent import *  # noqa: F403
 from .develop_dataset import delete_unused_compare_folder
 from .experiment_runner import *  # noqa: F403
-from .experiment_schedules import dispatch_experiment_schedules  # noqa: F401 - register Temporal schedule task
 from .insights import *  # noqa: F403
 from .optimisation_runner import *  # noqa: F403
 from .prompt_template_optimizer import *  # noqa: F403

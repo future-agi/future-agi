@@ -1,6 +1,11 @@
+import ipaddress
+from urllib.parse import urlsplit
+
 from rest_framework import serializers
 
 from model_hub.services.experiment_schedules import TIME_PATTERN, valid_timezone
+from tfc.utils.ssrf_guard import METADATA_HOSTNAMES, IPClass, classify_ip
+from tfc.utils.webhook_delivery import validate_webhook_url
 
 MAX_NOTIFICATION_EMAILS = 10
 
@@ -15,6 +20,8 @@ class StrictIntegerField(serializers.IntegerField):
 
 
 class ExperimentScheduleWriteSerializer(serializers.Serializer):
+    """Validate schedule configuration fields without performing network resolution."""
+
     frequency = serializers.ChoiceField(choices=["off", "daily", "weekly"])
     time = serializers.CharField(required=False, default="09:00")
     weekday = StrictIntegerField(min_value=0, max_value=6, required=False, default=0)
@@ -41,12 +48,24 @@ class ExperimentScheduleWriteSerializer(serializers.Serializer):
         return value
 
     def validate_webhook_url(self, value):
+        """Enforce HTTPS webhook destinations and block local/private IP literals."""
         if value is None or value == "":
             return None
-        from tfc.utils.webhook_delivery import validate_webhook_url
-
         try:
             validate_webhook_url(value, resolve=False, https_only=True)
+            host = (urlsplit(value).hostname or "").rstrip(".").lower()
+            if (
+                host == "localhost"
+                or host in METADATA_HOSTNAMES
+                or host.endswith((".localhost", ".local", ".internal"))
+            ):
+                raise ValueError("local webhook host blocked")
+            try:
+                addr = ipaddress.ip_address(host)
+            except ValueError:
+                addr = None
+            if addr is not None and classify_ip(addr) is not IPClass.PUBLIC:
+                raise ValueError("non-public webhook IP blocked")
         except Exception:  # noqa: BLE001
             raise serializers.ValidationError(
                 "webhook_url must be a public https URL."

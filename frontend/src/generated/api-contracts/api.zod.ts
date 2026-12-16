@@ -27748,7 +27748,7 @@ export const ModelHubExperimentsV2RowsReadResponse = zod.object({
 });
 
 /**
- * Read the experiment's schedule: how often it re-runs, when next, and where regression alerts go. An experiment with no schedule reads as frequency off. An experiment outside the caller's organization or workspace is a 404.
+ * Read the experiment's saved schedule configuration. An experiment with no saved schedule reads as frequency off. Non-admin members receive a masked webhook_url. Automated run dispatch and alerts are not triggered by this CRUD endpoint and require the schedule dispatcher worker. An experiment outside the caller's organization or workspace returns 404.
  */
 export const ExperimentScheduleReadParams = zod.object({
   experiment_id: zod.string(),
@@ -27780,7 +27780,7 @@ export const ExperimentScheduleReadResponse = zod.object({
 });
 
 /**
- * Replace the experiment's schedule. frequency off clears it. When due, one new run starts against the newest saved dataset version, and a finished run with more regressed cases than threshold versus the baseline alerts the listed emails and the https webhook once. Requires a workspace Owner, Admin or workspace admin.
+ * Create or replace the experiment's saved schedule configuration (timetable, threshold, emails, and https webhook URL). Setting frequency to off clears the saved schedule. Saving configuration does not start scheduled runs or deliver alerts on its own; execution and alerting follow in the schedule dispatcher. Requires a workspace Owner, Admin, or workspace admin.
  */
 export const ExperimentScheduleWriteParams = zod.object({
   experiment_id: zod.string(),
@@ -27836,6 +27836,38 @@ export const ExperimentScheduleWriteResponse = zod.object({
     threshold: zod
       .number()
       .min(experimentScheduleWriteResponseResultThresholdMin),
+    notification_emails: zod.array(zod.email().min(1)),
+    webhook_url: zod.string().min(1),
+    next_run_at: zod.iso.datetime({ offset: true }),
+    last_run_at: zod.iso.datetime({ offset: true }),
+  }),
+});
+
+/**
+ * Clear the experiment's saved schedule configuration and reset frequency to off. Requires a workspace Owner, Admin, or workspace admin. An experiment outside the caller's organization or workspace returns 404.
+ */
+export const ExperimentScheduleDeleteParams = zod.object({
+  experiment_id: zod.string(),
+});
+
+export const experimentScheduleDeleteResponseResultWeekdayMin = 0;
+export const experimentScheduleDeleteResponseResultWeekdayMax = 6;
+
+export const experimentScheduleDeleteResponseResultThresholdMin = 0;
+
+export const ExperimentScheduleDeleteResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    frequency: zod.enum(["off", "daily", "weekly"]),
+    time: zod.string().min(1),
+    weekday: zod
+      .number()
+      .min(experimentScheduleDeleteResponseResultWeekdayMin)
+      .max(experimentScheduleDeleteResponseResultWeekdayMax),
+    timezone: zod.string().min(1),
+    threshold: zod
+      .number()
+      .min(experimentScheduleDeleteResponseResultThresholdMin),
     notification_emails: zod.array(zod.email().min(1)),
     webhook_url: zod.string().min(1),
     next_run_at: zod.iso.datetime({ offset: true }),

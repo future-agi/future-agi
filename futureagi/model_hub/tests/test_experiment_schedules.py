@@ -6,13 +6,11 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
-from django.utils import timezone
 
 from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import OrgApiKey, User
 from accounts.models.workspace import Workspace, WorkspaceMembership
-from model_hub.models.dataset_versions import DatasetVersion
 from model_hub.models.develop_dataset import Dataset
 from model_hub.models.experiment_schedules import ExperimentSchedule
 from model_hub.models.experiments import ExperimentsTable
@@ -167,17 +165,10 @@ def test_create_update_and_clear_schedule_lifecycle(auth_client, experiment):
     assert auth_client.get(_url(experiment)).json()["result"]["frequency"] == "off"
 
 
-def test_saving_a_schedule_does_not_fire_slots_already_past(auth_client, experiment):
-    DatasetVersion.no_workspace_objects.create(
-        dataset=experiment.dataset,
-        organization=experiment.dataset.organization,
-        workspace=experiment.dataset.workspace,
-        metadata={"snapshot_format": "dataset-rows-v1"},
-    )
+def test_saving_a_schedule_pins_last_slot_at_save_time(auth_client, experiment):
     _put(auth_client, experiment, frequency="daily", time="00:00", timezone="UTC")
-    assert svc.dispatch_due_schedules(now=timezone.now()) == []
     saved = ExperimentSchedule.no_workspace_objects.get(experiment=experiment)
-    assert saved.last_run_id is None
+    assert saved.last_slot_at is not None and saved.last_run_id is None
 
 
 def test_member_can_read_but_not_write(
@@ -257,6 +248,10 @@ def test_schedule_route_requires_auth_and_rejects_unknown_id(
         {"notification_emails": [f"u{i}@example.com" for i in range(11)]},
         {"webhook_url": "http://hooks.example.com/x"},
         {"webhook_url": "not a url"},
+        {"webhook_url": "https://127.0.0.1/hook"},
+        {"webhook_url": "https://169.254.169.254/latest"},
+        {"webhook_url": "https://10.0.0.1/hook"},
+        {"webhook_url": "https://localhost/hook"},
         {"frequency": "hourly"},
     ],
 )
@@ -300,19 +295,69 @@ def test_schedule_slot_and_dst_math():
     )
 
 
-def test_dispatcher_is_registered_and_openapi_contract_present():
-    from tfc.temporal.schedules.model_hub import MODEL_HUB_SCHEDULES
+def test_delete_clears_schedule_and_enforces_rbac_and_tenancy(
+    auth_client, api_client, member_headers, experiment, foreign_experiment
+):
+    _put(auth_client, experiment)
+    assert api_client.delete(_url(experiment), **member_headers).status_code == 403
+    assert auth_client.delete(_url(foreign_experiment)).status_code == 404
+    deleted = auth_client.delete(_url(experiment))
+    assert deleted.status_code == 200 and deleted.json()["result"]["frequency"] == "off"
+    assert not ExperimentSchedule.no_workspace_objects.filter(
+        experiment=experiment
+    ).exists()
 
-    found = [
-        s
-        for s in MODEL_HUB_SCHEDULES
-        if s.activity_name == "dispatch_experiment_schedules"
-    ]
-    assert len(found) == 1 and found[0].interval_seconds == 60
+
+def test_non_admin_read_masks_webhook_url_while_admin_sees_full(
+    auth_client, api_client, member_headers, experiment
+):
+    secret_url = "https://hooks.example.com/services/T123/B456/secret-token-9876"
+    _put(auth_client, experiment, webhook_url=secret_url)
+    admin_res = auth_client.get(_url(experiment)).json()["result"]
+    member_res = api_client.get(_url(experiment), **member_headers).json()["result"]
+    assert admin_res["webhook_url"] == secret_url
+    assert member_res["webhook_url"] == "https://hooks.example.com/****9876"
+    assert "secret-token-9876" not in member_res["webhook_url"]
+
+
+def test_concurrent_first_put_unique_race_recovers(
+    auth_client, experiment, monkeypatch
+):
+    from django.db import IntegrityError
+
+    orig_save = ExperimentSchedule.save
+    attempts = {"count": 0}
+
+    def flaky_save(self, *args, **kwargs):
+        attempts["count"] += 1
+        if attempts["count"] == 1:
+            ExperimentSchedule.no_workspace_objects.create(
+                experiment=experiment,
+                frequency="daily",
+                time="01:00",
+                weekday=0,
+                timezone="UTC",
+            )
+            raise IntegrityError("duplicate experiment_id race")
+        return orig_save(self, *args, **kwargs)
+
+    monkeypatch.setattr(ExperimentSchedule, "save", flaky_save)
+    res = _put(auth_client, experiment, time="14:45", threshold=4)
+    assert res.status_code == 200
+    assert res.json()["result"]["time"] == "14:45"
+    assert res.json()["result"]["threshold"] == 4
+    assert (
+        ExperimentSchedule.no_workspace_objects.filter(experiment=experiment).count()
+        == 1
+    )
+
+
+def test_openapi_contract_present_and_crud_scoped():
     sw = Path(__file__).resolve().parents[3] / "api_contracts/openapi/swagger.json"
     op = json.loads(sw.read_text())["paths"][
         "/model-hub/experiments/v2/{experiment_id}/schedule/"
     ]
     assert op["get"]["operationId"] == "experiment_schedule_read"
     assert op["put"]["operationId"] == "experiment_schedule_write"
+    assert op["delete"]["operationId"] == "experiment_schedule_delete"
     assert op["put"]["x-runtime-request-validation"] is True

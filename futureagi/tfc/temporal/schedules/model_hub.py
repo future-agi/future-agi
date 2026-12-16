@@ -98,11 +98,4 @@ MODEL_HUB_SCHEDULES: list[ScheduleConfig] = [
         queue="default",
         description="Daily annotation digest at user-local morning",
     ),
-    ScheduleConfig(
-        schedule_id="dispatch-experiment-schedules",
-        activity_name="dispatch_experiment_schedules",
-        interval_seconds=60,
-        queue="tasks_s",
-        description="Start due scheduled experiment runs and alert on regressions",
-    ),
 ]
