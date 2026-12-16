@@ -16,13 +16,15 @@ from accounts.utils import get_request_organization
 from simulate.constants.installation_guide import CHAT_SDK_CODE, INSTALLATION_GUIDE
 from simulate.models import (
     CallExecution,
+    HostedHarnessExecution,
+    HostedHarnessJob,
+    HostedHarnessScenario,
     RunTest,
     Scenarios,
     SimulatorAgent,
     TestExecution,
 )
 from simulate.models.chat_message import ChatMessageModel
-from simulate.models.hosted_harness import HostedHarnessJob
 from simulate.models.run_test import CreateCallExecution
 from simulate.pydantic_schemas.chat import ChatSendMessageViewResponse, SendChatRequest
 from simulate.serializers.chat_simulation import (
@@ -180,6 +182,28 @@ def _is_platform_owned_execution(test_execution: TestExecution) -> bool:
     return CreateCallExecution._base_manager.filter(
         call_execution__test_execution_id=test_execution.id
     ).exists()
+
+
+def _is_hosted_call(call_execution) -> bool:
+    """Whether a hosted runner drives this call. Its turns and tool calls come
+    only from the runner's sealed receipt, never from a client, so the chat
+    endpoints refuse it. The test the chat timeout sweep uses (the runner
+    marker on the call, or any hosted job on its run, soft-deleted or not),
+    plus the call's own hosted trial and scenario links."""
+    metadata = call_execution.call_metadata
+    if isinstance(metadata, dict) and metadata.get("external_runner") == "alk":
+        return True
+    return (
+        HostedHarnessJob._base_manager.filter(
+            test_execution_id=call_execution.test_execution_id
+        ).exists()
+        or HostedHarnessExecution._base_manager.filter(
+            call_execution_id=call_execution.id
+        ).exists()
+        or HostedHarnessScenario._base_manager.filter(
+            call_execution_id=call_execution.id
+        ).exists()
+    )
 
 
 class RunTestNameView(APIView):
@@ -720,6 +744,16 @@ class ChatSendMessageView(APIView):
                 != CallExecution.SimulationCallType.TEXT
             ):
                 return self.gm.bad_request("Call execution is not a chat execution")
+
+            # A hosted call's transcript is the runner's alone: refused in
+            # every status and before any write, so no client turn or tool
+            # call is stored as the agent's, or graded.
+            if _is_hosted_call(call_execution):
+                return self.gm.custom_error_response(
+                    409,
+                    "This chat is run by the hosted runner and cannot be "
+                    "started or sent to here.",
+                )
 
             # A finished call takes no further messages, whether the request
             # starts the chat or continues it. Refused before anything is
