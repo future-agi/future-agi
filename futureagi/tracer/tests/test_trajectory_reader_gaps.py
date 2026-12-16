@@ -791,8 +791,22 @@ def test_eval_playground_trace_row_reads_spans_whole_during_a_hydration_lag(
 
 
 @pytest.mark.django_db
-def test_playground_metadata_read_never_hydrates(monkeypatch, organization, full):
+def test_playground_metadata_read_never_hydrates(
+    monkeypatch, organization, workspace, full
+):
+    from model_hub.models.ai_model import AIModel
     from model_hub.views import separate_evals
+    from tracer.models.project import Project
+
+    # The playground reads only traces in the caller's own projects.
+    Project.objects.create(
+        id=PROJECT_ID,
+        name="Playground trace project",
+        organization=organization,
+        workspace=workspace,
+        model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+        trace_type="observe",
+    )
 
     class _Lagging(FakeReader):
         # The hydrating read: items of an items_v1 span not visible yet.
