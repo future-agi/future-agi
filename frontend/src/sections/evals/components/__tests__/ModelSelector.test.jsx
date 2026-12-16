@@ -603,4 +603,19 @@ describe("ModelSelector Jev transitions and accessible controls", () => {
       expect(screen.getByRole("button", { name })).toBeDisabled();
     }
   });
+
+  it("navigates to Gateway Connectors when clicking Manage connectors in configuration", async () => {
+    window.history.pushState({}, "", "/dashboard/evaluations");
+    renderStatefulSelector();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Configure evaluation" }),
+    );
+    await userEvent.click(
+      await screen.findByRole("menuitem", { name: /^Connectors/ }),
+    );
+    await userEvent.click(
+      await screen.findByRole("menuitem", { name: /Manage connectors/ }),
+    );
+    expect(window.location.pathname).toBe("/dashboard/gateway/connectors");
+  });
 });
