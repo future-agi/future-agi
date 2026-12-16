@@ -512,13 +512,13 @@ def _exchange_code_for_tokens(connector, code: str, redirect_uri: str) -> dict:
     return token_data
 
 
-def refresh_access_token(connector) -> dict:
+def refresh_access_token(connector, *, before_save=None) -> dict:
     """Validate a live generation before HTTP and CAS before saving rotation."""
     with registration_operation(connector, match_registration=True) as current:
-        return _refresh_access_token(current)
+        return _refresh_access_token(current, before_save=before_save)
 
 
-def _refresh_access_token(connector) -> dict:
+def _refresh_access_token(connector, *, before_save=None) -> dict:
     """No retries after a conflict: a provider may have consumed the old token."""
     metadata = connector.oauth_server_metadata
     if not metadata or not metadata.get("token_endpoint"):
@@ -562,6 +562,9 @@ def _refresh_access_token(connector) -> dict:
     else:
         connector.oauth_token_expires_at = None
 
+    if before_save is not None:
+        before_save()
+
     connector.last_error = ""
     saved = save_registration(
         connector,
@@ -580,7 +583,7 @@ def _refresh_access_token(connector) -> dict:
     return token_data
 
 
-def get_valid_access_token(connector) -> str:
+def get_valid_access_token(connector, *, before_save=None) -> str:
     """Get a valid access token, refreshing if expired.
 
     Returns the plaintext access token string.
@@ -599,7 +602,7 @@ def get_valid_access_token(connector) -> str:
         if timezone.now() >= connector.oauth_token_expires_at - timedelta(seconds=60):
             logger.info("oauth_token_expired_refreshing", connector=connector.name)
             try:
-                refresh_access_token(connector)
+                refresh_access_token(connector, before_save=before_save)
                 access_token = _decode_token(connector.oauth_access_token)
             except FalconCredentialError:
                 raise
