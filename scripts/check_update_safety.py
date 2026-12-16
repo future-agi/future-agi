@@ -1403,8 +1403,6 @@ def operation_risks(
 
 
 def migration_entry(loader, key, migration, replay_cache=None):
-    from django.db.migrations.state import ProjectState
-
     try:
         from django.db import migrations
     except ImportError:
@@ -1427,6 +1425,8 @@ def migration_entry(loader, key, migration, replay_cache=None):
             if not parents:
                 # Same real_apps as loader.project_state: a child reusing this post-state
                 # must still see the unmigrated apps its foreign keys may point at.
+                from django.db.migrations.state import ProjectState
+
                 state = ProjectState(real_apps=set(loader.unmigrated_apps))
             elif len(parents) == 1 and parents[0] in post_states:
                 state = post_states[parents[0]].clone()
@@ -1436,6 +1436,8 @@ def migration_entry(loader, key, migration, replay_cache=None):
                     state_cache[cache_key] = loader.project_state(parents)
                 state = state_cache[cache_key].clone()
         return state, MigrationFKs(state)
+
+    from django.db.migrations.state import ProjectState
 
     state = ProjectState(real_apps=loader.unmigrated_apps)
     fks = MigrationFKs(state)
