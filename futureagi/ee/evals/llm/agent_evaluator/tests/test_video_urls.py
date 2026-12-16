@@ -321,14 +321,19 @@ def test_kept_media_blocks_private_and_imds_urls_via_safe_fetch(monkeypatch):
         raise AssertionError("raw requests.get must not be called")
 
     monkeypatch.setattr("requests.get", forbid_raw_requests)
+    url = "http://169.254.169.254/latest/meta-data/"
     kept = {}
 
     with pytest.raises(MediaNotAccessibleError, match="not accessible"):
-        AgentEvaluator.detect_eval_media(
-            {"img": "http://169.254.169.254/latest/meta-data/"},
-            raise_on_unfetchable=True,
-            kept_media=kept,
-        )
+        _sniff_and_keep_url(url, kept)
+    assert kept == {}
+
+    urls, media_types, url_to_key = AgentEvaluator.detect_eval_media(
+        {"img": url},
+        raise_on_unfetchable=True,
+        kept_media=kept,
+    )
+    assert (urls, media_types, url_to_key) == ([], {}, {})
     assert kept == {}
 
 

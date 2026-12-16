@@ -796,11 +796,22 @@ class AgentEvaluator:
             from agentic_eval.core.utils.functions import detect_input_type
 
             kept: dict[str, Any] = {}
+            blocked_keys: set[str] = set()
             if kept_media is not None:
                 for key, val in _remaining.items():
                     if isinstance(val, str) and val.startswith(("http://", "https://")):
-                        kept[key] = _sniff_and_keep_url(val, kept_media)
-            rest = {k: v for k, v in _remaining.items() if k not in kept}
+                        try:
+                            kept[key] = _sniff_and_keep_url(val, kept_media)
+                        except MediaNotAccessibleError:
+                            # Blocked by outbound policy: never fetch, keep, or
+                            # fall back to detect_input_type (matches dev's
+                            # detect_input_type catch behavior).
+                            blocked_keys.add(key)
+            rest = {
+                k: v
+                for k, v in _remaining.items()
+                if k not in kept and k not in blocked_keys
+            }
             try:
                 others = (detect_input_type(rest) or {}) if rest else {}
             except Exception:
