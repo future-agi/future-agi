@@ -303,25 +303,85 @@ def _receipt_counts(rows: Any) -> dict | None:
             return None
         group = counts.setdefault(outcome, {"count": 0, "codes": {}})
         group["count"] += 1
+        codes = group["codes"]
         code = row.get("code")
-        if code is not None:
-            codes = group["codes"]
-            if (
-                not isinstance(code, str)
-                or len(code) > 64
-                or (code not in codes and len(codes) >= 16)
-            ):
-                code = "other"
-            codes[code] = codes.get(code, 0) + 1
+        if code is None or (isinstance(code, str) and not code.strip()):
+            bucket = "unspecified"
+        elif (
+            not isinstance(code, str)
+            or len(code) > 64
+            or (code not in codes and len(codes) >= 16)
+        ):
+            bucket = "other"
+        else:
+            bucket = code
+        codes[bucket] = codes.get(bucket, 0) + 1
     return counts
 
 
+def _oversized_cancel_receipt(
+    tool: GeneratedTool,
+    data: dict[str, Any],
+    receipt: dict[str, Any],
+    meta: dict[str, Any],
+    status: int,
+) -> dict[str, Any]:
+    job = data.get("job")
+    if isinstance(job, dict):
+        job_fields = _receipt_fields(job, "job_id", "run_id")
+        if job_fields:
+            receipt["job"] = job_fields
+    job_status = data.get("status")
+    status_fields = (
+        _receipt_fields(job_status, "state", "cancel_status")
+        if isinstance(job_status, dict)
+        else {}
+    )
+    if status_fields:
+        receipt["status"] = status_fields
+    state = status_fields.get("state")
+    cancel_state = status_fields.get("cancel_status")
+    if 200 <= status < 300 and isinstance(state, str) and state:
+        if state == "canceled" and cancel_state not in (
+            "cleanup_failed",
+            "unconfirmed",
+        ):
+            message = "Build cancellation completed."
+        elif state == "canceled":
+            message = (
+                f"Build canceled; cleanup status is {cancel_state}. "
+                f"Check {_verification_read(tool)} for details."
+            )
+        elif cancel_state == "confirmed":
+            message = "Build cancellation completed."
+        elif isinstance(cancel_state, str) and cancel_state:
+            message = (
+                "Build cancellation requested; check "
+                f"{_verification_read(tool)} for cleanup status."
+            )
+        else:
+            message = (
+                "Response exceeded the MCP size limit. Use the API for full content."
+            )
+        meta["message"] = message
+        return receipt
+    raise APIExecutionError(
+        "Response exceeded the MCP size limit. The write may or may not have "
+        f"applied. Check {_verification_read(tool)} before retrying; use the "
+        "API if the full resource exceeds the MCP limit.",
+        status_code=413,
+        data=receipt,
+    )
+
+
 def _oversized_write_receipt(tool: GeneratedTool, result: Any, status: int) -> dict:
-    data = result if isinstance(result, dict) else {}
+    data: dict[str, Any] = result if isinstance(result, dict) else {}
     ids = (k for k in data if isinstance(k, str) and len(k) <= 64 and k.endswith("_id"))
     receipt = _receipt_fields(data, "id", "status", "state", *islice(ids, 8))
     meta: dict[str, Any] = {"truncated": True, "http_status": status}
     receipt["_mcp"] = meta
+    if tool.name == "cancel_environment_build":
+        return _oversized_cancel_receipt(tool, data, receipt, meta, status)
     counts = _receipt_counts(data.get("receipts"))
     if counts is not None:
         receipt["receipt_counts"] = counts
@@ -619,22 +679,34 @@ class DjangoAPIExecutor:
     @staticmethod
     def _is_queue_member_for_item(context, arguments) -> bool:
         """Allow a queue member's read to proceed to the view's item checks."""
-        from model_hub.models.annotation_queues import QueueItem
+        from model_hub.models.annotation_queues import AnnotationQueue, QueueItem
+        from tfc.utils.base_model import workspace_scope_q
 
-        try:
-            item_id = UUID(arguments["id"])
-        except ValueError:
+        if (
+            context.organization is None
+            or context.workspace is None
+            or context.workspace.organization_id != context.organization.id
+        ):
             return False
-        return QueueItem.objects.filter(
+        try:
+            item_id = UUID(str(arguments["id"]))
+            queue_id = UUID(str(arguments["queue_id"]))
+        except (KeyError, TypeError, ValueError):
+            return False
+        visible_queues = AnnotationQueue.no_workspace_objects.filter(
+            workspace_scope_q(AnnotationQueue, context.workspace),
+            pk=queue_id,
+            organization=context.organization,
+            deleted=False,
+            queue_annotators__user=context.user,
+            queue_annotators__deleted=False,
+        )
+        return QueueItem.no_workspace_objects.filter(
+            workspace_scope_q(QueueItem, context.workspace),
             pk=item_id,
             organization=context.organization,
-            workspace=context.workspace,
-            queue_id=arguments["queue_id"],
-            queue__organization=context.organization,
-            queue__workspace=context.workspace,
-            queue__deleted=False,
-            queue__queue_annotators__user=context.user,
-            queue__queue_annotators__deleted=False,
+            queue_id__in=visible_queues.values("id"),
+            deleted=False,
         ).exists()
 
     @staticmethod

@@ -34,6 +34,7 @@ import { ClosableDialog } from "src/components/custom-dialog";
 import { LogoMark } from "../components/frame";
 import { providerBrandFor, providerBrandSrc } from "./providerBrands";
 import { getSafeActionErrorMessage } from "src/utils/errorUtils";
+import { AUTH_REPLAY_MASK_CLASS } from "src/utils/sessionReplayPolicy";
 import {
   gatewayConfigRefreshFailed,
   useUpdateProvider,
@@ -1603,6 +1604,8 @@ const AddProviderDialog = ({
                 label="AWS Access Key ID"
                 fullWidth
                 required={!isEditMode || movesStoredKey}
+                autoComplete="off"
+                className={AUTH_REPLAY_MASK_CLASS}
                 value={awsAccessKeyId}
                 onChange={(e) => {
                   setAwsAccessKeyId(e.target.value);

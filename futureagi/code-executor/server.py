@@ -287,13 +287,13 @@ def _allow_network_setting() -> bool:
 
 # Seccomp policy (kafel) passed to nsjail on every run so evaluated code cannot
 # create a new user or network namespace via unshare/setns/clone/clone3.
-# Returning ENOSYS (38) for clone3 lets glibc fall back to clone, where
-# CLONE_NEWUSER | CLONE_NEWNET (0x50000000) is denied with EPERM (1) while
-# regular thread and child-process creation continues to work.
+# Returning ENOSYS (38) for clone3 (SYSCALL[435] on amd64 & aarch64) lets glibc
+# fall back to clone, where CLONE_NEWUSER | CLONE_NEWNET (0x50000000) is denied
+# with EPERM (1) while regular thread and child-process creation continues to work.
 _NSJAIL_SECCOMP_POLICY = (
     "POLICY eval_sandbox { "
-    "ERRNO(1) { unshare, setns, clone { (flags & 0x50000000) != 0 } }, "
-    "ERRNO(38) { clone3 } "
+    "ERRNO(1) { unshare, setns, clone { (clone_flags & 0x50000000) != 0 } }, "
+    "ERRNO(38) { SYSCALL[435] } "
     "} "
     "USE eval_sandbox DEFAULT ALLOW"
 )

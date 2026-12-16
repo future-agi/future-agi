@@ -2,6 +2,7 @@ import binascii
 import hashlib
 import ipaddress
 import os
+import uuid
 from datetime import timedelta
 from functools import partial
 
@@ -548,11 +549,10 @@ def _login_payload(user):
             currentOrganizationId=str(org.id),
         )
     membership = get_org_membership(user)
+    from accounts.utils import is_owner_membership
+
     new_org = bool(
-        org
-        and org.is_new
-        and membership
-        and membership.role == OrganizationRoles.OWNER.value
+        org and org.is_new and membership and is_owner_membership(membership)
     )
 
     return {**issue_tokens(user), "new_org": new_org}
@@ -2141,24 +2141,43 @@ def _delete_organization_user(
 ) -> tuple[str | None, list[dict[str, str]]]:
     from accounts.services.gateway_key_refs import list_member_created_gateway_keys
 
-    rows = (
-        User.objects.select_for_update()
-        .filter(Q(pk=actor_id) | Q(pk=user_id, organization=organization))
-        .order_by("pk")
-    )
-    accounts = {str(row.pk): row for row in rows}
-    actor = accounts.get(actor_id)
+    try:
+        actor_uuid = uuid.UUID(str(actor_id))
+        target_uuid = uuid.UUID(str(user_id))
+    except (TypeError, ValueError):
+        return "User does not exist.", []
+    if actor_uuid == target_uuid:
+        return "Cannot delete your own account. Please try again.", []
+
+    # Acquire User row locks in ascending pk order so concurrent mutual deletes
+    # serialize without deadlocking: actor is only read (FOR NO KEY UPDATE),
+    # while target will be deleted (FOR UPDATE).
+    if actor_uuid < target_uuid:
+        actor = User.objects.select_for_update(no_key=True).filter(pk=actor_id).first()
+        target = (
+            User.objects.select_for_update()
+            .filter(pk=user_id, organization=organization)
+            .first()
+        )
+    else:
+        target = (
+            User.objects.select_for_update()
+            .filter(pk=user_id, organization=organization)
+            .first()
+        )
+        actor = User.objects.select_for_update(no_key=True).filter(pk=actor_id).first()
+
     if actor is None or not actor.is_active:
         return IsOrganizationAdmin.message, []
-    target = accounts.get(user_id)
     if target is None:
         return "User does not exist.", []
     error = _account_deletion_error(actor, target, organization)
     if error:
         return error, []
 
-    # Capture org-shared gateway keys created by this user before target.delete()
-    # clears AgentccAPIKey.user via SET_NULL.
+    # Gateway keys are organization-owned and intentionally survive member
+    # deletion with AgentccAPIKey.user cleared via SET_NULL (not revoked on
+    # commit). Capture them before target.delete() so the response reports them.
     created_gateway_keys = list_member_created_gateway_keys(organization, target.pk)
 
     # Account deletion includes keys in every workspace, whether held directly
