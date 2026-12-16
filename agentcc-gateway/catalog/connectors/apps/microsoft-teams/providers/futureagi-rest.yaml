@@ -31,8 +31,9 @@
 schema: "connector-manifest/v1#provider"
 app: microsoft-teams
 id: futureagi-rest
-version: 1.0.0
+version: 1.0.1
 kind: rest
+hostKind: "vendor_saas"
 publisher: futureagi
 vendorStatus:
   label: ga

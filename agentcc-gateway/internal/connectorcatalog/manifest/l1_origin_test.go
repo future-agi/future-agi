@@ -26,10 +26,11 @@ func TestCheckRestDemoOriginsBlocksFixedSelfHostedAndVendorTestOrigins(t *testin
 	for _, tc := range blockedCases {
 		t.Run(tc.name, func(t *testing.T) {
 			p := &Provider{
-				App:  tc.app,
-				ID:   "futureagi-rest",
-				Kind: KindREST,
-				path: "apps/" + tc.app + "/providers/futureagi-rest.yaml",
+				App:      tc.app,
+				ID:       "futureagi-rest",
+				Kind:     KindREST,
+				HostKind: "vendor_saas",
+				path:     "apps/" + tc.app + "/providers/futureagi-rest.yaml",
 				Auth: Auth{
 					CredentialParts: []CredentialPart{
 						{In: "header", Name: "Authorization", Secret: true},
@@ -60,9 +61,10 @@ func TestCheckRestDemoOriginsBlocksFixedSelfHostedAndVendorTestOrigins(t *testin
 func TestCheckRestDemoOriginsAllowsSelfHostedWithHostSelectorAndProductionSaaS(t *testing.T) {
 	// Self-hosted app with explicit customer host_selector and non-blocked template origin passes.
 	selfHostedOK := &Provider{
-		App:  "jenkins",
-		ID:   "futureagi-rest",
-		Kind: KindREST,
+		App:      "jenkins",
+		ID:       "futureagi-rest",
+		Kind:     KindREST,
+		HostKind: "self_hosted",
 		Auth: Auth{
 			CredentialParts: []CredentialPart{
 				{In: "header", Name: "Authorization", Secret: true},
@@ -80,9 +82,10 @@ func TestCheckRestDemoOriginsAllowsSelfHostedWithHostSelectorAndProductionSaaS(t
 
 	// Standard production SaaS origin passes.
 	saasOK := &Provider{
-		App:  "worldpay",
-		ID:   "futureagi-rest",
-		Kind: KindREST,
+		App:      "worldpay",
+		ID:       "futureagi-rest",
+		Kind:     KindREST,
+		HostKind: "vendor_saas",
 		Auth: Auth{
 			CredentialParts: []CredentialPart{
 				{In: "header", Name: "Authorization", Secret: true},
@@ -95,5 +98,55 @@ func TestCheckRestDemoOriginsAllowsSelfHostedWithHostSelectorAndProductionSaaS(t
 	})
 	if errs := checkRestDemoOrigins(saasOK, []Tool{{Name: "create_payment", InputSchema: schemaSaas}}); len(errs) != 0 {
 		t.Fatalf("expected production SaaS origin to pass, got: %v", errs)
+	}
+}
+
+func TestCheckL1RejectsDeclaredSelfHostedProviderWithoutSelector(t *testing.T) {
+	p := &Provider{
+		App:       "custom-internal-ci",
+		ID:        "futureagi-rest",
+		Kind:      KindREST,
+		HostKind:  "self_hosted",
+		Lifecycle: ProviderLifecycle{Status: "active"},
+		Auth: Auth{
+			Kind: AuthAPIKey,
+			CredentialParts: []CredentialPart{
+				{In: "header", Name: "Authorization", Secret: true, Prefix: "Bearer "},
+			},
+		},
+	}
+	errs := checkRestDemoOrigins(p, nil)
+	if len(errs) == 0 {
+		t.Fatalf("expected CheckL1 error for hostKind=self_hosted provider without host_selector")
+	}
+
+	p.Auth.CredentialParts = append(p.Auth.CredentialParts, CredentialPart{
+		In: "header", Name: "X-Instance-URL", Source: "customer", Kind: "host_selector",
+		Hosts: []string{"custom-ci.org"}, HostMatch: "self_hosted",
+	})
+	if errs := checkRestDemoOrigins(p, nil); len(errs) != 0 {
+		t.Fatalf("expected hostKind=self_hosted provider with host_selector to pass, got %v", errs)
+	}
+}
+
+func TestCheckRestDemoOriginsRequiresExplicitHostKind(t *testing.T) {
+	p := &Provider{
+		App:  "unclassified-rest",
+		ID:   "futureagi-rest",
+		Kind: KindREST,
+		path: "apps/unclassified-rest/providers/futureagi-rest.yaml",
+		Auth: Auth{
+			CredentialParts: []CredentialPart{
+				{In: "header", Name: "Authorization", Secret: true},
+			},
+		},
+	}
+	errs := checkRestDemoOrigins(p, nil)
+	if len(errs) == 0 || !strings.Contains(errs[0].Error(), "must declare hostKind") {
+		t.Fatalf("expected missing hostKind error, got %v", errs)
+	}
+	p.HostKind = "vendor_saas"
+	if errs := checkRestDemoOrigins(p, nil); len(errs) != 0 {
+		t.Fatalf("expected vendor_saas provider without bad origins to pass, got %v", errs)
 	}
 }

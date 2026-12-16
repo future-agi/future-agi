@@ -2197,8 +2197,8 @@ def push_org_config(org_id, config, *, replica_only=False):
         config: AgentccOrgConfig instance
         replica_only: report whether the one replica the push reaches took
             it, for a caller that then uses that replica only (the
-            playground). By default a push counts as synced only when the
-            bulk sync also serves the org to every other replica.
+            playground). By default a push counts as synced unless the bulk
+            sync leaves the org out of what it sends every other replica.
 
     Returns:
         True on success, False on failure.
@@ -2213,19 +2213,24 @@ def push_org_config(org_id, config, *, replica_only=False):
         logger.info("config_push_success", org_id=org_id, version=config.version)
         # The push reached one replica. Every other one loads the org from
         # the bulk sync, which leaves out an org over the per-org limit or
-        # the shared response budget. Report synced only when the last bulk
-        # sync actually served this org and it still fits the shared budget.
+        # the shared response budget. Report not synced when the last bulk
+        # sync left this org out, or when its entry no longer fits next to
+        # the orgs that sync served. An org the last sync has not seen yet
+        # (a new org, or a save within one sync interval of its first
+        # config) gets this config at the next sync, so it counts as synced
+        # when it fits. With no snapshot (cache miss, expiry or error)
+        # nothing says the org is left out.
         if replica_only:
             return True
         if size > ORG_PAYLOAD_MAX_BYTES:
             log_org_config_unbuilt(org_id, "too_large")
             return False
         record = _read_last_bulk_record()
-        if record is None or not _org_in_record(record, org_id):
+        if record is None:
+            return True
+        if str(org_id) in record.unbuilt:
             return False
-        if not _fits_last_bulk_budget(record, org_id, bulk_entry_size(org_id, size)):
-            return False
-        return True
+        return _fits_last_bulk_budget(record, org_id, bulk_entry_size(org_id, size))
     except GatewayClientError as e:
         logger.warning("config_push_failed", org_id=org_id, **error_log_fields(e))
         return False
@@ -2259,9 +2264,9 @@ def _built_for_push(org_id, config):
 
 # Snapshot of the last bulk sync: the org ids served in the response, the org
 # ids left out, and the rendered entry sizes seen for built orgs. A later
-# write reports synced only when this record confirms the org was served and
-# still fits within the shared response budget; a miss, expiry or cache error
-# reads as unknown rather than synced.
+# write reports not synced when this record names the org left out or the
+# org's entry would not fit next to the orgs it served. A miss, expiry or
+# cache error reads as unknown: it names no org left out.
 _LAST_BULK_SYNC_KEY = "agentcc:org_config_bulk:last_sync"
 _LAST_BULK_SYNC_TTL = 60 * 60
 
