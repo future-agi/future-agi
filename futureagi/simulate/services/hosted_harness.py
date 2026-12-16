@@ -3035,6 +3035,8 @@ def _require_public_base_url() -> str:
     from simulate.services.hosted_harness_ingress import _public_base_url
 
     return _public_base_url(None, status_code=503)
+
+
 def _refuse_if_saved_telephony_paused(saved_payload: dict[str, Any]) -> None:
     """Refuse a saved-run rerun or resume while platform telephony is paused."""
     from simulate.services.hosted_harness_gateway import _effective_connector
