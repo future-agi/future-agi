@@ -71,6 +71,11 @@ class GatewayRequestLogQuerySerializer(GatewayRequestLogStatusQuerySerializer):
         allow_blank=True,
         help_text="Comma-separated connected account pool IDs.",
     )
+    billing_mode = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        help_text="Comma-separated billing modes (managed, byok).",
+    )
     request_id = serializers.CharField(required=False, allow_blank=True)
     model = serializers.CharField(
         required=False, help_text="Comma-separated model names."

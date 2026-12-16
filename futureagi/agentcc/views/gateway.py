@@ -91,6 +91,7 @@ from agentcc.serializers.org_config import (
     MissingEvalId,
     futureagi_check_config,
     futureagi_checks,
+    mcp_server_id_error,
     prepare_guardrail_eval_ids,
     prepare_inline_policy_eval_ids,
     validate_inline_key_policies,
@@ -1337,6 +1338,8 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                         reason = alerting_settings_error(value, lookups=lookups)
                     elif field == "budgets":
                         reason = budget_keys_validation_error(org, value)
+                    elif field == "mcp":
+                        reason = mcp_server_id_error(value, stored_mcp=existing)
                     else:
                         reason = None
                     if reason:
@@ -2819,7 +2822,11 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
 
             def updater(cfg):
                 mcp_cfg = cfg.mcp or {}
-                servers = mcp_cfg.get("servers", {})
+                if reason := mcp_server_id_error(
+                    {"servers": {server_id: server_config}}, stored_mcp=mcp_cfg
+                ):
+                    raise SettingsRefused(reason)
+                servers = dict(mcp_cfg.get("servers") or {})
                 # The edit dialog sends back the placeholder a read shows.
                 # URL credentials and header values are put back first: the
                 # token and key rule compares the URL as saved.
@@ -2829,8 +2836,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                     restore_mcp_server_secrets(server_id, server_config, saved),
                     saved,
                 )
-                mcp_cfg["servers"] = servers
-                cfg.mcp = mcp_cfg
+                cfg.mcp = {**mcp_cfg, "servers": servers}
 
             new_config, synced = self._update_org_config(
                 org,
