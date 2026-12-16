@@ -19,7 +19,6 @@ from sdk.utils.cicd_evaluations import (
     are_evaluation_runs_processing,
     baseline_run_exists,
     create_evaluation_run,
-    find_evaluation_runs,
     get_evaluation_runs_summaries,
     get_evaluation_status_counts,
 )
@@ -100,12 +99,8 @@ class CICDEvaluationsView(APIView):
     )
     def get(self, request, *args, **kwargs):
         validated_data = request.validated_query_data
-        evaluation_runs, missing_versions = find_evaluation_runs(
-            validated_data["project_name"],
-            validated_data["parsed_versions"],
-            request.user.organization,
-            workspace=getattr(request, "workspace", None),
-        )
+        evaluation_runs = validated_data["evaluation_runs"]
+        missing_versions = validated_data["missing_versions"]
         if missing_versions:
             # Versions of another organization's project are not visible, so
             # they answer the same as versions that do not exist.
