@@ -23,7 +23,7 @@ class TestRequestLogNotFoundHandling:
         "url",
         [
             "/agentcc/request-logs/?page=999",
-            "/agentcc/request-logs/search/?page=999",
+            "/agentcc/request-logs/search/?q=gpt&page=999",
             "/agentcc/request-logs/sessions/?page=999",
         ],
     )
