@@ -2476,8 +2476,7 @@ export const endpoints = {
       apiPath("/agentcc/siem/deliveries/{id}/retry/", { id }),
     siemDiscardDelivery: (id) =>
       apiPath("/agentcc/siem/deliveries/{id}/discard/", { id }),
-    mcpToolCall: (pk) =>
-      apiPath("/agentcc/mcp/tool-calls/{pk}/", { pk }),
+    mcpToolCall: (pk) => apiPath("/agentcc/mcp/tool-calls/{id}/", { id: pk }),
     mcpConnections: apiPath("/agentcc/mcp/connect/"),
     mcpConnectionTools: (serverId) =>
       apiPath("/agentcc/mcp/connect/{server_id}/tools/", {
