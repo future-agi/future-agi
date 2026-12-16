@@ -14,7 +14,7 @@ export const CONNECTORS_OFF_TITLE = "Connectors aren't turned on";
 export const CONNECTORS_OFF_LINE =
   "An administrator can turn them on for this deployment.";
 export const MCP_SETUP_GUIDE =
-  "https://github.com/future-agi/future-agi/blob/55cb111a056ddf520e89ffb5a576ce1a7ff449ce/docs/gateway/mcp.md#run-it-on-your-own-gateway";
+  "https://github.com/future-agi/future-agi/blob/main/docs/gateway/mcp.md#run-it-on-your-own-gateway";
 
 const ADMIN_DETAILS = (
   <p>

@@ -136,7 +136,7 @@ def check_connector_tool_attempt(
     caller: Any,
     workspace: Any = None,
     organization_id: Any = None,
-    expected_target: tuple[str, str] | None = None,
+    expected_target: tuple[str, str] | tuple[str, str, Any] | None = None,
 ) -> str | None:
     """Return an unavailable message if ``connector_id``, ``tool_name``, or
     ``caller`` access is no longer valid right now, else ``None``."""
@@ -154,11 +154,17 @@ def check_connector_tool_attempt(
     except MCPConnector.DoesNotExist:
         return f"Tool '{tool_name}' is no longer available"
 
-    if (
-        expected_target is not None
-        and (connector.server_url, connector.transport) != expected_target
-    ):
-        return f"Tool '{tool_name}' is no longer available"
+    if expected_target is not None:
+        if (connector.server_url, connector.transport) != expected_target[:2]:
+            return f"Tool '{tool_name}' is no longer available"
+        if len(expected_target) == 3:
+            from ee.falcon_ai.mcp_proxy import MCPConnectorProxy
+
+            if (
+                MCPConnectorProxy._credential_fingerprint(connector)
+                != expected_target[2]
+            ):
+                return f"Tool '{tool_name}' is no longer available"
 
     if not (
         connector.is_active
@@ -196,12 +202,8 @@ class MCPToolWrapper(BaseTool):
 
         # Set instance attributes (override class-level)
         tool_name = tool_schema.get("name", "unknown")
-        # Prefix with connector name + connector ID hash to prevent cross-connector collisions
-        self.name = _model_tool_name(
-            connector.name,
-            tool_name,
-            connector_id=getattr(connector, "id", None),
-        )
+        # Prefix with connector name to avoid collisions with built-in tools
+        self.name = _model_tool_name(connector.name, tool_name)
         self._remote_tool_name = tool_name  # original name for the MCP call
 
         raw_description = str(tool_schema.get("description") or tool_name).strip()
@@ -401,6 +403,18 @@ def load_mcp_tools(organization, workspace=None, *, user=None) -> list[MCPToolWr
                         tool_name,
                         connector.name,
                         e,
+                    )
+
+        name_counts: dict[str, int] = {}
+        for wrapper in tools:
+            name_counts[wrapper.name] = name_counts.get(wrapper.name, 0) + 1
+        if any(count > 1 for count in name_counts.values()):
+            for wrapper in tools:
+                if name_counts[wrapper.name] > 1:
+                    wrapper.name = _model_tool_name(
+                        wrapper._connector.name,
+                        wrapper._remote_tool_name,
+                        connector_id=getattr(wrapper._connector, "id", None),
                     )
 
         logger.info(

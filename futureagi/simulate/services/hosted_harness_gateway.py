@@ -74,6 +74,7 @@ from simulate.models.hosted_harness import MAX_SCENARIOS_PER_JOB
 from simulate.services import harness_capacity, url_gym
 from simulate.services import harness_reviewed_builds as reviewed_builds
 from simulate.services.agent_contracts import (
+    CONTRACT_MAX_BYTES,
     approved_design_ignored,
     store_build_contract,
 )
@@ -599,6 +600,15 @@ def _empty_workspace_archive() -> bytes:
     with tarfile.open(fileobj=stream, mode="w:gz"):
         pass
     return stream.getvalue()
+
+
+_AUTHORING_DURATION_EXPORT = "ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS"
+
+
+def _authoring_duration_export() -> str:
+    # The setting holds the duration derived to fit the provider's lifetime limit; the
+    # copied operator variable can be raw or absent.
+    return str(int(getattr(settings, _AUTHORING_DURATION_EXPORT, 3600)))
 
 
 def _authoring_ttl_seconds(provider_name: str | None = None) -> int:
@@ -2612,6 +2622,20 @@ _OPTIONAL_API_KEY_READS = (
     re.compile(r"""\b(?:environ\.get|getenv)\s*\(\s*["']""" + _API_KEY + r"""["']"""),
 )
 _SCRIPT_SUFFIXES = (".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx")
+_KEY_READ_SKIP_DIRS = frozenset(
+    {
+        "examples",
+        "example",
+        "docs",
+        "doc",
+        "cookbook",
+        "cookbooks",
+        "samples",
+        "sample",
+        "notebooks",
+        "tutorials",
+    }
+)
 _STATEMENT_STARTS = frozenset({tokenize.NEWLINE, tokenize.INDENT, tokenize.DEDENT})
 _STATEMENT_ENDS = frozenset({tokenize.NEWLINE, tokenize.ENDMARKER})
 _LAYOUT_TOKENS = frozenset({tokenize.NL, tokenize.COMMENT, tokenize.ENCODING})
@@ -3237,8 +3261,33 @@ def _python_extra_api_key_reads_in(text: str) -> tuple[set[str], set[str]]:
     return hard, optional
 
 
+def _is_sample_folder(name: str) -> bool:
+    name = name.lower()
+    return name in _KEY_READ_SKIP_DIRS or "example" in name
+
+
+def _is_agent_key_source(path: str, subfolder: str | None, entry: str = "") -> bool:
+    folder = (subfolder or "").strip("/")
+    if folder and entry and not entry.startswith(f"{folder}/"):
+        entry = f"{folder}/{entry}"
+    home = entry.rsplit("/", 1)[0] if "/" in entry else folder
+    parent = path.rsplit("/", 1)[0] if "/" in path else ""
+    if home and not path.startswith(f"{home}/"):
+        if not parent or home.startswith(f"{parent}/"):
+            return not (
+                path.endswith((".py", *_SCRIPT_SUFFIXES))
+                and _is_sample_folder(parent.rsplit("/", 1)[-1])
+            )
+        if folder and not path.startswith(f"{folder}/"):
+            return False
+        below = path[len(folder) + 1 :] if folder else path
+    else:
+        below = path[len(home) + 1 :] if home else path
+    return not any(_is_sample_folder(part) for part in below.split("/")[:-1])
+
+
 def detect_source_api_key_reads(
-    archive: bytes, *, subfolder: str | None = None
+    archive: bytes, *, subfolder: str | None = None, entry: str | None = None
 ) -> tuple[list[str], list[str], list[str]]:
     """The API keys the code reads: required ones, optional ones read only via
     Python nullable lookups or JS fallback reads, and required ones read only via
@@ -3249,10 +3298,14 @@ def detect_source_api_key_reads(
     implied: set[str] = set()
     implied_optional: set[str] = set()
     vertex_mode = False
+    entry_path = _relative_source_path(entry or "")
     try:
-        for name, text in _source_texts(
-            archive, subfolder, skip_name=_is_test_file_name
+        for path, text in _source_texts(
+            archive, subfolder, relative=True, skip_name=_is_test_file_name
         ):
+            if not _is_agent_key_source(path, subfolder, entry_path):
+                continue
+            name = path.rsplit("/", 1)[-1].lower()
             code = _code_only(name, text)
             if _VERTEX_FLAG_RE.search(code):
                 vertex_mode = True
@@ -6641,7 +6694,8 @@ class HostedHarnessGateway:
         stamp_built_commit(job, commit_sha)
         # Bundle authoring is performed inside the sandbox. The platform sends source plus any
         # frozen authoring inputs; it does not select or execute a host-side bundle.
-        secrets_map = PlatformSecretResolver().resolve(job)
+        customer_secrets = PlatformSecretResolver().resolve(job)
+        secrets_map = dict(customer_secrets)
         from simulate.services.rl_runs import (
             POLICY_SECRET_ALIAS,
             policy_launch,
@@ -7504,17 +7558,23 @@ class HostedHarnessGateway:
                     )
                     key_handed_off = True
                     return stopped_attempt, True
-                try:
-                    if self.client.delete(sandbox, timeout=120, wait=True):
-                        release_slot_by_provider_ref(str(sandbox.id), reason="canceled")
-                except SandboxNotFoundError:
-                    release_slot_by_provider_ref(str(sandbox.id), reason="canceled")
-                except Exception:
-                    logger.exception(
-                        "stopped launch cleanup failed job=%s provider_ref=%s",
-                        job.id,
-                        sandbox.id,
+                deleted = self._delete_stopped_sandbox_ref(pending_attempt_id, sandbox)
+                if not deleted:
+                    deleted = self._delete_stopped_sandbox_ref(
+                        pending_attempt_id, sandbox
                     )
+                if deleted:
+                    release_slot_by_provider_ref(str(sandbox.id), reason="canceled")
+                else:
+                    ref = str(sandbox.id)
+                    try:
+                        stop_detached_sandbox(pending_attempt_id, ref)
+                    except Exception:  # noqa: BLE001 - logged with the sandbox to find
+                        logger.exception(
+                            "stopped launch cleanup failed job=%s provider_ref=%s",
+                            job.id,
+                            ref,
+                        )
                 raise
             except NothingToLaunch as settled:
                 try:
@@ -7557,7 +7617,9 @@ class HostedHarnessGateway:
         cache_attempt_redaction_values(
             attempt.id,
             redaction_values(
-                {**secrets_map, **simulator_env},
+                customer_secrets,
+                secrets_map,
+                simulator_env,
                 extra=export_plan.redaction_values,
             ),
         )
@@ -7771,11 +7833,7 @@ class HostedHarnessGateway:
             authoring_exports["PATH"] = _CHAT_RUNTIME_PATH
             # The control processes (build and adaptation) otherwise wait ALK's own 55-minute
             # default, not the authoring budget this deployment sized the sandbox for.
-            authoring_exports["ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS"] = str(
-                int(
-                    getattr(settings, "ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS", 3600)
-                )
-            )
+            authoring_exports[_AUTHORING_DURATION_EXPORT] = _authoring_duration_export()
             if overlay is not None:
                 authoring_exports["PYTHONPATH"] = "/work/alk-src"
             if getattr(settings, "ALK_BUILD_INTERACTIVE_INPUT", False):
@@ -8293,6 +8351,31 @@ class HostedHarnessGateway:
         attempt.job = job
         return proceed
 
+    def _delete_stopped_sandbox_ref(self, target_id: Any, sandbox: Any) -> bool:
+        """Delete ``sandbox`` and confirm it is gone; False when cleanup must retry."""
+        ref = str(sandbox.id)
+        try:
+            if self.client.delete(sandbox, timeout=120, wait=True):
+                return True
+            # Some providers return no acknowledgement even when deletion worked.
+            self.client.get(ref, request_timeout=_PROVIDER_POLL_TIMEOUT_SECONDS)
+            return False
+        except SandboxNotFoundError:
+            return True
+        except Exception:  # noqa: BLE001 - logged and handed to retry/reap cleanup
+            logger.exception(
+                "hosted stopped launch could not delete sandbox "
+                "attempt=%s provider_ref=%s",
+                target_id,
+                ref,
+            )
+            return False
+
+    def _delete_stopped_sandbox(
+        self, attempt: HostedHarnessAttempt, sandbox: Any
+    ) -> bool:
+        return self._delete_stopped_sandbox_ref(attempt.id, sandbox)
+
     def _end_stopped_launch(
         self,
         attempt: HostedHarnessAttempt,
@@ -8304,30 +8387,31 @@ class HostedHarnessGateway:
         sandbox and starting its guest: nothing more starts in the sandbox, and it is
         deleted here. The attempt is handed back for the workflow's stop to finish.
 
-        If this delete fails, a Stop whose cleanup has not run yet finds the recorded
-        sandbox and deletes it. A Stop whose cleanup already settled the job before the
-        sandbox was recorded (as the direct fallback cancel can) does not run again, and
-        nothing else deletes it: the sandbox then lasts until its launch TTL ends.
+        If the first delete fails or does not confirm removal, it is retried once here
+        and, if still not confirmed gone, handed to durable detached-sandbox cleanup so
+        even a launch raced by a direct fallback cancel cannot leave a sandbox behind.
         """
         from simulate.services.sandbox_ephemeral_key import (
             revoke_ephemeral_sandbox_key,
         )
 
         revoke_ephemeral_sandbox_key(f"job-{attempt.job_id}", key_id=ephemeral_key_id)
-        deleted = False
-        try:
-            deleted = self.client.delete(sandbox, timeout=120, wait=True) is not False
-        except SandboxNotFoundError:
-            deleted = True
-        except Exception:  # noqa: BLE001 - logged with the sandbox to find
-            logger.exception(
-                "hosted stopped launch could not delete sandbox "
-                "attempt=%s provider_ref=%s",
-                attempt.id,
-                sandbox.id,
-            )
+        deleted = self._delete_stopped_sandbox(attempt, sandbox)
+        if not deleted:
+            deleted = self._delete_stopped_sandbox(attempt, sandbox)
         if deleted:
             release_slot_by_provider_ref(str(sandbox.id), reason="canceled")
+        else:
+            ref = str(sandbox.id)
+            try:
+                stop_detached_sandbox(attempt.id, ref)
+            except Exception:  # noqa: BLE001 - logged with the sandbox to find
+                logger.exception(
+                    "hosted stopped launch could not schedule sandbox cleanup "
+                    "attempt=%s provider_ref=%s",
+                    attempt.id,
+                    ref,
+                )
         attempt.job.refresh_from_db()
         return attempt
 
@@ -8485,6 +8569,7 @@ class HostedHarnessGateway:
         }
         chat_exports["PATH"] = _CHAT_RUNTIME_PATH
         chat_exports["ALK_SPEND_JOURNAL"] = _BUILDER_SPEND_PATH
+        chat_exports[_AUTHORING_DURATION_EXPORT] = _authoring_duration_export()
         if overlay is not None:
             chat_exports["PYTHONPATH"] = "/work/alk-chat-src"
         command = sandbox.process.execute_session_command(
@@ -9217,6 +9302,7 @@ class HostedHarnessGateway:
             }
             chat_exports["PATH"] = _CHAT_RUNTIME_PATH
             chat_exports["ALK_SPEND_JOURNAL"] = _BUILDER_SPEND_PATH
+            chat_exports[_AUTHORING_DURATION_EXPORT] = _authoring_duration_export()
             if overlay is not None:
                 chat_exports["PYTHONPATH"] = "/work/alk-src"
             command = sandbox.process.execute_session_command(
@@ -9293,9 +9379,13 @@ class HostedHarnessGateway:
                 target_secrets = PlatformSecretResolver().resolve(attempt.job)
                 # A path-B run's trainer key is scrubbed from the sandbox's logs too.
                 policy = policy_launch(attempt.job)
+                policy_secrets: dict[str, str] = {}
                 if policy is not None:
-                    target_secrets = {**target_secrets, POLICY_SECRET_ALIAS: policy[1]}
+                    policy_secrets[POLICY_SECRET_ALIAS] = policy[1]
                 simulator_secrets = resolve_platform_simulator_secrets()
+                from simulate.services.phone_telephony import sandbox_phone_telephony
+
+                telephony_secrets = sandbox_phone_telephony(attempt.job.payload or {})
                 browser_provider_secrets = {
                     provider: value
                     for provider, env_name in (
@@ -9307,11 +9397,11 @@ class HostedHarnessGateway:
                 secret_values = cache_attempt_redaction_values(
                     attempt.id,
                     redaction_values(
-                        {
-                            **target_secrets,
-                            **simulator_secrets,
-                            **browser_provider_secrets,
-                        },
+                        target_secrets,
+                        policy_secrets,
+                        simulator_secrets,
+                        telephony_secrets,
+                        browser_provider_secrets,
                         extra=_ingest_key_values(attempt.job.organization_id),
                     ),
                 )
@@ -9621,10 +9711,16 @@ class HostedHarnessGateway:
                     )
                 response = result
             except HostedHarnessError as exc:
-                response = {
-                    "error": {"code": exc.code, "message": exc.message},
+                error_payload: dict[str, Any] = {
+                    "code": exc.code,
+                    "message": exc.message,
+                    "status_code": exc.status_code,
+                    "retryable": exc.retryable,
                 }
-            except Exception as exc:  # noqa: BLE001 - return a bounded typed response to guest
+                if exc.details:
+                    error_payload["details"] = exc.details
+                response = {"error": error_payload}
+            except Exception:  # noqa: BLE001 - return a bounded error to guest
                 logger.exception(
                     "offline hosted control failed attempt=%s request=%s",
                     attempt.id,
@@ -9633,7 +9729,9 @@ class HostedHarnessGateway:
                 response = {
                     "error": {
                         "code": "offline_control_failed",
-                        "message": str(exc)[:1000],
+                        "message": "platform error",
+                        "status_code": 500,
+                        "retryable": True,
                     }
                 }
             sandbox.fs.upload_file(
@@ -10720,8 +10818,14 @@ class HostedHarnessGateway:
             confirm_cancel(job)
         elif stop_pending(job):
             # The phone rooms may still be open: the stop is not confirmed as ended.
-            # A later Stop whose hang-up succeeds confirms it.
+            # Record CLEANUP_FAILED and queue a background hang-up retry so a Stop
+            # during RETRY_WAIT (or any post-cleanup stop) retries the hang-up.
             record_confirmation(job.id, Confirmation.CLEANUP_FAILED)
+            from simulate.tasks.hosted_harness_cancel import (
+                schedule_phone_hangup_retry,
+            )
+
+            schedule_phone_hangup_retry(str(job.id))
         return job
 
     def _cancel(
@@ -12871,9 +12975,25 @@ class HostedHarnessGateway:
 
 def _refuses_retry(status_code: object) -> bool:
     """A 4xx other than a timeout or rate limit is a decision on the request, not
-    transient infrastructure: the same launch is not retried."""
+    transient infrastructure: the same launch is not retried.
+
+    Verified against the pinned SDK exception hierarchies:
+    - daytona==0.207.0: DaytonaError subclasses accept ``status_code: int | None = None``.
+      HTTP error subclasses carry an integer status when raised from an HTTP response;
+      transport/timeout errors (DaytonaConnectionError, DaytonaTimeoutError,
+      DaytonaConnectionTimeoutError, DaytonaProcessExecutionTimeoutError) default to
+      ``status_code=None`` and must stay retryable.
+    - e2b==2.67.1: SandboxException subclasses (including TimeoutException,
+      SandboxNotRunningException, SandboxUnreachableException) default ``status_code=None``
+      when no HTTP status is present, and RateLimitException / GuestUnresponsiveException /
+      ServiceBusyException define no ``status_code`` parameter at all.
+
+    Any missing or non-integer status (including ``None``) returns ``False`` so
+    status-less transport and timeout errors remain retryable.
+    """
     return (
         isinstance(status_code, int)
+        and not isinstance(status_code, bool)
         and 400 <= status_code < 500
         and status_code not in {408, 429}
     )
@@ -13222,9 +13342,28 @@ def authored_contract(body: bytes) -> dict[str, Any]:
                 ),
                 None,
             )
-            handle = archive.extractfile(member) if member is not None else None
-            contract = json.load(handle) if handle is not None else {}
-    except (tarfile.TarError, json.JSONDecodeError, OSError, TypeError):
+            if member is None:
+                return {}
+            if member.size > CONTRACT_MAX_BYTES:
+                logger.warning(
+                    "authored_contract_too_large size_bytes=%d max_bytes=%d",
+                    member.size,
+                    CONTRACT_MAX_BYTES,
+                )
+                return {}
+            handle = archive.extractfile(member)
+            if handle is None:
+                return {}
+            raw = handle.read(CONTRACT_MAX_BYTES + 1)
+            if len(raw) > CONTRACT_MAX_BYTES:
+                logger.warning(
+                    "authored_contract_too_large size_bytes=%d max_bytes=%d",
+                    len(raw),
+                    CONTRACT_MAX_BYTES,
+                )
+                return {}
+            contract = json.loads(raw)
+    except (tarfile.TarError, ValueError, OSError, TypeError):
         return {}
     return contract if isinstance(contract, dict) else {}
 
@@ -13821,6 +13960,45 @@ def _read_ledger(
     return ledger
 
 
+def _merge_source_ledgers(
+    completed: list[dict[str, Any]], current: Any
+) -> dict[str, Any] | None:
+    """Sum earlier restarted-process ledgers with the active ledger for one source."""
+    ledgers: list[dict[str, Any]] = [
+        snap for item in completed if (snap := _ledger_snapshot(item)) is not None
+    ]
+    current_snap = _ledger_snapshot(current)
+    if current_snap is not None:
+        ledgers.append(current_snap)
+    if not ledgers:
+        return None
+    if len(ledgers) == 1:
+        return ledgers[0]
+    total_usd = 0.0
+    unpriced_turns = 0
+    stages: list[dict[str, Any]] = []
+    seen_names: set[str | None] = set()
+    for idx, ledger in enumerate(ledgers):
+        total_usd += float(ledger.get("total_usd") or 0.0)
+        unpriced_turns += int(ledger.get("unpriced_turns") or 0)
+        for stage in ledger.get("stages") or []:
+            stage_name = stage.get("stage")
+            if stage_name in seen_names:
+                unique_name = f"{stage_name}#r{idx}"
+                while unique_name in seen_names:
+                    unique_name = f"{unique_name}_"
+                seen_names.add(unique_name)
+                stages.append({**stage, "stage": unique_name})
+            else:
+                seen_names.add(stage_name)
+                stages.append(stage)
+    return {
+        "total_usd": round(total_usd, 6),
+        "unpriced_turns": unpriced_turns,
+        "stages": stages,
+    }
+
+
 def _combined_spend(cli: Any, builder: Any) -> dict[str, Any] | None:
     """One attempt's spend from the build CLI's ledger and the builder chat's.
 
@@ -13912,11 +14090,36 @@ def _record_harness_spend(
         mine = mine if isinstance(mine, dict) else {}
         held = mine.get("sources")
         sources = dict(held) if isinstance(held, dict) else {}
+        raw_completed = mine.get("completed_sources")
+        completed_sources: dict[str, list[dict[str, Any]]] = {}
+        if isinstance(raw_completed, dict):
+            for src_name, items in raw_completed.items():
+                if isinstance(items, list):
+                    valid_items = [
+                        snap
+                        for item in items
+                        if (snap := _ledger_snapshot(item)) is not None
+                    ]
+                    if valid_items:
+                        completed_sources[src_name] = valid_items
         for name, snapshot in fresh.items():
             kept = _ledger_snapshot(sources.get(name))
-            if kept is None or snapshot["total_usd"] >= kept["total_usd"]:
+            if kept is None:
                 sources[name] = snapshot
-        spend = _combined_spend(sources.get("cli"), sources.get("builder"))
+            elif snapshot["total_usd"] < kept["total_usd"]:
+                # A lower total indicates the in-sandbox process restarted with
+                # a fresh ledger; archive the earlier process total so it stays billed.
+                completed_sources.setdefault(name, []).append(kept)
+                sources[name] = snapshot
+            else:
+                sources[name] = snapshot
+        cli_merged = _merge_source_ledgers(
+            completed_sources.get("cli") or [], sources.get("cli")
+        )
+        builder_merged = _merge_source_ledgers(
+            completed_sources.get("builder") or [], sources.get("builder")
+        )
+        spend = _combined_spend(cli_merged, builder_merged)
         if spend is None:
             return False
         total = float(spend.get("total_usd") or 0.0)
@@ -13927,12 +14130,15 @@ def _record_harness_spend(
                     return False
             except (TypeError, ValueError):
                 pass
-        attempts[key] = {
+        attempt_entry: dict[str, Any] = {
             "total_usd": round(total, 6),
             "unpriced_turns": int(spend.get("unpriced_turns") or 0),
             "stages": spend.get("stages") or [],
             "sources": sources,
         }
+        if completed_sources:
+            attempt_entry["completed_sources"] = completed_sources
+        attempts[key] = attempt_entry
         updated_spend = {
             "total_usd": round(
                 sum(float(one.get("total_usd") or 0.0) for one in attempts.values()),

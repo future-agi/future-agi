@@ -30,7 +30,14 @@ honest state, and the lane that closes its gap has the release declare it once t
   the code panels offer its tab next to curl;
 - `hosted_sandboxes`, `hosted_deployments` (parity Q1, then the hosted lanes): on hosted Future AGI
   (DeploymentLocation.CLOUD) the product is withheld from every org until declared
-  (service._hosted_withheld). Self-hosted installs ignore these two.
+  (service._hosted_withheld). Future AGI's own admission reads these two only on hosted; Omega EE
+  reads `hosted_sandboxes` by its own rule. On self-hosted installs, single-node Omega EE
+  deployments using the `selfhost` profile or a local container binding
+  (`OMEGA_CONTAINER_SANDBOX=1` or `OMEGA_WORKSPACE_SANDBOX_ALLOW_LOCAL=1`) ignore
+  `hosted_sandboxes`; two-machine setups running a dedicated sandbox-host daemon must declare
+  `OMEGA_RELEASED_PARTS=hosted_sandboxes` on both the Console daemon and the sandbox-host daemon
+  (matching EE `release-switches.ts` and `docs/sandboxes/SECOND-MACHINE.md`; INSTALLATION.md,
+  "Sandboxes on Omega EE (optional)").
 The managed learning service's parts (learning-service PLAN section 2:
 every new surface ships off, phase 1 never reaches the team build or a release):
 - `agent_observe` (P1-08): each Console agent gets its own Observe project

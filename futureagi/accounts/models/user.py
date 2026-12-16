@@ -215,6 +215,14 @@ class User(AbstractBaseUser, PermissionsMixin):
     def save(self, *args, **kwargs):
         force_insert = kwargs.get("force_insert", args[0] if len(args) > 0 else False)
         update_fields = kwargs.get("update_fields", args[3] if len(args) > 3 else None)
+        if update_fields is not None:
+            # Materialize single-use iterables before membership checks so
+            # downstream save logic and super().save() see every field.
+            update_fields = frozenset(update_fields)
+            if len(args) > 3:
+                args = (*args[:3], update_fields, *args[4:])
+            else:
+                kwargs["update_fields"] = update_fields
         deferred = self.get_deferred_fields()
         # Whole-row saves on an existing account must not overwrite concurrent
         # User.config updates (for example from manage.py changepassword) when
@@ -240,6 +248,43 @@ class User(AbstractBaseUser, PermissionsMixin):
                 args = (*args[:3], update_fields, *args[4:])
             else:
                 kwargs["update_fields"] = update_fields
+
+        # Invalidate the account-level inviter fallback when an existing
+        # account's home organization changes without explicitly setting a new
+        # inviter, so the prior organization's inviter is not attributed to the
+        # new home organization.
+        if (
+            not self._state.adding
+            and not force_insert
+            and self.pk is not None
+            and "organization" not in deferred
+            and (
+                update_fields is None
+                or "organization" in update_fields
+                or "organization_id" in update_fields
+            )
+        ):
+            previous = (
+                type(self)
+                .objects.using(self._state.db)
+                .filter(pk=self.pk)
+                .values_list("organization_id", "invited_by_id")
+                .first()
+            )
+            if (
+                previous is not None
+                and previous[0] is not None
+                and previous[0] != self.organization_id
+                and self.invited_by_id == previous[1]
+                and self.invited_by_id is not None
+            ):
+                self.invited_by_id = None
+                if update_fields is not None:
+                    update_fields = frozenset((*update_fields, "invited_by"))
+                    if len(args) > 3:
+                        args = (*args[:3], update_fields, *args[4:])
+                    else:
+                        kwargs["update_fields"] = update_fields
 
         if self.is_active:
             # Stamp the first activation, and forget who turned the account off
@@ -392,8 +437,36 @@ class User(AbstractBaseUser, PermissionsMixin):
                     locked.is_active = False
                     locked.deactivation_source = str(source)
                     locked.save(update_fields=["is_active", "deactivation_source"])
+                    locked._disable_api_keys()
         self.refresh_from_db(fields=["is_active", "deactivation_source"])
         return locked is not None
+
+    def _disable_api_keys(self):
+        """Turn off the keys this user holds or minted, in every workspace.
+
+        A reactivated account comes back without them, so a key that leaked
+        while it was off stays dead. System keys are not tied to one user and
+        are left alone. Collectors drop the keys from their cache on commit.
+        """
+        from accounts.key_cache import publish_key_revocation
+
+        keys = list(
+            OrgApiKey._base_manager.select_for_update()
+            .filter(
+                models.Q(user=self) | models.Q(minted_by=self),
+                enabled=True,
+                deleted=False,
+            )
+            .order_by("pk")
+            .values_list("pk", "api_key", "secret_key")
+        )
+        if not keys:
+            return
+        OrgApiKey._base_manager.filter(pk__in=[pk for pk, _, _ in keys]).update(
+            enabled=False
+        )
+        for _, api_key, secret_key in keys:
+            transaction.on_commit(partial(publish_key_revocation, api_key, secret_key))
 
     def update_config(self, **changes) -> None:
         """Set these top-level ``config`` keys, merged into the stored row in

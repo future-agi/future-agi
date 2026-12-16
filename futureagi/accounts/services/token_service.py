@@ -57,6 +57,14 @@ def accept_pending_invites(user):
             )
 
 
+def record_last_login(user, *, at=None):
+    """Persist the user's most recent completed sign-in timestamp."""
+    now = at or timezone.now()
+    User.objects.filter(pk=user.pk).update(last_login=now)
+    user.last_login = now
+    return now
+
+
 def _mint_with_row(
     user,
     token_type,
@@ -133,6 +141,7 @@ def issue_tokens(
         extra_claims={"refresh_id": str(refresh_row.pk)},
         refresh_family=family,
     )
+    record_last_login(user)
     return {
         "refresh": refresh_token,
         "access": access_token,

@@ -2389,10 +2389,12 @@ class LLM:
         Raises:
             ValueError: If audio input is invalid or transcription fails.
         """
-        try:
-            logger.info("Starting audio transcription")
-            audio_bytes = self._process_audio_input(audio_input)
+        logger.info("Starting audio transcription")
+        # Audio read / validation / download failures must surface as errors
+        # rather than being masked as stand-in text for the evaluator to grade.
+        audio_bytes = self._process_audio_input(audio_input)
 
+        try:
             # Try Groq transcription first
             try:
                 logger.info("Attempting Groq transcription")
@@ -2638,8 +2640,8 @@ class LLM:
 
             # Handle API key scenarios
             if isinstance(self.api_key, dict):
-                provider_str = provider or ""
-                if not provider_str.strip():
+                provider_str = (provider or "").strip().lower()
+                if not provider_str:
                     # Saved credentials are only sent to the provider they
                     # were saved for, so one that can't be told is refused.
                     raise CustomModelCredentialError(PROVIDER_UNKNOWN)
@@ -2685,7 +2687,11 @@ class LLM:
                     if creds is None:
                         raise CustomModelCredentialError(VERTEX_CREDENTIALS_REQUIRED)
                     payload["vertex_credentials"] = json.dumps(creds)
-                    location = vertex_location(self.api_key)
+                    location = vertex_location(
+                        self.api_key
+                    ) or ModelConfigs.get_vertex_location(
+                        str(payload.get("model") or "")
+                    )
                     if location:
                         payload["vertex_location"] = location
                 else:
@@ -2715,16 +2721,17 @@ class LLM:
                     # under "openai/", and a model name for another provider
                     # is refused. Calls without a saved key (the platform's
                     # own) are left as they were.
-                    if not (provider or "").strip():
+                    provider_str = (provider or "").strip().lower()
+                    if not provider_str:
                         raise CustomModelCredentialError(PROVIDER_UNKNOWN)
-                    if provider == "openai":
+                    if provider_str == "openai":
                         if not str(payload.get("model", "")).startswith("openai/"):
                             payload["model"] = f"openai/{payload.get('model', '')}"
                     else:
-                        payload["custom_llm_provider"] = provider
+                        payload["custom_llm_provider"] = provider_str
                     check_litellm_payload_credentials(
                         {**payload, "api_key": self.api_key},
-                        provider,
+                        provider_str,
                         org_credential=True,
                     )
                 else:

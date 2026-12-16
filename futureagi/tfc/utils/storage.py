@@ -150,6 +150,7 @@ _FORMAT_TO_MIME = {
     "mpeg": "audio/mpeg",
     "wav": "audio/wav",
     "ogg": "audio/ogg",
+    "opus": "audio/opus",
     "flac": "audio/flac",
     "aac": "audio/aac",
     "m4a": "audio/mp4",
@@ -170,6 +171,7 @@ _MIME_TO_EXT = {
     "audio/wav": "wav",
     "audio/x-wav": "wav",
     "audio/ogg": "ogg",
+    "audio/opus": "opus",
     "audio/flac": "flac",
     "audio/aac": "aac",
     "audio/mp4": "m4a",
@@ -762,6 +764,16 @@ def detect_audio_format(audio_bytes):
             format_name = line.split(",")[1].strip().split(" ")[-1]
             break
 
+    if format_name == "ogg" and (
+        "Audio: opus" in output
+        or (
+            isinstance(audio_bytes, (bytes, bytearray))
+            and audio_bytes.startswith(b"OggS")
+            and b"OpusHead" in audio_bytes[:64]
+        )
+    ):
+        return "opus"
+
     return format_name
 
 
@@ -818,7 +830,7 @@ def upload_audio_to_s3_duration(
         bucket_name = UPLOAD_BUCKET_NAME
         _generated_object_key = object_key is None
         audio_format = None
-        supported_formats = {"mp3", "wav", "mpeg"}
+        supported_formats = {"mp3", "wav", "mpeg", "opus"}
         if audio_base64_str in (None, "", "None"):
             raise ValueError(get_storage_error_message("EMPTY_AUDIO_DATA"))
         if isinstance(audio_base64_str, dict):
@@ -847,14 +859,14 @@ def upload_audio_to_s3_duration(
         else:
             if is_own_storage_url(audio_base64_str, bucket_name):
                 if not duration_seconds:
-                    if is_valid_url(audio_base64_str):
-                        audio_bytes = download_audio_from_url(audio_base64_str)
+                    audio_bytes = _read_own_storage_object(
+                        audio_base64_str,
+                        bucket_name,
+                        organization_id=org_id,
+                    )
 
-                        # Get duration using the new utility function
-                        duration_seconds = get_audio_duration(audio_bytes)
-
-                    else:
-                        raise ValueError(get_storage_error_message("INVALID_URL"))
+                    # Get duration using the new utility function
+                    duration_seconds = get_audio_duration(audio_bytes)
                 return audio_base64_str, float(duration_seconds)
 
             # Check if the input is already a URL
@@ -1549,13 +1561,15 @@ def audio_bytes_from_url_or_base64(
     min_duration_seconds: float | None = 1.0,
     pad_silence: bool = True,
     timeout: int = 60,
+    *,
+    organization_id: str | None = None,
 ):
     """
     Opens an audio file from a URL, a base64-encoded string, or a dict payload,
     with validation for format and size.
     """
     audio_bytes = None
-    supported_formats = {"mp3", "wav", "ogg", "m4a", "mpeg"}
+    supported_formats = {"mp3", "wav", "ogg", "opus", "m4a", "mpeg"}
 
     try:
         if isinstance(audio_input, dict):
@@ -1571,6 +1585,7 @@ def audio_bytes_from_url_or_base64(
                     min_duration_seconds=min_duration_seconds,
                     pad_silence=pad_silence,
                     timeout=timeout,
+                    organization_id=organization_id,
                 )
         elif isinstance(audio_input, str):
             s = audio_input.strip()
@@ -1580,6 +1595,7 @@ def audio_bytes_from_url_or_base64(
                     min_duration_seconds=min_duration_seconds,
                     pad_silence=pad_silence,
                     timeout=timeout,
+                    organization_id=organization_id,
                 )
             elif s.startswith("data:"):
                 try:
@@ -1628,7 +1644,42 @@ def audio_bytes_from_url_or_base64(
     return audio_bytes
 
 
-def _read_own_storage_object(file_url: str, bucket_name: str) -> bytes:
+def _verify_own_storage_key_owner(object_key: str, organization_id: str) -> None:
+    """Refuse reading an own-bucket object key unless it resolves to ``organization_id``."""
+    parts = [part for part in object_key.strip("/").split("/") if part]
+    if "\\" in object_key or any(part in (".", "..") for part in parts):
+        raise PermissionError("Storage object key contains invalid path segments.")
+    org_str = str(organization_id)
+    if len(parts) < 2:
+        raise PermissionError("Storage object key does not identify an organization.")
+    if parts[1] == org_str:
+        return
+    if parts[0] == "call-recordings":
+        try:
+            from tracer.models.project import Project
+
+            if Project.no_workspace_objects.filter(
+                id=parts[1], organization_id=org_str
+            ).exists():
+                return
+        except (ValueError, TypeError):
+            logger.debug("Invalid project identifier in storage object key.")
+    if parts[0] == "audio":
+        try:
+            from model_hub.models.develop_dataset import Dataset
+
+            if Dataset.objects.filter(id=parts[1], organization_id=org_str).exists():
+                return
+        except (ValueError, TypeError):
+            logger.debug("Invalid dataset identifier in storage object key.")
+    raise PermissionError(
+        "Storage object does not belong to the caller's organization."
+    )
+
+
+def _read_own_storage_object(
+    file_url: str, bucket_name: str, *, organization_id: str | None = None
+) -> bytes:
     """Read a verified first-party object without making an HTTP request.
 
     Internal object-store hostnames correctly fail the generic SSRF guard.
@@ -1643,6 +1694,8 @@ def _read_own_storage_object(file_url: str, bucket_name: str) -> bytes:
     object_key = extract_object_key(file_url, bucket_name)
     if not object_key:
         raise ValueError("Storage URL does not contain an object key")
+    if organization_id is not None:
+        _verify_own_storage_key_owner(object_key, organization_id)
 
     response = get_storage_client().get_object(bucket_name, object_key)
     chunks = []
@@ -1666,15 +1719,54 @@ def _read_own_storage_object(file_url: str, bucket_name: str) -> bytes:
     return b"".join(chunks)
 
 
+def _is_mp3_bytes(audio_bytes: bytes) -> bool:
+    """Probe raw audio bytes via PyAV to determine whether they are MP3."""
+    if not audio_bytes:
+        return False
+    audio_input = BytesIO(audio_bytes)
+    try:
+        container = av.open(audio_input)
+        try:
+            return container.format.name == "mp3" or bool(
+                container.streams.audio
+                and container.streams.audio[0].codec_context.name in ("mp3", "mp3float")
+            )
+        finally:
+            container.close()
+    except Exception:
+        return False
+    finally:
+        audio_input.close()
+
+
+def read_own_storage_audio(
+    file_url: str,
+    bucket_name: str = UPLOAD_BUCKET_NAME,
+    *,
+    organization_id: str | None = None,
+    convert_non_mp3: bool = True,
+) -> bytes:
+    """Read an own-bucket audio object and probe its bytes before skipping MP3 conversion."""
+    audio_bytes = _read_own_storage_object(
+        file_url, bucket_name, organization_id=organization_id
+    )
+    if convert_non_mp3 and not _is_mp3_bytes(audio_bytes):
+        audio_bytes, _ = convert_to_mp3(audio_bytes)
+    return audio_bytes
+
+
 def _audio_bytes_from_url(
     audio_url: str,
     *,
     min_duration_seconds: float | None,
     pad_silence: bool,
     timeout: int,
+    organization_id: str | None = None,
 ) -> bytes:
     if is_own_storage_url(audio_url, UPLOAD_BUCKET_NAME):
-        return _read_own_storage_object(audio_url, UPLOAD_BUCKET_NAME)
+        return _read_own_storage_object(
+            audio_url, UPLOAD_BUCKET_NAME, organization_id=organization_id
+        )
     return download_audio_from_url(
         audio_url=audio_url,
         min_duration_seconds=min_duration_seconds,
@@ -1757,51 +1849,15 @@ def download_audio_from_url(
                             f"Connection error during streaming: {safe_err}"
                         ) from None
 
-                    # Check if the file is already in MP3 format
-                    is_mp3 = False
-                    try:
-                        # Create a temporary file-like object in memory
-                        audio_input = BytesIO(audio_data)
-                        # Check if it's already an MP3 file
-                        if (
-                            audio_url.lower().endswith(".mp3")
-                            or response.headers.get("Content-Type", "").lower()
-                            == "audio/mpeg"
-                        ):
-                            # Verify it's a valid MP3 file
-                            try:
-                                audio_input.seek(0)  # Reset position
-
-                                # Use PyAV to check format
-                                container = av.open(audio_input)
-
-                                # Check if format is MP3
-                                is_mp3 = container.format.name == "mp3" or (
-                                    container.streams.audio
-                                    and container.streams.audio[0].codec_context.name
-                                    in ["mp3", "mp3float"]
-                                )
-
-                                container.close()
-                                audio_input.seek(0)  # Reset for later use
-
-                                if is_mp3:
-                                    logger.debug(
-                                        "audio_already_mp3",
-                                        audio_url=redacted_url,
-                                        content_type=response.headers.get(
-                                            "Content-Type"
-                                        ),
-                                    )
-
-                            except Exception:
-                                is_mp3 = False
-                    except Exception as e:
-                        logger.error(f"Error checking audio format: {e}")
-                        is_mp3 = False
-
-                        if "audio_input" in locals():
-                            audio_input.close()
+                    # Probe the downloaded bytes rather than trusting the URL extension.
+                    audio_input = BytesIO(audio_data)
+                    is_mp3 = _is_mp3_bytes(audio_data)
+                    if is_mp3:
+                        logger.debug(
+                            "audio_already_mp3",
+                            audio_url=redacted_url,
+                            content_type=response.headers.get("Content-Type"),
+                        )
 
                     # If it's already MP3, potentially validate duration
                     if is_mp3:
@@ -2048,7 +2104,16 @@ def upload_audio_to_s3(
             # Handle local file paths - simplified to only check exact path
             elif "." in str(audio_data) and os.path.splitext(str(audio_data))[
                 1
-            ].lower() in [".mp3", ".wav", ".ogg", ".m4a", ".aac", ".flac", ".wma"]:
+            ].lower() in [
+                ".mp3",
+                ".wav",
+                ".ogg",
+                ".opus",
+                ".m4a",
+                ".aac",
+                ".flac",
+                ".wma",
+            ]:
                 file_path = str(audio_data)
 
                 # Check if file exists

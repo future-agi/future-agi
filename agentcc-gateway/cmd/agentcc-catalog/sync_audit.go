@@ -136,7 +136,27 @@ type auditOutput struct {
 	Liveness *liveness.Report       `json:"liveness,omitempty"`
 }
 
-func runAudit(stdout io.Writer, catalogDir, bundleFile string, allowTest, asJSON, strict bool, live livenessConfig) error {
+// auditCeilings are the counts of known findings a strict audit tolerates, so
+// CI can gate a catalog that already holds findings: a strict audit fails
+// when a count rises above its ceiling. The zero value tolerates none.
+type auditCeilings struct {
+	duplicates     int
+	restSpecIssues int
+}
+
+// overCeiling reports a strict-audit failure when n findings exceed the
+// ceiling.
+func overCeiling(n, ceiling int, what string) string {
+	if n <= ceiling {
+		return ""
+	}
+	if ceiling == 0 {
+		return fmt.Sprintf("%d %s", n, what)
+	}
+	return fmt.Sprintf("%d %s (ceiling %d)", n, what, ceiling)
+}
+
+func runAudit(stdout io.Writer, catalogDir, bundleFile string, allowTest, asJSON, strict bool, ceilings auditCeilings, live livenessConfig) error {
 	var cat *manifest.Catalog
 	if bundleFile != "" {
 		data, err := os.ReadFile(bundleFile)
@@ -212,11 +232,24 @@ func runAudit(stdout io.Writer, catalogDir, bundleFile string, allowTest, asJSON
 
 	if strict {
 		var failures []string
-		if len(quality.Duplicates) > 0 {
-			failures = append(failures, fmt.Sprintf("%d duplicate apps", len(quality.Duplicates)))
+		if f := overCeiling(len(quality.Duplicates), ceilings.duplicates, "duplicate apps"); f != "" {
+			failures = append(failures, f)
 		}
-		if len(quality.RestSpecIssues) > 0 {
-			failures = append(failures, fmt.Sprintf("%d REST spec hygiene issues", len(quality.RestSpecIssues)))
+		if f := overCeiling(len(quality.RestSpecIssues), ceilings.restSpecIssues, "REST spec hygiene issues"); f != "" {
+			failures = append(failures, f)
+		}
+		if !asJSON {
+			for _, c := range []struct {
+				flag     string
+				n, limit int
+			}{
+				{"--max-duplicates", len(quality.Duplicates), ceilings.duplicates},
+				{"--max-rest-spec-issues", len(quality.RestSpecIssues), ceilings.restSpecIssues},
+			} {
+				if c.n < c.limit {
+					fmt.Fprintf(stdout, "%s is %d but only %d findings remain: lower it to %d\n", c.flag, c.limit, c.n, c.n)
+				}
+			}
 		}
 		if liveReport != nil && len(liveReport.Findings) > 0 {
 			failures = append(failures, fmt.Sprintf("%d unreachable upstream hosts/endpoints", len(liveReport.Findings)))

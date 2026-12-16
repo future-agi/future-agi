@@ -82,6 +82,9 @@ from tracer.views.observe_comment import (
     ObserveCommentListView,
 )
 from tracer.views.observe_media import ObserveMediaCollectorView, ObserveMediaUrlView
+from tracer.views.omega_deployments import (
+    urlpatterns as omega_deployment_urlpatterns,
+)
 from tracer.views.otlp import OTLPHealthView
 from tracer.views.otlp_forwarding import (
     ProjectOtlpForwardingTestView,
@@ -630,5 +633,8 @@ urlpatterns = [
         name="why-change-points",
     ),
     path("why/compare/", WhyCompareView.as_view(), name="why-compare"),
+    # Omega deployment Observe link and run-event intake. The view module owns
+    # the paths and the role/ownership checks; mounting them here makes them live.
+    *omega_deployment_urlpatterns,
     *router.urls,
 ]

@@ -6,7 +6,8 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from simulate.models.run_test import RunTest
+from simulate.models.hosted_harness import HostedHarnessJob
+from simulate.models.run_test import CreateCallExecution, RunTest
 from simulate.services.alk_simulate_ingestion import (
     HOSTED_RUNNER_RESULT_SINK,
     SDK_RESULT_SINK,
@@ -49,11 +50,15 @@ def test_reserved_call_metadata_keys_allow_user_metadata():
 @pytest.mark.parametrize(
     ("execution_metadata", "source_type", "expected"),
     [
-        ({"result_sink": HOSTED_RUNNER_RESULT_SINK}, RunTest.SourceTypes.SDK, True),
+        (
+            {"result_sink": HOSTED_RUNNER_RESULT_SINK},
+            RunTest.SourceTypes.AGENT_DEFINITION,
+            True,
+        ),
         ({}, RunTest.SourceTypes.PROMPT, True),
-        ({"environment_job_id": "job-1"}, RunTest.SourceTypes.SDK, True),
-        ({"harness_executions": ["h-1"]}, RunTest.SourceTypes.SDK, True),
-        ({"result_sink": SDK_RESULT_SINK}, RunTest.SourceTypes.SDK, False),
+        ({"environment_job_id": "job-1"}, RunTest.SourceTypes.AGENT_DEFINITION, True),
+        ({"harness_executions": ["h-1"]}, RunTest.SourceTypes.AGENT_DEFINITION, True),
+        ({"result_sink": SDK_RESULT_SINK}, RunTest.SourceTypes.AGENT_DEFINITION, False),
     ],
 )
 def test_is_platform_owned_execution_covers_hosted_prompt_and_legacy_harness(
@@ -65,11 +70,29 @@ def test_is_platform_owned_execution_covers_hosted_prompt_and_legacy_harness(
         execution_metadata=execution_metadata,
         run_test=SimpleNamespace(source_type=source_type),
     )
-    with patch(
-        "simulate.views.chat_simulation.CreateCallExecution._base_manager"
-    ) as mock_mgr:
-        mock_mgr.filter.return_value.exists.return_value = False
+    with (
+        patch.object(HostedHarnessJob._base_manager, "filter") as mock_harness_filter,
+        patch.object(CreateCallExecution._base_manager, "filter") as mock_create_filter,
+    ):
+        mock_harness_filter.return_value.exists.return_value = False
+        mock_create_filter.return_value.exists.return_value = False
         assert _is_platform_owned_execution(execution) is expected
+
+
+def test_is_platform_owned_execution_detects_pre_marker_hosted_harness_job():
+    """Executions linked to a HostedHarnessJob are platform-owned even without sink markers."""
+    execution = SimpleNamespace(
+        id="exec-harness-1",
+        execution_metadata={},
+        run_test=SimpleNamespace(source_type=RunTest.SourceTypes.AGENT_DEFINITION),
+    )
+    with (
+        patch.object(HostedHarnessJob._base_manager, "filter") as mock_harness_filter,
+        patch.object(CreateCallExecution._base_manager, "filter") as mock_create_filter,
+    ):
+        mock_harness_filter.return_value.exists.return_value = True
+        mock_create_filter.return_value.exists.return_value = False
+        assert _is_platform_owned_execution(execution) is True
 
 
 def test_exclude_platform_owned_calls_filters_prompt_and_legacy_harness_runs():

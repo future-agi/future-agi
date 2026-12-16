@@ -10,7 +10,8 @@ import math
 import sys
 import types
 import uuid
-from typing import Any, Union, get_args, get_origin
+from collections.abc import Iterable, Mapping
+from typing import Any, NamedTuple, Union, get_args, get_origin
 
 import httpx
 import structlog
@@ -347,6 +348,52 @@ def _inject_guardrail_credentials(checks, org_id, *, policies=None):
                     policy_id=str(policy.id),
                 )
 
+    def _strip_sentinels(mapping):
+        stack = [mapping]
+        while stack:
+            current = stack.pop()
+            for key, value in list(current.items()):
+                if isinstance(value, dict):
+                    stack.append(value)
+                elif value == ENCRYPTED_SENTINEL:
+                    del current[key]
+
+    def _lookup_secret(secret_bucket, path):
+        if not isinstance(secret_bucket, dict):
+            return False, None
+        if path in secret_bucket:
+            return True, secret_bucket[path]
+        current = secret_bucket
+        for part in path.split("."):
+            if not isinstance(current, dict) or part not in current:
+                return False, None
+            current = current[part]
+        return True, current
+
+    def _restore_mapping(mapping, secret_bucket, destination_matches):
+        dropped_any = False
+        stack = [(mapping, "")]
+        while stack:
+            current, prefix = stack.pop()
+            for key, value in list(current.items()):
+                path = f"{prefix}.{key}" if prefix else key
+                if isinstance(value, dict):
+                    stack.append((value, path))
+                elif value == ENCRYPTED_SENTINEL:
+                    found, secret_val = _lookup_secret(secret_bucket, path)
+                    if (
+                        destination_matches
+                        and path != DESTINATION_FINGERPRINT_KEY
+                        and found
+                    ):
+                        current[key] = secret_val
+                    else:
+                        del current[key]
+                        dropped_any = dropped_any or any(
+                            k != DESTINATION_FINGERPRINT_KEY for k in secret_bucket
+                        )
+        return dropped_any
+
     # Inject real credentials into each check's config
     if isinstance(checks, list):
         items = [(check.get("name"), check) for check in checks]
@@ -360,9 +407,7 @@ def _inject_guardrail_credentials(checks, org_id, *, policies=None):
         if not isinstance(cfg, dict):
             continue
         if not pid or not check_name:
-            for key, value in list(cfg.items()):
-                if value == ENCRYPTED_SENTINEL:
-                    del cfg[key]
+            _strip_sentinels(cfg)
             continue
         policy_secrets = decrypted_map.get(pid, {})
         check_secrets = policy_secrets.get(check_name, {})
@@ -373,21 +418,7 @@ def _inject_guardrail_credentials(checks, org_id, *, policies=None):
         destination_matches = same_destination(
             cfg, stored
         ) and destination_fingerprint_matches(cfg, check_secrets)
-        dropped = False
-        for key, value in list(cfg.items()):
-            if value == ENCRYPTED_SENTINEL:
-                if (
-                    destination_matches
-                    and key != DESTINATION_FINGERPRINT_KEY
-                    and key in check_secrets
-                ):
-                    cfg[key] = check_secrets[key]
-                else:
-                    # No usable stored value: remove the sentinel.
-                    del cfg[key]
-                    dropped = dropped or any(
-                        k != DESTINATION_FINGERPRINT_KEY for k in check_secrets
-                    )
+        dropped = _restore_mapping(cfg, check_secrets, destination_matches)
         if dropped and not destination_matches:
             logger.warning(
                 "guardrail_credential_destination_mismatch",
@@ -1787,6 +1818,24 @@ def _build_payload(org_id, config, *, refuse_collisions=False):
         "model_database": config.model_database,
         "model_map": config.model_map,
     }
+    version = getattr(config, "version", None)
+    if isinstance(version, int) and not isinstance(version, bool) and version > 0:
+        from django.utils import timezone
+
+        updated_at = getattr(config, "updated_at", None)
+        pushed_at = (
+            updated_at.isoformat()
+            if updated_at is not None and hasattr(updated_at, "isoformat")
+            else timezone.now().isoformat()
+        )
+        meta: dict[str, Any] = {
+            "version": version,
+            "pushed_at": pushed_at,
+        }
+        config_id = getattr(config, "id", None)
+        if config_id:
+            meta["config_id"] = str(config_id)
+        payload["meta"] = meta
     if key_policies:
         return _transport_key_configs(org_id, payload, key_policies)
     return GatewayOrgConfig.model_validate(payload).model_dump(
@@ -2080,9 +2129,12 @@ def validate_org_config(config):
             f"The gateway cannot accept this config ({type(e).__name__})."
         ) from None
     try:
-        rendered_org_payload(body)
+        rendered = rendered_org_payload(body)
     except OrgPayloadUnbuildable as e:
         raise OrgConfigRejected(_not_sendable_message(e)) from None
+    entry_size = bulk_entry_size(config.organization_id, len(rendered))
+    if budget_err := bulk_budget_error(config.organization_id, entry_size):
+        raise OrgConfigRejected(budget_err)
 
 
 def push_org_config(org_id, config, *, replica_only=False):
@@ -2109,15 +2161,18 @@ def push_org_config(org_id, config, *, replica_only=False):
         client.set_org_config(org_id, payload)
         logger.info("config_push_success", org_id=org_id, version=config.version)
         # The push reached one replica. Every other one loads the org from
-        # the bulk sync, which leaves out an org over the per-org limit and
-        # one its last run named unbuilt (over the response budget, say):
-        # for those, running gateways are not up to date.
+        # the bulk sync, which leaves out an org over the per-org limit or
+        # the shared response budget. Report synced only when the last bulk
+        # sync actually served this org and it still fits the shared budget.
         if replica_only:
             return True
         if size > ORG_PAYLOAD_MAX_BYTES:
             log_org_config_unbuilt(org_id, "too_large")
             return False
-        if org_left_out_of_last_bulk(org_id):
+        record = _read_last_bulk_record()
+        if record is None or not _org_in_record(record, org_id):
+            return False
+        if not _fits_last_bulk_budget(record, org_id, bulk_entry_size(org_id, size)):
             return False
         return True
     except GatewayClientError as e:
@@ -2151,17 +2206,100 @@ def _built_for_push(org_id, config):
     return payload, size
 
 
-# The org ids the last bulk sync left out, so a later write for one of them
-# says it is not synced even when its own push reached a replica.
-_LAST_BULK_UNBUILT_KEY = "agentcc:org_config_bulk:unbuilt_org_ids"
-_LAST_BULK_UNBUILT_TTL = 60 * 60
+# Snapshot of the last bulk sync: the org ids served in the response, the org
+# ids left out, and the rendered entry sizes seen for built orgs. A later
+# write reports synced only when this record confirms the org was served and
+# still fits within the shared response budget; a miss, expiry or cache error
+# reads as unknown rather than synced.
+_LAST_BULK_SYNC_KEY = "agentcc:org_config_bulk:last_sync"
+_LAST_BULK_SYNC_TTL = 60 * 60
 
 
-def remember_last_bulk_unbuilt(org_ids) -> bool:
-    """Record omitted org ids and return whether the cache write completed."""
+class _LastBulkRecord(NamedTuple):
+    served: frozenset[str]
+    unbuilt: frozenset[str]
+    org_sizes: dict[str, int]
+
+
+def bulk_entry_size(org_id: object, rendered_bytes: int) -> int:
+    """Bytes one org's entry adds to the bulk response map."""
+    return rendered_bytes + len(str(org_id)) + 4
+
+
+def _read_last_bulk_record(*, log_errors: bool = True) -> _LastBulkRecord | None:
+    """Read and validate the last bulk sync snapshot, or None when unknown."""
+    try:
+        raw = cache.get(_LAST_BULK_SYNC_KEY)
+    except Exception as e:  # noqa: BLE001 - cache backend errors vary by backend
+        if log_errors:
+            logger.warning("org_config_bulk_record_failed", **error_log_fields(e))
+        return None
+    if not isinstance(raw, dict):
+        return None
+    raw_served = raw.get("served")
+    raw_unbuilt = raw.get("unbuilt")
+    raw_sizes = raw.get("org_sizes", {})
+    if (
+        not isinstance(raw_served, list)
+        or not isinstance(raw_unbuilt, list)
+        or not isinstance(raw_sizes, dict)
+    ):
+        return None
+    served = [item for item in raw_served if isinstance(item, str)]
+    unbuilt = [item for item in raw_unbuilt if isinstance(item, str)]
+    if len(served) != len(raw_served) or len(unbuilt) != len(raw_unbuilt):
+        return None
+    org_sizes: dict[str, int] = {}
+    for key, value in raw_sizes.items():
+        if not isinstance(key, str):
+            return None
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            return None
+        org_sizes[key] = value
+    return _LastBulkRecord(
+        served=frozenset(served),
+        unbuilt=frozenset(unbuilt),
+        org_sizes=org_sizes,
+    )
+
+
+def _org_in_record(record: _LastBulkRecord, org_id: object) -> bool:
+    key = str(org_id)
+    return key not in record.unbuilt and key in record.served
+
+
+def _other_served_bytes(record: _LastBulkRecord, org_id: object) -> int:
+    key = str(org_id)
+    return sum(
+        size
+        for other_id, size in record.org_sizes.items()
+        if other_id != key and other_id in record.served
+    )
+
+
+def _fits_last_bulk_budget(
+    record: _LastBulkRecord, org_id: object, entry_size: int
+) -> bool:
+    return _other_served_bytes(record, org_id) + entry_size <= BULK_RESULT_MAX_BYTES
+
+
+def remember_last_bulk_sync(
+    served_org_ids: Iterable[object],
+    unbuilt_org_ids: Iterable[object] = (),
+    *,
+    org_sizes: Mapping[Any, int] | None = None,
+) -> bool:
+    """Record the last bulk sync snapshot and return whether the write succeeded."""
+    record = {
+        "served": sorted({str(org_id) for org_id in served_org_ids}),
+        "unbuilt": sorted({str(org_id) for org_id in unbuilt_org_ids}),
+        "org_sizes": {
+            str(org_id): int(size) for org_id, size in (org_sizes or {}).items()
+        },
+    }
     try:
         written = cache.set(  # type: ignore[func-returns-value]
-            _LAST_BULK_UNBUILT_KEY, sorted(org_ids), _LAST_BULK_UNBUILT_TTL
+            _LAST_BULK_SYNC_KEY, record, _LAST_BULK_SYNC_TTL
         )
     except Exception:  # noqa: BLE001 - cache backend errors vary by backend
         return False
@@ -2169,13 +2307,43 @@ def remember_last_bulk_unbuilt(org_ids) -> bool:
     return written is not False
 
 
-def org_left_out_of_last_bulk(org_id):
-    """Whether the last bulk sync left ``org_id`` out. False when unknown."""
+def clear_last_bulk_sync() -> None:
+    """Clear the cached last bulk sync snapshot."""
     try:
-        return str(org_id) in (cache.get(_LAST_BULK_UNBUILT_KEY) or ())
-    except Exception as e:  # noqa: BLE001 - cache backend errors vary by backend
-        logger.warning("org_config_bulk_record_failed", **error_log_fields(e))
+        cache.delete(_LAST_BULK_SYNC_KEY)
+    except Exception:  # noqa: BLE001 - cache backend errors vary by backend
+        return
+
+
+def remember_last_bulk_unbuilt(org_ids: Iterable[object]) -> bool:
+    """Record omitted org ids and return whether the cache write completed."""
+    return remember_last_bulk_sync((), org_ids)
+
+
+def org_in_last_bulk(org_id: object) -> bool | None:
+    """Whether the last bulk sync served ``org_id``, or ``None`` when unknown."""
+    record = _read_last_bulk_record()
+    if record is None:
+        return None
+    return _org_in_record(record, org_id)
+
+
+def org_left_out_of_last_bulk(org_id: object) -> bool:
+    """Whether the last bulk sync left ``org_id`` out. False when unknown."""
+    record = _read_last_bulk_record()
+    if record is None:
         return False
+    return str(org_id) in record.unbuilt
+
+
+def last_bulk_served_sizes(
+    *, log_errors: bool = True
+) -> tuple[frozenset[str], dict[str, int]]:
+    """Return ``(served_org_ids, org_sizes)`` from the last bulk sync."""
+    record = _read_last_bulk_record(log_errors=log_errors)
+    if record is None:
+        return frozenset(), {}
+    return record.served, record.org_sizes
 
 
 def measure_org_payload(org_id):
@@ -2213,6 +2381,47 @@ ORG_PAYLOAD_GROWTH_ERROR = (
     f"the {ORG_PAYLOAD_MAX_BYTES >> 20} MiB one organization may use, so it "
     "is not saved. Remove models or other settings first."
 )
+
+BULK_BUDGET_GROWTH_ERROR = (
+    "This change would take all active organizations' gateway configs over "
+    f"the {BULK_RESULT_MAX_BYTES >> 20} MiB shared sync limit, so it is "
+    "not saved. Remove models or other settings first."
+)
+
+
+def bulk_budget_error(
+    org_id: object,
+    entry_size: int,
+    *,
+    old_entry_size: int | None = None,
+    key_only: bool = False,
+) -> str | None:
+    """``BULK_BUDGET_GROWTH_ERROR`` when ``entry_size`` exceeds shared sync budget.
+
+    Evaluates ``entry_size`` against the rendered sizes of the other orgs
+    served in the last bulk sync. Allows any write that fits within
+    ``BULK_RESULT_MAX_BYTES``, any write that does not grow the org's
+    rendered entry, and a ``key_only`` rotation for an org already over the
+    shared budget. Returns ``None`` when no bulk sync snapshot is cached.
+    """
+    record = _read_last_bulk_record()
+    if record is None:
+        return None
+    other_bytes = _other_served_bytes(record, org_id)
+    if other_bytes + entry_size <= BULK_RESULT_MAX_BYTES:
+        return None
+    previous = old_entry_size
+    if previous is None:
+        previous = record.org_sizes.get(str(org_id))
+    if previous is not None and entry_size <= previous:
+        return None
+    if (
+        key_only
+        and previous is not None
+        and other_bytes + previous > BULK_RESULT_MAX_BYTES
+    ):
+        return None
+    return BULK_BUDGET_GROWTH_ERROR
 
 
 def provider_change_error(before, after, *, key_only=False):
@@ -2257,7 +2466,21 @@ def provider_write_error(org_id, before, cred=None, *, key_only=False):
     if cred is not None and not key_only and (reason := provider_row_error(cred)):
         return reason
     after = measure_org_payload(org_id)
-    return provider_change_error(before, after, key_only=key_only)
+    if reason := provider_change_error(before, after, key_only=key_only):
+        return reason
+    size, _ = after
+    if size is None:
+        return None
+    old_size, _ = before
+    old_entry_size: int | None = None
+    if old_size is not None:
+        old_entry_size = bulk_entry_size(org_id, old_size)
+    return bulk_budget_error(
+        org_id,
+        bulk_entry_size(org_id, size),
+        old_entry_size=old_entry_size,
+        key_only=key_only,
+    )
 
 
 def delete_org_config(org_id):
