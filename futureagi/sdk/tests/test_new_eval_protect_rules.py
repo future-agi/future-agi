@@ -55,6 +55,12 @@ def sdk_protect_env(api_client, organization, user, workspace, monkeypatch):
         "sdk.views.evaluations.track_mixpanel_event_in_background",
         lambda *_a, **_kw: None,
     )
+    # Few-shot retrieval reads ClickHouse and then closes every Django
+    # connection, which would drop the test transaction mid-request.
+    monkeypatch.setattr(
+        "evaluations.engine.params._get_few_shot_examples",
+        lambda *_a, **_kw: [],
+    )
 
     cost_calls: list[dict] = []
 
