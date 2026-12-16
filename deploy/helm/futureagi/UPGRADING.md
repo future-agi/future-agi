@@ -141,9 +141,26 @@ image-only rollback (`--atomic` in Helm 3 or `--rollback-on-failure` in Helm 4)
 unless that exact transition is known to tolerate it. A failed migration can
 leave changed data even when no new Deployment was rolled out.
 
-The bootstrap Job has its own deadline. A Helm timeout is not evidence that the
-Job stopped: inspect its terminal state before another upgrade, rollback or
-restore. Keep failed Job diagnostics; do not repeatedly replace a running Job.
+The bootstrap Job (`<release>-bootstrap`) and the post-rollout Job
+(`<release>-post-rollout`, running `reconcile_oss_upgrade_data --phase post-rollout`
+as a `post-upgrade` hook to encrypt legacy monitor webhook URLs) share the
+configured `bootstrap` deadline and retry settings. Keep `--wait` when upgrading
+from `v1.67.0` or earlier so Helm waits until old pods stop serving before
+`<release>-post-rollout` encrypts webhook URLs into `enc:v1:` (`v1.68.0`+ reads
+`enc:v1:`). A Helm timeout is not evidence that either Job stopped: inspect their
+terminal state before another upgrade, rollback or restore. Keep failed Job
+diagnostics; do not repeatedly replace a running Job.
+
+If `<release>-post-rollout` fails (for example, on a database error or malformed
+`INTEGRATION_ENCRYPTION_KEY`), every Deployment has already rolled out,
+`helm upgrade` exits with `post-upgrade hooks failed`, and the release is marked
+`failed`. With `--atomic` / `--rollback-on-failure`, images roll back, but rows
+from completed encryption batches remain encrypted; fix the key or database
+issue and re-run `helm upgrade` (or delete and recreate the Job) instead of
+blindly rolling back to `v1.67.0` or earlier (where `enc:v1:` webhooks are
+unreadable and alerts fail silently). The same `enc:v1:` rollback caveat applies
+to Standalone `bin/update rollback`, which runs full upgrade reconciliation
+(`--phase all`).
 
 ## Argo CD
 
@@ -172,6 +189,9 @@ The chart's bootstrap is PreSync when every datastore is external. With bundled
 stores it is a Sync hook in wave -1, after the stores in wave -2 and before the
 application in wave 0. Existing old pods are not automatically quiesced by those
 waves. Use the migration review/maintenance plan above for active writers.
+After the application workloads in wave 0 become healthy, `<release>-post-rollout`
+runs as a `PostSync` hook (sync wave `1`) to execute
+`reconcile_oss_upgrade_data --phase post-rollout`.
 
 Inspect the Application's desired revision, observed sync revision, health and
 operation state, then the actual Job and workload rollouts:
@@ -180,6 +200,7 @@ operation state, then the actual Job and workload rollouts:
 kubectl --context CONTEXT -n argocd get application futureagi -o yaml
 kubectl --context CONTEXT -n futureagi get jobs,deployments,statefulsets,pvc
 kubectl --context CONTEXT -n futureagi logs job/futureagi-bootstrap
+kubectl --context CONTEXT -n futureagi logs job/futureagi-post-rollout
 ```
 
 Treat the Application YAML as operator-only output: inline values may contain
@@ -240,7 +261,12 @@ source must match the reviewed digest; application readiness must be checked too
    values revision, installed image identities and backup identifiers. Keep
    credentials and raw Helm/Secret output out of public diagnostics.
 3. Choose recovery for the observed state. A failed image rollout with no
-   incompatible data change may permit an image/configuration rollback. A partial
+   incompatible data change may permit an image/configuration rollback. If `<release>-post-rollout` failed after Deployments rolled out, inspect
+   `logs job/<release>-post-rollout`, fix any database or
+   `INTEGRATION_ENCRYPTION_KEY` error, and re-run the upgrade / recreate the
+   idempotent Job (`reconcile_oss_upgrade_data --phase post-rollout`); do not
+   roll back to `v1.67.0` or earlier once legacy monitor webhooks are encrypted
+   as `enc:v1:` unless you restore the pre-upgrade database backup. A partial
    or incompatible migration requires the deployment-specific data restore plan;
    a newer chart becoming Healthy does not itself prove data preservation.
 4. If restoration is required, stop application writers and reconcile PostgreSQL,

@@ -1,8 +1,11 @@
 {{- /*
 `python manage.py reconcile_oss_upgrade_data --phase post-rollout`: runs
 post-rollout data reconciliation (such as encrypting legacy plaintext
-UserAlertMonitor delivery webhook URLs at rest) once every old pod from the
-previous revision has stopped serving traffic.
+UserAlertMonitor delivery webhook URLs at rest). When Helm runs with `--wait`
+(or Argo CD / Flux health-gates the rollout before PostSync), this Job starts
+only after updated Deployments are ready and old pods from the previous revision
+have stopped serving; a plain `helm upgrade` without `--wait` starts post-upgrade
+hooks immediately after applying manifests.
 */ -}}
 {{- $bs := .Values.bootstrap -}}
 {{- $b := .Values.backend -}}
