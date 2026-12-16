@@ -1,5 +1,5 @@
 /* eslint-disable react-refresh/only-export-components */
-import React, { useState } from "react";
+import React, { useId, useState } from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
@@ -8,7 +8,22 @@ import Divider from "@mui/material/Divider";
 import Typography from "@mui/material/Typography";
 import { alpha, useTheme } from "@mui/material/styles";
 
+import { GatewayStatusChip } from "../components/frame";
+import { useGatewayAdmin } from "../hooks/useGatewayAdmin";
+import { useGatewayConfig } from "../providers/hooks/useGatewayConfig";
 import { GatewayIcon } from "../shell/gateway-icons";
+import MCPStatusBanner, { mcpVerdict } from "../mcp/MCPStatusBanner";
+import TurnOffMCPDialog from "../mcp/TurnOffMCPDialog";
+import { MCPClientsBlockedNotice } from "../mcp/clients/MCPClientsAccessNotice";
+import { isClientOAuthStatusKnown } from "../mcp/clients/clientStatus";
+import { useMCPStatus } from "../mcp/hooks/useMCPConfig";
+import {
+  releaseFeatures,
+  releaseSwitchesOff,
+} from "../mcp/hooks/useMCPReleaseFeatures";
+import { useMCPToggleActions } from "../mcp/hooks/useMCPToggleActions";
+import { toolCallFeatures } from "../mcp/hooks/useMCPToolCallFeatures";
+import { shownMCPTabs } from "../mcp/tabs";
 import OverviewTab from "../mcp/overview/OverviewTab";
 import ConnectTab from "../mcp/connect/ConnectTab";
 import ServersTab from "../mcp/servers/ServersTab";
@@ -185,37 +200,146 @@ InnerPillSwitch.propTypes = {
   ).isRequired,
   value: PropTypes.string.isRequired,
   onChange: PropTypes.func.isRequired,
-  ariaLabel: PropTypes.string.isRequired,
+  ariaLabel: PropTypes.string,
 };
 
-/**
- * Renders Tabs 2–5 of the unified Connectors & MCP Hub, reusing 100% of
- * existing MCPManagementSection sub-views with zero feature removals.
- */
 export default function UnifiedMcpHubPanels({
   hub,
   sub,
   onSubChange,
   onViewCallLogs,
   gatewayId,
-  mcpOff = false,
+  mcpOff,
   pendingApprovals = 0,
 }) {
   const [siemOpen, setSiemOpen] = useState(false);
-  const tabProps = mcpOff ? { gatewayId, runtimeOff: true } : { gatewayId };
+  const bannerTitleId = useId();
+  const { canEdit } = useGatewayAdmin();
+  const statusRead = useMCPStatus(gatewayId, { refetchOnMount: "always" });
+  const {
+    data: mcpStatus,
+    isError: statusError,
+    isLoading: statusLoading,
+    isFetchedAfterMount,
+    fetchStatus,
+    isFetching: statusFetching,
+    refetch: refetchStatus,
+  } = statusRead;
+  const { data: config, refetch: refetchConfig } = useGatewayConfig(gatewayId, {
+    enabled: Boolean(gatewayId),
+    meta: { errorHandled: true },
+  });
+  const mcpConfig = config ? config.mcp || {} : undefined;
+  const verdict = mcpVerdict({ status: mcpStatus, isError: statusError, mcpConfig });
+  const {
+    canTurnOff,
+    isPending: togglePending,
+    turnOffShown,
+    turnOffError,
+    openTurnOff,
+    closeTurnOff,
+    turnOn,
+    turnOff,
+  } = useMCPToggleActions({
+    gatewayId,
+    canEdit,
+    mcpOff,
+    statusError,
+    mcpStatus,
+    mcpConfig,
+    verdict,
+    refetchConfig,
+    refetchStatus,
+  });
+
+  const statusFeatureRead = {
+    data: mcpStatus,
+    isError: statusError,
+    isLoading: statusLoading,
+  };
+  const features = releaseFeatures(statusFeatureRead);
+  const switchesOff = releaseSwitchesOff(statusFeatureRead);
+  const { explorer: toolCallExplorer } = toolCallFeatures(statusFeatureRead);
+  const clientOAuth = features.clientOAuth;
+  const clientInstalls =
+    !statusError && mcpStatus?.features?.client_installs === true;
+  const shownSlugs = new Set(
+    shownMCPTabs({
+      clientOAuth,
+      clientInstalls,
+      toolCallExplorer,
+      credentialVault: features.credentialVault,
+      virtualServers: features.virtualServers,
+      credentialVaultOff: switchesOff.credentialVault,
+      virtualServersOff: switchesOff.virtualServers,
+      runtimeOff: mcpOff,
+    }).map((tab) => tab.slug),
+  );
+  const clientStatusKnown = isClientOAuthStatusKnown({
+    isFetchedAfterMount,
+    fetchStatus,
+    statusError,
+    mcpStatus,
+  });
+  const clientsBlocked = !(clientStatusKnown && clientOAuth);
+
+  const tabProps = {
+    gatewayId,
+    ...(mcpOff ? { runtimeOff: true } : {}),
+  };
 
   if (hub === "mcp") {
-    const activeSub = MCP_SUB_TABS.some((t) => t.id === sub) ? sub : "overview";
+    const mcpSubTabs = MCP_SUB_TABS.filter(
+      (item) => item.id !== "virtual" || shownSlugs.has("virtual"),
+    );
+    const activeSub = mcpSubTabs.some((t) => t.id === sub) ? sub : "overview";
     return (
       <Box
         data-testid="hub-panel-mcp"
         sx={{ display: "flex", flexDirection: "column", gap: 2, minWidth: 0 }}
       >
-        <InnerPillSwitch
-          ariaLabel="MCP Servers and Bundles sections"
-          items={MCP_SUB_TABS}
-          value={activeSub}
-          onChange={onSubChange}
+        <Box
+          sx={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            flexWrap: "wrap",
+            gap: 1.25,
+          }}
+        >
+          <InnerPillSwitch
+            ariaLabel="MCP Servers and Bundles sections"
+            items={mcpSubTabs}
+            value={activeSub}
+            onChange={onSubChange}
+          />
+          {(verdict.label || canTurnOff) && (
+            <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+              {verdict.label && (
+                <GatewayStatusChip tone={verdict.tone} label={verdict.label} />
+              )}
+              {canTurnOff && (
+                <Button
+                  variant="outlined"
+                  onClick={openTurnOff}
+                  disabled={togglePending}
+                >
+                  Turn off MCP
+                </Button>
+              )}
+            </Box>
+          )}
+        </Box>
+
+        <MCPStatusBanner
+          status={mcpStatus}
+          isError={statusError}
+          mcpConfig={mcpConfig}
+          onTurnOn={canEdit ? turnOn : undefined}
+          turningOn={togglePending}
+          onRetry={refetchStatus ? () => refetchStatus() : undefined}
+          retrying={statusFetching}
+          titleId={bannerTitleId}
         />
 
         {activeSub === "overview" && (
@@ -262,6 +386,13 @@ export default function UnifiedMcpHubPanels({
             </Box>
           </Box>
         )}
+        <TurnOffMCPDialog
+          open={turnOffShown}
+          pending={Boolean(togglePending)}
+          error={turnOffError}
+          onCancel={closeTurnOff}
+          onConfirm={turnOff}
+        />
       </Box>
     );
   }
@@ -275,10 +406,13 @@ export default function UnifiedMcpHubPanels({
   }
 
   if (hub === "security") {
-    const activeSub = SECURITY_SUB_TABS.some((t) => t.id === sub)
+    const securitySubTabs = SECURITY_SUB_TABS.filter(
+      (item) => item.id !== "credentials" || shownSlugs.has("credentials"),
+    );
+    const activeSub = securitySubTabs.some((t) => t.id === sub)
       ? sub
       : "guardrails";
-    const securityItems = SECURITY_SUB_TABS.map((item) =>
+    const securityItems = securitySubTabs.map((item) =>
       item.id === "approvals"
         ? { ...item, badgeCount: pendingApprovals }
         : item,
@@ -298,7 +432,19 @@ export default function UnifiedMcpHubPanels({
         {activeSub === "guardrails" && <GuardrailsTab {...tabProps} />}
         {activeSub === "approvals" && <ApprovalsTab {...tabProps} />}
         {activeSub === "credentials" && <CredentialsTab {...tabProps} />}
-        {activeSub === "clients" && <MCPClientsTab {...tabProps} />}
+        {activeSub === "clients" &&
+          (clientsBlocked ? (
+            <MCPClientsBlockedNotice
+              clientStatusKnown={clientStatusKnown}
+              canEdit={canEdit}
+              fetchStatus={fetchStatus}
+              statusError={statusError}
+              unreachable={verdict.kind === "unreachable"}
+              refetchStatus={refetchStatus}
+            />
+          ) : (
+            <MCPClientsTab {...tabProps} />
+          ))}
         {activeSub === "trust" && <TrustTab {...tabProps} />}
       </Box>
     );

@@ -2101,7 +2101,7 @@ export default function IntegrationsSection() {
             baseUrl={snippetBase}
             apps={apps}
             virtualServersEnabled={
-              !mcpOff && !releaseSwitchesOff(statusRead).virtualServers
+              !mcpOff && releaseFeatures(statusRead).virtualServers
             }
             onSelectApp={(slug) => {
               setRouterOpen(false);

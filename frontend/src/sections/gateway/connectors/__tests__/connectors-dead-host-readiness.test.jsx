@@ -22,7 +22,7 @@ import {
 import AppLogo from "../components/AppLogo";
 import { APP_LOGOS } from "../app-logos.generated";
 
-describe("qa-1210 connector dead-host and readiness audit (P0)", () => {
+describe("connector dead-host and readiness rules", () => {
   it("flags verified NXDOMAIN/NODATA MCP hosts and connectors.futureagi.com as unreachable, never available or verified", () => {
     const dustProvider = {
       id: "vendor-mcp",
