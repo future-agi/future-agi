@@ -270,11 +270,14 @@ def test_consumer_frames_outside_context_with_random_nonce_per_turn() -> None:
     consumer.workspace_id = str(consumer.workspace.id)
     consumer.scope = {"user": consumer.user, "support_session": False}
     consumer.send_json = AsyncMock()
+    consumer.close = AsyncMock()
     consumer._workspace_still_allowed = AsyncMock(return_value=True)
+    consumer._stop_run_unless_allowed = AsyncMock(return_value=None)
     consumer._get_conversation_and_history = AsyncMock(
         return_value=(MagicMock(id=uuid.uuid4()), [])
     )
     consumer._save_assistant_message = AsyncMock()
+    consumer._emit_turn_usage = AsyncMock(return_value=None)
     consumer._update_conversation_tokens = AsyncMock()
 
     outside_note = (
