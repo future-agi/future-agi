@@ -695,6 +695,7 @@ def test_delete_config_stops_active_run_charges_spend_and_cancels_workflow(
     auth_client, observe_project, user, cancelled, monkeypatch
 ):
     from decimal import Decimal
+
     from ee.agenthub.insights import billing
 
     charged = []
