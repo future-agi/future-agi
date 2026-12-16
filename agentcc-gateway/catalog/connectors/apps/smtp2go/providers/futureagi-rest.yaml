@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "smtp2go"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/smtp2go/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-Smtp2go-Api-Key"
+      secret: true
+      label: "SMTP2GO API key"
+      help: "API credential from your SMTP2GO developer settings."
+      helpUrl: "https://apidoc.smtp2go.com/documentation/"
+  verify:
+    tool: "list_smtp_templates"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://apidoc.smtp2go.com/documentation/"
+    format: "openapi-3"
+    sha256: "df187f964115352b8eabe31c69437fc6cf68995d850b3f37fa0a0f3211bdc8b0"
+    licence: "Vendor API specification at smtp2go.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://apidoc.smtp2go.com/documentation/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

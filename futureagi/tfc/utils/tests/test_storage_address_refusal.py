@@ -275,7 +275,7 @@ def test_the_usage_helper_opts_out_only_for_its_own_upload_url(network):
     with (
         patch.object(usage, "upload_audio_to_s3", return_value=uploaded) as upload,
         patch.object(usage, "download_audio_from_url", return_value=AUDIO) as download,
-        patch.object(usage, "av") as av,
+        patch.object(usage, "av", MagicMock()) as av,
     ):
         av.open.return_value = container
         assert usage.process_audio("c3ludGhldGlj") == 2.0
@@ -300,7 +300,7 @@ def test_the_usage_helper_opens_a_url_value_as_bytes_fetched_through_the_guard(
     container.__enter__.return_value.duration = 3_000_000
     with (
         patch.object(usage, "safe_fetch", wraps=safe_fetch) as fetch,
-        patch.object(usage, "av") as av,
+        patch.object(usage, "av", MagicMock()) as av,
     ):
         av.open.return_value = container
         assert usage.process_audio(ELSEWHERE) == 3.0
@@ -331,7 +331,7 @@ def test_the_usage_helper_turns_away_a_private_metadata_or_storage_url(network, 
     endpoint's address, is refused before any connection, and PyAV never
     sees it."""
     usage = pytest.importorskip("ee.usage.utils.usage_entries")
-    with patch.object(usage, "av") as av:
+    with patch.object(usage, "av", MagicMock()) as av:
         with pytest.raises(SsrfBlocked):
             usage.process_audio(url)
         av.open.assert_not_called()
@@ -349,7 +349,7 @@ def test_the_usage_helper_reads_an_object_of_its_own_org_by_key(network):
     network.client.get_object.return_value.read.side_effect = [AUDIO, b""]
     container: MagicMock = MagicMock()
     container.__enter__.return_value.duration = 4_000_000
-    with patch.object(usage, "av") as av:
+    with patch.object(usage, "av", MagicMock()) as av:
         av.open.return_value = container
         assert usage.process_audio(own, organization_id=ORG) == 4.0
         (source,) = av.open.call_args.args
@@ -402,7 +402,7 @@ def test_the_usage_helper_refuses_an_upper_case_url_on_the_storage_address(netwo
     with (
         patch.object(usage, "upload_audio_to_s3", return_value=value),
         patch.object(usage, "download_audio_from_url", wraps=real) as download,
-        patch.object(usage, "av") as av,
+        patch.object(usage, "av", MagicMock()) as av,
     ):
         with pytest.raises(ValueError, match="refused address"):
             usage.process_audio(value)

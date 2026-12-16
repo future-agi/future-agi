@@ -12,12 +12,12 @@ from typing import Any
 from urllib.parse import urlparse
 
 import filetype
+import structlog
 from agentic_eval.core.llm.completion_result import EmptyCompletionError
+from agentic_eval.core_evals.fi_utils.exceptions import MediaNotAccessibleError
 from PIL import Image
 from pydantic import BaseModel
 from tenacity import retry, stop_after_attempt, wait_random_exponential
-
-import structlog
 from tfc.utils.ssrf_guard import BodyTooLarge, SsrfBlocked, safe_fetch
 
 logger = structlog.get_logger(__name__)
@@ -62,6 +62,7 @@ _URL_SNIFF_TIMEOUT_SECONDS = 100
 # Statuses whose body is the start of the object: a full answer, or the range
 # asked for.
 _URL_SNIFF_OK_STATUSES = frozenset({200, 206})
+_MAX_MEDIA_DOWNLOAD_BYTES = 50 * 1024 * 1024
 
 
 def _sniff_url(url: str) -> tuple[int, bytes, str]:
@@ -534,13 +535,18 @@ def read_media_url(
 
 
 def download_image_to_base64(url):
-    # Download the image
+    # SSRF-guarded image download (refuses private/IMDS and own storage endpoints)
     response = fetch_media_url(url)
 
     # Check if the request was successful
     if response.status_code == 200:
         # Get the content type from the response header
-        content_type = response.headers.get("Content-Type", "").lower()
+        content_type = (
+            (response.headers.get("Content-Type", "") or "")
+            .split(";")[0]
+            .strip()
+            .lower()
+        )
 
         # Ensure the media type is 'image/jpeg'
         if content_type == "image/jpeg":
@@ -628,16 +634,15 @@ def detect_input_type(input_item: Any) -> dict:
                 or (urlparse(item).scheme and urlparse(item).netloc)
             ):
                 logger.info(" ----- HANDLING URL First Condition----- ")
-                # Sniff from the leading bytes only. ``filetype`` needs a few
-                # hundred bytes of header; pulling the whole object here made
-                # every eval entry download its full media just to learn the
-                # type (the actual media fetch happens later, once).
+                # Sniff from the leading bytes only via SSRF-guarded _sniff_url
+                # (blocks private/IMDS and own storage endpoints before any socket opens).
                 try:
                     status_code, content, header_type = _sniff_url(item)
-                except SsrfBlocked:
-                    # Not fetched: the URL stays text, as an unreachable one would.
-                    logger.info(" ----- URL NOT FETCHED, KEPT AS TEXT ----- ")
-                    return "text"
+                except SsrfBlocked as exc:
+                    logger.warning("detect_input_type_ssrf_blocked", url=item[:120])
+                    raise MediaNotAccessibleError(
+                        "Media URL is not accessible (blocked by SSRF policy)"
+                    ) from exc
                 if status_code not in _URL_SNIFF_OK_STATUSES:
                     return "file"
                 kind = filetype.guess(content) if content else None
@@ -758,35 +763,8 @@ def detect_input_type(input_item: Any) -> dict:
                     logger.info(
                         " ----- HANDLING PLAIN STRINGS AS BASE64 6th Condition ----- "
                     )
-                    # First try to handle as URL, through the same guarded,
-                    # leading-bytes fetch as above. A value that is not a URL
-                    # the guard accepts raises, and stays text.
-                    status_code, content, _ = _sniff_url(item)
-                    logger.info(" ----- RESPONSE downloaded ----- ", status=status_code)
-                    if status_code in _URL_SNIFF_OK_STATUSES:
-                        kind = filetype.guess(content) if content else None
-                        if kind is not None:
-                            if kind.mime.startswith("audio/"):
-                                return "audio"
-                            elif kind.mime.startswith("image/"):
-                                return "image"
-                            elif kind.mime.startswith("application/pdf"):
-                                return "pdf"
-                            else:
-                                return "file"
-                        # No magic bytes matched: infer the type from the URL path.
-                        elif "/audio" in item.lower() or item.lower().endswith(
-                            (".mp3", ".wav", ".ogg", ".flac", ".m4a", ".aac")
-                        ):
-                            logger.info(" ----- URL INFERRED AS AUDIO FROM PATH ----- ")
-                            return "audio"
-                        elif "/image" in item.lower() or item.lower().endswith(
-                            (".png", ".jpg", ".jpeg", ".gif", ".webp")
-                        ):
-                            logger.info(" ----- URL INFERRED AS IMAGE FROM PATH ----- ")
-                            return "image"
-                    logger.info(" ----- DID NOT WORK AS URL ----- ")
-                    # Try to handle as base64 encoded data
+                    # Try to handle as base64 encoded data (HTTP(S) URLs were
+                    # already handled via SSRF-guarded _sniff_url above).
                     candidate_bytes = base64.b64decode(item, validate=True)
                     kind = filetype.guess(candidate_bytes)
                     if kind is not None:
@@ -886,6 +864,8 @@ def detect_input_type(input_item: Any) -> dict:
                         return "image"
                 return "text"
             return "text"
+        except MediaNotAccessibleError:
+            raise
         except Exception as e:
             # If any error occurs during detection, default to text
             logger.error(f"Error detecting input type: {e}\n{traceback.format_exc()}")
@@ -941,5 +921,7 @@ def detect_input_type(input_item: Any) -> dict:
             return {"type": detect_single_item(input_item)}
         else:
             return {"type": detect_single_item(input_item)}
+    except MediaNotAccessibleError:
+        raise
     except Exception as e:
         return {"type": "text", "error": str(e)}

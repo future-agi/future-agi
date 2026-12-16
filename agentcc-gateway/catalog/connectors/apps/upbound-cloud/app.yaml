@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "upbound-cloud"
+version: "1.0.0"
+name: "Upbound Cloud"
+description: "Provision Upbound managed Crossplane control planes, configurations, robots, and repositories."
+vendor:
+  name: "Upbound"
+  domains:
+    - "upbound.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "kubernetes"
+  - "crossplane"
+  - "platform-engineering"
+tags:
+  - "upbound"
+  - "crossplane"
+  - "control-planes"
+  - "xpkg"
+docsUrl: "https://docs.upbound.io/api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.upbound.io/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

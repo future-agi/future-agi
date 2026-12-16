@@ -103,6 +103,7 @@ def rows(
     *,
     agent_tools: list[Mapping[str, Any]] | None = None,
     runs: list[Any],
+    audience: str = "customer",
 ) -> list[RowView]:
     """One row per capability, first matching rule wins.
 
@@ -115,7 +116,7 @@ def rows(
     """
     contract = contract_of(pairing)
     measured = _measured(pairing, evidence, contract=contract)
-    excerpt = _failed_check_excerpt(bundle)
+    excerpt = _failed_check_excerpt(bundle, audience=audience)
     if excerpt and "start" in measured:
         start = measured["start"]
         measured["start"] = Reading(
@@ -370,12 +371,26 @@ def _gated(
     return (*_status(reading), None)
 
 
-def _failed_check_excerpt(bundle: HarnessAssembledBundle | None) -> str | None:
+def _failed_check_excerpt(
+    bundle: HarnessAssembledBundle | None,
+    *,
+    audience: str = "customer",
+) -> str | None:
     """What the sandbox's failure record reported for the check this pairing failed, labelled as reported."""
     if bundle is None or bundle.state != HarnessAssembledBundle.State.FAILED:
         return None
-    excerpt = (bundle.error or {}).get("excerpt")
-    return str(excerpt) if excerpt else None
+    error = bundle.error or {}
+    excerpt = error.get("excerpt")
+    if not excerpt:
+        return None
+    from simulate.services.harness_failure_attribution import (
+        attribution_enabled,
+        public_sentence_for_failure,
+    )
+
+    if attribution_enabled() and audience != "staff":
+        return str(error.get("public_message") or public_sentence_for_failure(error))
+    return str(excerpt)
 
 
 def failed_actions(bundle: HarnessAssembledBundle | None) -> list[Mapping[str, Any]]:

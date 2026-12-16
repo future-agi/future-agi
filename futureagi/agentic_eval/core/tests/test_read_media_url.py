@@ -245,10 +245,13 @@ def test_an_llm_audio_input_in_our_bucket_is_read_by_key_for_its_org(storage):
     from agentic_eval.core.llm.llm import LLM
 
     # The silence padding needs audio tools; the stand-in marks its output.
-    with patch(
-        "tfc.utils.storage._ensure_min_duration",
-        side_effect=lambda data, seconds: b"padded:" + data,
-    ) as pad:
+    with (
+        patch("tfc.utils.storage._is_mp3_bytes", return_value=True),
+        patch(
+            "tfc.utils.storage._ensure_min_duration",
+            side_effect=lambda data, seconds: b"padded:" + data,
+        ) as pad,
+    ):
         body = LLM._process_audio_input(SimpleNamespace(org_id=ORG), MINIO_RECORDING)
         with pytest.raises(OwnStorageAudioRefused):
             LLM._process_audio_input(SimpleNamespace(org_id=OTHER_ORG), MINIO_RECORDING)

@@ -20,7 +20,8 @@ pytestmark = [pytest.mark.integration, pytest.mark.django_db]
 _MESSAGE = (
     "Missing required input(s) for eval: conversation. "
     "Required keys: ['conversation']. Optional keys: []. "
-    "Mapped inputs: ['transcript']."
+    "Mapped inputs: ['transcript']. Map each missing key to a field "
+    "in this evaluator's variable mapping."
 )
 
 

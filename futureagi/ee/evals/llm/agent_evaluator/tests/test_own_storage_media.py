@@ -62,6 +62,7 @@ def storage(monkeypatch):
         patch("tfc.utils.ssrf_guard._open_pinned_pool") as open_pool,
         # Stand-ins for the FFmpeg conversion and the silence padding, which
         # need audio tools: each marks the bytes it returns.
+        patch("tfc.utils.storage._is_mp3_bytes", return_value=True),
         patch(
             "tfc.utils.storage.convert_to_mp3",
             side_effect=lambda data: (b"mp3:" + data, "mp3"),
@@ -117,7 +118,8 @@ def test_protect_converts_an_own_wav_recording_to_mp3(storage):
     as MP3, as a downloaded one is."""
     wav = f"http://minio:9000/{BUCKET}/call-recordings/{PROJECT}/{CALL}.wav"
 
-    audio = _protect_audio(wav, ORG)
+    with patch("tfc.utils.storage._is_mp3_bytes", return_value=False):
+        audio = _protect_audio(wav, ORG)
 
     assert base64.b64decode(audio["data"]) == b"padded:mp3:" + AUDIO
     assert audio["format"] == "mp3"
@@ -289,7 +291,7 @@ def test_a_deterministic_template_is_built_with_the_requests_organization():
     assert built.kwargs["organization_id"] == ORG
 
     built, _ = create_eval_instance(_CapturedEvaluator, template)
-    assert "organization_id" not in built.kwargs
+    assert built.kwargs.get("organization_id") is None
 
 
 def test_protect_mode_builds_its_model_client_for_the_requests_org():

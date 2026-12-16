@@ -1,0 +1,791 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.pingcap.com/tidbcloud/api/v1beta",
+    "sha256": "ea8e602b26378e099ac774006e82b9c981dab36fb77260c2c10000a679a6b64a"
+  },
+  "tools": [
+    {
+      "name": "list_tidb_clusters",
+      "title": "List TiDB Cloud tidb clusters",
+      "description": "Retrieve a paginated list of tidb clusters from TiDB Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1beta/projects/{project_id}/clusters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "TiDB project ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tidb clusters per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tidbcloud.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tidb_cluster",
+      "title": "Get TiDB Cloud tidb cluster",
+      "description": "Fetch full details for one TiDB Cloud tidb cluster by cluster_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1beta/projects/{project_id}/clusters/{cluster_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "TiDB project ID"
+          },
+          "cluster_id": {
+            "type": "string",
+            "description": "TiDB Cloud tidb cluster identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tidbcloud.com",
+        "required": [
+          "project_id",
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tidb_cluster",
+      "title": "Create TiDB Cloud tidb cluster",
+      "description": "Create a new tidb cluster record in TiDB Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1beta/projects/{project_id}/clusters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "TiDB project ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Cluster display name"
+          },
+          "cluster_type": {
+            "type": "string",
+            "description": "DEVELOPER or DEDICATED"
+          },
+          "cloud_provider": {
+            "type": "string",
+            "description": "AWS or GCP"
+          },
+          "region": {
+            "type": "string",
+            "description": "Cloud region"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tidbcloud.com",
+        "required": [
+          "project_id",
+          "name",
+          "cluster_type",
+          "cloud_provider",
+          "region"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_tidb_cluster",
+      "title": "Update TiDB Cloud tidb cluster",
+      "description": "Update fields on an existing TiDB Cloud tidb cluster.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1beta/projects/{project_id}/clusters/{cluster_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "TiDB project ID"
+          },
+          "cluster_id": {
+            "type": "string",
+            "description": "TiDB Cloud tidb cluster identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Cluster display name"
+          },
+          "cluster_type": {
+            "type": "string",
+            "description": "DEVELOPER or DEDICATED"
+          },
+          "cloud_provider": {
+            "type": "string",
+            "description": "AWS or GCP"
+          },
+          "region": {
+            "type": "string",
+            "description": "Cloud region"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tidbcloud.com",
+        "required": [
+          "project_id",
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_tidb_cluster",
+      "title": "Delete TiDB Cloud tidb cluster",
+      "description": "Permanently delete a tidb cluster from TiDB Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1beta/projects/{project_id}/clusters/{cluster_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "TiDB project ID"
+          },
+          "cluster_id": {
+            "type": "string",
+            "description": "TiDB Cloud tidb cluster identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tidbcloud.com",
+        "required": [
+          "project_id",
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tidb_backups",
+      "title": "List TiDB Cloud tidb backups",
+      "description": "Retrieve a paginated list of tidb backups from TiDB Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1beta/projects/{project_id}/clusters/{cluster_id}/backups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "cluster_id": {
+            "type": "string",
+            "description": "Cluster ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tidb backups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tidbcloud.com",
+        "required": [
+          "project_id",
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tidb_backup",
+      "title": "Get TiDB Cloud tidb backup",
+      "description": "Fetch full details for one TiDB Cloud tidb backup by backup_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1beta/projects/{project_id}/clusters/{cluster_id}/backups/{backup_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "cluster_id": {
+            "type": "string",
+            "description": "Cluster ID"
+          },
+          "backup_id": {
+            "type": "string",
+            "description": "TiDB Cloud tidb backup identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tidbcloud.com",
+        "required": [
+          "project_id",
+          "cluster_id",
+          "backup_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tidb_backup",
+      "title": "Create TiDB Cloud tidb backup",
+      "description": "Create a new tidb backup record in TiDB Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1beta/projects/{project_id}/clusters/{cluster_id}/backups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "cluster_id": {
+            "type": "string",
+            "description": "Cluster ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Backup label"
+          },
+          "description": {
+            "type": "string",
+            "description": "Backup notes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tidbcloud.com",
+        "required": [
+          "project_id",
+          "cluster_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_tidb_backup",
+      "title": "Delete TiDB Cloud tidb backup",
+      "description": "Permanently delete a tidb backup from TiDB Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1beta/projects/{project_id}/clusters/{cluster_id}/backups/{backup_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "cluster_id": {
+            "type": "string",
+            "description": "Cluster ID"
+          },
+          "backup_id": {
+            "type": "string",
+            "description": "TiDB Cloud tidb backup identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tidbcloud.com",
+        "required": [
+          "project_id",
+          "cluster_id",
+          "backup_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tidb_branches",
+      "title": "List TiDB Cloud tidb branches",
+      "description": "Retrieve a paginated list of tidb branches from TiDB Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1beta/clusters/{cluster_id}/branches"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "description": "Serverless cluster ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tidb branches per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tidbcloud.com",
+        "required": [
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tidb_branch",
+      "title": "Get TiDB Cloud tidb branch",
+      "description": "Fetch full details for one TiDB Cloud tidb branch by branch_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1beta/clusters/{cluster_id}/branches/{branch_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "description": "Serverless cluster ID"
+          },
+          "branch_id": {
+            "type": "string",
+            "description": "TiDB Cloud tidb branch identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tidbcloud.com",
+        "required": [
+          "cluster_id",
+          "branch_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tidb_branch",
+      "title": "Create TiDB Cloud tidb branch",
+      "description": "Create a new tidb branch record in TiDB Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1beta/clusters/{cluster_id}/branches"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "description": "Serverless cluster ID"
+          },
+          "displayName": {
+            "type": "string",
+            "description": "Serverless branch name"
+          },
+          "parentId": {
+            "type": "string",
+            "description": "Parent branch ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tidbcloud.com",
+        "required": [
+          "cluster_id",
+          "displayName"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_tidb_branch",
+      "title": "Delete TiDB Cloud tidb branch",
+      "description": "Permanently delete a tidb branch from TiDB Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1beta/clusters/{cluster_id}/branches/{branch_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "description": "Serverless cluster ID"
+          },
+          "branch_id": {
+            "type": "string",
+            "description": "TiDB Cloud tidb branch identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tidbcloud.com",
+        "required": [
+          "cluster_id",
+          "branch_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tidb_imports",
+      "title": "List TiDB Cloud tidb imports",
+      "description": "Retrieve a paginated list of tidb imports from TiDB Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1beta/projects/{project_id}/clusters/{cluster_id}/imports"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "cluster_id": {
+            "type": "string",
+            "description": "Cluster ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tidb imports per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tidbcloud.com",
+        "required": [
+          "project_id",
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tidb_import",
+      "title": "Get TiDB Cloud tidb import",
+      "description": "Fetch full details for one TiDB Cloud tidb import by import_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1beta/projects/{project_id}/clusters/{cluster_id}/imports/{import_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "cluster_id": {
+            "type": "string",
+            "description": "Cluster ID"
+          },
+          "import_id": {
+            "type": "string",
+            "description": "TiDB Cloud tidb import identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tidbcloud.com",
+        "required": [
+          "project_id",
+          "cluster_id",
+          "import_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tidb_import",
+      "title": "Create TiDB Cloud tidb import",
+      "description": "Create a new tidb import record in TiDB Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1beta/projects/{project_id}/clusters/{cluster_id}/imports"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "cluster_id": {
+            "type": "string",
+            "description": "Cluster ID"
+          },
+          "type": {
+            "type": "string",
+            "description": "S3 or GCS"
+          },
+          "data_format": {
+            "type": "string",
+            "description": "CSV or PARQUET"
+          },
+          "source_url": {
+            "type": "string",
+            "description": "Object storage URI"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tidbcloud.com",
+        "required": [
+          "project_id",
+          "cluster_id",
+          "type",
+          "data_format",
+          "source_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "restore_tidb_backup",
+      "title": "Restore TiDB Cloud backup",
+      "description": "Restore a TiDB Cloud cluster snapshot into a target cluster.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1beta/projects/{project_id}/restores"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "backup_id": {
+            "type": "string",
+            "description": "Source backup ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Restored cluster name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tidbcloud.com",
+        "required": [
+          "project_id",
+          "backup_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "pause_tidb_cluster",
+      "title": "Pause TiDB Cloud cluster",
+      "description": "Pause compute billing on a TiDB Cloud dedicated cluster.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1beta/projects/{project_id}/clusters/{cluster_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "cluster_id": {
+            "type": "string",
+            "description": "Cluster ID"
+          },
+          "paused": {
+            "type": "boolean",
+            "description": "Pause cluster state"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tidbcloud.com",
+        "required": [
+          "project_id",
+          "cluster_id",
+          "paused"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

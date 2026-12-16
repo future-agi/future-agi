@@ -50,8 +50,7 @@ WORKSPACE_MISMATCH = "error_localizer_workspace_mismatch"
 TRIGGER_RETRYING = "error_localizer_span_trigger_retrying"
 TRIGGER_FAILED = "error_localizer_span_trigger_failed"
 DB_UNAVAILABLE = "error_localizer_span_trigger_db_unavailable"
-MEDIA_HOST = "media.example.test"
-RECORDING_URL = f"https://{MEDIA_HOST}/recordings/call-0001.wav"
+RECORDING_URL = "https://media.example.test/recordings/call-0001.wav"
 # Enough of a RIFF/WAVE header for ``filetype`` to sniff audio.
 WAV_HEADER = b"RIFF" + (36).to_bytes(4, "little") + b"WAVEfmt " + bytes(24)
 
@@ -625,7 +624,7 @@ def test_persistent_read_failure_is_reported_as_database_unavailable(
 
 @pytest.mark.parametrize("pg_span", [True, False], ids=["pg-and-ch", "ch-only"])
 @pytest.mark.parametrize("existing", [False, True], ids=["create", "refresh"])
-def test_authenticated_sibling_config_patch_preserves_localization(
+def test_authenticated_edits_keep_sibling_config_localization(
     scenario_factory,
     auth_client,
     workspace,
@@ -639,14 +638,16 @@ def test_authenticated_sibling_config_patch_preserves_localization(
         old = _old_localization(
             entry, span, config, workspace, ErrorLocalizerStatus.COMPLETED
         )
-    owner.evals.clear()
-    response = auth_client.patch(
-        f"/tracer/eval-task/{owner.id}/",
-        {"evals": [str(config.id)]},
-        format="json",
+    path = f"/tracer/eval-task/{owner.id}/"
+    # Evaluators sent in an edit must belong to the task's own project.
+    refused = auth_client.patch(path, {"evals": [str(config.id)]}, format="json")
+    assert refused.status_code == 400, refused.content
+    # An edit that leaves the evaluators alone keeps the retained link.
+    renamed = auth_client.patch(
+        path, {"name": "Renamed span evaluation"}, format="json"
     )
-    assert response.status_code == 200, response.content
-    assert owner.evals.filter(pk=config.pk).exists()
+    assert renamed.status_code == 200, renamed.content
+    assert list(owner.evals.values_list("pk", flat=True)) == [config.pk]
     clear_workspace_context()
     _run_and_require_accepted(entry, stub_run_eval)
     localization = ErrorLocalizerTask.no_workspace_objects.get(source_id=entry.id)
@@ -664,9 +665,10 @@ class _MediaHost:
         self.fetches = []
         self.during_fetch = None
 
-    def fetch(self, url, **kwargs):
+    def fetch(self, url, *, method="GET", **kwargs):
         if url != RECORDING_URL:
             raise SsrfBlocked("Not the recording URL")
+        assert method == "GET"
         pg = connection.connection
         status = None if pg is None else pg.info.transaction_status
         self.fetches.append(

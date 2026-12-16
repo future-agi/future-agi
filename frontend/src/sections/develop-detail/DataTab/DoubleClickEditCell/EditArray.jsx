@@ -54,7 +54,7 @@ const EditArray = ({ onClose, params, onCellValueChanged }) => {
       handleClose();
     } catch (err) {
       setError(
-        err?.errors?.[0]?.message ||
+        err?.issues?.[0]?.message ||
           err?.message ||
           "An error occurred while saving the array",
       ); // Set the validation error message

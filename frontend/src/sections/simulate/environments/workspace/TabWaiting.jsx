@@ -8,7 +8,7 @@ import { TAB_WAITING_COPY } from "./workspace.constants";
 export default function TabWaiting({ tabId, tabLabel, wait }) {
   if (wait.stopped)
     return (
-      <Box sx={{ px: 3, py: 2.5 }} data-testid="tab-waiting">
+      <Box sx={{ p: 2 }} data-testid="tab-waiting">
         <Box
           sx={{
             border: "1px solid",
@@ -37,7 +37,7 @@ export default function TabWaiting({ tabId, tabLabel, wait }) {
     ? TAB_WAITING_COPY.now(wait.phase, tabLabel)
     : TAB_WAITING_COPY.next(tabLabel, wait.phase);
   return (
-    <Box sx={{ px: 3, py: 2.5 }} data-testid="tab-waiting">
+    <Box sx={{ p: 2 }} data-testid="tab-waiting">
       <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 2 }}>
         {wait.now ? (
           <CircularProgress size={12} thickness={5} sx={{ flexShrink: 0 }} />

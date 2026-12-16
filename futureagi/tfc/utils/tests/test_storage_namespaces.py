@@ -228,6 +228,11 @@ def test_litellm_transcription_reads_its_organizations_audio(storage):
     key: str = OWN_ORG_MEDIA[("call-recordings",)]
     with (
         patch.object(litellm_response, "detect_audio_format", return_value="mp3"),
+        patch.object(
+            litellm_response,
+            "audio_credential_kwargs",
+            return_value={"api_key": "synthetic"},
+        ),
         patch.object(litellm_response.litellm, "transcription", side_effect=_Sent),
     ):
         with pytest.raises(_Sent):

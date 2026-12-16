@@ -5,13 +5,14 @@ what turned an S3 bucket into a $65/day egress bill.
 
 The sniff goes through the URL guard (``safe_fetch``), so a URL on a private,
 loopback, link-local or metadata address, or on a storage endpoint's address,
-is never fetched; the value is kept as text."""
+is never fetched and raises ``MediaNotAccessibleError``."""
 
 from unittest.mock import patch
 
 import pytest
 
 from agentic_eval.core.utils import functions as functions_module
+from agentic_eval.core_evals.fi_utils.exceptions import MediaNotAccessibleError
 from tfc.utils import ssrf_guard, storage_client
 from tfc.utils.ssrf_guard import BodyTooLarge, SsrfResponse
 
@@ -92,11 +93,12 @@ def test_url_sniff_asks_for_headers_when_the_range_is_ignored(monkeypatch):
     ],
 )
 def test_url_sniff_turns_away_a_private_or_metadata_address(url):
-    # The real guard refuses these IP literals before any connection is made;
-    # the value stays text.
+    # The real guard refuses these IP literals before any connection is made
+    # and raises MediaNotAccessibleError.
     with patch.object(
         ssrf_guard,
         "_open_pinned_pool",
         side_effect=AssertionError("a connection was opened"),
     ):
-        assert functions_module.detect_input_type(url) == {"type": "text"}
+        with pytest.raises(MediaNotAccessibleError):
+            functions_module.detect_input_type(url)

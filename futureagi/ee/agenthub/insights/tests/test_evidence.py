@@ -2319,6 +2319,25 @@ class TestMediaFetch:
             f"https://minio.internal/%66i-uploads/tempcust/{ORG}/a.png"
         )
 
+    def test_legacy_trace_media_resolver_remains_supported(self):
+        in_scope = evidence.own_storage_in_scope
+        assert in_scope("tempcust/0b6f.png", PROJECT)
+        legacy = "call-recordings/9c1e/1700000000_stereo.mp3"
+
+        def own_call(cid):
+            return PROJECT if cid == "9c1e" else None
+
+        assert in_scope(legacy, PROJECT, legacy_call_project_resolver=own_call)
+        assert not in_scope(
+            legacy,
+            PROJECT,
+            legacy_call_project_resolver=lambda _cid: OTHER_PROJECT,
+        )
+        assert not in_scope(legacy, PROJECT)
+        rehosted = "call-recordings/{}/vapi/call-1/stereo.wav"
+        assert in_scope(rehosted.format(PROJECT), PROJECT)
+        assert not in_scope(rehosted.format(OTHER_PROJECT), PROJECT)
+
     def test_only_objects_of_the_runs_organization_and_project_are_in_scope(self):
         def in_scope(key: str) -> bool:
             return evidence.own_storage_in_scope(
@@ -2358,6 +2377,8 @@ class TestMediaFetch:
             "knowledge-base/kb-1/contract.pdf",
             "images/dataset-1/0b6f",
             "tempcust/../knowledge-base/kb-1/a.pdf",
+            "call-recordings/unknown-project/vapi/call-1/stereo.wav",
+            "call-recordings/stereo.wav",
             "",
         ):
             assert not in_scope(key), key
@@ -2629,6 +2650,24 @@ class TestMediaFetch:
         assert not evidence.own_storage_in_scope(
             key, project_id=PROJECT, organization_id=OTHER_ORG
         )
+
+    def test_simulate_vapi_recording_keys_stay_in_their_own_project(self):
+        from simulate.temporal.utils.async_storage import (
+            _rehost_object_key,
+            _rehost_object_key_base,
+        )
+
+        def vapi_key(project):
+            base = _rehost_object_key_base(
+                "exec-1", "recording", str(project), "vapi", "vapi-call"
+            )
+            return _rehost_object_key(base, "wav")
+
+        key = vapi_key(OTHER_PROJECT)
+        # The key keeps the five-segment shape whose second part is the project.
+        assert len(key.split("/")) == evidence._REHOSTED_RECORDING_PARTS
+        assert evidence.own_storage_in_scope(vapi_key(PROJECT), PROJECT)
+        assert not evidence.own_storage_in_scope(key, PROJECT)
 
     def test_the_platform_storage_read_stops_at_the_byte_cap(self, monkeypatch):
         from tfc.settings.settings import UPLOAD_BUCKET_NAME

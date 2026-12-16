@@ -3323,6 +3323,9 @@ def _finite(value: Any) -> float | None:
 # --------------------------------------------------------------------------- #
 # Media bytes (exporter; the broker uses the same policy)
 # --------------------------------------------------------------------------- #
+LegacyCallProjectResolver = Callable[[str], Iterable[str] | str | None]
+
+
 @dataclass(frozen=True)
 class MediaFetchPolicy:
     """``own_storage_project`` and ``own_storage_organization`` hold
@@ -3337,27 +3340,202 @@ class MediaFetchPolicy:
     timeout_s: float = 20.0
     own_storage_project: str | None = None
     own_storage_organization: str | None = None
+    legacy_call_project_resolver: LegacyCallProjectResolver | None = None
+
+
+# Object keys the platform writes for trace media: the collector's uploads of
+# inline images, audio and video (``tempcust/<uuid>``), evaluation audio, and
+# voice-call recordings. Any other key of the bucket is another feature's file
+# (a knowledge base, a dataset, an export), never a trace's media.
+_TRACE_MEDIA_PREFIXES = (
+    "tempcust/",
+    "tempaudio/",
+    "call-recordings/",
+    "alk-sim/recordings/",
+)
+# A rehosted call recording names its project second:
+# call-recordings/<project>/<provider>/<call>/<kind>.<ext>.
+_REHOSTED_RECORDING_PARTS = 5
+# Legacy Vapi and LiveKit writers store unscoped keys without a project:
+# call-recordings/<call_id>/<uuid4>.<ext> or
+# call-recordings/<call_id>/<timestamp>_<url_type>.mp3.
+_LEGACY_RECORDING_PARTS = 3
+_UNKNOWN_PROJECT_SEGMENT = "unknown-project"
+_LEGACY_RECORDING_FILENAME = re.compile(r"[A-Za-z0-9_-]+\.[A-Za-z0-9]+")
+_MAX_LEGACY_CALL_ID_LEN = 255
+
+
+def _legacy_call_project_ids(call_id: str) -> list[frozenset[str]]:
+    """Return each matching legacy call record's owning project ids.
+
+    Matches ``CallExecution`` by primary key (LiveKit egress) and by
+    ``service_provider_call_id``, ``customer_call_id``, or historical
+    ``CallExecutionSnapshot.service_provider_call_id`` (legacy Vapi and
+    LiveKit ``persist_audio_to_s3``). Reads through unfiltered base managers
+    so cross-workspace ownership is never hidden.
+    """
+    if len(call_id) > _MAX_LEGACY_CALL_ID_LEN:
+        return []
+
+    from django.db.models import Q
+
+    from simulate.models.test_execution import CallExecution, CallExecutionSnapshot
+    from tracer.models.project import Project
+
+    try:
+        call_uuid: uuid.UUID | None = uuid.UUID(call_id)
+    except ValueError:
+        call_uuid = None
+
+    snapshot_qs = CallExecutionSnapshot._base_manager.filter(
+        service_provider_call_id=call_id
+    )
+    snapshot_ids = snapshot_qs.values_list("call_execution_id", flat=True)
+    snapshot_call_ids = list(snapshot_ids)
+
+    call_q = Q(service_provider_call_id=call_id) | Q(customer_call_id=call_id)
+    if call_uuid is not None:
+        call_q |= Q(id=call_uuid)
+    if snapshot_call_ids:
+        call_q |= Q(id__in=snapshot_call_ids)
+
+    call_qs = (
+        CallExecution._base_manager.filter(call_q)
+        .select_related(
+            "test_execution",
+            "test_execution__agent_definition",
+            "test_execution__agent_definition__observability_provider",
+            "test_execution__run_test",
+            "test_execution__run_test__agent_definition",
+            "test_execution__run_test__agent_definition__observability_provider",
+        )
+        .distinct()
+    )
+    calls = list(call_qs)
+    if not calls:
+        return []
+
+    agents_by_call: list[Any] = []
+    agent_ids: set[Any] = set()
+    for call in calls:
+        test_execution = call.test_execution
+        agent = (
+            test_execution.agent_definition
+            if test_execution.agent_definition_id is not None
+            else test_execution.run_test.agent_definition
+        )
+        agents_by_call.append(agent)
+        if agent is not None:
+            agent_ids.add(agent.pk)
+
+    sim_projects_by_agent: dict[Any, set[str]] = defaultdict(set)
+    if agent_ids:
+        sim_rows = Project.with_simulation.filter(
+            simulation_agent_id__in=agent_ids,
+            deleted=False,
+        ).values_list("simulation_agent_id", "id")
+        for agent_pk, sim_project_id in sim_rows:
+            sim_projects_by_agent[agent_pk].add(str(sim_project_id))
+
+    resolved: list[frozenset[str]] = []
+    for agent in agents_by_call:
+        if agent is None:
+            resolved.append(frozenset())
+            continue
+        projects: set[str] = set(sim_projects_by_agent.get(agent.pk, ()))
+        obs_provider = agent.observability_provider
+        if obs_provider is not None and not obs_provider.deleted:
+            projects.add(str(obs_provider.project_id))
+        if agent.production_project_id is not None:
+            projects.add(str(agent.production_project_id))
+        resolved.append(frozenset(projects))
+    return resolved
+
+
+def _legacy_recording_in_scope(
+    call_id: str,
+    target_project: str,
+    resolver: LegacyCallProjectResolver | None = None,
+) -> bool:
+    if resolver is not None:
+        raw = resolver(call_id)
+        if raw is None:
+            return False
+        if isinstance(raw, str):
+            return raw == target_project
+        projects = {str(project) for project in raw if project}
+        return bool(projects) and target_project in projects
+
+    from django.core.exceptions import ImproperlyConfigured
+    from django.db import DatabaseError
+
+    try:
+        call_project_sets = _legacy_call_project_ids(call_id)
+    except (DatabaseError, ImproperlyConfigured, RuntimeError, ValueError, TypeError):
+        return False
+    return bool(call_project_sets) and all(
+        target_project in project_ids for project_ids in call_project_sets
+    )
 
 
 def own_storage_in_scope(
-    object_key: str, *, project_id: str, organization_id: str
+    object_key: str,
+    project_id: str,
+    *,
+    organization_id: str | None = None,
+    legacy_call_project_resolver: LegacyCallProjectResolver | None = None,
 ) -> bool:
     """Whether a platform-storage object may be read for a trace of
-    ``project_id`` in ``organization_id``: an upload or audio under that
-    organization, or a call recording under that project. A key that names no
-    owner is refused: an upload without an organization
-    (``tempcust/<uuid>.<ext>``), evaluation audio as its writers name it today
-    (``tempaudio/<uuid>``), a recording kept under its call
-    (``call-recordings/<call>/...``, ``alk-sim/recordings/<call>/...``), and
-    every other feature's file. Both ids are required; the key rules are
-    ``tfc.utils.storage.own_storage_key_in_scope``."""
+    ``project_id`` (and ``organization_id`` when provided)."""
     from tfc.utils.storage import own_storage_key_in_scope
 
-    if _uuid_text(project_id) is None:
+    key = str(object_key or "")
+    target_project = str(project_id or "").strip()
+    if organization_id is not None:
+        if _uuid_text(target_project) is None:
+            return False
+        if own_storage_key_in_scope(
+            key, organization_id=organization_id, project_id=target_project
+        ):
+            return True
+        if legacy_call_project_resolver is not None:
+            parts = key.split("/")
+            if (
+                len(parts) == _LEGACY_RECORDING_PARTS
+                and parts[0] == "call-recordings"
+                and all(parts)
+                and _LEGACY_RECORDING_FILENAME.fullmatch(parts[2])
+            ):
+                return _legacy_recording_in_scope(
+                    parts[1], target_project, legacy_call_project_resolver
+                )
         return False
-    return own_storage_key_in_scope(
-        object_key, organization_id=organization_id, project_id=project_id
-    )
+
+    if (
+        not target_project
+        or not key.startswith(_TRACE_MEDIA_PREFIXES)
+        or ".." in key
+        or "%" in key
+        or "\\" in key
+        or "?" in key
+        or "#" in key
+        or "\x00" in key
+    ):
+        return False
+    parts = key.split("/")
+    if parts[0] != "call-recordings":
+        return True
+    if not all(parts):
+        return False
+    if len(parts) == _REHOSTED_RECORDING_PARTS:
+        return parts[1] != _UNKNOWN_PROJECT_SEGMENT and parts[1] == target_project
+    if len(parts) == _LEGACY_RECORDING_PARTS:
+        if not _LEGACY_RECORDING_FILENAME.fullmatch(parts[2]):
+            return False
+        return _legacy_recording_in_scope(
+            parts[1], target_project, legacy_call_project_resolver
+        )
+    return False
 
 
 @dataclass(frozen=True)
@@ -3475,9 +3653,13 @@ def _fetch_media(
             raise MediaRefused("own_storage_out_of_scope")
         project: str | None = policy.own_storage_project
         organization: str | None = policy.own_storage_organization
-        # Without both ids nothing is read from platform storage.
+        # Without both ids nothing is read from platform storage unless a
+        # legacy call project resolver explicitly authorizes a legacy recording.
         if not own_storage_in_scope(
-            key, project_id=project or "", organization_id=organization or ""
+            key,
+            project or "",
+            organization_id=organization or "",
+            legacy_call_project_resolver=policy.legacy_call_project_resolver,
         ):
             raise MediaRefused("own_storage_out_of_scope")
         reader = own_storage_reader or _default_own_storage_reader(

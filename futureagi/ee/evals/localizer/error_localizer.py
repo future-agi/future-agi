@@ -9,6 +9,8 @@ from io import BytesIO
 from typing import Any, Literal
 
 import structlog
+from PIL import Image
+
 from agentic_eval.core.llm.llm import LLM
 from agentic_eval.core.utils.model_config import ModelConfigs
 from ee.evals.llm.agent_evaluator.evaluator import (
@@ -22,7 +24,6 @@ from ee.evals.localizer.prompts import (
     LOCALIZER_TASK,
     SYSTEM_PROMPT,
 )
-from PIL import Image
 from tfc.utils.media_tools import MediaToolUnavailable, require_ffmpeg
 from tfc.utils.storage import (
     audio_bytes_from_url_or_base64,
@@ -86,11 +87,13 @@ def _split_into_sentences(paragraph: str | None) -> dict[str, dict[str, Any]]:
     return result
 
 
-def _create_audio_segments(audio_input: Any) -> dict[str, dict[str, Any]]:
+def _create_audio_segments(
+    audio_input: Any, *, organization_id: str | None = None
+) -> dict[str, dict[str, Any]]:
     segments: dict[str, dict[str, Any]] = {}
     try:
         raw = (
-            audio_bytes_from_url_or_base64(audio_input)
+            audio_bytes_from_url_or_base64(audio_input, organization_id=organization_id)
             if not isinstance(audio_input, bytes)
             else audio_input
         )
@@ -108,8 +111,11 @@ def _create_audio_segments(audio_input: Any) -> dict[str, dict[str, Any]]:
             audio[start:end].export(buf, format="mp3")
             buf.seek(0)
             b64 = base64.b64encode(buf.read()).decode()
+            org_segment = f"{organization_id}/" if organization_id else ""
             segments[f"segment_{i + 1}"] = {
-                "url": upload_audio_to_s3(b64, object_key=f"tempaudio/{uuid.uuid4()}"),
+                "url": upload_audio_to_s3(
+                    b64, object_key=f"tempaudio/{org_segment}{uuid.uuid4()}"
+                ),
                 "duration": (end - start) / 1000,
                 "audio_bytes": b64,
                 "start_time": start / 1000,
@@ -176,7 +182,9 @@ def _build_patch_with_position(
     ]
 
 
-def _create_overlapping_patches(image_path: Any) -> dict[str, dict[str, Any]]:
+def _create_overlapping_patches(
+    image_path: Any, *, organization_id: str | None = None
+) -> dict[str, dict[str, Any]]:
     image = Image.open(BytesIO(image_bytes_from_url_or_base64(image_path)))
     if image.mode in ("RGBA", "LA", "P"):
         image = image.convert("RGB")
@@ -204,10 +212,11 @@ def _create_overlapping_patches(image_path: Any) -> dict[str, dict[str, Any]]:
             image.crop((x, y, x + patch_w, y + patch_h)).save(buf, format="JPEG")
             b64 = base64.b64encode(buf.getvalue()).decode()
             c += 1
+            org_segment = f"{organization_id}/" if organization_id else ""
             patches[f"patch_{c}"] = {
                 "url": upload_image_to_s3(
                     f"data:image/jpeg;base64,{b64}",
-                    object_key=f"tempcust/{uuid.uuid4()}",
+                    object_key=f"tempcust/{org_segment}{uuid.uuid4()}",
                 ),
                 "image_b64": b64,
                 "coordinates": {
@@ -224,6 +233,8 @@ def _chunk(
     modality: Modality,
     input_data: Any,
     run_id: str,
+    *,
+    organization_id: str | None = None,
 ) -> tuple[dict[str, dict[str, Any]], list[dict[str, Any]], tuple[int, int] | None]:
     if modality == "text":
         units = _split_into_sentences(input_data or "")
@@ -234,7 +245,7 @@ def _chunk(
         return units, blocks, None
 
     if modality == "audio":
-        units = _create_audio_segments(input_data)
+        units = _create_audio_segments(input_data, organization_id=organization_id)
         blocks = []
         for k, seg in units.items():
             blocks.append(
@@ -251,7 +262,7 @@ def _chunk(
         return units, blocks, None
 
     # image
-    units = _create_overlapping_patches(input_data)
+    units = _create_overlapping_patches(input_data, organization_id=organization_id)
     try:
         thumb_blocks, image_w, image_h = _build_full_image_block(input_data)
     except Exception as exc:
@@ -398,6 +409,7 @@ class ErrorLocalizer:
         evaluation_result: Any,
         evaluation_explanation: str | None,
         choices: list[str] | None,
+        organization_id: str | None = None,
     ) -> None:
         self.eval_name = eval_name
         self.rule_prompt = rule_prompt
@@ -406,6 +418,7 @@ class ErrorLocalizer:
         self.evaluation_result = evaluation_result
         self.evaluation_explanation = evaluation_explanation
         self.choices = choices
+        self.organization_id = organization_id
         self.cost = {"total_cost": 0.0}
 
     @cached_property
@@ -543,7 +556,9 @@ class ErrorLocalizer:
     ) -> LocalizerResult:
         run_id = uuid.uuid4().hex[:12]
         try:
-            units, unit_blocks, image_dims = _chunk(modality, input_data, run_id)
+            units, unit_blocks, image_dims = _chunk(
+                modality, input_data, run_id, organization_id=self.organization_id
+            )
         except MediaToolUnavailable as exc:
             # Skip, as for any input that cannot be chunked, but say why.
             logger.warning(
