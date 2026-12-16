@@ -82,6 +82,7 @@ from .skills_hub import (
     HubSkillFile,
     HubSkillLabel,
     HubSkillLabelEvent,
+    HubSkillUsageDaily,
     HubSkillVersion,
 )
 from .skills_hub_r3 import (
