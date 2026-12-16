@@ -128,6 +128,35 @@ function subtopicLabels(group) {
   return labels;
 }
 
+// A feeling's lobes: its three biggest requests (the server's `parts`),
+// each named at the middle of its dots once the map is zoomed in.
+function partLabels(group) {
+  const labels = [];
+  for (const part of group.topic.parts ?? []) {
+    const dots = group.points.filter((p) => p.links?.want === part.topic_id);
+    if (dots.length < 3) continue;
+    const x = dots.reduce((s, p) => s + p.x, 0) / dots.length;
+    const y = dots.reduce((s, p) => s + p.y, 0) / dots.length;
+    const size = group.topic.size ?? 0;
+    const count = Math.round((part.share ?? 0) * size);
+    labels.push({
+      key: `part:${part.id}`,
+      owner: `part:${part.id}`,
+      kind: "sub",
+      group,
+      name: part.name,
+      count,
+      x,
+      y,
+      r: 6,
+      w: labelWidth(part.name, formatCount(count)),
+      h: 18,
+      priority: 55,
+    });
+  }
+  return labels;
+}
+
 /**
  * Who gets a label and what it says: the biggest groups (18 on the full
  * map), every suggested or sorting group, new topics, the "Show me" groups,
@@ -200,6 +229,7 @@ export function labelCandidates({
         priority: priorityOf(id, kind, order, { selected, hovered, answerId }),
       });
     }
+    if (zoom > ZOOM_ALL && inView) out.push(...partLabels(group));
     const parts =
       showLobes &&
       (zoom > ZOOM_PARTS || id === selected || id === focusTopic || focusLobe);

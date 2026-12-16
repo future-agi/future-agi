@@ -556,6 +556,20 @@ def _sample(
     return list(rows.order_by("order_hash", "unit_id").values(*names)[:limit])
 
 
+def _open_suggestions(project, lens: str) -> str:
+    """A short fingerprint of the lens's open suggestions (one indexed
+    read), so the cached map changes when one is decided."""
+    from tracer.models.topics import TopicReviewItem
+
+    if lens != "want":
+        return "-"
+    ids = TopicReviewItem.no_workspace_objects.filter(
+        project=project, lens=lens, state="open"
+    ).values_list("id", flat=True)
+    joined = "\n".join(sorted(str(pk) for pk in ids))
+    return hashlib.sha256(joined.encode()).hexdigest()[:12]
+
+
 def _emerging_items(project, lens, config) -> list[dict]:
     """Open suggestions of the lens whose centroid was built with the
     embedding model the lens uses now."""
@@ -811,6 +825,9 @@ def map_model(
         max_points,
         compare,
     )
+    # A suggestion added, merged or ignored is no longer an island: a read
+    # after the decision is not served the island from the cache.
+    key = f"{key}:{_open_suggestions(project, lens)}"
     cached: dict | None = cache.get(key)
     if cached is not None:
         return cached

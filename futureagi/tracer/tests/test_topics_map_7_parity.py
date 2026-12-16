@@ -126,6 +126,13 @@ def test_suggestions_are_carved_out_of_the_catch_all_topic(live_project, no_map_
     carved = {p["id"] for p in result["points"] if p["cluster_id"] == f"sug:{item.id}"}
     assert carved == {f"near-{i:03d}" for i in range(4)}
 
+    # Ignored: the next read, cache and all, draws its dots as Other.
+    item.state = "ignored"
+    item.save()
+    again = {c["id"]: c for c in model_for(live_project)["clusters"]}
+    assert f"sug:{item.id}" not in again
+    assert again["other"]["size"] == 10
+
 
 @pytest.mark.django_db
 def test_only_units_read_after_the_layout_are_hollow(live_project, no_map_lobes):

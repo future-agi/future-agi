@@ -16,7 +16,7 @@ export const VIEWS = [
   {
     id: "map",
     label: "Map",
-    description: "Every session as a dot; similar ones sit together",
+    detail: "Every session as a dot; similar ones sit together",
   },
   { id: "table", label: "Table" },
 ];

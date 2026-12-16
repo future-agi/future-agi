@@ -259,6 +259,29 @@ describe("labels and marks", () => {
     expect(labelCandidates(base).find((c) => c.key === "0").count).toBe(1000);
   });
 
+  it("names a feeling's biggest requests once zoomed in", () => {
+    const feeling = {
+      ...group("f", 300, 200, {
+        size: 1000,
+        parts: [{ id: "f:want:r", topic_id: "r", name: "Refunds", share: 0.4 }],
+      }),
+      points: [0, 1, 2, 3].map((i) => ({
+        id: `p${i}`,
+        x: 300 + i,
+        y: 200,
+        links: { want: "r" },
+      })),
+    };
+    const base = { projected: [feeling], width: 900, height: 400 };
+    const names = (zoom) =>
+      labelCandidates({ ...base, zoom }).map((c) => c.name);
+    expect(names(1)).not.toContain("Refunds");
+    const part = labelCandidates({ ...base, zoom: 3 }).find(
+      (c) => c.name === "Refunds",
+    );
+    expect(part).toMatchObject({ count: 400, x: 301.5, kind: "sub" });
+  });
+
   it("keeps labels in the frame, apart, and on the side they had", () => {
     const groups = [group("a", 200, 200), group("b", 260, 200)];
     const candidates = labelCandidates({
