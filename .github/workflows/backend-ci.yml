@@ -2440,9 +2440,11 @@ jobs:
     # release-images.yml backend_tests). Writes the per-SHA certification
     # from the shards' JUnit files and uploads backend-certification-<sha>.
     # It never changes the required verdict; the release gate requires both.
+    # !cancelled() (not always()): it runs whatever its needs concluded, like
+    # every job below queue-pool, and a cancelled run blocks the release anyway.
     name: Backend certification
     needs: [changes, test, agentic-eval, backend-tests]
-    if: ${{ always() && inputs.scope == 'full' }}
+    if: ${{ !cancelled() && inputs.scope == 'full' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
