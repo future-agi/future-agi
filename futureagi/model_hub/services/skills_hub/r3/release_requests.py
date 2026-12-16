@@ -910,6 +910,7 @@ def execute_release_request(
 # reported, never substituted.
 
 _UNAVAILABLE_EVIDENCE = {"evidence_expired", "resource_not_found"}
+_RENEWABLE_STATUSES = frozenset({"pending", "approved"})
 
 
 def _renewal_actor(principal: SkillPrincipal, request: HubSkillReleaseRequest) -> None:
@@ -926,6 +927,11 @@ def _renewal_actor(principal: SkillPrincipal, request: HubSkillReleaseRequest) -
         )
     if request.status == "released":
         raise _error("review_conflict", "This request was already executed.")
+    if request.status not in _RENEWABLE_STATUSES:
+        raise _error(
+            "review_conflict",
+            "Only pending or approved release requests can be renewed.",
+        )
 
 
 def _renewed_packet(

@@ -466,9 +466,11 @@ def create_synthetic_dataset(
         if kb_id:
             indexer = KBIndexer()
             doc_ids = indexer.get_subset_kb_id(
-                validated_data["dataset"]["description"], kb_id
+                validated_data["dataset"]["description"],
+                kb_id,
+                organization_id=str(organization.id),
             )
-            doc_ids = [str(u) for u in doc_ids]
+            doc_ids = [str(u) for u in doc_ids] if doc_ids else []
             if doc_ids:
                 payload.update(
                     {

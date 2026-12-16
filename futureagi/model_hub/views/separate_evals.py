@@ -162,6 +162,7 @@ from model_hub.utils.eval_playground_span_context import (
     TraceSpansUnavailable,
     read_trace_context_evidence,
     read_trace_spans,
+    session_context_for_run,
     span_for_run,
     span_recordings_withheld,
     trace_context_for_run,
@@ -252,8 +253,16 @@ def call_recording_urls(call_execution: Any) -> set[str]:
     The call's own recording fields, and any URL held under a recording key
     of its provider data (``<provider>.recording``, ``recordings``,
     ``artifact.recording``, ``recordingUrl`` ...) or its metadata (hosted and
-    ALK recording artifacts, stereo recording URLs). Non-empty strings only.
+    ALK recording artifacts, stereo recording URLs), including JSON objects or
+    lists stored as strings. Non-empty strings only.
     """
+    from simulate.utils.recording_visibility import (
+        _MAX_TEXT_DEPTH,
+        _UNPARSABLE,
+        _URL_IN_TEXT,
+        _parsed_json_text,
+    )
+
     urls = {
         url.strip()
         for url in (
@@ -262,20 +271,28 @@ def call_recording_urls(call_execution: Any) -> set[str]:
         )
         if isinstance(url, str) and url.strip()
     }
-    stack = [
-        (getattr(call_execution, "provider_call_data", None), False),
-        (getattr(call_execution, "call_metadata", None), False),
+    stack: list[tuple[Any, bool, int]] = [
+        (getattr(call_execution, "provider_call_data", None), False, 0),
+        (getattr(call_execution, "call_metadata", None), False, 0),
     ]
     while stack:
-        item, under_recording = stack.pop()
+        item, under_recording, depth = stack.pop()
         if isinstance(item, str):
-            if under_recording and "://" in item and item.strip():
+            parsed = _parsed_json_text(item) if depth < _MAX_TEXT_DEPTH else _UNPARSABLE
+            if parsed is _UNPARSABLE:
+                if under_recording:
+                    urls.update(
+                        url.strip() for url in _URL_IN_TEXT.findall(item) if url.strip()
+                    )
+            elif parsed is not None:
+                stack.append((parsed, under_recording, depth + 1))
+            elif under_recording and "://" in item and item.strip():
                 urls.add(item.strip())
         elif isinstance(item, dict):
             for key, child in item.items():
-                stack.append((child, under_recording or _is_recording_key(key)))
+                stack.append((child, under_recording or _is_recording_key(key), depth))
         elif isinstance(item, (list, tuple)):
-            stack.extend((child, under_recording) for child in item)
+            stack.extend((child, under_recording, depth) for child in item)
     return urls
 
 
@@ -5799,8 +5816,12 @@ def _persist_composite_evaluation(
             )
 
         return str(parent_row.id)
-    except Exception:
-        logger.exception("Failed to persist composite Evaluation records")
+    except Exception as exc:  # noqa: BLE001 - best-effort persistence boundary; sanitized log
+        logger.error(
+            "composite_evaluation_persist_failed",
+            error_type=type(exc).__name__,
+            exception_traceback=sanitized_exception_traceback(exc),
+        )
         return None
 
 
@@ -5945,10 +5966,11 @@ class CompositeEvalExecuteView(APIView):
             )
             return self._gm.success_response(response.model_dump())
 
-        except Exception as exc:
-            logger.exception(
+        except Exception as exc:  # noqa: BLE001 - request boundary; fixed 400, sanitized log
+            logger.error(
                 "composite_eval_execute_failed",
                 error_type=type(exc).__name__,
+                exception_traceback=sanitized_exception_traceback(exc),
             )
             return self._gm.bad_request("Composite evaluation could not be executed")
 
@@ -6130,10 +6152,11 @@ class CompositeEvalAdhocExecuteView(APIView):
             )
             return self._gm.success_response(response.model_dump())
 
-        except Exception as exc:
-            logger.exception(
+        except Exception as exc:  # noqa: BLE001 - request boundary; fixed 400, sanitized log
+            logger.error(
                 "composite_eval_adhoc_execute_failed",
                 error_type=type(exc).__name__,
+                exception_traceback=sanitized_exception_traceback(exc),
             )
             return self._gm.bad_request(
                 "Composite evaluation test could not be executed"
@@ -8167,6 +8190,9 @@ class EvalPlayGroundAPIView(APIView):
                         "playground_trace_context_unavailable",
                         error_type=type(_e).__name__,
                     )
+            _resolved_session_loaded = False
+            _resolved_session_fields: dict[str, object] | None = None
+            _resolved_session_project_id: str | None = None
             if session_context is None and _session_id:
                 try:
                     from tracer.models.project import Project
@@ -8181,29 +8207,44 @@ class EvalPlayGroundAPIView(APIView):
                     # PG_ORM_READ_MIGRATION), NOT PG ``TraceSession``: a net-new
                     # session (first seen post-flip) has no PG row, and a straddler
                     # queried by its NEW deterministic id would 404 the old
-                    # ``.first()``. ``resolve_session_fields`` is remap-aware
-                    # (straddler old|new id → ONE survivor) and returns
-                    # external_session_id / first_seen / project_id / bookmarked /
-                    # display_name. Absent → ``_ss_fields`` is None → behave like
-                    # the old ``.first()`` returning None (session_context stays
-                    # None, no error). The org-scope the old ``project__organization
-                    # =org`` filter enforced is reproduced by validating the
-                    # CH-derived project_id belongs to ``org`` (mirrors the span_id
-                    # / Project.exists() guard above) — so a net-new session in
-                    # another tenant cannot leak.
-                    _ss_fields = resolve_session_fields([_session_id]).get(
-                        str(_session_id)
+                    # ``.first()``. Pin ``resolve_session_fields`` to the caller's
+                    # organization projects before querying ClickHouse so missing
+                    # and cross-organization sessions take the same query and code
+                    # path with no extra overlay or project-existence lookup. An
+                    # empty project list omits the WHERE filter, so skip the lookup
+                    # when the organization has no projects.
+                    _ss_org_project_ids = [
+                        str(p)
+                        for p in Project.objects.filter(organization=org).values_list(
+                            "id", flat=True
+                        )
+                    ]
+                    _ss_org_project_id_set = set(_ss_org_project_ids)
+                    _ss_fields = (
+                        resolve_session_fields(
+                            [_session_id], project_ids=_ss_org_project_ids
+                        ).get(str(_session_id))
+                        if _ss_org_project_ids
+                        else None
                     )
                     _ss_project_id = (
-                        _ss_fields.get("project_id") if _ss_fields else None
+                        cast("str | None", _ss_fields.get("project_id"))
+                        if _ss_fields
+                        else None
                     )
                     _ss_in_org = (
                         bool(_ss_project_id)
-                        and Project.objects.filter(
-                            id=_ss_project_id, organization=org
-                        ).exists()
+                        and str(_ss_project_id) in _ss_org_project_id_set
                     )
-                    if _ss_fields and _ss_in_org:
+                    _resolved_session_loaded = True
+                    _resolved_session_fields = _ss_fields if _ss_in_org else None
+                    _resolved_session_project_id = (
+                        str(_ss_project_id) if _ss_in_org else None
+                    )
+                    if (
+                        _ss_fields is not None
+                        and _resolved_session_project_id is not None
+                    ):
                         # The builder's span read expects the survivor id, not
                         # a remapped alias. Resolve only after the project check.
                         with get_reader() as reader:
@@ -8215,7 +8256,7 @@ class EvalPlayGroundAPIView(APIView):
                         session_context = build_session_context(
                             TraceSession(
                                 id=_canonical_session_id,
-                                project_id=_ss_project_id,
+                                project_id=_resolved_session_project_id,
                                 name=(
                                     _ss_fields["display_name"]
                                     or _ss_fields["external_session_id"]
@@ -8224,8 +8265,16 @@ class EvalPlayGroundAPIView(APIView):
                                 created_at=_ss_fields["first_seen"],
                             )
                         )
-                except Exception as _e:
-                    logger.warning(f"Failed to fetch session {_session_id}: {_e}")
+                        if session_context is not None:
+                            session_context = session_context_for_run(
+                                session_context, org
+                            )
+                except Exception as _e:  # noqa: BLE001 - no session context then
+                    session_context = None
+                    logger.warning(
+                        "playground_session_context_unavailable",
+                        error_type=type(_e).__name__,
+                    )
 
             # Resolve session-level dotted-path mapping server-side.
             # The TaskLivePreview session branch sends `mapping_paths`
@@ -8278,28 +8327,33 @@ class EvalPlayGroundAPIView(APIView):
                 # whose project is outside ``org`` is treated as absent.
                 # Pinned to the org's projects, as the span_id branch is. An
                 # empty list would add no filter, so it answers "not found".
-                _map_org_project_ids = [
-                    str(p)
-                    for p in Project.objects.filter(organization=org).values_list(
-                        "id", flat=True
+                if _resolved_session_loaded:
+                    _map_fields = _resolved_session_fields
+                    _map_project_id = _resolved_session_project_id
+                else:
+                    _map_org_project_ids = [
+                        str(p)
+                        for p in Project.objects.filter(organization=org).values_list(
+                            "id", flat=True
+                        )
+                    ]
+                    if not _map_org_project_ids:
+                        return self._gm.bad_request(f"Session {_session_id} not found")
+                    _map_fields = resolve_session_fields(
+                        [_session_id], project_ids=_map_org_project_ids
+                    ).get(str(_session_id))
+                    _map_project_id = (
+                        cast("str | None", _map_fields.get("project_id"))
+                        if _map_fields
+                        else None
                     )
-                ]
-                if not _map_org_project_ids:
-                    return self._gm.bad_request(f"Session {_session_id} not found")
-                _map_fields = resolve_session_fields(
-                    [_session_id], project_ids=_map_org_project_ids
-                ).get(str(_session_id))
-                _map_project_id = (
-                    cast("str | None", _map_fields.get("project_id"))
-                    if _map_fields
-                    else None
-                )
-                if _map_fields is None or not (
-                    _map_project_id
-                    and Project.objects.filter(
-                        id=_map_project_id, organization=org
-                    ).exists()
-                ):
+                    if not (
+                        _map_project_id
+                        and str(_map_project_id) in set(_map_org_project_ids)
+                    ):
+                        _map_fields = None
+                        _map_project_id = None
+                if _map_fields is None or not _map_project_id:
                     return self._gm.bad_request(f"Session {_session_id} not found")
                 _ss_for_mapping = TraceSession(
                     id=_session_id,
@@ -8329,7 +8383,11 @@ class EvalPlayGroundAPIView(APIView):
                             template_id,
                         )
                 except ValueError as ve:
-                    return self._gm.bad_request(str(ve))
+                    logger.warning(
+                        "eval_playground_session_mapping_failed",
+                        error_type=type(ve).__name__,
+                    )
+                    return self._gm.bad_request("Session mapping could not be resolved")
                 except TraceSpansUnavailable as _unavailable:
                     logger.warning(
                         "playground_session_mapping_recordings_unavailable",
@@ -8418,6 +8476,40 @@ class EvalPlayGroundAPIView(APIView):
                     eval_template.config, runtime_config
                 )
             except ValueError as ve:
+                return self._gm.bad_request(str(ve))
+
+            from model_hub.services.knowledge_base_scope import (
+                KnowledgeBaseUnavailable,
+                validate_scoped_knowledge_bases,
+            )
+
+            eval_type_id = (eval_template.config or {}).get("eval_type_id")
+            effective_inputs = mapping
+            if not effective_inputs and isinstance(runtime_config, dict):
+                _skip_keys = {
+                    "model",
+                    "choices",
+                    "multi_choice",
+                    "params",
+                    "config",
+                    "mapping",
+                }
+                effective_inputs = {}
+                for cfg_key, cfg_val in runtime_config.items():
+                    if cfg_key not in _skip_keys:
+                        effective_inputs[cfg_key] = cfg_val
+            try:
+                validate_scoped_knowledge_bases(
+                    runtime_config,
+                    organization_id=org,
+                    workspace_id=getattr(request, "workspace", None),
+                    kb_id=kb_id,
+                    inputs=effective_inputs,
+                    input_data_types=input_data_types,
+                    detect_uuid_inputs=eval_type_id == "DeterministicEvaluator",
+                    require_workspace=True,
+                )
+            except KnowledgeBaseUnavailable as ve:
                 return self._gm.bad_request(str(ve))
 
             # A hosted harness call with call context on gets the context its evals get at run time; unticked, or any
@@ -8707,6 +8799,30 @@ class EvalPlayGroundFeedbackAPIView(APIView):
             )
             if _refusal:
                 return self._gm.bad_request(_refusal)
+
+            if action_type == "recalculate":
+                from model_hub.services.knowledge_base_scope import (
+                    KnowledgeBaseUnavailable,
+                    validate_scoped_knowledge_bases,
+                )
+
+                recalc_org = getattr(request, "organization", None)
+                if recalc_org is None:
+                    recalc_org = request.user.organization
+                detect_uuid = bool(config.get("is_futureagi_eval", True))
+                try:
+                    validate_scoped_knowledge_bases(
+                        config,
+                        organization_id=recalc_org,
+                        workspace_id=getattr(request, "workspace", None),
+                        kb_id=config.get("kb_id", None),
+                        inputs=values,
+                        input_data_types=input_data_types,
+                        detect_uuid_inputs=detect_uuid,
+                        require_workspace=True,
+                    )
+                except KnowledgeBaseUnavailable as exc:
+                    return self._gm.bad_request(str(exc))
 
             try:
                 feedback = Feedback.objects.get(
@@ -9394,6 +9510,25 @@ class TestEvaluationTemplateAPIView(APIView):
             )
             if jev_error is not None:
                 return jev_error
+
+            from model_hub.services.knowledge_base_scope import (
+                KnowledgeBaseUnavailable,
+                validate_scoped_knowledge_bases,
+            )
+
+            try:
+                validate_scoped_knowledge_bases(
+                    config,
+                    organization_id=org,
+                    workspace_id=workspace,
+                    kb_id=validated_data.get("kb_id"),
+                    inputs=mappings,
+                    input_data_types=input_data_types,
+                    detect_uuid_inputs=eval_id == "DeterministicEvaluator",
+                    require_workspace=True,
+                )
+            except KnowledgeBaseUnavailable as exc:
+                return self._gm.bad_request(str(exc))
 
             # Run the evaluation with the provided config
             response = run_eval_func(
