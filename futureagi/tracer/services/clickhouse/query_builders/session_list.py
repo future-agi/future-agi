@@ -1830,7 +1830,7 @@ class SessionListQueryBuilder(BaseQueryBuilder):
             session_metric_columns.extend(
                 [
                     "max(end_time) AS session_end",
-                    "dateDiff('second', min(start_time), max(end_time)) AS duration",
+                    "dateDiff('millisecond', min(start_time), max(end_time)) / 1000.0 AS duration",
                 ]
             )
         if needs_cost:
