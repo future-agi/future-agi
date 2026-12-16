@@ -123,6 +123,47 @@ def test_partition_trace_filter_plans_accepts_trace_filter_builder_v2():
     assert residual == [_tags("contains", ["qa"])]
 
 
+SPELLING_CASES = [
+    {
+        "columnId": "tag",
+        "filterConfig": {
+            "colType": "SYSTEM_METRIC",
+            "filterType": "text",
+            "filterOp": "in",
+            "filterValue": ["qa"],
+        },
+    },
+    {
+        "column_id": "tag",
+        "filter_config": {
+            "col_type": "SYSTEM_METRIC",
+            "filter_type": "text",
+            "filterType": "text",
+            "filter_op": "equals",
+            "filterOp": "equals",
+            "filter_value": "qa",
+            "filterValue": "qa",
+        },
+    },
+]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("builder_cls", BUILDERS)
+@pytest.mark.parametrize("tag_leaf", SPELLING_CASES)
+def test_tag_leaf_key_spellings_compile_like_tags(builder_cls, tag_leaf):
+    def translate(item):
+        builder = builder_cls(
+            project_id=PROJECT_ID, candidate_ids_param="candidate_trace_ids"
+        )
+        return builder.translate([item])
+
+    assert translate(tag_leaf) == translate(_tags("contains", ["qa"]))
+    plans, residual = partition_trace_filter_plans([tag_leaf])
+    assert plans == []
+    assert len(residual) == 1
+
+
 @pytest.mark.unit
 @pytest.mark.parametrize("builder_cls", BUILDERS)
 def test_explicit_span_attribute_tag_keeps_raw_attribute_meaning(builder_cls):

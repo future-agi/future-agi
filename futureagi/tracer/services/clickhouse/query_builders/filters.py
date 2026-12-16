@@ -671,20 +671,30 @@ def canonicalize_native_trace_tag_filter(item: Any) -> Any:
     if col_type not in {"", "NORMAL", "SYSTEM_METRIC"}:
         return item
 
-    op_key = "filterOp" if "filterOp" in config else "filter_op"
-    value_key = "filterValue" if "filterValue" in config else "filter_value"
-    type_key = "filterType" if "filterType" in config else "filter_type"
-    operation = normalize_filter_op(config.get(op_key))
-    canonical = {**config, type_key: "array"}
-    canonical[op_key] = _NATIVE_TRACE_TAG_ALIAS_OPS.get(operation, operation)
-    if canonical[op_key] in {"contains", "not_contains"}:
-        value = config.get(value_key)
+    # Read each field the way the compilers do (snake_case first) and write the
+    # canonical value under every spelling the leaf carries.
+    operation = normalize_filter_op(config.get("filter_op") or config.get("filterOp"))
+    if operation is not None:
+        operation = _NATIVE_TRACE_TAG_ALIAS_OPS.get(operation, operation)
+    canonical = dict(config)
+    _set_filter_config_field(canonical, "filter_type", "filterType", "array")
+    _set_filter_config_field(canonical, "filter_op", "filterOp", operation)
+    if operation in {"contains", "not_contains"}:
+        value = config.get("filter_value", config.get("filterValue"))
         if value is None:
             value = []
         elif not isinstance(value, list):
             value = [value]
-        canonical[value_key] = value
+        _set_filter_config_field(canonical, "filter_value", "filterValue", value)
     return {**item, column_key: "tags", config_key: canonical}
+
+
+def _set_filter_config_field(
+    config: dict[str, Any], snake_key: str, camel_key: str, value: Any
+) -> None:
+    keys = [key for key in (snake_key, camel_key) if key in config] or [snake_key]
+    for key in keys:
+        config[key] = value
 
 
 def _unsupported_filter_shape(message: str) -> ValueError:
