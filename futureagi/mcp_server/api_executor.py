@@ -25,7 +25,11 @@ from accounts.permissions import RefusesSupportSession
 from mcp_server.generated_registry import GeneratedTool, registry
 from mcp_server.request_headers import validate_header_mapping
 from mcp_server.response_limits import ResponseTooLargeError, bounded_response
-from mcp_server.usage_helpers import is_redacted_param, redact_params
+from mcp_server.usage_helpers import (
+    ARGUMENT_ERROR_PREFIX,
+    is_redacted_param,
+    redact_params,
+)
 from tfc.middleware.workspace_context import (
     clear_workspace_context,
     get_current_organization,
@@ -50,7 +54,11 @@ def ensure_urlconf_loaded() -> None:
     whose first request is an MCP call would pin those querysets to one tenant.
     A context marked ``no_workspace_access`` would pin them to no rows.
     """
-    if get_current_workspace() is not None or no_workspace_access_bound():
+    if (
+        get_current_workspace() is not None
+        or get_current_organization() is not None
+        or no_workspace_access_bound()
+    ):
         raise RuntimeError("URLconf must be loaded before a workspace is bound")
     # Accessing the patterns imports the root URLconf and every included module.
     _ = get_resolver().url_patterns
@@ -68,8 +76,8 @@ def load_urlconf_outside_workspace() -> None:
         get_current_user(),
         no_workspace_access_bound(),
     )
-    # An organization bound on its own also scopes opted-in models
-    # (``tenant_organization_field``), so it is cleared too.
+    # An organization bound on its own also scopes workspace-scoped and opted-in
+    # models (``tenant_organization_field``), so it is cleared too.
     if saved[0] is None and saved[1] is None and not saved[3]:
         ensure_urlconf_loaded()
         return
@@ -506,7 +514,7 @@ class DjangoAPIExecutor:
             tool.validator.validate(arguments)
         except ValidationError as exc:
             raise APIExecutionError(
-                f"Invalid tool arguments: {_argument_error(exc)}", status_code=400
+                f"{ARGUMENT_ERROR_PREFIX}{_argument_error(exc)}", status_code=400
             ) from exc
         method = tool.request["method"].upper()
         annotation_detail = tool.name == "get_annotation_item_detail"

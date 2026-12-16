@@ -1,7 +1,21 @@
+from rest_framework.exceptions import APIException
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.response import Response
 
 from common.utils.page_limits import API_MAX_PAGE_SIZE
+
+# First-party pages top out at 1,000 rows; keep at least four times that
+# headroom while bounding a shared worker's per-request row materialization.
+MAX_PAGE_SIZE = 5000
+
+
+class PageSizeTooLarge(APIException):
+    status_code = 400
+    default_code = "page_size_too_large"
+    default_detail = (
+        f"The maximum page size is {MAX_PAGE_SIZE}. "
+        "Fetch more pages to retrieve additional results."
+    )
 
 
 class ExtendedPageNumberPagination(PageNumberPagination):

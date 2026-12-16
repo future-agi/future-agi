@@ -1,8 +1,9 @@
 """Tenant and workspace scope primitives (tfc.utils.tenant_scope, workspace_scope).
 
-The primitives follow the viewset mixins' rules, and the opt-in model hook
-(``tenant_organization_field``) changes nothing for a model that does not set
-it.
+The primitives carry the compat rules (explicit request.organization=None stays
+empty, workspace-scoped reads require a live accessible workspace), and the
+opt-in model hook (``tenant_organization_field``) changes nothing for a model
+that does not set it.
 """
 
 from types import SimpleNamespace
@@ -17,7 +18,7 @@ from tfc.middleware.workspace_context import (
     get_current_organization,
     restored_workspace_context,
 )
-from tfc.utils.base_model import tenant_organization_field
+from tfc.utils.base_model import bound_tenant_scope, tenant_organization_field
 from tfc.utils.base_viewset import _for_request_tenant
 from tfc.utils.tenant_scope import (
     TenantScopedPrimaryKeyRelatedField,
@@ -114,14 +115,24 @@ def test_no_organization_means_no_rows(tenants):
     assert not scope_to_caller(_all_projects(), request).exists()
 
 
-def test_organization_falls_back_to_the_users_active_membership(tenants):
-    request = _request(tenants, organization=None)
-    assert caller_organization(request) == tenants.org
+def test_organization_respects_explicit_none_and_falls_back_when_unset(tenants):
+    # Explicit request.organization=None (set by authentication) is never widened.
+    explicit_none = _request(tenants, organization=None)
+    assert caller_organization(explicit_none) is None
+    assert not scope_to_caller(_all_projects(), explicit_none).exists()
+
+    # An unbound request without .organization falls back to active membership.
+    unbound = SimpleNamespace(user=tenants.user, workspace=tenants.workspace)
+    assert caller_organization(unbound) == tenants.org
+    assert _ids(scope_to_caller(_all_projects(), unbound)) == {tenants.project.id}
 
 
-def test_without_a_workspace_an_owner_reads_the_organization(tenants):
+def test_without_a_workspace_requires_workspace_field_none(tenants):
     request = _request(tenants, workspace=None)
-    assert _ids(scope_to_caller(_all_projects(), request)) == {tenants.project.id}
+    assert not scope_to_caller(_all_projects(), request).exists()
+    assert _ids(scope_to_caller(_all_projects(), request, workspace_field=None)) == {
+        tenants.project.id
+    }
 
 
 def test_without_a_workspace_a_marked_request_reads_nothing(tenants):
@@ -139,7 +150,17 @@ def test_without_a_request_the_bound_organization_is_used(tenants):
     with restored_workspace_context(
         organization=tenants.other_org, workspace=None, no_workspace_access=False
     ):
-        assert _ids(scope_to_caller(_all_projects())) == {tenants.other_project.id}
+        assert _ids(scope_to_caller(_all_projects(), workspace_field=None)) == {
+            tenants.other_project.id
+        }
+        assert not scope_to_caller(_all_projects()).exists()
+    with restored_workspace_context(
+        organization=tenants.org,
+        workspace=tenants.workspace,
+        user=tenants.user,
+        no_workspace_access=False,
+    ):
+        assert _ids(scope_to_caller(_all_projects())) == {tenants.project.id}
     with restored_workspace_context(organization=None, workspace=None):
         assert not scope_to_caller(_all_projects()).exists()
 
@@ -190,10 +211,17 @@ def test_managers_are_unchanged_for_a_model_that_does_not_opt_in(tenants):
     with restored_workspace_context(
         organization=tenants.other_org, workspace=None, no_workspace_access=False
     ):
-        assert _ids(Project.objects.all()) == {
+        # bound_tenant_scope itself is a no-op when tenant_organization_field is unset,
+        # while BaseModelManager still applies organization_scope_q for workspace models.
+        assert _ids(bound_tenant_scope(_all_projects(), Project)) == {
             tenants.project.id,
             tenants.other_project.id,
         }
+        assert _ids(Project.objects.all()) == {tenants.other_project.id}
+    with restored_workspace_context(organization=None, workspace=None):
+        assert {tenants.project.id, tenants.other_project.id} <= _ids(
+            Project.objects.all()
+        )
 
 
 def test_an_opted_in_model_is_scoped_to_the_bound_organization(tenants, monkeypatch):

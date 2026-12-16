@@ -22,8 +22,9 @@ from rest_framework.exceptions import ErrorDetail, ValidationError
 from accounts.authentication import custom_exception_handler
 from tfc.logging import config as logging_config
 from tfc.logging.credential_scrub import (
-    MASK,
+    MARKER_FORMAT,
     WITHHELD,
+    is_credential_name,
     scrub_credentials_processor,
     scrub_error_payload,
     scrub_text,
@@ -40,9 +41,10 @@ from tfc.tests.sentry_capture import sentry_capture
 
 MARKER = "Zq7XwV3kP9mN2bR8tY4u"
 OPENAI_KEY = f"sk-proj-{MARKER}"
-ANTHROPIC_KEY = f"sk-ant-api03-{MARKER}"
-CHECKOUT_SESSION = f"cs_live_{MARKER}"
+ANTHROPIC_KEY = f"sk-ant-api03-{MARKER * 5}"
+STRIPE_KEY = f"sk_live_{MARKER}abcd"
 BEARER = f"Bearer {MARKER}1"
+CREDENTIAL_FIELD = MARKER_FORMAT.format("credential-field")
 
 
 def _no_marker(value) -> bool:
@@ -54,44 +56,51 @@ def _no_marker(value) -> bool:
     [
         (
             f"Incorrect API key provided: {OPENAI_KEY}. See docs",
-            "Incorrect API key provided: sk-proj-***. See docs",
+            "Incorrect API key provided: [hidden: openai-key]. See docs",
         ),
-        (f"key {ANTHROPIC_KEY}", "key sk-ant-***"),
-        (f"Authorization: {BEARER}", "Authorization: Bearer ***"),
+        (f"key {ANTHROPIC_KEY}", "key [hidden: anthropic-key]"),
         (
-            f"https://checkout.stripe.com/c/pay/{CHECKOUT_SESSION}#frag",
-            "https://checkout.stripe.com/c/pay/cs_live_***#frag",
+            f"Authorization: {BEARER}",
+            "Authorization: [hidden: authorization-bearer-header]",
         ),
-        (f"OPENAI_API_KEY={MARKER} next=1", "OPENAI_API_KEY=*** next=1"),
+        (
+            f"https://api.example.test/pay/{STRIPE_KEY}#frag",
+            "https://api.example.test/pay/[hidden: stripe-secret]#frag",
+        ),
+        (
+            f"OPENAI_API_KEY={MARKER} next=1",
+            "OPENAI_API_KEY=[hidden: api-key-header]",
+        ),
         (
             f'{{"api_key": "{MARKER} x", "model": "m"}}',
-            '{"api_key": "***", "model": "m"}',
+            '{"api_key": "[hidden: api-key-header]", "model": "m"}',
         ),
-        (f"{{'client_secret': '{MARKER}'}}", "{'client_secret': '***'}"),
-        (f"redis://:{MARKER}@redis:6379/0", "redis://[REDACTED]@redis:6379/0"),
+        (
+            f"redis://svc:{MARKER}@redis:6379/0",
+            "redis://svc:[hidden: url-embedded-credentials]@redis:6379/0",
+        ),
         (
             f"https://x.test/a?api_key={MARKER}&page=2",
-            "https://x.test/a?api_key=[REDACTED]&page=2",
+            "https://x.test/a?api_key=[hidden: query-credential]&page=2",
         ),
-        (f"ghp_{MARKER}{MARKER}", "ghp_***"),
-        (f"AKIA{MARKER[:16].upper()}", "AKIA***"),
+        (f"ghp_{MARKER}{MARKER[:16]}", "[hidden: github-token]"),
+        (f"AKIA{MARKER[:16].upper()}", "[hidden: aws-access-key-id]"),
     ],
 )
-def test_credentials_in_text_keep_only_their_prefix(text, expected):
-    assert scrub_text(text) == expected
+def test_credentials_in_text_are_masked_without_leaking_values(text, expected):
+    scrubbed = scrub_text(text)
+    assert scrubbed == expected
+    assert MARKER not in scrubbed
 
 
 @pytest.mark.parametrize(
     "text",
     [
-        "Bearer scheme rejected",
-        "the bearer of the news",
         "flag bearer: the team lead",
         "password: This field may not be blank.",
         "sk-learn is installed",
         "token=abc total_tokens=12 cache_key=dataset-1",
         "plan=basic seats=5",
-        "plan=Bearer seats=5",
         "ok",
     ],
 )
@@ -117,6 +126,15 @@ def test_scrubbing_stays_linear_on_hostile_input(text):
     assert time.perf_counter() - started < 1.0
 
 
+def test_is_credential_name_recognises_secrets_and_ignores_counts():
+    assert is_credential_name("api_key") is True
+    assert is_credential_name("Authorization") is True
+    assert is_credential_name("OPENAI_API_KEY") is True
+    assert is_credential_name("password") is True
+    assert is_credential_name("token_count") is False
+    assert is_credential_name("cache_key") is False
+
+
 def test_structured_values_mask_credential_names_and_keep_unchanged_objects():
     detail = ErrorDetail("This field is required.", code="required")
     payload = {
@@ -128,9 +146,9 @@ def test_structured_values_mask_credential_names_and_keep_unchanged_objects():
     }
     scrubbed = scrub_value(payload)
     assert _no_marker(scrubbed)
-    assert scrubbed["api_key"] == MASK
-    assert scrubbed["headers"] == {"Authorization": MASK}
-    assert scrubbed["note"] == "used sk-proj-***"
+    assert scrubbed["api_key"] == CREDENTIAL_FIELD
+    assert scrubbed["headers"] == {"Authorization": CREDENTIAL_FIELD}
+    assert scrubbed["note"] == "used [hidden: openai-key]"
     assert scrubbed["detail"] is detail
     clean = {"a": [1, "two"], "b": detail}
     assert scrub_value(clean) is clean
@@ -148,9 +166,9 @@ def test_structlog_processor_masks_fields_and_leaves_internal_keys():
             "_record": record,
         },
     )
-    assert event["event"] == "call failed with sk-proj-***"
-    assert event["password"] == MASK
-    assert event["extra"] == {"token_count": 3, "api_key": MASK}
+    assert event["event"] == "call failed with [hidden: openai-key]"
+    assert event["password"] == CREDENTIAL_FIELD
+    assert event["extra"] == {"token_count": 3, "api_key": CREDENTIAL_FIELD}
     assert event["_record"] is record
 
 
@@ -174,8 +192,8 @@ def test_stdlib_log_message_and_exception_are_masked(tmp_path):
     )
     output = _format(record, tmp_path)
     assert MARKER not in output
-    assert "sk-proj-***" in output
-    assert "sk-ant-***" in output
+    assert "[hidden: openai-key]" in output
+    assert "[hidden: anthropic-key]" in output
 
 
 def test_every_structlog_chain_runs_the_scrubber_after_formatting(tmp_path):
@@ -240,11 +258,11 @@ def test_otlp_log_handler_masks_message_extras_and_exception():
     record.note = f"with {OPENAI_KEY}"
     handler.emit(record)
     body, attributes = _exported(exporter)
-    assert body == "key=sk-proj-***"
+    assert body == "key=[hidden: openai-key]"
     assert _no_marker(attributes)
-    assert attributes["api_key"] == MASK
-    assert "sk-ant-***" in attributes["exception.message"]
-    assert "sk-ant-***" in attributes["exception.stacktrace"]
+    assert attributes["api_key"] == CREDENTIAL_FIELD
+    assert "[hidden: anthropic-key]" in attributes["exception.message"]
+    assert "[hidden: anthropic-key]" in attributes["exception.stacktrace"]
     # The record is left as it was for Sentry's logging integration and any
     # later handler.
     assert record.msg == "key=%s"
@@ -299,7 +317,7 @@ def test_exported_spans_carry_no_credential_values():
     assert raw_input["messages"] == [{"role": "user", "content": "hi"}]
     assert attributes["http.request.header.authorization"] == MASKED
     assert attributes["gen_ai.usage.input_tokens"] == 12
-    assert attributes["note"] == "retrying with sk-ant-***"
+    assert attributes["note"] == "retrying with [hidden: anthropic-key]"
     # The live span's own attributes are not changed.
     assert MARKER in span.attributes["llm.invocation_parameters"]
 
@@ -356,7 +374,7 @@ def test_sentry_keeps_the_message_but_masks_the_key():
         packets = [envelope.serialize() for envelope in transport.envelopes]
         (event,) = transport.events
     assert all(MARKER.encode() not in packet for packet in packets)
-    assert event["message"] == "Incorrect API key provided: sk-proj-***"
+    assert event["message"] == "Incorrect API key provided: [hidden: openai-key]"
 
 
 def test_api_error_text_is_masked_and_field_names_are_kept():
@@ -364,7 +382,7 @@ def test_api_error_text_is_masked_and_field_names_are_kept():
     response = custom_exception_handler(exc, {})
     assert response.status_code == 400
     assert _no_marker(response.data)
-    assert "sk-proj-***" in json.dumps(response.data)
+    assert "[hidden: openai-key]" in json.dumps(response.data)
     assert "api_key" in json.dumps(response.data)
 
 

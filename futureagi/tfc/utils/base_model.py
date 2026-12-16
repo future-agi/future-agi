@@ -39,6 +39,42 @@ def workspace_scope_q(model, workspace) -> models.Q:
     return models.Q(workspace=workspace)
 
 
+def organization_scope_q(model, organization) -> models.Q:
+    """Return the organization visibility Q filter for ``model`` in ``organization``.
+
+    Used by workspace-scoped managers when an organization is bound without a
+    workspace (for example, an organization Admin or Owner with no default
+    workspace): every workspace of that organization is visible, plus legacy
+    rows with ``workspace IS NULL`` that belong to that organization. Uses a
+    materialized workspace-id list rather than an outer join or nested subquery
+    so ``select_for_update()`` and outer ``__in`` subqueries both keep working
+    on PostgreSQL and Django 5.2.
+    """
+    org_id = getattr(organization, "pk", None)
+    if org_id is None:
+        org_id = getattr(organization, "id", None)
+    if org_id is None:
+        return models.Q(pk__isnull=True)
+    workspace_field = model._meta.get_field("workspace")
+    workspace_model = workspace_field.related_model
+    if workspace_model is None:
+        return models.Q(pk__isnull=True)
+    org_workspace_ids = list(
+        workspace_model._base_manager.filter(organization_id=org_id).values_list(
+            "pk", flat=True
+        )
+    )
+    q = models.Q(**{f"{workspace_field.attname}__in": org_workspace_ids})
+    if _has_db_field(model, "organization_id"):
+        q |= models.Q(
+            **{
+                f"{workspace_field.attname}__isnull": True,
+                "organization_id": org_id,
+            }
+        )
+    return q
+
+
 def tenant_organization_field(model):
     """The lookup a model names in ``tenant_organization_field``, or None.
 
@@ -102,6 +138,12 @@ class BaseModelManager(models.Manager):
             # gets no row of a model with a workspace field. Other contexts
             # (tasks, jobs, management commands) are left unchanged.
             queryset = queryset.none()
+        else:
+            current_organization = get_current_organization()
+            if current_organization is not None and _has_db_field(model, "workspace"):
+                queryset = queryset.filter(
+                    organization_scope_q(model, current_organization)
+                )
 
         # Opt-in organization scope (``tenant_organization_field``).
         queryset = bound_tenant_scope(queryset, model)
@@ -125,6 +167,12 @@ class AllObjectsManager(models.Manager):
             # The same rule as BaseModelManager: no workspace row for a
             # context marked no_workspace_access.
             queryset = queryset.none()
+        else:
+            current_organization = get_current_organization()
+            if current_organization is not None and _has_db_field(model, "workspace"):
+                queryset = queryset.filter(
+                    organization_scope_q(model, current_organization)
+                )
 
         # Opt-in organization scope (``tenant_organization_field``).
         queryset = bound_tenant_scope(queryset, model)

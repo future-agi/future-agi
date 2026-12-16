@@ -1,42 +1,30 @@
-"""Fail-closed workspace scope for reads that have no request at hand.
+"""Fail-closed data scope for an authenticated request without a landing.
 
-Authentication marks a request whose caller is below organization Admin and
-has no usable workspace (``no_workspace_access``) and binds that mark for the
-request. Code that builds a queryset without the request object, such as a
-related-field selector or a model method, uses :func:`empty_workspace_filter`
-to answer the same as the model managers: no workspace-owned rows. A context
-with no mark (tasks, jobs, management commands) is unchanged. These helpers
-never choose a workspace or grant access.
+An absent background context remains different from an authenticated empty
+scope. These helpers do not choose a workspace or grant access.
 """
 
 from functools import cache
 
 from django.db.models import Q
 
-from tfc.middleware.workspace_context import (
-    get_current_workspace,
-    no_workspace_access_bound,
-)
-from tfc.utils.base_viewset import no_rows_q
+from tfc.middleware.workspace_context import workspace_scope_is_empty
 
 
 def empty_workspace_filter():
-    """A filter matching no row while the bound context is a marked request
-    with no workspace bound; ``Q()`` otherwise."""
-    if get_current_workspace() is None and no_workspace_access_bound():
-        return no_rows_q()
-    return Q()
+    """Deny a missing authenticated scope, including in related-field selectors."""
+    return Q(pk__in=[]) if workspace_scope_is_empty() else Q()
 
 
 @cache
 def model_has_workspace_data(model):
-    """Whether ``model``'s rows belong to a workspace, directly or through a
-    forward relation (a Row through its Dataset), without querying rows.
+    """Recognize direct and FK-owned workspace data, without querying rows.
 
-    Follows only concrete forward relations, never reverse ones (an
-    organization is not workspace-owned). Workspace memberships are
-    authorization metadata, which the access check itself must read, so they
-    do not count.
+    Column/Row/Cell and similar child tables need the same empty-scope guard as
+    their Dataset or Project. Follow only concrete forward relations, never
+    reverse relations (an organization is not workspace-owned). Memberships
+    are authorization metadata: the canonical access check must still be able
+    to read them when resolving or replacing an empty scope.
     """
     if model._meta.label_lower == "accounts.workspacemembership":
         return False

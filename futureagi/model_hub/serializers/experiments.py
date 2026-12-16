@@ -906,34 +906,39 @@ class ExperimentDetailV2Serializer(serializers.ModelSerializer):
         metrics = obj.user_eval_template_ids.select_related(
             "template", "template__workspace"
         ).filter(deleted=False)
-        return [
-            {
-                "id": str(m.id),
-                "template_id": str(m.template_id),
-                "template_details": (
-                    {
-                        "id": str(m.template.id),
-                        "name": m.template.name,
-                        "description": m.template.description,
-                        "config": m.template.config,
-                        "criteria": m.template.criteria,
-                        "type": (
-                            "user_built"
-                            if m.template.owner == "user"
-                            else "futureagi_built"
-                        ),
-                    }
-                    if m.template_id and self._template_is_readable(obj, m.template)
-                    else None
-                ),
-                "name": m.name,
-                "config": m.config,
-                "model": m.model,
-                "error_localizer": m.error_localizer,
-                "kb_id": str(m.kb_id) if m.kb_id else None,
-            }
-            for m in metrics
-        ]
+        results = []
+        for m in metrics:
+            readable = bool(
+                m.template_id and self._template_is_readable(obj, m.template)
+            )
+            results.append(
+                {
+                    "id": str(m.id),
+                    "template_id": str(m.template_id),
+                    "template_details": (
+                        {
+                            "id": str(m.template.id),
+                            "name": m.template.name,
+                            "description": m.template.description,
+                            "config": m.template.config,
+                            "criteria": m.template.criteria,
+                            "type": (
+                                "user_built"
+                                if m.template.owner == "user"
+                                else "futureagi_built"
+                            ),
+                        }
+                        if readable
+                        else None
+                    ),
+                    "name": m.name,
+                    "config": m.config if readable else None,
+                    "model": m.model,
+                    "error_localizer": m.error_localizer,
+                    "kb_id": str(m.kb_id) if m.kb_id else None,
+                }
+            )
+        return results
 
 
 class ExperimentListV2Serializer(serializers.ModelSerializer):

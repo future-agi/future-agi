@@ -8459,15 +8459,8 @@
             ]
           },
           "description": {
-            "anyOf": [
-              {
-                "title": "Description",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "title": "Description",
+            "type": "string"
           },
           "provider": {
             "anyOf": [
