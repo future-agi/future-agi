@@ -187,10 +187,12 @@ def classify_api_call_error(
     if isinstance(exc, ValueError):
         return REQUEST_INVALID_ERROR
     return None
+
+
 _LEGACY_HTTP_RE = re.compile(
-    r"^(?:(\\d{3})\\s+(?:Client|Server)\\s+Error|HTTP\\s+(\\d{3}))\\b"
+    r"^(?:(\d{3})\s+(?:Client|Server)\s+Error|HTTP\s+(\d{3}))\b"
 )
-_BODY_LIMIT_RE = re.compile(r"URL body exceeds\\b", re.IGNORECASE)
+_BODY_LIMIT_RE = re.compile(r"URL body exceeds\b", re.IGNORECASE)
 _TIMEOUT_RE = re.compile(r"timed out|Timeout", re.IGNORECASE)
 _TLS_RE = re.compile(r"SSLError|CERTIFICATE_VERIFY_FAILED")
 _CONNECTION_RE = re.compile(
