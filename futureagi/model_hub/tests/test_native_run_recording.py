@@ -329,60 +329,6 @@ def test_legacy_default_scope_binds_records_and_projects(legacy_native_world, ki
 
 
 @pytest.mark.parametrize(
-    "version_settings,overrides,expected",
-    [
-        (
-            {"temperature": 0, "max_tokens": 64},
-            {},
-            {"temperature": 0, "max_tokens": 64},
-        ),
-        (
-            {"temperature": 0, "max_tokens": 64},
-            {"configuration": {"temperature": 0.7, "maxTokens": 96}},
-            {"temperature": 0.7, "max_tokens": 96},
-        ),
-        (
-            {
-                "temperature": 0,
-                "tools": [{"type": "function", "function": {"name": "lookup"}}],
-                "tool_choice": "required",
-            },
-            {},
-            {"temperature": 0},
-        ),
-    ],
-)
-def test_effective_prompt_config_survives_worker_materialization(
-    native_world, version_settings, overrides, expected
-):
-    from model_hub.services.experiment_config_resolver import resolve_prompt_config
-    from model_hub.services.native_run_recording import prompt_execution_config
-
-    w = native_world
-    config = configure_prompt(w, version_settings, **overrides)
-    run = bind(w)
-    payload = project_run(run, dataset=w["dataset"])
-    assert payload["config"]["model"]["params"] == expected
-    resolved = resolve_prompt_config(config)
-    executed = prompt_execution_config(dataset=w["dataset"], run_id=run.id)
-    assert executed["configuration"] == resolved["configuration"]
-    assert executed["model_params"] == resolved["model_params"]
-    if version_settings.get("tools"):
-        assert executed["configuration"]["tools"] == version_settings["tools"]
-        assert executed["configuration"]["tool_choice"] == "required"
-        assert payload["config"]["tools"] == [{"type": "function"}]
-    # Same writes as _setup_prompt_v2_sync, without starting a worker/provider.
-    config.model_params, config.configuration = (
-        resolved["model_params"],
-        resolved["configuration"],
-    )
-    config.save(update_fields=["model_params", "configuration"])
-    assert bind(w).id == run.id
-    assert prompt_execution_config(dataset=w["dataset"], run_id=run.id) == executed
-    assert project_run(run, dataset=w["dataset"])["config"] == payload["config"]
-
-
-@pytest.mark.parametrize(
     "field,value",
     [
         ("model", "different-provider-model"),

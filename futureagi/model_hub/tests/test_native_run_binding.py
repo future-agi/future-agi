@@ -29,6 +29,7 @@ from tfc.middleware.workspace_context import (
     get_current_organization,
     get_current_user,
     get_current_workspace,
+    set_workspace_context,
     workspace_context,
 )
 
@@ -46,8 +47,15 @@ def legacy_native_world(organization, workspace, user, prompt_version):
     # Base save signals fill null workspaces from the ambient test context,
     # so create the source, snapshot and version without that context.
     # Restore it before authorization, recording and projection are exercised.
+    ambient = {
+        "workspace": get_current_workspace(),
+        "organization": get_current_organization(),
+        "user": get_current_user(),
+    }
     with workspace_context(None, organization=organization, user=user):
         world = make_native_world(organization, None, user, prompt_version)
+    # workspace_context() clears the context on exit; put the test's back.
+    set_workspace_context(**ambient)
     world["authorized_workspace"] = workspace
     assert world["dataset"].workspace_id is None
     return world
