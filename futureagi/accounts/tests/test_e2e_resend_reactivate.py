@@ -2292,7 +2292,7 @@ class TestResendAccountIdentity:
         with (
             patch("accounts.views.signup.is_oss", return_value=False),
             patch("accounts.views.signup.track_mixpanel_event"),
-            patch("accounts.views.signup.email_helper") as reset_mail,
+            patch("accounts.services.password_reset.email_helper") as reset_mail,
         ):
             reset = client.post(
                 "/accounts/password-reset-initiate/", {"email": address}, format="json"

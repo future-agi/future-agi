@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "workato"
-version: "1.0.0"
+version: "1.0.1"
 name: "Workato"
 description: "Enterprise iPaaS managing recipes, app connections, jobs, and lookup tables."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.workato.com"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.workato.com"

@@ -34,6 +34,7 @@ from django.db.models import OuterRef
 
 from model_hub.models.annotation_queues import QueueItemNote
 from model_hub.utils.annotation_queue_helpers import (
+    DefaultQueueArchived,
     resolve_default_queue_item_for_source,
     span_note_author_in_org,
 )
@@ -84,6 +85,7 @@ class Command(BaseCommand):
             "skipped_no_user": 0,
             "skipped_author_not_in_org": 0,
             "skipped_already_mirrored": 0,
+            "skipped_archived": 0,
         }
 
         for span_note in notes_qs.iterator(chunk_size=batch_size):
@@ -107,12 +109,16 @@ class Command(BaseCommand):
                 continue
 
             with transaction.atomic():
-                queue_item = resolve_default_queue_item_for_source(
-                    "observation_span",
-                    span,
-                    organization,
-                    user,
-                )
+                try:
+                    queue_item = resolve_default_queue_item_for_source(
+                        "observation_span",
+                        span,
+                        organization,
+                        user,
+                    )
+                except DefaultQueueArchived:
+                    stats["skipped_archived"] += 1
+                    continue
                 if queue_item is None:
                     stats["skipped_no_scope"] += 1
                     continue
@@ -158,4 +164,7 @@ class Command(BaseCommand):
         )
         self.stdout.write(
             f"  Skipped (already mirrored):        {stats['skipped_already_mirrored']}"
+        )
+        self.stdout.write(
+            f"  Skipped (default queue archived):  {stats['skipped_archived']}"
         )
