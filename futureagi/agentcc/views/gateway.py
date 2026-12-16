@@ -1050,7 +1050,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             gateway_status = "unreachable"
             gateway_cache_enabled = None
             gateway_org_sections_enforced = None
-            gateway_operator_guardrails = []
+            gateway_operator_guardrails: list[dict[str, Any]] = []
             try:
                 client = get_gateway_client()
                 health = client.health_check()
