@@ -1459,8 +1459,10 @@ def schedule_invite_acceptance_reporting(user):
 
 def retry_pending_invite_acceptance_reporting(user):
     config = user.config if isinstance(user.config, dict) else {}
-    state = _invite_reporting_state(config)
-    if state.get("status") not in {"pending", "in_progress"}:
+    raw_state = config.get(INVITE_SIGNUP_REPORTING_KEY)
+    if not isinstance(raw_state, dict):
+        return
+    if raw_state.get("status") not in {"pending", "in_progress"}:
         return
     try:
         schedule_invite_acceptance_reporting(user)

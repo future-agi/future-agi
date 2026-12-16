@@ -324,3 +324,30 @@ class TestInviteAcceptanceReportingActivity:
         mixpanel.assert_called_once()
         invitee.refresh_from_db()
         assert invitee.config[INVITE_SIGNUP_REPORTING_KEY]["status"] == "complete"
+
+    def test_login_retry_ignores_existing_user_without_pending_outbox(
+        self, user, organization
+    ):
+        from accounts.utils import retry_pending_invite_acceptance_reporting
+
+        regular_user = User.objects.create_user(
+            email="existing-owner@example.com",
+            password=PASSWORD,
+            name="Existing Owner",
+            organization=organization,
+            is_active=True,
+            config={},
+        )
+
+        with patch("tfc.temporal.drop_in.start_activity") as start_activity:
+            retry_pending_invite_acceptance_reporting(regular_user)
+            resp = APIClient().post(
+                "/accounts/token/",
+                {"email": regular_user.email, "password": PASSWORD},
+                format="json",
+            )
+
+        assert resp.status_code == status.HTTP_200_OK, resp.data
+        assert _reporting_calls(start_activity) == []
+        regular_user.refresh_from_db()
+        assert INVITE_SIGNUP_REPORTING_KEY not in (regular_user.config or {})
