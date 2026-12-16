@@ -441,7 +441,7 @@ export default function DecisionQuestionEditor({
           onClick={() => setShowBody((v) => !v)}
           startIcon={
             <Iconify
-              icon={showBody ? "mdi:chevron-down" : "mdi:chevron-right"}
+              icon={showBody ? "solar:alt-arrow-down-linear" : "solar:alt-arrow-right-linear"}
               width={14}
             />
           }

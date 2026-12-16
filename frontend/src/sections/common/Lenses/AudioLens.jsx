@@ -381,7 +381,7 @@ export default function AudioLens({
                     data-audio-play={i}
                   >
                     <Iconify
-                      icon={playing === i ? "mdi:pause" : "mdi:play"}
+                      icon={playing === i ? "solar:pause-linear" : "solar:play-linear"}
                       width={18}
                     />
                   </IconButton>
