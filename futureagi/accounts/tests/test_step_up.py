@@ -525,7 +525,7 @@ def test_embed_reauth_stepup_paths_match_served_urls():
     ).read_text(encoding="utf-8")
     constants = dict(
         re.findall(
-            r'export\s+const\s+(STEPUP_[A-Z_]+)\s*=\s*"([^"]+)"',
+            r'export\s+const\s+(STEPUP_[A-Z_]+)\s*=\s*(?:(?:apiPath|uncontractedApiPath)\(\s*)?"([^"]+)"',
             embed_js,
         )
     )

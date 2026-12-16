@@ -115,9 +115,6 @@ describe("api surface contract", () => {
       .sort();
     expect(nonAgentcc).toEqual([
       "/accounts/omega/session-exchange/",
-      "/accounts/step-up/passkey/",
-      "/accounts/step-up/passkey/options/",
-      "/accounts/step-up/password/",
       "/model-hub/dataset-folders/",
       "/model-hub/dataset-folders/move-datasets/",
       "/model-hub/datasets/{dataset_id}/classification/",
