@@ -14080,6 +14080,40 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/model-hub/api-keys/{id}/refresh-models/": {
+      post: {
+        operationId: "model-hub_api-keys_refresh_models",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: {
+          $ref: "#/definitions/ApiKey",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/ApiKeySuccessResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/model-hub/api/model_parameters/": {
       get: {
         operationId: "model-hub_api_model_parameters_list",
@@ -82943,6 +82977,66 @@ export const OPENAPI_CONTRACT = Object.freeze({
               minLength: 1,
             },
           },
+        },
+      },
+    },
+    ApiKey: {
+      required: ["provider"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+          readOnly: true,
+        },
+        provider: {
+          title: "Provider",
+          type: "string",
+          maxLength: 50,
+          minLength: 1,
+        },
+        key: {
+          title: "Key",
+          type: "string",
+          maxLength: 2500,
+          "x-nullable": true,
+        },
+        organization: {
+          title: "Organization",
+          type: "string",
+          format: "uuid",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        masked_actual_key: {
+          title: "Masked actual key",
+          type: "string",
+          readOnly: true,
+        },
+        config_json: {
+          title: "Config json",
+          type: "object",
+          "x-nullable": true,
+        },
+        auth_failed_at: {
+          title: "Auth failed at",
+          type: "string",
+          format: "date-time",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        auth_error_class: {
+          title: "Auth error class",
+          type: "string",
+          readOnly: true,
+          minLength: 1,
+          "x-nullable": true,
+        },
+        source: {
+          title: "Source",
+          type: "string",
+          readOnly: true,
         },
       },
     },
@@ -203873,7 +203967,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "array",
           items: {
             type: "string",
-            enum: ["retry", "answer", "edit_source", "contact_support"],
+            enum: [
+              "retry",
+              "answer",
+              "edit_source",
+              "contact_support",
+              "continue",
+            ],
           },
         },
         incident_ref: {
