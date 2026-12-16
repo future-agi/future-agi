@@ -157,7 +157,7 @@ class TTSHandler(BaseModelHandler):
             sub_handler = self._get_sub_handler()
             return sub_handler.execute_sync(streaming=streaming)
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - the failure becomes this run's response
             # Expected, handled validation failure (empty messages) is user
             # misconfiguration, not a bug; it is returned as a failed
             # HandlerResponse. Downgrade only that case to warning so real TTS
@@ -199,7 +199,7 @@ class TTSHandler(BaseModelHandler):
             sub_handler = self._get_sub_handler()
             return await sub_handler.execute_async(streaming=streaming)
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - the failure becomes this run's response
             # Expected, handled validation failure (empty messages) is user
             # misconfiguration, not a bug; it is returned as a failed
             # HandlerResponse. Downgrade only that case to warning so real TTS

@@ -626,7 +626,7 @@ class BaseModelHandler(ABC):
                 num_results=self.context.num_results,
                 output_format=self.context.output_format or "string",
             )
-        except Exception as ws_error:
+        except Exception as ws_error:  # noqa: BLE001 - best-effort WebSocket error send
             self.logger.error(
                 "Failed to send WebSocket error message",
                 error_type=type(ws_error).__name__,
@@ -675,7 +675,7 @@ class BaseModelHandler(ABC):
                 num_results=self.context.num_results,
                 output_format=self.context.output_format or "string",
             )
-        except Exception as ws_error:
+        except Exception as ws_error:  # noqa: BLE001 - best-effort WebSocket error send
             self.logger.error(
                 "Failed to send WebSocket error message",
                 error_type=type(ws_error).__name__,
