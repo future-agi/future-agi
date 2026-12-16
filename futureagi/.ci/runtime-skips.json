@@ -240,16 +240,6 @@
   },
   {
     "files": {
-      "ee/usage/tests/test_billing_and_managed_tool_fixes.py": 1
-    },
-    "reason": "^Skipped:\\ could\\ not\\ import\\ 'agentcc\\.models\\.mcp_tool_call':\\ No\\ module\\ named\\ 'agentcc\\.models\\.mcp_tool_call'$",
-    "why": "Deferred managed-credits slice: agentcc.models.mcp_tool_call has not landed yet on release/2026-12-11. 1 test measured in Backend CI job 150775349404.",
-    "issue": "TH-13800",
-    "owner": "ee usage",
-    "expires": "2027-01-06"
-  },
-  {
-    "files": {
       "ee/usage/tests/test_ledger_openapi_contract.py": 1,
       "ee/usage/tests/test_managed_credit_freeze.py": 1
     },

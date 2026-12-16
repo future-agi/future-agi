@@ -7,7 +7,8 @@ from decimal import Decimal, InvalidOperation
 from typing import Any
 
 import structlog
-from django.db import DataError, transaction
+from django.db import DataError, connection, models, transaction
+from django.utils import timezone
 
 from agentcc.models import AgentccAPIKey, AgentccRequestLog, AgentccSession
 
@@ -405,16 +406,35 @@ def ingest_request_logs(logs):
     if not logs:
         return 0
 
-    # One gateway batch holds the requests of every org the gateway served,
-    # so each entry is stored, metered and alerted on under its own org.
-    batches, unresolved, quarantined, key_only = _group_by_org(logs)
-    if unresolved:
-        logger.warning("log_ingestion_skipped_no_org", log_count=unresolved)
-    if quarantined:
-        logger.warning("log_ingestion_quarantined", log_count=quarantined)
-    if key_only:
-        logger.warning("log_ingestion_key_only_batch", log_count=key_only)
-    return sum(_ingest_org_logs(org, entries) for org, entries in batches)
+    tool_calls = []
+    request_logs = []
+    for entry in logs:
+        if isinstance(entry, dict) and entry.get("kind") == "tool_call":
+            tool_calls.append(entry)
+        else:
+            request_logs.append(entry)
+
+    ingested = 0
+    if request_logs:
+        # Process request logs first so a failure on the tool-call path cannot
+        # drop request logs delivered in the same mixed webhook batch.
+        # One gateway batch holds the requests of every org the gateway served,
+        # so each entry is stored, metered and alerted on under its own org.
+        batches, unresolved, quarantined, key_only = _group_by_org(request_logs)
+        if unresolved:
+            logger.warning("log_ingestion_skipped_no_org", log_count=unresolved)
+        if quarantined:
+            logger.warning("log_ingestion_quarantined", log_count=quarantined)
+        if key_only:
+            logger.warning("log_ingestion_key_only_batch", log_count=key_only)
+        ingested += sum(_ingest_org_logs(org, entries) for org, entries in batches)
+
+    if tool_calls:
+        from agentcc.services.mcp_tool_call_ingestion import ingest as ingest_tool_calls
+
+        ingested += ingest_tool_calls(tool_calls)
+
+    return ingested
 
 
 def _save_request_logs(org, objects: list[AgentccRequestLog]) -> None:
@@ -1005,3 +1025,83 @@ def _metadata_org_id(entry):
     if not isinstance(metadata, dict):
         return ""
     return str(metadata.get("org_id") or "")
+
+
+_SHORTENED_COLUMNS = frozenset(
+    {
+        "model",
+        "provider",
+        "resolved_model",
+        "routing_strategy",
+        "app_title",
+        "app_referer",
+        "end_user",
+        "endpoint_id",
+        "upstream_provider",
+        "error_message",
+    }
+)
+
+
+def _retention_cutoff(org, now=None):
+    """Return the request-log retention cutoff for ``org``, or ``None``."""
+    from agentcc.models.org_config import AgentccOrgConfig
+
+    config = (
+        AgentccOrgConfig.no_workspace_objects.filter(
+            organization=org, is_active=True, deleted=False
+        )
+        .only("privacy")
+        .first()
+    )
+    if config is None or not isinstance(config.privacy, dict):
+        return None
+    retention = config.privacy.get("retention")
+    if not isinstance(retention, dict):
+        return None
+    days = retention.get("request_log_days")
+    if isinstance(days, float) and days.is_integer():
+        days = int(days)
+    if isinstance(days, bool) or not isinstance(days, int) or days < 1:
+        return None
+    return (now or timezone.now()) - timedelta(days=days)
+
+
+def _fit_to_columns(row):
+    """Make every value fit its column so one oversized field never drops a batch."""
+    for field in row._meta.concrete_fields:
+        value = getattr(row, field.attname)
+        if value is None or _fits(field, value):
+            continue
+        logger.warning(
+            "log_value_does_not_fit_column",
+            table=row._meta.db_table,
+            column=field.name,
+        )
+        if isinstance(field, models.CharField) and field.name in _SHORTENED_COLUMNS:
+            max_len = field.max_length or 0
+            setattr(row, field.attname, value[:max_len])
+        else:
+            setattr(row, field.attname, None if field.null else field.get_default())
+
+
+def _fits(field, value):
+    if isinstance(field, models.CharField):
+        return (
+            not isinstance(value, str)
+            or field.max_length is None
+            or len(value) <= field.max_length
+        )
+    if isinstance(field, models.IntegerField):
+        if not isinstance(value, int):
+            return True
+        low, high = connection.ops.integer_field_range(field.get_internal_type())
+        return (low is None or value >= low) and (high is None or value <= high)
+    if isinstance(field, models.DecimalField):
+        try:
+            return abs(Decimal(str(value))) < Decimal(10) ** (
+                field.max_digits - field.decimal_places
+            )
+        except InvalidOperation:
+            return False
+    return True

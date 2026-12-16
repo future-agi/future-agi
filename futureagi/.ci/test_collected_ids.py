@@ -309,6 +309,14 @@ class RuntimeSkipRulesTest(unittest.TestCase):
         "tracer/tests/test_exact_attribute_detail.py",
         "tracer/tests/test_span_attribute_null_target_grain.py",
     )
+    # ee/usage/tests/test_billing_and_managed_tool_fixes.py now imports
+    # agentcc.models.mcp_tool_call on PRs carrying AgentccToolCall, so that
+    # missing-module skip can no longer fire on CI. Its rule is gone too.
+    MCP_TOOL_CALL_PAIR = (
+        "ee/usage/tests/test_billing_and_managed_tool_fixes.py",
+        "Skipped: could not import 'agentcc.models.mcp_tool_call': "
+        "No module named 'agentcc.models.mcp_tool_call'",
+    )
     # The measurement date; rules are read as of it so these tests do not age.
     DAY = datetime.date(2026, 11, 22)
 
@@ -411,12 +419,15 @@ class RuntimeSkipRulesTest(unittest.TestCase):
         # change-discovery tests added later, plus four ready-copy source cases
         # measured on 9 Dec. Each is under an exact, ticketed,
         # owned and expiring rule.
-        # The SIDECAR files' 2 skips are left out (see SIDECAR).
+        # The SIDECAR files' 2 skips and MCP_TOOL_CALL_PAIR's 1 skip are left out.
         self.assertEqual(self.MEASURED["total"], 749)
         kept = {
             **self.MEASURED,
             "pairs": [
-                p for p in self.MEASURED["pairs"] if p["file"] not in self.SIDECAR
+                p
+                for p in self.MEASURED["pairs"]
+                if p["file"] not in self.SIDECAR
+                and (p["file"], p["reason"]) != self.MCP_TOOL_CALL_PAIR
             ],
         }
         error, report, _ = self.report(
@@ -425,7 +436,7 @@ class RuntimeSkipRulesTest(unittest.TestCase):
         self.assertIsNone(error)
         self.assertEqual(report["tests"], [])
         self.assertEqual(report["rule_problems"], [])
-        self.assertEqual(len(report["allowed"]), self.MEASURED["total"] - 2)
+        self.assertEqual(len(report["allowed"]), self.MEASURED["total"] - 3)
 
     def test_enforced_a_measured_oss_run_passes(self):
         # Every skipped test of a real merge group on 22 Nov. An oss run also
@@ -467,6 +478,9 @@ class RuntimeSkipRulesTest(unittest.TestCase):
         for path in [*self.RETIRED["files"], self.HOURLY, *self.SIDECAR]:
             with self.subTest(path=path):
                 self.assertFalse(any(path in rule["files"] for rule in rules))
+        self.assertFalse(
+            any("mcp_tool_call" in rule.get("reason", "") for rule in rules)
+        )
 
     def test_rules_are_exactly_the_measured_files_and_counts(self):
         rules = self.rules()
