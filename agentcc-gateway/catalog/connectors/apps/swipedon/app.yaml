@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "swipedon"
-version: "1.0.0"
+version: "1.0.1"
 name: "SwipedOn"
 description: "Manage office visitor kiosks, contractor inductions, staff in/out boards, and roll calls."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developer.swipedon.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.swipedon.com/"

@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "jitterbit"
-version: "1.0.0"
+version: "1.0.1"
 name: "Jitterbit"
 description: "Harmony integration platform orchestrating operations, agents, and API proxies."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.jitterbit.com"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.jitterbit.com"

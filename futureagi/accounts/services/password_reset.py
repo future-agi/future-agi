@@ -76,20 +76,27 @@ def signs_in_with_sso(user) -> bool:
 
 
 def _answered_since(user, requested_at: datetime) -> bool:
-    """Whether a link minted after the request already answers it.
+    """Whether a delivered link minted after the request already answers it.
 
     A link withdrawn because its email failed is soft-deleted, so the default
-    manager leaves it out. A link that was delivered and then used still counts.
+    manager leaves it out. A link minted for async delivery carries no
+    ``last_used_at`` until the email send succeeds, so an attempt that dies
+    after commit never blocks its retry. A link that was delivered and then
+    used still counts.
     """
     return AuthToken.objects.filter(
         user_id=user.pk,
         auth_origin=PASSWORD_RESET_ORIGIN,
         created_at__gt=requested_at,
+        last_used_at__isnull=False,
     ).exists()
 
 
 def issue_password_reset(
-    email: str, requested_at: datetime | None = None
+    email: str,
+    requested_at: datetime | None = None,
+    *,
+    delivered: bool = True,
 ) -> IssuedLink | None:
     """Mint a reset link, retiring the account's older links.
 
@@ -115,7 +122,7 @@ def issue_password_reset(
                 user=user,
                 auth_type=AuthTokenType.ACCESS.value,
                 is_active=True,
-                last_used_at=timezone.now(),
+                last_used_at=timezone.now() if delivered else None,
                 auth_origin=PASSWORD_RESET_ORIGIN,
             )
             token = generate_encrypted_message(
@@ -142,6 +149,11 @@ def issue_password_reset(
     return link
 
 
+def _mark_delivered(link: IssuedLink) -> None:
+    """Record that a reset link's email was sent so it is valid and answers retries."""
+    AuthToken.objects.filter(pk=link.link_id).update(last_used_at=timezone.now())
+
+
 def _withdraw(link: IssuedLink) -> None:
     """Withdraw a link whose email failed, so a retry of its request mints another."""
     try:
@@ -149,7 +161,8 @@ def _withdraw(link: IssuedLink) -> None:
             is_active=False, deleted=True, deleted_at=timezone.now()
         )
     except (DatabaseError, InterfaceError):
-        # The link then still answers its request, and a retry sends nothing.
+        # The link still has last_used_at=None, so it cannot be used and a
+        # retry will retire it and send a fresh link.
         logger.warning(_EMAIL_FAILED, reason="database")
 
 
@@ -176,8 +189,11 @@ def send_password_reset_email(email: str, requested_at: str) -> None:
             "Password reset email delivery is not configured.", non_retryable=True
         )
     link = None
+    delivered = False
     try:
-        link = issue_password_reset(email, datetime.fromisoformat(requested_at))
+        link = issue_password_reset(
+            email, datetime.fromisoformat(requested_at), delivered=False
+        )
         if link is None:
             return
         email_helper(
@@ -191,10 +207,12 @@ def send_password_reset_email(email: str, requested_at: str) -> None:
             },
             [email],
         )
+        _mark_delivered(link)
+        delivered = True
     except Exception as exc:  # noqa: BLE001 - activity boundary; cause can quote email
         # Only a fixed reason class and a fixed message leave this activity.
         stage = "other" if link is None else "mail_provider"
         logger.warning(_EMAIL_FAILED, reason=_failure_reason(exc, stage))
-        if link is not None:
+        if link is not None and not delivered:
             _withdraw(link)
         raise PasswordResetUnavailable(_UNAVAILABLE) from None
