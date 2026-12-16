@@ -4093,7 +4093,7 @@ def _user_id_label_case(end_user_ids):
     the DISTINCT non-null ``end_user_id``s reachable from the queryset's spans —
     bounded by enduser count, NOT by trace/session count, so the resulting CASE
     stays small even on a million-row span scan. The labels are fetched from CH
-    ``end_users_dict`` in ONE batched ``dictGet`` and folded into
+    ``end_users`` in ONE batched lookup and folded into
     ``When(end_user_id=eu, then=Value(label))`` arms.
 
     Used INSIDE a correlated ``Subquery`` over the spans (``.annotate(...)
