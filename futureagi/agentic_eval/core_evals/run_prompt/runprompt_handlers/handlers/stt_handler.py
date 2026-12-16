@@ -7,7 +7,7 @@ Supports:
 """
 
 import time
-from typing import Any, Dict
+from typing import Any
 
 import litellm
 import structlog
@@ -39,7 +39,7 @@ class StandardSTTHandler(BaseModelHandler):
     - Response formatting with usage metadata
     """
 
-    def _execute_transcription(self, api_key: str) -> tuple[str, Dict[str, Any]]:
+    def _execute_transcription(self, api_key: Any) -> tuple[str, dict[str, Any]]:
         """
         Execute STT transcription via litellm.transcription().
 
