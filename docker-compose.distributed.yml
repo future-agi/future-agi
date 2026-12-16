@@ -685,6 +685,9 @@ services:
         required: false
     environment:
       <<: *backend-env
+      # Serving does not call code-executor; clear inherited token from
+      # *backend-env and .env so it is not exposed to the serving container.
+      CODE_EXECUTOR_API_TOKEN: ""
     depends_on:
       - backend
     restart: unless-stopped

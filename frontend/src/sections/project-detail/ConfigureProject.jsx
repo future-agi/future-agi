@@ -318,7 +318,11 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
                   hide inputs and outputs replaces their content with [hidden].
                 </Typography>
                 <ShowComponent condition={watchPiiRedactionMode !== "hide_io"}>
-                  <CustomPiiRulesField control={control} errors={errors} />
+                  <CustomPiiRulesField
+                    control={control}
+                    errors={errors}
+                    disabled={!canEdit}
+                  />
                 </ShowComponent>
               </Box>
               <FormTextFieldV2
@@ -570,5 +574,5 @@ export function getSamplingRatePercent(projectDetail, module) {
   if (projectDetail == null) {
     return module === "observe" ? 0 : undefined;
   }
-  return projectDetail.sampling_rate * 100;
+  return Math.round(projectDetail.sampling_rate * 10000) / 100;
 }

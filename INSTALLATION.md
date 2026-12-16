@@ -35,6 +35,7 @@ If you just want to try it on your laptop, jump to [Quick start](#quick-start).
   - [Ports reference](#ports-reference)
 - [Telemetry and outbound connections](#telemetry-and-outbound-connections)
 - [Services and what they do](#services-and-what-they-do)
+- [Sandboxes on Omega EE (optional)](#sandboxes-on-omega-ee-optional)
 - [Configuring LLM providers](#configuring-llm-providers)
 - [Email](#email)
 - [Upgrading](#upgrading)
@@ -145,6 +146,39 @@ printf '%s\n' "$PASSWORD" | docker compose exec -T app python manage.py create_u
 ```
 
 On Helm: `kubectl -n futureagi exec -it deploy/futureagi-backend -c backend -- python manage.py create_user`.
+
+#### Bootstrap a rollout operator without SQL or `manage.py shell`
+
+Under `ENV_TYPE=production` and `NO_STARTUP_DB_MUTATIONS=true`, interactive
+`manage.py shell` is refused, except for the self-hosted break-glass recovery
+shell described below. Use the management commands
+`create_user` (records an audit entry for `--staff`/`--superuser` grants)
+and `omega_rollout` (records rollout audit entries) instead (no direct SQL needed):
+
+```bash
+# 1. Create an active superuser approver and a rollout operator account:
+printf '%s\n' "$APPROVER_PASS" | docker compose exec -T app python manage.py create_user \
+  --email approver@example.com --name "Approver" --superuser
+printf '%s\n' "$OPERATOR_PASS" | docker compose exec -T app python manage.py create_user \
+  --email operator@example.com --name "Operator"
+
+# 2. Grant rollout-operator permission (names an approving superuser via --by != --email; recorded as supplied, not independently verified):
+docker compose exec -T app python manage.py omega_rollout grant-operator \
+  --email operator@example.com --by approver@example.com --reason "initial rollout operator"
+
+# 3. Inspect rollout state or change admission:
+docker compose exec -T app python manage.py omega_rollout status
+docker compose exec -T app python manage.py omega_rollout allow all \
+  --org <org-uuid> --cohort staff --actor operator@example.com --reason "self-host admission"
+```
+
+If you need a break-glass self-hosted recovery shell under `ENV_TYPE=production` (never allowed on Cloud and never configured on running app/worker services):
+
+```bash
+docker compose exec -T -e NO_STARTUP_DB_MUTATIONS=false -e ALLOW_OPERATOR_SHELL=true app python manage.py shell
+```
+
+> **Security warning (`--staff` & `ADMIN_REQUIRE_2FA`):** `--staff` grants Django admin and SOS user-impersonation access (`is_staff=True`). Reserve `--staff` strictly for break-glass/support operators rather than ordinary rollout operators, and set `ADMIN_REQUIRE_2FA=true` in production so every privileged admin/staff session requires two-factor authentication.
 
 ### Reset a password
 
@@ -1038,6 +1072,53 @@ The one-shot jobs (`postgres-schema-bootstrap`, `clickhouse-native-bootstrap`,
 `peerdb-init` and four for the catalog) set up the schema, the mirrors and the
 catalog, then exit. `metrics-schema-bootstrap` changes nothing unless
 `METRICS_ENABLED=1` is set in `.env`.
+
+---
+
+## Sandboxes on Omega EE (optional)
+
+The Omega **Sandboxes** product runs on Omega EE, Future AGI's separate agent
+platform (a separate deployment, not in this repository), which this install
+reaches through the Omega gateway
+([services/omega-gateway/README.md](services/omega-gateway/README.md)). An
+organization can create a sandbox only when both of these are on:
+
+1. **Future AGI admits the organization to `sandboxes`.** Self-hosted installs
+   admit new organizations to the Omega products by default, after migrations
+   and when the first owner is created; set `OMEGA_SELFHOST_DEFAULT_ADMIT=false`
+   to opt out. On hosted Future AGI, `sandboxes` stays withheld from every
+   organization until the release declares `hosted_sandboxes` in Future AGI's
+   own `OMEGA_RELEASED_PARTS`. A rollout operator changes one organization with
+   `omega_rollout` (`allow` or `deny`; run it in `app` for Standalone, `backend`
+   for Distributed), and a superuser makes someone an operator first:
+
+   ```bash
+   docker compose exec app python manage.py omega_rollout grant-operator \
+     --email <operator@example.com> --by <superuser@example.com> --reason "<why>"
+   docker compose exec app python manage.py omega_rollout allow sandboxes \
+     --org <org-uuid> --cohort staff --actor <operator@example.com> --reason "<why>"
+   ```
+
+   `allow` defaults to `--cohort partner`, which admits nothing until the
+   product reaches stage `S1`; `--cohort staff` admits from `S0`.
+
+2. **Omega EE has its sandbox runtime on.** Admitting `sandboxes` in Future AGI
+   does not turn it on. EE decides by its own rule, and until it is on EE
+   refuses every sandbox call with `sandboxes_unavailable`:
+   - **Single node:** run Omega EE with the `selfhost` profile
+     (`OMEGA_RELEASE_PROFILE=selfhost`) or a local container binding
+     (`OMEGA_CONTAINER_SANDBOX=1` or `OMEGA_WORKSPACE_SANDBOX_ALLOW_LOCAL=1`),
+     with `OMEGA_WORKSPACE_SANDBOXES=1`. No `OMEGA_RELEASED_PARTS=hosted_sandboxes`
+     declaration is needed on a single node.
+   - **Two machines (a dedicated sandbox host):** declare
+     `OMEGA_RELEASED_PARTS=hosted_sandboxes` on **both** the Console daemon and
+     the sandbox-host daemon (the sandbox host runs under EE's hosted profile),
+     then follow Omega EE `docs/sandboxes/SECOND-MACHINE.md` for the sandbox-host
+     role, TLS, the CA (`OMEGA_WORKSPACE_SANDBOX_REMOTE_CA_FILE`), the remote
+     host URL (`OMEGA_WORKSPACE_SANDBOX_REMOTE_HOST`) and the Console daemon's
+     key (`OMEGA_WORKSPACE_SANDBOX_REMOTE_KEY_FILE`).
+
+`futureagi/omega_rollout/readiness.py` states the same rule.
 
 ---
 

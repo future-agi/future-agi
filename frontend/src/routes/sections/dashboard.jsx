@@ -21,6 +21,7 @@ import lazyWithRetry from "src/utils/lazyWithRetry";
 import CapabilityGate from "src/components/capability-gate";
 import { CAPABILITY } from "src/hooks/useCapabilities";
 import { paths } from "src/routes/paths";
+import { omegaDashboardRoutes, omegaSettingsRoutes } from "./omega";
 import InsightsHubGate from "src/sections/insights-hub/InsightsHubGate";
 import InsightsHubLanding from "src/sections/insights-hub/InsightsHubLanding";
 import { HUB_TABS } from "src/sections/insights-hub/insightsHubLinks";
@@ -42,6 +43,9 @@ const ExperimentData = lazyWithRetry(
 );
 const ExperimentSummary = lazyWithRetry(
   () => import("src/pages/dashboard/Develop/ExperimentSummary"),
+);
+const TaskCompare = lazyWithRetry(
+  () => import("src/pages/dashboard/Develop/TaskCompare"),
 );
 const EditSyntheticDataDrawer = lazyWithRetry(
   () =>
@@ -650,7 +654,7 @@ const DashboardRoutes = () => {
 export const dashboardRoutes = (
   user,
   workspaceRole,
-  { isCloud = false } = {},
+  { isCloud = false, omega } = {},
 ) => {
   const userOrgRole = user?.organization_role;
   const userDefaultWsRole = user?.default_workspace_role;
@@ -1361,6 +1365,10 @@ export const dashboardRoutes = (
         },
 
         {
+          path: ":dataset/compare/tasks",
+          element: <TaskCompare />,
+        },
+        {
           path: ":dataset",
           element: <DevelopDetail />,
           children: [
@@ -1883,8 +1891,9 @@ export const dashboardRoutes = (
     {
       path: "settings",
       element: <SettingsLayout />,
-      children: settingsRoute,
+      children: [...settingsRoute, ...omegaSettingsRoutes(omega)],
     },
+    ...omegaDashboardRoutes(omega),
     {
       path: "gateway",
       element: <GatewayProvider />,

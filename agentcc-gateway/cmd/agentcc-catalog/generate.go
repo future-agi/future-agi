@@ -18,10 +18,23 @@ import (
 
 // Paths under the catalog directory.
 const (
-	distDir    = "dist"
-	bundlePath = "dist/catalog.json"
-	emitDir    = "dist/emit"
+	distDir      = "dist"
+	bundlePath   = "dist/catalog.json"
+	bundleGzPath = "dist/catalog.json.gz"
+	emitDir      = "dist/emit"
 )
+
+// activeBundlePath returns dist/catalog.json.gz when the repository ships the
+// compressed bundle without an uncompressed dist/catalog.json beside it.
+func activeBundlePath(fsys fs.FS) string {
+	if _, err := fs.Stat(fsys, bundlePath); err == nil {
+		return bundlePath
+	}
+	if _, err := fs.Stat(fsys, bundleGzPath); err == nil {
+		return bundleGzPath
+	}
+	return bundlePath
+}
 
 // djangoReadme is the hand-written file beside the Django copy.
 const djangoReadme = "README.md"
@@ -32,6 +45,7 @@ const djangoReadme = "README.md"
 // build's report.
 type outputs struct {
 	bundle     *bundle.Bundle
+	bundleKey  string
 	files      map[string][]byte
 	ossLeftOut []emit.OSSLeftOut
 	// serverJSONLeftOut is what emit/server-json leaves out.
@@ -40,7 +54,8 @@ type outputs struct {
 
 // sources loads the catalog's records and runs every check a record must
 // pass before anything is generated: the schema and L0 (manifest.LoadDir),
-// L1, the open-data rule, and no price overlay anywhere in the catalog.
+// L1, the open-data rule, the shared vendor MCP endpoint lint, and no price
+// overlay anywhere in the catalog.
 func sources(fsys fs.FS) (*manifest.Catalog, error) {
 	return sourcesAllowing(fsys, false)
 }
@@ -59,6 +74,9 @@ func sourcesAllowing(fsys fs.FS, allowTest bool) (*manifest.Catalog, error) {
 	}
 	if err := manifest.CheckPublic(cat); err != nil {
 		return nil, err
+	}
+	if err := manifest.CheckSharedMCPURLs(cat); err != nil {
+		return nil, fmt.Errorf("the catalog lists one vendor MCP endpoint under several apps:\n%w", err)
 	}
 	if testOnly := manifest.TestOnly(cat); len(testOnly) > 0 && !allowTest {
 		return nil, fmt.Errorf("the catalog holds test-only records (%s): they never enter the repository's catalog or its bundle; "+
@@ -91,13 +109,14 @@ func noOverlay(fsys fs.FS, where string) error {
 // published bundle, and its records as a catalog; both nil when there is
 // none.
 func lastBundle(fsys fs.FS) (*bundle.Bundle, *manifest.Catalog, error) {
-	prev, err := bundle.ReadFile(fsys, bundlePath)
+	bp := activeBundlePath(fsys)
+	prev, err := bundle.ReadFile(fsys, bp)
 	if err != nil || prev == nil {
 		return nil, nil, err
 	}
 	cat, err := prev.Catalog()
 	if err != nil {
-		return nil, nil, fmt.Errorf("%s, the last published bundle, is not valid: %w", bundlePath, err)
+		return nil, nil, fmt.Errorf("%s, the last published bundle, is not valid: %w", bp, err)
 	}
 	return prev, cat, nil
 }
@@ -140,13 +159,21 @@ func generate(fsys fs.FS, allowTest bool, date time.Time, commit func() (string,
 	if err != nil {
 		return nil, err
 	}
+	bp := activeBundlePath(fsys)
+	bundleBytes := data
+	if bp == bundleGzPath {
+		bundleBytes, err = bundle.GzipDeterministic(data)
+		if err != nil {
+			return nil, err
+		}
+	}
 	leftOut := emit.OSSLeftOutServers(cat)
 	sjLeftOut := emit.ServerJSONLeftOutServers(cat)
-	files := map[string][]byte{bundlePath: data, distReadmePath: distReadme(b, leftOut, sjLeftOut)}
+	files := map[string][]byte{bp: bundleBytes, distReadmePath: distReadme(b, leftOut, sjLeftOut)}
 	for p, data := range emitted {
 		files[emitDir+"/"+p] = data
 	}
-	return &outputs{bundle: b, files: files, ossLeftOut: leftOut, serverJSONLeftOut: sjLeftOut}, nil
+	return &outputs{bundle: b, bundleKey: bp, files: files, ossLeftOut: leftOut, serverJSONLeftOut: sjLeftOut}, nil
 }
 
 // sourcesOnlyMeta names no real bundle: checkSourcesOnly runs the emitters
@@ -197,10 +224,11 @@ func check(catalogDir, djangoCopy string, allowTest bool) error {
 	fsys := os.DirFS(catalogDir)
 	out, err := generate(fsys, allowTest, time.Time{}, func() (string, error) { return "", errStale })
 	if errors.Is(err, errStale) {
-		if _, statErr := fs.Stat(fsys, bundlePath); errors.Is(statErr, fs.ErrNotExist) {
-			return fmt.Errorf("%s is missing: run go run ./cmd/agentcc-catalog build", filepath.Join(catalogDir, bundlePath))
+		bp := activeBundlePath(fsys)
+		if _, statErr := fs.Stat(fsys, bp); errors.Is(statErr, fs.ErrNotExist) {
+			return fmt.Errorf("%s is missing: run go run ./cmd/agentcc-catalog build", filepath.Join(catalogDir, bp))
 		}
-		return fmt.Errorf("%s is stale: %w", filepath.Join(catalogDir, bundlePath), err)
+		return fmt.Errorf("%s is stale: %w", filepath.Join(catalogDir, bp), err)
 	}
 	if err != nil {
 		return err
@@ -227,7 +255,7 @@ func check(catalogDir, djangoCopy string, allowTest bool) error {
 		}
 	}
 	if djangoCopy != "" {
-		problems = append(problems, checkDjangoCopy(djangoCopy, out.files[bundlePath])...)
+		problems = append(problems, checkDjangoCopy(djangoCopy, out.files[out.bundleKey])...)
 	}
 	if len(problems) > 0 {
 		return fmt.Errorf("the generated files are out of date (run: go run ./cmd/agentcc-catalog build):\n  %s", strings.Join(problems, "\n  "))
@@ -292,7 +320,7 @@ func write(catalogDir, djangoCopy string, out *outputs) error {
 		return err
 	}
 	if djangoCopy != "" {
-		return writeFile(djangoCopy, out.files[bundlePath])
+		return writeFile(djangoCopy, out.files[out.bundleKey])
 	}
 	return nil
 }
