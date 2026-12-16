@@ -100,19 +100,16 @@ const TracesDrawer = ({
     ],
     queryFn: ({ pageParam }) => {
       if (!contextInScope) throw new Error("Session list workspace changed");
-      return readQuery(
-        endpoints.project.traceSessionQuery(activeSessionId),
-        {
-          params: {
-            page_number: pageParam,
-            page_size: 10,
-            ...(userIdForUserMode ? { user_id: userIdForUserMode } : {}),
-            ...(navigationContext !== undefined
-              ? { navigation_context: JSON.stringify(navigationContext) }
-              : {}),
-          },
+      return readQuery(endpoints.project.traceSessionQuery(activeSessionId), {
+        params: {
+          page_number: pageParam,
+          page_size: 10,
+          ...(userIdForUserMode ? { user_id: userIdForUserMode } : {}),
+          ...(navigationContext !== undefined
+            ? { navigation_context: JSON.stringify(navigationContext) }
+            : {}),
         },
-      );
+      });
     },
     getNextPageParam: (page, _, pageParams) => {
       return page.data?.result?.next ? pageParams + 1 : null;
@@ -140,9 +137,7 @@ const TracesDrawer = ({
   // Derived, so a close or a session change hides it at once, even before a
   // cancelled run's last page settles.
   const loadingAll =
-    open &&
-    loadAllShown !== null &&
-    loadAllShown.sessionId === activeSessionId;
+    open && loadAllShown !== null && loadAllShown.sessionId === activeSessionId;
   const stopLoadAll = () => {
     loadAllRun.current += 1;
     setLoadAllShown(null);
@@ -512,7 +507,8 @@ const TracesDrawer = ({
               aria-label="session drawer tabs"
               textColor="primary"
               indicatorColor="primary"
-              sx={{ boxShadow: "none",
+              sx={{
+                boxShadow: "none",
                 "& .MuiTab-root": {
                   paddingX: 1.75,
                 },

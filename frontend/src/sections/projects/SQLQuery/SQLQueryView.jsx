@@ -824,7 +824,9 @@ export default function SQLQueryView() {
                 aria-keyshortcuts={
                   shortcut === "⌘" ? "Meta+Enter" : "Control+Enter"
                 }
-                disabled={busy || !catalog || executionUnavailable || !sql.trim()}
+                disabled={
+                  busy || !catalog || executionUnavailable || !sql.trim()
+                }
               >
                 Run query
               </Button>
