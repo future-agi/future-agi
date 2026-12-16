@@ -213,6 +213,17 @@ function renderWorkspace(entry, cachedJob) {
   return { ...rendered, client };
 }
 
+// Mirror socket invalidation without waiting for fallback polling.
+async function pushJobUpdate(client, update) {
+  getHarnessJob.mockResolvedValue(update);
+  await act(async () => {
+    await client.invalidateQueries({
+      queryKey: ["harness-job", update.job.job_id],
+    });
+    if (vi.isFakeTimers()) await vi.advanceTimersByTimeAsync(0);
+  });
+}
+
 const seedClientEnv = (env, envState) =>
   useEnvironmentsStore.setState({
     workspaceEnvs: { [env.id]: env },
@@ -2152,16 +2163,6 @@ describe("EnvironmentWorkspace route shell", () => {
     expect(screen.queryByText(/The build is running\./)).toBeNull();
   });
 
-  // Mirror socket invalidation without waiting for fallback polling.
-  async function pushJobUpdate(client, job) {
-    getHarnessJob.mockResolvedValue(job);
-    await act(async () => {
-      await client.invalidateQueries({
-        queryKey: ["harness-job", "job-build"],
-      });
-    });
-  }
-
   it("keeps the build strip through the release checks", async () => {
     getHarnessJob.mockResolvedValue({
       ...BUILDING_JOB,
@@ -2219,7 +2220,9 @@ describe("EnvironmentWorkspace route shell", () => {
     });
     await waitFor(() =>
       expect(
-        screen.getByRole("button", { name: /Run simulation/ }),
+        screen
+          .getAllByRole("button", { name: /Run simulation/ })
+          .find((button) => button.getAttribute("aria-haspopup") === "menu"),
       ).toBeEnabled(),
     );
     expect(screen.queryByTestId("build-strip")).toBeNull();
@@ -2539,14 +2542,15 @@ describe("EnvironmentWorkspace unsaved changes", () => {
         ...VERSIONED,
         conversation: conversationIn("responding"),
       });
-      renderWorkspace("/dashboard/simulate/environments/job-done");
+      const { client } = renderWorkspace(
+        "/dashboard/simulate/environments/job-done",
+      );
       await waitFor(async () => expect(await saveButton()).toBeDisabled());
 
-      getHarnessJob.mockResolvedValue({
+      await pushJobUpdate(client, {
         ...VERSIONED,
         conversation: questionIn(),
       });
-      await act(() => vi.advanceTimersByTimeAsync(2000));
       expect(
         (await screen.findAllByText("How strict?")).length,
       ).toBeGreaterThan(0);
@@ -2566,15 +2570,16 @@ describe("EnvironmentWorkspace unsaved changes", () => {
         ...VERSIONED,
         conversation: questionIn(),
       });
-      renderWorkspace("/dashboard/simulate/environments/job-done");
+      const { client } = renderWorkspace(
+        "/dashboard/simulate/environments/job-done",
+      );
       await waitFor(async () => expect(await saveButton()).toBeEnabled());
 
       // The turn completes with its question still unanswered.
-      getHarnessJob.mockResolvedValue({
+      await pushJobUpdate(client, {
         ...VERSIONED,
         conversation: pausedOn("completed"),
       });
-      await act(() => vi.advanceTimersByTimeAsync(2000));
       await waitFor(async () => expect(await saveButton()).toBeDisabled());
       const reads = draftReads();
 
@@ -2593,15 +2598,16 @@ describe("EnvironmentWorkspace unsaved changes", () => {
         ...VERSIONED,
         conversation: conversationIn("responding"),
       });
-      renderWorkspace("/dashboard/simulate/environments/job-done");
+      const { client } = renderWorkspace(
+        "/dashboard/simulate/environments/job-done",
+      );
       await waitFor(async () => expect(await saveButton()).toBeDisabled());
 
       // The turn ends: chat is idle, but its save may still be landing.
-      getHarnessJob.mockResolvedValue({
+      await pushJobUpdate(client, {
         ...VERSIONED,
         conversation: conversationIn("idle"),
       });
-      await act(() => vi.advanceTimersByTimeAsync(2000));
       await waitFor(() =>
         expect(getHarnessJob.mock.results.length).toBeGreaterThan(1),
       );
@@ -2623,17 +2629,18 @@ describe("EnvironmentWorkspace unsaved changes", () => {
           messages: [command("delivered"), asked, reply("delivered")],
         }),
       });
-      renderWorkspace("/dashboard/simulate/environments/job-done");
+      const { client } = renderWorkspace(
+        "/dashboard/simulate/environments/job-done",
+      );
       await waitFor(async () => expect(await saveButton()).toBeDisabled());
 
       // The turn took the answer mid-turn, so it is never marked completed.
-      getHarnessJob.mockResolvedValue({
+      await pushJobUpdate(client, {
         ...VERSIONED,
         conversation: conversationIn("warm_idle", {
           messages: [command("completed"), asked, reply("delivered")],
         }),
       });
-      await act(() => vi.advanceTimersByTimeAsync(2000));
       await waitFor(() =>
         expect(getHarnessJob.mock.results.length).toBeGreaterThan(1),
       );
