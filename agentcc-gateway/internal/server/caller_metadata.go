@@ -324,7 +324,8 @@ var reservedMetadataKeys = setOf(
 	// Routing evidence; several come back as x-agentcc-* response headers.
 	metaModelAliasRequested,                        // the gateway's record of an omega alias (applyAgentContext)
 	metaRoutingOptions, metaUpstreamProviderObject, // Gateway-written routing evidence
-	metaSourceChoice, // The auto pool's managed source choice
+	metaSourceChoice,      // The auto pool's managed source choice
+	metaQueuedOrgProvider, // Pinned org provider selected before async enqueue
 	"routing_strategy", "routing_strategy_applied", "routing_rule", "routing_variant",
 	"provider_locked", "provider_lock_target", "race_winner",
 	"complexity_tier", "complexity_score", "complexity_source", "complexity_provider",

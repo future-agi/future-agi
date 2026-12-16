@@ -20,12 +20,13 @@ import (
 // Supports dual-layer: L1 exact match + L2 semantic similarity.
 // Supports pluggable backends via cache.Backend and cache.SemanticBackend interfaces.
 type Plugin struct {
-	store         cache.Backend
-	semanticStore cache.SemanticBackend
-	edgeHandler   *EdgeCacheHandler
-	defaultTTL    time.Duration
-	tenantStore   *tenant.Store // nil-safe; bypasses caching for selected key policies
-	keyPolicies   KeyPolicySelection
+	store                cache.Backend
+	semanticStore        cache.SemanticBackend
+	edgeHandler          *EdgeCacheHandler
+	defaultTTL           time.Duration
+	tenantStore          *tenant.Store // nil-safe; bypasses caching for selected key policies
+	keyPolicies          KeyPolicySelection
+	hitPermissionChecker HitPermissionChecker
 }
 
 // KeyPolicySelection answers, for a request, whether the guardrails select
@@ -101,7 +102,7 @@ func (p *Plugin) IsPostCommit() bool { return true }
 // sets HeaderCacheStatus on every request it does not refuse. The internal
 // cache_status values are unchanged: the pipeline's cache-hit skip and the
 // cost, otel and prometheus plugins read them.
-func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pipeline.PluginResult {
+func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) pipeline.PluginResult {
 	// Outputs are authoritative, not caller metadata or state from an earlier
 	// invocation. In particular, a bypass must leave no key eligible for store.
 	clearCacheMetadata(rc)
@@ -189,10 +190,16 @@ func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pi
 	// The ETag covers the stored entry, so a refill under the same key does not
 	// revalidate a worker's older body.
 	stored, storedOK := p.store.Get(key)
+	if storedOK {
+		servedModel, servedProvider := extractServedOrigin(stored)
+		if !p.servedOriginAllowed(ctx, rc, servedModel, servedProvider) {
+			storedOK = false
+		}
+	}
 	if storedOK && p.edgeHandler != nil && p.edgeHandler.IsEnabled() && rc.Metadata["async_request"] != "true" && p.edgeHandler.IsEligible(rc) {
 		if ifNoneMatch, ok := rc.Metadata["if_none_match"]; ok {
 			if p.edgeHandler.CheckConditional(rc, ifNoneMatch, stored) {
-				resp := restoreCarriage(rc, cacheResponse(rc, stored))
+				resp := stripServedOrigin(restoreCarriage(rc, cacheResponse(rc, stored)))
 				rc.Response = resp
 				rc.Flags.CacheHit = true
 				setStatus(rc, "hit_conditional")
@@ -206,7 +213,7 @@ func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pi
 
 	// L1: Check exact-match cache.
 	if storedOK {
-		resp := restoreCarriage(rc, cacheResponse(rc, stored))
+		resp := stripServedOrigin(restoreCarriage(rc, cacheResponse(rc, stored)))
 		rc.Response = resp
 		rc.Flags.CacheHit = true
 		setStatus(rc, "hit_exact")
@@ -228,21 +235,24 @@ func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pi
 		if text != "" {
 			vec := cache.Vectorize(text, p.semanticStore.Dims())
 			if result := p.semanticStore.Search(scope, vec, rc.Metadata["cache_semantic_partition"]); result != nil {
-				resp := restoreCarriage(rc, cacheResponse(rc, result.Response))
-				rc.Response = resp
-				rc.Flags.CacheHit = true
-				setStatus(rc, "hit_semantic")
-				rc.Metadata["cost"] = "0.000000"
-				rc.Metadata["cost_source"] = "cache_hit"
-				rc.Metadata["cache_similarity"] = strconv.FormatFloat(result.Similarity, 'f', 4, 64)
+				servedModel, servedProvider := extractServedOrigin(result.Response)
+				if p.servedOriginAllowed(ctx, rc, servedModel, servedProvider) {
+					resp := stripServedOrigin(restoreCarriage(rc, cacheResponse(rc, result.Response)))
+					rc.Response = resp
+					rc.Flags.CacheHit = true
+					setStatus(rc, "hit_semantic")
+					rc.Metadata["cost"] = "0.000000"
+					rc.Metadata["cost_source"] = "cache_hit"
+					rc.Metadata["cache_similarity"] = strconv.FormatFloat(result.Similarity, 'f', 4, 64)
 
-				// No ETag: this entry was stored under another request's key,
-				// so it must not be revalidated against this request's key.
-				if p.edgeHandler != nil {
-					p.edgeHandler.SetHeaders(rc, "HIT", nil)
+					// No ETag: this entry was stored under another request's key,
+					// so it must not be revalidated against this request's key.
+					if p.edgeHandler != nil {
+						p.edgeHandler.SetHeaders(rc, "HIT", nil)
+					}
+
+					return pipeline.ResultShortCircuit(resp)
 				}
-
-				return pipeline.ResultShortCircuit(resp)
 			}
 		}
 	}
@@ -309,7 +319,7 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 	// ProcessRequest validated the headers before it set the key.
 	controls, _ := parseControls(rc)
 	ttl := p.resolveTTL(rc, controls)
-	resp := withCarriage(cacheResponse(rc, rc.Response), rc.ChatRoute)
+	resp := withServedOrigin(withCarriage(cacheResponse(rc, rc.Response), rc.ChatRoute), servedModelFor(rc, rc.Response), rc.Provider)
 	p.store.Set(key, resp, ttl)
 
 	// Also store in semantic cache (L2), except for agent traffic and
