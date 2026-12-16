@@ -428,6 +428,51 @@ class TestAuthBridge:
         assert api_key.workspace_id is None
 
     @patch("agentcc.services.auth_bridge.get_gateway_client")
+    def test_provision_key_refuses_a_key_stored_in_a_deleted_workspace(
+        self, mock_get_client, organization, workspace, user, db
+    ):
+        """A key stored in a workspace that a delete has already deactivated is
+        marked revoked locally and revoked on the gateway, and the create fails."""
+        deleted_workspace = Workspace.objects.create(
+            name="Deleted Workspace",
+            organization=organization,
+            is_default=False,
+            is_active=False,
+            created_by=user,
+        )
+        mock_client = MagicMock()
+        mock_client.create_key.return_value = {
+            "id": "gw-late-key-id",
+            "key": "pk-late-raw-key-123",
+            "key_prefix": "pk-late",
+            "name": "late-key",
+            "owner": "test",
+            "status": "active",
+            "models": [],
+            "providers": [],
+            "created_at": "2026-02-23T00:00:00Z",
+        }
+        mock_get_client.return_value = mock_client
+        set_workspace_context(
+            workspace=deleted_workspace,
+            organization=organization,
+            user=user,
+        )
+
+        with pytest.raises(auth_bridge.GatewayKeyWorkspaceDeleted):
+            auth_bridge.provision_key(
+                name="late-key",
+                owner="test",
+                user=user,
+                organization=organization,
+            )
+
+        mock_client.revoke_key.assert_called_once_with("gw-late-key-id")
+        stored = AgentccAPIKey.no_workspace_objects.get(gateway_key_id="gw-late-key-id")
+        assert stored.workspace_id == deleted_workspace.id
+        assert stored.status == AgentccAPIKey.REVOKED
+
+    @patch("agentcc.services.auth_bridge.get_gateway_client")
     def test_revoke_key(self, mock_get_client, organization, workspace):
         key = AgentccAPIKey.objects.create(
             gateway_key_id="gw-to-revoke",

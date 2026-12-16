@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "preqin"
-version: "1.0.0"
+version: "1.0.1"
 name: "Preqin"
 description: "Alternative assets intelligence API covering private equity, private debt, hedge funds, and LPs."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.preqin.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.preqin.com/"

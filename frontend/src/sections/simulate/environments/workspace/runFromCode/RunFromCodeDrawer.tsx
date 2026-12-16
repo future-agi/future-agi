@@ -17,10 +17,10 @@ import CodeBlock from "src/components/code-block";
 import { useSimulationRunPolicy } from "src/api/simulate-environments/runPolicy";
 import {
   mintRlTrainerKey,
-  useRlAccess,
+  rlTrainerKeyName,
   type MintedRlTrainerKey,
-  type RlAccessResponse,
 } from "src/api/simulate-environments/rlAccess";
+import { useRlAccess, type RlAccess } from "src/api/rl-training/rlAccess";
 import { CAPABILITY, useFeatureAllowed } from "src/hooks/useCapabilities";
 import { useSdkUrls } from "src/hooks/useSdkUrls";
 import { paths } from "src/routes/paths";
@@ -149,15 +149,6 @@ function AgentPrompt({ prompt }: { prompt: string }) {
   );
 }
 
-// Key names are unique per organization, so each mint gets its own suffix:
-// a second mint for the same environment (a lost secret, a teammate) must not
-// collide with the first.
-function rlTrainerKeyName(envId: string): string {
-  const stamp = Date.now().toString(36);
-  const random = Math.random().toString(36).slice(2, 6);
-  return `rl-trainer-${envId.slice(0, 8)}-${stamp}${random}`;
-}
-
 // The API client rejects with the response's error body ({ message, result, ... }).
 function mintErrorMessage(error: unknown): string {
   const body = (error ?? {}) as { message?: unknown; result?: unknown };
@@ -177,7 +168,6 @@ interface TabBodyProps {
   input: RunFromCodeInput;
 }
 
-
 function RlTrainPanelContent({
   input,
   sdkUrls,
@@ -186,7 +176,7 @@ function RlTrainPanelContent({
 }: {
   input: RunFromCodeInput;
   sdkUrls: SdkUrls | null;
-  rlAccess?: RlAccessResponse;
+  rlAccess?: RlAccess;
   loading: boolean;
 }) {
   const [minting, setMinting] = useState(false);
@@ -195,16 +185,16 @@ function RlTrainPanelContent({
 
   const apiOrigin = sdkUrls?.apiUrl || "https://api.futureagi.com";
   const baseUrl =
-    rlAccess?.lock?.base_url ||
+    rlAccess?.lock?.baseUrl ||
     `${apiOrigin.replace(/\/+$/, "")}/simulate/api/rl/v1`;
   const locked = rlAccess?.locked ?? false;
   const served = Boolean(
-    rlAccess?.lock?.served_to_trainers && rlAccess?.lock?.env_name,
+    rlAccess?.lock?.servedToTrainers && rlAccess?.lock?.envName,
   );
-  const envName = rlAccess?.lock?.env_name ?? null;
+  const envName = rlAccess?.lock?.envName ?? null;
   const exampleEnvName = envName ?? "<env-name>";
-  const trainTasks = rlAccess?.lock?.train_tasks ?? 0;
-  const testTasks = rlAccess?.lock?.test_tasks ?? 0;
+  const trainTasks = rlAccess?.lock?.trainTasks ?? 0;
+  const testTasks = rlAccess?.lock?.testTasks ?? 0;
 
   const handleMintKey = async () => {
     setMinting(true);
