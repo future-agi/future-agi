@@ -93,8 +93,9 @@ const ErrorCellRendererBody = ({
   const navigate = useNavigate();
   const canRerunAtCell = props?.originOfColumn === ORIGIN_OF_COLUMNS.EXPERIMENT;
   // Experiment grid columns carry the raw column_config (origin_type) and its
-  // rows the rows-API row_id; the camelCase keys are the dataset grid's.
-  const col = props?.colDef?.col;
+  // rows the rows-API row_id; the camelCase keys are the dataset grid's,
+  // which keeps its app fields under colDef.context.
+  const col = props?.colDef?.context?.col ?? props?.colDef?.col;
   const showRerun = ["experiment", "evaluation"].includes(
     col?.originType ?? col?.origin_type,
   );
