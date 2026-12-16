@@ -30,12 +30,14 @@ import json
 import re
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Any
 
 import structlog
 from django.http import HttpRequest, HttpResponse
 
+from tfc.logging.checkout import scrub_checkout_payload
+from tfc.logging.share_paths import redact_share_path
 from tfc.utils.client_ip import get_client_ip
 from tfc.utils.path_redaction import redact_token_path
 from tfc.utils.redaction import redact_truncated_credential_urls
@@ -67,6 +69,13 @@ SENSITIVE_BODY_PATH_PREFIXES = (
     "/simulate/api/harness/github/webhook/",
     # A transcript import carries the raw transcript, before redaction.
     "/simulate/api/harness-environments/*/evidence-imports/",
+    # Monitor writes carry delivery credentials (two webhook URLs and a
+    # PagerDuty routing key), at the root and inside a duplicate definition.
+    "/tracer/user-alerts/",
+    "/tracer/alerts/",
+    # Run notices carry the customer's webhook URL and context, are size-capped by the
+    # route itself after the deployment is checked, and must not be buffered earlier.
+    "/tracer/omega/deployments/",
     # A builder chat's guest calls carry chat text and tool results.
     "/simulate/api/harness/conversations/",
     # The fix engine's model calls and callbacks carry the agent's source and transcripts.
@@ -219,6 +228,51 @@ def _parse_json_body(body: bytes, max_size: int = DEFAULT_MAX_BODY_SIZE) -> dict
         return None
 
 
+def _exported(text: Any) -> Any:
+    """text with a trace share bearer and a checkout session redacted.
+
+    Applied before redact_token_path, so a share link written in a form
+    redact_token_path also matches keeps its "[token]" placeholder.
+    """
+    return scrub_checkout_payload(redact_share_path(text))
+
+
+def _share_redacted(value: Any) -> Any:
+    """value with share bearers redacted in every nested string.
+
+    A changed string is passed through redact_token_path too, so a share link
+    keeps the "[token]" placeholder every other sink here writes. Unchanged
+    containers and nontext values keep their identity.
+    """
+    if type(value) is str:
+        safe = redact_share_path(value)
+        return value if safe is value else redact_token_path(safe)
+    if type(value) is dict:
+        safe_map = {key: _share_redacted(item) for key, item in value.items()}
+        if all(safe_map[key] is item for key, item in value.items()):
+            return value
+        return safe_map
+    if type(value) in (list, tuple):
+        safe_seq = [_share_redacted(item) for item in value]
+        if all(new is old for new, old in zip(safe_seq, value, strict=True)):
+            return value
+        return safe_seq if type(value) is list else tuple(safe_seq)
+    return value
+
+
+def _redact_span_share_paths(span) -> None:
+    """Rewrite span URL attributes (the instrumentor's included) naming a share
+    bearer; every other attribute is left as it is. A span that exposes no
+    attribute mapping (a non-recording or stand-in span) is left alone."""
+    attributes = getattr(span, "attributes", None)
+    if not isinstance(attributes, Mapping):
+        return
+    for key, value in dict(attributes).items():
+        safe = _share_redacted(value)
+        if safe is not value:
+            span.set_attribute(key, safe)
+
+
 def _mask_sensitive(data: Any, depth: int = 0) -> Any:
     """Recursively mask sensitive fields and credential URLs in captured bodies."""
     if isinstance(data, str):
@@ -248,6 +302,10 @@ def _mask_sensitive(data: Any, depth: int = 0) -> Any:
         "apikey",
         "authorization",
         "_values",
+        "environment_values",
+        "credential_values",
+        "webhook",
+        "routing_key",
     }
     masked = {}
 
@@ -328,7 +386,7 @@ class OTelContextMiddleware:
         structlog.contextvars.bind_contextvars(
             request_id=request_id,
             http_method=request.method,
-            http_path=redact_token_path(recorded_path(request)),
+            http_path=redact_token_path(_exported(recorded_path(request))),
             client_ip=self._get_client_ip(request),
         )
 
@@ -368,7 +426,10 @@ class OTelContextMiddleware:
         """Capture request details in span."""
         try:
             # Route/path, with a link token in the path shown as "[token]".
-            path = redact_token_path(recorded_path(request))
+            # A checkout session or share bearer is redacted too, and so are
+            # the instrumentor's URL attributes.
+            _redact_span_share_paths(span)
+            path = redact_token_path(_exported(recorded_path(request)))
             span.set_attribute("http.route", path)
             span.set_attribute("http.target", path)
             span.set_attribute("url.path", path)
@@ -381,10 +442,13 @@ class OTelContextMiddleware:
             # Query parameters (masked)
             if request.GET:
                 params = _mask_sensitive(dict(request.GET.items()))
-                span.set_attribute("http.query_params", _safe_json(params))
+                span.set_attribute(
+                    "http.query_params", _safe_json(_share_redacted(params))
+                )
 
             # Headers (safe ones)
-            headers = self._extract_headers(request)
+            # A share page Referer loses its bearer.
+            headers = _share_redacted(self._extract_headers(request))
             if headers:
                 span.set_attribute("http.request.headers", _safe_json(headers))
 
@@ -437,6 +501,7 @@ class OTelContextMiddleware:
     ) -> None:
         """Capture response details in span."""
         try:
+            _redact_span_share_paths(span)
             span.set_attribute("http.status_code", response.status_code)
             span.set_attribute("http.duration_ms", round(duration_ms, 2))
 
