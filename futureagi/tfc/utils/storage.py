@@ -2061,7 +2061,9 @@ def read_own_storage_audio(
         audio_bytes: bytes = read_own_storage_media(file_url, organization_id)
     else:
         audio_bytes = _read_own_storage_object(
-            file_url, bucket_name, organization_id=organization_id
+            file_url,
+            bucket_name,
+            organization_id=reader_organization_id(organization_id),
         )
     if convert_non_mp3 and not _is_mp3_bytes(audio_bytes):
         audio_bytes, _ = convert_to_mp3(audio_bytes)
