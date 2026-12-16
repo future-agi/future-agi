@@ -182,24 +182,27 @@ func TestVerifyOrgApiSecret_LocalNoPepperVsExplicitPepper(t *testing.T) {
 	if err != nil || ok {
 		t.Fatalf("expected wrong secret on unhashed local plaintext to fail, ok=%v err=%v", ok, err)
 	}
-	// When the collector has no matching pepper id for a valid hash and the
-	// row still holds unsealed plaintext, fall back to constant-time plaintext
-	// comparison; wrong secrets and sealed enc:: rows still fail closed.
-	ok, err = verifyOrgApiSecret("", "", localPlain, goldenCurrentHash, localPlain)
-	if err != nil || !ok {
-		t.Fatalf("expected unsealed plaintext fallback with empty peppers to verify, ok=%v err=%v", ok, err)
-	}
-	ok, err = verifyOrgApiSecret(goldenRetiredPepper, "", localPlain, goldenCurrentHash, localPlain)
-	if err != nil || !ok {
-		t.Fatalf("expected unsealed plaintext fallback with non-matching pepper id to verify, ok=%v err=%v", ok, err)
-	}
-	ok, err = verifyOrgApiSecret("", "", localPlain, goldenCurrentHash, localPlain+"x")
-	if err != nil || ok {
-		t.Fatalf("expected wrong secret on plaintext fallback to fail, ok=%v err=%v", ok, err)
-	}
-	ok, err = verifyOrgApiSecret("", "", "enc::gAAAAopaque", goldenCurrentHash, goldenSecret)
-	if err != nil || ok {
-		t.Fatalf("expected sealed row with unknown pepper id to fail closed, ok=%v err=%v", ok, err)
+	// A hashed row with an unknown or unconfigured pepper id must fail closed
+	// even when secret_key still holds unsealed plaintext (matching Django's
+	// verify_org_api_key_secret).
+	for _, tc := range []struct {
+		name       string
+		configured string
+		retired    string
+		rowSecret  string
+		presented  string
+	}{
+		{"empty_peppers_plaintext_row", "", "", localPlain, localPlain},
+		{"empty_peppers_true_secret", "", "", goldenSecret, goldenSecret},
+		{"unrelated_pepper_plaintext_row", goldenRetiredPepper, "", localPlain, localPlain},
+		{"unrelated_pepper_true_secret", goldenRetiredPepper, "", goldenSecret, goldenSecret},
+		{"empty_peppers_wrong_secret", "", "", localPlain, localPlain + "x"},
+		{"empty_peppers_sealed_row", "", "", "enc::gAAAAopaque", goldenSecret},
+	} {
+		ok, err = verifyOrgApiSecret(tc.configured, tc.retired, tc.rowSecret, goldenCurrentHash, tc.presented)
+		if err != nil || ok {
+			t.Fatalf("%s: expected hashed row with unknown pepper id to fail closed, ok=%v err=%v", tc.name, ok, err)
+		}
 	}
 	// When the collector DOES have a matching pepper id, only the hash verifies
 	// (stale plaintext in secret_key is ignored).
@@ -315,5 +318,155 @@ print("CROSS_SIDE_JSON:" + json.dumps({"secret": stored_secret or "", "hash": ob
 	}
 	if ok, err := verifyOrgApiSecret("", "", sealedSecret, sealedHash, crossSecret); err != nil || ok {
 		t.Fatalf("collector empty pepper must fail closed on sealed/hashed row, ok=%v err=%v", ok, err)
+	}
+
+	// 3. Cross-side parity matrix across Django write modes (including hashed rows
+	// whose secret_key remains unsealed plaintext under an ephemeral Fernet key)
+	// and verifier pepper configs (including unknown pepper ids).
+	const unrelatedPepper = "unrelated-cross-side-pepper-0123456789abcdef"
+	const parityScript = `
+import json, os, sys
+from types import SimpleNamespace
+from cryptography.fernet import Fernet
+
+os.environ["DJANGO_SETTINGS_MODULE"] = "tfc.settings.settings"
+os.environ["ENV_TYPE"] = "local"
+os.environ["FI_API_SECRET_PEPPER"] = sys.argv[1]
+os.environ["FI_API_SECRET_PEPPERS_RETIRED"] = ""
+os.environ["INTEGRATION_ENCRYPTION_KEY"] = Fernet.generate_key().decode("ascii")
+os.environ["INTEGRATION_ENCRYPTION_KEY_EPHEMERAL"] = "false"
+
+import django
+django.setup()
+from django.conf import settings
+from accounts import api_secrets
+from accounts.services.org_api_key_secret import (
+    encrypt_secret_key,
+    sync_secret_key_hash_and_hint,
+    verify_org_api_key_secret,
+)
+
+p1, p2, p3, secret = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
+
+def make_row(name, env_type, pepper, ephemeral):
+    settings.ENV_TYPE = env_type
+    settings.API_SECRET_PEPPER = pepper
+    settings.API_SECRET_PEPPERS_RETIRED = ""
+    settings.INTEGRATION_ENCRYPTION_KEY_EPHEMERAL = ephemeral
+    api_secrets._resolve_peppers.cache_clear()
+    obj = SimpleNamespace(secret_key=secret, secret_key_hash=None, secret_key_hint=None)
+    sync_secret_key_hash_and_hint(obj)
+    stored = encrypt_secret_key(obj.secret_key)
+    return {"name": name, "secret": stored or "", "hash": obj.secret_key_hash or ""}
+
+rows = [
+    make_row("local_no_pepper_persistent", "local", "", False),
+    make_row("local_pepper_persistent", "local", p1, False),
+    make_row("local_pepper_ephemeral_plaintext", "local", p1, True),
+    make_row("prod_retired_pepper_persistent", "production", p2, False),
+    make_row("prod_retired_pepper_ephemeral_plaintext", "production", p2, True),
+    {"name": "crafted_unknown_pid_plaintext", "secret": secret, "hash": "hmac-sha256$deadbeef$" + ("0" * 64)},
+    {"name": "crafted_known_pid_zero_digest_plaintext", "secret": secret, "hash": "hmac-sha256$4bf18b81$" + ("0" * 64)},
+    {"name": "crafted_known_pid_wrong_digest_plaintext", "secret": secret, "hash": "hmac-sha256$4bf18b81$" + ("a" * 64)},
+    {"name": "crafted_malformed_hash_plaintext", "secret": secret, "hash": "malformed-hash"},
+    {"name": "crafted_legacy_s256_plaintext", "secret": secret, "hash": "s256$" + ("a" * 32) + "$" + ("b" * 64)},
+    {"name": "crafted_damaged_enc_no_hash", "secret": "enc::corrupted", "hash": ""},
+    {"name": "crafted_empty_no_hash", "secret": "", "hash": ""},
+]
+
+configs = [
+    ("current_only", p1, ""),
+    ("current_and_retired", p1, p2),
+    ("rotated_without_retired", p2, ""),
+    ("unrelated_pepper", p3, ""),
+    ("no_pepper", "", ""),
+]
+
+cases = []
+for row in rows:
+    candidates = [secret, secret + "-wrong", row["secret"], row["hash"], ""]
+    row_obj = SimpleNamespace(secret_key=row["secret"], secret_key_hash=row["hash"] or None)
+    for cfg_name, cfg_p, cfg_r in configs:
+        settings.API_SECRET_PEPPER = cfg_p
+        settings.API_SECRET_PEPPERS_RETIRED = cfg_r
+        api_secrets._resolve_peppers.cache_clear()
+        for idx, cand in enumerate(candidates):
+            cases.append({
+                "row": row["name"],
+                "secret": row["secret"],
+                "hash": row["hash"],
+                "cfg": cfg_name,
+                "cfg_p": cfg_p,
+                "cfg_r": cfg_r,
+                "cand_idx": idx,
+                "cand": cand,
+                "django_ok": bool(verify_org_api_key_secret(row_obj, cand)),
+            })
+
+print("PARITY_MATRIX_JSON:" + json.dumps({"rows": rows, "cases": cases}))
+`
+	cmd := exec.Command(py, "-c", parityScript, goldenPepper, goldenRetiredPepper, unrelatedPepper, crossSecret)
+	cmd.Dir = backendDir
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("python parity matrix helper failed: %v\n%s", err, string(out))
+	}
+	var matrix struct {
+		Rows []struct {
+			Name   string `json:"name"`
+			Secret string `json:"secret"`
+			Hash   string `json:"hash"`
+		} `json:"rows"`
+		Cases []struct {
+			Row      string `json:"row"`
+			Secret   string `json:"secret"`
+			Hash     string `json:"hash"`
+			Cfg      string `json:"cfg"`
+			CfgP     string `json:"cfg_p"`
+			CfgR     string `json:"cfg_r"`
+			CandIdx  int    `json:"cand_idx"`
+			Cand     string `json:"cand"`
+			DjangoOK bool   `json:"django_ok"`
+		} `json:"cases"`
+	}
+	foundMatrix := false
+	for _, line := range strings.Split(string(out), "\n") {
+		if payload, ok := strings.CutPrefix(strings.TrimSpace(line), "PARITY_MATRIX_JSON:"); ok {
+			if err := json.Unmarshal([]byte(payload), &matrix); err != nil {
+				t.Fatalf("decode parity matrix json: %v", err)
+			}
+			foundMatrix = true
+			break
+		}
+	}
+	if !foundMatrix || len(matrix.Cases) == 0 {
+		t.Fatalf("missing PARITY_MATRIX_JSON marker in output: %q", string(out))
+	}
+
+	sawEphemeralPlaintextHashed := false
+	for _, r := range matrix.Rows {
+		if r.Name == "local_pepper_ephemeral_plaintext" {
+			if r.Secret != crossSecret || !strings.HasPrefix(r.Hash, "hmac-sha256$") {
+				t.Fatalf("expected plaintext + hmac-sha256$ row under ephemeral Fernet key, got secret=%q hash=%q", r.Secret, r.Hash)
+			}
+			sawEphemeralPlaintextHashed = true
+		}
+	}
+	if !sawEphemeralPlaintextHashed {
+		t.Fatalf("missing local_pepper_ephemeral_plaintext row")
+	}
+
+	for _, tc := range matrix.Cases {
+		goOK, err := verifyOrgApiSecret(tc.CfgP, tc.CfgR, tc.Secret, tc.Hash, tc.Cand)
+		if err != nil {
+			t.Fatalf("row=%s cfg=%s cand_idx=%d: unexpected error: %v", tc.Row, tc.Cfg, tc.CandIdx, err)
+		}
+		if goOK != tc.DjangoOK {
+			t.Fatalf("parity mismatch row=%s cfg=%s cand_idx=%d: go=%v django=%v", tc.Row, tc.Cfg, tc.CandIdx, goOK, tc.DjangoOK)
+		}
+		if tc.Row == "local_pepper_ephemeral_plaintext" && tc.CandIdx == 0 &&
+			(tc.Cfg == "rotated_without_retired" || tc.Cfg == "unrelated_pepper" || tc.Cfg == "no_pepper") && goOK {
+			t.Fatalf("row=%s cfg=%s must refuse unknown pepper id even when plaintext present", tc.Row, tc.Cfg)
+		}
 	}
 }

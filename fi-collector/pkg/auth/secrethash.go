@@ -139,9 +139,7 @@ func (m *secretMatcher) verify(rowSecret, rowSecretHash, presented string) bool 
 		if parsedOK && knownOK && len(key) > 0 {
 			return match
 		}
-		if parsedOK && !knownOK && rowSecret != "" && !strings.HasPrefix(rowSecret, encryptedSecretPrefix) {
-			return subtle.ConstantTimeCompare([]byte(rowSecret), []byte(presented)) == 1
-		}
+		// Hashed rows never fall back to secret_key plaintext (matches Django verify_org_api_key_secret).
 		return false
 	}
 
