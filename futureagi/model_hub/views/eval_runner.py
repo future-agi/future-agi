@@ -76,6 +76,7 @@ from model_hub.utils.eval_metadata import (
 )
 from model_hub.utils.eval_prompt_variables import sync_required_keys_from_prompt
 from model_hub.utils.eval_result_columns import infer_eval_result_column_data_type
+from model_hub.utils.eval_template_visibility import request_visible_eval_template_q
 from model_hub.utils.eval_usage_log_config import merge_under_server_fields
 from model_hub.utils.evals import prepare_user_eval_config  # noqa: E402
 from model_hub.utils.json_path_resolver import (  # noqa: E402
@@ -245,13 +246,9 @@ def _request_dataset_queryset(request):
 
 
 def _request_eval_template_queryset(request):
-    organization = _request_organization(request)
+    """Templates the request may use (see ``visible_eval_template_q``)."""
     return EvalTemplate.no_workspace_objects.filter(deleted=False).filter(
-        models.Q(owner=OwnerChoices.SYSTEM.value)
-        | (
-            models.Q(owner=OwnerChoices.USER.value, organization=organization)
-            & _request_workspace_filter(request)
-        )
+        request_visible_eval_template_q(request)
     )
 
 

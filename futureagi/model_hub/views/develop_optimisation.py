@@ -24,6 +24,7 @@ from model_hub.serializers.develop_optimisation import (
 )
 from model_hub.utils.eval_list import build_user_eval_list_items
 from model_hub.utils.workspace_scope import (
+    request_workspace,
     scoped_column_queryset,
     scoped_optimization_queryset,
     scoped_user_eval_metric_queryset,
@@ -266,7 +267,16 @@ def get_metrics_by_column(request):
             if UserEvalMetric.config_uses_column(metric.config or {}, str(column.id))
         )
 
-        return _gm.success_response(build_user_eval_list_items(metrics))
+        organization = (
+            getattr(request, "organization", None) or request.user.organization
+        )
+        return _gm.success_response(
+            build_user_eval_list_items(
+                metrics,
+                organization_id=getattr(organization, "id", None),
+                workspace=request_workspace(request),
+            )
+        )
 
     except Exception as e:
         logger.exception(f"Error in fetching metrics by columns: {str(e)}")

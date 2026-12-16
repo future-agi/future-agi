@@ -9,7 +9,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 import structlog
 from django.conf import settings
@@ -170,6 +170,7 @@ from model_hub.utils.eval_playground_span_context import (
 from model_hub.utils.eval_playground_span_context import (
     build_span_context as _build_span_context,
 )
+from model_hub.utils.eval_template_visibility import visible_eval_template_q
 from model_hub.utils.evals import prepare_user_eval_config
 from model_hub.utils.function_eval_params import (
     has_function_params_schema,
@@ -2655,7 +2656,7 @@ class GetEvalTemplateNameView(APIView):
             organization = (
                 getattr(request, "organization", None) or request.user.organization
             )
-            workspace = getattr(request, "workspace", None)
+            workspace = _eval_metric_workspace(request)
             search_text = request.validated_data.get("search_text", "")
             eval_templates = (
                 build_eval_list_queryset(
@@ -3005,7 +3006,7 @@ class EvalTemplateListView(APIView):
             organization = (
                 getattr(request, "organization", None) or request.user.organization
             )
-            workspace = getattr(request, "workspace", None)
+            workspace = _eval_metric_workspace(request)
 
             # 2. Build queryset with prefetch to avoid N+1
             qs = build_eval_list_queryset(
@@ -3831,11 +3832,10 @@ class EvalTemplateDetailView(APIView):
         )
 
         try:
-            # System evals are visible to all; user evals only to the caller's
-            # organization and active workspace.
+            # Built-in templates, or templates of the caller's workspace.
             try:
-                template: EvalTemplate = _get_accessible_eval_template_for_request(
-                    template_id, request
+                template: EvalTemplate = _visible_eval_template_queryset(request).get(
+                    id=template_id
                 )
             except EvalTemplate.DoesNotExist:
                 return self._gm.not_found("Eval template not found.")
@@ -3901,10 +3901,13 @@ class EvalTemplateDetailView(APIView):
                 instructions=detail_criteria,
                 model=detail_model,
                 jev_mapping=config.get("jev_mapping"),
-                output_type=(
-                    template.output_type_normalized
-                    if template.output_type_normalized
-                    else derive_output_type(template)
+                output_type=cast(
+                    Literal["pass_fail", "percentage", "deterministic"],
+                    (
+                        template.output_type_normalized
+                        if template.output_type_normalized
+                        else derive_output_type(template)
+                    ),
                 ),
                 pass_threshold=(
                     template.pass_threshold
@@ -4609,10 +4612,9 @@ class EvalTemplateVersionListView(APIView):
         from model_hub.types import EvalVersionItem, EvalVersionListResponse
 
         try:
-            # Verify template exists and the caller's organization and active
-            # workspace can see it
+            # Built-in templates, or templates of the caller's workspace.
             try:
-                _get_accessible_eval_template_for_request(template_id, request)
+                _visible_eval_template_queryset(request).get(id=template_id)
             except EvalTemplate.DoesNotExist:
                 return self._gm.not_found("Eval template not found.")
 
@@ -5013,6 +5015,8 @@ def _caller_may_delete_org_level_eval_template(request, organization) -> bool:
 def _get_accessible_eval_template(
     template_id, organization, template_type=None, *, request=None
 ):
+    """The template when ``organization`` may read it from the current
+    workspace (see ``visible_eval_template_q``)."""
     if request is not None:
         return _get_accessible_eval_template_for_request(
             template_id, request, template_type=template_type
@@ -5022,8 +5026,9 @@ def _get_accessible_eval_template(
         queryset = queryset.filter(template_type=template_type)
 
     return queryset.filter(
-        Q(owner=OwnerChoices.SYSTEM.value)
-        | Q(owner=OwnerChoices.USER.value, organization=organization)
+        visible_eval_template_q(
+            getattr(organization, "id", None), get_current_workspace()
+        )
     ).get()
 
 
@@ -5052,19 +5057,27 @@ def _request_workspace_filter(request, field_name="workspace"):
     return Q(**{field_name: workspace})
 
 
-def _get_accessible_eval_template_for_request(template_id, request, template_type=None):
+def _visible_eval_template_queryset(request):
+    """Templates the caller may read in full: built-in, or in the caller's
+    workspace (see ``visible_eval_template_q``)."""
     organization = _request_organization(request)
-    queryset = EvalTemplate.no_workspace_objects.filter(id=template_id, deleted=False)
+    return EvalTemplate.no_workspace_objects.filter(
+        visible_eval_template_q(
+            getattr(organization, "id", None), _eval_metric_workspace(request)
+        ),
+        deleted=False,
+    )
+
+
+def _get_accessible_eval_template_for_request(template_id, request, template_type=None):
+    """The template when the caller may read it (see ``visible_eval_template_q``).
+
+    Raises ``EvalTemplate.DoesNotExist`` otherwise.
+    """
+    queryset = _visible_eval_template_queryset(request).filter(id=template_id)
     if template_type:
         queryset = queryset.filter(template_type=template_type)
-
-    return queryset.filter(
-        Q(owner=OwnerChoices.SYSTEM.value)
-        | (
-            Q(owner=OwnerChoices.USER.value, organization=organization)
-            & _request_workspace_filter(request)
-        )
-    ).get()
+    return queryset.get()
 
 
 def _get_accessible_ground_truth(ground_truth_id, request):
@@ -5074,16 +5087,7 @@ def _get_accessible_ground_truth(ground_truth_id, request):
     return (
         EvalGroundTruth.no_workspace_objects.select_related("eval_template")
         .filter(id=ground_truth_id, deleted=False)
-        .filter(
-            Q(eval_template__owner=OwnerChoices.SYSTEM.value)
-            | (
-                Q(
-                    eval_template__owner=OwnerChoices.USER.value,
-                    eval_template__organization=organization,
-                )
-                & _request_workspace_filter(request, "eval_template__workspace")
-            )
-        )
+        .filter(eval_template__in=_visible_eval_template_queryset(request))
         .filter(Q(organization__isnull=True) | Q(organization=organization))
         .filter(_request_workspace_filter(request))
         .get()
@@ -5153,13 +5157,20 @@ class CompositeEvalCreateView(APIView):
                     "An evaluation with this name already exists."
                 )
 
-            # Verify all child templates exist and are accessible
-            # System evals are accessible to all; user evals must be in same org
-            child_map = composite_versions.find_composite_children(
-                req.child_template_ids,
-                organization=organization,
-                user_child_scope=_request_workspace_filter(request),
-            )
+            # Verify all child templates exist and the caller may read them
+            # (see ``visible_eval_template_q``).
+            valid_child_ids = []
+            for raw_id in req.child_template_ids:
+                try:
+                    valid_child_ids.append(uuid.UUID(str(raw_id)))
+                except ValueError:
+                    continue
+            child_map = {
+                str(c.id): c
+                for c in _visible_eval_template_queryset(request).filter(
+                    id__in=valid_child_ids
+                )
+            }
             if len(child_map) != len(req.child_template_ids):
                 return self._gm.bad_request(
                     "One or more child template IDs are invalid or not accessible."
@@ -5566,12 +5577,19 @@ class CompositeEvalDetailView(APIView):
                 # Replace child list if provided
                 links: list[CompositeEvalChild] | None = None
                 if req.child_template_ids is not None:
-                    # Verify all child templates are accessible
-                    child_map = composite_versions.find_composite_children(
-                        req.child_template_ids,
-                        organization=organization,
-                        user_child_scope=_request_workspace_filter(request),
-                    )
+                    # Verify all child templates are ones the caller may read
+                    valid_child_ids = []
+                    for raw_id in req.child_template_ids:
+                        try:
+                            valid_child_ids.append(uuid.UUID(str(raw_id)))
+                        except ValueError:
+                            continue
+                    child_map = {
+                        str(c.id): c
+                        for c in _visible_eval_template_queryset(request).filter(
+                            id__in=valid_child_ids
+                        )
+                    }
                     if len(child_map) != len(req.child_template_ids):
                         return self._gm.bad_request(
                             "One or more child template IDs are invalid or not accessible."
@@ -6038,14 +6056,10 @@ class CompositeEvalAdhocExecuteView(APIView):
 
             org = getattr(request, "organization", None) or request.user.organization
 
-            # Same accessibility rule as CompositeEvalCreateView: system evals
-            # are visible to everyone, user evals must belong to the caller's org.
-            children_qs = EvalTemplate.no_workspace_objects.filter(
-                id__in=req.child_template_ids, deleted=False
-            ).filter(
-                Q(owner=OwnerChoices.SYSTEM.value)
-                | Q(owner=OwnerChoices.USER.value, organization=org)
-                & _request_workspace_filter(request)
+            # Same rule as CompositeEvalCreateView (see
+            # ``visible_eval_template_q``).
+            children_qs = _visible_eval_template_queryset(request).filter(
+                id__in=req.child_template_ids
             )
             children_by_id = {str(c.id): c for c in children_qs}
             if len(children_by_id) != len(set(req.child_template_ids)):

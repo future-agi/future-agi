@@ -2,7 +2,7 @@
 
 from contextlib import nullcontext
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from uuid import uuid4
 
 import pytest
@@ -502,8 +502,8 @@ def test_r02_c19_detail_and_version_readback_under_denial():
     )
     with (
         patch(
-            "model_hub.views.separate_evals._get_accessible_eval_template_for_request",
-            return_value=template,
+            "model_hub.views.separate_evals._visible_eval_template_queryset",
+            return_value=Mock(get=Mock(return_value=template)),
         ),
         patch.object(EvalTemplateVersion.objects, "filter") as versions,
         patch.object(EvalTemplateVersion.objects, "get_default", return_value=None),
