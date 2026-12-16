@@ -118,7 +118,7 @@ var cancelCensus = map[string]int{
 	"server/hook_idempotency.go Handlers.idempotencyBegin time limit":  1,
 	"server/hook_idempotency.go Handlers.idempotencyFinish time limit": 1,
 	// Off the request path: background work, admin checks and start-up.
-	"routing/mirror.go Mirror.ExecuteRuleAsync time limit":                     1,
+	"routing/mirror.go Mirror.ExecuteRuleAsyncWithSecrets time limit":          1,
 	"server/admin_rotation.go rotationHooks time limit":                        1,
 	"server/admin_rotation.go validateProviderKey time limit":                  1,
 	"server/hosted_readiness.go Server.hostedDependenciesReady time limit":     1,

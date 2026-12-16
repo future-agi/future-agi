@@ -2125,7 +2125,9 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             row="tracer.ProjectVersion",
         ),
         "CHSpanReader.list_by_session": _READS_THE_IDS_IT_IS_GIVEN,
+        "CHSpanReader.list_by_session_bounded": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.list_by_trace": _READS_THE_IDS_IT_IS_GIVEN,
+        "CHSpanReader.list_by_trace_bounded": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.list_by_trace_ids": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.list_root_spans_by_trace_ids": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.newest_span_projects": _READS_THE_IDS_IT_IS_GIVEN,
@@ -2256,6 +2258,26 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             why=(
                 "previews candidate trace, session or span sources for one "
                 "visible project from project_queryset_for_request"
+            ),
+        ),
+    },
+    "tracer.services.clickhouse.value_recording_gate": {
+        "_SOURCE_TRACES_SQL": filed(
+            PROJECT_SET,
+            CHILDREN_ATTRIBUTE_PICKERS,
+            why=(
+                "source traces of URL-bearing span values across exact attribute "
+                "detail, system filter values, and dashboard breakdowns, read for "
+                "the authorized project ids passed in"
+            ),
+        ),
+        "_TAG_SOURCE_TRACES_SQL": filed(
+            PROJECT_SET,
+            CHILDREN_ATTRIBUTE_PICKERS,
+            why=(
+                "source traces of URL-bearing tag values for system filter values "
+                "and dashboard breakdowns, read for the authorized project ids "
+                "passed in"
             ),
         ),
     },
