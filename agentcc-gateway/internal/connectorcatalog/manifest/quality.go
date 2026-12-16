@@ -43,40 +43,40 @@ func IsLikelyHTMLDocsURL(raw string) bool {
 // FindDoubledWord detects consecutive duplicate word tokens in s
 // (case-insensitive, e.g. "List Abacum abacum datasets" -> "abacum").
 func FindDoubledWord(s string) (string, bool) {
-	tokens := splitWords(s)
-	for i := 1; i < len(tokens); i++ {
-		prev := strings.ToLower(tokens[i-1])
-		cur := strings.ToLower(tokens[i])
-		if len(cur) < 2 || cur != prev || englishDoubleWords[cur] {
-			continue
-		}
-		// Ignore purely numeric sequences like "10 10".
-		if isAllDigits(cur) {
-			continue
-		}
-		return cur, true
-	}
-	return "", false
-}
-
-func splitWords(s string) []string {
-	var out []string
+	// Check consecutive word tokens within the same clause (separated only by
+	// whitespace or hyphens), so sentence/JSON punctuation such as
+	// `{"type":"text","text":"Hello"}` or `date. date is` does not false-positive.
+	var prev string
 	var cur strings.Builder
-	flush := func() {
+	flush := func(resetPrev bool) (string, bool) {
 		if cur.Len() > 0 {
-			out = append(out, cur.String())
+			w := strings.ToLower(cur.String())
 			cur.Reset()
+			if len(w) >= 2 && w == prev && !englishDoubleWords[w] && !isAllDigits(w) {
+				return w, true
+			}
+			prev = w
 		}
+		if resetPrev {
+			prev = ""
+		}
+		return "", false
 	}
 	for _, r := range s {
-		if unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' {
+		switch {
+		case unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_':
 			cur.WriteRune(r)
-		} else {
-			flush()
+		case unicode.IsSpace(r) || r == '-':
+			if w, ok := flush(false); ok {
+				return w, true
+			}
+		default:
+			if w, ok := flush(true); ok {
+				return w, true
+			}
 		}
 	}
-	flush()
-	return out
+	return flush(false)
 }
 
 func isAllDigits(s string) bool {
@@ -95,7 +95,7 @@ func isAllDigits(s string) bool {
 //  2. REST tool titles and descriptions must not contain template doubled words
 //     (e.g. "List Abacum abacum datasets").
 func checkRestSpecQuality(p *Provider, tools []Tool) []error {
-	if p.Kind != KindREST || p.Lifecycle.Status == "sunset" {
+	if p.Kind != KindREST || p.Lifecycle.Status == "sunset" || p.Lifecycle.Status == StatusTest {
 		return nil
 	}
 	var errs []error

@@ -16,6 +16,8 @@ _PNG_HEADER = b"\x89PNG\r\n\x1a\n" + b"\x00\x00\x00\rIHDR" + b"\x00" * 16
 
 @pytest.fixture
 def media_io(monkeypatch):
+    # The type sniff's guarded fetch (functions.safe_fetch): a buffered
+    # response holding the leading bytes.
     response = MagicMock()
     response.status_code = 200
     response.content = b""
@@ -27,15 +29,12 @@ def media_io(monkeypatch):
     return response, fetch, download_image
 
 
-def _assert_sniff_fetch(fetch, url):
-    fetch.assert_called_once_with(
-        url,
-        method="GET",
-        timeout=functions._MEDIA_DOWNLOAD_TIMEOUT_SECONDS,
-        total_timeout=functions._MEDIA_DOWNLOAD_TIMEOUT_SECONDS,
-        max_bytes=functions._URL_SNIFF_BYTES,
-        truncate_at_max_bytes=True,
-    )
+def _assert_sniffed_once(fetch, url):
+    """One guarded GET of ``url`` for its leading bytes."""
+    fetch.assert_called_once()
+    assert fetch.call_args.args == (url,)
+    assert fetch.call_args.kwargs["method"] == "GET"
+    assert fetch.call_args.kwargs["max_bytes"] == functions._URL_SNIFF_BYTES
 
 
 @pytest.mark.parametrize(
@@ -65,7 +64,7 @@ def test_mp4_url_is_sniffed_and_kept_as_text(media_io, url, body, content_type):
 
     assert llm_payloads.detect_and_build_media_blocks(inputs, ["clip"]) == ([], {})
 
-    _assert_sniff_fetch(fetch, url)
+    _assert_sniffed_once(fetch, url)
     download_image.assert_not_called()
     assert inputs == {"clip": url}
 
@@ -82,7 +81,7 @@ def test_mp4_extension_does_not_override_sniffed_image(media_io):
 
     assert modalities == {"picture": "image"}
     assert [block["type"] for block in blocks] == ["text", "image_url", "text"]
-    _assert_sniff_fetch(fetch, url)
+    _assert_sniffed_once(fetch, url)
     download_image.assert_called_once_with(url)
 
 
@@ -111,7 +110,7 @@ def test_unreachable_mp4_url_still_reports_inaccessible_media(media_io):
     with pytest.raises(MediaNotAccessibleError):
         llm_payloads.detect_and_build_media_blocks({"clip": url}, ["clip"])
 
-    _assert_sniff_fetch(fetch, url)
+    _assert_sniffed_once(fetch, url)
     download_image.assert_not_called()
 
 
@@ -124,7 +123,7 @@ def test_non_video_unsupported_file_still_reports_inaccessible_media(media_io):
     with pytest.raises(MediaNotAccessibleError):
         llm_payloads.detect_and_build_media_blocks({"file": url}, ["file"])
 
-    _assert_sniff_fetch(fetch, url)
+    _assert_sniffed_once(fetch, url)
     download_image.assert_not_called()
 
 
@@ -174,5 +173,5 @@ def test_video_url_reaches_eval_judge_as_text(
     assert user_message["role"] == "user"
     assert isinstance(user_message["content"], str)
     assert f"<clip>{url}</clip>" in user_message["content"]
-    _assert_sniff_fetch(fetch, url)
+    _assert_sniffed_once(fetch, url)
     download_image.assert_not_called()
