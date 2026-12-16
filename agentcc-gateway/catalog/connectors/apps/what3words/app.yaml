@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "what3words"
+version: "1.0.0"
+name: "what3words"
+description: "Convert 3-meter square 3-word addresses to GPS coordinates, autosuggest, and grids via what3words."
+vendor:
+  name: "what3words"
+  domains:
+    - "what3words.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "geospatial"
+  - "addressing"
+  - "navigation"
+tags:
+  - "what3words"
+  - "grid-3m"
+  - "geocoding"
+  - "autosuggest"
+docsUrl: "https://developer.what3words.com/public-api/docs"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.what3words.com/public-api/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

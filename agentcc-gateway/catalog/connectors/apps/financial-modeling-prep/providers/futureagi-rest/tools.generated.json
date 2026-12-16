@@ -1,0 +1,600 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://site.financialmodelingprep.com/developer/docs",
+    "sha256": "38af7679f10766cba76a88bb95249c5c90744fbf170613c3f1b270cf750469be"
+  },
+  "tools": [
+    {
+      "name": "list_fmp_income_stmts",
+      "title": "List Financial Modeling Prep fmp income stmts",
+      "description": "Retrieve a paginated list of fmp income stmts from Financial Modeling Prep.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/stable/income-statement"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "period": {
+            "type": "string",
+            "description": "annual or quarter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fmp income stmts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://financialmodelingprep.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fmp_income_stmt",
+      "title": "Get Financial Modeling Prep fmp income stmt",
+      "description": "Fetch full details for one Financial Modeling Prep fmp income stmt by fmp_income_stmt_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/stable/income-statement/{fmp_income_stmt_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "period": {
+            "type": "string",
+            "description": "annual or quarter"
+          },
+          "fmp_income_stmt_id": {
+            "type": "string",
+            "description": "Financial Modeling Prep fmp income stmt identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://financialmodelingprep.com",
+        "required": [
+          "fmp_income_stmt_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_fmp_income_stmts",
+      "title": "Search Financial Modeling Prep fmp income stmts",
+      "description": "Search and filter Financial Modeling Prep fmp income stmts by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/stable/income-statement/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "period": {
+            "type": "string",
+            "description": "annual or quarter"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for fmp income stmts"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://financialmodelingprep.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_fmp_balance_sheets",
+      "title": "List Financial Modeling Prep fmp balance sheets",
+      "description": "Retrieve a paginated list of fmp balance sheets from Financial Modeling Prep.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/stable/balance-sheet-statement"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "period": {
+            "type": "string",
+            "description": "annual or quarter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fmp balance sheets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://financialmodelingprep.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fmp_balance_sheet",
+      "title": "Get Financial Modeling Prep fmp balance sheet",
+      "description": "Fetch full details for one Financial Modeling Prep fmp balance sheet by fmp_balance_sheet_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/stable/balance-sheet-statement/{fmp_balance_sheet_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "period": {
+            "type": "string",
+            "description": "annual or quarter"
+          },
+          "fmp_balance_sheet_id": {
+            "type": "string",
+            "description": "Financial Modeling Prep fmp balance sheet identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://financialmodelingprep.com",
+        "required": [
+          "fmp_balance_sheet_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_fmp_balance_sheets",
+      "title": "Search Financial Modeling Prep fmp balance sheets",
+      "description": "Search and filter Financial Modeling Prep fmp balance sheets by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/stable/balance-sheet-statement/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "period": {
+            "type": "string",
+            "description": "annual or quarter"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for fmp balance sheets"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://financialmodelingprep.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_fmp_13f_holdings",
+      "title": "List Financial Modeling Prep fmp 13f holdings",
+      "description": "Retrieve a paginated list of fmp 13f holdings from Financial Modeling Prep.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/stable/institutional-ownership"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "year": {
+            "type": "integer",
+            "description": "Reporting year"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fmp 13f holdings per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://financialmodelingprep.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fmp_13f_holding",
+      "title": "Get Financial Modeling Prep fmp 13f holding",
+      "description": "Fetch full details for one Financial Modeling Prep fmp 13f holding by fmp_13f_holding_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/stable/institutional-ownership/{fmp_13f_holding_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "year": {
+            "type": "integer",
+            "description": "Reporting year"
+          },
+          "fmp_13f_holding_id": {
+            "type": "string",
+            "description": "Financial Modeling Prep fmp 13f holding identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://financialmodelingprep.com",
+        "required": [
+          "fmp_13f_holding_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_fmp_13f_holdings",
+      "title": "Search Financial Modeling Prep fmp 13f holdings",
+      "description": "Search and filter Financial Modeling Prep fmp 13f holdings by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/stable/institutional-ownership/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "year": {
+            "type": "integer",
+            "description": "Reporting year"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for fmp 13f holdings"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://financialmodelingprep.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_fmp_screeners",
+      "title": "List Financial Modeling Prep fmp screeners",
+      "description": "Retrieve a paginated list of fmp screeners from Financial Modeling Prep.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/stable/company-screener"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sector": {
+            "type": "string",
+            "description": "Filter by GICS sector"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fmp screeners per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://financialmodelingprep.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fmp_screener",
+      "title": "Get Financial Modeling Prep fmp screener",
+      "description": "Fetch full details for one Financial Modeling Prep fmp screener by fmp_screener_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/stable/company-screener/{fmp_screener_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sector": {
+            "type": "string",
+            "description": "Filter by GICS sector"
+          },
+          "fmp_screener_id": {
+            "type": "string",
+            "description": "Financial Modeling Prep fmp screener identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://financialmodelingprep.com",
+        "required": [
+          "fmp_screener_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fmp_screener",
+      "title": "Create Financial Modeling Prep fmp screener",
+      "description": "Create a new fmp screener record in Financial Modeling Prep.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/stable/company-screener"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sector": {
+            "type": "string",
+            "description": "Filter by GICS sector"
+          },
+          "name": {
+            "type": "string",
+            "description": "Saved equity screen title"
+          },
+          "criteria": {
+            "type": "object",
+            "description": "PE/MarketCap/Sector filters"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://financialmodelingprep.com",
+        "required": [
+          "name",
+          "criteria"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_fmp_screener",
+      "title": "Delete Financial Modeling Prep fmp screener",
+      "description": "Permanently delete a fmp screener from Financial Modeling Prep.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/stable/company-screener/{fmp_screener_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sector": {
+            "type": "string",
+            "description": "Filter by GICS sector"
+          },
+          "fmp_screener_id": {
+            "type": "string",
+            "description": "Financial Modeling Prep fmp screener identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://financialmodelingprep.com",
+        "required": [
+          "fmp_screener_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_fmp_dcf_val",
+      "title": "Fetch FMP Intrinsic DCF Valuation",
+      "description": "Retrieve discounted cash flow intrinsic share price estimate.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/stable/discounted-cash-flow"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "description": "Stock ticker"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://financialmodelingprep.com",
+        "required": [
+          "symbol"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_fmp_transcript",
+      "title": "Fetch FMP Earnings Call Transcript",
+      "description": "Retrieve full quarterly earnings conference call transcript text.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/stable/earning-call-transcript"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "description": "Stock ticker"
+          },
+          "year": {
+            "type": "integer",
+            "description": "Fiscal year"
+          },
+          "quarter": {
+            "type": "integer",
+            "description": "Fiscal quarter 1-4"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://financialmodelingprep.com",
+        "required": [
+          "symbol",
+          "year",
+          "quarter"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_fmp_key_ratios",
+      "title": "Fetch FMP Financial Ratios",
+      "description": "Retrieve EV/EBITDA, ROIC, FCF yield, and Altman Z-score metrics.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/stable/ratios-ttm"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "description": "Stock ticker"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://financialmodelingprep.com",
+        "required": [
+          "symbol"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

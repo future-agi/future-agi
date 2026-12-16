@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "opsgenie"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/opsgenie/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      secret: true
+      label: "Opsgenie API credential"
+      help: "Credential from your Opsgenie developer dashboard."
+      helpUrl: "https://docs.opsgenie.com/docs/api-overview"
+  verify:
+    tool: "list_alerts"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.opsgenie.com/docs/api-overview"
+    format: "openapi-3"
+    sha256: "62de2d6450b4c60d80289f98879f525d469b5dffc7b3ad7c49bdf52858e8c6d5"
+    licence: "Vendor API specification at opsgenie.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.opsgenie.com/docs/api-overview"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

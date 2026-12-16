@@ -282,7 +282,8 @@ the snapshot ships.
     "level": "full",
     "retention_days": 30,
     "allow_bundle_download": true,
-    "max_artifact_bytes": 1073741824
+    "max_artifact_bytes": 5368709120,
+    "protected_evidence_bytes": 536870912
   },
   "platform_run_id": "optional",
   "metadata": {}
@@ -454,10 +455,19 @@ directories, so it may never carry `/`, `..`, or an absolute form.
   chowned to the process's `user`. `build_commands` (an ordered list of
   argv steps, each exec'd directly — no shell, so `&&`, `$VAR`, globs, and
   pipes do not work; multi-step installs are multiple entries) run there
-  once **per job**. `run_command` is exec'd once **per world** with cwd
-  `/work/build/<name>/` — the build tree is treated as read-only at run
-  time by convention; per-world writable scratch is
-  `/work/worlds/w<N>/<name>/`, exposed as `{{WORLD_DIR}}`.
+  once **per job**. `run_command` is exec'd once **per world**. A tool
+  process (`svc-tools`) starts with cwd `/work/build/<name>/`, which is
+  treated as read-only at run time by convention, unless it needs a
+  private copy (more than one world, or declared `workspaces`,
+  `config_files` or `directories`). The agent (`svc-agent`, the
+  `control_service`) always starts with cwd
+  `/work/worlds/w<N>/<name>/runtime/`, a fresh private copy of the build
+  tree made on every spawn, so every reset (before the next trial or a
+  same-world retry) restores the agent's files to the build output, even
+  with one world. `.git` and cache folders are not copied, and the
+  dependency folders (`.venv`, `venv`, `node_modules`) link back to the
+  build rather than being copied. Per-world writable scratch
+  is `/work/worlds/w<N>/<name>/`, exposed as `{{WORLD_DIR}}`.
 - Optional `build_environment` (plain dict, no placeholders): extra env
   for build steps, also merged into the run env. The provisioner always
   prepends `/work/build/<name>/.venv/bin` and

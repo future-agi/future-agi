@@ -8,6 +8,7 @@ Follows the same registry pattern as integrations/services/base.py.
 """
 
 import json
+import math
 from abc import ABC, abstractmethod
 from typing import Any
 
@@ -15,7 +16,10 @@ import structlog
 
 from tracer.utils.adapters.langfuse_skills import normalize_langfuse_skills
 from tracer.utils.attribute_text import text_attribute
-from tracer.utils.nonfinite_floats import sanitize_nonfinite_floats
+from tracer.utils.nonfinite_floats import (
+    DROPPED_TOKEN_COUNT_KEY,
+    sanitize_nonfinite_floats,
+)
 from tracer.utils.normalization import normalize_span
 from tracer.utils.skill_attributes import NATIVE_AVAILABILITY, drop_skill_read_markers
 
@@ -87,11 +91,32 @@ MODEL_PROVIDER_MAP: dict[str, str] = {
 }
 
 
-def parse_json_attr(value: Any) -> Any:
-    """Parse a JSON string attribute, returning the original value if not parseable."""
+def _finite_json_float(text: str) -> float:
+    number = float(text)
+    if not math.isfinite(number):
+        raise ValueError("JSON number is not finite")
+    return number
+
+
+def _reject_json_constant(text: str) -> Any:
+    raise ValueError(f"JSON constant {text} is not finite")
+
+
+def parse_json_attr(value: Any, *, allow_nonfinite: bool = True) -> Any:
+    """Parse a JSON string attribute, returning the original value if not parseable.
+
+    When ``allow_nonfinite`` is False, JSON strings carrying bare ``NaN`` /
+    ``Infinity`` tokens or overflowing floats stay text.
+    """
     if isinstance(value, str):
         try:
-            return json.loads(value)
+            if allow_nonfinite:
+                return json.loads(value)
+            return json.loads(
+                value,
+                parse_float=_finite_json_float,
+                parse_constant=_reject_json_constant,
+            )
         except (ValueError, TypeError, RecursionError):
             return value
     return value
@@ -102,6 +127,17 @@ def first_not_none(*values: Any) -> Any:
     for v in values:
         if v is not None:
             return v
+    return None
+
+
+def first_finite_not_none(*values: Any) -> Any:
+    """Return the first value that is neither None nor a non-finite float."""
+    for v in values:
+        if v is None:
+            continue
+        if isinstance(v, float) and not math.isfinite(v):
+            continue
+        return v
     return None
 
 
@@ -117,7 +153,11 @@ def guess_provider(model: Any) -> str:
 
 def strip_keys(attributes: dict[str, Any], *prefixes: str) -> None:
     """Remove all keys from attributes that start with any of the given prefixes."""
-    to_remove = [k for k in attributes if any(k.startswith(p) for p in prefixes)]
+    to_remove = [
+        k
+        for k in attributes
+        if isinstance(k, str) and any(k.startswith(p) for p in prefixes)
+    ]
     for k in to_remove:
         del attributes[k]
 
@@ -133,7 +173,10 @@ def set_io_value(
     A dict or list is written as JSON text with null for each float in it that
     is not finite (``sanitize_nonfinite_floats``): ``json.dumps`` writes such a
     float as a bare ``NaN`` or ``Infinity`` token, which is not JSON, so the
-    stored input or output would be that text instead of the object.
+    stored input or output would be that text instead of the object. A whole
+    float that is not finite is kept as a float with ``text/plain`` MIME type
+    so downstream write paths store JSON null rather than ``"nan"`` or
+    ``"inf"``.
 
     Args:
         attributes: The attributes dict to modify.
@@ -147,6 +190,9 @@ def set_io_value(
             sanitize_nonfinite_floats(value), default=str
         )
         attributes[f"{key}.mime_type"] = "application/json"
+    elif isinstance(value, float) and not math.isfinite(value):
+        attributes[f"{key}.value"] = value
+        attributes[f"{key}.mime_type"] = "text/plain"
     else:
         attributes[f"{key}.value"] = str(value)
         attributes[f"{key}.mime_type"] = "text/plain"
@@ -320,7 +366,9 @@ def normalize_span_attributes(otel_data_list: list[dict[str, Any]]) -> None:
             NATIVE_AVAILABILITY in attributes
             and "gen_ai.tool.name" in attributes
             and not any(
-                k.startswith("langfuse.") and k != NATIVE_AVAILABILITY
+                isinstance(k, str)
+                and k.startswith("langfuse.")
+                and k != NATIVE_AVAILABILITY
                 for k in attributes
             )
         ):
@@ -330,6 +378,8 @@ def normalize_span_attributes(otel_data_list: list[dict[str, Any]]) -> None:
         adapter = _detect_adapter(attributes)
         if adapter is not None:
             span_data["attributes"] = adapter.normalize_span_data(span_data)
+            if span_data["attributes"].pop(DROPPED_TOKEN_COUNT_KEY, False):
+                span_data["_dropped_token_count"] = True
 
         normalize_span(span_data)  # legacy adapters must not restore summary aliases
 

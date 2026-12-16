@@ -1,0 +1,240 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/Welcome.html",
+    "sha256": "cd2a9c2329588cbea8d2c0b2d175ec6d3c783dfdf2d1519138286b2730404089"
+  },
+  "tools": [
+    {
+      "name": "list_tables",
+      "title": "List DynamoDB tables",
+      "description": "List table names in the AWS region (X-Amz-Target: DynamoDB_20120810.ListTables).",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "Limit": {
+            "type": "integer",
+            "description": "Max tables",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dynamodb.us-east-1.amazonaws.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "describe_table",
+      "title": "Describe DynamoDB table",
+      "description": "Inspect key schema, GSIs, item count, and throughput (DynamoDB_20120810.DescribeTable).",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "TableName": {
+            "type": "string",
+            "description": "DynamoDB table name"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "TableName"
+        ],
+        "x-origin": "https://dynamodb.us-east-1.amazonaws.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_item",
+      "title": "Get DynamoDB item",
+      "description": "Fetch a single item by primary key (DynamoDB_20120810.GetItem).",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "TableName": {
+            "type": "string",
+            "description": "Table name"
+          },
+          "Key": {
+            "type": "object",
+            "description": "AttributeValue primary key map",
+            "additionalProperties": true
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "TableName",
+          "Key"
+        ],
+        "x-origin": "https://dynamodb.us-east-1.amazonaws.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "query_table",
+      "title": "Query DynamoDB table",
+      "description": "Query items matching a partition key condition (DynamoDB_20120810.Query).",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "TableName": {
+            "type": "string",
+            "description": "Table name"
+          },
+          "KeyConditionExpression": {
+            "type": "string",
+            "description": "Key condition expression"
+          },
+          "ExpressionAttributeValues": {
+            "type": "object",
+            "description": "Attribute values map",
+            "additionalProperties": true
+          },
+          "Limit": {
+            "type": "integer",
+            "description": "Max items",
+            "minimum": 1,
+            "maximum": 1000
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "TableName",
+          "KeyConditionExpression"
+        ],
+        "x-origin": "https://dynamodb.us-east-1.amazonaws.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "put_item",
+      "title": "Put DynamoDB item",
+      "description": "Create or replace an item in a DynamoDB table (DynamoDB_20120810.PutItem).",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "TableName": {
+            "type": "string",
+            "description": "Table name"
+          },
+          "Item": {
+            "type": "object",
+            "description": "AttributeValue item map",
+            "additionalProperties": true
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "TableName",
+          "Item"
+        ],
+        "x-origin": "https://dynamodb.us-east-1.amazonaws.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_item",
+      "title": "Delete DynamoDB item",
+      "description": "Delete an item by primary key (DynamoDB_20120810.DeleteItem).",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "TableName": {
+            "type": "string",
+            "description": "Table name"
+          },
+          "Key": {
+            "type": "object",
+            "description": "Primary key map",
+            "additionalProperties": true
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "TableName",
+          "Key"
+        ],
+        "x-origin": "https://dynamodb.us-east-1.amazonaws.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -154,17 +154,19 @@ export function createApiClient({
       }
     }
 
-    const headers = {
-      ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
-      ...(organizationId ? { "X-Organization-Id": organizationId } : {}),
-      ...(workspaceId ? { "X-Workspace-Id": workspaceId } : {}),
-      ...(options.headers || {}),
-    };
+    const headers = mergeHeaders(
+      options.body !== undefined
+        ? { "Content-Type": "application/json" }
+        : null,
+      accessToken ? { Authorization: `Bearer ${accessToken}` } : null,
+      organizationId ? { "X-Organization-Id": organizationId } : null,
+      workspaceId ? { "X-Workspace-Id": workspaceId } : null,
+      options.headers,
+    );
 
     const init = { method, headers };
     if (options.body !== undefined) {
       init.body = JSON.stringify(options.body);
-      init.headers = { "Content-Type": "application/json", ...headers };
     }
 
     const response = await fetch(url, init);
@@ -365,6 +367,30 @@ async function resolveContextIds(client, user) {
   }
 
   return { organizationId, workspaceId };
+}
+
+function mergeHeaders(...sources) {
+  const merged = {};
+  const keyByLower = new Map();
+  for (const source of sources) {
+    if (!source) continue;
+    const entries =
+      typeof Headers !== "undefined" && source instanceof Headers
+        ? source.entries()
+        : Array.isArray(source)
+          ? source
+          : Object.entries(source);
+    for (const [key, value] of entries) {
+      if (value === undefined) continue;
+      const lower = String(key).toLowerCase();
+      if (keyByLower.has(lower)) {
+        delete merged[keyByLower.get(lower)];
+      }
+      keyByLower.set(lower, key);
+      merged[key] = value;
+    }
+  }
+  return merged;
 }
 
 function normalizeBaseUrl(value) {

@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "azure-devops-mcp"
+version: "1.0.0"
+name: "Azure DevOps MCP"
+description: "Remote MCP server for Azure DevOps Git repos, Boards work items, PRs, and release pipelines."
+vendor:
+  name: "Microsoft"
+  domains:
+    - "dev.azure.com"
+    - "microsoft.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "devops"
+  - "git-hosting"
+  - "mcp"
+tags:
+  - "azure-devops"
+  - "boards"
+  - "pipelines"
+  - "mcp"
+docsUrl: "https://learn.microsoft.com/en-us/azure/devops/mcp-server/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://learn.microsoft.com/en-us/azure/devops/mcp-server/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

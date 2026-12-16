@@ -334,3 +334,19 @@ class TestEdgeCases:
             AttributeRegistry.detect_convention(attributes)
             == SemanticConvention.OTEL_GENAI
         )
+
+    @pytest.mark.parametrize(
+        "bad_kind", [float("nan"), float("inf"), 123, True, "", ["LLM"]]
+    )
+    def test_non_text_fi_span_kind_is_skipped_for_valid_alias(self, bad_kind):
+        """A non-text fi.span.kind must not hide a valid gen_ai.span.kind alias."""
+        attributes = {
+            "fi.span.kind": bad_kind,
+            "gen_ai.span.kind": "TOOL",
+        }
+
+        assert get_attribute(attributes, "span_kind") == "TOOL"
+        assert AttributeRegistry.get_value_with_source(attributes, "span_kind") == (
+            "TOOL",
+            "gen_ai.span.kind",
+        )

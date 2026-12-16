@@ -1,5 +1,5 @@
-// The phone top bar (below md) is 56px and sits above the frame.
-export const PHONE_BAR_HEIGHT = 56;
+// The phone top bar (below md) is 48px and sits above the frame.
+export const PHONE_BAR_HEIGHT = 48;
 
 /**
  * The dashboard frame: the sidebar and the content panel side by side. <Main>
