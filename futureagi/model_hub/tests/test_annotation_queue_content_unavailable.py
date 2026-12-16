@@ -502,7 +502,10 @@ class _ContentAndIdentityReadsFailReaderCM(_ContentReadFailsReaderCM):
     """As above, and the identity-only reads fail with a ClickHouse error."""
 
     def _unreachable(self, *_args, **_kwargs):
-        raise RuntimeError("Code: 210. Connection refused")
+        # What clickhouse-connect raises for a refused connection.
+        from clickhouse_connect.driver.exceptions import OperationalError
+
+        raise OperationalError("Code: 210. Connection refused")
 
     newest_span_projects = scope_by_ids = _unreachable
 

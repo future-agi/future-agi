@@ -1210,6 +1210,8 @@ def _ch_span_identity(span_id, *, project_ids):
     of one project keeps one of them, not necessarily ``get``'s). Returns a
     :class:`_CHSpanIdentity`, or ``None`` when no copy is live in scope or the
     read fails (logged, as a failed :func:`_resolve_ch_source_object` read)."""
+    from clickhouse_connect.driver.exceptions import ClickHouseError
+    from clickhouse_driver.errors import Error as ClickHouseDriverError
     from tracer.services.clickhouse.v2 import get_reader
 
     sid = str(span_id)
@@ -1219,7 +1221,10 @@ def _ch_span_identity(span_id, *, project_ids):
             if pid is None:
                 return None
             scope = reader.scope_by_ids([sid], project_ids=[pid]).get(sid)
-    except Exception as exc:  # narrow: any CH read failure → deny
+    # Any ClickHouse answer from either driver, or a transport or deadline
+    # failure (TimeoutError is an OSError; a connection closed mid-response is
+    # a bare EOFError): no identity, the same fallback as a failed source read.
+    except (ClickHouseError, ClickHouseDriverError, OSError, EOFError) as exc:
         logger.warning("ch_source_identity_error", source_id=sid, error=str(exc))
         return None
     if scope is None:

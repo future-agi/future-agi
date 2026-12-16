@@ -16,6 +16,8 @@ paths = [
     '''(?i)/templates/.*\.html$''',       # email templates (figmeta + Mailgun placeholders)
     '''docs/.*\.md$''',                   # documentation examples
     '''\.env\.example$''',
+    # Golden usage events: synthetic org ids and hex dedup keys, no credentials.
+    '''futureagi/ee/usage/tests/fixtures/collector_observe_add\.json$''',
 ]
 
 # Specific stopwords that are clearly placeholder values anywhere they appear.
