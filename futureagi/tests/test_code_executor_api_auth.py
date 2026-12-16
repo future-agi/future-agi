@@ -79,6 +79,8 @@ BODY = {
     "language": "python",
     "timeout": 5,
 }
+
+
 class TokenTests(unittest.TestCase):
     def setUp(self):
         self.server = load_server()
@@ -184,9 +186,7 @@ class MissingTokenTests(unittest.TestCase):
                     self.assertEqual(
                         resp.media[error_key], "executor_token_unconfigured"
                     )
-            health_resp = answer(
-                server.HealthResource(), "on_get", request(BODY, {})
-            )
+            health_resp = answer(server.HealthResource(), "on_get", request(BODY, {}))
             self.assertEqual(health_resp.status, "200 OK")
             self.assertFalse(health_resp.media["token_configured"])
         ran.assert_not_called()
@@ -302,7 +302,6 @@ class EveryJailIsFilteredTests(unittest.TestCase):
                 }
             )
         )
-
 
 
 CLONE_NEWUSER = 0x10000000

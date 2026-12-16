@@ -458,7 +458,7 @@ def test_start_warns_when_code_executor_token_is_unset_without_writing_token_fil
     section = _start_section('if [ -z "${CODE_EXECUTOR_API_TOKEN:-}" ]; then', "\nfi\n")
     script = tmp_path / "token.sh"
     script.write_text(
-        f'set -euo pipefail\n{section}\n',
+        f"set -euo pipefail\n{section}\n",
         encoding="utf-8",
     )
     env = {

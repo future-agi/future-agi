@@ -411,7 +411,6 @@ def _set_response_header(resp: Any, name: str, value: str) -> None:
         setter(name, value)
 
 
-
 def _output_limit_mb() -> int:
     """MAX_OUTPUT_BYTES in the whole MB nsjail's --rlimit_fsize takes, rounded up:
     0 would stop every write a run makes, its result included."""

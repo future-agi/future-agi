@@ -3445,6 +3445,7 @@ def test_a_skipped_sandbox_profile_the_host_has_not_loaded_still_stops_the_insta
 # The only profile the install loads is the enforcing fa-code-executor: set to
 # run under the relaxed profile, or unconfined, it loads nothing.
 
+
 def test_install_loads_abi3_sandbox_profile_for_apparmor_3_parser(
     tmp_path: Path,
 ) -> None:
@@ -3458,9 +3459,10 @@ def test_install_loads_abi3_sandbox_profile_for_apparmor_3_parser(
 
     assert code == 0, stderr
     target = Path(environment["SANDBOX_APPARMOR_D"]) / "fa-code-executor"
-    assert target.read_bytes() == (
-        ROOT / "deploy" / "apparmor" / "fa-code-executor-abi3"
-    ).read_bytes()
+    assert (
+        target.read_bytes()
+        == (ROOT / "deploy" / "apparmor" / "fa-code-executor-abi3").read_bytes()
+    )
     assert _lines(state / "apparmor_parser.argv") == [f"-r -W {target}"]
 
 
