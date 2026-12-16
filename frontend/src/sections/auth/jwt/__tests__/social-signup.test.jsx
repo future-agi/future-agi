@@ -884,9 +884,11 @@ describe("work-email refusal recovery and up-front notice on the login page", ()
     });
   });
 
-  it("shows the work-account notice beside social buttons only in confirmed cloud mode", () => {
+  it("does not show the work-account notice beside social buttons in any mode", () => {
     const { unmount } = renderAt("/auth/jwt/login", JwtLoginView);
-    expect(screen.getByText(WORK_ACCOUNT_SOCIAL_NOTICE)).toBeInTheDocument();
+    expect(
+      screen.queryByText(WORK_ACCOUNT_SOCIAL_NOTICE),
+    ).not.toBeInTheDocument();
     unmount();
 
     Object.assign(mocks.mode, { isOSS: false, isCloud: false, isSuccess: false });
