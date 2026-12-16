@@ -1,4 +1,5 @@
 import uuid
+from typing import cast
 
 from django.core.exceptions import ValidationError
 from django.db import models
@@ -681,33 +682,39 @@ class QueueItem(BaseModel):
             models.Index(fields=["queue", "status"]),
             models.Index(fields=["queue", "source_type"]),
         ]
-        constraints: list[models.BaseConstraint] = [
-            models.UniqueConstraint(
-                fields=["queue", "dataset_row"],
-                condition=Q(deleted=False, dataset_row__isnull=False),
-                name="unique_queue_dataset_row",
-            ),
-            models.UniqueConstraint(
-                fields=["queue", "prototype_run"],
-                condition=Q(deleted=False, prototype_run__isnull=False),
-                name="unique_queue_prototype_run",
-            ),
-            models.UniqueConstraint(
-                fields=["queue", "call_execution"],
-                condition=Q(deleted=False, call_execution__isnull=False),
-                name="unique_queue_call_execution",
-            ),
-        ] + [
-            models.UniqueConstraint(
-                fields=["queue", fk] if legacy else ["queue", "project", fk],
-                condition=Q(
-                    deleted=False, project__isnull=legacy, **{f"{fk}__isnull": False}
+        constraints = cast(
+            list[models.BaseConstraint],
+            [
+                models.UniqueConstraint(
+                    fields=["queue", "dataset_row"],
+                    condition=Q(deleted=False, dataset_row__isnull=False),
+                    name="unique_queue_dataset_row",
                 ),
-                name=f"unique_queue_{'legacy' if legacy else 'project'}_{fk}",
-            )
-            for fk in PROJECT_SCOPED_QUEUE_FKS
-            for legacy in (False, True)
-        ]
+                models.UniqueConstraint(
+                    fields=["queue", "prototype_run"],
+                    condition=Q(deleted=False, prototype_run__isnull=False),
+                    name="unique_queue_prototype_run",
+                ),
+                models.UniqueConstraint(
+                    fields=["queue", "call_execution"],
+                    condition=Q(deleted=False, call_execution__isnull=False),
+                    name="unique_queue_call_execution",
+                ),
+            ]
+            + [
+                models.UniqueConstraint(
+                    fields=["queue", fk] if legacy else ["queue", "project", fk],
+                    condition=Q(
+                        deleted=False,
+                        project__isnull=legacy,
+                        **{f"{fk}__isnull": False},
+                    ),
+                    name=f"unique_queue_{'legacy' if legacy else 'project'}_{fk}",
+                )
+                for fk in PROJECT_SCOPED_QUEUE_FKS
+                for legacy in (False, True)
+            ],
+        )
 
     def clean(self):
         super().clean()

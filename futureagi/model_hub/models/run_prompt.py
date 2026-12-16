@@ -328,13 +328,13 @@ class PromptVersion(BaseModel):
 
     def add_label(self, label):
         """Put a label on this prompt version (moving it off the prompt's other versions), through the one writer."""
-        from model_hub.services.prompt_label import move_label
+        from model_hub.services.prompt_label import move_label  # type: ignore[attr-defined]
 
         move_label(self, label)
 
     def remove_label(self, label):
         """Take a label off this prompt version, through the one writer."""
-        from model_hub.services.prompt_label import remove_label
+        from model_hub.services.prompt_label import remove_label  # type: ignore[attr-defined]
 
         remove_label(self, label)
 

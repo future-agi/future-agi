@@ -10,7 +10,7 @@ import json
 from contextlib import contextmanager
 from contextvars import ContextVar
 from functools import wraps
-from typing import TYPE_CHECKING, Any, cast
+from typing import Any, cast
 
 from django.db import connections, models, router, transaction
 
@@ -114,23 +114,16 @@ class RowActivityQuerySet(models.QuerySet):
 
 
 # Preserve every existing manager's workspace/soft-delete policy.
-if TYPE_CHECKING:
+class ActivityObjectsManager(BaseModelManager):
+    _queryset_class = RowActivityQuerySet
 
-    class ActivityObjectsManager(BaseModelManager):
-        pass
 
-    class ActivityAllObjectsManager(AllObjectsManager):
-        pass
+class ActivityAllObjectsManager(AllObjectsManager):
+    _queryset_class = RowActivityQuerySet
 
-    class ActivityNoWorkspaceManager(NoWorkspaceFilterManager):
-        pass
 
-else:
-    ActivityObjectsManager = BaseModelManager.from_queryset(RowActivityQuerySet)
-    ActivityAllObjectsManager = AllObjectsManager.from_queryset(RowActivityQuerySet)
-    ActivityNoWorkspaceManager = NoWorkspaceFilterManager.from_queryset(
-        RowActivityQuerySet
-    )
+class ActivityNoWorkspaceManager(NoWorkspaceFilterManager):
+    _queryset_class = RowActivityQuerySet
 
 
 class RowActivityWriteMixin:

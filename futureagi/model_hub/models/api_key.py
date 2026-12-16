@@ -108,7 +108,7 @@ class ApiKey(BaseModel):
         if not self.key:
             return None
         if isinstance(self.key, str) and self.key.startswith("enc::"):
-            from model_hub.services import key_at_rest
+            from model_hub.services import key_at_rest  # type: ignore[attr-defined]
 
             status, clear = key_at_rest.read(self.key)
             return clear if status == key_at_rest.CIPHERTEXT else None
@@ -198,7 +198,7 @@ class ApiKey(BaseModel):
         if not json_key:
             return None
         if isinstance(json_key, str) and json_key.startswith("enc::"):
-            from model_hub.services import key_at_rest
+            from model_hub.services import key_at_rest  # type: ignore[attr-defined]
 
             status, clear = key_at_rest.read(json_key)
             return clear if status == key_at_rest.CIPHERTEXT else None
@@ -234,7 +234,7 @@ class ApiKey(BaseModel):
             return [self._decrypt_value(item) for item in value]
         elif isinstance(value, str):
             if value.startswith("enc::"):
-                from model_hub.services import key_at_rest
+                from model_hub.services import key_at_rest  # type: ignore[attr-defined]
 
                 status, clear = key_at_rest.read(value)
                 return clear if status == key_at_rest.CIPHERTEXT else None
@@ -325,7 +325,7 @@ class SecretModel(BaseModel):
         if not self.key:
             return None
         if isinstance(self.key, str) and self.key.startswith("enc::"):
-            from model_hub.services import key_at_rest
+            from model_hub.services import key_at_rest  # type: ignore[attr-defined]
 
             status, clear = key_at_rest.read(self.key)
             return clear if status == key_at_rest.CIPHERTEXT else None
