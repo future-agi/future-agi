@@ -171,6 +171,11 @@ MUTATION_ALLOWLIST = {
         {_ALTER_DELETE: 1},
         "GRANDFATHERED: derived-metric retention and privacy cleanup",
     ),
+    "futureagi/tracer/services/clickhouse/v2/retention.py": (
+        {_ALTER_DELETE: 1, _DROP_PARTITION: 1},
+        "manual trace retention (manage.py ch_trace_retention --apply): drops or "
+        "deletes trace data past each org's retention window",
+    ),
     "futureagi/tracer/services/derived_metrics/compaction_ranges.py": (
         {_ALTER_DELETE: 1},
         "GRANDFATHERED: derived-metric compaction range cleanup",

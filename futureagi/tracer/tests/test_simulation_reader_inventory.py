@@ -2045,6 +2045,20 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "_touched_survivor_map_subquery": _SURVIVOR_MAP,
         "latest_physical_span_rows_sql": _SESSION_OR_USER,
     },
+    "tracer.services.clickhouse.v2.retention": {
+        "execute": filed(
+            NOT_A_USER_READ,
+            why="operator trace retention command (manage.py ch_trace_retention)",
+        ),
+        "Planner._plan_partition": filed(
+            NOT_A_USER_READ,
+            why="operator trace retention command (manage.py ch_trace_retention)",
+        ),
+        "Planner._projects": filed(
+            NOT_A_USER_READ,
+            why="operator trace retention command (manage.py ch_trace_retention)",
+        ),
+    },
     "tracer.services.clickhouse.v2.span_reader": {
         "CHSpanReader._roots_resolved": filed(
             BY_ID_ALONE,
@@ -3196,6 +3210,7 @@ TOKEN_FILES = {
     "tracer/queries/error_analysis.py": "scopes error analysis to the request's projects, simulation ones included, as the project join it replaced did",
     "tracer/views/observe_media.py": "collector media offload endpoint checks settings for any live project, simulation ones included",
     "ee/agenthub/insights/evidence.py": "Resolves simulation project ownership for legacy call recording keys.",
+    "tracer/services/clickhouse/v2/retention.py": "trace retention resolves every project's org, simulation ones included, so their expired traces are deleted too",
 }
 
 _DETAIL = "tracer.services.clickhouse.v2.trace_detail_reads"
