@@ -121,10 +121,11 @@ def test_failed_attempts_keep_query_out_of_logs_and_error(monkeypatch, use_async
         post(connector, {"method": "tools/list"}, {})
 
     assert caught.value.response.status_code == 405
-    assert [(args[0], fields["url"]) for args, fields in log.debug.call_args_list] == [
-        ("mcp_endpoint_attempt_failed", ORIGIN + "/mcp"),
-        ("mcp_init_then_request_failed", ORIGIN + "/sse"),
+    assert [args[0] for args, _ in log.debug.call_args_list] == [
+        "mcp_endpoint_attempt_failed",
+        "mcp_init_then_request_failed",
     ]
+    assert all("url" not in fields for _, fields in log.debug.call_args_list)
     for marker in ("api_key", "dummy"):
         assert marker not in str(log.mock_calls)
         assert marker not in str(caught.value)

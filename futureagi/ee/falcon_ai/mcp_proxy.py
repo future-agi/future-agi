@@ -626,7 +626,6 @@ class MCPConnectorProxy:
                         last_error = _safe_endpoint_error(init_err)
                         logger.debug(
                             "mcp_init_then_request_failed",
-                            url=log_url,
                             error_class=type(init_err).__name__,
                             error=str(last_error),
                         )
@@ -636,7 +635,6 @@ class MCPConnectorProxy:
                     last_error = _safe_endpoint_error(e)
                     logger.debug(
                         "mcp_endpoint_attempt_failed",
-                        url=log_url,
                         error_class=type(e).__name__,
                         error=str(last_error),
                     )
@@ -646,7 +644,6 @@ class MCPConnectorProxy:
                 last_error = _safe_endpoint_error(e)
                 logger.debug(
                     "mcp_endpoint_attempt_failed",
-                    url=log_url,
                     error_class=type(e).__name__,
                     error=str(last_error),
                 )
@@ -824,7 +821,6 @@ class MCPConnectorProxy:
                         last_error = _safe_endpoint_error(init_err)
                         logger.debug(
                             "mcp_init_then_request_failed",
-                            url=log_url,
                             error_class=type(init_err).__name__,
                             error=str(last_error),
                         )
@@ -834,7 +830,6 @@ class MCPConnectorProxy:
                     last_error = _safe_endpoint_error(e)
                     logger.debug(
                         "mcp_endpoint_attempt_failed",
-                        url=log_url,
                         error_class=type(e).__name__,
                         error=str(last_error),
                     )
@@ -844,7 +839,6 @@ class MCPConnectorProxy:
                 last_error = _safe_endpoint_error(e)
                 logger.debug(
                     "mcp_endpoint_attempt_failed",
-                    url=log_url,
                     error_class=type(e).__name__,
                     error=str(last_error),
                 )
