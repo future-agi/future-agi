@@ -9,11 +9,13 @@ import {
 } from "@testing-library/react";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { MemoryRouter } from "react-router-dom";
+import { enqueueSnackbar } from "notistack";
 import { palette } from "src/theme/palette";
 import { typography } from "src/theme/typography";
 import { MapView } from "../../ConversationMap";
 import { semanticCloud } from "../../conversationLayout";
 import TopicMap from "../../topic/TopicMap";
+import MapTranscript from "../MapTranscript";
 
 const decide = vi.hoisted(() => vi.fn());
 vi.mock("../../api/reviewApi", () => ({
@@ -29,10 +31,16 @@ vi.mock("../../api/reviewApi", () => ({
     },
   }),
 }));
-vi.mock("../../api/topicSessionsApi", () => ({
-  useTranscript: () => ({ data: null, isLoading: false }),
+const transcript = vi.hoisted(() => ({
+  read: { data: null, isLoading: false },
 }));
-vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
+vi.mock("../../api/topicSessionsApi", () => ({
+  useTranscript: () => transcript.read,
+}));
+vi.mock("notistack", () => ({
+  enqueueSnackbar: vi.fn(),
+  closeSnackbar: vi.fn(),
+}));
 const reads = vi.hoisted(() => ({ map: null }));
 vi.mock("../liveApi", () => ({
   useLiveRead: () => ({ data: reads.map, isLoading: false, isError: false }),
@@ -125,13 +133,17 @@ const payload = {
 };
 const model = semanticCloud(payload, 7);
 
-const view = (extra = {}) =>
-  render(
+// The map keeps its camera per project for the session: each view here is
+// a project of its own, so no test starts where another left the camera.
+let projects = 0;
+const view = (extra = {}) => {
+  projects += 1;
+  return render(
     <ThemeProvider theme={theme}>
       <MapView
         model={model}
         shown={model.groups.map((g) => g.topic)}
-        projectId="p1"
+        projectId={`p${projects}`}
         canWrite
         onOpenTopic={vi.fn()}
         onOpenExample={vi.fn()}
@@ -139,6 +151,7 @@ const view = (extra = {}) =>
       />
     </ThemeProvider>,
   );
+};
 
 afterEach(cleanup);
 
@@ -265,9 +278,11 @@ describe("live conversation map", () => {
     );
     expect(screen.getByText("Nearby")).toBeInTheDocument();
     expect(screen.queryByText("Show me")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Select" })).toBeNull();
+    // The topic page's map keeps the ⋯ menu, as the design's does.
     expect(
-      screen.queryByRole("button", { name: "More map options" }),
-    ).toBeNull();
+      screen.getByRole("button", { name: "More map options" }),
+    ).toBeInTheDocument();
     expect(screen.getByText("12,480 sessions · 1 dot ≈ 90")).toBeVisible();
     // Only the topic and its nearest topic are drawn.
     expect(screen.queryByText(/Price match request/)).toBeNull();
@@ -322,5 +337,225 @@ describe("live conversation map", () => {
       itemId: "r1",
       action: "accept",
     });
+    await vi.waitFor(() =>
+      expect(enqueueSnackbar).toHaveBeenCalledWith(
+        "Added “Price match request” to What users want · sorting 30 days",
+        expect.objectContaining({ variant: "success" }),
+      ),
+    );
+  });
+
+  it("ignores a suggestion with an Undo that reopens it", async () => {
+    decide.mockReset();
+    decide.mockResolvedValue({});
+    enqueueSnackbar.mockClear();
+    view();
+    fireEvent.click(
+      screen.getByRole("button", { name: /Price match request, 1,180/ }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Ignore" }));
+    await vi.waitFor(() =>
+      expect(enqueueSnackbar).toHaveBeenCalledWith(
+        "Suggestion ignored",
+        expect.anything(),
+      ),
+    );
+    expect(decide.mock.calls[0][0]).toMatchObject({ action: "ignore" });
+    const [, options] = enqueueSnackbar.mock.calls.find(
+      ([text]) => text === "Suggestion ignored",
+    );
+    render(options.action("toast-1"));
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    await vi.waitFor(() =>
+      expect(decide.mock.calls[1][0]).toMatchObject({ action: "reopen" }),
+    );
+  });
+
+  it("names the map from its answer line", () => {
+    const meta = { ...payload.meta, answer: { text: "Refunds · 30% failed" } };
+    const named = semanticCloud({ ...payload, meta }, 7);
+    render(
+      <ThemeProvider theme={theme}>
+        <MapView
+          model={named}
+          shown={named.groups.map((g) => g.topic)}
+          onOpenTopic={vi.fn()}
+        />
+      </ThemeProvider>,
+    );
+    expect(
+      screen.getByRole("group", { name: "Refunds · 30% failed" }),
+    ).toBeInTheDocument();
+  });
+
+  it("steps through the groups by size with Tab", () => {
+    view();
+    const map = screen.getByRole("group", { name: "Conversation map" });
+    fireEvent.keyDown(map, { key: "Tab" });
+    const panel = screen.getByRole("complementary", {
+      name: "Cluster details",
+    });
+    expect(panel).toHaveTextContent("Refunds");
+    fireEvent.keyDown(map, { key: "Tab" });
+    expect(
+      screen.getByRole("complementary", { name: "Cluster details" }),
+    ).toHaveTextContent("Promo code");
+  });
+
+  it("shows a group's card over its label", () => {
+    view();
+    fireEvent.mouseEnter(
+      screen.getByRole("button", { name: "Promo code, 9,000 sessions" }),
+    );
+    expect(
+      screen.getByText("Click to see what this group means."),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/9,000 sessions · \d+% failed/)).toBeVisible();
+  });
+
+  it("opens a Show me link's group", () => {
+    view();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Refunds: failing part" }),
+    );
+    expect(
+      screen.getByRole("complementary", { name: "Cluster details" }),
+    ).toHaveTextContent("Refunds");
+  });
+
+  it("hides Other from ⋯ and keeps 2D after a remount", () => {
+    const keep = () =>
+      render(
+        <ThemeProvider theme={theme}>
+          <MapView
+            model={model}
+            shown={model.groups.map((g) => g.topic)}
+            projectId="p-keep"
+            onOpenTopic={vi.fn()}
+          />
+        </ThemeProvider>,
+      );
+    const first = keep();
+    fireEvent.click(screen.getByRole("button", { name: "More map options" }));
+    expect(
+      screen.getByRole("menuitemcheckbox", { name: /Slow spin/ }),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("menuitemcheckbox", { name: /Other/ }));
+    expect(screen.queryByText("Other")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "2D" }));
+    first.unmount();
+    keep();
+    expect(screen.getByRole("button", { name: "2D" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+  });
+
+  it("colours by any attribute from a searchable list, story one first", () => {
+    const meta = {
+      ...payload.meta,
+      attr_keys: ["prompt_version", "metadata.channel"],
+      story_key: "prompt_version",
+    };
+    const attrs = semanticCloud({ ...payload, meta }, 7);
+    render(
+      <ThemeProvider theme={theme}>
+        <MapView
+          model={attrs}
+          shown={attrs.groups.map((g) => g.topic)}
+          onOpenTopic={vi.fn()}
+        />
+      </ThemeProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Colour by: Topic" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: /Any attribute/ }));
+    const picker = screen.getByLabelText("Colour by an attribute");
+    expect(within(picker).getByText("Suggested")).toBeInTheDocument();
+    expect(within(picker).getByText("All")).toBeInTheDocument();
+    fireEvent.change(within(picker).getByLabelText("Find an attribute"), {
+      target: { value: "chan" },
+    });
+    expect(
+      within(picker).queryByRole("menuitem", { name: "Prompt version" }),
+    ).toBeNull();
+    fireEvent.click(within(picker).getByRole("menuitem", { name: "Channel" }));
+    expect(
+      screen.getByRole("button", { name: "Colour by: Channel" }),
+    ).toBeInTheDocument();
+  });
+
+  it("colours by day with the first and last day on a gradient", () => {
+    view();
+    // The timeline names the days too: the legend adds one of each.
+    const count = (text) => screen.queryAllByText(text).length;
+    const before = [count("Dec 1"), count("Dec 14")];
+    fireEvent.click(screen.getByRole("button", { name: "Colour by: Topic" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Day" }));
+    expect(
+      screen.getByRole("button", { name: "Colour by: Day" }),
+    ).toBeInTheDocument();
+    const after = [count("Dec 1"), count("Dec 14")];
+    expect(after).toEqual([before[0] + 1, before[1] + 1]);
+  });
+});
+
+describe("a dot read over the map", () => {
+  const point = model.groups[0].points[0];
+  const reader = (extra = {}) =>
+    render(
+      <MemoryRouter>
+        <ThemeProvider theme={theme}>
+          <MapTranscript
+            projectId="p1"
+            lens="want"
+            point={{ ...point, attrs: { prompt_version: "v2.4" } }}
+            group={model.groups[0]}
+            meta={payload.meta}
+            onClose={vi.fn()}
+            {...extra}
+          />
+        </ThemeProvider>
+      </MemoryRouter>,
+    );
+
+  it("shows its summary, topic, outcome, day and values", () => {
+    transcript.read = {
+      isLoading: false,
+      data: {
+        topic: { id: "Refunds", name: "Refunds", lens: "want" },
+        turns: [{ index: 0, role: "user", text: "Where is my refund?" }],
+        links: { session_url: "/dashboard/session/1" },
+      },
+    };
+    const onOpenTopic = vi.fn();
+    reader({ onOpenTopic });
+    const drawer = document.body;
+    expect(drawer).toHaveTextContent(point.label);
+    expect(drawer).toHaveTextContent("Topic");
+    expect(drawer).toHaveTextContent("Failed");
+    expect(drawer).toHaveTextContent("Prompt version: Prompt v2.4");
+    expect(drawer).toHaveTextContent("Where is my refund?");
+    expect(
+      screen.getByRole("link", { name: "Open in Observe" }),
+    ).toHaveAttribute("href", "/dashboard/session/1");
+    fireEvent.click(screen.getByRole("button", { name: "Open Refunds" }));
+    expect(onOpenTopic).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "Refunds" }),
+      point.id,
+    );
+  });
+
+  it("offers a retry when the conversation cannot be read", () => {
+    transcript.read = {
+      isLoading: false,
+      isError: true,
+      error: { statusCode: 500 },
+      refetch: vi.fn(),
+    };
+    reader();
+    expect(screen.getByText("Conversation unavailable")).toBeInTheDocument();
+    // With no topic page to open, there is no Open button.
+    expect(screen.queryByRole("button", { name: /^Open / })).toBeNull();
+    transcript.read = { data: null, isLoading: false };
   });
 });

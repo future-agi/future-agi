@@ -10,7 +10,7 @@ import {
   Stack,
   Typography,
 } from "@mui/material";
-import { enqueueSnackbar } from "notistack";
+import { closeSnackbar, enqueueSnackbar } from "notistack";
 import Iconify from "src/components/iconify";
 import FormSearchField from "src/components/FormSearchField/FormSearchField";
 import { formatCount } from "src/sections/projects/Insights/insightsFormat";
@@ -173,7 +173,8 @@ export default function SuggestionPanel({
   const add = async () => {
     const done = await decide("accept");
     if (!done) return;
-    const added = { id: done.topic_id, name: topic.name };
+    // Suggestions are new topics of What users want.
+    const added = { id: done.topic_id, name: topic.name, lens: "want" };
     enqueueSnackbar(`Added “${topic.name}” to ${grouping} · sorting 30 days`, {
       variant: "success",
       action: done.topic_id ? (
@@ -205,9 +206,10 @@ export default function SuggestionPanel({
           color="inherit"
           size="small"
           onClick={async () => {
-            await decide("reopen");
-            enqueueSnackbar("Suggestion back in Review", { variant: "info" });
-            return key;
+            closeSnackbar(key);
+            const back = await decide("reopen");
+            if (back)
+              enqueueSnackbar("Suggestion back in Review", { variant: "info" });
           }}
         >
           Undo
