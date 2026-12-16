@@ -387,10 +387,17 @@ describe("the rail's cards inside the hub", () => {
     expect(screen.queryByText("Always on")).toBeNull();
   });
 
-  it("fills its New question button", () => {
-    renderRail(vi.fn(), {}, true);
+  it("fills its New question button beside an open run", () => {
+    renderRail(vi.fn(), { selectedId: "task-1" }, true);
     expect(screen.getByRole("button", { name: "New question" })).toHaveClass(
       "MuiButton-contained",
+    );
+  });
+
+  it("leaves the one filled button to the composer beside it", () => {
+    renderRail(vi.fn(), { selectedId: null }, true);
+    expect(screen.getByRole("button", { name: "New question" })).toHaveClass(
+      "MuiButton-outlined",
     );
   });
 

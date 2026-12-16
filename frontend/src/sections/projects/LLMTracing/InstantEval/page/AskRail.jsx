@@ -665,10 +665,11 @@ export default function AskRail({
           >
             {inHub ? "Questions" : "Instant eval"}
           </Typography>
-          {/* Filled in the hub, as the design draws it (the design system's
-              filled button); outlined on Observe, where the view beside the
-              rail keeps the one primary action. */}
-          {inHub ? (
+          {/* Filled in the hub beside an open run, as the design draws it
+              (the design system's filled button). Beside the composer, the
+              welcome and on Observe it is outlined, since the view beside
+              the rail holds the one primary action. */}
+          {inHub && selectedId ? (
             <Button
               size="small"
               variant="contained"
