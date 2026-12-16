@@ -145,10 +145,7 @@ const ROWS = [
 
 function Card({ title, note, children, sx }) {
   return (
-    <Paper
-      variant="outlined"
-      sx={{ p: 2, borderRadius: 1.5, minWidth: 0, ...sx }}
-    >
+    <Paper variant="outlined" sx={{ p: 2, minWidth: 0, ...sx }}>
       <Typography typography="s1" fontWeight="fontWeightSemiBold">
         {title}
       </Typography>
@@ -361,7 +358,7 @@ export default function OneViewGallery() {
           note="Button + `3 hidden` chip; the panel: search, drag, show, freeze, lock."
         >
           <ColumnsMenu layout={menuLayout} />
-          <Paper variant="outlined" sx={{ mt: 1, width: 322, borderRadius: 1 }}>
+          <Paper variant="outlined" sx={{ mt: 1, width: 322 }}>
             <ColumnsPanel
               layout={menuLayout}
               groups={[
@@ -377,7 +374,7 @@ export default function OneViewGallery() {
           title="HeaderMenu (open)"
           note="Right-click / ⋮ / Shift+F10 on a header. Disabled rows say why."
         >
-          <Paper variant="outlined" sx={{ width: 260, borderRadius: 1 }}>
+          <Paper variant="outlined" sx={{ width: 260 }}>
             <MenuList dense>
               {headerItems.map((it, i) =>
                 it.divider ? (

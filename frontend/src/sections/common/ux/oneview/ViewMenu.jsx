@@ -390,7 +390,7 @@ export default function ViewMenu({
         {button}
       </CustomTooltip>
       {inline ? (
-        <Paper variant="outlined" sx={{ width: 300, mt: 0.5, borderRadius: 1 }}>
+        <Paper variant="outlined" sx={{ width: 300, mt: 0.5 }}>
           <Box role="dialog" aria-label="View options" sx={{ pb: 0.5 }}>
             <ChoicesBlock choices={choices} actions={actions} />
             {density && (
