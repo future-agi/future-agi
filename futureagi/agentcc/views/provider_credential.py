@@ -7,10 +7,11 @@ from django.http import Http404
 from django.utils import timezone
 from rest_framework.decorators import action
 from rest_framework.exceptions import NotFound
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import SAFE_METHODS, IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
 from urllib3.exceptions import ReadTimeoutError
 
+from accounts.permissions import RefusesSupportSession
 from agentcc.models.provider_credential import AgentccProviderCredential
 from agentcc.permissions import (
     GatewaySettingsWritePermissionMixin,
@@ -204,10 +205,14 @@ class AgentccProviderCredentialViewSet(
     def get_permissions(self):
         # Every change needs the organization role
         # GatewaySettingsWritePermissionMixin asks for, checked first; these
-        # writes also need an organization Owner or Admin.
+        # writes also need an organization Owner or Admin. Support sessions
+        # may not perform writes.
         permissions = list(super().get_permissions())
         if self.action in self._ADMIN_WRITE_ACTIONS:
             permissions.append(IsOrgGatewayAdmin())
+        request = getattr(self, "request", None)
+        if request is not None and request.method not in SAFE_METHODS:
+            permissions.append(RefusesSupportSession())
         return permissions
 
     def get_queryset(self):
@@ -830,7 +835,7 @@ class AgentccProviderCredentialViewSet(
             )
             resp = http.get(
                 url,
-                params={"key": api_key},
+                headers={"x-goog-api-key": api_key},
                 timeout=timeout,
             )
             resp.raise_for_status()

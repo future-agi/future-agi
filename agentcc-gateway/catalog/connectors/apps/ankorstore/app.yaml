@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "ankorstore"
-version: "1.0.0"
+version: "1.0.1"
 name: "Ankorstore"
 description: "European B2B wholesale marketplace connecting independent brands with local specialty retailers."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developers.ankorstore.com/"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.ankorstore.com/"

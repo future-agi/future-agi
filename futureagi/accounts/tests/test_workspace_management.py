@@ -53,6 +53,13 @@ def admin_user(db, organization, workspace):
         organization=organization,
         organization_role=OrganizationRoles.ADMIN,
     )
+    OrganizationMembership.no_workspace_objects.create(
+        user=admin,
+        organization=organization,
+        role=OrganizationRoles.ADMIN,
+        level=Level.ADMIN,
+        is_active=True,
+    )
     WorkspaceMembership.no_workspace_objects.create(
         workspace=workspace,
         user=admin,
@@ -71,6 +78,13 @@ def member_user(db, organization, workspace):
         name="Member User",
         organization=organization,
         organization_role=OrganizationRoles.MEMBER,
+    )
+    OrganizationMembership.no_workspace_objects.create(
+        user=member,
+        organization=organization,
+        role=OrganizationRoles.MEMBER,
+        level=Level.MEMBER,
+        is_active=True,
     )
     WorkspaceMembership.no_workspace_objects.create(
         workspace=workspace,
@@ -1863,10 +1877,11 @@ class TestUserRoleUpdateSetsLevel:
             User.objects.get(id=target.id).organization_role == OrganizationRoles.MEMBER
         )
 
-    def test_legacy_account_promotion_records_org_level(
+    def test_fk_only_target_without_membership_is_refused(
         self, auth_client, organization, second_workspace
     ):
-        # An account with no membership row, read from the legacy user fields.
+        # An account linked only by User.organization with no membership row
+        # must not be granted an active membership via role update.
         target = User.objects.create_user(
             email="legacy-target@futureagi.com",
             password="memberpassword123",
@@ -1879,11 +1894,13 @@ class TestUserRoleUpdateSetsLevel:
             auth_client, target, OrganizationRoles.ADMIN, second_workspace
         )
 
-        assert response.status_code == status.HTTP_200_OK
-        assert _org_level(target, organization) == Level.ADMIN
-        assert _ws_membership(target, second_workspace).level == Level.WORKSPACE_ADMIN
-        refreshed = User.objects.get(id=target.id)
-        assert refreshed.get_membership_level(organization) == Level.ADMIN
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+        assert not OrganizationMembership.all_objects.filter(
+            user=target, organization=organization
+        ).exists()
+        assert not WorkspaceMembership._base_manager.filter(
+            user=target, workspace=second_workspace
+        ).exists()
 
     @pytest.mark.parametrize("target_org_level", [Level.ADMIN, Level.OWNER])
     def test_org_demotion_leaves_no_workspace_admin_row_in_any_workspace(
