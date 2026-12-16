@@ -146,7 +146,7 @@ describe("useDeleteRefusal", () => {
     ).toBeInTheDocument();
     expect(
       within(dialog).getByText(
-        "Lock 2026.11.1 is kept; its scores stay, but they're no longer a locked comparison. Each scenario keeps its train and test split.",
+        "Lock 2026.11.1 is kept and its scores stay. If training runs are running on it, they stop, and their attempts still running end Not scored. Each scenario keeps its train and test split.",
       ),
     ).toBeInTheDocument();
     expect(unlockVersion).not.toHaveBeenCalled();
@@ -163,7 +163,9 @@ describe("useDeleteRefusal", () => {
         options: { variant: "success" },
       }),
     );
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+    );
   });
 
   it("sends nothing when the confirmation is cancelled", async () => {
