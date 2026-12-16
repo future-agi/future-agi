@@ -226,19 +226,27 @@ def queued_import_key(
 ) -> str | None:
     """The key of a dataset file an earlier release stored under its uploaded
     name as it was (``datasets/<organization>/<uuid>/<name>``) and queued for
-    import by that URL, when the name holds a ``?``: the URL's path ends
-    there, so ``extract_object_key`` gives no key for it.
+    import by that URL, when the name holds a literal ``?`` or ``%`` (such as
+    ``%2E`` or ``%2f``): ``extract_object_key`` rejects raw query markers and
+    encoded dot/separator sequences.
 
-    Only the name's ``?`` is accounted for. The same URL with each ``?`` of
-    the name written ``%3F`` must give a key under the rules every stored URL
-    is read with (``extract_object_key``: our storage, the bucket, no user
-    name, no query, no encoded separator or dot segment), in that layout and
-    ending in the name. The key is then the stored one, with the name's ``?``
-    back. None otherwise."""
+    Only literal ``?`` and ``%`` inside the leaf filename are accounted for.
+    The same URL with ``%`` written ``%25`` and ``?`` written ``%3F`` in the
+    leaf name must give a key under the rules every stored URL is read with
+    (``extract_object_key``: our storage, the bucket, no user name, no query,
+    no encoded separator or dot segment in the folder path), in that layout and
+    ending in the encoded name. The key is then the stored one, with the leaf
+    name restored. None otherwise."""
     name: str = str(original_filename or "")
-    if "?" not in name or "/" in name or not str(file_url).endswith(f"/{name}"):
+    if (
+        ("?" not in name and "%" not in name)
+        or "/" in name
+        or "\\" in name
+        or name in (".", "..")
+        or not str(file_url).endswith(f"/{name}")
+    ):
         return None
-    encoded: str = name.replace("?", "%3F")
+    encoded: str = name.replace("%", "%25").replace("?", "%3F")
     url: str = str(file_url)[: -len(name)] + encoded
     key: str | None = extract_object_key(url, bucket_name)
     if key is None or not key.endswith(f"/{encoded}"):
