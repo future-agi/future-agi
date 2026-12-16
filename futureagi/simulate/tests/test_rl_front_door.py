@@ -2338,6 +2338,54 @@ class TestRlAccessContract:
         serializer = RlAccessResponseSerializer(data=body)
         assert serializer.is_valid(), serializer.errors
 
+    def test_whole_agent_row_and_lock_weighted_rewards_fit_contract(self):
+        from simulate.serializers.rl_access import RlAccessResponseSerializer
+
+        body = {
+            "environment_id": "6f1c2a90-0000-4000-8000-000000000000",
+            "locked": True,
+            "lock": {
+                "label": "v1",
+                "train_tasks": 5,
+                "test_tasks": 2,
+                "servable_train_tasks": 5,
+                "unserved_count": 0,
+                "served_to_trainers": True,
+                "env_name": "retail",
+                "model_env_name": "retail",
+                "base_url": "http://localhost:8000/simulate/api/rl/v1",
+                "reward_version": "futureagi.reward.v2",
+                "weighted_rewards": ["futureagi.reward.weighted_subgoals.v1"],
+            },
+            "sessions": [
+                {
+                    "kind": "whole_agent",
+                    "session_id": "6f1c2a90-0000-4000-8000-000000000001",
+                    "run_id": None,
+                    "episode_id": None,
+                    "task": "t1",
+                    "split": "train",
+                    "release": {"lock": "v1", "reward_version": "futureagi.reward.v2"},
+                    "reward_version": "futureagi.reward.v2",
+                    "weighted_reward_definition": "futureagi.reward.weighted_subgoals.v1",
+                    "training_run": "run-1",
+                    "round": 1,
+                    "checkpoint": "ckpt-1",
+                    "status": "complete",
+                    "ended": "end_conversation",
+                    "reward": 0.0,
+                    "scored": True,
+                    "grading": {"graded": True, "weighted_reward": {"value": 0.4}},
+                    "cancel_reason": None,
+                    "opened_at": None,
+                    "finished_at": None,
+                    "ended_at": None,
+                }
+            ],
+        }
+        serializer = RlAccessResponseSerializer(data=body)
+        assert serializer.is_valid(), serializer.errors
+
     def test_ready_rl_access_view_keeps_its_docstring(self):
         from simulate.views.rl_front_door import ReadyRlAccessView
 

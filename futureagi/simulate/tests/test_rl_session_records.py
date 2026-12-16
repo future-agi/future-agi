@@ -1004,3 +1004,38 @@ class TestWeightedRewardRecords:
             "g1": {"met": True},
             "g2": {"met": False},
         }
+
+    def test_redact_stored_grading_direct(self, lock, monkeypatch):
+        monkeypatch.setattr(rl_sessions, "_allows_failure_sentences", lambda s: False)
+        session = RlSession.no_workspace_objects.create(
+            organization=lock.environment.organization,
+            workspace=lock.environment.workspace,
+            locked_version=lock,
+            weighted_reward=rl_sessions.WEIGHTED_REWARD_V1,
+            sandbox_token="t-redact-direct",
+            last_seen_at=timezone.now(),
+            expires_at=timezone.now(),
+            task="t1",
+        )
+        redacted = rl_sessions._redact_stored_grading(
+            session,
+            {
+                "observations": {
+                    "sub_goal_reasons": {"g1": "x"},
+                    "sub_goals": {"g1": True},
+                },
+                "weighted_reward": {
+                    "value": 0.25,
+                    "sub_goals": {
+                        "g1": {
+                            "role": "progress",
+                            "weight": 2.0,
+                            "met": True,
+                            "reason": "r",
+                        }
+                    },
+                },
+            },
+        )
+        assert redacted["observations"] == {"sub_goals": {"g1": True}}
+        assert redacted["weighted_reward"]["sub_goals"] == {"g1": {"met": True}}

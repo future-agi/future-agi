@@ -88,6 +88,12 @@ from simulate.services.hosted_sandbox import (
     SandboxNotFoundError,
     SandboxPreview,
 )
+from simulate.services.rl_runs import (
+    KNOWN_WEIGHTED_REWARDS,
+)
+from simulate.services.rl_runs import (
+    WEIGHTED_REWARD_V1 as WEIGHTED_REWARD_V1,
+)
 from simulate.services.sandbox_relay import (
     MAX_REQUEST_BYTES,
     MAX_RESPONSE_BYTES,
@@ -177,11 +183,8 @@ CAPACITY_RETRY_SECONDS = 30
 # The reward a lock pins. Every session records it at open, so a cancelled one still says
 # which reward it would have been scored by.
 REWARD_VERSION = "futureagi.reward.v2"
-# The optional weighted reward a session may ask for, by definition id, as agent-learning-kit
-# ``fi/alk/harness/reward_weighting.py`` defines it (the web backend does not ship that package).
 WEIGHTED_REWARD_HEADER = "X-FI-Weighted-Reward"
-WEIGHTED_REWARD_V1 = "futureagi.reward.weighted_subgoals.v1"
-KNOWN_WEIGHTED_REWARDS = frozenset({WEIGHTED_REWARD_V1})
+WEIGHTED_REWARD_KEY = "weighted_reward"
 # A move's output kept on the session record is cut to this, and a session keeps at most this
 # many moves: enough to read the conversation back, bounded however long a trainer plays.
 _MOVE_TEXT_CHARS = 2000
@@ -978,7 +981,7 @@ def check_create_weighted_reward(
     session: RlSession, body: Mapping[str, object]
 ) -> None:
     """Refuse `/create` if the body carries a weighted_reward that differs from the session opt-in."""
-    asked = body.get("weighted_reward")
+    asked = body.get(WEIGHTED_REWARD_KEY)
     if asked not in (None, "") and asked != session.weighted_reward:
         raise _refuse(
             "weighted_reward_header_required",
@@ -1007,7 +1010,7 @@ def create_body(session: RlSession, vetted: Mapping[str, object]) -> dict[str, o
     asked for. Never for a blind evaluation's session."""
     body = dict(vetted)
     if session.weighted_reward and session.test_evaluation_id is None:
-        body["weighted_reward"] = session.weighted_reward
+        body[WEIGHTED_REWARD_KEY] = session.weighted_reward
     return body
 
 
@@ -3490,6 +3493,38 @@ def _allows_failure_sentences(session: RlSession) -> bool:
     return allows_failure_sentences_for_lock(locked_version)
 
 
+def _redact_stored_grading(
+    session: RlSession, raw_grading: Mapping[str, Any] | None
+) -> dict[str, Any]:
+    """Strip hidden failure sentences / ready-lock sub-goal metadata and blind-eval weighted blocks."""
+    grading = dict(raw_grading) if isinstance(raw_grading, Mapping) else {}
+    if not _allows_failure_sentences(session):
+        obs = grading.get("observations")
+        if isinstance(obs, dict) and "sub_goal_reasons" in obs:
+            obs = dict(obs)
+            obs.pop("sub_goal_reasons", None)
+            grading["observations"] = obs
+        wr = grading.get(WEIGHTED_REWARD_KEY)
+        if isinstance(wr, Mapping) and isinstance(wr.get("sub_goals"), Mapping):
+            wr = dict(wr)
+            wr["sub_goals"] = {
+                k: (
+                    {
+                        sk: sv
+                        for sk, sv in v.items()
+                        if sk not in ("role", "weight", "reason")
+                    }
+                    if isinstance(v, Mapping)
+                    else v
+                )
+                for k, v in wr["sub_goals"].items()
+            }
+            grading[WEIGHTED_REWARD_KEY] = wr
+    if session.test_evaluation_id is not None:
+        grading.pop(WEIGHTED_REWARD_KEY, None)
+    return grading
+
+
 def normalize_episode_log_row(row: Mapping[str, Any]) -> dict[str, Any]:
     """Normalize an ALK ``_alk_tool_trace`` or structured log row into ``{at, level, text}``."""
     raw_at = row.get("at")
@@ -3842,34 +3877,9 @@ def record_call(session_id, request_body: bytes, stream: bytes) -> None:
             metadata = output.get("metadata")
             if not isinstance(metadata, Mapping):
                 metadata = {}
-            raw_grading = metadata.get("futureagi_grading")
-            grading = dict(raw_grading) if isinstance(raw_grading, Mapping) else {}
-            if not _allows_failure_sentences(session):
-                obs = grading.get("observations")
-                if isinstance(obs, dict) and "sub_goal_reasons" in obs:
-                    obs = dict(obs)
-                    obs.pop("sub_goal_reasons", None)
-                    grading["observations"] = obs
-                wr = grading.get("weighted_reward")
-                if isinstance(wr, Mapping) and isinstance(wr.get("sub_goals"), Mapping):
-                    wr = dict(wr)
-                    wr["sub_goals"] = {
-                        k: (
-                            {
-                                sk: sv
-                                for sk, sv in v.items()
-                                if sk not in ("role", "weight", "reason")
-                            }
-                            if isinstance(v, Mapping)
-                            else v
-                        )
-                        for k, v in wr["sub_goals"].items()
-                    }
-                    grading["weighted_reward"] = wr
-            if session.test_evaluation_id is not None:
-                grading.pop("weighted_reward", None)
-            elif session.weighted_reward:
-                wr = grading.get("weighted_reward")
+            grading = _redact_stored_grading(session, metadata.get("futureagi_grading"))
+            if session.weighted_reward and session.test_evaluation_id is None:
+                wr = grading.get(WEIGHTED_REWARD_KEY)
                 if not isinstance(wr, Mapping) or wr.get("value") is None:
                     logger.warning(
                         "rl_weighted_reward_unavailable",
