@@ -45,6 +45,9 @@ from scripts.update_rehearsal_test_execution_reference import (
     TEST_EXECUTION_REFERENCE_MODELS, seed_test_execution_reference,
     CALL_EXECUTION_REFERENCE_MODELS, seed_call_execution_reference,
 )
+from scripts.update_rehearsal_cell_reference import (
+    CELL_REFERENCE_MODELS, seed_cell_reference,
+)
 
 REHEARSAL_CONTRACT = 'standalone-disposable-rehearsal-v1'
 # Explicit incompleteness, not an admission flag. Do not flip this constant to
@@ -1483,6 +1486,11 @@ class ShippingRehearsal:
                     self.seed_call_snapshot_reference(rows)
                 return self.seed_test_execution_reference(rows)
             raise p.ManualRelease('high_volume_reference_unavailable')
+        if key in CELL_REFERENCE_MODELS or entry.get('table') in CELL_REFERENCE_MODELS.values():
+            if (entry.get('database')=='postgres' and key in CELL_REFERENCE_MODELS
+                    and entry.get('table')==CELL_REFERENCE_MODELS[key]):
+                return self.seed_cell_reference(rows)
+            raise p.ManualRelease('high_volume_reference_unavailable')
         if key in CALL_EXECUTION_REFERENCE_MODELS or entry.get('table') in CALL_EXECUTION_REFERENCE_MODELS.values():
             if (entry.get('database')=='postgres' and key in CALL_EXECUTION_REFERENCE_MODELS
                     and entry.get('table')==CALL_EXECUTION_REFERENCE_MODELS[key]):
@@ -1520,6 +1528,9 @@ class ShippingRehearsal:
 
     def seed_call_execution_reference(self, rows):
         return seed_call_execution_reference(self, rows, prefix=DJANGO_PREFIX, producer=producer())
+
+    def seed_cell_reference(self, rows):
+        return seed_cell_reference(self, rows, prefix=DJANGO_PREFIX, producer=producer())
 
     def seed_error_feed_reference_family(self, rows):
         """Build the whole graph once; later callbacks can only re-verify it.
