@@ -20346,6 +20346,59 @@ export const ModelHubApiKeysDeleteParams = zod.object({
   id: zod.string(),
 });
 
+/**
+ * Refresh the models this saved native key can use from the
+provider's model listing. Answers whether a listing was stored.
+ */
+export const ModelHubApiKeysRefreshModelsParams = zod.object({
+  id: zod.string(),
+});
+
+export const modelHubApiKeysRefreshModelsBodyProviderMax = 50;
+
+export const modelHubApiKeysRefreshModelsBodyKeyMax = 2500;
+
+export const ModelHubApiKeysRefreshModelsBody = zod.object({
+  provider: zod
+    .string()
+    .min(1)
+    .max(modelHubApiKeysRefreshModelsBodyProviderMax),
+  key: zod.string().max(modelHubApiKeysRefreshModelsBodyKeyMax).optional(),
+  config_json: zod.looseObject({}).optional(),
+});
+
+export const modelHubApiKeysRefreshModelsResponseResultProviderMax = 50;
+
+export const modelHubApiKeysRefreshModelsResponseResultSourceDefault = `model_hub`;
+
+export const ModelHubApiKeysRefreshModelsResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    id: zod.guid().optional(),
+    provider: zod
+      .string()
+      .min(1)
+      .max(modelHubApiKeysRefreshModelsResponseResultProviderMax),
+    organization: zod.guid().optional(),
+    masked_actual_key: zod.looseObject({}).optional(),
+    auth_failed_at: zod.iso
+      .datetime({ offset: true })
+      .optional()
+      .describe(
+        "When the provider last rejected this key; null once it is accepted or replaced.",
+      ),
+    auth_error_class: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe("The provider's error class for that rejection."),
+    source: zod
+      .enum(["model_hub", "gateway"])
+      .default(modelHubApiKeysRefreshModelsResponseResultSourceDefault)
+      .describe("Origin of the provider key entry ('model_hub' or 'gateway')."),
+  }),
+});
+
 export const ModelHubApiModelParametersListResponse = zod.object({
   status: zod.boolean(),
   result: zod.object({

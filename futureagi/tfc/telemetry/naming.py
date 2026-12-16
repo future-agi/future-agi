@@ -64,10 +64,12 @@ _URL_ATTRIBUTES = ("http.url", "url.full", "url.path")
 
 
 def _redact_url_attributes(span: "Span") -> None:
-    """Redact the share bearer in the instrumentor's raw URL attributes.
+    """Redact share bearers and clear raw ``url.query`` on span URL attributes.
 
     A request answered before OTelContextMiddleware (a CORS preflight, the
     origin check, schema readiness) keeps these as the instrumentor set them.
+    Under OTel HTTP stable semconv, ``DjangoInstrumentor`` can also emit a raw
+    ``url.query`` attribute containing callback query parameters.
     """
     from tfc.logging.share_paths import redact_share_path
 
@@ -80,6 +82,8 @@ def _redact_url_attributes(span: "Span") -> None:
         if safe is not value:
             # A share link keeps redact_token_path's "[token]" placeholder.
             span.set_attribute(key, redact_token_path(safe))
+    if "url.query" in attributes:
+        span.set_attribute("url.query", "")
 
 
 def django_request_hook(span: "Span", request: "HttpRequest") -> None:
@@ -167,6 +171,8 @@ def django_response_hook(
         # Add user info if authenticated (after auth middleware)
         if hasattr(request, "user") and request.user.is_authenticated:
             span.set_attribute("enduser.id", str(request.user.id))
+
+        _redact_url_attributes(span)
 
     except Exception:
         pass  # Don't fail the request if hook fails

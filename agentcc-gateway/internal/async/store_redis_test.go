@@ -307,3 +307,67 @@ func TestRedisStore_ClaimCrashAndLateFinishKeepJobRecoverable(t *testing.T) {
 		t.Fatalf("recovered job2 = %+v (err=%v), want failed job_interrupted", got2, err)
 	}
 }
+
+type fakeJobHashRedis struct {
+	redis.UniversalClient
+	hashes map[string]map[string]string
+}
+
+func (f *fakeJobHashRedis) HGetAll(_ context.Context, key string) *redis.MapStringStringCmd {
+	return redis.NewMapStringStringResult(f.hashes[key], nil)
+}
+
+func TestRedisStore_GetForOrgExactOrgMatch(t *testing.T) {
+	store := NewRedisStore(nil, "test:async:orgmatch:")
+	now := time.Now()
+	orgJob := &Job{
+		ID:        "job-org-a",
+		Status:    StatusQueued,
+		OrgID:     "org-a",
+		CreatedAt: now,
+		TTL:       time.Hour,
+		ExpiresAt: now.Add(time.Hour),
+	}
+	noOrgJob := &Job{
+		ID:        "job-no-org",
+		Status:    StatusQueued,
+		OrgID:     "",
+		CreatedAt: now,
+		TTL:       time.Hour,
+		ExpiresAt: now.Add(time.Hour),
+	}
+	orgPayload, err := encodeStoredJob(orgJob)
+	if err != nil {
+		t.Fatalf("encodeStoredJob orgJob: %v", err)
+	}
+	noOrgPayload, err := encodeStoredJob(noOrgJob)
+	if err != nil {
+		t.Fatalf("encodeStoredJob noOrgJob: %v", err)
+	}
+
+	fake := &fakeJobHashRedis{
+		hashes: map[string]map[string]string{
+			store.redis.jobKey(orgJob.ID):   {"payload": string(orgPayload), "status": string(orgJob.Status)},
+			store.redis.jobKey(noOrgJob.ID): {"payload": string(noOrgPayload), "status": string(noOrgJob.Status)},
+		},
+	}
+	store.redis.exec = func(fn func(rdb redis.UniversalClient) error) error {
+		return fn(fake)
+	}
+
+	if got, err := store.GetForOrgErr(orgJob.ID, ""); err != nil || got != nil {
+		t.Fatalf("GetForOrgErr(org-a job, \"\") = (%+v, %v), want (nil, nil)", got, err)
+	}
+	if got, err := store.GetForOrgErr(orgJob.ID, "org-b"); err != nil || got != nil {
+		t.Fatalf("GetForOrgErr(org-a job, \"org-b\") = (%+v, %v), want (nil, nil)", got, err)
+	}
+	if got, err := store.GetForOrgErr(orgJob.ID, "org-a"); err != nil || got == nil || got.ID != orgJob.ID {
+		t.Fatalf("GetForOrgErr(org-a job, \"org-a\") = (%+v, %v), want %q", got, err, orgJob.ID)
+	}
+	if got, err := store.GetForOrgErr(noOrgJob.ID, "org-a"); err != nil || got != nil {
+		t.Fatalf("GetForOrgErr(no-org job, \"org-a\") = (%+v, %v), want (nil, nil)", got, err)
+	}
+	if got, err := store.GetForOrgErr(noOrgJob.ID, ""); err != nil || got == nil || got.ID != noOrgJob.ID {
+		t.Fatalf("GetForOrgErr(no-org job, \"\") = (%+v, %v), want %q", got, err, noOrgJob.ID)
+	}
+}

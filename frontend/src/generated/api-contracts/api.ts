@@ -284,6 +284,7 @@ import type {
   ApiDetailErrorResponseApi,
   ApiErrorResponseApi,
   ApiErrorWithDetailsResponseApi,
+  ApiKeyApi,
   ApiKeyListResponseApi,
   ApiKeyRequestApi,
   ApiKeyResponseApi,
@@ -31476,6 +31477,84 @@ export const modelHubApiKeysDelete = async (
     {
       ...options,
       method: "DELETE",
+    },
+  );
+};
+
+export type modelHubApiKeysRefreshModelsResponse200 = {
+  data: ApiKeySuccessResponseApi;
+  status: 200;
+};
+
+export type modelHubApiKeysRefreshModelsResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubApiKeysRefreshModelsResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubApiKeysRefreshModelsResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubApiKeysRefreshModelsResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubApiKeysRefreshModelsResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type modelHubApiKeysRefreshModelsResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type modelHubApiKeysRefreshModelsResponseSuccess =
+  modelHubApiKeysRefreshModelsResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubApiKeysRefreshModelsResponseError = (
+  | modelHubApiKeysRefreshModelsResponse400
+  | modelHubApiKeysRefreshModelsResponse403
+  | modelHubApiKeysRefreshModelsResponse404
+  | modelHubApiKeysRefreshModelsResponse409
+  | modelHubApiKeysRefreshModelsResponse500
+  | modelHubApiKeysRefreshModelsResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubApiKeysRefreshModelsResponse =
+  | modelHubApiKeysRefreshModelsResponseSuccess
+  | modelHubApiKeysRefreshModelsResponseError;
+
+export const getModelHubApiKeysRefreshModelsUrl = (id: string) => {
+  return `/model-hub/api-keys/${id}/refresh-models/`;
+};
+
+/**
+ * Refresh the models this saved native key can use from the
+provider's model listing. Answers whether a listing was stored.
+ */
+export const modelHubApiKeysRefreshModels = async (
+  id: string,
+  apiKeyApi: NonReadonly<ApiKeyApi>,
+  options?: RequestInit,
+): Promise<modelHubApiKeysRefreshModelsResponse> => {
+  return apiMutator<modelHubApiKeysRefreshModelsResponse>(
+    getModelHubApiKeysRefreshModelsUrl(id),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(apiKeyApi),
     },
   );
 };

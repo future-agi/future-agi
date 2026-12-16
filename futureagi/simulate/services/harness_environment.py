@@ -17,6 +17,7 @@ import re
 import uuid
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
+from functools import cached_property
 from typing import TYPE_CHECKING, Any, TypedDict, cast
 
 import structlog
@@ -41,6 +42,7 @@ from django.db.models import (
 )
 from django.db.models.fields.json import KT, KeyTextTransform, KeyTransform
 from django.db.models.functions import Cast, Coalesce, Lower, NullIf, Trim
+from django.db.models.lookups import Exact
 from minio.error import S3Error
 from urllib3.exceptions import HTTPError
 
@@ -135,6 +137,12 @@ _RUN_STATES = frozenset(
     }
 )
 
+_KNOWN_STATES = (
+    _TERMINAL_FAILED
+    | _RUN_STATES
+    | {HostedHarnessJob.State.COMPLETED, HostedHarnessJob.State.PARKED}
+)
+
 # Transports that carry audio. A source that serves both voice and HTTP lists
 # both connectors, and voice wins: the recording is the thing that would be lost
 # if the environment were rendered as chat.
@@ -167,6 +175,8 @@ _ROW_STAGE_KINDS = ("contract", "sub_goals")
 
 def annotate_for_list(
     queryset: QuerySet[HostedHarnessJob],
+    *,
+    predicates: EnvironmentStatusPredicates | None = None,
 ) -> QuerySet[HostedHarnessJob]:
     """Annotate an already-scoped job queryset for the list, without N+1 reads.
 
@@ -223,11 +233,7 @@ def annotate_for_list(
             approval_requested=Exists(
                 _asked_to_approve().filter(job_id=OuterRef("pk"))
             ),
-            sources_reading=Exists(_sources_reading_only()),
-            sources_applying=Exists(_sources_applying()),
-            sources_failed=Exists(_sources_failed()),
-            sources_needs_review=Exists(_sources_needs_review()),
-            sources_accepting=Exists(_sources_accepting()),
+            **(predicates or EnvironmentStatusPredicates()).sources,
             last_execution_id=Subquery(
                 user_executions()
                 .filter(run_test=OuterRef("run_test"))
@@ -325,6 +331,7 @@ def filter_for_list(
     search: str | None = None,
     status: str | None = None,
     agent_type: str | None = None,
+    predicates: EnvironmentStatusPredicates | None = None,
 ) -> QuerySet[HostedHarnessJob]:
     term = (search or "").strip()
     if term:
@@ -344,7 +351,7 @@ def filter_for_list(
             list_repository=KT("payload__source__repository"),
         ).filter(matches)
     if status:
-        queryset = queryset.filter(_status_q(status))
+        queryset = queryset.filter(_status_q(status, predicates))
     if agent_type:
         # ``list_agent_type`` is the annotation ``_with_agent_type`` adds; a Q, as for
         # ``list_name`` above, since its declared return type does not carry it.
@@ -424,13 +431,16 @@ def _blank_as_null(expression: Any) -> NullIf:
     return NullIf(Trim(expression), Value(""))
 
 
-def status_counts(queryset: QuerySet[HostedHarnessJob]) -> dict[str, int]:
+def status_counts(
+    queryset: QuerySet[HostedHarnessJob],
+    *,
+    predicates: EnvironmentStatusPredicates | None = None,
+) -> dict[str, int]:
     """Count list statuses, including automatic jobs waiting for dispatch."""
     from simulate.services.harness_build_checkpoint import AWAITING_USER_INPUT_STAGE
 
     queryset = deduplicate_environment_rows(queryset)
     parked = HostedHarnessJob.State.PARKED
-    known = _TERMINAL_FAILED | _RUN_STATES | {HostedHarnessJob.State.COMPLETED, parked}
     state_rows = list(
         queryset.order_by()
         .values("state")
@@ -457,63 +467,33 @@ def status_counts(queryset: QuerySet[HostedHarnessJob]) -> dict[str, int]:
         else 0
     )
     parked_approval_count = max(0, parked_count - needs_input_count)
-    in_flight = sum(count for state, count in by_state.items() if state not in known)
-
-    if in_flight == 0:
-        return {
-            STATUS_READING: 0,
-            STATUS_READING_SOURCES: 0,
-            STATUS_APPLYING_SOURCES: 0,
-            STATUS_SOURCE_FAILED: 0,
-            STATUS_NEEDS_REVIEW: 0,
-            STATUS_AWAITING_APPROVAL: parked_approval_count,
-            STATUS_NEEDS_INPUT: needs_input_count,
-            STATUS_RUNNING: running,
-            STATUS_COMPLETED: completed,
-            STATUS_FAILED: failed,
-            STATUS_BUILDING: automatic_building,
-        }
-
-    in_flight_counts = (
-        queryset.filter(~Q(state__in=known))
-        .order_by()
-        .aggregate(
-            reading=Count("id", filter=_status_q(STATUS_READING)),
-            reading_sources=Count("id", filter=_status_q(STATUS_READING_SOURCES)),
-            applying_sources=Count("id", filter=_status_q(STATUS_APPLYING_SOURCES)),
-            source_failed=Count("id", filter=_status_q(STATUS_SOURCE_FAILED)),
-            needs_review=Count("id", filter=_status_q(STATUS_NEEDS_REVIEW)),
-            awaiting_approval=Count("id", filter=_status_q(STATUS_AWAITING_APPROVAL)),
-        )
-    )
-    reading = in_flight_counts["reading"]
-    reading_sources = in_flight_counts["reading_sources"]
-    applying_sources = in_flight_counts["applying_sources"]
-    source_failed = in_flight_counts["source_failed"]
-    needs_review = in_flight_counts["needs_review"]
-    awaiting_in_flight = in_flight_counts["awaiting_approval"]
-    return {
-        STATUS_READING: reading,
-        STATUS_READING_SOURCES: reading_sources,
-        STATUS_APPLYING_SOURCES: applying_sources,
-        STATUS_SOURCE_FAILED: source_failed,
-        STATUS_NEEDS_REVIEW: needs_review,
-        STATUS_AWAITING_APPROVAL: parked_approval_count + awaiting_in_flight,
+    counts = {
+        STATUS_READING: 0,
+        STATUS_READING_SOURCES: 0,
+        STATUS_APPLYING_SOURCES: 0,
+        STATUS_SOURCE_FAILED: 0,
+        STATUS_NEEDS_REVIEW: 0,
+        STATUS_AWAITING_APPROVAL: parked_approval_count,
         STATUS_NEEDS_INPUT: needs_input_count,
         STATUS_RUNNING: running,
         STATUS_COMPLETED: completed,
         STATUS_FAILED: failed,
-        STATUS_BUILDING: (
-            in_flight
-            - reading
-            - reading_sources
-            - applying_sources
-            - source_failed
-            - needs_review
-            - awaiting_in_flight
-            + automatic_building
-        ),
+        STATUS_BUILDING: automatic_building,
     }
+    if not any(by_state[state] for state in by_state.keys() - _KNOWN_STATES):
+        return counts
+
+    # Automatic jobs were counted above. Missing JSON keys must stay in the normal set.
+    rows = (
+        queryset.exclude(state__in=_KNOWN_STATES)
+        .exclude(_automatic_q())
+        .order_by()
+        .values(list_status=(predicates or EnvironmentStatusPredicates()).in_flight)
+        .annotate(total=Count("id"))
+    )
+    for row in rows:
+        counts[row["list_status"]] += row["total"]
+    return counts
 
 
 def _asked_to_approve() -> QuerySet[HostedHarnessConversation]:
@@ -681,11 +661,7 @@ def _job_waits_on_source_review(job: HostedHarnessJob) -> bool:
     from simulate.services.harness_design_review import AWAITING_STAGE
     from simulate.services.harness_designs import AWAITING_REVIEW
 
-    if job.state in (
-        _TERMINAL_FAILED
-        | _RUN_STATES
-        | {HostedHarnessJob.State.COMPLETED, HostedHarnessJob.State.PARKED}
-    ):
+    if job.state in _KNOWN_STATES:
         return False
     return job.current_stage in (AWAITING_STAGE, AWAITING_REVIEW)
 
@@ -858,10 +834,87 @@ def job_stage_for(
     return job.current_stage
 
 
-def _status_q(status: str) -> Q:
-    automatic = Q(Case(When(UNSTARTED_AUTO, then=True), default=False))
+class EnvironmentStatusPredicates:
+    """Share expressions across filtering, page annotations and counts per request."""
+
+    @cached_property
+    def sources(self) -> dict[str, Exists]:
+        return {
+            "sources_reading": Exists(_sources_reading_only()),
+            "sources_applying": Exists(_sources_applying()),
+            "sources_failed": Exists(_sources_failed()),
+            "sources_needs_review": Exists(_sources_needs_review()),
+            "sources_accepting": Exists(_sources_accepting()),
+        }
+
+    @cached_property
+    def in_flight(self) -> Case:
+        from simulate.services.harness_design_review import (
+            APPROVED,
+            AWAITING_STAGE,
+            READING,
+        )
+        from simulate.services.harness_designs import (
+            AWAITING_REVIEW,
+            DESIGN_JOBS,
+            PENDING_DISPATCH,
+            _proposals,
+        )
+
+        awaiting = Q(
+            Exists(_asked_to_approve().filter(job_id=OuterRef("pk"))),
+            payload__metadata__adaptation__mode="review",
+        )
+        design_asks = (
+            DESIGN_JOBS
+            & Exists(_proposals(OuterRef("pk")))
+            & ~Q(current_stage__in=(PENDING_DISPATCH, AWAITING_REVIEW))
+        )
+        waiting = _waiting_source_review_q()
+        # First match wins. A missing design status must not suppress approval.
+        return Case(
+            When(awaiting | design_asks, then=Value(STATUS_AWAITING_APPROVAL)),
+            When(
+                payload__metadata__design_review__status=READING,
+                then=Value(STATUS_READING),
+            ),
+            When(
+                waiting & self.sources["sources_applying"],
+                then=Value(STATUS_APPLYING_SOURCES),
+            ),
+            When(
+                waiting & self.sources["sources_reading"],
+                then=Value(STATUS_READING_SOURCES),
+            ),
+            When(
+                waiting & self.sources["sources_failed"],
+                then=Value(STATUS_SOURCE_FAILED),
+            ),
+            When(
+                waiting & self.sources["sources_needs_review"],
+                then=Value(STATUS_NEEDS_REVIEW),
+            ),
+            When(current_stage=AWAITING_STAGE, then=Value(STATUS_AWAITING_APPROVAL)),
+            When(
+                payload__metadata__design_review__status=APPROVED,
+                then=Value(STATUS_BUILDING),
+            ),
+            When(
+                Q(current_stage=AWAITING_REVIEW) & ~self.sources["sources_accepting"],
+                then=Value(STATUS_AWAITING_APPROVAL),
+            ),
+            default=Value(STATUS_BUILDING),
+        )
+
+
+def _automatic_q() -> Q:
+    return Q(Case(When(UNSTARTED_AUTO, then=True), default=False))
+
+
+def _status_q(status: str, predicates: EnvironmentStatusPredicates | None = None) -> Q:
+    automatic = _automatic_q()
+    normal = ~automatic & _normal_status_q(status, predicates)
     failed = Q(Case(When(AUTO_FAILED, then=True), default=False))
-    normal = ~automatic & _normal_status_q(status)
     if status == STATUS_BUILDING:
         return normal | (automatic & ~failed)
     if status == STATUS_FAILED:
@@ -869,119 +922,23 @@ def _status_q(status: str) -> Q:
     return normal
 
 
-def _normal_status_q(status: str) -> Q:
-    parked = HostedHarnessJob.State.PARKED
-    known = _TERMINAL_FAILED | _RUN_STATES | {HostedHarnessJob.State.COMPLETED, parked}
-    awaiting = Q(
-        Exists(_asked_to_approve().filter(job_id=OuterRef("pk"))),
-        payload__metadata__adaptation__mode="review",
-    )
-    from simulate.services.harness_design_review import (
-        APPROVED,
-        AWAITING_STAGE,
-        READING,
-    )
-    from simulate.services.harness_designs import (
-        AWAITING_REVIEW,
-        DESIGN_JOBS,
-        PENDING_DISPATCH,
-        _proposals,
-    )
-
-    sources_waiting = _waiting_source_review_q()
-    sources_applying = sources_waiting & Q(Exists(_sources_applying()))
-    sources_reading_only = sources_waiting & Q(Exists(_sources_reading_only()))
-    sources_failed = sources_waiting & Q(Exists(_sources_failed()))
-    sources_needs_review = sources_waiting & Q(Exists(_sources_needs_review()))
-    sources_reading_any = sources_applying | sources_reading_only
-    sources_blocked = sources_reading_any | sources_failed | sources_needs_review
-    sources_accepting = Q(current_stage=AWAITING_REVIEW) & Q(
-        Exists(_sources_accepting())
-    )
-    agent_reading = Q(
-        Case(
-            When(payload__metadata__design_review__status=READING, then=True),
-            default=False,
-        )
-    )
-    design_approved_review = Q(
-        Case(
-            When(payload__metadata__design_review__status=APPROVED, then=True),
-            default=False,
-        )
-    )
-    # An unfinished design or sourced build waits on the person only when its sources
-    # are ready for approval (or its design proposal is open). Reading, applying,
-    # failed, needs-review, and already-accepting sources never report awaiting_approval.
-    reviewing = (
-        Q(current_stage=AWAITING_REVIEW)
-        & ~agent_reading
-        & ~sources_blocked
-        & ~sources_accepting
-        & ~design_approved_review
-    )
-    dispatching = Q(current_stage=PENDING_DISPATCH)
-    proposal_open = Q(Exists(_proposals(OuterRef("pk"))))
-    design_waits = (
-        DESIGN_JOBS & proposal_open & ~dispatching & ~Q(current_stage=AWAITING_REVIEW)
-    )
-    # CASE maps a missing JSON key to false, so negating `waits` keeps other jobs.
-    design_asks = Q(Case(When(design_waits, then=True), default=False))
-    waits = (
-        (Q(current_stage=AWAITING_STAGE) & ~sources_blocked & ~agent_reading)
-        | reviewing
-        | design_asks
-    )
-    adaptation_awaiting = Q(Case(When(awaiting, then=True), default=False))
-    in_flight_base = ~Q(state__in=known) & ~adaptation_awaiting & ~design_asks
-    in_flight_source_base = in_flight_base & ~agent_reading
-    in_flight_applying = in_flight_source_base & sources_applying
-    in_flight_reading_sources = (
-        in_flight_source_base & ~sources_applying & sources_reading_only
-    )
-    in_flight_source_failed = (
-        in_flight_source_base & ~sources_reading_any & sources_failed
-    )
-    in_flight_needs_review = (
-        in_flight_source_base
-        & ~sources_reading_any
-        & ~sources_failed
-        & sources_needs_review
-    )
+def _normal_status_q(status: str, predicates: EnvironmentStatusPredicates | None) -> Q:
     from simulate.services.harness_build_checkpoint import AWAITING_USER_INPUT_STAGE
 
+    parked = HostedHarnessJob.State.PARKED
     if status == STATUS_NEEDS_INPUT:
         return Q(state=parked, current_stage=AWAITING_USER_INPUT_STAGE)
-    if status == STATUS_APPLYING_SOURCES:
-        return in_flight_applying
-    if status == STATUS_READING_SOURCES:
-        return in_flight_reading_sources
-    if status == STATUS_SOURCE_FAILED:
-        return in_flight_source_failed
-    if status == STATUS_NEEDS_REVIEW:
-        return in_flight_needs_review
-    if status == STATUS_AWAITING_APPROVAL:
-        return (Q(state=parked) & ~Q(current_stage=AWAITING_USER_INPUT_STAGE)) | (
-            ~Q(state__in=known) & (awaiting | waits)
-        )
     if status == STATUS_COMPLETED:
         return Q(state=HostedHarnessJob.State.COMPLETED)
     if status == STATUS_FAILED:
         return Q(state__in=_TERMINAL_FAILED)
     if status == STATUS_RUNNING:
         return Q(state__in=_RUN_STATES)
-    # CASE maps a missing JSON key to false before negation.
-    unasked = (
-        in_flight_base
-        & ~waits
-        & ~in_flight_applying
-        & ~in_flight_reading_sources
-        & ~in_flight_source_failed
-        & ~in_flight_needs_review
-    )
-    if status == STATUS_READING:
-        return unasked & agent_reading
-    return unasked & ~agent_reading
+    classification = (predicates or EnvironmentStatusPredicates()).in_flight
+    matches = ~Q(state__in=_KNOWN_STATES) & Q(Exact(classification, Value(status)))
+    if status == STATUS_AWAITING_APPROVAL:
+        return (Q(state=parked) & ~Q(current_stage=AWAITING_USER_INPUT_STAGE)) | matches
+    return matches
 
 
 def _voice_q() -> Q:
