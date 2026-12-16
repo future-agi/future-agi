@@ -144,8 +144,9 @@ export default function VerdictAction({
 
 VerdictAction.propTypes = {
   /**
-   * primaryAction(result): `{ id, label, tip, versionId? }`, or for
-   * Restore `{ id, label, tip, plan, done }`; or null.
+   * primaryAction(result): `{ id, label, tip, versionId? }`, for Restore
+   * `{ id, label, tip, plan, done }`, for a topic `{ id, label, tip, topic:
+   * { lens, topicId } }`; or null.
    */
   action: PropTypes.shape({
     id: PropTypes.string.isRequired,
@@ -154,6 +155,10 @@ VerdictAction.propTypes = {
     versionId: PropTypes.string,
     plan: PropTypes.object,
     done: PropTypes.bool,
+    topic: PropTypes.shape({
+      lens: PropTypes.string.isRequired,
+      topicId: PropTypes.string.isRequired,
+    }),
   }),
   /** Opens the "Add a release marker" drawer. */
   onAddMarker: PropTypes.func,

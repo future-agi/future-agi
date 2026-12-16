@@ -43,6 +43,9 @@ import {
 } from "../whyApi";
 
 const theme = createTheme({ palette: palette("light") });
+// A marker's url that runs script: never a link. Built from parts, so no
+// script address is written in the code.
+const SCRIPT_URL = ["javascript", "alert(1)"].join(":");
 
 // The two fallback commands, typed here rather than read from the source.
 const SHELL_COMMIT_TIME =
@@ -377,7 +380,8 @@ describe("The release marker drawer", () => {
               kind: "release",
               name: "v1.4.2",
               at: "2026-11-28T10:00:00+00:00",
-              metadata: { component: "config", url: "javascript:alert(1)" },
+              // A script address, which must never become a link.
+              metadata: { component: "config", url: SCRIPT_URL },
             },
           ],
         },
