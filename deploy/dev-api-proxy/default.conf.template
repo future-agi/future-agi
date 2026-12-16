@@ -91,7 +91,7 @@ server {
     }
 
     # Channels ASGI WebSocket routes (/ws/simulation-updates/, /ws/connect/,
-    # /ws/prompt-stream/, /ws/graphs/, /ws/falcon-ai/). Requires HTTP/1.1
+    # /ws/prompt-stream/, /ws/falcon-ai/). Requires HTTP/1.1
     # Upgrade/Connection pass-through and a long idle window; Sec-WebSocket-*
     # headers (including fi.auth.v1 subprotocol auth) pass through by default.
     location ^~ /ws/ {
