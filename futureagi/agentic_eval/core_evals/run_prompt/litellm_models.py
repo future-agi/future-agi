@@ -187,12 +187,21 @@ class LiteLLMModelManager:
         self.model_name = model_name
         self.organization_id = organization_id
         self.workspace_id = workspace_id
+        bundled = [m for m in AVAILABLE_MODELS if isinstance(m, dict)]
         self.models: list[Any] = [
             m
-            for m in AVAILABLE_MODELS
-            if isinstance(m, dict)
-            and str(m.get("model_name") or "").strip().lower()
+            for m in bundled
+            if str(m.get("model_name") or "").strip().lower()
             not in _RETIRED_MODEL_IDS_LOWER
+        ]
+        # Rows hidden from new choices (retired ids, and bundled ids an
+        # authoritative provider listing no longer has). A saved prompt,
+        # experiment or eval that names one still resolves it.
+        self._hidden_models: list[Any] = [
+            m
+            for m in bundled
+            if str(m.get("model_name") or "").strip().lower()
+            in _RETIRED_MODEL_IDS_LOWER
         ]
         self.exclude_providers = exclude_providers
         # The provider of the credentials get_api_key last returned.
@@ -207,6 +216,21 @@ class LiteLLMModelManager:
             self._merge_discovered_models(organization_id, workspace_id=workspace_id)
             self._add_custom_models(organization_id, workspace_id=workspace_id)
         self._remove_failed_models()
+
+    def find_hidden_model(self, model_name):
+        """The catalog row of an id hidden from new choices (retired, or
+        dropped by an authoritative provider listing), or None. Only saved
+        references are resolved through it; pickers list ``self.models``."""
+        if not isinstance(model_name, str) or not model_name.strip():
+            return None
+        wanted = model_name.strip().lower()
+        for model in self._hidden_models:
+            if (
+                isinstance(model, dict)
+                and str(model.get("model_name") or "").strip().lower() == wanted
+            ):
+                return model
+        return None
 
     def _excluded_provider_set(self) -> set[str]:
         if not self.exclude_providers:
@@ -252,11 +276,18 @@ class LiteLLMModelManager:
         merged: list[Any] = []
         seen: set[str] = set()
 
+        discovered_names = {
+            entry.get("model_name") for entry in discovered if isinstance(entry, dict)
+        }
         for model in self.models:
             if not isinstance(model, dict):
                 continue
             provider = str(model.get("providers") or "").strip().lower()
             if provider in authoritative_providers:
+                # Superseded by the provider's own listing: kept only so a
+                # saved reference still resolves.
+                if model.get("model_name") not in discovered_names:
+                    self._hidden_models.append(model)
                 continue
             name = model.get("model_name")
             if name:
@@ -333,6 +364,17 @@ class LiteLLMModelManager:
                 provider_name = model.get("providers")
                 if isinstance(provider_name, str) and provider_name:
                     return provider_name, model_name
+
+        # A saved reference to an id hidden from new choices still resolves.
+        hidden = self.find_hidden_model(model_name)
+        if hidden is not None:
+            provider_name = hidden.get("providers")
+            if (
+                isinstance(provider_name, str)
+                and provider_name
+                and provider_name.strip().lower() not in excluded
+            ):
+                return provider_name, hidden.get("model_name")
 
         if (
             model_name.startswith("openrouter/")
@@ -508,6 +550,12 @@ class LiteLLMModelManager:
 
         self.models = [
             model for model in self.models if model["model_name"] not in failed_models
+        ]
+        # Hidden rows answer saved references only; a denied id stays denied.
+        self._hidden_models = [
+            model
+            for model in self._hidden_models
+            if model.get("model_name") not in failed_models
         ]
 
         # Keep chat, audio, and image_generation mode models
