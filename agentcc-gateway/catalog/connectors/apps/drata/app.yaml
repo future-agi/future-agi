@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "drata"
-version: "1.0.0"
+version: "1.0.1"
 name: "Drata"
 description: "Audit continuous compliance controls, automated monitors, personnel compliance, and evidence."
 vendor:
@@ -19,7 +19,8 @@ tags:
 docsUrl: "https://developers.drata.com/docs/openapi/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.drata.com/docs/openapi/"

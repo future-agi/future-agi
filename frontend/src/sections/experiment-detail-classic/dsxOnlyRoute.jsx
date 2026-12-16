@@ -23,3 +23,21 @@ export function useDsxOnlyCompareRedirect() {
   if (surface === "dsx") return null;
   return <Navigate to={compareFallbackPath(dataset)} replace />;
 }
+
+/**
+ * Return `value` when it is a safe in-app path (starts with a single slash,
+ * no backslash, same origin, no userinfo), else `null`. Pure helper shared by
+ * TaskCompare, TaskCompareBoundary and useWorkspaceActions.
+ */
+export function inAppPath(value) {
+  if (typeof value !== "string" || !/^\/(?![/\\])/.test(value)) return null;
+  if (value.includes("\\")) return null;
+  try {
+    const { origin } = window.location;
+    const url = new URL(value, origin);
+    if (url.origin !== origin || url.username || url.password) return null;
+    return `${url.pathname}${url.search}${url.hash}`;
+  } catch {
+    return null;
+  }
+}

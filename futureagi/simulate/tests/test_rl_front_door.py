@@ -2315,6 +2315,9 @@ class TestRlAccessContract:
             "environment_id": "6f1c2a90-0000-4000-8000-000000000000",
             "locked": True,
             "lock": None,
+            "trainer_key": None,
+            "rl_available": True,
+            "reason": None,
             "sessions": [
                 {
                     "kind": "train_my_model",
