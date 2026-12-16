@@ -405,6 +405,8 @@ def run_eval_func(
         error_localizer = kwargs.get("error_localizer", False)
         # Called with the credits this eval billed, once it billed them.
         on_billed = kwargs.get("on_billed")
+        # Called with the evaluator instance this eval runs, once it is built.
+        on_evaluator = kwargs.get("on_evaluator")
         kb_id = kwargs.get("kb_id", None)
         # Auto-context payloads — forwarded untouched to the evaluator's
         # run() so `{{row.X}}` / `{{span.X}}` / `{{trace.X}}` /
@@ -441,6 +443,8 @@ def run_eval_func(
             use_working_copy=use_working_copy,
             resolved_version=tracked_version if build_from_version else None,
         )
+        if on_evaluator is not None:
+            on_evaluator(eval_instance)
         if kwargs.get("read_inputs_as_text"):
             # An ask's inputs are read as text: the evaluator takes none for media.
             # Set on the instance, not passed in the run's keywords, which reach the
