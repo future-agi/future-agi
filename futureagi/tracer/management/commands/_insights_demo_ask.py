@@ -116,9 +116,7 @@ NO_REASONS = {
 }
 # The release topic's check: what Jev says of a session the release broke,
 # and of the rest.
-CLAIMED_REASON = (
-    "Told the user the refund was done while the refund tool said pending."
-)
+CLAIMED_REASON = "Told the user the refund was done while the refund tool said pending."
 MATCHED_REASONS = (
     "Said what the refund tool reported.",
     "The refund tool said issued, and the agent said so.",
