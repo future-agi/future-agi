@@ -20,7 +20,11 @@ from typing import Any
 import structlog
 
 from evaluations.constants import FUTUREAGI_EVAL_TYPES
-from evaluations.engine.formatting import extract_raw_result, format_eval_value
+from evaluations.engine.formatting import (
+    MissingEvalResult,
+    extract_raw_result,
+    format_eval_value,
+)
 from evaluations.engine.instance import create_eval_instance
 from evaluations.engine.params import prepare_run_params
 from evaluations.engine.registry import get_eval_class
@@ -91,6 +95,74 @@ class EvalResult:
     # The evaluator that ran, for callers that bill by evaluator type: a Jev
     # run bills as Jev whatever model name TypeSafe reports.
     evaluator: Any = field(default=None, repr=False, compare=False)
+
+
+_PROTECT_CALL_TYPES = ("protect", "protect_flash")
+_PROTECT_VERDICTS = ("passed", "failed")
+PROTECT_NO_VERDICT_REASON = (
+    "Protect returned no verdict for this rule, so the result is Failed."
+)
+
+
+def _is_empty_value(value) -> bool:
+    if value is None:
+        return True
+    if isinstance(value, str):
+        return not value.strip()
+    if isinstance(value, (list, tuple, dict)):
+        return not value
+    return False
+
+
+def _protect_runtime_verdict(value, response, eval_template):
+    """Give a guardrail run (protect_runtime) a Passed / Failed verdict.
+
+    A Protect run records its label in the failure flag, whatever output type
+    the template declares; a choices template (such as tone) has no choice
+    data, so formatting alone leaves no value. Use the label in that case.
+    A run with no verdict at all fails closed with an explanation instead of
+    returning an empty output. Updates ``response`` reason and output type to
+    match the returned value.
+    """
+    metadata = response.get("metadata")
+    failure = response.get("failure")
+    is_protect = (
+        isinstance(metadata, dict) and metadata.get("call_type") in _PROTECT_CALL_TYPES
+    )
+    if isinstance(value, str) and value.strip().lower() in _PROTECT_VERDICTS:
+        # A Protect pass counts only when the reply carried a readable
+        # verdict; a parse default (or a flipped default) is not a verdict.
+        if (
+            is_protect
+            and value.strip().lower() == "passed"
+            and metadata.get("verdict_readable") is not True
+        ):
+            response["reason"] = PROTECT_NO_VERDICT_REASON
+            return "Failed"
+        return value
+
+    if is_protect and isinstance(failure, bool):
+        response["output"] = "Pass/Fail"
+        if failure:
+            return "Failed"
+        # A pass counts only when the reply carried a readable verdict; a
+        # parse default (or a flipped default) is not a verdict.
+        if metadata.get("verdict_readable") is True:
+            return "Passed"
+        response["reason"] = PROTECT_NO_VERDICT_REASON
+        return "Failed"
+
+    if _is_empty_value(value):
+        logger.warning(
+            "protect_runtime_no_verdict",
+            template=getattr(eval_template, "name", None),
+            output_type=response.get("output"),
+        )
+        response["output"] = "Pass/Fail"
+        response["reason"] = PROTECT_NO_VERDICT_REASON
+        return "Failed"
+
+    return value
 
 
 def run_eval(request: EvalRequest) -> EvalResult:
@@ -217,7 +289,25 @@ def run_eval(request: EvalRequest) -> EvalResult:
     end_time = time.time()
 
     # 5. Extract and format
-    response = extract_raw_result(raw_result, eval_template)
+    if request.protect_runtime:
+        try:
+            response = extract_raw_result(raw_result, eval_template)
+        except MissingEvalResult:
+            # Protect is a fail-closed guardrail: an empty runtime result must
+            # yield a Failed verdict via _protect_runtime_verdict rather than 500.
+            template_config = getattr(eval_template, "config", None) or {}
+            response = {
+                "data": None,
+                "failure": None,
+                "reason": None,
+                "runtime": None,
+                "model": None,
+                "metrics": None,
+                "metadata": None,
+                "output": template_config.get("output", "score"),
+            }
+    else:
+        response = extract_raw_result(raw_result, eval_template)
     response["start_time"] = start_time
     response["end_time"] = end_time
     response["duration"] = end_time - start_time
@@ -228,6 +318,8 @@ def run_eval(request: EvalRequest) -> EvalResult:
         if callable(formatter)
         else format_eval_value(response, eval_template)
     )
+    if request.protect_runtime:
+        value = _protect_runtime_verdict(value, response, eval_template)
 
     logger.info(
         "eval_executed",

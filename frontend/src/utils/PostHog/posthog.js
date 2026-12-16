@@ -522,8 +522,8 @@ export const syncPostHogReplay = (pathname) => {
 
   // Start and stop need not line up with the recorder script loading or with
   // pushState, so the masking in session_recording below is what keeps
-  // authentication pages out of replay. A URL blocklist only takes effect
-  // when it is set in the PostHog project's replay settings.
+  // replay-blocked pages and credential fields out of replay. A URL blocklist
+  // only takes effect when it is set in the PostHog project's replay settings.
   try {
     if (blocked) posthog.stopSessionRecording();
     else posthog.startSessionRecording();
@@ -559,15 +559,20 @@ export const initPostHog = () => {
       // Session replay
       session_recording: {
         maskAllInputs: false,
+        // Never record network request/response bodies (e.g. one-time keys or
+        // provider credentials) in session replay.
+        recordBody: false,
         // maskReplayInput decides per input value as it is recorded: passwords
-        // everywhere and all values on pages replay must not show
-        // (authentication and shared pages) are masked; other values are
-        // recorded as before.
+        // everywhere, credential inputs carrying AUTH_REPLAY_MASK_CLASS, and
+        // all values on replay-blocked pages (authentication, shared, and other
+        // mandatory blocked routes) are masked; other values are recorded as
+        // before.
         maskInputOptions: REPLAY_MASK_INPUT_TYPES,
         maskInputFn: maskReplayInput,
-        // Text inside authentication page roots, and inside toasts raised on
-        // pages replay must not show, is masked. This is the SDK default
-        // class, so a project-level text mask selector still applies.
+        // Text inside replay-masked roots (authentication pages, credential
+        // inputs, and toasts raised on pages replay must not show) is masked.
+        // This is the SDK default class, so a project-level text mask selector
+        // still applies.
         maskTextClass: AUTH_REPLAY_MASK_CLASS,
         blockClass: REPLAY_BLOCK_CLASS,
         // Takes effect only when the PostHog project's replay settings set a
