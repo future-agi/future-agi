@@ -346,14 +346,25 @@ def land(
         .first()
     )
     payload = cast(DraftingPayload, stored or command.payload or {})
+    import_id = str(payload.get("_evidence_import_id") or "")
+    try:
+        evidence_import_uuid: uuid.UUID | None = (
+            uuid.UUID(import_id) if import_id else None
+        )
+    except ValueError:
+        evidence_import_uuid = None
     with transaction.atomic():
-        cases = list(
-            EvidenceImportCase.objects.select_for_update().filter(
-                evidence_import_id=payload.get("_evidence_import_id"),
-                evidence_import__environment=environment,
-                id__in=payload.get("_case_ids") or [],
-                status=EvidenceImportCase.Status.QUEUED,
+        cases = (
+            list(
+                EvidenceImportCase.objects.select_for_update().filter(
+                    evidence_import_id=evidence_import_uuid,
+                    evidence_import__environment=environment,
+                    id__in=payload.get("_case_ids") or [],
+                    status=EvidenceImportCase.Status.QUEUED,
+                )
             )
+            if evidence_import_uuid is not None
+            else []
         )
         if cases:
             _settle(
@@ -364,7 +375,6 @@ def land(
                 started=payload.get("_starting_scenarios"),
                 starting_keys=payload.get("_starting_keys"),
             )
-        import_id = str(payload.get("_evidence_import_id") or "")
 
         def close() -> None:
             # The turn's end expired the lease already; a landing reached any
