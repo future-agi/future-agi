@@ -1,0 +1,718 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://learn.microsoft.com/en-us/power-automate",
+    "sha256": "f64323edbfe3ac24fba0fc96d819d7288e9f1e7035d2a951a5046b41bb1e9e8a"
+  },
+  "tools": [
+    {
+      "name": "list_cloud_flows",
+      "title": "List Microsoft Power Automate cloud flows",
+      "description": "Retrieve a paginated list of cloud flows from Microsoft Power Automate.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/providers/Microsoft.ProcessSimple/environments/{environment_name}/flows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "environment_name": {
+            "type": "string",
+            "description": "Power Platform environment"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cloud flows per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flow.microsoft.com",
+        "required": [
+          "environment_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cloud_flow",
+      "title": "Get Microsoft Power Automate cloud flow",
+      "description": "Fetch full details for one Microsoft Power Automate cloud flow by cloud_flow_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/providers/Microsoft.ProcessSimple/environments/{environment_name}/flows/{cloud_flow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "environment_name": {
+            "type": "string",
+            "description": "Power Platform environment"
+          },
+          "cloud_flow_id": {
+            "type": "string",
+            "description": "Microsoft Power Automate cloud flow identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flow.microsoft.com",
+        "required": [
+          "environment_name",
+          "cloud_flow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cloud_flow",
+      "title": "Create Microsoft Power Automate cloud flow",
+      "description": "Create a new cloud flow record in Microsoft Power Automate.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/providers/Microsoft.ProcessSimple/environments/{environment_name}/flows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "environment_name": {
+            "type": "string",
+            "description": "Power Platform environment"
+          },
+          "display_name": {
+            "type": "string",
+            "description": "Cloud flow name"
+          },
+          "definition": {
+            "type": "object",
+            "description": "Workflow definition JSON"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flow.microsoft.com",
+        "required": [
+          "environment_name",
+          "display_name",
+          "definition"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_cloud_flow",
+      "title": "Update Microsoft Power Automate cloud flow",
+      "description": "Update fields on an existing Microsoft Power Automate cloud flow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/providers/Microsoft.ProcessSimple/environments/{environment_name}/flows/{cloud_flow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "environment_name": {
+            "type": "string",
+            "description": "Power Platform environment"
+          },
+          "cloud_flow_id": {
+            "type": "string",
+            "description": "Microsoft Power Automate cloud flow identifier"
+          },
+          "display_name": {
+            "type": "string",
+            "description": "Cloud flow name"
+          },
+          "definition": {
+            "type": "object",
+            "description": "Workflow definition JSON"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flow.microsoft.com",
+        "required": [
+          "environment_name",
+          "cloud_flow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cloud_flow",
+      "title": "Delete Microsoft Power Automate cloud flow",
+      "description": "Permanently delete a cloud flow from Microsoft Power Automate.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/providers/Microsoft.ProcessSimple/environments/{environment_name}/flows/{cloud_flow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "environment_name": {
+            "type": "string",
+            "description": "Power Platform environment"
+          },
+          "cloud_flow_id": {
+            "type": "string",
+            "description": "Microsoft Power Automate cloud flow identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flow.microsoft.com",
+        "required": [
+          "environment_name",
+          "cloud_flow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_flow_runs_pa",
+      "title": "List Microsoft Power Automate flow runs pa",
+      "description": "Retrieve a paginated list of flow runs pa from Microsoft Power Automate.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/providers/Microsoft.ProcessSimple/environments/{environment_name}/flows/{flow_name}/runs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "environment_name": {
+            "type": "string",
+            "description": "Environment ID"
+          },
+          "flow_name": {
+            "type": "string",
+            "description": "Flow GUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum flow runs pa per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flow.microsoft.com",
+        "required": [
+          "environment_name",
+          "flow_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_flow_run_pa",
+      "title": "Get Microsoft Power Automate flow run pa",
+      "description": "Fetch full details for one Microsoft Power Automate flow run pa by flow_run_pa_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/providers/Microsoft.ProcessSimple/environments/{environment_name}/flows/{flow_name}/runs/{flow_run_pa_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "environment_name": {
+            "type": "string",
+            "description": "Environment ID"
+          },
+          "flow_name": {
+            "type": "string",
+            "description": "Flow GUID"
+          },
+          "flow_run_pa_id": {
+            "type": "string",
+            "description": "Microsoft Power Automate flow run pa identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flow.microsoft.com",
+        "required": [
+          "environment_name",
+          "flow_name",
+          "flow_run_pa_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_flow_runs_pa",
+      "title": "Search Microsoft Power Automate flow runs pa",
+      "description": "Search and filter Microsoft Power Automate flow runs pa by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/providers/Microsoft.ProcessSimple/environments/{environment_name}/flows/{flow_name}/runs/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "environment_name": {
+            "type": "string",
+            "description": "Environment ID"
+          },
+          "flow_name": {
+            "type": "string",
+            "description": "Flow GUID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for flow runs pa"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flow.microsoft.com",
+        "required": [
+          "environment_name",
+          "flow_name",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pa_connections",
+      "title": "List Microsoft Power Automate pa connections",
+      "description": "Retrieve a paginated list of pa connections from Microsoft Power Automate.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/providers/Microsoft.ProcessSimple/environments/{environment_name}/connections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "environment_name": {
+            "type": "string",
+            "description": "Environment ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pa connections per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flow.microsoft.com",
+        "required": [
+          "environment_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pa_connection",
+      "title": "Get Microsoft Power Automate pa connection",
+      "description": "Fetch full details for one Microsoft Power Automate pa connection by pa_connection_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/providers/Microsoft.ProcessSimple/environments/{environment_name}/connections/{pa_connection_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "environment_name": {
+            "type": "string",
+            "description": "Environment ID"
+          },
+          "pa_connection_id": {
+            "type": "string",
+            "description": "Microsoft Power Automate pa connection identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flow.microsoft.com",
+        "required": [
+          "environment_name",
+          "pa_connection_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pa_connection",
+      "title": "Create Microsoft Power Automate pa connection",
+      "description": "Create a new pa connection record in Microsoft Power Automate.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/providers/Microsoft.ProcessSimple/environments/{environment_name}/connections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "environment_name": {
+            "type": "string",
+            "description": "Environment ID"
+          },
+          "connector_name": {
+            "type": "string",
+            "description": "Connector slug"
+          },
+          "display_name": {
+            "type": "string",
+            "description": "Connection label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flow.microsoft.com",
+        "required": [
+          "environment_name",
+          "connector_name",
+          "display_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_pa_connection",
+      "title": "Update Microsoft Power Automate pa connection",
+      "description": "Update fields on an existing Microsoft Power Automate pa connection.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/providers/Microsoft.ProcessSimple/environments/{environment_name}/connections/{pa_connection_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "environment_name": {
+            "type": "string",
+            "description": "Environment ID"
+          },
+          "pa_connection_id": {
+            "type": "string",
+            "description": "Microsoft Power Automate pa connection identifier"
+          },
+          "connector_name": {
+            "type": "string",
+            "description": "Connector slug"
+          },
+          "display_name": {
+            "type": "string",
+            "description": "Connection label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flow.microsoft.com",
+        "required": [
+          "environment_name",
+          "pa_connection_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pa_approvals",
+      "title": "List Microsoft Power Automate pa approvals",
+      "description": "Retrieve a paginated list of pa approvals from Microsoft Power Automate.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/providers/Microsoft.ProcessSimple/environments/{environment_name}/approvals"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "environment_name": {
+            "type": "string",
+            "description": "Environment ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pa approvals per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flow.microsoft.com",
+        "required": [
+          "environment_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pa_approval",
+      "title": "Get Microsoft Power Automate pa approval",
+      "description": "Fetch full details for one Microsoft Power Automate pa approval by pa_approval_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/providers/Microsoft.ProcessSimple/environments/{environment_name}/approvals/{pa_approval_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "environment_name": {
+            "type": "string",
+            "description": "Environment ID"
+          },
+          "pa_approval_id": {
+            "type": "string",
+            "description": "Microsoft Power Automate pa approval identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flow.microsoft.com",
+        "required": [
+          "environment_name",
+          "pa_approval_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pa_approval",
+      "title": "Create Microsoft Power Automate pa approval",
+      "description": "Create a new pa approval record in Microsoft Power Automate.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/providers/Microsoft.ProcessSimple/environments/{environment_name}/approvals"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "environment_name": {
+            "type": "string",
+            "description": "Environment ID"
+          },
+          "title": {
+            "type": "string",
+            "description": "Approval request title"
+          },
+          "assigned_to": {
+            "type": "array",
+            "description": "Approver emails",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flow.microsoft.com",
+        "required": [
+          "environment_name",
+          "title",
+          "assigned_to"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "start_cloud_flow",
+      "title": "Trigger Power Automate cloud flow",
+      "description": "Start an instant cloud flow run with structured trigger inputs.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/providers/Microsoft.ProcessSimple/environments/{environment_name}/flows/{flow_name}/triggers/manual/run"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "environment_name": {
+            "type": "string",
+            "description": "Environment ID"
+          },
+          "flow_name": {
+            "type": "string",
+            "description": "Flow GUID"
+          },
+          "inputs": {
+            "type": "object",
+            "description": "Trigger inputs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flow.microsoft.com",
+        "required": [
+          "environment_name",
+          "flow_name",
+          "inputs"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "cancel_cloud_flow_run",
+      "title": "Cancel Power Automate run",
+      "description": "Abort an active cloud flow run in Power Automate.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/providers/Microsoft.ProcessSimple/environments/{environment_name}/flows/{flow_name}/runs/{run_name}/cancel"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "environment_name": {
+            "type": "string",
+            "description": "Environment ID"
+          },
+          "flow_name": {
+            "type": "string",
+            "description": "Flow GUID"
+          },
+          "run_name": {
+            "type": "string",
+            "description": "Run ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flow.microsoft.com",
+        "required": [
+          "environment_name",
+          "flow_name",
+          "run_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

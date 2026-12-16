@@ -10,6 +10,7 @@ import useDrawerForm from "./useDrawerForm";
 import { useConnectMode } from "../connectNewAgent";
 import VoiceContact, { contactNumberError } from "./VoiceContact";
 import UiOnlyFlag from "../../components/UiOnlyFlag";
+import { SHOW_UI_ONLY_FLOWS } from "../../uiOnlyFeatures";
 import {
   ChipToggle,
   Field,
@@ -19,6 +20,7 @@ import {
   useUiOnlyBuild,
 } from "./formBits";
 import FlaggedToggleRow from "./extras/FlaggedToggleRow";
+import { PREFLIGHT_FIELD } from "../../panels/preflightChecks";
 
 const TYPES = [
   {
@@ -56,17 +58,21 @@ const observeSlugOf = (name) =>
  */
 export default function HostedForm({ item, onBusyChange }) {
   const { preset } = item.setup;
+  // Customer builds offer only the types this platform builds for real.
+  const types = SHOW_UI_ONLY_FLOWS ? TYPES : TYPES.filter((t) => preset[t.key]);
   // Connecting for a chat world opens on Chat.
   const connectMode = useConnectMode();
   const live = usePanelBuild();
   const [observe, setObserve] = useState(false);
+  const wantedType =
+    connectMode?.modality === "text" ? AGENT_TYPES.CHAT : AGENT_TYPES.VOICE;
   const [form, set, setForm] = useDrawerForm(
     {
-      agentType:
-        connectMode?.modality === "text" ? AGENT_TYPES.CHAT : AGENT_TYPES.VOICE,
+      agentType: types.some((t) => t.id === wantedType)
+        ? wantedType
+        : (types[0]?.id ?? wantedType),
       id: "",
       key: "",
-      repoUrl: "",
       simMode: "web",
       countryIso: "US",
       contactNumber: "",
@@ -80,7 +86,6 @@ export default function HostedForm({ item, onBusyChange }) {
     agentType,
     id,
     key,
-    repoUrl,
     simMode,
     countryIso,
     contactNumber,
@@ -132,7 +137,6 @@ export default function HostedForm({ item, onBusyChange }) {
     scenarioCount: Number(scenarioCount) || undefined,
     agentId: id.trim(),
     apiKey: key.trim(),
-    ...(repoUrl.trim() ? { repoUrl: repoUrl.trim() } : {}),
     ...(voice
       ? {
           callDirection: inboundCalls ? "inbound" : "outbound",
@@ -172,11 +176,11 @@ export default function HostedForm({ item, onBusyChange }) {
       onBusyChange={onBusyChange}
     >
       {/* Connecting for an environment, its type is set already. */}
-      {!connectMode && (
+      {!connectMode && types.length > 1 && (
         <Box>
           <Label>{`Voice or chat. ${name} does both`}</Label>
           <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.75, mt: 0.75 }}>
-            {TYPES.map((t) => (
+            {types.map((t) => (
               <ChipToggle
                 key={t.id}
                 label={
@@ -206,6 +210,7 @@ export default function HostedForm({ item, onBusyChange }) {
       )}
       <Field
         label={platform.keyLabel}
+        inputProps={{ id: PREFLIGHT_FIELD.key }}
         required
         mono
         type="password"
@@ -217,6 +222,7 @@ export default function HostedForm({ item, onBusyChange }) {
       {key.trim() && (
         <Field
           label={platform.idLabel}
+          inputProps={{ id: PREFLIGHT_FIELD.agent }}
           required
           mono
           value={id}
@@ -228,7 +234,7 @@ export default function HostedForm({ item, onBusyChange }) {
       {key.trim() && voice && (
         <VoiceContact form={form} set={set} phoneError={phoneError} />
       )}
-      {key.trim() && (
+      {SHOW_UI_ONLY_FLOWS && key.trim() && (
         <FlaggedToggleRow
           title="Enable observability"
           checked={observe}
@@ -256,14 +262,6 @@ export default function HostedForm({ item, onBusyChange }) {
           }
         />
       )}
-      <Field
-        label="GitHub repo (optional)"
-        mono
-        value={repoUrl}
-        onChange={set("repoUrl")}
-        placeholder="https://github.com/your-org/your-agent"
-        helper="Lets us read the agent's tools and prompts to seed matching scenarios."
-      />
     </FormCard>
   );
 }

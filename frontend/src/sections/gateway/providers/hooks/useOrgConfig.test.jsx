@@ -125,7 +125,7 @@ describe("org config mutations", () => {
 
       await waitFor(() =>
         expect(mockEnqueueSnackbar).toHaveBeenCalledWith(
-          "Saved, but the gateway was not updated. Running gateways keep the previous config until a later sync succeeds.",
+          "Gateway sync failed. A gateway connected to this app retries fetching saved configs during its periodic sync.",
           { variant: "warning" },
         ),
       );

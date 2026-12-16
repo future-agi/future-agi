@@ -6,7 +6,7 @@ import { flowAnnotation } from '../../lib/flow-meta';
 import { seedHarnessEnvironment } from '../../lib/simulate-seed';
 
 // Asking about calls ticked in a finished run's calls table, reached as a customer reaches it: sign in on the
-// sign-in page, then Environment in the sidebar, the seeded environment, its Runs tab and the run. Tick two of three, choose "Ask a question", land on the
+// sign-in page, then Environments in the sidebar, the seeded environment, its Runs tab and the run. Tick two of three, choose "Ask a question", land on the
 // Evaluate tab with exactly those calls as "Selected trials", and launch. The run holds three chat calls: a and b
 // failed by the run's task checks, c passed. a and c are ticked: that pair is neither the failed set {a,b}, nor the
 // passed set {c}, nor all three, so a page that fell back to any built-in scope fails the exact-set checks.
@@ -49,8 +49,8 @@ const TYPESAFE_KEY_BODY = { provider: 'typesafe', key: 'e2e-decision-typesafe-ke
 // The environment's detail, pinned from frontend/src/api/simulate-environments/harnessEnvironments.js:22; its
 // overview.name is the name the environments list shows (e2e/lib/harness_environment_seed.py:608 sets it).
 const environmentDetail = (env: string) => `/simulate/api/harness-environments/${env}/`;
-// The way in. frontend/src/layouts/dashboard/config-navigation.jsx:297: the sidebar's "Environment" link.
-const NAV_ENVIRONMENT = 'Environment';
+// The way in. frontend/src/layouts/dashboard/config-navigation.jsx: the sidebar's "Environments" link.
+const NAV_ENVIRONMENT = 'Environments';
 // frontend/src/sections/simulate/environments/components/EnvironmentFilters.jsx:170: the list's search box. The
 // worker's org is shared with other specs, so the list is searched by the seeded name rather than paged.
 const ENV_SEARCH = 'Search by environment name, repository or exact ID';
@@ -135,7 +135,7 @@ test(
         'save the org TypeSafe key through the endpoint AI Providers uses, only if its status shows none',
         'read the environment\'s name and the run\'s asks through the API: no asks',
         'sign in on the sign-in page with the actor\'s email and password',
-        'open Environment in the sidebar, search the list for the environment\'s name and open it',
+        'open Environments in the sidebar, search the list for the environment\'s name and open it',
         'open its Runs tab and the one run there, landing on the run\'s Test runs table',
         'turn on Expand all',
         'tick a\'s and c\'s calls, leaving b unticked',
@@ -239,7 +239,16 @@ test(
     }, { timeout: UI_READY });
     // Step 7.
     await test.step('show the run\'s calls', async () => {
-      await page.getByLabel(EXPAND_ALL, { exact: true }).check({ timeout: UI_READY });
+      const expandAll = page.getByLabel(EXPAND_ALL, { exact: true });
+      await expect(page.getByRole('tab', { name: TEST_RUNS_TAB })).toBeVisible({ timeout: UI_READY });
+      await expect(expandAll).toBeVisible({ timeout: UI_READY });
+      await expect(expandAll).toBeEnabled({ timeout: UI_READY });
+      await expect(async () => {
+        if (!(await expandAll.isChecked())) {
+          await expandAll.click();
+        }
+        await expect(expandAll).toBeChecked();
+      }).toPass({ timeout: UI_READY });
     }, { timeout: UI_READY });
     // Step 8.
     await test.step('tick a and c', async () => {

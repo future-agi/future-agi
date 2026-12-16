@@ -195,16 +195,21 @@ class TestStart:
             conversation__job=environment
         ).exists()
 
-    def test_the_turn_keeps_how_many_scenarios_it_starts_from(
+    def test_the_turn_keeps_what_its_sandbox_composed_it_from(
         self, environment, cases, user, scheduled
     ):
-        """The sandbox composes the suite draft over the default, so the command
-        keeps that suite's count (a draft that dropped one of two scenarios)."""
+        """The start is taken when the sandbox composes the suite draft over the
+        default, not when the turn is queued: an edit in between (a draft that
+        dropped one of two scenarios) is in it."""
+        conversation = _start(cases, user)
+        assert "_starting_scenarios" not in _command(conversation).payload
         _other_edit(environment, user)
 
-        command = _command(_start(cases, user))
+        drafts.compose_workspace(environment, conversation)
 
-        assert command.payload["_starting_scenarios"] == 1
+        payload = _command(conversation).payload
+        assert payload["_starting_scenarios"] == 1
+        assert len(payload["_starting_keys"]) == 1
 
     def test_a_second_draft_while_one_runs_waits_for_its_batch(
         self, cases, user, scheduled
@@ -611,14 +616,20 @@ class TestSettleAndForget:
 
     @patch("simulate.services.hosted_harness_gateway.get_sandbox_provider")
     def test_unavailable_provider_keeps_job_until_it_confirms_sandbox_is_absent(
-        self, get_provider, cases, user, scheduled
+        self, get_provider, cases, user, scheduled, caplog
     ):
         conversation = _start(cases, user)
         _lease(conversation)
         import_id = str(cases[0].evidence_import_id)
         get_provider.side_effect = SandboxProviderConfigurationError("not configured")
-        with pytest.raises(HostedHarnessError, match="not configured"):
+        with (
+            caplog.at_level("WARNING", logger="simulate.hosted_harness_gateway"),
+            pytest.raises(HostedHarnessError) as raised,
+        ):
             evidence_drafts.forget(import_id)
+        assert raised.value.code == "sandbox_provider_not_configured"
+        assert raised.value.status_code == 503
+        assert "not configured" in caplog.text
         assert _gone(conversation)["job"]
 
         get_provider.side_effect = None
