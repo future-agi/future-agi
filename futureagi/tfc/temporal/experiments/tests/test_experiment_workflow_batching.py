@@ -223,9 +223,7 @@ def test_v1_prompt_workflow_continues_as_new_when_suggested():
         assert out.total_rows == 4
         assert out.completed_rows == 4
         assert out.status == "COMPLETED"
-        assert (
-            sum(1 for name, _ in executed if name == "process_prompt_activity") == 1
-        )
+        assert sum(1 for name, _ in executed if name == "process_prompt_activity") == 1
 
 
 def test_v2_parent_workflow_cleans_up_running_cells_on_child_failure():
