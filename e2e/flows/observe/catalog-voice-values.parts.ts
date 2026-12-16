@@ -84,21 +84,23 @@ const leaf = (column: string, type: 'text' | 'number', op: 'in' | 'equals', valu
     filter_op: op, filter_value: value, ...(custom && op === 'in' ? { attribute_value_types: (value as unknown[]).map(() => 'string') } : {}) },
 });
 
-// One user journey, run across five spec files that each seed their own two projects and four calls, so the
+// One user journey, run across six spec files that each seed their own two projects and four calls, so the
 // stages that do not depend on each other run on separate workers and shards instead of one heavy file.
-//   discovery:      catalog API contracts, call table, native/custom property eligibility (UI 1a, 1b)
-//   status-choices: root-native call_status choices filters (UI 2a)
-//   status-fields:  root-native call ID, latency and cost filters (UI 2b)
-//   routes:         root/child custom suggestions, multiple and zero matches (UI 3)
-//   scope:          sibling project scope and a fresh primary document, after a document change (UI 4)
+//   discovery:       catalog API contracts, call table, native/custom property eligibility (UI 1a, 1b)
+//   status-choices:  root-native call_status choices filters (UI 2a)
+//   status-fields:   root-native call ID, latency and cost filters (UI 2b)
+//   routes-positive: root custom suggestions and multiple matches (UI 3a)
+//   routes-edge:     zero-match custom suggestion and child-only custom attribute (UI 3b)
+//   scope:           sibling project scope and a fresh primary document, after a document change (UI 4)
 // A stage that ended filtered runs one explicit `clear` last, because the next stage used to open with it.
-export type VoicePart = 'discovery' | 'status-choices' | 'status-fields' | 'routes' | 'scope';
+export type VoicePart = 'discovery' | 'status-choices' | 'status-fields' | 'routes-positive' | 'routes-edge' | 'scope';
 // Test ceilings: 15 s source + 60 s catalog + 60 s per UI step + 45 s headroom, in UI steps.
 const UI_STEPS: Record<VoicePart, number> = {
   discovery: 28,
   'status-choices': 6,
   'status-fields': 5,
-  routes: 7,
+  'routes-positive': 5,
+  'routes-edge': 4,
   scope: 4,
 };
 
@@ -346,6 +348,12 @@ export const voiceFlow = async (part: VoicePart, { page, actor, probe }: { page:
       return options;
     };
     await test.step('native/custom catalog identity, types and role eligibility', async () => {
+      // Native-only UI shards (status-choices / status-fields) only select
+      // root-native call fields (call_status, call_id, avg_agent_latency_ms,
+      // cost_cents) and never read observed custom attributes; discovery,
+      // routes-positive, routes-edge and scope all wait on the Kafka observed
+      // catalog and assert exact custom values.
+      if (part === 'status-choices' || part === 'status-fields') return;
       // Readiness polling is only for the newly ingested custom keys. HTTP
       // contract errors are thrown immediately; they are not retried as empty.
       // Custom values come from the observed property catalog, which the
@@ -834,14 +842,19 @@ export const voiceFlow = async (part: VoicePart, { page, actor, probe }: { page:
       // The routes stage used to start with this clear (select clears a filtered table first).
       await test.step('clear', () => clear(), { timeout: UI_READY });
     });
-    if (part === 'routes') await test.step('UI 3: root/child suggestions, multiple and complete zero matches', async () => {
+    if (part === 'routes-positive') await test.step('UI 3a: root custom suggestions and multiple matches', async () => {
       for (const [name, choices, expected, manual] of [
         ['route alpha excludes ordinary root', ['alpha'], [a], false], ['route beta', ['beta'], [b], false],
-        ['both routes', ['alpha', 'beta'], [a, b], false], ['route zero', [missing], [], true],
+        ['both routes', ['alpha', 'beta'], [a, b], false],
       ] as [string, string[], Fact[], boolean][]) {
         await test.step(name, () => select({ name, leaf: leaf(routeKey, 'text', 'in', choices, true),
           expected, control: 'choices', manual }), { timeout: UI_READY });
       }
+      await test.step('clear', () => clear(), { timeout: UI_READY });
+    });
+    if (part === 'routes-edge') await test.step('UI 3b: zero match and child-only custom suggestions', async () => {
+      await test.step('route zero', () => select({ name: 'route zero', leaf: leaf(routeKey, 'text', 'in', [missing], true),
+        expected: [], control: 'choices', manual: true }), { timeout: UI_READY });
       // Load-bearing: B's root does NOT carry childKey; the real call list
       // must match its child-inclusive trace custom predicate without promoting
       // that same child's native call status/ID into the voice-root vocabulary.

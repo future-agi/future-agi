@@ -3,7 +3,6 @@ import {
   Box,
   Button,
   Chip,
-  Drawer,
   IconButton,
   LinearProgress,
   Stack,
@@ -22,7 +21,7 @@ import { ShowComponent } from "src/components/show";
 import ConfirmRunEvaluations from "src/sections/common/EvaluationDrawer/ConfirmRunEvaluations";
 import { getVersionedEvalName } from "src/components/run-tests/common";
 import { EvalPickerDrawer } from "src/sections/common/EvalPicker";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
+import SideDrawer from "src/components/side-drawer";
 
 const isUUID = (str) =>
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(str);
@@ -181,13 +180,24 @@ const ManageExperimentEvalsDrawer = ({
 
     const templateConfig =
       evalConfig.config || evalConfig.evalTemplate?.config || {};
+    const codeParams =
+      evalConfig.params && Object.keys(evalConfig.params).length > 0
+        ? evalConfig.params
+        : templateConfig.params && Object.keys(templateConfig.params).length > 0
+          ? templateConfig.params
+          : undefined;
 
     const builtEval = {
       templateId: evalConfig.templateId,
       evalTemplateName: evalConfig.name,
       model: evalConfig.model,
       mapping: translatedMapping,
-      config: { ...templateConfig, mapping: translatedMapping },
+      config: {
+        ...templateConfig,
+        mapping: translatedMapping,
+        ...(codeParams ? { params: codeParams } : {}),
+      },
+      ...(codeParams ? { params: codeParams } : {}),
       templateType: evalConfig.templateType,
       ...(evalConfig.templateType === "composite" &&
       evalConfig.compositeWeightOverrides
@@ -271,22 +281,19 @@ const ManageExperimentEvalsDrawer = ({
     ...experimentVirtualColumns,
     ...(allColumns || []),
   ];
-  const covered = useDrawerCovered(open);
   return (
     <>
-      <Drawer
-        anchor="right"
+      <SideDrawer
+        size="sm"
         open={open}
-        sx={coveredDrawerSx(covered)}
         onClose={onClose}
         PaperProps={{
           sx: (t) => ({
             height: "100vh",
             position: "fixed",
             zIndex: 10,
-            boxShadow: t.customShadows.drawer,
+            boxShadow: t.customShadows?.drawer,
             borderRadius: "0px !important",
-            backgroundColor: "background.paper",
           }),
         }}
         ModalProps={{
@@ -304,8 +311,7 @@ const ManageExperimentEvalsDrawer = ({
             height: "100%",
             display: "flex",
             flexDirection: "column",
-            width: "31vw",
-            minWidth: "400px",
+            width: "100%",
             backgroundColor: theme.palette.background.paper,
           }}
         >
@@ -660,7 +666,7 @@ const ManageExperimentEvalsDrawer = ({
             </Button>
           </Box>
         </Box>
-      </Drawer>
+      </SideDrawer>
 
       <ConfirmRunEvaluations
         open={openConfirmRun}

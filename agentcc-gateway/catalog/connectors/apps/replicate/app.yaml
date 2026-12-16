@@ -1,0 +1,28 @@
+schema: "connector-manifest/v1#app"
+id: replicate
+version: 1.0.1
+name: Replicate
+description: "Discover, compare and run machine learning models through Replicate's HTTP API."
+vendor:
+  name: Replicate
+  domains: [replicate.com]
+eeCategory: developer
+group: other
+categories: [ai, machine-learning]
+tags: [models, predictions]
+docsUrl: https://replicate.com/docs/reference/mcp
+icon:
+  light: '<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path fill="#000000" d="M24 10.262v2.712h-9.518V24h-3.034V10.262zm0-5.131v2.717H8.755V24H5.722V5.131zM24 0v2.717H3.034V24H0V0z"/></svg>'
+  dark: '<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path fill="#FFFFFF" d="M24 10.262v2.712h-9.518V24h-3.034V10.262zm0-5.131v2.717H8.755V24H5.722V5.131zM24 0v2.717H3.034V24H0V0z"/></svg>'
+  color: '#000000'
+  source:
+    url: https://github.com/simple-icons/simple-icons/blob/16.38.1/icons/replicate.svg
+    license: CC0-1.0
+    version: 16.38.1
+    fetchedAt: 2026-11-22
+defaultProvider: mcp
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://replicate.com/docs/reference/mcp
+    fetchedAt: 2026-11-20

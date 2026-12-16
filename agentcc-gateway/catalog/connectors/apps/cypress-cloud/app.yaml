@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "cypress-cloud"
+version: "1.0.0"
+name: "Cypress Cloud"
+description: "Query Cypress Cloud E2E test projects, recorded runs, flaky spec analytics, and record keys."
+vendor:
+  name: "Cypress.io"
+  domains:
+    - "cypress.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "e2e-testing"
+  - "qa-testing"
+  - "frontend-testing"
+tags:
+  - "cypress"
+  - "e2e"
+  - "flaky-tests"
+  - "parallelization"
+docsUrl: "https://docs.cypress.io/cloud/integrations/data-extract-api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.cypress.io/cloud/integrations/data-extract-api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

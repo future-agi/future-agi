@@ -9,6 +9,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
 
 from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
+from agentcc.permissions import GatewaySettingsWritePermissionMixin
 from agentcc.serializers.guardrail_policy import AgentccGuardrailPolicySerializer
 from agentcc.services.config_push import (
     GATEWAY_SYNC_WARNING,
@@ -23,6 +24,8 @@ from agentcc.services.guardrail_sync import (
 )
 from agentcc.services.org_config_service import get_or_create_org_config
 from agentcc.services.outbound_settings import Lookups
+from agentcc.views.org_config import _has_enabled_protect_guardrail
+from tfc.ee_gating import EEFeature, FeatureUnavailable, check_ee_feature
 from tfc.utils.base_viewset import BaseModelViewSetMixinWithUserOrg
 from tfc.utils.general_methods import GeneralMethods
 
@@ -31,7 +34,9 @@ logger = structlog.get_logger(__name__)
 _GATEWAY_SYNC_WARNING = GATEWAY_SYNC_WARNING
 
 
-class AgentccGuardrailPolicyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
+class AgentccGuardrailPolicyViewSet(
+    GatewaySettingsWritePermissionMixin, BaseModelViewSetMixinWithUserOrg, ModelViewSet
+):
     """CRUD for reusable guardrail policies. Org-scoped."""
 
     permission_classes = [IsAuthenticated]
@@ -109,12 +114,18 @@ class AgentccGuardrailPolicyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewS
             )
             if not serializer.is_valid():
                 return self._gm.bad_request(serializer.errors)
+            if _has_enabled_protect_guardrail(
+                {"checks": serializer.validated_data.get("checks", [])}
+            ):
+                check_ee_feature(EEFeature.PROTECT, org_id=str(org.id))
             policy, synced = self._save_and_push(
                 org,
                 lambda: serializer.save(organization=org, runs_on_gateway=True),
                 new_scope=serializer.validated_data.get("scope", "global"),
             )
             return self._response(policy, synced)
+        except FeatureUnavailable:
+            raise
         except (OrgConfigRejected, ValidationError) as e:
             return self._gm.bad_request(str(e))
         except Exception as e:
@@ -133,6 +144,10 @@ class AgentccGuardrailPolicyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewS
             )
             if not serializer.is_valid():
                 return self._gm.bad_request(serializer.errors)
+            if org is not None and _has_enabled_protect_guardrail(
+                {"checks": serializer.validated_data.get("checks", [])}
+            ):
+                check_ee_feature(EEFeature.PROTECT, org_id=str(org.id))
             policy, synced = self._save_and_push(
                 org,
                 lambda: serializer.save(runs_on_gateway=True),
@@ -140,6 +155,8 @@ class AgentccGuardrailPolicyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewS
                 new_scope=serializer.validated_data.get("scope", instance.scope),
             )
             return self._response(policy, synced)
+        except FeatureUnavailable:
+            raise
         except (OrgConfigRejected, ValidationError) as e:
             return self._gm.bad_request(str(e))
         except Exception as e:
@@ -213,6 +230,20 @@ class AgentccGuardrailPolicyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewS
             else:
                 if not isinstance(project_ids, list):
                     return self._gm.bad_request({"project_ids": ["Must be a list"]})
+                # Project assignment clears the key list. Validate that transition
+                # exactly as a partial update before replacing either list.
+                if instance.applied_keys:
+                    transition = AgentccGuardrailPolicySerializer(
+                        instance,
+                        data={
+                            "scope": AgentccGuardrailPolicy.SCOPE_PROJECT,
+                            "applied_keys": [],
+                        },
+                        partial=True,
+                        context=self._serializer_context(request, org),
+                    )
+                    if not transition.is_valid():
+                        return self._gm.bad_request(transition.errors)
                 from agentcc.models.project import AgentccProject
 
                 valid_projects = {

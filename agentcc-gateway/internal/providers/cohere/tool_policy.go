@@ -17,6 +17,8 @@ const (
 	msgToolChoiceNoTools     = "tool_choice requires at least one declared function tool"
 	msgToolChoiceModel       = "cohere cannot enforce a required or named tool_choice on this model"
 	msgToolChoiceUndeclared  = "tool_choice names a function that is not declared in tools"
+	msgToolFunctionUnnamed   = "function tool declaration requires a non-empty name"
+	msgToolStrictMixed       = "cohere cannot enforce mixed strict and non-strict tools"
 )
 
 // toolPolicySupport is what the Cohere v2 chat API can carry: tool_choice
@@ -39,6 +41,11 @@ var toolPolicySupport = common.ToolPolicySupport{
 // the functions the model may call. Any shape that
 // cannot be honoured is refused with a 400 before any upstream work.
 func prepareToolPolicy(req *models.ChatCompletionRequest) (*models.ChatCompletionRequest, error) {
+	for _, t := range req.Tools {
+		if t.Type == "function" && strings.TrimSpace(t.Function.Name) == "" {
+			return nil, models.ErrToolRefusal("invalid_tool_policy", msgToolFunctionUnnamed)
+		}
+	}
 	work := *req
 	mode, name, singleCall, ok := parseToolChoice(req.ToolChoice)
 	switch {
@@ -94,6 +101,9 @@ func prepareToolPolicy(req *models.ChatCompletionRequest) (*models.ChatCompletio
 	default:
 		prepared.ToolChoice = nil
 	}
+	if mode != "none" && hasMixedStrictTools(prepared.Tools) {
+		return nil, models.ErrToolRefusal("unsupported_tool_policy", msgToolStrictMixed)
+	}
 	return prepared, nil
 }
 
@@ -128,6 +138,27 @@ func namedFunctions(tools []models.Tool, name string) []models.Tool {
 func hasFunctionTool(tools []models.Tool) bool {
 	for _, t := range tools {
 		if t.IsFunction() {
+			return true
+		}
+	}
+	return false
+}
+
+// hasMixedStrictTools reports whether callable function declarations mix strict
+// and non-strict schemas. Cohere v2 supports strict_tools only at request
+// scope, so a mixed set cannot enforce strictness without silently dropping it.
+func hasMixedStrictTools(tools []models.Tool) bool {
+	hasStrict, hasNonStrict := false, false
+	for _, tool := range tools {
+		if !tool.IsFunction() {
+			continue
+		}
+		if tool.Function.Strict != nil && *tool.Function.Strict {
+			hasStrict = true
+		} else {
+			hasNonStrict = true
+		}
+		if hasStrict && hasNonStrict {
 			return true
 		}
 	}

@@ -636,6 +636,7 @@ def test_viewer_rest_get_does_not_create_a_first_draft(user, workspace):
     response = client.get(f"/model-hub/prompt-templates/{template.id}/")
 
     assert response.status_code == 403, response.data
+    assert response.data.get("code") == "no_saved_version"
     assert not _versions(template).exists()
 
 
@@ -690,9 +691,9 @@ def test_legacy_template_without_a_workspace_drafts_only_for_org_admins(user):
 
     # Below organization Admin, a read with no workspace reads no rows, so the
     # member never reaches the draft check: the template is not found, which
-    # this view answers with 400.
+    # this view answers with 404.
     response = _open_without_a_workspace(member, template)
-    assert response.status_code == 400
+    assert response.status_code == 404, response.data
     assert "No PromptTemplate matches" in str(response.data)
     assert not _versions(template).exists()
 

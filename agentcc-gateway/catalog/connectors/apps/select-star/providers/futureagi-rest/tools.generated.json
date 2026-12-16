@@ -1,0 +1,630 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.selectstar.com",
+    "sha256": "9b724ea6ee53578995f2e224d5182124003815467d010c5a145231615ce1e16b"
+  },
+  "tools": [
+    {
+      "name": "list_discovered_tables",
+      "title": "List Select Star discovered tables",
+      "description": "Retrieve a paginated list of discovered tables from Select Star.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/tables"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum discovered tables per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.selectstar.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_discovered_table",
+      "title": "Get Select Star discovered table",
+      "description": "Fetch full details for one Select Star discovered table by discovered_table_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/tables/{discovered_table_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "discovered_table_id": {
+            "type": "string",
+            "description": "Select Star discovered table identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.selectstar.com",
+        "required": [
+          "discovered_table_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_discovered_table",
+      "title": "Create Select Star discovered table",
+      "description": "Create a new discovered table record in Select Star.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/tables"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "guid": {
+            "type": "string",
+            "description": "Table GUID"
+          },
+          "description": {
+            "type": "string",
+            "description": "Curated description"
+          },
+          "owner_email": {
+            "type": "string",
+            "description": "Table owner email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.selectstar.com",
+        "required": [
+          "guid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_discovered_table",
+      "title": "Update Select Star discovered table",
+      "description": "Update fields on an existing Select Star discovered table.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/tables/{discovered_table_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "discovered_table_id": {
+            "type": "string",
+            "description": "Select Star discovered table identifier"
+          },
+          "guid": {
+            "type": "string",
+            "description": "Table GUID"
+          },
+          "description": {
+            "type": "string",
+            "description": "Curated description"
+          },
+          "owner_email": {
+            "type": "string",
+            "description": "Table owner email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.selectstar.com",
+        "required": [
+          "discovered_table_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_semantic_tags",
+      "title": "List Select Star semantic tags",
+      "description": "Retrieve a paginated list of semantic tags from Select Star.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/tags"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum semantic tags per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.selectstar.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_semantic_tag",
+      "title": "Get Select Star semantic tag",
+      "description": "Fetch full details for one Select Star semantic tag by semantic_tag_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/tags/{semantic_tag_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "semantic_tag_id": {
+            "type": "string",
+            "description": "Select Star semantic tag identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.selectstar.com",
+        "required": [
+          "semantic_tag_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_semantic_tag",
+      "title": "Create Select Star semantic tag",
+      "description": "Create a new semantic tag record in Select Star.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/tags"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Tag name"
+          },
+          "color_hex": {
+            "type": "string",
+            "description": "Display hex color"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.selectstar.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_semantic_tag",
+      "title": "Update Select Star semantic tag",
+      "description": "Update fields on an existing Select Star semantic tag.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/tags/{semantic_tag_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "semantic_tag_id": {
+            "type": "string",
+            "description": "Select Star semantic tag identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Tag name"
+          },
+          "color_hex": {
+            "type": "string",
+            "description": "Display hex color"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.selectstar.com",
+        "required": [
+          "semantic_tag_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_semantic_tag",
+      "title": "Delete Select Star semantic tag",
+      "description": "Permanently delete a semantic tag from Select Star.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/tags/{semantic_tag_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "semantic_tag_id": {
+            "type": "string",
+            "description": "Select Star semantic tag identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.selectstar.com",
+        "required": [
+          "semantic_tag_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bi_dashboards",
+      "title": "List Select Star bi dashboards",
+      "description": "Retrieve a paginated list of bi dashboards from Select Star.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/dashboards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source_guid": {
+            "type": "string",
+            "description": "BI source GUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bi dashboards per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.selectstar.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bi_dashboard",
+      "title": "Get Select Star bi dashboard",
+      "description": "Fetch full details for one Select Star bi dashboard by bi_dashboard_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/dashboards/{bi_dashboard_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source_guid": {
+            "type": "string",
+            "description": "BI source GUID"
+          },
+          "bi_dashboard_id": {
+            "type": "string",
+            "description": "Select Star bi dashboard identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.selectstar.com",
+        "required": [
+          "bi_dashboard_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_bi_dashboards",
+      "title": "Search Select Star bi dashboards",
+      "description": "Search and filter Select Star bi dashboards by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/dashboards/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source_guid": {
+            "type": "string",
+            "description": "BI source GUID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for bi dashboards"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.selectstar.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_popularity_metrics",
+      "title": "List Select Star popularity metrics",
+      "description": "Retrieve a paginated list of popularity metrics from Select Star.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/usage/popularity"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lookback_days": {
+            "type": "integer",
+            "description": "Usage window in days"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum popularity metrics per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.selectstar.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_popularity_metric",
+      "title": "Get Select Star popularity metric",
+      "description": "Fetch full details for one Select Star popularity metric by popularity_metric_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/usage/popularity/{popularity_metric_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lookback_days": {
+            "type": "integer",
+            "description": "Usage window in days"
+          },
+          "popularity_metric_id": {
+            "type": "string",
+            "description": "Select Star popularity metric identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.selectstar.com",
+        "required": [
+          "popularity_metric_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_popularity_metrics",
+      "title": "Search Select Star popularity metrics",
+      "description": "Search and filter Select Star popularity metrics by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/usage/popularity/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lookback_days": {
+            "type": "integer",
+            "description": "Usage window in days"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for popularity metrics"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.selectstar.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_column_lineage",
+      "title": "Fetch Select Star column lineage",
+      "description": "Retrieve end-to-end upstream and downstream column lineage.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/tables/{table_guid}/lineage/columns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "table_guid": {
+            "type": "string",
+            "description": "Table GUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.selectstar.com",
+        "required": [
+          "table_guid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "run_impact_analysis",
+      "title": "Run Select Star impact analysis",
+      "description": "Identify dashboards and downstream tables impacted by a schema change.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/tables/{table_guid}/impact"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "table_guid": {
+            "type": "string",
+            "description": "Table GUID"
+          },
+          "changed_columns": {
+            "type": "array",
+            "description": "Modified column names",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.selectstar.com",
+        "required": [
+          "table_guid",
+          "changed_columns"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -37,21 +37,71 @@ export const PREFLIGHT_CONNECTOR = {
   VAPI: "vapi",
   RETELL: "retell",
   RETELL_CHAT: "retell_chat",
+  CHAT_ENDPOINT: "http",
   LIVEKIT: "livekit",
   PHONE: "phone",
   CUA_ENDPOINT: "cua_endpoint",
 };
 
 // The roster providers that exist in the HarnessAgent.connector enum. `retell`
-// is the voice connector; `retell_chat` is the only real chat connector.
-// "Others" is an agent that answers a phone number: the platform dials it and
-// the pasted system prompt stands in for source code.
+// is the voice connector; `retell_chat` and `http` (`others` chat endpoint) are
+// the chat connectors. "other" (phone) is an agent that answers a phone number.
 export const PROVIDER_TO_CONNECTOR = {
   vapi: PREFLIGHT_CONNECTOR.VAPI,
   retell: PREFLIGHT_CONNECTOR.RETELL,
   retell_chat: PREFLIGHT_CONNECTOR.RETELL_CHAT,
+  chat_endpoint: PREFLIGHT_CONNECTOR.CHAT_ENDPOINT,
+  others: PREFLIGHT_CONNECTOR.CHAT_ENDPOINT,
   livekit: PREFLIGHT_CONNECTOR.LIVEKIT,
   other: PREFLIGHT_CONNECTOR.PHONE,
+};
+
+export const PROVIDER_EXECUTION_MODE = {
+  CONNECT_ONLY: "connect_only",
+  PROVIDER_IMPORT: "provider_import",
+  ENVIRONMENT_BACKED: "environment_backed",
+};
+
+// Modes each hosted platform connector supports in backend + ALK:
+// - Vapi & Retell voice: connect_only, provider_import (repo webhooks), environment_backed (repo lifecycle)
+// - Retell chat: connect_only, provider_import (repo webhooks); environment_backed is voice-only
+// - LiveKit & Phone: connect_only only
+export const SUPPORTED_PROVIDER_MODES = {
+  [PREFLIGHT_CONNECTOR.VAPI]: [
+    PROVIDER_EXECUTION_MODE.CONNECT_ONLY,
+    PROVIDER_EXECUTION_MODE.PROVIDER_IMPORT,
+    PROVIDER_EXECUTION_MODE.ENVIRONMENT_BACKED,
+  ],
+  [PREFLIGHT_CONNECTOR.RETELL]: [
+    PROVIDER_EXECUTION_MODE.CONNECT_ONLY,
+    PROVIDER_EXECUTION_MODE.PROVIDER_IMPORT,
+    PROVIDER_EXECUTION_MODE.ENVIRONMENT_BACKED,
+  ],
+  [PREFLIGHT_CONNECTOR.RETELL_CHAT]: [
+    PROVIDER_EXECUTION_MODE.CONNECT_ONLY,
+    PROVIDER_EXECUTION_MODE.PROVIDER_IMPORT,
+  ],
+  [PREFLIGHT_CONNECTOR.LIVEKIT]: [PROVIDER_EXECUTION_MODE.CONNECT_ONLY],
+  [PREFLIGHT_CONNECTOR.PHONE]: [PROVIDER_EXECUTION_MODE.CONNECT_ONLY],
+};
+
+const PUBLIC_CAPABILITY_PATTERN = /^[a-z][a-z0-9_]*$/;
+
+export const isValidWebhookPath = (value) => {
+  const path = String(value || "").trim();
+  if (!path) return true;
+  return path.startsWith("/") && !path.startsWith("//") && !path.split("/").includes("..");
+};
+
+export const isValidPublicCapability = (value) => {
+  const capability = String(value || "").trim();
+  return !capability || PUBLIC_CAPABILITY_PATTERN.test(capability);
+};
+
+export const isValidLifecycleManifest = (value) => {
+  const manifest = String(value || "").trim();
+  if (!manifest) return true;
+  return !manifest.startsWith("/") && !manifest.split("/").includes("..");
 };
 
 // The contact panel keeps the dial code and the local number apart; the
@@ -103,7 +153,15 @@ export function environmentNameFor(draft) {
     return lastSegment(repository) || "agent";
   }
   if (draft.kind === "platform") {
-    return draft.agentId || (draft.agentMode === "prompt" ? "phone-agent" : "agent");
+    if (draft.agentId) return draft.agentId;
+    if (
+      draft.executionMode === PROVIDER_EXECUTION_MODE.ENVIRONMENT_BACKED &&
+      draft.repoUrl
+    ) {
+      const repository = parseGitHubInput(draft.repoUrl)?.repository || draft.repoUrl;
+      return lastSegment(repository) || "agent";
+    }
+    return draft.agentMode === "prompt" ? "phone-agent" : "agent";
   }
   // An upload is a folder, so name it after the folder — not the entry path or
   // some file inside it (which produced names like "requirements.txt").
@@ -117,11 +175,18 @@ export function environmentNameFor(draft) {
       return "cua-endpoint";
     }
   }
+  if (draft.kind === "website") {
+    try {
+      return new URL(String(draft.url || "").trim()).hostname || "website";
+    } catch {
+      return "website";
+    }
+  }
   return "agent";
 }
 
-const SUBFOLDER_PATTERN = /^(?!.*(^|\/)\.{1,2}(\/|$))[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/;
-const SUBFOLDER_MAX_LENGTH = 512;
+export const SUBFOLDER_PATTERN = /^(?!.*(^|\/)\.{1,2}(\/|$))[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/;
+export const SUBFOLDER_MAX_LENGTH = 512;
 
 export const normalizeSubfolder = (value) =>
   String(value || "").trim().replace(/^\.\/+/, "").replace(/\/+$/, "");
@@ -199,6 +264,13 @@ function envelope(draft, name) {
   return payload;
 }
 
+function codeEnvelope(draft, name) {
+  const base = envelope(draft, name);
+  const entry = String(draft.entry || "").trim();
+  if (entry) base.metadata.agent_entry = entry;
+  return base;
+}
+
 function repoPayload(draft, name) {
   const parsed = parseGitHubInput(draft.value);
   if (!parsed) return { skipped: "Repository must be owner/repo" };
@@ -219,9 +291,7 @@ function repoPayload(draft, name) {
     source.installation_id = String(draft.installationId).trim();
   }
 
-  const base = envelope(draft, name);
-  const entry = String(draft.entry || "").trim();
-  if (entry) base.metadata.agent_entry = entry;
+  const base = codeEnvelope(draft, name);
 
   return {
     payload: {
@@ -244,8 +314,22 @@ function platformPayload(draft, name) {
   const connector = PROVIDER_TO_CONNECTOR[draft.provider];
   if (!connector) return { skipped: `\`${draft.provider}\` is not a preflight connector yet` };
 
+  const supportedModes =
+    SUPPORTED_PROVIDER_MODES[connector] || [PROVIDER_EXECUTION_MODE.CONNECT_ONLY];
+  const executionMode = draft.executionMode || PROVIDER_EXECUTION_MODE.CONNECT_ONLY;
+  if (!supportedModes.includes(executionMode)) {
+    return { skipped: `${connector} does not support ${executionMode} mode` };
+  }
+  const needsRepo =
+    executionMode === PROVIDER_EXECUTION_MODE.PROVIDER_IMPORT ||
+    executionMode === PROVIDER_EXECUTION_MODE.ENVIRONMENT_BACKED;
+
   const contact = draft.contact;
-  const usesPhone = connector === PREFLIGHT_CONNECTOR.PHONE || contact?.mode === "phone";
+  if (needsRepo && contact?.mode === "phone") {
+    return { skipped: "Phone simulation is supported only in Connect only mode" };
+  }
+  const usesPhone =
+    connector === PREFLIGHT_CONNECTOR.PHONE || (!needsRepo && contact?.mode === "phone");
   const phoneNumber = usesPhone ? e164(contact) : "";
   if (usesPhone && !phoneNumber) {
     return { skipped: "A phone call needs the agent's number" };
@@ -257,6 +341,29 @@ function platformPayload(draft, name) {
     (draft.callDirection === "outbound" || contact.inboundCalls === false)
   ) {
     return { skipped: OUTBOUND_PHONE_UNSUPPORTED };
+  }
+
+  let source;
+  if (needsRepo) {
+    const parsed = parseGitHubInput(draft.repoUrl);
+    if (!parsed) {
+      return { skipped: "Repository must be owner/repo or a GitHub URL" };
+    }
+    if (!isValidSubfolder(draft.repoSubfolder)) {
+      return { skipped: "Enter a path inside the repository, like agents/support" };
+    }
+    source = {
+      kind: "github",
+      repository: parsed.repository,
+      visibility: draft.repoVisibility || "public",
+    };
+    const ref = resolveRef(parsed.ref, draft.repoRef);
+    if (ref) source.ref = ref;
+    const subfolder = normalizeSubfolder(draft.repoSubfolder);
+    if (subfolder) source.subfolder = subfolder;
+    if (source.visibility === "private" && String(draft.repoInstallationId || "").trim()) {
+      source.installation_id = String(draft.repoInstallationId).trim();
+    }
   }
 
   let config;
@@ -280,6 +387,38 @@ function platformPayload(draft, name) {
           livekit_url: String(draft.livekitUrl || "").trim(),
           target_system_prompt: prompt,
         };
+  } else if (executionMode === PROVIDER_EXECUTION_MODE.ENVIRONMENT_BACKED) {
+    const manifest = String(draft.lifecycleManifest || "").trim();
+    if (!isValidLifecycleManifest(manifest)) {
+      return { skipped: "Lifecycle manifest must be repository-relative" };
+    }
+    config = {
+      ...(manifest ? { lifecycle_manifest: manifest } : {}),
+    };
+  } else if (executionMode === PROVIDER_EXECUTION_MODE.PROVIDER_IMPORT) {
+    const idKey = connector === PREFLIGHT_CONNECTOR.VAPI ? "assistant_id" : "agent_id";
+    const targetId = String(draft.agentId || "").trim();
+    if (!targetId) {
+      return { skipped: `${idKey} is required for Clone & rewire` };
+    }
+    const toolPath = String(draft.toolPath || "").trim();
+    if (!isValidWebhookPath(toolPath)) {
+      return { skipped: "tool_path must be an absolute safe URL path" };
+    }
+    const eventPath = String(draft.eventPath || "").trim();
+    if (!isValidWebhookPath(eventPath)) {
+      return { skipped: "event_path must be an absolute safe URL path" };
+    }
+    const publicCapability = String(draft.publicCapability || "").trim();
+    if (!isValidPublicCapability(publicCapability)) {
+      return { skipped: "public_capability must be a lowercase identifier" };
+    }
+    config = {
+      [idKey]: targetId,
+      ...(toolPath ? { tool_path: toolPath } : {}),
+      ...(eventPath ? { event_path: eventPath } : {}),
+      ...(publicCapability ? { public_capability: publicCapability } : {}),
+    };
   } else {
     const idKey = connector === PREFLIGHT_CONNECTOR.VAPI ? "assistant_id" : "agent_id";
     config = {
@@ -296,9 +435,10 @@ function platformPayload(draft, name) {
   return {
     payload: {
       ...base,
+      ...(source ? { source } : {}),
       agent: {
         connector,
-        mode: "connect_only",
+        mode: executionMode,
         config: { ...config, ...callBehaviour(contact, usesPhone) },
         // The plaintext key never reaches here — the handoff exchanges it for an
         // opaque `{alias: reference}` map before the draft is persisted. Absent
@@ -316,9 +456,10 @@ function uploadPayload(draft, name) {
   if (!draft.archive_artifact_id) {
     return { skipped: "Code upload preflight needs the uploaded archive" };
   }
+  const base = codeEnvelope(draft, name);
   return {
     payload: {
-      ...envelope(draft, name),
+      ...base,
       source: { kind: "archive", archive_artifact_id: draft.archive_artifact_id },
       // Source detection uses these refs to report credential readiness.
       agent: {
@@ -328,41 +469,6 @@ function uploadPayload(draft, name) {
       },
     },
   };
-}
-
-// The auto connector launches from the source (or its subfolder on GitHub), not
-// a single file. Only rely on auto-detection when a complete scan of that
-// immutable source shows the picked agent is the only one inside its folder.
-const isAgentInFolder = (agent, folder) => {
-  if (!folder) return true;
-  const agentFolder = normalizeSubfolder(agent?.subfolder);
-  if (agentFolder === folder || agentFolder.startsWith(`${folder}/`)) return true;
-  const agentEntry = normalizeSubfolder(agent?.entry);
-  return agentEntry.startsWith(`${folder}/`);
-};
-
-export function soleScannedEntry(scan, picked, kind) {
-  if (scan?.status !== "found" || scan.truncated || !scan.agents?.length) return null;
-  if (kind === "github" && !/^[0-9a-f]{40}$/i.test(scan.commitSha || "")) return null;
-  if (!picked?.entry) return null;
-  const pickedFolder = kind === "github" ? normalizeSubfolder(picked.subfolder) : "";
-  if (pickedFolder && !isValidSubfolder(pickedFolder)) return null;
-  const inScope = scan.agents.filter((agent) => isAgentInFolder(agent, pickedFolder));
-  if (inScope.length !== 1) return null;
-  const [agent] = inScope;
-  return agent.entry === picked.entry &&
-    normalizeSubfolder(agent.subfolder) === normalizeSubfolder(picked.subfolder)
-    ? agent.entry
-    : null;
-}
-
-export function codeSelectionError({ entry, scannedEntry, standalone }) {
-  // The standalone connector already sends its selected entry to the connect API;
-  // preflight must not impose the build drawer's single-agent gate.
-  if (standalone || !entry) return null;
-  return entry === scannedEntry
-    ? null
-    : "Code builds need a single agent. Isolate its code and run Find agents again.";
 }
 
 function cuaEndpointPayload(draft, name) {
@@ -411,16 +517,84 @@ function cuaEndpointPayload(draft, name) {
   };
 }
 
+const WEBSITE_MODES = new Set(["auto", "replay", "hybrid", "clone"]);
+
+function websitePayload(draft, name) {
+  const url = String(draft.url || "").trim();
+  if (!url) {
+    return { skipped: "Website capture needs an https:// URL" };
+  }
+  let parsed;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return { skipped: "Website URL must be a valid https:// URL" };
+  }
+  if (parsed.protocol !== "https:" || !parsed.hostname) {
+    return { skipped: "Website URL must use https://" };
+  }
+  if (draft.authorizationAttested !== true) {
+    return {
+      skipped: "Confirm that you own or are authorized to test this website",
+    };
+  }
+
+  const mode = WEBSITE_MODES.has(draft.mode) ? draft.mode : "auto";
+  const authSecretAlias = String(draft.authSecretAlias || "").trim();
+  const openapiSpec = String(draft.openapiSpec || "").trim();
+  const extraOrigins = Array.isArray(draft.extraOrigins)
+    ? draft.extraOrigins
+        .map((origin) => String(origin || "").trim().toLowerCase())
+        .filter(Boolean)
+        .slice(0, 10)
+    : [];
+  const parsedMaxStates = Number.parseInt(String(draft.maxStates ?? ""), 10);
+  const maxStates = Number.isFinite(parsedMaxStates)
+    ? Math.min(50, Math.max(5, parsedMaxStates))
+    : 50;
+  const targetIsTestTenant = Boolean(
+    authSecretAlias && draft.targetIsTestTenant === true,
+  );
+  const captureWritePolicy =
+    targetIsTestTenant && draft.captureWritePolicy === "sandbox_tenant"
+      ? "sandbox_tenant"
+      : "block";
+
+  const website = {
+    url,
+    mode,
+    ...(authSecretAlias ? { auth_secret_alias: authSecretAlias } : {}),
+    ...(openapiSpec ? { openapi_spec: openapiSpec } : {}),
+    ...(extraOrigins.length ? { extra_origins: extraOrigins } : {}),
+    max_states: maxStates,
+    capture_write_policy: captureWritePolicy,
+    authorization_attested: true,
+    target_is_test_tenant: targetIsTestTenant,
+  };
+
+  return {
+    payload: {
+      ...envelope(draft, name),
+      source: {
+        kind: "website",
+        website,
+      },
+      agent: {
+        connector: PREFLIGHT_CONNECTOR.AUTO,
+        config: {},
+        secret_refs: draft.secret_refs || {},
+      },
+    },
+  };
+}
+
 export function draftToPreflightPayload(draft) {
   if (!draft) return { skipped: "No source to preflight" };
-  if (draft.kind === "repo" || draft.kind === "upload") {
-    const skipped = codeSelectionError(draft);
-    if (skipped) return { skipped };
-  }
   const name = environmentNameFor(draft);
   if (draft.kind === "repo") return repoPayload(draft, name);
   if (draft.kind === "platform") return platformPayload(draft, name);
   if (draft.kind === "upload") return uploadPayload(draft, name);
   if (draft.kind === "cua_endpoint") return cuaEndpointPayload(draft, name);
+  if (draft.kind === "website") return websitePayload(draft, name);
   return { skipped: `\`${draft.kind}\` is not a preflightable source` };
 }

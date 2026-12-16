@@ -32,9 +32,11 @@ import {
   toVersion,
   useAgentDetail,
   useAgentVersion,
+  useAgentVersionValues,
   useBuildPreflight,
   useRetryVersion,
 } from "src/api/agents/agentDetail";
+import { useFoundCheck } from "src/api/agents/agentConnect";
 import { useAuthContext } from "src/auth/hooks";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import {
@@ -67,6 +69,10 @@ import {
   sentence,
 } from "./preflightFixes";
 import { CONNECTED_AGENTS_PATH } from "../../agentsTabs";
+import {
+  missingChoiceText,
+  normaliseChoices,
+} from "src/sections/agent-playground/connect/envChoices";
 
 const DEFAULT_SCENARIO_COUNT = 10;
 const DEFAULT_PARALLELISM = 1;
@@ -99,6 +105,9 @@ const scenarioCountOf = (text) => {
     : null;
 };
 
+const readingNote = (v) =>
+  v.checkStep === "reading" ? "being read" : "being checked";
+
 const isPendingStatus = (status) =>
   status === "pending" || status === "in_progress";
 
@@ -118,7 +127,14 @@ const checkToneOf = (status) => {
   return { label: "Failed", color: "status.danger.fg" };
 };
 
-function PreflightCard({ preflight, warned, isRefreshing, onRerun, fixOf }) {
+function PreflightCard({
+  preflight,
+  warned,
+  isRefreshing,
+  onRerun,
+  fixOf,
+  confirmReady,
+}) {
   if (preflight.isLoading) {
     return (
       <Stack
@@ -216,6 +232,13 @@ function PreflightCard({ preflight, warned, isRefreshing, onRerun, fixOf }) {
     isPendingStatus(c.status),
   ).length;
   const onlyPending = !ok && failedCount === 0 && pendingCount > 0;
+  const needsConfirmation =
+    onlyPending &&
+    inProgressCount === 0 &&
+    confirmReady &&
+    visibleChecks.every(
+      (c) => !isPendingStatus(c.status) || c.name === "found_check",
+    );
   const checkNoun = `check${visibleChecks.length === 1 ? "" : "s"}`;
   const headerIcon =
     ok && !warned
@@ -237,9 +260,11 @@ function PreflightCard({ preflight, warned, isRefreshing, onRerun, fixOf }) {
       ? `Needs attention: ${failedCount} of ${visibleChecks.length} ${checkNoun} failed`
       : inProgressCount > 0
         ? `Checks in progress: ${pendingCount} of ${visibleChecks.length} ${checkNoun} pending`
-        : pendingCount > 0
-          ? `Pending: ${pendingCount} of ${visibleChecks.length} ${checkNoun} pending`
-          : "Needs attention"
+        : needsConfirmation
+          ? "Needs your confirmation"
+          : pendingCount > 0
+            ? `Pending: ${pendingCount} of ${visibleChecks.length} ${checkNoun} pending`
+            : "Needs attention"
     : warned
       ? "Ready with warnings"
       : "Ready to build";
@@ -345,6 +370,7 @@ PreflightCard.propTypes = {
   isRefreshing: PropTypes.bool,
   onRerun: PropTypes.func,
   fixOf: PropTypes.func,
+  confirmReady: PropTypes.bool,
 };
 
 /**
@@ -396,14 +422,24 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
     selectedAgentId: agent.id,
     refetchInterval: pollWhileChecking,
   });
-  const versions = useMemo(
+  const allVersions = useMemo(
     () =>
-      (list.data?.pages ?? [])
-        .flatMap((p) => p.results ?? [])
-        .map(toVersion)
-        .filter(readyToBuild),
+      (list.data?.pages ?? []).flatMap((p) => p.results ?? []).map(toVersion),
     [list.data],
   );
+  const versions = useMemo(
+    () => allVersions.filter(readyToBuild),
+    [allVersions],
+  );
+  const pendingVersions = useMemo(
+    () => allVersions.filter((v) => v.check === "pending"),
+    [allVersions],
+  );
+  const newestPending = useMemo(() => {
+    if (versions.length > 0) return null;
+    const newest = allVersions.find((v) => v.check !== "discarded") ?? null;
+    return newest?.check === "pending" ? newest : null;
+  }, [allVersions, versions.length]);
   const [versionId, setVersionId] = useState(agent.activeVersionId || "");
   const [name, setName] = useState(`${agent.name} environment`);
   const [scenarioText, setScenarioText] = useState(
@@ -435,6 +471,7 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
           id: detail.data.id,
           label: detail.data.label,
           isActive: detail.data.isActive,
+          check: detail.data.check,
           source: detail.data.source,
         }
       : null);
@@ -442,10 +479,27 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
   const preflight = useBuildPreflight(agent.id, chosen || null, {
     enabled: !!chosen || !list.isLoading,
   });
+  const checkStatus = version?.check;
+  const refetchPreflight = preflight.refetch;
+  const seenCheck = useRef(checkStatus);
+  useEffect(() => {
+    const was = seenCheck.current;
+    seenCheck.current = checkStatus;
+    if (was === "pending" && checkStatus && checkStatus !== "pending") {
+      refetchPreflight();
+    }
+  }, [checkStatus, refetchPreflight]);
   const blocked = !preflight.data?.ok;
   // The version the preflight checked, read on its own: its failure says what fixes it.
   const checkedId = preflight.data?.version_id ?? null;
   const checked = useAgentVersion(agent.id, checkedId, { pollCheck: true });
+  const pendingVersion =
+    checked.data?.check === "pending" ? checked.data : newestPending;
+  const readingStep =
+    pendingVersion?.checkStep ??
+    (!version ? resolvedAgent.initialCheckStep ?? null : null);
+  const agentStillReading = readingStep === "reading";
+  const agentStillChecking = Boolean(pendingVersion || readingStep);
   const keyFailure = ["credentials_missing", "credentials_rejected"].includes(
     checked.data?.check === "failed" ? checked.data.checkFailure?.code : null,
   )
@@ -459,8 +513,15 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
     refusedAtBuild?.versionId === chosen
       ? refusedAtBuild.names
       : preflight.data?.invalid ?? [];
+  const chosenValues = useAgentVersionValues(agent.id, chosen || null);
+  const missingChoices = normaliseChoices(
+    chosenValues.data?.missingRequiredChoices,
+  );
+  const choiceNameSet = new Set(missingChoices.flatMap((group) => group.names));
   const keyRows = valuesToUpdate(
-    [...(preflight.data?.missing ?? []), ...(keyFailure?.missing ?? [])],
+    [...(preflight.data?.missing ?? []), ...(keyFailure?.missing ?? [])].filter(
+      (name) => !choiceNameSet.has(String(name)),
+    ),
     [...rejectedKeys, ...(keyFailure?.invalid ?? [])],
     [...(preflight.data?.credential_files ?? []), ...(keyFailure?.files ?? [])],
   );
@@ -488,7 +549,10 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
     agent.managedByEnvironment === undefined &&
     Boolean(agentDetailQuery.isLoading || agentDetailQuery.isPending);
   const showKeys =
-    keyRows.length > 0 && !managed && !waitingForManaged && canEdit;
+    (keyRows.length > 0 || missingChoices.length > 0) &&
+    !managed &&
+    !waitingForManaged &&
+    canEdit;
   const keysNode = useRef(null);
   const keysRef = useCallback((node) => {
     keysNode.current = node;
@@ -496,6 +560,7 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
   }, []);
   const [versionMenuOpen, setVersionMenuOpen] = useState(false);
   const retry = useRetryVersion(agent.id);
+  const foundCheck = useFoundCheck(agent.id);
   const { enqueueSnackbar } = useSnackbar();
   const nextVersion = newVersionAction(resolvedAgent);
   const fixCtx = {
@@ -551,6 +616,28 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
           to: CONNECTED_AGENTS_PATH,
           onClick: onClose,
         });
+      case FIX.CONFIRM:
+        return (
+          <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+            <LoadingButton
+              size="small"
+              variant="outlined"
+              color="inherit"
+              loading={foundCheck.isPending}
+              disabled={building}
+              data-testid="build-env-found-check-confirm"
+              onClick={() =>
+                foundCheck.mutate(undefined, {
+                  onError: (e) =>
+                    enqueueSnackbar(errorMessage(e), { variant: "error" }),
+                })
+              }
+            >
+              {label}
+            </LoadingButton>
+            {fixAction({ action: FIX.DEFINITION })}
+          </Stack>
+        );
       case FIX.DEFINITION:
         return fixButton(label, {
           component: RouterLink,
@@ -561,9 +648,23 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
         return null;
     }
   };
+  const confirmReady =
+    canEdit &&
+    (preflight.data?.checks ?? []).some(
+      (check) =>
+        check.name === "found_check" &&
+        check.status === "pending" &&
+        checkFix(check, fixCtx).action === FIX.CONFIRM,
+    );
   const fixOf = (check) => {
     const fix = checkFix(check, fixCtx);
     if (EDIT_FIXES.has(fix.action) && !canEdit) {
+      if (fix.action === FIX.CONFIRM) {
+        return {
+          text: `${sentence(fix.text)} Ask an editor to fix this.`,
+          action: fixAction({ action: FIX.DEFINITION }),
+        };
+      }
       return {
         text: `${sentence(fix.text)} Ask an editor to fix this.`,
         action: null,
@@ -593,7 +694,9 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
   // Nothing stops the build, so the person chooses: the button says so.
   const preflightChecks = preflight.data?.checks ?? [];
   const warned =
-    !blocked && preflightChecks.some((check) => check.status === "warning");
+    !blocked &&
+    (preflightChecks.some((check) => check.status === "warning") ||
+      missingChoices.length > 0);
   const preflightHasFailure = preflightChecks.some(
     (check) =>
       check.status !== "ok" &&
@@ -616,34 +719,44 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
           ? "Name it first"
           : !scenarioCount
             ? `Scenarios must be between 1 and ${MAX_SCENARIO_COUNT}`
-            : !version
-              ? "Pick a version to build from"
-              : versionMissing
-                ? VERSION_MISSING_CHECKS[versionMissing.name]
-                : preflight.isLoading
-                  ? "Checking the version"
-                  : preflight.isError
-                    ? errorMessage(preflight.error)
-                    : rejectedKeys.length
-                      ? "Replace the rejected keys first"
-                      : preflight.data && !preflight.data.ok
-                        ? preflightInProgress
-                          ? "Wait for the checks to finish first"
-                          : preflightPending
-                            ? "Complete the pending checks first"
-                            : "Fix what the preflight found first"
-                        : "";
+            : agentStillReading
+              ? "This agent is still being read. Wait for reading to finish first."
+              : !version
+                ? preflightInProgress || agentStillChecking
+                  ? "Wait for the checks to finish first"
+                  : "Pick a version to build from"
+                : versionMissing
+                  ? VERSION_MISSING_CHECKS[versionMissing.name]
+                  : preflight.isLoading
+                    ? "Checking the version"
+                    : preflight.isError
+                      ? errorMessage(preflight.error)
+                      : rejectedKeys.length
+                        ? "Replace the rejected keys first"
+                        : preflight.data && !preflight.data.ok
+                          ? preflightInProgress
+                            ? "Wait for the checks to finish first"
+                            : preflightPending
+                              ? confirmReady
+                                ? "Confirm what we found first"
+                                : "Complete the pending checks first"
+                              : "Fix what the preflight found first"
+                          : agentStillChecking
+                            ? "Wait for the checks to finish first"
+                            : "";
   const canBuild =
     canEdit &&
     !!version &&
     !!name.trim() &&
     !!scenarioCount &&
     !blocked &&
+    !agentStillChecking &&
+    !preflightInProgress &&
     !versionMissing &&
     !rejectedKeys.length &&
     !sources.blocked;
 
-  const build = async () => {
+  const build = async (buildVersion, { holdUntilChecked = false } = {}) => {
     if (inFlight.current) return;
     inFlight.current = true;
     if (!buildKey.current) buildKey.current = harnessIdempotencyKey();
@@ -653,12 +766,13 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
       const dto = await createHarnessJob(
         buildFromAgentPayload({
           agent,
-          version,
+          version: buildVersion,
           name: name.trim(),
           scenarioCount,
           parallelism: DEFAULT_PARALLELISM,
           testFocus,
           sourceSelection: sources.selection,
+          holdUntilChecked,
         }),
         buildKey.current,
       );
@@ -671,10 +785,14 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
       const spent = e?.error === "idempotency_conflict";
       if (spent) buildKey.current = harnessIdempotencyKey();
       setBuilding(false);
+      if (buildVersion.id !== chosen) {
+        setRefusedAtBuild(null);
+        setVersionId(buildVersion.id);
+      }
       const refused = refusedKeysOf(e);
       if (refused.length) {
         buildKey.current = harnessIdempotencyKey();
-        setRefusedAtBuild({ versionId: chosen, names: refused });
+        setRefusedAtBuild({ versionId: buildVersion.id, names: refused });
         return;
       }
       setError(spent ? SPENT_KEY_TEXT : errorMessage(e));
@@ -682,6 +800,12 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
     } finally {
       inFlight.current = false;
     }
+  };
+  const buildOnSaved = (data) => {
+    const savedId = data?.version?.id ?? data?.result?.version?.id;
+    if (!savedId) return;
+    buildKey.current = harnessIdempotencyKey();
+    build({ ...version, id: savedId }, { holdUntilChecked: true });
   };
 
   return (
@@ -753,6 +877,12 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
                 }
                 SelectProps={{
                   displayEmpty: true,
+                  renderValue: chosen
+                    ? undefined
+                    : () =>
+                        pendingVersions[0]
+                          ? `${pendingVersions[0].label} ${readingNote(pendingVersions[0])}`
+                          : "No ready version yet",
                   open: versionMenuOpen,
                   onOpen: () => setVersionMenuOpen(true),
                   onClose: () => setVersionMenuOpen(false),
@@ -760,11 +890,6 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
                 inputProps={{ "data-testid": "build-env-version" }}
                 InputProps={{ sx: { typography: "s2" } }}
               >
-                {options.length === 0 && (
-                  <MenuItem value="" disabled>
-                    No ready version yet
-                  </MenuItem>
-                )}
                 {options.map((v) => (
                   <MenuItem key={v.id} value={v.id} sx={{ typography: "s2" }}>
                     <Box
@@ -783,6 +908,30 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
                     )}
                   </MenuItem>
                 ))}
+                {pendingVersions
+                  .filter((v) => !options.some((o) => o.id === v.id))
+                  .map((v) => (
+                    <MenuItem
+                      key={`pending-${v.id}`}
+                      value={`pending-${v.id}`}
+                      disabled
+                      data-testid="build-env-version-pending"
+                      sx={{ typography: "s2" }}
+                    >
+                      <Box
+                        component="span"
+                        sx={{ fontFamily: MONO, fontWeight: 600 }}
+                      >
+                        {v.label}
+                      </Box>
+                      <Box
+                        component="span"
+                        sx={{ color: "text.subtitle", ml: 1 }}
+                      >
+                        {readingNote(v)}
+                      </Box>
+                    </MenuItem>
+                  ))}
                 {list.hasNextPage && (
                   <MenuItem
                     value={LOAD_OLDER}
@@ -858,6 +1007,7 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
               list.refetch?.();
             }}
             fixOf={fixOf}
+            confirmReady={confirmReady}
           />
 
           {!isPhone && !waitingForDetail && projectStateKnown && (
@@ -892,15 +1042,32 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
             // Scrolled into view with room to spare above the footer's line.
             <Box ref={keysRef} sx={{ scrollMarginBottom: "16px" }}>
               <AgentKeysForm
-                key={keyRows.map((row) => row.name).join(",")}
+                key={[
+                  ...keyRows.map((row) => row.name),
+                  ...missingChoices.map((group) => group.label),
+                ].join(",")}
                 agentId={agent.id}
                 rows={keyRows}
+                choiceGroups={missingChoices}
                 onReady={keysSaved}
+                onSaved={
+                  refusedAtBuild?.versionId === chosen
+                    ? buildOnSaved
+                    : undefined
+                }
                 disabled={building}
                 savesOn={savesOn}
                 missingOptional
               />
             </Box>
+          )}
+
+          {!showKeys && missingChoices.length > 0 && (
+            <Alert severity="warning" data-testid="build-env-missing-choices">
+              {`This version has no value for: ${missingChoices
+                .map(missingChoiceText)
+                .join("; ")}. You can still build.`}
+            </Alert>
           )}
 
           <Collapse
@@ -947,7 +1114,7 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
               color="primary"
               size="small"
               disabled={!canBuild}
-              onClick={build}
+              onClick={() => build(version)}
             >
               {warned ? "Build anyway" : "Build environment"}
             </LoadingButton>
