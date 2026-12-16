@@ -624,6 +624,7 @@ def _bound_organization(organization):
 
     def initial(self, request, *args, **kwargs):
         request.organization = organization
+        request.workspace = None
         return original(self, request, *args, **kwargs)
 
     return patch.object(AnnotationsLabelsViewSet, "initial", initial)

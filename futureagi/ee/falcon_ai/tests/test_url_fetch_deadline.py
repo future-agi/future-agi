@@ -421,6 +421,7 @@ def test_chat_url_dispatch_does_not_wait_for_model_stream_executor(
     consumer._workspace_is_deactivated = AsyncMock(return_value=False)
     consumer._chat_access_allowed = AsyncMock(return_value=True)
     consumer._owns_conversation = AsyncMock(return_value=True)
+    consumer._load_conversation_prior_file_ids = AsyncMock(return_value=[])
     consumer._run_agent = Mock()
     consumer._start_agent_run = Mock()
 

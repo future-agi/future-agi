@@ -103,9 +103,23 @@ class GatewayClient:
                     json=json_body,
                 )
             if resp.status_code >= 400:
+                error_code = None
+                try:
+                    payload = resp.json()
+                    if isinstance(payload, dict):
+                        err_obj = payload.get("error")
+                        if isinstance(err_obj, dict) and isinstance(
+                            err_obj.get("code"), str
+                        ):
+                            error_code = err_obj["code"]
+                        elif isinstance(payload.get("code"), str):
+                            error_code = payload["code"]
+                except (ValueError, TypeError):
+                    pass
                 raise GatewayClientError(
                     f"Gateway returned {resp.status_code}: {resp.text}",
                     status_code=resp.status_code,
+                    error_code=error_code,
                 )
             return resp.json() if resp.content else {}
         except httpx.ConnectError as e:

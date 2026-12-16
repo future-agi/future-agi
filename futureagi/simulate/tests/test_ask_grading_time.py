@@ -133,13 +133,19 @@ def test_a_typed_row_starts_before_the_deadline_as_it_always_did(
 
 
 def test_the_rule_is_tested_again_each_time_round_the_wait_for_a_place(clock, graded):
-    """The row fits when it first asks, then waits for a place; by the time a place
-    is free it would end too late, and it is not claimed."""
+    """The row fits when it first asks, then waits for a place across re-queued
+    deliveries; by the time a place is free it would end too late, and it is not
+    claimed."""
     graded.outcomes[:] = ["busy", "busy", "busy", "busy", "busy", "busy", "done"]
     latest_start = JOB_DEADLINE + TYPED - LONG
     clock.now = latest_start - 5
 
+    delay = engine.BUSY_WAIT_SECONDS
     outcome = engine._grade_when_free("row", JOB_DEADLINE, longest=LONG)
+    while outcome == "busy":
+        clock.now += delay
+        delay = min(delay * 2, engine.MAX_BUSY_WAIT_SECONDS)
+        outcome = engine._grade_when_free("row", JOB_DEADLINE, longest=LONG)
 
     assert outcome == "not_run"
     # Tried while it still fit (2 s, 4 s: the third wait is past the latest start).

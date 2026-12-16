@@ -121,12 +121,13 @@ class GeneratedAPITool(BaseTool):
                 error_code=_error_code(exc.status_code, data),
             )
         except Exception as exc:
-            from ai_tools.error_codes import code_from_exception
+            from ai_tools.error_codes import public_tool_error
 
             logger.exception("Generated tool %s failed: %s", self.name, exc)
+            safe_msg, error_code = public_tool_error(exc)
             return ToolResult.error(
-                f"Tool execution failed: {exc}",
-                error_code=code_from_exception(exc),
+                safe_msg,
+                error_code=error_code,
             )
         return ToolResult(
             content=render_result(result),
