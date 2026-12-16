@@ -301,6 +301,14 @@ class RuntimeSkipRulesTest(unittest.TestCase):
     # on CI: it skipped 0 times in #4296's own run and its landing merge group
     # (artifact backend-runtime-skips 14893650282). Its rule is gone as well.
     HOURLY = "tracer/tests/test_hourly_aggregate_state_route_live_ch.py"
+    # These files' live tests no longer dial a hard-coded local port: they take
+    # the CI ClickHouse sidecar through the shared conftest opener, so their
+    # measured "local ClickHouse is unavailable" skips cannot happen on CI.
+    # Their rules are gone as well.
+    SIDECAR = (
+        "tracer/tests/test_exact_attribute_detail.py",
+        "tracer/tests/test_span_attribute_null_target_grain.py",
+    )
     # The measurement date; rules are read as of it so these tests do not age.
     DAY = datetime.date(2026, 11, 22)
 
@@ -403,14 +411,21 @@ class RuntimeSkipRulesTest(unittest.TestCase):
         # change-discovery tests added later, plus four ready-copy source cases
         # measured on 9 Dec. Each is under an exact, ticketed,
         # owned and expiring rule.
-        self.assertEqual(self.MEASURED["total"], 290)
+        # The SIDECAR files' 2 skips are left out (see SIDECAR).
+        self.assertEqual(self.MEASURED["total"], 749)
+        kept = {
+            **self.MEASURED,
+            "pairs": [
+                p for p in self.MEASURED["pairs"] if p["file"] not in self.SIDECAR
+            ],
+        }
         error, report, _ = self.report(
-            self.measured_rows(), files=self.measured_files()
+            self.measured_rows(kept), files=self.measured_files()
         )
         self.assertIsNone(error)
         self.assertEqual(report["tests"], [])
         self.assertEqual(report["rule_problems"], [])
-        self.assertEqual(len(report["allowed"]), self.MEASURED["total"])
+        self.assertEqual(len(report["allowed"]), self.MEASURED["total"] - 2)
 
     def test_enforced_a_measured_oss_run_passes(self):
         # Every skipped test of a real merge group on 22 Nov. An oss run also
@@ -418,14 +433,16 @@ class RuntimeSkipRulesTest(unittest.TestCase):
         # It was measured before #4296 made the retired suites run; their skips
         # there had the same reasons and counts as on the internal run, and
         # none of those files imports the private package. They are left out,
-        # and so are the hourly-state file's 2 skips (see HOURLY). What is
+        # and so are the hourly-state file's 2 skips (see HOURLY). What was
         # kept is exactly what #4296's landing merge group measured, file by
-        # file: 274 skips (artifact backend-runtime-skips 14893650282).
+        # file: 274 skips (artifact backend-runtime-skips 14893650282), less
+        # the SIDECAR files' 2 since.
         self.assertEqual(self.MEASURED_OSS["total"], 1818)
         retired = set(self.RETIRED["files"])
         self.assertEqual(len(retired), 46)
         self.assertNotIn(self.HOURLY, retired)
         retired.add(self.HOURLY)
+        retired.update(self.SIDECAR)
         kept = {
             **self.MEASURED_OSS,
             "pairs": [
@@ -433,7 +450,7 @@ class RuntimeSkipRulesTest(unittest.TestCase):
             ],
         }
         dropped = self.MEASURED_OSS["total"] - sum(p["tests"] for p in kept["pairs"])
-        self.assertEqual(dropped, 1542 + 2)
+        self.assertEqual(dropped, 1542 + 2 + 2)
         error, report, _ = self.report(
             self.measured_rows(kept, runs="oss"),
             files={pair["file"] for pair in kept["pairs"]},
@@ -447,7 +464,7 @@ class RuntimeSkipRulesTest(unittest.TestCase):
     def test_retired_suites_have_no_rule(self):
         # A skip in a file whose suite now runs is unexpected again.
         rules = self.rules()
-        for path in [*self.RETIRED["files"], self.HOURLY]:
+        for path in [*self.RETIRED["files"], self.HOURLY, *self.SIDECAR]:
             with self.subTest(path=path):
                 self.assertFalse(any(path in rule["files"] for rule in rules))
 

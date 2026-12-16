@@ -297,7 +297,7 @@ def test_a_hidden_project_cannot_be_renamed(path, auth_client, organization, wor
             {"project_id": str(hidden.id), "name": HARMLESS_NAME},
             format="json",
         )
-        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.status_code == status.HTTP_404_NOT_FOUND
         assert response.json()["message"] == get_error_message("PROJECT_NOT_FOUND")
     assert Project.with_simulation.get(pk=hidden.pk).name == "Hidden project"
 
@@ -428,7 +428,8 @@ def test_the_generated_frontend_files_name_the_run_parameters(path, zod_name):
 
     for key in RUN_PARAMETERS:
         assert re.search(
-            rf"\b{key}: zod\s*\.string\(\)\s*\.uuid\(\)\s*\.optional\(\)", zod_block
+            rf"\b{key}: zod\s*\.(?:string\(\)\s*\.)?(?:uuid|guid)\(\)\s*\.optional\(\)",
+            zod_block,
         ), f"{zod_name} does not declare {key} as an optional uuid"
         assert re.search(
             rf'\b{key}: {{\s*required: false,\s*schema: {{\s*type: "string",'

@@ -1,4 +1,5 @@
 import {
+  Alert,
   Box,
   Button,
   Grid,
@@ -10,14 +11,15 @@ import {
 import { QueryClient, useInfiniteQuery } from "@tanstack/react-query";
 import React, { useState, useEffect } from "react";
 import FormSearchField from "src/components/FormSearchField/FormSearchField";
+import ListToolbar from "src/components/list-toolbar";
 import { useDebounce } from "src/hooks/use-debounce";
 import axios, { endpoints } from "../../../utils/axios";
 import GroupCard from "./GroupCard";
 import SvgColor from "../../../components/svg-color";
 import { useEvalStore } from "../store/useEvalStore";
 import EmptyLayout from "src/components/EmptyLayout/EmptyLayout";
-import { useNavigate } from "react-router";
 import DeleteGroupModal from "./DeleteGroup";
+import NewGroupDialog from "./NewGroupDialog";
 import EvalPlayground from "../EvalPlayground/EvalPlayground";
 import PropTypes from "prop-types";
 import { useEvaluationContext } from "../../common/EvaluationDrawer/context/EvaluationContext";
@@ -29,7 +31,6 @@ export default function GroupsGrid({ isEvalsView, onGroupSelect }) {
   const { role } = useAuthContext();
   const theme = useTheme();
   const [searchQuery, setSearchQuery] = useState("");
-  const navigate = useNavigate();
   const { setVisibleSection, setCurrentTab } = useEvaluationContext();
 
   const [openDeleteModal, setOpenDeleteModal] = useState(null);
@@ -38,30 +39,38 @@ export default function GroupsGrid({ isEvalsView, onGroupSelect }) {
   const { setCreateGroupMode } = useEvalStore();
   const queryClient = new QueryClient();
 
-  const { data, isLoading, isFetchingNextPage, hasNextPage, fetchNextPage } =
-    useInfiniteQuery({
-      queryKey: ["eval-groups", debouncedSearch],
-      queryFn: async ({ pageParam = 0 }) => {
-        const response = await axios.get(endpoints.develop.eval.groupEvals, {
-          params: {
-            page_number: pageParam,
-            page_size: 12,
-            ...(debouncedSearch && { name: debouncedSearch }),
-          },
-        });
-        return response.data;
-      },
-      getNextPageParam: (lastPage, allPages) => {
-        const currentPage = allPages.length - 1; // adjust since we start at 0
-        const totalPages = lastPage?.result?.total_pages;
+  const {
+    data,
+    isLoading,
+    isError,
+    isFetching,
+    refetch,
+    isFetchingNextPage,
+    hasNextPage,
+    fetchNextPage,
+  } = useInfiniteQuery({
+    queryKey: ["eval-groups", debouncedSearch],
+    queryFn: async ({ pageParam = 0 }) => {
+      const response = await axios.get(endpoints.develop.eval.groupEvals, {
+        params: {
+          page_number: pageParam,
+          page_size: 12,
+          ...(debouncedSearch && { name: debouncedSearch }),
+        },
+      });
+      return response.data;
+    },
+    getNextPageParam: (lastPage, allPages) => {
+      const currentPage = allPages.length - 1; // adjust since we start at 0
+      const totalPages = lastPage?.result?.total_pages;
 
-        if (currentPage + 1 < totalPages) {
-          return currentPage + 1; // next page
-        }
-        return undefined; // no more pages
-      },
-      initialPageParam: 0,
-    });
+      if (currentPage + 1 < totalPages) {
+        return currentPage + 1; // next page
+      }
+      return undefined; // no more pages
+    },
+    initialPageParam: 0,
+  });
 
   // Flatten all pages data into a single array
   const allGroups =
@@ -70,14 +79,15 @@ export default function GroupsGrid({ isEvalsView, onGroupSelect }) {
   const totalCount = evalGroupsPagePayload(data?.pages?.[0])?.total_count || 0;
 
   const scrollContainerRef = useScrollEnd(() => {
-    if (!isLoading && !isFetchingNextPage && hasNextPage) {
+    if (!isError && !isLoading && !isFetchingNextPage && hasNextPage) {
       fetchNextPage();
     }
-  }, [isLoading, isFetchingNextPage, hasNextPage, fetchNextPage]);
+  }, [isError, isLoading, isFetchingNextPage, hasNextPage, fetchNextPage]);
 
   // Check if we need to load more data when content doesn't fill the container
   useEffect(() => {
     if (
+      !isError &&
       !isLoading &&
       !isFetchingNextPage &&
       hasNextPage &&
@@ -94,6 +104,7 @@ export default function GroupsGrid({ isEvalsView, onGroupSelect }) {
     }
   }, [
     allGroups.length,
+    isError,
     isLoading,
     isFetchingNextPage,
     hasNextPage,
@@ -101,13 +112,14 @@ export default function GroupsGrid({ isEvalsView, onGroupSelect }) {
     scrollContainerRef,
   ]);
 
+  const [newGroupOpen, setNewGroupOpen] = useState(false);
   const handleCreate = () => {
-    setCreateGroupMode(true);
     if (isEvalsView) {
-      navigate("/dashboard/evaluations", {
-        state: { createMode: true },
-      });
+      // L7b G6 groups:create: the Groups page creates the group itself
+      // (name, description, evals) and then opens its page.
+      setNewGroupOpen(true);
     } else {
+      setCreateGroupMode(true);
       setVisibleSection("config");
       setCurrentTab("evals");
     }
@@ -135,7 +147,8 @@ export default function GroupsGrid({ isEvalsView, onGroupSelect }) {
     setPlaygroundEvaluation(null);
   };
 
-  const isFirstRun = !isLoading && allGroups.length === 0 && !debouncedSearch;
+  const isFirstRun =
+    !isError && !isLoading && allGroups.length === 0 && !debouncedSearch;
   return (
     <>
       <Stack
@@ -148,11 +161,7 @@ export default function GroupsGrid({ isEvalsView, onGroupSelect }) {
         }}
       >
         {!isFirstRun && (
-          <Stack
-            justifyContent={"space-between"}
-            direction={"row"}
-            alignItems={"center"}
-          >
+          <ListToolbar flexWrap="wrap" rowGap={1} sx={{ pt: 0, pb: 0 }}>
             <FormSearchField
               size="small"
               placeholder="Search"
@@ -161,6 +170,7 @@ export default function GroupsGrid({ isEvalsView, onGroupSelect }) {
               onChange={(e) => setSearchQuery(e.target.value)}
               disabled={isLoading && !searchQuery}
             />
+            <Box sx={{ flex: 1 }} />
             <Button
               onClick={handleCreate}
               color="primary"
@@ -179,7 +189,7 @@ export default function GroupsGrid({ isEvalsView, onGroupSelect }) {
             >
               Create Groups
             </Button>
-          </Stack>
+          </ListToolbar>
         )}
 
         <Stack gap={1} sx={{ flex: 1, overflow: "hidden" }}>
@@ -188,8 +198,25 @@ export default function GroupsGrid({ isEvalsView, onGroupSelect }) {
             typography="s2"
             color={"text.primary"}
           >
-            Groups ({totalCount})
+            {isError ? "Groups" : `Groups (${totalCount})`}
           </Typography>
+          {isError && (
+            <Alert
+              severity="error"
+              action={
+                <Button
+                  color="inherit"
+                  size="small"
+                  disabled={isFetching}
+                  onClick={() => refetch()}
+                >
+                  Retry
+                </Button>
+              }
+            >
+              Groups could not be loaded.
+            </Alert>
+          )}
 
           <Box
             ref={scrollContainerRef}
@@ -271,44 +298,56 @@ export default function GroupsGrid({ isEvalsView, onGroupSelect }) {
               </Grid>
             )}
 
-            {!isLoading && allGroups.length === 0 && debouncedSearch && (
-              <Box
-                display="flex"
-                justifyContent="center"
-                alignItems="center"
-                minHeight="200px"
-              >
-                <Typography variant="body2" color="text.secondary">
-                  No groups found
-                </Typography>
-              </Box>
-            )}
+            {!isError &&
+              !isLoading &&
+              allGroups.length === 0 &&
+              debouncedSearch && (
+                <Box
+                  display="flex"
+                  justifyContent="center"
+                  alignItems="center"
+                  minHeight="200px"
+                >
+                  <Typography variant="body2" color="text.secondary">
+                    No groups found
+                  </Typography>
+                </Box>
+              )}
 
-            {!isLoading && allGroups.length === 0 && !debouncedSearch && (
-              <EmptyLayout
-                title="No groups yet"
-                description="Group related evals so they share variable mappings."
-                hideIcon
-                action={
-                  <Button
-                    onClick={handleCreate}
-                    color="primary"
-                    variant="contained"
-                    size="small"
-                    disabled={
-                      !RolePermission.EVALS[
-                        PERMISSIONS.EDIT_CREATE_DELETE_EVALS
-                      ][role]
-                    }
-                  >
-                    Create group
-                  </Button>
-                }
-              />
-            )}
+            {!isError &&
+              !isLoading &&
+              allGroups.length === 0 &&
+              !debouncedSearch && (
+                <EmptyLayout
+                  title="No groups yet"
+                  description="Group related evals so they share variable mappings."
+                  hideIcon
+                  action={
+                    <Button
+                      onClick={handleCreate}
+                      color="primary"
+                      variant="contained"
+                      size="small"
+                      disabled={
+                        !RolePermission.EVALS[
+                          PERMISSIONS.EDIT_CREATE_DELETE_EVALS
+                        ][role]
+                      }
+                    >
+                      Create group
+                    </Button>
+                  }
+                />
+              )}
           </Box>
         </Stack>
       </Stack>
+      {isEvalsView && (
+        <NewGroupDialog
+          open={newGroupOpen}
+          onClose={() => setNewGroupOpen(false)}
+        />
+      )}
       <DeleteGroupModal
         open={openDeleteModal !== null}
         id={openDeleteModal}

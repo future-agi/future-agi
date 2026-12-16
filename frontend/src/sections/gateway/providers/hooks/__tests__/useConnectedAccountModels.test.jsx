@@ -1,0 +1,300 @@
+import React from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { renderHook, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import useConnectedAccountModels, {
+  bareModelId,
+  connectedModelKey,
+  connectedPlaygroundUrl,
+  groupConnectedModels,
+  modelsForAccount,
+  normalizeConnectedAccounts,
+  normalizeConnectedModels,
+  parseConnectedModelKey,
+  testConnectedModel,
+} from "../useConnectedAccountModels";
+
+const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
+vi.mock("src/utils/axios", () => ({ default: api }));
+
+const POOLS = {
+  accounts: [
+    {
+      id: "a1",
+      provider: "openai",
+      label: "Prod OpenAI",
+      scope: "workspace_pool",
+      status: "active",
+      auth_type: "api_key",
+      key_fingerprint: "sk-...9f2a",
+      models: ["gpt-5", "gpt-5-mini"],
+    },
+    {
+      id: "a2",
+      provider: "anthropic",
+      label: "Paused Claude",
+      paused: true,
+      models: ["claude-sonnet-4-5"],
+    },
+  ],
+  policy: { strategy: "least_utilized" },
+};
+const MODELS = {
+  models: [
+    {
+      id: "gpt-5",
+      provider: "openai",
+      account_count: 2,
+      active_accounts: 2,
+      headroom_pct: 70,
+    },
+    { id: "xai/grok-4", provider: "xai", account_count: 1, active_accounts: 1 },
+  ],
+};
+
+function wrapper({ children }) {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+}
+
+describe("connected-model keys", () => {
+  it("builds and parses pool:<provider>/<model> keys, stripping a same-provider prefix", () => {
+    expect(connectedModelKey("OpenAI", "openai/gpt-5")).toBe(
+      "pool:openai/gpt-5",
+    );
+    expect(connectedModelKey("openrouter", "meta/llama-4")).toBe(
+      "pool:openrouter/meta/llama-4",
+    );
+    expect(parseConnectedModelKey("pool:openrouter/meta/llama-4")).toEqual({
+      provider: "openrouter",
+      modelId: "meta/llama-4",
+    });
+    expect(parseConnectedModelKey("gpt-5")).toBeNull();
+    expect(parseConnectedModelKey("pool:openai/")).toBeNull();
+    expect(bareModelId("xai", "xai/grok-4")).toBe("grok-4");
+  });
+
+  it("links to the gateway playground with the model and prompt", () => {
+    const url = connectedPlaygroundUrl(
+      { provider: "openai", modelId: "gpt-5" },
+      { prompt: "hi" },
+    );
+    expect(url).toContain("/dashboard/gateway/playground?");
+    expect(new URLSearchParams(url.split("?")[1]).get("connectedModel")).toBe(
+      "pool:openai/gpt-5",
+    );
+  });
+});
+
+describe("normalizers never throw on foreign payloads", () => {
+  it.each([
+    undefined,
+    null,
+    "<!doctype html><html></html>",
+    { status: true, result: { gateway_synced: true } },
+    { accounts: "x" },
+  ])("returns empty lists for %p", (payload) => {
+    expect(normalizeConnectedAccounts(payload)).toEqual([]);
+    expect(normalizeConnectedModels(payload)).toEqual([]);
+  });
+
+  it("merges the pooled models list with account-declared models and skips paused accounts", () => {
+    const accounts = normalizeConnectedAccounts(POOLS);
+    const models = normalizeConnectedModels(
+      MODELS,
+      accounts.filter((a) => !a.paused),
+      "least_utilized",
+    );
+    expect(models.map((m) => m.id)).toEqual([
+      "pool:openai/gpt-5",
+      "pool:openai/gpt-5-mini",
+      "pool:xai/grok-4",
+    ]);
+    const gpt5 = models[0];
+    expect(gpt5).toMatchObject({
+      modelId: "gpt-5",
+      provider: "openai",
+      providerLabel: "OpenAI",
+      displayName: "gpt-5",
+      accountCount: 2,
+      strategy: "least_utilized",
+      isConnectedAccount: true,
+    });
+    expect(groupConnectedModels(models).map((g) => g.provider)).toEqual([
+      "openai",
+      "xai",
+    ]);
+    expect(modelsForAccount(accounts[1]).map((m) => m.modelId)).toEqual([
+      "claude-sonnet-4-5",
+    ]);
+  });
+});
+
+describe("useConnectedAccountModels", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it("loads connected accounts and models silently (no session-refresh path)", async () => {
+    api.get.mockImplementation((url) =>
+      Promise.resolve({ data: url.endsWith("/models") ? MODELS : POOLS }),
+    );
+    const { result } = renderHook(() => useConnectedAccountModels(), {
+      wrapper,
+    });
+    await waitFor(() => expect(result.current.connectedModels).toHaveLength(3));
+    expect(result.current.hasConnectedAccounts).toBe(true);
+    expect(result.current.strategy).toBe("least_utilized");
+    expect(result.current.groupedByProvider[0].providerLabel).toBe("OpenAI");
+    expect(typeof result.current.testConnectedModel).toBe("function");
+    for (const [, config] of api.get.mock.calls)
+      expect(config._retry).toBe(true);
+  });
+
+  it("is empty, not an error, when the gateway refuses or is missing", async () => {
+    api.get.mockRejectedValue({
+      statusCode: 401,
+      error: { code: "unauthorized" },
+    });
+    const { result } = renderHook(() => useConnectedAccountModels(), {
+      wrapper,
+    });
+    await waitFor(() => expect(api.get).toHaveBeenCalled());
+    expect(result.current.connectedModels).toEqual([]);
+    expect(result.current.hasConnectedAccounts).toBe(false);
+  });
+
+  it("does not fetch while disabled", () => {
+    renderHook(() => useConnectedAccountModels({ enabled: false }), {
+      wrapper,
+    });
+    expect(api.get).not.toHaveBeenCalled();
+  });
+
+  it("works outside a QueryClientProvider without fetching or throwing", () => {
+    const { result } = renderHook(() => useConnectedAccountModels());
+    expect(result.current.connectedModels).toEqual([]);
+    expect(api.get).not.toHaveBeenCalled();
+  });
+});
+
+describe("testConnectedModel", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it("posts one real run to the pool test endpoint and returns routing evidence", async () => {
+    api.post.mockResolvedValue({
+      data: {
+        status: "ok",
+        reply: "I am gpt-5.",
+        model: "gpt-5",
+        latency_ms: 412,
+        cache_read_tokens: 32,
+        sticky_account_hit: true,
+        strategy: "cache_sticky_balanced",
+        routed_account: {
+          id: "a1",
+          label: "Prod OpenAI",
+          key_fingerprint: "sk-...9f2a",
+        },
+        usage: {
+          prompt_tokens: 40,
+          completion_tokens: 3,
+          total_tokens: 43,
+          cache_read_tokens: 32,
+        },
+      },
+    });
+    const out = await testConnectedModel({
+      provider: "openai",
+      modelId: "gpt-5",
+      prompt: " hi ",
+      accountId: "a1",
+    });
+    const [url, body, config] = api.post.mock.calls[0];
+    expect(url).toBe("/agentcc/account-pools/test");
+    expect(body).toEqual({
+      model: "gpt-5",
+      provider: "openai",
+      prompt: "hi",
+      account_id: "a1",
+    });
+    expect(config._retry).toBe(true);
+    expect(out).toMatchObject({
+      status: "ok",
+      reply: "I am gpt-5.",
+      latencyMs: 412,
+      cacheReadTokens: 32,
+      stickyHit: true,
+      routedAccount: { id: "a1" },
+      usage: { totalTokens: 43 },
+    });
+  });
+
+  it("treats a 200 that is not a test result (stub or SPA page) as unavailable", async () => {
+    api.post.mockResolvedValue({
+      data: { status: true, result: { gateway_synced: true } },
+    });
+    expect(
+      (
+        await testConnectedModel({
+          provider: "openai",
+          modelId: "gpt-5",
+          prompt: "hi",
+        })
+      ).status,
+    ).toBe("unavailable");
+    api.post.mockResolvedValue({ data: "<!doctype html>" });
+    expect(
+      (
+        await testConnectedModel({
+          provider: "openai",
+          modelId: "gpt-5",
+          prompt: "hi",
+        })
+      ).status,
+    ).toBe("unavailable");
+  });
+
+  it.each([
+    [{ statusCode: 404 }, "unavailable"],
+    [
+      {
+        statusCode: 409,
+        error: {
+          code: "no_eligible_account",
+          message: "No connected account can serve this model right now.",
+        },
+      },
+      "no_account",
+    ],
+    [{ statusCode: 401 }, "unauthorized"],
+    [
+      {
+        statusCode: 502,
+        error: {
+          message:
+            "The provider rejected this connected account's credentials.",
+        },
+        routed_account: { id: "a1" },
+      },
+      "error",
+    ],
+  ])("maps %p to %s without throwing", async (err, status) => {
+    api.post.mockRejectedValue(err);
+    const out = await testConnectedModel({
+      provider: "openai",
+      modelId: "gpt-5",
+      prompt: "hi",
+    });
+    expect(out.status).toBe(status);
+    expect(out.error).toBeTruthy();
+  });
+
+  it("refuses to send without a model or prompt", async () => {
+    expect(
+      (await testConnectedModel({ modelId: "gpt-5", prompt: "  " })).status,
+    ).toBe("error");
+    expect(api.post).not.toHaveBeenCalled();
+  });
+});

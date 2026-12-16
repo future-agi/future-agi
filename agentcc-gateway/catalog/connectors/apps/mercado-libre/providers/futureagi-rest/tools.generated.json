@@ -1,0 +1,690 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.mercadolibre.com/",
+    "sha256": "4db38c8e3dd957833704d21b26dee71fb56fb6dbc801afd333596ba137285db0"
+  },
+  "tools": [
+    {
+      "name": "list_meli_items",
+      "title": "List Mercado Libre meli items",
+      "description": "Retrieve a paginated list of meli items from Mercado Libre.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/items"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum meli items per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mercadolibre.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_meli_item",
+      "title": "Get Mercado Libre meli item",
+      "description": "Fetch full details for one Mercado Libre meli item by item_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/items/{item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "description": "Mercado Libre meli item identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mercadolibre.com",
+        "required": [
+          "item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_meli_item",
+      "title": "Create Mercado Libre meli item",
+      "description": "Create a new meli item record in Mercado Libre.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/items"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Marketplace listing title"
+          },
+          "category_id": {
+            "type": "string",
+            "description": "Site category ID"
+          },
+          "price": {
+            "type": "number",
+            "description": "Listing price"
+          },
+          "currency_id": {
+            "type": "string",
+            "description": "ARS, BRL, or MXN"
+          },
+          "available_quantity": {
+            "type": "integer",
+            "description": "Stock units"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mercadolibre.com",
+        "required": [
+          "title",
+          "category_id",
+          "price",
+          "currency_id",
+          "available_quantity"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_meli_item",
+      "title": "Update Mercado Libre meli item",
+      "description": "Update fields on an existing Mercado Libre meli item.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/items/{item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "description": "Mercado Libre meli item identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Marketplace listing title"
+          },
+          "category_id": {
+            "type": "string",
+            "description": "Site category ID"
+          },
+          "price": {
+            "type": "number",
+            "description": "Listing price"
+          },
+          "currency_id": {
+            "type": "string",
+            "description": "ARS, BRL, or MXN"
+          },
+          "available_quantity": {
+            "type": "integer",
+            "description": "Stock units"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mercadolibre.com",
+        "required": [
+          "item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_meli_item",
+      "title": "Delete Mercado Libre meli item",
+      "description": "Permanently delete a meli item from Mercado Libre.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/items/{item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "description": "Mercado Libre meli item identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mercadolibre.com",
+        "required": [
+          "item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_meli_orders",
+      "title": "List Mercado Libre meli orders",
+      "description": "Retrieve a paginated list of meli orders from Mercado Libre.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum meli orders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mercadolibre.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_meli_order",
+      "title": "Get Mercado Libre meli order",
+      "description": "Fetch full details for one Mercado Libre meli order by order_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/orders/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Mercado Libre meli order identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mercadolibre.com",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_meli_orders",
+      "title": "Search Mercado Libre meli orders",
+      "description": "Search and filter Mercado Libre meli orders by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/orders/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for meli orders"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mercadolibre.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_meli_order",
+      "title": "Update Mercado Libre meli order",
+      "description": "Update fields on an existing Mercado Libre meli order.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/orders/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Mercado Libre meli order identifier"
+          },
+          "seller": {
+            "type": "integer",
+            "description": "Seller user ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mercadolibre.com",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_buyer_questions",
+      "title": "List Mercado Libre buyer questions",
+      "description": "Retrieve a paginated list of buyer questions from Mercado Libre.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/questions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum buyer questions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mercadolibre.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_buyer_question",
+      "title": "Get Mercado Libre buyer question",
+      "description": "Fetch full details for one Mercado Libre buyer question by question_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/questions/{question_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "question_id": {
+            "type": "string",
+            "description": "Mercado Libre buyer question identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mercadolibre.com",
+        "required": [
+          "question_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_buyer_questions",
+      "title": "Search Mercado Libre buyer questions",
+      "description": "Search and filter Mercado Libre buyer questions by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/questions/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for buyer questions"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mercadolibre.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_buyer_question",
+      "title": "Delete Mercado Libre buyer question",
+      "description": "Permanently delete a buyer question from Mercado Libre.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/questions/{question_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "question_id": {
+            "type": "string",
+            "description": "Mercado Libre buyer question identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mercadolibre.com",
+        "required": [
+          "question_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_meli_shipments",
+      "title": "List Mercado Libre meli shipments",
+      "description": "Retrieve a paginated list of meli shipments from Mercado Libre.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/shipments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum meli shipments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mercadolibre.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_meli_shipment",
+      "title": "Get Mercado Libre meli shipment",
+      "description": "Fetch full details for one Mercado Libre meli shipment by shipment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/shipments/{shipment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shipment_id": {
+            "type": "string",
+            "description": "Mercado Libre meli shipment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mercadolibre.com",
+        "required": [
+          "shipment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_meli_shipments",
+      "title": "Search Mercado Libre meli shipments",
+      "description": "Search and filter Mercado Libre meli shipments by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/shipments/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for meli shipments"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mercadolibre.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_meli_shipment",
+      "title": "Update Mercado Libre meli shipment",
+      "description": "Update fields on an existing Mercado Libre meli shipment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/shipments/{shipment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shipment_id": {
+            "type": "string",
+            "description": "Mercado Libre meli shipment identifier"
+          },
+          "status": {
+            "type": "string",
+            "description": "ready_to_ship or shipped"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mercadolibre.com",
+        "required": [
+          "shipment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "answer_meli_buyer_question",
+      "title": "Answer Mercado Libre buyer question",
+      "description": "Post a public seller answer to a pre-purchase shopper question on a listing.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/answers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "question_id": {
+            "type": "integer",
+            "description": "Question ID"
+          },
+          "text": {
+            "type": "string",
+            "description": "Seller reply text"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mercadolibre.com",
+        "required": [
+          "question_id",
+          "text"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_meli_site_listings",
+      "title": "Search Mercado Libre marketplace",
+      "description": "Search public listings across a LatAm country site for pricing benchmarks.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/sites/{site_id}/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_id": {
+            "type": "string",
+            "description": "MLA, MLB, or MLM"
+          },
+          "q": {
+            "type": "string",
+            "description": "Search query"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mercadolibre.com",
+        "required": [
+          "site_id",
+          "q"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -97,6 +97,7 @@ const GetStartedView = () => {
     isLoading,
     isError,
     isFetching,
+    isStale,
     error,
     failureCount,
     errorUpdatedAt,
@@ -183,16 +184,23 @@ const GetStartedView = () => {
   const showLoader =
     !showError && ((!hasOrganization && !orgNotReady) || isLoading);
 
-  // After the setup status loads or changes, open the first incomplete step.
-  // A tab the user picks is kept until the status itself changes.
+  const scopeKey = `${organizationId ?? ""}:${workspaceId ?? ""}`;
+  const openedStepScopeRef = useRef(null);
+
+  // Open the first incomplete step once per org/workspace visit from fresh
+  // checks (waiting if a stale cached value is still being refreshed). Later
+  // refetches, such as returning to the tab, keep the step the user chose.
   useEffect(() => {
-    if (!data) return;
+    if (!data || isFetching || isStale || openedStepScopeRef.current === scopeKey) {
+      return;
+    }
+    openedStepScopeRef.current = scopeKey;
     const firstIncomplete = menusList.find(
       (item) => !data?.[keySelector[item.label]],
     );
     if (firstIncomplete) setCurrentLabel(firstIncomplete.label);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data]);
+  }, [data, isFetching, isStale, scopeKey]);
 
   // The demo prompt and page-load event happen once per visit.
   const announced = useRef(false);

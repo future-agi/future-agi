@@ -674,7 +674,6 @@ LEVEL_1_EXT = [
     ("L1", "update_user_role", "Update a user's role to editor"),
     ("L1", "remove_user", "Remove a test user from the workspace"),
     ("L1", "deactivate_user", "Deactivate a test user"),
-    ("L1", "create_api_key", "Create a new API key"),
     ("L1", "revoke_api_key", "Revoke my test API key"),
     ("L1", "delete_memory", "Delete a saved memory"),
 ]

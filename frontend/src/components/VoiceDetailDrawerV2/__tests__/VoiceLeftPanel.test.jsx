@@ -1,8 +1,9 @@
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
-import { render, screen, userEvent } from "src/utils/test-utils";
+import { act, render, screen, userEvent } from "src/utils/test-utils";
 
 import VoiceLeftPanel from "../VoiceLeftPanel";
+import useVoiceAudioStore, { VoiceAudioScope } from "../voiceAudioStore";
 
 // The waveform player needs a real browser; the panel's layout is what's tested.
 vi.mock("../VoiceAudioBridge", () => ({ default: () => null }));
@@ -215,5 +216,50 @@ describe("VoiceLeftPanel background activity", () => {
       screen.queryByRole("region", { name: "Background activity" }),
     ).toBeNull();
     expect(screen.queryByText("Recording")).toBeNull();
+  });
+});
+
+describe("VoiceLeftPanel queued seek cleanup on drawer close", () => {
+  it("clears a queued seek when unmounted so reopening the same call does not seek", () => {
+    let storeState;
+    const Probe = () => {
+      storeState = useVoiceAudioStore((s) => s);
+      return null;
+    };
+
+    const { rerender } = render(
+      <VoiceAudioScope>
+        <Probe />
+        <VoiceLeftPanel data={data} />
+      </VoiceAudioScope>,
+    );
+
+    act(() => {
+      storeState.setCallId(data.id);
+      storeState.seekTo(14);
+    });
+    expect(storeState.pendingSeek).toEqual({ time: 14, callId: data.id });
+
+    // Closing the drawer unmounts VoiceLeftPanel.
+    rerender(
+      <VoiceAudioScope>
+        <Probe />
+      </VoiceAudioScope>,
+    );
+    expect(storeState.pendingSeek).toBeNull();
+
+    // Reopening on the same call and hydrating a player must not invoke setTime.
+    rerender(
+      <VoiceAudioScope>
+        <Probe />
+        <VoiceLeftPanel data={data} />
+      </VoiceAudioScope>,
+    );
+    const player = { setTime: vi.fn() };
+    act(() => {
+      storeState.setCallId(data.id);
+      storeState.setInstance({ multitrack: player, wavesurfers: [] });
+    });
+    expect(player.setTime).not.toHaveBeenCalled();
   });
 });

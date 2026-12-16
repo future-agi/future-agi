@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "altana-mcp"
+version: "1.0.0"
+name: "Altana Value Chain MCP"
+description: "Map multi-tier global supply networks and screen forced-labor or tariff exposure via Altana MCP."
+vendor:
+  name: "Altana Technologies"
+  domains:
+    - "altana.ai"
+eeCategory: "data"
+group: "other"
+categories:
+  - "supply-chain"
+  - "trade-compliance"
+  - "mcp"
+tags:
+  - "altana"
+  - "multi-tier"
+  - "uflpa"
+  - "mcp"
+docsUrl: "https://docs.altana.ai/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.altana.ai/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
