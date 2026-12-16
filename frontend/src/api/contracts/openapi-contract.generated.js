@@ -32153,6 +32153,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
                 "skill.service",
                 "skill.requested_label",
                 "skill.context_id",
+                "skill.file",
               ],
             },
           },
@@ -34195,7 +34196,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
             required: false,
             schema: {
               type: "string",
-              enum: ["skill", "version", "agent", "context"],
+              enum: ["skill", "version", "agent", "context", "file"],
               default: "version",
             },
           },
@@ -90014,6 +90015,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
             additionalProperties: false,
           },
           default: [],
+        },
+        search: {
+          title: "Search",
+          type: "object",
+          default: {},
+          additionalProperties: true,
         },
         sort: {
           type: "array",
@@ -150279,6 +150286,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "boolean",
           "x-nullable": true,
         },
+        oauth_providers: {
+          $ref: "#/definitions/OAuthProviders",
+        },
       },
     },
     TelemetryUser: {
@@ -196805,6 +196815,20 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    OAuthProviders: {
+      required: ["google", "github"],
+      type: "object",
+      properties: {
+        google: {
+          title: "Google",
+          type: "boolean",
+        },
+        github: {
+          title: "Github",
+          type: "boolean",
+        },
+      },
+    },
     SdkUrls: {
       required: ["api_url", "traces_url"],
       type: "object",
@@ -216571,6 +216595,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "agent",
         "agent_key",
         "evidence",
+        "root_file",
         "digest_status",
         "loads",
         "span_ids",
@@ -216621,6 +216646,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
         evidence: {
           title: "Evidence",
           type: "string",
+        },
+        root_file: {
+          title: "Root file",
+          type: "boolean",
         },
         digest_status: {
           title: "Digest status",

@@ -10463,6 +10463,12 @@ export const ApiDeploymentInfoListResponse = zod.object({
     ]),
     public_signup_open: zod.union([zod.boolean(), zod.null()]).optional(),
     account_exists: zod.union([zod.boolean(), zod.null()]).optional(),
+    oauth_providers: zod
+      .object({
+        google: zod.boolean(),
+        github: zod.boolean(),
+      })
+      .optional(),
   }),
 });
 
@@ -24154,6 +24160,7 @@ export const ModelHubDevelopsGetRowDataCreateParams = zod.object({
 });
 
 export const modelHubDevelopsGetRowDataCreateBodyFiltersDefault = [];
+export const modelHubDevelopsGetRowDataCreateBodySearchDefault = {};
 export const modelHubDevelopsGetRowDataCreateBodySortDefault = [];
 export const modelHubDevelopsGetRowDataCreateBodySortMax = 1;
 
@@ -24219,6 +24226,9 @@ export const ModelHubDevelopsGetRowDataCreateBody = zod.object({
       }),
     )
     .default(modelHubDevelopsGetRowDataCreateBodyFiltersDefault),
+  search: zod
+    .record(zod.string(), zod.unknown())
+    .default(modelHubDevelopsGetRowDataCreateBodySearchDefault),
   sort: zod
     .array(
       zod.object({
@@ -44267,6 +44277,7 @@ export const ModelHubSkillsFilterValuesListQueryParams = zod.object({
     "skill.service",
     "skill.requested_label",
     "skill.context_id",
+    "skill.file",
   ]),
   skill_id: zod.guid().optional(),
   load_result: zod
@@ -49982,7 +49993,7 @@ export const ModelHubSkillsRuntimeUsageListQueryParams = zod.object({
     .enum(["skill", "agent_context"])
     .default(modelHubSkillsRuntimeUsageListQueryKindDefault),
   group_by: zod
-    .enum(["skill", "version", "agent", "context"])
+    .enum(["skill", "version", "agent", "context", "file"])
     .default(modelHubSkillsRuntimeUsageListQueryGroupByDefault),
   project_ids: zod
     .string()
@@ -159944,6 +159955,7 @@ export const TracerTraceSkillProjectionCreateResponse = zod.object({
               agent: zod.string(),
               agent_key: zod.array(zod.string()),
               evidence: zod.string(),
+              root_file: zod.boolean(),
               digest_status: zod.enum(["verified", "mismatch"]),
               loads: zod.number(),
               span_ids: zod.array(zod.string().min(1)),
@@ -159972,6 +159984,7 @@ export const TracerTraceSkillProjectionCreateResponse = zod.object({
           agent: zod.string(),
           agent_key: zod.array(zod.string()),
           evidence: zod.string(),
+          root_file: zod.boolean(),
           digest_status: zod.enum(["verified", "mismatch"]),
           loads: zod.number(),
           span_ids: zod.array(zod.string().min(1)),
