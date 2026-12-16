@@ -203,52 +203,60 @@ def clickhouse():
 @pytest.fixture
 def sampler(clickhouse):
     """The Ask runs' sampler over the fake's spans, in hash order, as the
-    session list's pick reads it, and the facets of what it picked."""
+    session (or trace) list's pick reads it, the facets of what it picked,
+    and the hash order of rows handed over by id (a topic's units)."""
 
-    def sessions(project_id):
+    def units(project_id, unit):
+        """Each session's (or each trace's) root spans in the project."""
+        key = "trace_id" if unit == "traces" else "trace_session_id"
         roots: dict[str, list[dict]] = defaultdict(list)
         for row in clickhouse.live("spans"):
             if (
                 str(row["project_id"]) == str(project_id)
-                and row["trace_session_id"]
+                and row[key]
                 and not row["parent_span_id"]
             ):
-                roots[row["trace_session_id"]].append(row)
+                roots[str(row[key])].append(row)
         return roots
 
     def pick_rows(project_id, unit, filters, *, n, after, **_):
-        ranked = sorted((_hash(sid), sid) for sid in sessions(project_id))
+        ranked = sorted((_hash(uid), uid) for uid in units(project_id, unit))
         if after is not None:
             ranked = [pair for pair in ranked if pair[0] > after]
-        return [(sid, h) for h, sid in ranked[:n]]
+        return [(uid, h) for h, uid in ranked[:n]]
 
     def read_facets(project_id, row_type, ids, **_):
-        roots = sessions(project_id)
+        roots = units(project_id, row_type)
+        traces = row_type == "traces"
         out = {}
-        for sid in ids:
-            if sid not in roots:
+        for uid in ids:
+            if uid not in roots:
                 continue
-            first = min(roots[sid], key=lambda row: row["start_time"])
-            out[sid] = {
+            first = min(roots[uid], key=lambda row: row["start_time"])
+            out[uid] = {
                 "time": first["start_time"],
                 "source_created_at": first["created_at"],
-                "source_session_ids": [sid],
+                "source_session_ids": [] if traces else [uid],
                 "end_user_id": first["end_user_id"],
                 "user_label": "",
                 "model": first["model"],
-                "turns": len(roots[sid]),
+                "turns": None if traces else len(roots[uid]),
                 "duration_ms": None,
-                "error": any(row["status"] == "ERROR" for row in roots[sid]),
+                "error": any(row["status"] == "ERROR" for row in roots[uid]),
                 "excerpt": first["input"][:280],
-                "trace_id": None,
+                "trace_id": uid if traces else None,
             }
         return out
+
+    def row_hashes(ids):
+        return {str(uid): _hash(str(uid)) for uid in ids if uid}
 
     with (
         patch(
             "tracer.services.instant_eval_rows.pick_rows", side_effect=pick_rows
         ) as picked,
         patch("tracer.services.instant_eval_rows.read_facets", side_effect=read_facets),
+        patch("tracer.services.instant_eval_rows.row_hashes", side_effect=row_hashes),
     ):
         yield picked
 

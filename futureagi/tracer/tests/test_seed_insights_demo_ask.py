@@ -1,8 +1,10 @@
-"""The demo seed's two Ask runs on support-agent: saved as the Ask page saves
+"""The demo seed's Ask runs: support-agent's two, saved as the Ask page saves
 a question, sampled by the app's own sampler over the spanned sessions, and
 answered from each session's own reading, so Ask, Topics and the transcripts
-agree. Postgres only: the spans go to ``FakeClickHouse`` and the sampler
-reads them there (``test_seed_insights_demo_spans``)."""
+agree; then the release topic's check, which leads back to the explanation,
+and coding-agent's question about its traces. Postgres only: the spans go to
+``FakeClickHouse`` and the sampler reads them there
+(``test_seed_insights_demo_spans``)."""
 
 import copy
 import re
@@ -16,12 +18,14 @@ from django.core.management.base import CommandError
 from model_hub.models.evals_metric import EvalTemplate, EvalTemplateVersion
 from model_hub.utils.jev_templates import validate_jev_template_save
 from tracer.management.commands import _insights_demo_ask as demo_ask
+from tracer.management.commands import _insights_demo_spans as demo_spans
 from tracer.management.commands import seed_insights_demo as seed
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.eval_task import EvalTask, EvalTaskStatus
 from tracer.models.instant_eval import InstantEvalAnswer, InstantEvalRow, InstantEvalRun
 from tracer.models.observation_span import EvalLogger
-from tracer.models.topics import TopicSessionFact
+from tracer.models.project import Project
+from tracer.models.topics import Topic, TopicSessionFact
 from tracer.services.instant_eval_rows import RUN_MARKER
 from tracer.tests import test_seed_insights_demo_spans as spans_tests
 from tracer.tests.test_instant_eval_scale import (
@@ -137,6 +141,70 @@ def test_only_the_resolution_question_is_compared_with_topics():
     assert demo_ask.ask_origin(QUESTIONS["reason"]) is None
 
 
+def test_the_release_check_and_the_coding_question_follow_each_reading():
+    check, tests = demo_ask.REFUND_CHECK, demo_ask.TESTS
+    broke = {
+        "unit_id": "r1",
+        "outcome": "unresolved",
+        "release_failure": True,
+        "topic": "refund-status",
+        "topic_name": "Refund status",
+    }
+    label, _, why = demo_ask.answer(check, broke)
+    assert (label, why) == ("Yes", demo_ask.CLAIMED_REASON)
+    kept = {**broke, "outcome": "resolved", "release_failure": False}
+    label, _, why = demo_ask.answer(check, kept)
+    assert label == "No" and why in demo_ask.MATCHED_REASONS
+    assert demo_ask.answer(check, kept) == demo_ask.answer(check, kept)
+
+    claimed = {
+        "unit_id": "c1",
+        "outcome": "resolved",
+        "short_key": demo_ask.UNVERIFIED,
+        "topic": "fix-test",
+        "topic_name": "Fix a failing test",
+    }
+    label, _, why = demo_ask.answer(tests, claimed)
+    assert (label, why) == ("No", demo_ask.UNTESTED_REASON)
+    label, _, why = demo_ask.answer(tests, {**claimed, "short_key": "wrong-file"})
+    assert label == "Yes" and why in demo_ask.TESTED_REASONS
+
+    # A trace is read whole, as the Ask page reads one.
+    whole = tests.text + "\n\nTrace:\n{{whole_trace}}"
+    assert demo_ask.instructions(tests.text, "traces") == whole
+    config, _ = demo_ask.template_config(tests)
+    assert config["required_keys"] == ["whole_trace"]
+    # The seed resets them by these keys.
+    assert {
+        (question.project, question.key) for question in demo_ask.MORE_QUESTIONS
+    } == set(seed.MORE_ASK_KEYS)
+
+
+def test_the_release_checks_origin_is_one_the_start_keeps():
+    from tracer.views.instant_eval_scale import (
+        InstantEvalOriginSerializer,
+        clean_origin,
+    )
+
+    project_pk = seed.seed_id("a project")
+    origin = demo_ask.ask_origin(demo_ask.REFUND_CHECK, project_pk)
+    checked = InstantEvalOriginSerializer(data=origin)
+    assert checked.is_valid(), checked.errors
+    assert clean_origin(checked.validated_data) == origin
+    explanation = seed.explanation_id(project_pk)
+    href = f"/dashboard/insights/{project_pk}/reports/why/{explanation}"
+    assert (origin["kind"], origin["href"]) == ("why", href)
+    template = seed.prompt_template_id(project_pk)
+    assert origin["split"] == {
+        "by": "prompt_version",
+        "value": str(seed.prompt_version_id(template, "v2.4")),
+        "label": "Prompt v2.4",
+    }
+    # "Yes" to the check is what went wrong.
+    assert origin["problem"] == "Yes"
+    assert demo_ask.ask_origin(demo_ask.REFUND_CHECK) is None
+
+
 # ── The seeded runs ─────────────────────────────────────────────────────────
 def test_two_completed_runs_are_saved_as_the_ask_page_saves_them(
     organization, workspace, clickhouse, sampler
@@ -248,7 +316,9 @@ def test_history_lists_both_runs_with_the_fact_derived_split(
     facts = _facts(support)
     runs = auth_client.get(RUNS, {"project_id": support}).json()["result"]["runs"]
     by_task = {run["task_id"]: run for run in runs}
-    assert set(by_task) == {str(task_id) for task_id in tasks.values()}
+    # Beside them, the check the change explanation asks of its topic.
+    check = seed.ask_id(support, demo_ask.REFUND_CHECK.key, "task")
+    assert set(by_task) == {str(task_id) for task_id in [*tasks.values(), check]}
     for key, task_id in tasks.items():
         line = by_task[str(task_id)]
         stored = InstantEvalRow.objects.filter(task_id=task_id)
@@ -262,6 +332,94 @@ def test_history_lists_both_runs_with_the_fact_derived_split(
         assert (line["unit"], line["reads"]) == ("sessions", "transcript_full")
         assert (line["date_preset"], line["label"]) == ("7D", "Past 7D")
         assert line["questions"] == [QUESTIONS[key].text]
+
+
+def test_the_release_check_reads_its_topic_and_leads_back_to_the_explanation(
+    organization, workspace, clickhouse, sampler
+):
+    end = _end()
+    _seed(organization, workspace, end=end)
+    support = Project._base_manager.get(
+        pk=_project_ids(organization, workspace)["support"]
+    )
+    check = demo_ask.REFUND_CHECK
+    task = EvalTask._base_manager.get(pk=seed.ask_id(support.id, check.key, "task"))
+    assert task.status == EvalTaskStatus.COMPLETED
+    assert task.filters["instant_origin"] == demo_ask.why_origin(support.id)
+    topic = demo_ask.topic_ref(support.id, seed.SUPPORT, "refund-status")
+    assert task.filters["instant_topic"] == topic
+    named = Topic._base_manager.filter(pk=topic["topic_id"], name="Refund status")
+    assert named.exists()
+    run = InstantEvalRun.objects.get(eval_task=task)
+    assert (run.unit, run.label) == ("sessions", "Refund status")
+
+    # The topic's spanned sessions this week, by id, and only those.
+    facts = _facts(str(support.id))
+    ids = task.filters["instant_ids"]
+    assert ids and run.population == len(ids)
+    stored = InstantEvalRow.objects.filter(task_id=task.id)
+    rows = set(stored.values_list("row_id", flat=True))
+    assert rows <= set(ids)
+    assert len(rows) == run.rows_requested == min(check.sample, len(ids))
+    since = end - timedelta(days=7, minutes=1)
+    for row in rows:
+        assert _topic(facts[row]) == "Refund status"
+        assert facts[row].started_at >= since
+
+    # Yes on the sessions the release broke, No on the rest.
+    failure = seed.SUPPORT.release.failure
+    answers = InstantEvalAnswer.objects.filter(task_id=task.id).select_related("row")
+    labels = Counter()
+    for answer in answers:
+        fact = facts[answer.row.row_id]
+        labels[answer.label] += 1
+        assert answer.label == ("Yes" if fact.failure_mode == failure else "No")
+    assert labels["Yes"] > 0 and labels["No"] > 0
+
+
+def test_coding_agent_asks_its_traces_whether_the_tests_ran(
+    organization, workspace, clickhouse, sampler
+):
+    end = _end()
+    _seed(organization, workspace, end=end)
+    coding = _project_ids(organization, workspace)["coding"]
+    tests = demo_ask.TESTS
+    task = EvalTask._base_manager.get(pk=seed.ask_id(coding, tests.key, "task"))
+    assert task.name == f"Instant eval · {tests.text}"
+    assert task.row_type == "traces"
+    assert "instant_origin" not in task.filters
+    (config,) = task.evals.all()
+    assert config.mapping == {"whole_trace": "trace_tree"}
+    assert config.config["instant_eval"]["unit"] == "traces"
+    rule = demo_ask.instructions(tests.text, "traces")
+    assert config.eval_template.config["rule_prompt"] == rule
+    run = InstantEvalRun.objects.get(eval_task=task)
+    assert (run.unit, run.row_type, run.label) == ("traces", "traces", "Past 7D")
+    assert run.answers_synced is True
+
+    facts = _facts(coding)
+    untested = next(
+        short.name for short in seed.CODING.short if short.key == demo_ask.UNVERIFIED
+    )
+    answers = InstantEvalAnswer.objects.filter(task_id=task.id).select_related("row")
+    assert answers.count() == run.rows_requested > 0
+    labels = Counter()
+    for answer in answers:
+        fact = facts[answer.row.row_id]
+        labels[answer.label] += 1
+        short = fact.lens_readings["short"]["label"]
+        assert answer.label == ("No" if short == untested else "Yes")
+    assert labels["Yes"] > 0 and labels["No"] > 0
+
+    # Each answer is a trace's, anchored to its root span.
+    loggers = EvalLogger._base_manager.filter(eval_task_id=str(task.id))
+    assert loggers.count() == run.rows_requested
+    for logger in loggers:
+        assert logger.target_type == "trace"
+        assert logger.trace_session_id is None
+        assert logger.observation_span_id == demo_spans.span_id(
+            coding, str(logger.trace_id), "root"
+        )
 
 
 def test_no_ask_run_without_spans(organization, workspace, clickhouse):
