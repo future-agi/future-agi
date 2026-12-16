@@ -2974,6 +2974,7 @@ class AgentEvaluator:
                 try:
                     from accounts.models.organization import Organization
                     from accounts.models.workspace import Workspace
+                    from ee.falcon_ai.agent import _is_connector_write_tool
                     from ee.falcon_ai.mcp_tools import load_mcp_tools
 
                     org = Organization.objects.get(id=self.organization_id)
@@ -2986,7 +2987,11 @@ class AgentEvaluator:
                     requested_ids = {str(cid) for cid in connector_ids}
                     for mcp_tool in mcp_tools:
                         connector_id = str(mcp_tool._connector.id)
-                        if connector_id in requested_ids and mcp_tool not in eval_tools:
+                        if (
+                            connector_id in requested_ids
+                            and not _is_connector_write_tool(mcp_tool)
+                            and mcp_tool not in eval_tools
+                        ):
                             eval_tools.append(mcp_tool)
                 except Exception as e:
                     logger.warning("Failed to load MCP connector tools for eval: %s", e)
@@ -3130,6 +3135,7 @@ class AgentEvaluator:
                 file_images=file_images if file_images else None,
                 precontent_blocks=gt_blocks if gt_blocks else None,
                 raise_on_stream_error=True,
+                initial_outside_content=True,
             )
             # Grade the final answer only. The loop's content joins every
             # turn, and an earlier turn can hold an interim verdict that the
