@@ -56,7 +56,12 @@ def test_get_agent_answers_the_stored_agent_without_its_raw_setup(
     ]
     expected = {
         **source_agent(),
-        "extension": {"framework": None, "source": None, "model_source": None},
+        "extension": {
+            "framework": None,
+            "source": None,
+            "model_source": None,
+            "tool_binding": None,
+        },
     }
     assert body["agent"] == expected
     assert (body["sdk_version"], body["setup_stale"], body["origin"]) == (
@@ -81,6 +86,52 @@ def test_get_agent_answers_a_source_echo_without_a_folder(
 
     assert response.status_code == status.HTTP_200_OK, response.content
     assert response.json()["agent"]["name"] == "harbor_hotels"
+
+
+@pytest.mark.django_db
+def test_get_agent_returns_filtered_tool_binding_for_source_agent(
+    auth_client, definition, version
+):
+    store_agent(
+        agent_version_id=version.id,
+        agent=source_agent(
+            extension={
+                "framework": {"name": "omega", "version": None},
+                "source": {},
+                "tool_binding": {
+                    "tools": [
+                        {
+                            "name": "get_booking",
+                            "binding": "factory_created",
+                            "path": "src/tools.ts",
+                            "line": 14,
+                        },
+                        {
+                            "name": "nonexistent_tool",
+                            "binding": "factory_created",
+                            "path": "src/tools.ts",
+                            "line": 20,
+                        },
+                    ]
+                },
+            }
+        ),
+        sdk_version="0.4.0",
+    )
+
+    response = auth_client.get(_agent_url(definition.id, version.id))
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert response.json()["agent"]["extension"]["tool_binding"] == {
+        "tools": [
+            {
+                "name": "get_booking",
+                "binding": "factory_created",
+                "path": "src/tools.ts",
+                "line": 14,
+            }
+        ]
+    }
 
 
 @pytest.mark.django_db

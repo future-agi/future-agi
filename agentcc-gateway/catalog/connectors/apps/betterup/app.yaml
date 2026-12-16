@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "betterup"
+version: "1.0.0"
+name: "BetterUp"
+description: "Enterprise leadership coaching, workforce readiness analytics, and member assignments."
+vendor:
+  name: "BetterUp"
+  domains:
+    - "betterup.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "coaching"
+  - "leadership-development"
+  - "learning"
+tags:
+  - "betterup"
+  - "coaching"
+  - "readiness"
+  - "l-and-d"
+docsUrl: "https://docs.betterup.com"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.betterup.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

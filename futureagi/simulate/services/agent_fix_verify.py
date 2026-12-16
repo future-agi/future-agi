@@ -26,7 +26,6 @@ from simulate.models import (
     AgentVersion,
     HarnessAgentVersionRuntime,
     HostedHarnessJob,
-    TestExecution,
 )
 from simulate.pydantic_schemas.agent_fix import (
     BUDGET_CREDITS_MAX,
@@ -64,7 +63,8 @@ from simulate.selectors.agent_fix_verify import (
 from simulate.selectors.evidence_import import evidence_origins
 from simulate.services.agent_fix_agents import agent_kind
 from simulate.services.agent_fix_engine import (
-    archive_files,
+    ArchiveTree,
+    archive_tree,
     candidate_patch,
     counted_files,
     store_candidate_patch,
@@ -78,6 +78,7 @@ from simulate.services.agent_fix_runs import (
     close_fix_run,
     enforce_org_epoch_admission,
 )
+from simulate.services.agent_reading_sandbox import version_source
 from simulate.services.harness_agent_versions import advisory_xact_lock
 from simulate.services.harness_evals import runnable_eval_config_ids
 from simulate.services.harness_usage import require_harness_call_usage
@@ -85,9 +86,12 @@ from simulate.services.hosted_harness import (
     HostedHarnessError,
     VersionPicks,
     create_selected_harness_run,
+    fail_unscheduled_run,
     max_executions_per_run,
 )
 from simulate.services.hosted_harness_gateway import acquire_source_archive
+from simulate.services.hosted_harness_ingress import public_base_url
+from simulate.services.run_reliability_v3 import majority_passed
 from simulate.temporal.client import (
     start_agent_fix_verify_workflow,
     start_hosted_harness_gateway_workflow,
@@ -99,6 +103,9 @@ logger = structlog.get_logger(__name__)
 VERIFY_CHECK_LABEL = "verify-candidate"
 RECHECK_BASELINE_LABEL = "recheck-baseline"
 RECHECK_CANDIDATE_LABEL = "recheck-candidate"
+# Trials a verification check run makes of each scenario. A scenario counts as passed only
+# when it passes in most of its trials, on the baseline run and on the candidate alike.
+VERIFY_TRIALS = 3
 # Minimum fraction of evaluated target and held-back scenarios that must produce a verdict
 # (passed=True/False) before scoring a verification run; below this, simulator/infra
 # errors close as FAILED (fix_verify_unjudged) instead of NO_IMPROVEMENT.
@@ -123,6 +130,19 @@ def _version_already_checked(
             ):
                 return True
     return False
+
+
+def _verify_trials(environment: HostedHarnessJob) -> int:
+    """Trials per scenario for a verification check run on ``environment``: a locked public
+    benchmark refuses any count but its frozen repeats, so it runs those."""
+    from simulate.services.public_benchmarks import (
+        benchmark_release_metadata,
+        enforce_benchmark_run_repeats,
+    )
+
+    if benchmark_release_metadata(environment) is None:
+        return VERIFY_TRIALS
+    return enforce_benchmark_run_repeats(environment, None)
 
 
 def _estimated_verify_budget_usd(
@@ -231,23 +251,34 @@ def start_verify_change(
             "This baseline run has no scenarios to verify against.",
             status_code=422,
         )
+    if split.flaky_only:
+        raise HostedHarnessError(
+            "fix_verify_nothing_to_fix",
+            "Every failing scenario in this baseline run passed in most of its trials,"
+            " so no change can show a fix against it. Pick a run where a scenario"
+            " failed most of its trials.",
+            status_code=422,
+        )
     target_keys = split.target_keys[:SCENARIOS_MAX]
     target_set = set(target_keys)
     held_back = [key for key in split.held_back_keys if key in target_set]
     protected_keys = split.protected_keys[:SCENARIOS_MAX]
     cap = max_executions_per_run()
+    trials = _verify_trials(environment)
     all_keys = list(dict.fromkeys([*held_back, *target_keys, *protected_keys]))
-    if len(all_keys) > cap:
+    if len(all_keys) * trials > cap:
         raise HostedHarnessError(
             "fix_verify_too_many_scenarios",
-            f"This baseline run has {len(all_keys)} scenarios to check, above the"
-            f" {cap}-scenario limit.",
+            f"This baseline run has {len(all_keys)} scenarios to check {trials} times"
+            f" each, above the {cap}-call limit.",
             status_code=422,
         )
     clean_summary = (summary or "").strip()[:OUTSIDE_SUMMARY_MAX]
     # Outside the transaction: usage check may contact the billing service.
     require_harness_call_usage(environment)
-    estimated_budget_usd = _estimated_verify_budget_usd(environment, len(all_keys))
+    estimated_budget_usd = _estimated_verify_budget_usd(
+        environment, len(all_keys), runs=trials
+    )
     with transaction.atomic():
         advisory_xact_lock(
             f"simulate.agent_fix.org_admission:{environment.organization_id}"
@@ -284,7 +315,7 @@ def start_verify_change(
             surfaces=[Surface.PROMPT],
             locked_paths=[],
             budget_usd=float(estimated_budget_usd),
-            max_minutes=default_max_minutes(split.total_count),
+            max_minutes=default_max_minutes(split.total_count * trials),
             evidence=evidence_origins(environment, target_keys),
             verify_change=VerifyChangeSpec(
                 candidate_agent_version_id=candidate_version.id,
@@ -299,7 +330,7 @@ def start_verify_change(
             "must_pass": len(protected_keys),
             "protected": len(protected_keys),
             "max_candidates": OUTSIDE_ATTEMPTS_MAX,
-            "repeats": 1,
+            "repeats": trials,
             "baseline_spread_pts": 0,
         }
         try:
@@ -799,13 +830,13 @@ def prepare_recheck_candidate(fix_run_id: str) -> bool:
         current_archive, current_commit = acquire_source_archive(
             fix_run.organization_id,
             fix_run.workspace_id,
-            target_runtime.source,
+            version_source(target_runtime),
             label=f"recheck-{fix_run.id}",
         )
-        current_files = archive_files(current_archive)
-        # 3) Check & apply patch safely in scratch temp dir (never in HTTP thread).
+        current = archive_tree(current_archive)
+        # Keep links out of the scratch directory; only regular files can change.
         patched_files, conflicting_files = _apply_patch_to_files(
-            current_files, original_patch
+            current.files, original_patch
         )
         if patched_files is None:
             file_list = (
@@ -824,11 +855,14 @@ def prepare_recheck_candidate(fix_run_id: str) -> bool:
                 },
             )
             return True
-        rebased_patch = candidate_patch(current_files, patched_files, req.locked_paths)
+        rebased = ArchiveTree(patched_files, current.links)
+        rebased_patch = candidate_patch(current.files, rebased.files, req.locked_paths)
         patch_key = store_candidate_patch(fix_run, 1, rebased_patch)
         counted = counted_files(fix_run, rebased_patch)
         kind = agent_kind(fix_run.environment)
-        prepared = kind.prepare_candidate(fix_run, patched_files, attempt=1)
+        prepared = kind.prepare_candidate(
+            fix_run, rebased.files, attempt=1, links=rebased.links
+        )
     except HostedHarnessError as exc:
         if exc.retryable:
             raise
@@ -888,17 +922,22 @@ def prepare_recheck_candidate(fix_run_id: str) -> bool:
     return False
 
 
+def _in_most_trials(row: LaunchScenario | None) -> bool | None:
+    """A scenario's result in most of its trials, the one rule both versions are read by."""
+    return majority_passed(row.trial_outcomes) if row is not None else None
+
+
 def _pass_rate(
     keys: Sequence[str], results_by_key: Mapping[str, LaunchScenario]
 ) -> tuple[int, int, float]:
     judged = [
-        results_by_key[key]
+        verdict
         for key in keys
-        if key in results_by_key and results_by_key[key].passed is not None
+        if (verdict := _in_most_trials(results_by_key.get(key))) is not None
     ]
     if not judged:
         return 0, 0, 0.0
-    passed = sum(1 for item in judged if item.passed is True)
+    passed = sum(judged)
     return passed, len(judged), passed / len(judged)
 
 
@@ -970,15 +1009,17 @@ def advance_verify_change(fix_run_id: str) -> bool:
                 ]
             )
         )
-        if len(all_keys) > cap:
+        # Frozen at start; a run started before trials were repeated keeps its one trial.
+        trials = int((fix_run.plan or {}).get("repeats") or 1)
+        if len(all_keys) * trials > cap:
             close_fix_run(
                 fix_run.id,
                 AgentFixRun.State.FAILED,
                 failure={
                     "code": "fix_verify_too_many_scenarios",
                     "message": (
-                        f"This verification needs {len(all_keys)} scenarios, above"
-                        f" the {cap}-scenario limit."
+                        f"This verification needs {len(all_keys)} scenarios {trials}"
+                        f" times each, above the {cap}-call limit."
                     ),
                 },
             )
@@ -987,7 +1028,9 @@ def advance_verify_change(fix_run_id: str) -> bool:
             check_run, _created = create_selected_harness_run(
                 fix_run.environment,
                 scenario_keys=all_keys,
-                trials=1,
+                trials=trials,
+                # The baseline run's seed: the same seed draws the same personas again.
+                seed=source_run.seed,
                 idempotency_key=f"verify-change:{fix_run.id}",
                 picks=VersionPicks(
                     agent_version_id=spec.candidate_agent_version_id,
@@ -1326,7 +1369,7 @@ def _score_and_finish(
         unjudged_keys = [
             key
             for key in dict.fromkeys(short_keys)
-            if key not in cand_by_key or cand_by_key[key].passed is None
+            if _in_most_trials(cand_by_key.get(key)) is None
         ]
         dominant_error = dominant_unjudged_failure(check_run, unjudged_keys)
         floor_pct = round(MIN_VALID_SHARE * 100)
@@ -1364,21 +1407,50 @@ def _score_and_finish(
     for key in req.protected_scenario_keys:
         base_row = base_by_key.get(key)
         cand_row = cand_by_key.get(key)
-        if base_row is not None and base_row.passed is True:
-            if cand_row is None or cand_row.passed is None:
+        cand_passed = _in_most_trials(cand_row)
+        if _in_most_trials(base_row) is True:
+            # A case missing from the check run is unjudged, like one with undecided trials.
+            if cand_row is None or cand_passed is None:
                 must_pass_regressions.append(f"{key}: unjudged")
-            elif cand_row.passed is False:
+            elif cand_passed is False:
                 if cand_row.failing_sub_goals:
                     for sub_goal in cand_row.failing_sub_goals:
                         must_pass_regressions.append(f"{key}: {sub_goal}")
                 else:
                     must_pass_regressions.append(f"{key}: failed")
 
-    target_ok = (
-        cand_t_n > 0
-        and cand_target_rate >= base_target_rate
-        and (cand_target_rate > base_target_rate if base_target_rate < 1.0 else True)
-    )
+    # A target the baseline failed in most of its trials has to pass in most of the
+    # candidate's; one the baseline passed in most has only to keep passing.
+    to_fix = [
+        key
+        for key in target_eval_keys
+        if _in_most_trials(base_by_key.get(key)) is not True
+    ]
+    nothing_to_fix = False
+    if to_fix:
+        _, _, base_fix_rate = _pass_rate(to_fix, base_by_key)
+        _, cand_fix_n, cand_fix_rate = _pass_rate(to_fix, cand_by_key)
+        fix_set = set(to_fix)
+        to_keep = [key for key in target_eval_keys if key not in fix_set]
+        target_ok = (
+            cand_fix_n > 0
+            and cand_fix_rate > base_fix_rate
+            and not any(
+                _in_most_trials(cand_by_key.get(key)) is False for key in to_keep
+            )
+        )
+    else:
+        # Every target passed in most baseline trials. A baseline with no failing
+        # scenario (a regression check) or a re-check only has to hold them; any
+        # other has nothing a change could fix.
+        nothing_to_fix = req.recheck is None and any(
+            base_by_key[key].failing_sub_goals
+            for key in target_eval_keys
+            if key in base_by_key
+        )
+        target_ok = (
+            not nothing_to_fix and cand_t_n > 0 and cand_target_rate >= base_target_rate
+        )
     held_ok = (
         cand_held_rate >= base_held_rate if held_back_pass_rate is not None else True
     )
@@ -1416,7 +1488,9 @@ def _score_and_finish(
         reason = "Improved or held target and held-back pass rates with zero must-pass regressions."
     else:
         reasons = []
-        if not target_ok:
+        if nothing_to_fix:
+            reasons.append("every target already passed in most baseline trials")
+        elif not target_ok:
             reasons.append("target pass rate did not improve")
         if not held_ok:
             reasons.append("held-back pass rate regressed")
@@ -1509,40 +1583,18 @@ def _score_and_finish(
 
 def _dispatch_check_run(run: HostedHarnessJob) -> None:
     """Start the verification check run's gateway workflow; fail immediately if scheduling fails."""
+
     retry = run.payload["retry"]
     try:
         start_hosted_harness_gateway_workflow(
             str(run.id),
-            str(settings.HARNESS_PUBLIC_BASE_URL).rstrip("/"),
+            public_base_url(),
             retry["max_infrastructure_attempts"],
             retry["initial_backoff_seconds"],
             retry["max_backoff_seconds"],
         )
+    except HostedHarnessError as exc:
+        fail_unscheduled_run(run, exc.message, code=exc.code)
     except Exception:
         logger.exception("agent_fix_verify_dispatch_failed", run=str(run.id))
-        _fail_unscheduled(run)
-
-
-def _fail_unscheduled(run: HostedHarnessJob) -> None:
-    message = "the verification check run could not be scheduled"
-    now = timezone.now()
-    with transaction.atomic():
-        marked = HostedHarnessJob.no_workspace_objects.filter(
-            id=run.id, state=HostedHarnessJob.State.QUEUED
-        ).update(
-            state=HostedHarnessJob.State.FAILED,
-            current_stage="failed",
-            terminal_at=now,
-            failure={
-                "domain": "infrastructure",
-                "stage": "queued",
-                "code": "scheduler_unavailable",
-                "message": message,
-            },
-        )
-        if marked and run.test_execution_id:
-            TestExecution.no_workspace_objects.filter(id=run.test_execution_id).update(
-                status=TestExecution.ExecutionStatus.FAILED,
-                completed_at=now,
-                error_reason=message,
-            )
+        fail_unscheduled_run(run, "the verification check run could not be scheduled")

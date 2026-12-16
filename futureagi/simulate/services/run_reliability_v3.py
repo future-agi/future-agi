@@ -79,6 +79,22 @@ def scenario_result(
     return "passed" if passed == len(outcomes) else "flaky"
 
 
+def majority_passed(trial_outcomes: Sequence[str | None]) -> bool | None:
+    """Whether a scenario passed in most of its trials: True once its passes are a strict
+    majority, False once they can no longer be, None while its undecided trials could
+    still tip it or it has none. A verify gate reads both versions with this rule, so one
+    lucky trial is never a fix and one unlucky trial is never a regression."""
+    total = len(trial_outcomes)
+    if not total:
+        return None
+    need = total // 2 + 1
+    if trial_outcomes.count("passed") >= need:
+        return True
+    if total - trial_outcomes.count("failed") < need:
+        return False
+    return None
+
+
 def cause_trial(trials: Iterable[tuple[str, str | None]]) -> str | None:
     """The ``(call_id, outcome)`` trial, in trial order, a scenario's cause is read
     from: its first failed trial, else its first that did not pass."""
@@ -460,7 +476,7 @@ def trial_passes(
     key_inputs: tuple[dict[Any, list[tuple[Any, ...]]], dict[Any, int]] | None = None,
 ) -> dict[Any, TrialPass]:
     """Count all listed runs' trial verdicts in one fixed-size scan, caching completed runs."""
-    from simulate.services.run_results_v3_page import cached_run_values
+    from simulate.services.run_results_v3_page import TRIALS_SHAPE, cached_run_values
     from simulate.services.run_results_v3_scan import scan_run_verdicts
 
     if not executions:
@@ -471,7 +487,7 @@ def trial_passes(
             run_id: rollup["trial_pass"]
             for run_id, rollup in scan_run_verdicts(missed, specs).items()
         },
-        shape="trials:v2",
+        shape=TRIALS_SHAPE,
         key_inputs=key_inputs,
     )
 
@@ -663,7 +679,11 @@ def scenario_summaries(
 
     from simulate.models import TestExecution
     from simulate.selectors.runs import user_executions
-    from simulate.services.run_results_v3_page import _run_key_inputs, cached_run_values
+    from simulate.services.run_results_v3_page import (
+        SCENARIOS_SHAPE,
+        _run_key_inputs,
+        cached_run_values,
+    )
 
     if not executions:
         return {}
@@ -694,8 +714,7 @@ def scenario_summaries(
     counts = cached_run_values(
         everyone,
         lambda missed: _scenario_counts_of(missed, specs),
-        # v4: a trial that never finished in an ended run is not scored.
-        shape="scenarios:v5",
+        shape=SCENARIOS_SHAPE,
         key_inputs=shared_keys,
     )
     trial_rates = {
@@ -748,14 +767,18 @@ def run_verdict_summaries(
     dict[Any, dict[str, Any]],
     dict[Any, int | None],
 ]:
-    """Compute ``trial_passes``, ``scenario_summaries`` and ``graded_passes`` (plus optional
+    """Compute ``trial_passes``, ``scenario_summaries`` and each run's graded pass (plus optional
     ``run_numbers``) for ``executions`` in one shared cache lookup and at most one fixed-size
     call scan for all missed runs."""
     from django.db.models import Count, OuterRef, Subquery
 
     from simulate.models import TestExecution
     from simulate.selectors.runs import user_executions
-    from simulate.services.run_results_v3_page import _run_key_inputs, cached_run_values
+    from simulate.services.run_results_v3_page import (
+        RUN_VERDICTS_SHAPE,
+        _run_key_inputs,
+        cached_run_values,
+    )
     from simulate.services.run_results_v3_scan import scan_run_verdicts
 
     if not executions:
@@ -826,7 +849,7 @@ def run_verdict_summaries(
     cached = cached_run_values(
         everyone,
         _read_missed,
-        shape="run-verdicts:v2",
+        shape=RUN_VERDICTS_SHAPE,
         key_inputs=shared_keys,
     )
 

@@ -86,6 +86,7 @@ CREDENTIAL_FIELDS = (
     "oauth_token_expires_at",
     "oauth_code_verifier",
     "oauth_state",
+    "oauth_initiated_by",
     "oauth_client_id",
     "oauth_client_secret",
     "oauth_server_metadata",
@@ -196,6 +197,7 @@ def _connector(workspace, creator):
         oauth_token_expires_at=timezone.now() + timedelta(hours=1),
         oauth_code_verifier="synthetic-verifier",
         oauth_state="synthetic-state",
+        oauth_initiated_by=creator,
         discovered_tools=[{"name": TOOL}],
         enabled_tool_names=[],
         created_by=creator,
@@ -268,6 +270,7 @@ def _assert_credentials_cleared(stored, *, header_kept=False):
     assert stored["oauth_token_expires_at"] is None
     assert stored["oauth_code_verifier"] == ""
     assert stored["oauth_state"] == ""
+    assert stored["oauth_initiated_by"] is None
     assert stored["oauth_client_id"] == ""
     assert stored["oauth_client_secret"] == ""
     assert stored["oauth_server_metadata"] == {}
@@ -291,7 +294,7 @@ class TestWhoMayManage:
         assert resp.status_code == 403, resp.content
         body = resp.json()
         assert body["status"] is False
-        assert views_connectors.CONNECTOR_MANAGE_DENIED in resp.content.decode()
+        assert views_connectors.CHANGE_NEEDS_OWNER_OR_ADMIN in resp.content.decode()
         assert remote_calls == []
         assert _stored(connector) == before
 
@@ -299,7 +302,7 @@ class TestWhoMayManage:
     def test_the_creator_may_use_every_action(
         self, workspace, dns, remote_calls, action
     ):
-        creator = _person(workspace, "member")
+        creator = _person(workspace, "org_admin")
         connector = _connector(workspace, creator=creator)
 
         resp = _call(_client(creator, workspace), action, connector)
@@ -338,7 +341,7 @@ class TestWhoMayManage:
 @pytest.mark.django_db
 class TestCredentialsFollowTheServer:
     def test_creator_changing_the_url_clears_every_credential(self, workspace, dns):
-        creator = _person(workspace, "member")
+        creator = _person(workspace, "org_admin")
         connector = _connector(workspace, creator=creator)
 
         resp = _client(creator, workspace).patch(
@@ -352,7 +355,7 @@ class TestCredentialsFollowTheServer:
 
     def test_a_new_header_value_sent_with_the_url_is_kept(self, user, workspace, dns):
         connector = _connector(workspace, creator=user)
-        ws_admin = _person(workspace, "workspace_admin")
+        ws_admin = _person(workspace, "org_admin")
 
         resp = _client(ws_admin, workspace).patch(
             _detail(connector),
@@ -368,7 +371,7 @@ class TestCredentialsFollowTheServer:
         _assert_credentials_cleared(stored, header_kept=True)
 
     def test_an_empty_header_value_sent_with_the_url_clears_it(self, workspace, dns):
-        creator = _person(workspace, "member")
+        creator = _person(workspace, "org_admin")
         connector = _connector(workspace, creator=creator)
 
         resp = _client(creator, workspace).patch(
@@ -381,7 +384,7 @@ class TestCredentialsFollowTheServer:
         _assert_credentials_cleared(_stored(connector))
 
     def test_a_path_only_change_also_clears(self, workspace, dns):
-        creator = _person(workspace, "member")
+        creator = _person(workspace, "org_admin")
         connector = _connector(workspace, creator=creator)
 
         resp = _client(creator, workspace).patch(
@@ -394,7 +397,7 @@ class TestCredentialsFollowTheServer:
         _assert_credentials_cleared(stored)
 
     def test_a_transport_change_clears(self, workspace, dns):
-        creator = _person(workspace, "member")
+        creator = _person(workspace, "org_admin")
         connector = _connector(workspace, creator=creator)
 
         resp = _client(creator, workspace).patch(
@@ -407,7 +410,7 @@ class TestCredentialsFollowTheServer:
         _assert_credentials_cleared(stored)
 
     def test_a_name_only_change_keeps_credentials(self, workspace, dns):
-        creator = _person(workspace, "member")
+        creator = _person(workspace, "org_admin")
         connector = _connector(workspace, creator=creator)
         before = _stored(connector)
 
@@ -422,7 +425,7 @@ class TestCredentialsFollowTheServer:
             assert stored[field] == before[field], field
 
     def test_resending_the_same_url_keeps_credentials(self, workspace, dns):
-        creator = _person(workspace, "member")
+        creator = _person(workspace, "org_admin")
         connector = _connector(workspace, creator=creator)
         before = _stored(connector)
 
@@ -480,7 +483,7 @@ class TestOtherWorkspace:
         )
         connector = _connector(other, creator=user)
         before = _stored(connector)
-        client = _client(_person(workspace, "member"), workspace)
+        client = _client(_person(workspace, "org_admin"), workspace)
 
         resp = _call(client, action, connector)
 

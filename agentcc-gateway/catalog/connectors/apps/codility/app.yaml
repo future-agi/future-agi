@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "codility"
+version: "1.0.0"
+name: "Codility"
+description: "Technical coding assessments, CodeCheck screening tests, and CodeLive interviews."
+vendor:
+  name: "Codility"
+  domains:
+    - "codility.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "technical-assessments"
+  - "coding-interviews"
+  - "recruiting"
+tags:
+  - "codility"
+  - "coding-tests"
+  - "codecheck"
+  - "codelive"
+docsUrl: "https://www.codility.com/api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.codility.com/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

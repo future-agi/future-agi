@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "endor-labs"
+version: "1.0.0"
+name: "Endor Labs"
+description: "Dependency lifecycle and function-level reachability platform eliminating noisy SCA alerts."
+vendor:
+  name: "Endor Labs"
+  domains:
+    - "endorlabs.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "appsec"
+  - "sca"
+  - "security"
+tags:
+  - "endor-labs"
+  - "reachability"
+  - "supply-chain"
+  - "sbom"
+docsUrl: "https://docs.endorlabs.com/rest-api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.endorlabs.com/rest-api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

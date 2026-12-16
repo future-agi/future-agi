@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "veeva-vault"
+version: "1.0.0"
+name: "Veeva Vault"
+description: "Manage life sciences eTMF documents, clinical studies, RIM filings, and QMS in Veeva Vault."
+vendor:
+  name: "Veeva Systems"
+  domains:
+    - "veeva.com"
+    - "veevavault.com"
+eeCategory: "research"
+group: "other"
+categories:
+  - "life-sciences"
+  - "regulatory"
+  - "clinical-trials"
+tags:
+  - "veeva"
+  - "etmf"
+  - "rim"
+  - "qms"
+docsUrl: "https://developer.veevavault.com/api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.veevavault.com/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
