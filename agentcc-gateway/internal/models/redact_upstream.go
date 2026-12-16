@@ -10,11 +10,14 @@ import (
 const minReadMargin = 4096
 
 // readMargin is how far ReadForCaller reads past what it keeps: at least the
-// longest registered credential, in either of its forms.
+// longest registered credential, in any of its spellings.
 func readMargin() int {
 	margin := minReadMargin
 	for _, secret := range registeredSecrets() {
 		margin = max(margin, len(secret.raw), len(secret.escaped))
+		for _, form := range secret.others {
+			margin = max(margin, len(form))
+		}
 	}
 	return margin
 }
