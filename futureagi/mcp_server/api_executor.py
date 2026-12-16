@@ -12,6 +12,7 @@ from uuid import UUID
 
 from asgiref.sync import async_to_sync, sync_to_async
 from django.conf import settings
+from django.http import StreamingHttpResponse
 from django.http.request import validate_host
 from django.urls import Resolver404, get_resolver, resolve
 from jsonschema.exceptions import ValidationError
@@ -657,6 +658,7 @@ class DjangoAPIExecutor:
                     return await response
 
                 response = async_to_sync(await_response)()
+            _refuse_streaming_response(response)
 
         result = self._normalize_response(tool, response, arguments)
         try:
@@ -765,6 +767,7 @@ class DjangoAPIExecutor:
     def _normalize_response(
         tool: GeneratedTool, response: Any, arguments: dict[str, Any] | None = None
     ) -> Any:
+        _refuse_streaming_response(response)
         if isinstance(response, Response):
             data = response.data
             status_code = response.status_code
@@ -798,6 +801,20 @@ class DjangoAPIExecutor:
         for dotted in tool.response.get("omit", []):
             _omit_path(data, dotted.split("."))
         return _mcp_pagination(tool, data, arguments)
+
+
+def _refuse_streaming_response(response: Any) -> None:
+    """Refuse streaming HTTP responses at runtime inside MCP tool execution."""
+    if isinstance(response, StreamingHttpResponse) or (
+        getattr(response, "streaming", False) is True
+    ):
+        close = getattr(response, "close", None)
+        if callable(close):
+            close()
+        raise APIExecutionError(
+            "Streaming responses are not supported through MCP tool execution.",
+            status_code=406,
+        )
 
 
 def _omit_path(target: Any, parts: list[str]) -> None:
