@@ -35,6 +35,8 @@ export default function TopicMap({ projectId, lens, topicId, range }) {
   const model = useMemo(() => semanticCloud(payload, 7), [payload]);
   if (lens === "did" || read.isError) return null;
   const meta = payload?.meta ?? {};
+  // A project with no map (nothing laid out) leaves the section out.
+  if (!read.isLoading && !["ok", "sorting"].includes(meta.state)) return null;
   const unit = meta.unit_label?.many ?? "sessions";
   const drawn = model.groups.some(
     (g) => g.topic.topic_id === topicId || g.topic.id === topicId,

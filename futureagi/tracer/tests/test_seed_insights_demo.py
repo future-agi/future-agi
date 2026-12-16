@@ -879,8 +879,8 @@ def test_the_seed_gives_map_vectors_and_lays_out_every_grouping(
             == total
         )
 
-    # The map's own job laid out each grouping: one position per unit that
-    # carries the grouping's vector, and the map reads them back.
+    # Each grouping is laid out: one position per unit that carries the
+    # grouping's vector, and the map reads them back.
     window = (end - timedelta(days=14), end)
     for lens in seed.MAP_LENSES:
         layout = TopicMapLayout._base_manager.get(project=project, lens=lens)

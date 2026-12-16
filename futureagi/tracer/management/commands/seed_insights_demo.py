@@ -49,12 +49,14 @@ how it ended). ``--map-units`` (default 13,000) gives that many units of
 each project, an even hash-picked share, a small embedding for every
 grouping they are read in. The vectors are synthetic but sit near their
 group's own direction, so similar units gather; the release's refund
-failures sit tightly together. After the commit the map's own layout job
-(``ee.agenthub.topics.map_job``, the PCA and t-SNE the nightly run uses) lays
-each grouping out, so the conversation map draws at once. The layout starts
-from the design's arrangement of the groups (as if it were the night
-before's), so they keep their places and stay apart; the units read in about
-the last hour are drawn hollow, as the 10-minute placer leaves them.
+failures sit tightly together. After the commit each grouping's layout is
+written as the design arranges it (``MAP_PLACES``: in "What the AI did",
+what worked on the left and what failed quietly on the right), each unit
+around its group's place, so the conversation map draws at once with its
+groups apart; the release's part sits tight at its topic's side. A layout
+of the job the nightly run uses (``ee.agenthub.topics.map_job``: a 3D t-SNE
+with a shallow third axis) let groups overlap from above. The units read in
+about the last hour are drawn hollow, as the 10-minute placer leaves them.
 ``--map-units 0`` writes no vectors and lays out nothing.
 
 The catch-all "Other" topic's units hold three suggestions per project:
@@ -163,19 +165,27 @@ OTHER_SPREAD = 1.2
 # A suggestion's units sit near their own direction, pulled this much towards
 # the topic the suggestion sits next to.
 SUGGESTION_PULL = 0.35
-# Where each grouping's layout starts (``write_map_priors``): the design's
-# arrangement of the groups, in map units. A group's units start this far
-# around its place (the smallest group's, plus the largest's extra), and
-# Other's much further.
-PRIOR_VERSION = "seed-prior"
-PRIOR_SCALE = (0.92, 0.64, 0.9)
-PRIOR_SPREAD = (0.25, 0.6)
-PRIOR_OTHER_SPREAD = 2.6
-# A feeling's units start nearer the place of what they asked for.
-PRIOR_FEEL_PULL = 0.22
-PRIOR_BOX = (9.8, 9.8, 2.9)
+# The map's layout (``lay_out_maps``): the design's arrangement of each
+# grouping's groups (``MAP_PLACES``), scaled into the map's box. A group's
+# units sit this far around its place (the smallest group's spread, plus
+# the largest's extra), Other's loose cloud further; a subtopic gathers on
+# its own side of its topic, and the release's part sits tight at its
+# topic's right.
+MAP_SCHEME = "seed-design-v1"
+MAP_SCALE = (0.92, 0.64, 0.9)
+MAP_SPREAD = (0.2, 0.5)
+MAP_OTHER_SPREAD = 1.0
+MAP_SUB_OFFSET = 0.55
+MAP_SUB_SPREAD = 0.65
+MAP_LOBE_OFFSET = 1.0
+MAP_LOBE_SPREAD = 0.3
+# A feeling's units sit a little towards the place of what they asked for,
+# so each feeling shows lobes for its biggest requests.
+MAP_FEEL_PULL = 0.15
+MAP_BOX = (9.8, 9.8, 2.9)
 # The units read in about the last hour are drawn hollow, as the 10-minute
-# placer leaves them: at most this share of a grouping's units.
+# placer leaves them after the nightly layout: at most this share of a
+# grouping's units.
 RECENT_WINDOW = timedelta(minutes=50)
 RECENT_SHARE = 0.015
 MEASURE = "resolution_rate"
@@ -1994,38 +2004,48 @@ def map_place(project_key: str, lens: str, group: str) -> tuple[float, float, fl
     table = MAP_PLACES.get(project_key, {}).get(lens, {})
     place = table.get(group) or table.get("other") or (0.0, 0.0, 0.0)
     return (
-        place[0] * PRIOR_SCALE[0],
-        place[1] * PRIOR_SCALE[1],
-        place[2] * PRIOR_SCALE[2],
+        place[0] * MAP_SCALE[0],
+        place[1] * MAP_SCALE[1],
+        place[2] * MAP_SCALE[2],
     )
 
 
 def map_spread(size: int, largest: int) -> float:
-    """How far a group of ``size`` units starts around its place, against
+    """How far a group of ``size`` units sits around its place, against
     the grouping's largest group: bigger groups take more room."""
-    least, extra = PRIOR_SPREAD
+    least, extra = MAP_SPREAD
     return least + extra * math.sqrt(size / max(1, largest))
 
 
-def map_prior(
-    project_key: str, lens: str, group: str, index: int, spread: float, pull=None
-) -> tuple[float, float, float]:
-    """Where unit ``index`` of ``group`` starts the layout of ``lens``: near
-    its group's place, ``spread`` away on average (Other much further), and
-    for a feeling a little towards ``pull`` (what the unit asked for). From
-    the unit's own stream, so it draws nothing from the seed's."""
+def map_point(project_key: str, lens: str, row: dict, spread: float):
+    """Where one unit (a ``map_rows`` entry) sits on the map of ``lens``:
+    around its group's place, ``spread`` away on average. Other is a loose
+    cloud; a subtopic gathers on its own side of its topic; the release's
+    part sits tight at its group's right; a feeling leans towards what its
+    unit asked for. From the unit's own stream, so it draws nothing from
+    the seed's."""
+    group = row["groups"][lens]
     x, y, z = map_place(project_key, lens, group)
-    if pull is not None:
-        x += PRIOR_FEEL_PULL * pull[0]
-        y += PRIOR_FEEL_PULL * pull[1]
+    stream = random.Random(f"{SEED_MARK}:{project_key}:place:{lens}:{row['index']}")
     if group == "other":
-        spread = PRIOR_OTHER_SPREAD
-    stream = random.Random(f"{SEED_MARK}:{project_key}:prior:{lens}:{index}")
-    box_x, box_y, box_z = PRIOR_BOX
+        spread = MAP_OTHER_SPREAD
+    elif lens in row["lobes"]:
+        x += MAP_LOBE_OFFSET * spread
+        spread *= MAP_LOBE_SPREAD
+    elif lens == "want" and row["sub"] is not None and row["subs"] > 1:
+        turn = 2 * math.pi * row["sub"] / row["subs"] + len(group)
+        x += MAP_SUB_OFFSET * spread * math.cos(turn)
+        y += MAP_SUB_OFFSET * spread * math.sin(turn)
+        spread *= MAP_SUB_SPREAD
+    if lens == "feel":
+        want_x, want_y, _ = map_place(project_key, "want", row["groups"]["want"])
+        x += MAP_FEEL_PULL * want_x
+        y += MAP_FEEL_PULL * want_y
+    box_x, box_y, box_z = MAP_BOX
     return (
-        max(-box_x, min(box_x, x + stream.gauss(0.0, spread))),
-        max(-box_y, min(box_y, y + stream.gauss(0.0, spread))),
-        max(-box_z, min(box_z, z + stream.gauss(0.0, spread / 2))),
+        round(max(-box_x, min(box_x, x + stream.gauss(0.0, spread))), 4),
+        round(max(-box_y, min(box_y, y + stream.gauss(0.0, spread))), 4),
+        round(max(-box_z, min(box_z, z + stream.gauss(0.0, spread / 2))), 4),
     )
 
 
@@ -2279,9 +2299,8 @@ class ProjectSeed:
         }
         self.suggestion_taken: Counter = Counter()
         self.suggestion_quotes: dict[tuple[str, int], str] = {}
-        # Each unit with map vectors: (index, fact id, unit id, read at,
-        # {grouping: its group}), for where the map's layout starts.
-        self.map_rows: list[tuple] = []
+        # Each unit with map vectors, for the map's layout (``_map_row``).
+        self.map_rows: list[dict] = []
         # What the explanation of the release reads: per day, the release
         # topic's units and resolved units, on and off the release; per
         # channel, the units and values before and after it.
@@ -2585,18 +2604,37 @@ class ProjectSeed:
         TopicReviewItem.no_workspace_objects.bulk_create(items)
         self.counts["suggestions"] = len(items)
 
-    def _map_row(
-        self, i, fact_pk, unit_id, read_at, topic, suggestion, short, feeling, did
-    ):
-        """Keeps a unit with map vectors and its group in each grouping it
-        has a vector for, for where the map's layout starts."""
+    def _map_row(self, i, fact_pk, unit_id, read_at, topic, reading) -> None:
+        """Keeps a unit with map vectors for the map's layout: its group in
+        each grouping it has a vector for, its subtopic, and the groupings
+        where it is part of the release's failing part (every release unit
+        of its topic in "What users want"; the release's failures in the
+        failure's own groups)."""
+        suggestion, short, feeling, did, sub, on_release, failure = reading
+        release = self.spec.release
         want = "other" if topic.absorb else topic.key
         if suggestion is not None:
             want = f"sug:{suggestion.key}"
         groups = {"want": want, "feel": feeling, DID: did or "other"}
         if short is not None:
             groups["short"] = short.key
-        self.map_rows.append((i, fact_pk, unit_id, read_at, groups))
+        lobes = set()
+        if release is not None and topic.key == release.topic and on_release:
+            lobes.add("want")
+        if failure and short is not None and short.key == release.short_topic:
+            lobes.update(("short", DID))
+        self.map_rows.append(
+            {
+                "index": i,
+                "fact": fact_pk,
+                "unit": unit_id,
+                "read_at": read_at,
+                "groups": groups,
+                "sub": sub,
+                "subs": len(topic.subtopics),
+                "lobes": lobes,
+            }
+        )
 
     def _suggestion(self, k: int) -> SuggestionSpec | None:
         """The suggestion the next unit of the catch-all topic on day ``k``
@@ -2741,8 +2779,9 @@ class ProjectSeed:
                 i, topic, sub, short, feeling, did, release_failure, suggestion
             )
             self.counts["map_units"] += 1
+            reading = (suggestion, short, feeling, did, sub, on_release)
             self._map_row(
-                i, fact_pk, unit_id, read_at, topic, suggestion, short, feeling, did
+                i, fact_pk, unit_id, read_at, topic, (*reading, release_failure)
             )
         want_pk = seed_id(pid, "assignment", "want", i)
         self.facts.append(
@@ -3773,115 +3812,90 @@ def reset(projects: list[Project], batch: int) -> int:
 
 
 def lay_out_maps(seeds) -> list[str]:
-    """Lays out every grouping of each project that got map vectors, with
-    the map's own job (``ee.agenthub.topics.map_job.layout_lens``, the PCA
-    and t-SNE of the nightly run), so the conversation map draws at once
-    instead of after the next nightly layout. Runs after the commit: the job
-    holds no transaction through t-SNE. One line per project; a build
-    without the job, or a grouping it skips, is reported, never raised."""
-    if not any(seed.counts["map_units"] for seed in seeds):
-        return []
-    try:
-        from ee.agenthub.topics import map_job
-    except ImportError:
-        return ["Map: not laid out (the layout job is not in this build)."]
+    """Writes the map's layout of every grouping of each project that got
+    map vectors, so the conversation map draws at once. One line per
+    project."""
     lines: list[str] = []
     for seed in seeds:
         if not seed.counts["map_units"]:
             continue
         parts: list[str] = []
-        for lens in MAP_LENSES:
-            write_map_priors(seed, lens)
-            try:
-                result = map_job.layout_lens(seed.project.id, lens)
-            except Exception as exc:  # noqa: BLE001 - the map is optional
-                parts.append(f"{lens} not laid out ({type(exc).__name__})")
-                continue
-            finally:
-                clear_map_priors(seed, lens)
-            if result.get("skipped"):
-                parts.append(f"{lens} not laid out ({result['skipped']})")
-                continue
-            dots = int(result.get("points") or 0) + int(result.get("placed") or 0)
-            recent = mark_recent_map_points(seed, lens, result.get("layout_version"))
-            parts.append(f"{lens} {dots:,} units ({recent:,} recent)")
+        with transaction.atomic():
+            for lens in MAP_LENSES:
+                dots, recent = write_map_layout(seed, lens)
+                if dots:
+                    parts.append(f"{lens} {dots:,} units ({recent:,} recent)")
+            TopicConfig.no_workspace_objects.filter(project=seed.project).update(
+                last_layout_at=seed.timeline.end - RECENT_WINDOW
+            )
         lines.append(f"Map of {seed.spec.name}: {', '.join(parts)}.")
     return lines
 
 
-def write_map_priors(seed, lens: str) -> int:
-    """Writes where each unit of ``lens`` starts the map's layout, as the
-    night before's layout would: the design's arrangement of the groups
-    (``MAP_PLACES``), each group's units around its place. The layout job
-    starts its t-SNE from these positions and turns its result onto them,
-    so the groups keep the design's places and stay apart in the top-down
-    view; the positions it writes are its own. Returns how many it wrote."""
-    rows = [row for row in seed.map_rows if lens in row[4]]
+def recent_map_rows(seed, rows: list[dict]) -> list[dict]:
+    """The units the 10-minute placer would have placed since the nightly
+    layout: the newest read, in the last ``RECENT_WINDOW``, at most
+    ``RECENT_SHARE`` of the grouping."""
+    since = seed.timeline.end - RECENT_WINDOW
+    newest = sorted(rows, key=lambda row: row["read_at"], reverse=True)
+    newest = newest[: int(len(rows) * RECENT_SHARE)]
+    return [row for row in newest if row["read_at"] >= since]
+
+
+def write_map_layout(seed, lens: str) -> tuple[int, int]:
+    """Writes one grouping's layout as the nightly run leaves it: every unit
+    with the grouping's vector at its place in the design (``map_point``),
+    the layout dated just before the newest units, and those drawn hollow,
+    as the 10-minute placer leaves them. The layout job is the product's
+    way to lay a map out; for the demo the design's arrangement is written
+    directly, so the groups stay apart in the top-down view. Returns (units,
+    hollow units)."""
+    rows = [row for row in seed.map_rows if lens in row["groups"]]
     if not rows:
-        return 0
-    sizes = Counter(row[4][lens] for row in rows)
+        return 0, 0
+    sizes = Counter(row["groups"][lens] for row in rows)
     largest = max(sizes.values())
+    recent = recent_map_rows(seed, rows)
+    hollow = {row["index"] for row in recent}
+    computed_at = seed.timeline.end - RECENT_WINDOW
+    if recent:
+        computed_at = min(row["read_at"] for row in recent) - timedelta(seconds=1)
+    key = f"{seed.project.id}:{lens}:{seed.timeline.end.isoformat()}"
+    version = f"seed-{hashlib.sha256(key.encode()).hexdigest()[:16]}"
     points = []
-    for index, fact_pk, unit_id, _, groups in rows:
-        group = groups[lens]
-        pull = None
-        if lens == "feel":
-            pull = map_place(seed.spec.key, "want", groups["want"])
-        spread = map_spread(sizes[group], largest)
-        x, y, z = map_prior(seed.spec.key, lens, group, index, spread, pull)
+    for row in rows:
+        spread = map_spread(sizes[row["groups"][lens]], largest)
+        x, y, z = map_point(seed.spec.key, lens, row, spread)
         points.append(
             TopicMapPoint(
-                id=seed_id(seed.project.id, "map-prior", lens, index),
+                id=seed_id(seed.project.id, "map-point", lens, row["index"]),
                 project_id=seed.project.id,
                 lens=lens,
-                fact_id=fact_pk,
-                unit_id=unit_id,
+                fact_id=row["fact"],
+                unit_id=row["unit"],
                 x=x,
                 y=y,
                 z=z,
-                placed=False,
-                layout_version=PRIOR_VERSION,
+                placed=row["index"] in hollow,
+                layout_version=version,
             )
         )
+    TopicMapLayout.no_workspace_objects.create(
+        id=seed_id(seed.project.id, "map-layout", lens),
+        project=seed.project,
+        lens=lens,
+        layout_version=version,
+        scheme=MAP_SCHEME,
+        computed_at=computed_at,
+        point_count=len(points),
+        sessions_per_point=0,
+        bounds={
+            "min": [min(getattr(p, axis) for p in points) for axis in "xyz"],
+            "max": [max(getattr(p, axis) for p in points) for axis in "xyz"],
+        },
+    )
     TopicMapPoint.no_workspace_objects.bulk_create(points, batch_size=seed.batch)
-    return len(points)
-
-
-def clear_map_priors(seed, lens: str) -> None:
-    """Takes out the starting positions the layout did not replace."""
-    TopicMapPoint._base_manager.filter(
-        project_id=seed.project.id, lens=lens, layout_version=PRIOR_VERSION
-    ).delete()
-
-
-def mark_recent_map_points(seed, lens: str, version) -> int:
-    """Draws the units read in about the last hour hollow, as the 10-minute
-    placer leaves them after the nightly layout: the layout is dated just
-    before the newest units (at most ``RECENT_SHARE`` of the grouping's
-    units, read in the last ``RECENT_WINDOW``) and only those are flagged
-    placed. Returns how many."""
-    if not version:
-        return 0
-    rows = sorted(
-        ((row[3], row[1]) for row in seed.map_rows if lens in row[4]),
-        key=lambda pair: pair[0],
-        reverse=True,
-    )
-    since = seed.timeline.end - RECENT_WINDOW
-    newest = [
-        pair for pair in rows[: int(len(rows) * RECENT_SHARE)] if pair[0] >= since
-    ]
-    points = TopicMapPoint.no_workspace_objects.filter(
-        project_id=seed.project.id, lens=lens, layout_version=version
-    )
-    points.update(placed=False)
-    if not newest:
-        return 0
-    points.filter(fact_id__in=[fact_pk for _, fact_pk in newest]).update(placed=True)
-    TopicMapLayout.no_workspace_objects.filter(
-        project_id=seed.project.id, lens=lens, layout_version=version
-    ).update(computed_at=newest[-1][0] - timedelta(seconds=1))
-    return len(newest)
+    return len(points), len(hollow)
 
 
 def _end(value) -> datetime:
