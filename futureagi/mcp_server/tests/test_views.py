@@ -246,7 +246,7 @@ class TestMCPToolCallRedaction:
         assert record.request_params["vapi_public_key"] == "[Filtered]"
         stored = json.dumps(record.request_params) + record.error_message
         assert VAPI_PUBLIC_KEY not in stored
-        assert VAPI_PUBLIC_KEY not in json.dumps(response.data)
+        assert VAPI_PUBLIC_KEY not in json.dumps(response.data, default=str)
 
 
 class TestMCPToolListView:
