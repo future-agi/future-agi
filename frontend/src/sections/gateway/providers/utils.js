@@ -4,6 +4,8 @@ export const DEFAULT_API_PATH_PREFIX = "/v1";
 // endpoint). The gateway also accepts "typesafe" for it.
 export const SYSTEMONE_API_FORMAT = "systemone";
 
+export const DEEPGRAM_API_FORMAT = "deepgram";
+
 export function normalizeApiFormat(apiFormat) {
   return apiFormat === "typesafe" ? SYSTEMONE_API_FORMAT : apiFormat;
 }
@@ -18,6 +20,23 @@ export function apiFormatLabel(apiFormat) {
   return isSystemOneFormat(apiFormat)
     ? "System One (decision models)"
     : apiFormat;
+}
+
+const API_FORMAT_DISPLAY_NAMES = {
+  openai: "OpenAI",
+  anthropic: "Anthropic",
+  cohere: "Cohere",
+  google: "Google",
+  gemini: "Gemini",
+  azure: "Azure",
+  bedrock: "Bedrock",
+  [DEEPGRAM_API_FORMAT]: "Deepgram",
+};
+
+// The name a person reads for an API format ("Google", not "google"). Unknown
+// formats fall back to apiFormatLabel so nothing is hidden.
+export function apiFormatDisplayName(apiFormat) {
+  return API_FORMAT_DISPLAY_NAMES[apiFormat] ?? apiFormatLabel(apiFormat);
 }
 
 export function getApiPathPrefix(config) {

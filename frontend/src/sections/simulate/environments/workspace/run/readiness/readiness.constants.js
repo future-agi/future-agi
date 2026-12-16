@@ -91,6 +91,11 @@ export const READY_TO_RUN_COPY = {
     willRunOf: (n, of) => `${n} of ${of} will run`,
     allWillRun: (n) => `All ${n} will run`,
   },
+  // Verdict when running is 0 but Run still acts on unproved scenarios via selection.next.
+  nextVerdict: {
+    validate_first: { title: "Run will validate first", role: "info" },
+    run_unvalidated: { title: "Will run unvalidated", role: "warning" },
+  },
   // After the verdict, in grey: what's still to know about the check.
   verdictRest: {
     failed: "the last check failed",
@@ -200,12 +205,24 @@ export const RUN_PLAN_COPY = {
   addEvaluation: "Add evaluation",
   noEvaluations: "None added",
   evaluationsTip: "The scenarios' own checks always run.",
+  evaluationsSuggestedTip:
+    "Dashed ones are suggested for this environment and score the run only if you add them. The scenarios' own checks always run.",
+  suggestedTip: (description) =>
+    description
+      ? `Suggested for this environment · ${description}`
+      : "Suggested for this environment",
+  addSuggested: (name) => `Add ${name}`,
+  addSuggestedFailed: "Couldn’t save the evaluation. Try again.",
   participantsLabel: "Participants",
   participants: (agent, n) =>
     `${agent || "The agent"} + ${n} ${n === 1 ? "worker" : "workers"}`,
   viewWorkers: "View workers",
-  seedLabel: "Seed",
-  seedDetail: "The same seed draws the same personas and variations again",
+  seedLabel: "Random seed",
+  seedHelper:
+    "Use the same number to get the same variations in every run. Leave empty for new variations each time.",
+  seedInfoLabel: "About the random seed",
+  seedDetail:
+    "Runs with seed 42 start every scenario from the same world data, so results can be compared fairly. Replies from the agent and the simulated user can still differ.",
   seedNew: "New",
   cantRunYet: "Can't be run yet",
   waiting: "Checking…",

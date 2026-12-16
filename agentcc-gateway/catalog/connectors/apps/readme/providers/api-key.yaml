@@ -1,0 +1,67 @@
+# ReadMe's hosted MCP server for managing a project, with the project API key
+# as a bearer token. The reader-facing MCP server a project can turn on is a
+# different server and is not this record.
+# Pages cited (saved bytes):
+#   https://docs.readme.com/main/docs/readme-mcp.md  sha256 9e10eeff27f550fb5b1d459d937f3caed25d22c6d2c7ec9abefd91fd3a438c00  (2026-11-21)
+schema: "connector-manifest/v1#provider"
+app: readme
+id: api-key
+version: 1.1.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://docs.readme.com/mcp
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent]
+auth:
+  kind: api_key
+  credentialParts:
+    - in: header
+      name: Authorization
+      prefix: "Bearer "
+      secret: true
+      label: ReadMe project API key
+      help: "A key from the API Keys settings of one ReadMe project. Each key works with exactly one project, so connect once per project."
+      helpUrl: https://docs.readme.com/main/docs/readme-mcp.md
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://docs.readme.com/main/docs/readme-mcp.md
+    fetchedAt: 2026-11-21
+  - fact: auth.kind
+    url: https://docs.readme.com/main/docs/readme-mcp.md
+    fetchedAt: 2026-11-21
+  - fact: auth.credentialParts
+    url: https://docs.readme.com/main/docs/readme-mcp.md
+    fetchedAt: 2026-11-21
+  - fact: x-gateway.proxy.baseUrl
+    url: https://docs.readme.com/main/reference/getapikeys.md
+    fetchedAt: 2026-11-21
+  - fact: auth.credentialParts
+    url: https://docs.readme.com/main/reference/intro/authentication.md
+    fetchedAt: 2026-11-21
+  - fact: x-gateway.proxy.allowedMethods
+    url: https://docs.readme.com/main/reference/getapikeys.md
+    fetchedAt: 2026-11-21
+  - fact: x-gateway.proxy.allowedMethods
+    url: https://docs.readme.com/main/reference/createapikey.md
+    fetchedAt: 2026-11-21
+  - fact: x-gateway.proxy.allowedMethods
+    url: https://docs.readme.com/main/reference/updateapikey.md
+    fetchedAt: 2026-11-21
+  - fact: x-gateway.proxy.allowedMethods
+    url: https://docs.readme.com/main/reference/deleteapikey.md
+    fetchedAt: 2026-11-21
+# Raw API proxy: https://api.readme.com/v2 with the record's existing credential placed as the vendor's REST docs give it.
+# Evidence: https://docs.readme.com/main/reference/intro/authentication.md (fetchedAt 2026-11-21). This declaration does not change how the connection authenticates.
+x-gateway:
+  proxy:
+    baseUrl: https://api.readme.com/v2
+    allowedMethods: [GET, POST, PATCH, DELETE]

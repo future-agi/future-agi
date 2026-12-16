@@ -76,11 +76,18 @@ vi.mock("src/api/simulate-environments/sourceImports", () => ({
   }),
 }));
 vi.mock("../../sources/SourceReviewPanel", () => ({
-  default: function Panel({ onAcceptable }) {
+  default: function Panel({ onAcceptable, onApplying }) {
     useEffect(() => {
       onAcceptable(acceptable);
     }, [onAcceptable]);
-    return <div>Source details</div>;
+    return (
+      <div>
+        Source details
+        <button type="button" onClick={() => onApplying(true, 3)}>
+          Apply fixes in the panel
+        </button>
+      </div>
+    );
   },
 }));
 vi.mock("../../../hooks/useSimulationAccess", () => ({
@@ -96,6 +103,7 @@ const approveButton = () =>
   screen.getByRole("button", { name: REVIEW_COPY.approve });
 
 beforeEach(() => {
+  window.sessionStorage.clear();
   approve.mutate.mockClear();
   retry.mutate.mockClear();
   remove.mutate.mockClear();
@@ -110,14 +118,46 @@ beforeEach(() => {
 });
 
 describe("DesignReviewStage with sources", () => {
-  it("lists the files under Sources, below the Brief", () => {
+  it("lists the files under Sources, below the Brief, and keeps them listed beside the source details", () => {
     render(<DesignReviewStage envId="e1" sources={sources} />);
     expect(
       screen.getByText(REVIEW_COPY.sourcesWithFiles(items.length)),
     ).toBeInTheDocument();
     expect(screen.getAllByText(REVIEW_COPY.sources.label)).toHaveLength(2);
-    expect(screen.queryByText(REVIEW_COPY.sources.read)).toBeNull();
+    expect(screen.getByText("guest-policy.pdf")).toBeInTheDocument();
+    expect(screen.getByText(REVIEW_COPY.sources.read)).toBeInTheDocument();
     expect(screen.getByText("Source details")).toBeInTheDocument();
+  });
+
+  it("says Applying, not Reading, while an Apply reads the files again, and drops it once they are read", () => {
+    sourceReview = { ...sourceReview, revision: 3 };
+    const { rerender } = render(
+      <DesignReviewStage envId="e1" sources={sources} />,
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Apply fixes in the panel" }),
+    );
+    sourceReview = { state: "reading", revision: 3, preview: {} };
+    rerender(<DesignReviewStage envId="e1" sources={sources} />);
+    expect(screen.getByText(REVIEW_COPY.sources.applying)).toBeInTheDocument();
+    expect(screen.queryByText(REVIEW_COPY.sources.reading)).toBeNull();
+    expect(screen.getByText(/Applying source changes/i)).toBeInTheDocument();
+    expect(approveButton()).toBeDisabled();
+    expect(approveButton().parentElement).toHaveAttribute(
+      "aria-label",
+      REVIEW_COPY.approveBlocked.applyingSources,
+    );
+
+    sourceReview = {
+      state: "ready",
+      revision: 4,
+      draft_digest: acceptBody.expected_draft_digest,
+      preview: { sources: [readPolicy], diagnostics: [] },
+    };
+    rerender(<DesignReviewStage envId="e1" sources={sources} />);
+    expect(screen.queryByText(REVIEW_COPY.sources.applying)).toBeNull();
+    expect(screen.getByText(REVIEW_COPY.sources.read)).toBeInTheDocument();
+    expect(approveButton()).toBeEnabled();
   });
 
   it("approves the design and the sources with one button", () => {
@@ -203,6 +243,127 @@ describe("DesignReviewStage with sources", () => {
     );
   });
 
+  it("shows a specific failure reason on the source row and offers Try again + Remove even when draft_digest is present", () => {
+    const policyItems = [
+      {
+        key: `document:${DOC}`,
+        kind: "document",
+        name: "guest-policy.pdf",
+        purpose: "policy",
+      },
+    ];
+    sourceReview = {
+      state: "needs_repair",
+      draft_digest: "sha256:partial",
+      preview: {
+        sources: [readPolicy],
+        diagnostics: [
+          {
+            code: "source_no_extractable_text",
+            severity: "blocking",
+            span: { source_id: readPolicy.pin.source_id },
+            message:
+              "This PDF has no extractable text (it may be scanned images).",
+          },
+        ],
+      },
+    };
+    acceptable = { state: "needs_repair", ready: false, body: null };
+    render(
+      <DesignReviewStage
+        envId="e1"
+        sources={{ reviewId: "review-1", items: policyItems }}
+      />,
+    );
+    expect(
+      screen.getByText(
+        "This PDF has no extractable text (it may be scanned images).",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText("Review the file and prepare it again."),
+    ).toBeNull();
+    expect(
+      screen.getByText(
+        /1 rule from the agent \(policy rules not included\) · 1 use case/i,
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: REVIEW_COPY.sources.tryAgain }),
+    ).toBeEnabled();
+    expect(
+      screen.getByRole("button", {
+        name: REVIEW_COPY.sources.removeNamed("guest-policy.pdf"),
+      }),
+    ).toBeEnabled();
+    expect(approveButton()).toBeDisabled();
+  });
+
+  it("says policy rules are pending while reading and shows policy rule count without reload once read", () => {
+    const policyItems = [
+      {
+        key: `document:${DOC}`,
+        kind: "document",
+        name: "guest-policy.pdf",
+        purpose: "policy",
+      },
+    ];
+    const policySources = { reviewId: "review-1", items: policyItems };
+    sourceReview = { state: "reading", preview: {} };
+    acceptable = null;
+    const { rerender } = render(
+      <DesignReviewStage envId="e1" sources={policySources} />,
+    );
+    expect(
+      screen.getByText(/1 rule from the agent \(policy rules pending\)/i),
+    ).toBeInTheDocument();
+    expect(approveButton()).toBeDisabled();
+
+    sourceReview = {
+      state: "ready",
+      draft_digest: acceptBody.expected_draft_digest,
+      preview: {
+        sources: [
+          {
+            ...readPolicy,
+            statements: [
+              { statement_id: "s1", text: "Always verify ID.", page: 1 },
+              { statement_id: "s2", text: "Never refund cash.", page: 1 },
+            ],
+          },
+        ],
+        proposals: {
+          policy_rules: [
+            {
+              rule_id: "pr1",
+              statement_id: "s1",
+              status: "supported",
+              title: "Always verify ID.",
+            },
+            {
+              rule_id: "pr2",
+              statement_id: "s2",
+              status: "supported",
+              title: "Never refund cash.",
+            },
+          ],
+        },
+        diagnostics: [],
+      },
+    };
+    acceptable = {
+      state: "ready",
+      ready: true,
+      policyRuleCount: 2,
+      body: acceptBody,
+    };
+    rerender(<DesignReviewStage envId="e1" sources={policySources} />);
+    expect(
+      screen.getByText(/1 agent rule · 2 policy rules · 1 use case/i),
+    ).toBeInTheDocument();
+    expect(approveButton()).toBeEnabled();
+  });
+
   it("opens the source details with Retry when the source review can't be loaded, never Reading", () => {
     sourceReview = undefined;
     sourceLoadFailed = true;
@@ -240,7 +401,18 @@ describe("DesignReviewStage with sources", () => {
     expect(approveButton()).toBeDisabled();
     expect(approveButton().parentElement).toHaveAttribute(
       "aria-label",
-      REVIEW_COPY.approveBlocked.sourceChoices,
+      REVIEW_COPY.approveBlocked.loadingSources,
+    );
+  });
+
+  it("shows the source acceptance refusal at the top when the design reopens", () => {
+    sourceReview = {
+      ...sourceReview,
+      acceptance_error: "source_privacy_unresolved",
+    };
+    render(<DesignReviewStage envId="e1" sources={sources} />);
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Personal data needs review before this file can be used.",
     );
   });
 

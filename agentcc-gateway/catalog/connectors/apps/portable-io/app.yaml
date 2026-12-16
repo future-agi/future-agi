@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "portable-io"
+version: "1.0.0"
+name: "Portable"
+description: "Long-tail ELT connector library syncing niche business SaaS tools to warehouses."
+vendor:
+  name: "Portable"
+  domains:
+    - "portable.io"
+eeCategory: "data"
+group: "other"
+categories:
+  - "elt"
+  - "data-pipelines"
+  - "long-tail-etl"
+tags:
+  - "portable"
+  - "elt"
+  - "connectors"
+  - "sync"
+docsUrl: "https://portable.io/docs"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://portable.io/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

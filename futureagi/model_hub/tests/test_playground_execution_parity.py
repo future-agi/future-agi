@@ -22,6 +22,10 @@ def preview(monkeypatch):
         playground, "_get_accessible_eval_template", Mock(return_value=template)
     )
     monkeypatch.setattr("tfc.ee_gates.ee_model_gate_for_template", lambda *_: None)
+    monkeypatch.setattr(
+        "model_hub.services.knowledge_base_scope.validate_scoped_knowledge_bases",
+        lambda *args, **kwargs: None,
+    )
 
     def post(**fields):
         request = APIRequestFactory().post(
@@ -77,6 +81,9 @@ def test_post_passes_workspace_and_all_contexts_and_returns_feedback_log_id(prev
         workspace=preview.workspace,
         input_data_types={"input": "text"},
         **contexts,
+        use_working_copy=False,
+        resolved_version=None,
+        playground_call_id=None,
     )
 
 
