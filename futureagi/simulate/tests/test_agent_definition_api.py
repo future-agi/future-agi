@@ -197,7 +197,9 @@ class TestListAgentDefinitions:
         self, auth_client, organization
     ):
         from datetime import timedelta
+
         from django.utils import timezone
+
         from simulate.models import AgentDefinition
 
         base_time = timezone.now() - timedelta(hours=4)
