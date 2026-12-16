@@ -861,3 +861,105 @@ def test_gateway_exit_78_tool_not_bound_renders_public_failure_and_summary(
     assert summary is not None
     assert summary["owner"] == "agent_code"
     assert "Supported agents" in summary["action_hint"]
+
+
+def test_agent_preflight_failed_exposes_derived_attribution():
+    from simulate.services.harness_agent_versions import (
+        preflight_failure_attribution,
+        refuse_rejected_values,
+    )
+
+    assert (
+        preflight_failure_attribution({"error": None, "missing": ["OPENAI_API_KEY"]})
+        == "user_actionable"
+    )
+    assert (
+        preflight_failure_attribution({"error": "preflight_error"})
+        == "platform_internal"
+    )
+    assert preflight_failure_attribution(None) == "user_actionable"
+
+    runtime = SimpleNamespace(agent_version_id=uuid4())
+    with (
+        patch(
+            "simulate.services.harness_agent_versions.stored_version_values",
+            return_value={},
+        ),
+        patch(
+            "simulate.services.harness_agent_versions.rejected_value_names",
+            return_value=["OPENAI_API_KEY"],
+        ),
+        patch(
+            "simulate.services.harness_agent_versions.version_definition_id",
+            return_value=str(uuid4()),
+        ),
+    ):
+        with pytest.raises(HostedHarnessError) as exc_info:
+            refuse_rejected_values(runtime)
+
+    body = exc_info.value.as_dict()
+    assert exc_info.value.status_code == 422
+    assert body["error"] == "agent_preflight_failed"
+    assert body["attribution"] == "user_actionable"
+
+
+@pytest.mark.parametrize(
+    ("run_preflight_side_effect", "expected_attribution"),
+    [
+        (
+            (
+                False,
+                {
+                    "missing": ["OPENAI_API_KEY"],
+                    "invalid": [],
+                    "rejected": [],
+                    "checks": [],
+                    "error": None,
+                },
+            ),
+            "user_actionable",
+        ),
+        (RuntimeError("boom"), "platform_internal"),
+    ],
+)
+def test_creation_preflight_failure_includes_attribution(
+    organization, workspace, run_preflight_side_effect, expected_attribution
+):
+    from simulate.services.harness_agent_versions import check_creation_credentials
+
+    submitted = SimpleNamespace(
+        secret_set=SimpleNamespace(env={}),
+        provider_secrets={},
+    )
+    payload = {
+        "source": {"kind": "archive", "archive_artifact_id": "src-1"},
+        "agent": {"connector": "chat", "config": {}, "secret_refs": {}},
+    }
+    patch_kw = (
+        {"side_effect": run_preflight_side_effect}
+        if isinstance(run_preflight_side_effect, Exception)
+        else {"return_value": run_preflight_side_effect}
+    )
+    with (
+        patch(
+            "simulate.services.harness_provider._scan_required_env_spec",
+            return_value=([], []),
+        ),
+        patch(
+            "simulate.services.harness_agent_versions._run_preflight",
+            **patch_kw,
+        ),
+    ):
+        with pytest.raises(HostedHarnessError) as exc_info:
+            check_creation_credentials(
+                organization,
+                payload,
+                submitted,
+                ([], [], 1, ["OPENAI_API_KEY"], [], []),
+                workspace=workspace,
+            )
+
+    body = exc_info.value.as_dict()
+    assert exc_info.value.status_code == 422
+    assert body["error"] == "agent_preflight_failed"
+    assert body["attribution"] == expected_attribution

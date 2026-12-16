@@ -609,9 +609,6 @@ def _normalize_discovered_model_name(
     return cleaned
 
 
-AUTHORITATIVE_DISCOVERY_MIN_MODELS = 10
-
-
 def _active_model_hub_native_keys(
     organization_id: Any, workspace_id: Any = None
 ) -> list[Any]:
@@ -661,9 +658,11 @@ def get_discovered_models_snapshot(
     Gateway credentials and Model Hub native keys.
 
     A provider is marked authoritative (superseding stale bundled entries for
-    that provider) when a credential explicitly sets
-    ``models_catalog_authoritative=True`` or carries a full synced catalog
-    (>= ``AUTHORITATIVE_DISCOVERY_MIN_MODELS`` valid discovered IDs).
+    that provider) only when a credential explicitly sets
+    ``models_catalog_authoritative=True`` (on the row or in its
+    ``extra_config``) and adds at least one valid discovered ID. The number of
+    saved IDs alone never makes a provider authoritative: a hand-entered list
+    is a selection, not the provider's full catalog.
     """
     rows = _active_gateway_credentials(organization_id, workspace_id=workspace_id)
     native_rows = _active_model_hub_native_keys(
@@ -752,9 +751,7 @@ def get_discovered_models_snapshot(
         provider_counts[mh_provider] = (
             provider_counts.get(mh_provider, 0) + added_for_cred
         )
-        if (explicit_auth and added_for_cred > 0) or (
-            provider_counts[mh_provider] >= AUTHORITATIVE_DISCOVERY_MIN_MODELS
-        ):
+        if explicit_auth and added_for_cred > 0:
             authoritative_providers.add(mh_provider)
 
     for cred in rows:
@@ -762,7 +759,14 @@ def get_discovered_models_snapshot(
         mh_provider = _GATEWAY_PRIMARY_DISCOVERY_PROVIDER.get(gw_name)
         models_list = getattr(cred, "models_list", None)
         if mh_provider and isinstance(models_list, list):
-            explicit_auth = bool(getattr(cred, "models_catalog_authoritative", False))
+            extra_cfg = getattr(cred, "extra_config", None)
+            explicit_auth = bool(
+                getattr(cred, "models_catalog_authoritative", False)
+                or (
+                    isinstance(extra_cfg, dict)
+                    and extra_cfg.get("models_catalog_authoritative", False)
+                )
+            )
             _collect(mh_provider, models_list, explicit_auth)
 
     for native in native_rows:

@@ -306,6 +306,7 @@ from model_hub.utils.eval_reasons import (
     get_explanation_summary,
 )
 from model_hub.utils.eval_result_columns import infer_eval_result_column_data_type
+from model_hub.utils.eval_template_visibility import visible_eval_template_ids
 from model_hub.utils.evals import (
     FUNCTION_CONFIG_EVALS,
     NOT_UI_EVALS,
@@ -1960,6 +1961,16 @@ class ColumnConfigView(APIView):
     )
     def get(self, request, column_id):
         column = get_object_or_404(_request_column_queryset(request), id=column_id)
+        organization = (
+            getattr(request, "organization", None) or request.user.organization
+        )
+        organization_id = getattr(organization, "id", None)
+        workspace = getattr(request, "workspace", None)
+        has_global_access = bool(
+            organization is not None
+            and hasattr(request.user, "has_global_workspace_access")
+            and request.user.has_global_workspace_access(organization)
+        )
 
         if column.source == SourceChoices.EXPERIMENT.value:
             config = self.get_experiment_config(column)
@@ -1968,21 +1979,65 @@ class ColumnConfigView(APIView):
         elif column.source == SourceChoices.RUN_PROMPT.value:
             config = self.get_run_prompt_config(column)
         elif column.source == SourceChoices.EVALUATION.value:
-            config = self.get_evaluation_config(column)
+            config = self.get_evaluation_config(
+                column,
+                organization_id=organization_id,
+                workspace=workspace,
+                has_global_workspace_access=has_global_access,
+            )
         elif column.source == SourceChoices.EXPERIMENT_EVALUATION.value:
-            config = self.get_experiment_evaluation_config(column)
+            config = self.get_experiment_evaluation_config(
+                column,
+                organization_id=organization_id,
+                workspace=workspace,
+                has_global_workspace_access=has_global_access,
+            )
         elif column.source == SourceChoices.OPTIMISATION_EVALUATION.value:
-            config = self.get_optimisation_evaluation_config(column)
+            config = self.get_optimisation_evaluation_config(
+                column,
+                organization_id=organization_id,
+                workspace=workspace,
+                has_global_workspace_access=has_global_access,
+            )
         else:
             return self._gm.bad_request("Invalid source")
         return self._gm.success_response(config)
 
-    def get_optimisation_evaluation_config(self, column):
+    @staticmethod
+    def _hide_unreadable_template(
+        config,
+        evaluation,
+        organization_id,
+        workspace,
+        *,
+        has_global_workspace_access=False,
+    ):
+        """Drop template config, description, and metric config unless readable."""
+        visible_ids = visible_eval_template_ids(
+            [evaluation.template_id],
+            organization_id,
+            workspace,
+            has_global_workspace_access=has_global_workspace_access,
+        )
+        if str(evaluation.template_id) not in visible_ids:
+            config.pop("template_config", None)
+            config.pop("config", None)
+            config["description"] = None
+        return config
+
+    def get_optimisation_evaluation_config(
+        self,
+        column,
+        *,
+        organization_id=None,
+        workspace=None,
+        has_global_workspace_access=False,
+    ):
         evaluation_id = column.source_id.split("-sourceid-")[1]
         optimisation_id = column.source_id.split("-sourceid-")[0]
         optimisation = get_object_or_404(OptimizationDataset, id=optimisation_id)
         evaluation = get_object_or_404(UserEvalMetric, id=evaluation_id)
-        return {
+        config = {
             "name": column.name,
             "template": evaluation.template.id,
             "template_config": evaluation.template.config,
@@ -1992,6 +2047,13 @@ class ColumnConfigView(APIView):
             "optimisation_name": optimisation.name,
             "optimisation_config": optimisation.model_config,
         }
+        return self._hide_unreadable_template(
+            config,
+            evaluation,
+            organization_id,
+            workspace,
+            has_global_workspace_access=has_global_workspace_access,
+        )
 
     def get_experiment_config(self, column):
         experiment = get_object_or_404(ExperimentsTable, id=column.source_id)
@@ -2039,9 +2101,16 @@ class ColumnConfigView(APIView):
             "tools": tool_names,
         }
 
-    def get_evaluation_config(self, column):
+    def get_evaluation_config(
+        self,
+        column,
+        *,
+        organization_id=None,
+        workspace=None,
+        has_global_workspace_access=False,
+    ):
         evaluation = get_object_or_404(UserEvalMetric, id=column.source_id)
-        return {
+        config = {
             "name": column.name,
             "template": evaluation.template.id,
             "template_config": evaluation.template.config,
@@ -2049,13 +2118,27 @@ class ColumnConfigView(APIView):
             "config": evaluation.config,
             "status": evaluation.status,
         }
+        return self._hide_unreadable_template(
+            config,
+            evaluation,
+            organization_id,
+            workspace,
+            has_global_workspace_access=has_global_workspace_access,
+        )
 
-    def get_experiment_evaluation_config(self, column):
+    def get_experiment_evaluation_config(
+        self,
+        column,
+        *,
+        organization_id=None,
+        workspace=None,
+        has_global_workspace_access=False,
+    ):
         evaluation_id = column.source_id.split("-sourceid-")[1]
         experiment_id = column.source_id.split("-sourceid-")[0]
         evaluation = get_object_or_404(UserEvalMetric, id=evaluation_id)
         experiment_dataset = get_object_or_404(ExperimentDatasetTable, id=experiment_id)
-        return {
+        config = {
             "name": column.name,
             "template": evaluation.template.id,
             "template_config": evaluation.template.config,
@@ -2065,6 +2148,13 @@ class ColumnConfigView(APIView):
             "experiment_dataset": experiment_dataset.name,
             "experiment_dataset_config": experiment_dataset.prompt_config,
         }
+        return self._hide_unreadable_template(
+            config,
+            evaluation,
+            organization_id,
+            workspace,
+            has_global_workspace_access=has_global_workspace_access,
+        )
 
 
 class GetDatasetsView(APIView):
@@ -6059,6 +6149,7 @@ class AddDataRowsView(APIView):
                                         cell_data.get("value", ""),
                                         bucket_name="fi-customer-data-dev",
                                         object_key=f"audio/{dataset_id}/{uuid.uuid4()}",
+                                        org_id=dataset.organization_id,
                                     )
                                     value_infos: dict[str, Any] = {}
                                     column_metadata = {
@@ -6762,7 +6853,8 @@ class UpdateCellValueView(APIView):
                                 if new_value == cell.value
                                 else None
                             ),
-                            org_id=dataset_org_id,
+                            org_id=dataset_org_id
+                            or getattr(cell.dataset, "organization_id", None),
                         )
                         value_infos = (
                             json.loads(cell.value_infos) if cell.value_infos else {}
@@ -7795,7 +7887,8 @@ class DatatypeConverter:
                     if hasattr(cell, "column_metadata")
                     else None
                 ),
-                org_id=self._resolve_organization_id(),
+                org_id=getattr(cell.dataset, "organization_id", None)
+                or self._resolve_organization_id(),
             )
             return audio_url, {}
         except Exception as e:
