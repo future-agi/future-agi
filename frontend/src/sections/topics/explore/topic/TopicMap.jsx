@@ -63,8 +63,12 @@ export default function TopicMap({
   const spp = meta.sessions_per_point ?? 1;
   let dot = `Each dot is a ${one}`;
   if (spp > 1) dot = `Each dot ≈ ${formatCount(spp)} ${many}`;
+  // Drawn when the topic has dots this week (the map's first window).
+  const recent = new Set(model.days.slice(-model.window));
   const drawn = model.groups.some(
-    (g) => g.topic.topic_id === topicId || g.topic.id === topicId,
+    (g) =>
+      (g.topic.topic_id === topicId || g.topic.id === topicId) &&
+      g.points.some((p) => recent.has(p.day)),
   );
   if (!read.isLoading && !drawn && !sorting && meta.state === "ok") return null;
   return (

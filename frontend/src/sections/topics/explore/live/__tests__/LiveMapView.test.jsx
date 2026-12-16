@@ -1,6 +1,7 @@
 import React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -906,6 +907,83 @@ describe("a group's panel and a selection", () => {
       within(bar).getByRole("button", { name: "Ask about these" }),
     );
     expect(onNavigate.mock.calls[0][0]).toContain("/ask?new=1");
+  });
+});
+
+describe("the map's days", () => {
+  it("draws the last week on a 14-day track and moves it a day", () => {
+    view();
+    const track = screen.getByRole("slider", { name: "Week shown" });
+    expect(track).toHaveAttribute("aria-valuetext", "Dec 8 – Dec 14");
+    fireEvent.keyDown(track, { key: "ArrowLeft" });
+    expect(track).toHaveAttribute("aria-valuetext", "Dec 7 – Dec 13");
+    // Off the default week, the day it ends on shows in bold.
+    expect(screen.getByText("Dec 13")).toBeInTheDocument();
+  });
+
+  it("plays the 14 days a day at a time from the first week", () => {
+    vi.useFakeTimers();
+    view();
+    fireEvent.click(screen.getByRole("button", { name: "Play the 14 days" }));
+    const track = screen.getByRole("slider", { name: "Week shown" });
+    expect(track).toHaveAttribute("aria-valuenow", "0");
+    act(() => {
+      vi.advanceTimersByTime(700);
+    });
+    expect(track).toHaveAttribute("aria-valuenow", "1");
+    fireEvent.click(screen.getByRole("button", { name: "Pause" }));
+    act(() => {
+      vi.advanceTimersByTime(1400);
+    });
+    expect(track).toHaveAttribute("aria-valuenow", "1");
+    vi.useRealTimers();
+  });
+
+  it("compares with last week: rings, a Before row and what grew", () => {
+    view();
+    fireEvent.click(screen.getByLabelText("Compare"));
+    expect(screen.getByText("Before")).toBeInTheDocument();
+    // Refunds: 12,480 this week against 50 last week.
+    expect(
+      screen.getByRole("button", {
+        name: "Refunds, 12,480 sessions, Grew +24860%",
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it("fades the dots the hub's filters leave out, where they sit", () => {
+    const filtered = semanticCloud(
+      {
+        ...payload,
+        points: payload.points.map((p, i) =>
+          i % 2 ? { ...p, matches: false } : p,
+        ),
+      },
+      7,
+    );
+    const { container } = render(
+      <ThemeProvider theme={theme}>
+        <MapView
+          model={filtered}
+          shown={filtered.groups.map((g) => g.topic)}
+          onOpenTopic={vi.fn()}
+        />
+      </ThemeProvider>,
+    );
+    expect(filtered.faded.get("Promo code")).toHaveLength(5);
+    expect(container.querySelector('path[opacity="0.12"]')).not.toBeNull();
+  });
+
+  it("gives a topic page's map a range pill in place of the track", () => {
+    view({ size: "topic", topicId: "Refunds" });
+    expect(screen.queryByRole("slider", { name: "Week shown" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Dec 8 – Dec 14" }));
+    const menu = screen.getByRole("menu", { name: "Days shown" });
+    expect(
+      within(menu)
+        .getAllByRole("menuitem")
+        .map((item) => item.firstChild.textContent),
+    ).toEqual(["This week", "Last week", "Last 14 days"]);
   });
 });
 

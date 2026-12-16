@@ -261,6 +261,9 @@ export default function ConversationPlot({
   focusTopic = null,
   moves = null,
   bright = null,
+  extras = null,
+  fade = null,
+  compare = false,
   children = null,
 }) {
   const theme = useTheme();
@@ -302,9 +305,17 @@ export default function ConversationPlot({
           projectGroup({ ...group, points }, project),
           spread,
         );
-        return [spatial ? { ...shown, rings: lobeRings(shown) } : shown];
+        if (!spatial) return [shown];
+        // Dots drawn besides: faded (left out by a filter) or last week's.
+        const more = extras?.get(group.topic.id) ?? [];
+        const extra = more.length
+          ? projectGroup({ ...group, points: more }, project).points
+          : [];
+        const faded = extra.filter((p) => p.look === "faded").length;
+        const match = points.length / (points.length + faded);
+        return [{ ...shown, rings: lobeRings(shown), extra, match }];
       }),
-    [world, visible, project, spread, spatial],
+    [world, visible, project, spread, spatial, extras],
   );
   const { drawn: projected, motion } = useRegrouping(target, grouping);
   view.current = { camera, width, height, projected };
@@ -359,6 +370,7 @@ export default function ConversationPlot({
       focusLobe,
       width,
       height,
+      compare,
     }).map((c) => ({ ...c, remember: plain && c.remember }));
     for (const ring of moving) {
       const name = `Moving into ${ring.into.name}`;
@@ -397,6 +409,7 @@ export default function ConversationPlot({
     size,
     focusTopic,
     moving,
+    compare,
   ]);
   // The pinned dot: the one a panel row points at, in any group.
   const crosshair = pinned
@@ -565,7 +578,7 @@ export default function ConversationPlot({
     // Selected dots, or the failing part being read, stay bright; the hub's
     // filters fade the dots they leave out, in place.
     if (bright && !bright.has(p.id)) return 0.12;
-    if (p.matches === false) return 0.12;
+    if (fade && p.day === fade.day) return 0.85 * fade.progress;
     // A topic page fades the nearby topics around its own.
     if (focusTopic && p.source?.id !== focusTopic) return 0.3;
     if (p.entering && motion) return 0.85 * motion.progress;
@@ -576,9 +589,14 @@ export default function ConversationPlot({
     if (target && scale?.id === "topic") return groupColor(target);
     return scale?.colorOf(p, group) ?? color;
   };
+  // A group most of whose dots a filter leaves out keeps a dim label.
+  const lowMatch = new Set(
+    projected.filter((g) => g.match < 0.5).map((g) => g.topic.id),
+  );
   const dimmed = (label) =>
     (Boolean(selected) && label.owner !== selected) ||
-    (Boolean(focusTopic) && label.kind === "group");
+    (Boolean(focusTopic) && label.kind === "group") ||
+    lowMatch.has(label.owner);
   const dotSize = (group) => Math.max(3, Math.min(7, 4 * group.scale));
   let canvas = spatial
     ? "clamp(370px, 51vh, 610px)"
@@ -772,10 +790,24 @@ export default function ConversationPlot({
                   cy={group.y}
                   r={group.radius}
                   fill={kind === "emerging" ? palette.suggested : color}
-                  fillOpacity={(faded ? 0.03 : focused ? 0.12 : 0.07) * fill}
+                  fillOpacity={
+                    (faded ? 0.03 : focused ? 0.12 : 0.07) *
+                    fill *
+                    Math.max(0.15, group.match ?? 1)
+                  }
                   stroke={stroke}
                   strokeDasharray={dash}
                   strokeWidth={strokeWidth}
+                />
+              )}
+              {group.extra?.length > 0 && (
+                <MapDots
+                  points={group.extra.map((p) =>
+                    p.look === "ghost" ? { ...p, placed: true } : p,
+                  )}
+                  colorOf={(p) => dotColor(p, group, color)}
+                  size={dotSize(group)}
+                  opacityOf={(p) => (p.look === "ghost" ? 0.35 : 0.12)}
                 />
               )}
               {showRings &&
@@ -1055,6 +1087,13 @@ ConversationPlot.propTypes = {
   moves: PropTypes.array,
   // The dots that stay bright (a selection, a failing part); the rest fade.
   bright: PropTypes.instanceOf(Set),
+  // group id → dots drawn besides: {look: "faded"} (left out by a filter)
+  // or {look: "ghost"} (last week, with Compare on).
+  extras: PropTypes.instanceOf(Map),
+  // A day the window moved onto, fading in: {day, progress}.
+  fade: PropTypes.object,
+  // Compare with last week: labels say which groups grew.
+  compare: PropTypes.bool,
   // Drawn over the map: the selection bar.
   children: PropTypes.node,
 };

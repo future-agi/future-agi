@@ -326,9 +326,15 @@ export function semanticCloud(
   basic = false,
   behaviours = [],
 ) {
+  // Every day the server sends is kept (14, both weeks), so the scrubber
+  // can move the week drawn; `days` is the window drawn first, ending on
+  // the last day, and `total` counts the dots in it. Dots the hub's filters
+  // leave out are kept apart (`faded`), to be drawn faded where they sit.
   const dates = payload?.meta?.days ?? [];
-  const keep = dates.slice(-days);
+  const first = new Set(dates.slice(-days));
   const seen = new Set();
+  const faded = new Map();
+  let total = 0;
   const byCluster = new Map();
   const actions = new Map(behaviours.map((item) => [item.id, item.name]));
   const groups = [];
@@ -372,14 +378,18 @@ export function semanticCloud(
       !g ||
       !p.id ||
       seen.has(p.id) ||
-      p.matches === false ||
       ![p.x, p.y, p.z].every(Number.isFinite)
     )
       continue;
     const day = dates[p.day];
-    if (!day || !keep.includes(day)) continue;
+    if (!day) continue;
     seen.add(p.id);
-    g.points.push({
+    let into = g.points;
+    if (p.matches === false) {
+      if (!faded.has(g.topic.id)) faded.set(g.topic.id, []);
+      into = faded.get(g.topic.id);
+    } else if (first.has(day)) total += 1;
+    into.push({
       id: p.id,
       source: g.topic,
       attrs: p.attrs ?? {},
@@ -416,8 +426,10 @@ export function semanticCloud(
   return {
     spatial: true,
     groups: groups.filter((g) => g.points.length),
-    total: seen.size,
-    days: keep,
+    total,
+    days: dates,
+    window: Math.max(1, Math.min(dates.length, days)),
+    faded,
     meta: payload?.meta ?? {},
     lens: payload?.meta?.lens ?? null,
     refreshedAt: payload?.refreshed_at ?? null,

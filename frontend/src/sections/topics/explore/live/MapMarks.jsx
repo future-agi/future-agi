@@ -64,9 +64,12 @@ export function MapLabel({ label, dim, unit, onClick, onHover, selecting }) {
   const since = topic.since ? ` · ${topic.since}` : "";
   const what = kind === "lobe" ? `${name}, failing part` : name;
   const moving = kind === "move";
+  const grew = label.badge ? `, ${label.badge.text}` : "";
   return (
     <ButtonBase
-      aria-label={moving ? name : `${what}, ${formatCount(count)} ${unit}`}
+      aria-label={
+        moving ? name : `${what}, ${formatCount(count)} ${unit}${grew}`
+      }
       aria-pressed={kind === "lobe" ? undefined : Boolean(label.selected)}
       onClick={onClick}
       onMouseEnter={() => onHover(label)}
@@ -134,6 +137,23 @@ export function MapLabel({ label, dim, unit, onClick, onHover, selecting }) {
           sx={{ color: "status.discovery.fg", fontWeight: 500 }}
         >
           New{since}
+        </Typography>
+      )}
+      {label.badge && (
+        <Typography
+          component="span"
+          variant="s3"
+          title={
+            label.badge.up
+              ? "Grew by half or more against last week"
+              : "Smaller because suggested groups were split out of it"
+          }
+          sx={{
+            color: label.badge.up ? "status.danger.fg" : "text.secondary",
+            fontWeight: 500,
+          }}
+        >
+          {label.badge.text}
         </Typography>
       )}
       {whole && (

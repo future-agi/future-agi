@@ -13,6 +13,36 @@ const DAY = new Intl.DateTimeFormat("en-US", {
 export const formatDay = (day) => (day ? DAY.format(new Date(day)) : "");
 export const percent = (x) => `${Math.round(x * 100)}%`;
 
+// The live map's week: the bracket's width, and Play's step.
+export const WEEK = 7;
+
+/** The days a window covers, as people read them: "Nov 25 – Dec 1". */
+export function windowLabel(days, start, length) {
+  const last = days[Math.min(days.length - 1, start + length - 1)];
+  return `${formatDay(days[start])} – ${formatDay(last)}`;
+}
+
+/** Where Play goes next: the week one day on, or null at the end. */
+export function nextWindow(start, dayCount) {
+  return start >= Math.max(0, dayCount - WEEK) ? null : start + 1;
+}
+
+/**
+ * With Compare on, a group that grew by half or more says so, and Other
+ * how much it shrank as suggestions were split out of it.
+ */
+export function compareBadge(topic) {
+  const { size, prevSize } = topic;
+  if (topic.flags?.new || !Number.isFinite(size) || !(prevSize > 0))
+    return null;
+  const change = (size - prevSize) / prevSize;
+  if (topic.kind !== "other" && change >= 0.5)
+    return { text: `Grew +${Math.round(change * 100)}%`, up: true };
+  if (topic.kind === "other" && change <= -0.1)
+    return { text: `−${Math.round(-change * 100)}%`, up: false };
+  return null;
+}
+
 export function failedShare(mix, size) {
   if (!mix || !size) return null;
   return ((mix.unresolved ?? 0) + (mix.escalated ?? 0)) / size;
@@ -178,6 +208,7 @@ export function labelCandidates({
   width,
   height,
   focusTopic,
+  compare = false,
 }) {
   const ranked = projected.filter((g) => g.topic.kind !== "other");
   ranked.sort((a, b) => (b.topic.size ?? 0) - (a.topic.size ?? 0));
@@ -206,7 +237,9 @@ export function labelCandidates({
     const count = groupCount(group, exact);
     const name =
       kind === "behaviour" && topic.shortName ? topic.shortName : topic.name;
-    const extra = labelExtra(topic, count, whole);
+    const badge = compare && exact ? compareBadge(topic) : null;
+    let extra = labelExtra(topic, count, whole);
+    if (badge) extra = `${extra} ${badge.text}`;
     const w = labelWidth(name, extra) + (callout ? 12 : 0);
     // A topic page names its topic's subtopics around it, not the topic.
     if (id === focusTopic) out.push(...subtopicLabels(group));
@@ -219,6 +252,7 @@ export function labelCandidates({
         name,
         count,
         whole,
+        badge,
         selected: id === selected,
         x: group.x,
         y: group.y,

@@ -12,12 +12,14 @@ import {
   Button,
   ButtonBase,
   Chip,
+  FormControlLabel,
   IconButton,
   MenuItem,
   Select,
   Skeleton,
   Slider,
   Stack,
+  Switch,
   ToggleButton,
   ToggleButtonGroup,
   Tooltip,
@@ -75,6 +77,8 @@ import SuggestionPanel from "./live/MapSuggestion";
 import MapTranscript from "./live/MapTranscript";
 import MapGroupPanel from "./live/MapGroupPanel";
 import MapSelectionBar from "./live/MapSelectionBar";
+import MapScrubber from "./live/MapScrubber";
+import { WEEK, nextWindow, windowLabel } from "./live/mapLayers";
 import { PanelFooter } from "./live/MapPanelActions";
 import { useMapHandoffs } from "./live/useMapHandoffs";
 import { joinSelection } from "./live/mapPanelModel";
@@ -747,6 +751,89 @@ export function MapView({
   const fly = useFlight(camera, setCamera);
   useSpin(spatial && spin && is3d, setCamera);
   const index = Math.min(through ?? days.length - 1, days.length - 1);
+  // The live map's window: the days drawn, the hub's period first (ending
+  // on the last day), moved by the scrubber or Play. Compare draws the week
+  // before as faint rings; a day the window moves onto fades in.
+  const firstLen = Math.max(1, Math.min(days.length, model.window ?? 7));
+  const lastDay = days[days.length - 1] ?? "";
+  const [win, setWin] = useState(() => ({
+    start: Math.max(0, days.length - firstLen),
+    len: firstLen,
+  }));
+  const [playing, setPlaying] = useState(false);
+  const [compare, setCompare] = useState(false);
+  const [fadeDay, setFadeDay] = useState(null);
+  const [fadeT, setFadeT] = useState(1);
+  const seenWindow = useRef(`${lastDay}|${firstLen}`);
+  useEffect(() => {
+    const key = `${lastDay}|${firstLen}`;
+    if (seenWindow.current === key) return;
+    seenWindow.current = key;
+    setWin({ start: Math.max(0, days.length - firstLen), len: firstLen });
+    setPlaying(false);
+  }, [lastDay, firstLen, days.length]);
+  const moveWindow = (start, len) => {
+    if (start > win.start && len === win.len)
+      setFadeDay(days[Math.min(days.length - 1, start + len - 1)]);
+    setWin({ start, len });
+  };
+  const play = (on) => {
+    if (!on) {
+      setPlaying(false);
+      return;
+    }
+    const end = Math.max(0, days.length - WEEK);
+    const from = win.len !== WEEK || win.start >= end ? 0 : win.start;
+    setWin({ start: from, len: WEEK });
+    setPlaying(true);
+  };
+  // Play steps the week one day every 700ms until it ends on the last day.
+  useEffect(() => {
+    if (!playing) return undefined;
+    const next = nextWindow(win.start, days.length);
+    if (next == null || win.len !== WEEK) {
+      setPlaying(false);
+      return undefined;
+    }
+    const timer = setTimeout(() => {
+      setFadeDay(days[next + WEEK - 1]);
+      setWin({ start: next, len: WEEK });
+    }, 700);
+    return () => clearTimeout(timer);
+  }, [playing, win, days]);
+  useEffect(() => {
+    if (!fadeDay) return undefined;
+    if (!window.requestAnimationFrame || reducedMotion()) {
+      setFadeT(1);
+      return undefined;
+    }
+    const begin = performance.now();
+    let frame;
+    const step = (now) => {
+      const t = Math.min(1, Math.max(0, (now - begin) / 600));
+      setFadeT(t);
+      if (t < 1) frame = requestAnimationFrame(step);
+    };
+    setFadeT(0);
+    frame = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(frame);
+  }, [fadeDay]);
+  const winDays = useMemo(
+    () => new Set(days.slice(win.start, win.start + win.len)),
+    [days, win],
+  );
+  const ghostDays = useMemo(
+    () =>
+      compare && win.len === WEEK
+        ? new Set(days.slice(Math.max(0, win.start - WEEK), win.start))
+        : null,
+    [compare, days, win],
+  );
+  const ending = win.start + win.len >= days.length;
+  // The week the explain read covers: this week, last week, or none.
+  let explainWeek = null;
+  if (ending) explainWeek = "this";
+  else if (win.start === 0 && win.len === WEEK) explainWeek = "last";
   // Another grouping keeps the map mounted: its dots fly to their new
   // groups, and the selection, isolation and view start again.
   const seenLens = useRef(lens);
@@ -808,6 +895,15 @@ export function MapView({
     return { byPoint, labels };
   }, [sources, theme, colorField]);
   const groups = useMemo(() => regroup(sources, field), [sources, field]);
+  // The live map frames every dot it has, those a filter leaves out too,
+  // so filtering fades dots in place and the map stays put.
+  const framed = useMemo(() => {
+    if (!spatial || !model.faded?.size) return groups;
+    return groups.map((g) => {
+      const more = model.faded.get(g.topic.id);
+      return more ? { ...g, points: [...g.points, ...more] } : g;
+    });
+  }, [spatial, model.faded, groups]);
   const scale = useMemo(
     () =>
       spatial
@@ -824,19 +920,39 @@ export function MapView({
   );
   const visible = useMemo(() => {
     const result = new Map();
+    // The live map draws its window; the report map every day through the
+    // one chosen.
+    const shownDay = (point) =>
+      spatial
+        ? winDays.has(point.day)
+        : index === days.length - 1 || (point.day && point.day <= days[index]);
     groups.forEach(({ topic, points }) => {
       // ⋯ › Show Other hides the loose dots that fit no group.
       if (!showOther && topic.kind === "other") return;
       const included = points.filter(
-        (point) =>
-          (!chosen || chosen.has(point.id)) &&
-          (index === days.length - 1 ||
-            (point.day && point.day <= days[index])),
+        (point) => (!chosen || chosen.has(point.id)) && shownDay(point),
       );
       if (included.length) result.set(topic.id, included);
     });
     return result;
-  }, [groups, index, days, chosen, showOther]);
+  }, [groups, index, days, chosen, showOther, spatial, winDays]);
+  // What the live map draws besides its dots: those the hub's filters leave
+  // out, faded where they sit, and with Compare on last week's as rings.
+  const extras = useMemo(() => {
+    const out = new Map();
+    if (!spatial) return out;
+    for (const { topic, points } of groups) {
+      if (!visible.has(topic.id)) continue;
+      const list = (model.faded?.get(topic.id) ?? [])
+        .filter((p) => winDays.has(p.day))
+        .map((p) => ({ ...p, look: "faded" }));
+      for (const p of ghostDays ? points : []) {
+        if (ghostDays.has(p.day)) list.push({ ...p, look: "ghost" });
+      }
+      if (list.length) out.set(topic.id, list);
+    }
+    return out;
+  }, [spatial, groups, visible, model.faded, winDays, ghostDays]);
   const active = groups.filter(({ topic }) => visible.has(topic.id));
   const count = [...visible.values()].reduce(
     (sum, points) => sum + points.length,
@@ -925,7 +1041,8 @@ export function MapView({
 
   // The live map: the whole week drawn (exact counts) unless the window or a
   // selection narrows it; the hub's filters narrow it too.
-  const exact = index === days.length - 1 && !chosen;
+  let exact = index === days.length - 1 && !chosen;
+  if (spatial) exact = ending && win.len === firstLen && !chosen;
   const drawnSessions = Math.round(
     [...visible.values()].flat().reduce((sum, p) => sum + weightOf(p), 0),
   );
@@ -942,10 +1059,6 @@ export function MapView({
     () => (spatial ? releaseMarkers(meta, days) : undefined),
     [spatial, meta, days],
   );
-  const range =
-    spatial && days.length
-      ? `${formatDay(days[0])} – ${formatDay(days[days.length - 1])}`
-      : undefined;
   const marks = scale
     ? legendMarks({
         groups: sources,
@@ -954,6 +1067,7 @@ export function MapView({
         showOther,
         theme,
         unit: meta.unit_label?.many,
+        compare: Boolean(ghostDays),
       })
     : [];
   // A topic page's legend keeps the one word its map needs.
@@ -1146,6 +1260,25 @@ export function MapView({
       />
       {dimToggle}
       {!focusId && selectButton}
+      <Tooltip
+        title="Compare with last week: last week shows as faint rings"
+        describeChild
+        arrow
+      >
+        <FormControlLabel
+          label="Compare"
+          labelPlacement="start"
+          slotProps={{ typography: { variant: "s1" } }}
+          sx={{ ml: 0.5, mr: 0, gap: 0.5 }}
+          control={
+            <Switch
+              size="small"
+              checked={compare}
+              onChange={(event) => setCompare(event.target.checked)}
+            />
+          }
+        />
+      </Tooltip>
       <Tooltip title="Fit the view (F)" arrow>
         <Button color="inherit" size="small" onClick={fit}>
           Fit
@@ -1153,8 +1286,30 @@ export function MapView({
       </Tooltip>
     </>
   );
+  const fading =
+    fadeT < 1 && fadeDay ? { day: fadeDay, progress: fadeT } : null;
+  // The day the window ends on, while Play runs or the week is moved.
+  const moved =
+    playing || win.start + win.len !== days.length || win.len !== firstLen;
+  const dayText =
+    win.len >= days.length
+      ? windowLabel(days, 0, days.length)
+      : formatDay(days[Math.min(days.length - 1, win.start + win.len - 1)]);
   const end = spatial && (
     <>
+      {moved && days.length > 0 && (
+        <Typography
+          variant="s1"
+          role="status"
+          sx={{
+            fontWeight: 600,
+            whiteSpace: "nowrap",
+            fontVariantNumeric: "tabular-nums",
+          }}
+        >
+          {dayText}
+        </Typography>
+      )}
       <DotScale
         meta={meta}
         shown={shownSessions}
@@ -1393,7 +1548,7 @@ export function MapView({
               onSelect={spatial ? selectDots : finishSelection}
               spread={spread}
               grouping={spatial ? lens : field?.id ?? "topic"}
-              groups={groups}
+              groups={framed}
               visible={visible}
               mode={mode}
               colors={colors}
@@ -1402,6 +1557,9 @@ export function MapView({
               selected={selected?.id}
               pinned={pin ?? selection.pinned}
               bright={bright}
+              extras={extras}
+              fade={fading}
+              compare={Boolean(ghostDays)}
               onPick={pick}
               camera={camera}
               setCamera={setCamera}
@@ -1486,7 +1644,7 @@ export function MapView({
                 lens={lens}
                 projectId={projectId}
                 layoutVersion={model.layoutVersion}
-                week={exact ? "this" : null}
+                week={explainWeek}
                 reading={readingOf(selected)}
                 onClose={clear}
                 onOpen={(id) => flyTo(id)}
@@ -1521,7 +1679,7 @@ export function MapView({
                 lens={lens}
                 projectId={projectId}
                 layoutVersion={model.layoutVersion}
-                week={exact ? "this" : "both"}
+                week={explainWeek ?? "both"}
                 onClose={() => setPicked(null)}
                 onOpen={(id) => flyTo(id)}
                 onSelect={selectLive}
@@ -1586,14 +1744,27 @@ export function MapView({
       ) : (
         <EmptyState title="No matching sessions" icon="solar:magnifer-linear" />
       )}
-      <MapTimeline
-        days={days}
-        versions={versions}
-        index={index}
-        onIndex={setThrough}
-        markers={markers}
-        range={range}
-      />
+      {spatial ? (
+        <MapScrubber
+          days={days}
+          start={win.start}
+          length={win.len}
+          onWindow={moveWindow}
+          playing={playing}
+          onPlay={play}
+          canPlay={!reducedMotion()}
+          markers={markers}
+          compare={compare}
+          small={size !== "full"}
+        />
+      ) : (
+        <MapTimeline
+          days={days}
+          versions={versions}
+          index={index}
+          onIndex={setThrough}
+        />
+      )}
       {spatial && (
         <HowMapIsMade meta={meta} popover={how} onSettings={onSettings} />
       )}

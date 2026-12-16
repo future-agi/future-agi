@@ -455,6 +455,7 @@ export function legendMarks({
   showOther,
   theme,
   unit = "sessions",
+  compare = false,
 }) {
   const colors = mapColors(theme);
   const marks = [];
@@ -473,6 +474,14 @@ export function legendMarks({
         mark: "ring",
         color: colors.suggested,
         tip: "Suggested group: not a topic yet",
+      });
+    // A hidden topic stays on the map, in Other's grey.
+    if (groups.some((g) => g.topic.flags?.hidden))
+      marks.push({
+        id: "hidden",
+        label: "Hidden topics",
+        color: colors.other,
+        tip: "Topics hidden from Topics: still on the map, in grey",
       });
     const other = groups.find((g) => g.topic.kind === "other");
     if (other && showOther)
@@ -504,6 +513,15 @@ export function legendMarks({
       mark: "lobe",
       color: colors.failing,
       tip: "A part of a group that fails far more than the rest. Solid red ring; a red outline on the whole group when it is almost all of it",
+    });
+  // Compare with last week: last week's dots as faint rings.
+  if (compare)
+    marks.push({
+      id: "before",
+      label: "Before",
+      mark: "hollow",
+      color: colors.context,
+      tip: `Rings: where last week’s ${unit} sat`,
     });
   return marks;
 }

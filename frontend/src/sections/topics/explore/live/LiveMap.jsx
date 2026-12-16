@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef } from "react";
 import PropTypes from "prop-types";
-import { Alert, Box, Button, Skeleton, Stack, Typography } from "@mui/material";
+import { Alert, Box, Button, Stack, Typography } from "@mui/material";
 import { useLiveRead } from "./liveApi";
 import { MapView } from "../ConversationMap";
 import { semanticCloud } from "../conversationLayout";
@@ -10,8 +10,14 @@ import { findTopics } from "../topicsSort";
 // carry embeddings, so with none asked for there is nothing to lay out yet
 // (`reason: "no_vectors"` says so outright). Refresh can't change that.
 function mapGap(meta) {
-  if (meta?.state === "sorting" || meta?.layout_queued)
-    return "Preparing the conversation map…";
+  // A grouping still sorting says how far it has got.
+  if (meta?.state === "sorting") {
+    const pct = Number.isFinite(meta.sorting_pct)
+      ? ` · ${Math.round(meta.sorting_pct * 100)}%`
+      : "";
+    return `Map appears when this grouping finishes sorting${pct}`;
+  }
+  if (meta?.layout_queued) return "Preparing the conversation map…";
   if (meta?.reason === "no_vectors")
     return "No embeddings for these sessions, so the map can't be drawn.";
   if (meta?.state === "no_layout")
@@ -133,11 +139,27 @@ export default function LiveMap({
       ? last.current
       : null;
   if (read.isLoading && !held)
-    return <Skeleton aria-label="Loading map" height={410} variant="rounded" />;
+    return (
+      <Box
+        sx={{
+          height: 410,
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          border: "1px solid",
+          borderColor: "divider",
+          borderRadius: 1,
+        }}
+      >
+        <Typography variant="s1" color="text.secondary" role="status">
+          Map appears when the map data loads
+        </Typography>
+      </Box>
+    );
   if (read.isError)
     return (
       <Alert severity="warning" action={mapActions(true)}>
-        The map could not load.
+        The map could not be drawn.
       </Alert>
     );
   if (!held && (meta?.state !== "ok" || !model.total)) {
