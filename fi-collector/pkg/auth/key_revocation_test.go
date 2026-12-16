@@ -219,6 +219,13 @@ func TestAuthenticate_APIKeyRevocationTokenEvictsWithoutSecret(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go a.WatchRevocations(ctx)
+	subDeadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(subDeadline) {
+		if counts, err := rdb.PubSubNumSub(ctx, revocationChannel).Result(); err == nil && counts[revocationChannel] >= 1 {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 
 	for _, pair := range [][2]string{
 		{"ak-pubsub", "sk-pubsub"},

@@ -395,7 +395,7 @@
     {
       "pattern": "fi-collector/pkg/auth/secret_hash_test.go",
       "reason": "Inspected `routingDatabase(t)` (pgresolver_test.go): runs only against a disposable per-test database on the loopback PostgreSQL named by OBS_TEST_PG_DSN. The ALTER TABLE statements add secret_key_hash only in that fixture database so PGResolver.ValidateKey is tested on sealed and legacy rows; never sent to ClickHouse and dropped with FORCE in t.Cleanup.",
-      "sha256": "3ab4f9b3b4aea3c3fed925e97305a6d906d972b6b6f020371870cb0f592e81aa"
+      "sha256": "e49860c58ba75e5e8a7124c524a610e52875f3ff54356704edd1e2ddf423f7af"
     },
     {
       "pattern": "fi-collector/pkg/server/observed_direct_integration_test.go",
