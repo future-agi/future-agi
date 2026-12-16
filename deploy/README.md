@@ -769,14 +769,14 @@ starts an Omega gateway. With no upstream configured, nginx answers
 with HTTP 404 JSON.
 
 > **Not usable end to end on this release yet.** This release ships the nginx
-> routes, the Compose overlays, the runtime `VITE_OMEGA_CONSOLE` /
-> `VITE_OMEGA_CONSOLE_URL` injection and the Omega pages (the **Agent
-> infrastructure** sidebar group that reads `VITE_OMEGA_CONSOLE`). It does not
-> ship the `/accounts/omega/session-exchange/` endpoint the gateway calls, a
-> published `omega-gateway` image, or Omega EE. Until those ship, the overlay
-> below only starts a gateway you built yourself. Without a gateway that
-> answers, the sidebar group stays hidden and the Omega pages say they aren't
-> turned on for this deployment.
+> routes, the Compose overlays (with a source build for `omega-gateway`), the
+> runtime `VITE_OMEGA_CONSOLE` / `VITE_OMEGA_CONSOLE_URL` injection and the
+> Omega pages (the **Agent infrastructure** sidebar group that reads
+> `VITE_OMEGA_CONSOLE`). It does not ship the `/accounts/omega/session-exchange/`
+> endpoint the gateway calls, a published `omega-gateway` image, or Omega EE.
+> Without a reachable gateway, session exchange, and Omega EE (and unless
+> `VITE_OMEGA_CONSOLE=1` is set), the sidebar group stays hidden and the Omega
+> pages say they aren't turned on for this deployment.
 
 To run an Omega gateway alongside a self-hosted install, layer the matching
 Compose overlay and enable the `omega` profile:
@@ -805,16 +805,30 @@ Compose refuses to start the overlay until each of these is set:
 
 | Setting | What it is |
 | --- | --- |
-| `OMEGA_GATEWAY_IMAGE` | An `omega-gateway` image you built or can pull. None is published yet, so there is no default. |
 | `OMEGA_ASSERTION_JWKS_FILE` | Host path of the Omega issuer JWKS file the gateway checks assertions with. |
 | `OMEGA_HOST_EVENTS_SECRETS_FILE` | Host path of the host-events secrets file that Omega EE also reads; `OMEGA_GATEWAY_HOST_EVENTS_KEY_ID` picks the key (default `selfhost-1`). |
 | `OMEGA_GATEWAY_ROUTE_POLICY_FILE` | Host path of the gateway route policy file. |
 | `OMEGA_CONSOLE_STATIC_DIR` | Host path of the built Omega Console. |
 
+`./services/omega-gateway/scripts/init-selfhost.sh` writes a host-events
+secrets file (`mode 0600`), and
+`services/omega-gateway/config/selfhost-route-policy.json` is a default route
+policy. Because `omega-gateway` runs as `node` (uid `1000`) and rejects broader
+file modes, ensure `OMEGA_HOST_EVENTS_SECRETS_FILE` is readable by uid `1000`
+with mode `0600` or `0400` (`chown 1000` if created by another host user).
+
 The gateway runs with a read-only root filesystem, so the four files are
 bind-mounted read-only into `/etc/omega-gateway/` and `/srv/omega-console`.
-Set `OMEGA_REMOTE_BASE_URL` to your Omega EE endpoint (default
-`http://host.docker.internal:8787`).
+The service defines a Docker `healthcheck` against
+`http://127.0.0.1:8088/healthz`. Set `OMEGA_REMOTE_BASE_URL` to your Omega EE
+endpoint (default `http://host.docker.internal:8787`).
+
+No `omega-gateway` image is published yet. With `OMEGA_GATEWAY_IMAGE` unset,
+Compose builds the gateway from this checkout's `services/omega-gateway` and
+tags it `futureagi/omega-gateway:local` (add `--build` to `up` to rebuild after
+an update). Set `OMEGA_GATEWAY_IMAGE` to run an image you can pull instead (if
+pulling that tag fails, standard Compose `image` + `build` behaviour builds from
+`services/omega-gateway` under that tag).
 
 ### Runtime frontend toggle
 

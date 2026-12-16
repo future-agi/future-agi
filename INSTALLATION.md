@@ -1080,7 +1080,12 @@ catalog, then exit. `metrics-schema-bootstrap` changes nothing unless
 The Omega **Sandboxes** product runs on Omega EE, Future AGI's separate agent
 platform (a separate deployment, not in this repository), which this install
 reaches through the Omega gateway
-([services/omega-gateway/README.md](services/omega-gateway/README.md)). An
+([services/omega-gateway/README.md](services/omega-gateway/README.md)). To
+start the `omega-gateway` sidecar with Compose (`--profile omega`, built from
+`services/omega-gateway` with health checks when `OMEGA_GATEWAY_IMAGE` is unset)
+and toggle `VITE_OMEGA_CONSOLE` at runtime in `.env` (`/config.js`) without
+rebuilding the frontend image, see
+[deploy/README.md](deploy/README.md#omega-gateway---profile-omega-optional). An
 organization can create a sandbox only when both of these are on:
 
 1. **Future AGI admits the organization to `sandboxes`.** Self-hosted installs
