@@ -82,6 +82,8 @@ bin/e2e test flows/error-feed/  # Slack alert creation, delivery, and management
 E2E_RECORD_VIDEO=1 bin/e2e test flows/error-feed/  # save browser recordings in test-results
 ```
 
+Set `E2E_GRANIAN_WORKERS` / `E2E_GRANIAN_THREADS` (default 2 / 2) before `bin/e2e up` to tune the API's Granian workers and threads.
+
 `bin/e2e up` composes `docker-compose.distributed.yml` (the distributed topology) with `e2e/stack/docker-compose.e2e.yml`, using
 `e2e/stack/e2e.env` and the Compose project name `futureagi-e2e` (override with
 `E2E_COMPOSE_PROJECT` to keep a separate test volume). It starts an explicit service
