@@ -5061,7 +5061,9 @@ export const AgentccApiKeysListResponse = zod.object({
         .string()
         .max(agentccApiKeysListResponseResultsItemOwnerMax)
         .optional(),
-      status: zod.enum(["active", "revoked", "expired"]).optional(),
+      status: zod
+        .enum(["active", "revoked", "expired", "pending", "failed"])
+        .optional(),
       allowed_models: zod.looseObject({}).optional(),
       allowed_providers: zod.looseObject({}).optional(),
       metadata: zod.looseObject({}).optional(),
@@ -5188,7 +5190,9 @@ export const AgentccApiKeysReadResponse = zod.object({
   key_prefix: zod.string().min(1).optional(),
   name: zod.string().min(1).max(agentccApiKeysReadResponseNameMax),
   owner: zod.string().max(agentccApiKeysReadResponseOwnerMax).optional(),
-  status: zod.enum(["active", "revoked", "expired"]).optional(),
+  status: zod
+    .enum(["active", "revoked", "expired", "pending", "failed"])
+    .optional(),
   allowed_models: zod.looseObject({}).optional(),
   allowed_providers: zod.looseObject({}).optional(),
   metadata: zod.looseObject({}).optional(),
@@ -5234,7 +5238,9 @@ export const AgentccApiKeysUpdateResponse = zod.object({
   key_prefix: zod.string().min(1).optional(),
   name: zod.string().min(1).max(agentccApiKeysUpdateResponseNameMax),
   owner: zod.string().max(agentccApiKeysUpdateResponseOwnerMax).optional(),
-  status: zod.enum(["active", "revoked", "expired"]).optional(),
+  status: zod
+    .enum(["active", "revoked", "expired", "pending", "failed"])
+    .optional(),
   allowed_models: zod.looseObject({}).optional(),
   allowed_providers: zod.looseObject({}).optional(),
   metadata: zod.looseObject({}).optional(),
@@ -5283,7 +5289,9 @@ export const AgentccApiKeysPartialUpdateResponse = zod.object({
     .string()
     .max(agentccApiKeysPartialUpdateResponseOwnerMax)
     .optional(),
-  status: zod.enum(["active", "revoked", "expired"]).optional(),
+  status: zod
+    .enum(["active", "revoked", "expired", "pending", "failed"])
+    .optional(),
   allowed_models: zod.looseObject({}).optional(),
   allowed_providers: zod.looseObject({}).optional(),
   metadata: zod.looseObject({}).optional(),
@@ -10463,6 +10471,12 @@ export const ApiDeploymentInfoListResponse = zod.object({
     ]),
     public_signup_open: zod.union([zod.boolean(), zod.null()]).optional(),
     account_exists: zod.union([zod.boolean(), zod.null()]).optional(),
+    oauth_providers: zod
+      .object({
+        google: zod.boolean(),
+        github: zod.boolean(),
+      })
+      .optional(),
   }),
 });
 

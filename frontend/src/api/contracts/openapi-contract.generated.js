@@ -81112,7 +81112,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         status: {
           title: "Status",
           type: "string",
-          enum: ["active", "revoked", "expired"],
+          enum: ["active", "revoked", "expired", "pending", "failed"],
           readOnly: true,
         },
         allowed_models: {
@@ -151113,6 +151113,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "boolean",
           "x-nullable": true,
         },
+        oauth_providers: {
+          $ref: "#/definitions/OAuthProviders",
+        },
       },
     },
     TelemetryUser: {
@@ -197800,6 +197803,20 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Description",
           type: "string",
           minLength: 1,
+        },
+      },
+    },
+    OAuthProviders: {
+      required: ["google", "github"],
+      type: "object",
+      properties: {
+        google: {
+          title: "Google",
+          type: "boolean",
+        },
+        github: {
+          title: "Github",
+          type: "boolean",
         },
       },
     },

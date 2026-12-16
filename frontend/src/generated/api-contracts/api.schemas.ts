@@ -2807,6 +2807,8 @@ export const AgentccAPIKeyApiStatus = {
   active: "active",
   revoked: "revoked",
   expired: "expired",
+  pending: "pending",
+  failed: "failed",
 } as const;
 
 export type AgentccAPIKeyApiAllowedModels = { [key: string]: unknown };
@@ -4651,6 +4653,11 @@ export interface SdkUrlsApi {
   traces_url: string;
 }
 
+export interface OAuthProvidersApi {
+  google: boolean;
+  github: boolean;
+}
+
 export interface DeploymentInfoResultApi {
   mode: DeploymentInfoResultApiMode;
   total_spend_budgets_enforced: boolean;
@@ -4659,6 +4666,7 @@ export interface DeploymentInfoResultApi {
   sdk_urls: SdkUrlsApi | null;
   public_signup_open?: boolean | null;
   account_exists?: boolean | null;
+  oauth_providers?: OAuthProvidersApi;
 }
 
 export interface DeploymentInfoResponseApi {
