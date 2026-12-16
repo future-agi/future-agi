@@ -92,7 +92,6 @@ from accounts.services.workspace_membership import (
     resolve_org_membership,
 )
 from accounts.utils import (
-    generate_password,
     invite_resend_skip_event,
     lock_account_and_membership,
     lock_accounts_memberships_and_seats,
@@ -797,8 +796,6 @@ class WorkspaceInviteAPIView(APIView):
                             name = re.sub(r"[0-9._-]+", " ", username)
                             name = " ".join(word.capitalize() for word in name.split())
 
-                            password = generate_password()
-
                             if role in organization_level_roles:
                                 org_role = role
                             else:
@@ -814,7 +811,7 @@ class WorkspaceInviteAPIView(APIView):
                                 config={"defaultWorkspaceId": str(first_workspace.id)},
                             )
 
-                            new_member.set_password(password)
+                            new_member.set_unusable_password()
                             new_member.save()
 
                             for workspace in workspaces:
@@ -850,7 +847,6 @@ class WorkspaceInviteAPIView(APIView):
                                         "workspace_name": first_workspace.name,
                                         "invited_by": user.name,
                                         "email": email,
-                                        "password": password,
                                         "app_url": settings.APP_URL,
                                         "ssl": ssl,
                                         "uid": str(uidb64),
@@ -1960,8 +1956,7 @@ class ResendInviteAPIView(APIView):
                 ):
                     return self._sent_response(target_user_id, current_workspace)
                 invalidate_challenges(locked_user)
-                new_password = generate_password()
-                locked_user.set_password(new_password)
+                locked_user.set_unusable_password()
                 locked_user.save(update_fields=["password"])
 
                 refresh_ids = list(
@@ -2003,7 +1998,6 @@ class ResendInviteAPIView(APIView):
                 uidb64 = urlsafe_base64_encode(force_bytes(target_user.pk))
 
                 email_context = {
-                    "password": new_password,
                     "email": target_user.email,
                     "org_name": organization.display_name or organization.name,
                     "app_url": settings.APP_URL,
@@ -2030,8 +2024,8 @@ class ResendInviteAPIView(APIView):
                     [target_user.email],
                 )
             except Exception as e:
-                # The email carries the new password and the invite link, and a
-                # mail error can quote either: log the class, answer fixed text.
+                # The email carries the invite link, and a mail error can quote
+                # it: log the class and answer fixed text.
                 logger.error(
                     "invite_resend_email_failed",
                     user_id=str(target_user.id),
@@ -3094,8 +3088,7 @@ class ManageTeamView(APIView):
                             is_active=False,
                             invited_by=request.user,
                         )
-                        password = generate_password()
-                        new_member.set_password(password)
+                        new_member.set_unusable_password()
                         new_member.save()
 
                         # Add user to workspace with determined workspace role
@@ -3124,7 +3117,6 @@ class ManageTeamView(APIView):
                             f"You are invited by {organization.display_name if organization.display_name else organization.name} - Future AGI",
                             "member_invite.html",
                             {
-                                "password": password,
                                 "email": member_data["email"],
                                 "uid": str(uidb64),
                                 "token": token,
