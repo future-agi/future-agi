@@ -535,7 +535,6 @@ const TraceDetailDrawerV2 = ({
   disablePortal = false,
   readOnly = false,
   sharedToken = null,
-  topic = null,
 }) => {
   const navigate = useNavigate();
 
@@ -1418,22 +1417,6 @@ const TraceDetailDrawerV2 = ({
           onShare={readOnly ? undefined : () => setShareDialogOpen(true)}
         />
 
-        {topic?.name && (
-          // The trace's topic, when the opener knows it (an Ask answer's row
-          // in the Insights hub), leading to it.
-          <Box sx={{ px: 2, pb: 1 }}>
-            <Chip
-              component={topic.href ? RouterLink : "div"}
-              to={topic.href || undefined}
-              clickable={Boolean(topic.href)}
-              variant="outlined"
-              size="small"
-              icon={<Iconify icon="solar:widget-4-linear" width={14} />}
-              label={`Topic: ${topic.name}`}
-            />
-          </Box>
-        )}
-
         {/* Toolbar — tab bar + filter/display/save buttons */}
         <DrawerToolbar
           tabs={drawerTabs}
@@ -2186,8 +2169,6 @@ TraceDetailDrawerV2.propTypes = {
   disablePortal: PropTypes.bool,
   readOnly: PropTypes.bool,
   sharedToken: PropTypes.string,
-  // The trace's topic and the way to it, {name, href}, when the opener knows.
-  topic: PropTypes.shape({ name: PropTypes.string, href: PropTypes.string }),
 };
 
 export default React.memo(TraceDetailDrawerV2);

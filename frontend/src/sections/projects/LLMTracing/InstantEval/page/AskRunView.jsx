@@ -1247,23 +1247,12 @@ export default function AskRunView({
     }
     setOpened(record);
   };
-  // Inside the hub a session or trace opened from its answer shows its
-  // topic, leading to it.
-  const rowTopic = useRowTopic({
+  // Inside the hub a session opened from its answer shows its topic.
+  const openedTopic = useRowTopic({
     projectId,
     rowId: opened?.id,
-    enabled: inHub && (unit === "sessions" || unit === "traces"),
+    enabled: inHub && unit === "sessions",
   });
-  const openedTopic = rowTopic
-    ? {
-        name: rowTopic.name,
-        href: paths.dashboard.insightsHub.topic(
-          projectId,
-          rowTopic.lens,
-          rowTopic.topic_id,
-        ),
-      }
-    : undefined;
   // Next / Previous in the drawer walk the table's rows in their order.
   const openedAt = opened
     ? tableRows.findIndex((item) => item.id === opened.id)
@@ -2257,7 +2246,18 @@ export default function AskRunView({
             open
             onClose={() => setOpened(null)}
             rowData={{ session_id: opened.id }}
-            topic={openedTopic}
+            topic={
+              openedTopic
+                ? {
+                    name: openedTopic.name,
+                    href: paths.dashboard.insightsHub.topic(
+                      projectId,
+                      openedTopic.lens,
+                      openedTopic.topic_id,
+                    ),
+                  }
+                : undefined
+            }
           />
         </Suspense>
       )}
@@ -2272,7 +2272,6 @@ export default function AskRunView({
           onNext={() => stepTo(1)}
           hasPrev={openedAt > 0}
           hasNext={openedAt >= 0 && openedAt < tableRows.length - 1}
-          topic={unit === "traces" ? openedTopic : undefined}
         />
       )}
     </Box>
