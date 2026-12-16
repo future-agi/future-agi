@@ -134,7 +134,7 @@ export function InnerPillSwitch({ items, value, onChange, ariaLabel }) {
               px: 1.35,
               py: 0.6,
               borderRadius: 1,
-              fontSize: 12.5,
+              fontSize: 12,
               fontWeight: active ? 600 : 500,
               color: active ? "text.primary" : "text.secondary",
               bgcolor: active ? "background.paper" : "transparent",

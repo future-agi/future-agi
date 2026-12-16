@@ -656,7 +656,7 @@ function ViewApiModal({ open, onClose, modelId, baseUrl, prompt, system, tempera
             bgcolor: "background.neutral",
             color: "text.primary",
             fontFamily: GATEWAY_MONO,
-            fontSize: 12.5,
+            fontSize: 12,
             lineHeight: 1.6,
             overflowX: "auto",
             maxHeight: 400,

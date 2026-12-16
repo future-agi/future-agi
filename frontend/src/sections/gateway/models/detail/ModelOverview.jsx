@@ -180,7 +180,7 @@ function HeroCard({ row, onTryInPlayground }) {
               />
             </Box>
             <Box sx={{ display: "inline-flex", alignItems: "center", gap: 0.5, mt: 0.25 }}>
-              <Mono sx={{ color: "text.secondary", fontSize: 12.5 }}>{row.id}</Mono>
+              <Mono sx={{ color: "text.secondary", fontSize: 12 }}>{row.id}</Mono>
               <CopyButton text={row.id} label="Copy model ID" message="Model ID copied" />
             </Box>
             {m.description && (
@@ -344,7 +344,7 @@ function QuickstartCodeCard({ row, baseUrl }) {
           bgcolor: "background.neutral",
           color: "text.primary",
           fontFamily: GATEWAY_MONO,
-          fontSize: 12.5,
+          fontSize: 12,
           lineHeight: 1.6,
           overflowX: "auto",
         }}

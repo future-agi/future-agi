@@ -855,7 +855,7 @@ export default function UniversalMcpModal({
               m: 0,
               p: 1.75,
               fontFamily: GATEWAY_MONO,
-              fontSize: 12.5,
+              fontSize: 12,
               lineHeight: 1.6,
               overflowX: "auto",
               bgcolor: "background.neutral",
