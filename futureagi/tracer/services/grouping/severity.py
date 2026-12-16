@@ -582,7 +582,9 @@ def requeue_failed_severity(
             project_id=project_id
         )
         query = (
-            TraceGroupingSeverityJob.no_workspace_objects.select_for_update(of=("self",))
+            TraceGroupingSeverityJob.no_workspace_objects.select_for_update(
+                of=("self",)
+            )
             .select_related("issue__cluster", "issue__scope")
             .filter(issue__scope=scope, state="failed")
         )
