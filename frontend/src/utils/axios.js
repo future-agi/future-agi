@@ -2559,22 +2559,6 @@ export const endpoints = {
     analyticsErrors: apiPath("/agentcc/analytics/error-breakdown/"),
     analyticsModels: apiPath("/agentcc/analytics/model-comparison/"),
     managedCredits: uncontractedApiPath("/agentcc/managed-credits/"),
-    managedCreditEntries: uncontractedApiPath(
-      "/agentcc/managed-credits/entries/",
-    ),
-    managedCreditStatement: uncontractedApiPath(
-      "/agentcc/managed-credits/statement/",
-    ),
-    managedCreditCheckout: uncontractedApiPath(
-      "/agentcc/managed-credits/checkout/",
-    ),
-    managedCreditCheckoutStatus: (sessionId) =>
-      uncontractedApiPath("/agentcc/managed-credits/checkout/{session_id}/", {
-        session_id: sessionId,
-      }),
-    managedCreditSettings: uncontractedApiPath(
-      "/agentcc/managed-credits/settings/",
-    ),
     providerCredentialTest: (id) =>
       uncontractedApiPath("/agentcc/provider-credentials/{id}/test/", {
         id: id,
