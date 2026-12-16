@@ -412,6 +412,11 @@ def test_api_error_preserves_plain_bearer_prose_but_masks_bearer_credentials():
     }
     assert scrub_error_payload(prose) is prose
 
+    prose_exc = ValidationError({"detail": ["Missing Bearer token"]})
+    prose_response = custom_exception_handler(prose_exc, {})
+    assert prose_response.status_code == 400
+    assert "Missing Bearer token" in json.dumps(prose_response.data)
+
     leaked = ValidationError({"detail": [f"Upstream rejected {BEARER}"]})
     response = custom_exception_handler(leaked, {})
     assert response.status_code == 400
@@ -423,3 +428,46 @@ def test_api_error_preserves_plain_bearer_prose_but_masks_bearer_credentials():
     assert auth_response.status_code == 400
     assert "secret" not in json.dumps(auth_response.data)
     assert "[hidden: authorization-header]" in json.dumps(auth_response.data)
+
+
+@pytest.mark.parametrize(
+    ("message", "secret"),
+    [
+        (f"Invalid Bearer token {MARKER}1", f"{MARKER}1"),
+        (f"Invalid Bearer token {STRIPE_KEY}", STRIPE_KEY),
+        ("Invalid Bearer token secret123456", "secret123456"),
+        (
+            f"Bearer token: eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.{MARKER}",
+            f"eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.{MARKER}",
+        ),
+        (f"Bearer realm {MARKER}1", f"{MARKER}1"),
+        (
+            "upstream said " + json.dumps({"h": f"Bearer\t{MARKER}1"}),
+            f"{MARKER}1",
+        ),
+        (f"B%65arer%20{MARKER}1", f"{MARKER}1"),
+        (rf"\u0062earer {MARKER}1", f"{MARKER}1"),
+        (rf"\x62earer {MARKER}1", f"{MARKER}1"),
+        (rf"Bearer\t{MARKER}1", f"{MARKER}1"),
+        (rf"Bearer\n{MARKER}1", f"{MARKER}1"),
+        (rf"Missing Bearer token. raw=Bearer\t{MARKER}1", f"{MARKER}1"),
+        ("Bearer\tshortsecret", "shortsecret"),
+        ('Bearer "shortsecret"', "shortsecret"),
+    ],
+)
+def test_api_error_masks_bearer_phrase_escaped_and_encoded_tokens(message, secret):
+    response = custom_exception_handler(ValidationError({"detail": [message]}), {})
+    assert response.status_code == 400
+    rendered = json.dumps(response.data)
+    assert secret not in rendered
+    assert "[hidden: " in rendered
+
+
+def test_api_error_filters_bearer_prose_per_span_not_globally():
+    message = f"Missing Bearer token\nBearer {MARKER}1"
+    response = custom_exception_handler(ValidationError({"detail": [message]}), {})
+    assert response.status_code == 400
+    rendered = json.dumps(response.data)
+    assert "Missing Bearer token" in rendered
+    assert MARKER not in rendered
+    assert "[hidden: bearer-token]" in rendered

@@ -2233,44 +2233,71 @@ def _scrub_mapping_or_value(value, *, mask_credential_keys: bool = True):
     return scrub_value(target, mask_credential_keys=mask_credential_keys)
 
 
-_BEARER_PROSE_SCHEME = re.compile(
-    r"(?<![a-z0-9])bearer(?=[\"'`\u2018\u2019\u201c\u201d]?([\s:=,;(|/+%]+)(\S*))"
-)
-_BEARER_PROSE_PLAIN_SEP = re.compile(r"[\s:,]+")
-_BEARER_PROSE_TRAILING = ".,;:!?)]\"'`\u2018\u2019\u201c\u201d"
+_BEARER_TOKEN_INDEX = _HEADER_INDEX["bare"]
+_PLAIN_BEARER_WORD = re.compile(r"[A-Za-z]{1,19}[.!?]?\Z", re.ASCII)
 
 
-def _has_bearer_credential_value(text: str) -> bool:
-    """Whether ``text`` carries a credential-like value after ``Bearer``.
+def _is_plain_bearer_prose_span(text: str, start: int, end: int, index: int) -> bool:
+    """Whether one ``bearer-token`` span is plain English prose (e.g. ``"Missing Bearer token"``).
 
-    Mirrors ``tfc.logging.sentry._has_bearer_value`` so plain English API
-    error messages such as ``"Missing Bearer token"`` remain intact while
-    credential-shaped bearer values (digits, symbols, long runs, non-plain
-    separators) are still masked.
+    Evaluated per span in linear total time across ``text`` so a prose phrase
+    never disables ``bearer-token`` masking elsewhere in the same string. Any
+    encoding, backslash escape, non-space separator, quoted value, multi-word
+    or credential-shaped run, or following ``:`` / ``=`` stays masked.
     """
-    for match in _BEARER_PROSE_SCHEME.finditer(text.lower()):
-        word = match[2].rstrip(_BEARER_PROSE_TRAILING)
-        if word and (
-            not _BEARER_PROSE_PLAIN_SEP.fullmatch(match[1])
-            or not (word.isalpha() and len(word) < 20)
-        ):
-            return True
-    return False
+    if index != _BEARER_TOKEN_INDEX:
+        return False
+    if end - start > 20 or _PLAIN_BEARER_WORD.match(text, start, end) is None:
+        return False
+    pos = start
+    while pos > 0 and text[pos - 1] == " ":
+        pos -= 1
+    if pos == start or pos < 6:
+        return False
+    scheme = text[pos - 6 : pos]
+    if not (scheme.isascii() and scheme.lower() == "bearer"):
+        return False
+    if pos > 6 and text[pos - 7].isalnum():
+        return False
+    after = end
+    length = len(text)
+    while after < length and text[after] in " \t\"'":
+        after += 1
+    return not (after < length and text[after] in ":=")
 
 
 def _scrub_error_text(value):
-    if isinstance(value, str) and not _has_bearer_credential_value(value):
-        return _scrub_text_excluding(value, ("bearer-token",))
-    return scrub_text(value)
+    """Like :func:`scrub_text`, dropping only single-span plain English
+    ``Bearer <word>`` prose when the text contains no encodings or escapes."""
+    if not isinstance(value, str):
+        return value
+    try:
+        text = value if type(value) is str else str.__str__(value)
+        merged = _all_spans(text)
+        if not merged:
+            return value
+        if _ENCODING.search(text) is None and "\\" not in text:
+            merged = [
+                span
+                for span in merged
+                if not _is_plain_bearer_prose_span(text, span[0], span[1], span[2])
+            ]
+            if not merged:
+                return value
+        return _render(text, merged)
+    except Exception:  # noqa: BLE001 - fail closed: never raises; the result is the scrub-failed marker
+        return _SCRUB_FAILED
 
 
 def scrub_error_payload(data):
     """Mask credentials in an API error body's text; field names and the
     body's shape are kept."""
-    target = (
-        dict(data) if isinstance(data, Mapping) and not isinstance(data, dict) else data
-    )
     try:
+        target = (
+            dict(data)
+            if isinstance(data, Mapping) and not isinstance(data, dict)
+            else data
+        )
         return _ValueScrubber(False, text_scrubber=_scrub_error_text).scrub(target, 0)
     except Exception:  # noqa: BLE001 - fail closed: never raises; the result is the scrub-failed marker
         return _SCRUB_FAILED
