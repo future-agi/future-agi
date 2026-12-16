@@ -162,38 +162,25 @@ def test_export_sim_spans_empty_is_noop():
 
 
 @pytest.mark.unit
-def test_collector_endpoint_resolves_standalone_and_overrides(monkeypatch):
-    def resolve(**env):
-        for k in (
-            "SIM_COLLECTOR_OTLP_ENDPOINT",
-            "OTEL_EXPORTER_OTLP_ENDPOINT",
-            "FI_COLLECTOR_HOST",
-            "FI_COLLECTOR_OTLP_PORT",
-        ):
-            monkeypatch.delenv(k, raising=False)
-        for k, v in env.items():
-            monkeypatch.setenv(k, v)
-        return sce._collector_endpoint()
-
-    assert resolve() == "fi-collector:4317"
-    assert (
-        resolve(FI_COLLECTOR_HOST="127.0.0.1", FI_COLLECTOR_OTLP_PORT="4317")
-        == "127.0.0.1:4317"
-    )
-    assert (
-        resolve(FI_COLLECTOR_HOST="::1", FI_COLLECTOR_OTLP_PORT="4319") == "[::1]:4319"
-    )
-    assert (
-        resolve(SIM_COLLECTOR_OTLP_ENDPOINT=" ", FI_COLLECTOR_HOST="127.0.0.1")
-        == "127.0.0.1:4317"
-    )
-    assert (
-        resolve(OTEL_EXPORTER_OTLP_ENDPOINT="o:4317", FI_COLLECTOR_HOST="127.0.0.1")
-        == "o:4317"
-    )
-    assert (
-        resolve(
-            SIM_COLLECTOR_OTLP_ENDPOINT="s:4317", OTEL_EXPORTER_OTLP_ENDPOINT="o:4317"
-        )
-        == "s:4317"
-    )
+@pytest.mark.parametrize(
+    ("sim", "otel", "host", "port", "expected"),
+    [
+        (None, None, None, None, "fi-collector:4317"),
+        (None, None, "127.0.0.1", "4317", "127.0.0.1:4317"),
+        (None, None, "::1", "4319", "[::1]:4319"),
+        (" ", None, "127.0.0.1", None, "127.0.0.1:4317"),
+        (None, "o:4317", "127.0.0.1", None, "o:4317"),
+        ("s:4317", "o:4317", None, None, "s:4317"),
+    ],
+)
+def test_collector_endpoint_resolves_standalone_and_overrides(
+    monkeypatch, sim, otel, host, port, expected
+):
+    for k, v in {
+        "SIM_COLLECTOR_OTLP_ENDPOINT": sim,
+        "OTEL_EXPORTER_OTLP_ENDPOINT": otel,
+        "FI_COLLECTOR_HOST": host,
+        "FI_COLLECTOR_OTLP_PORT": port,
+    }.items():
+        monkeypatch.delenv(k, raising=False) if v is None else monkeypatch.setenv(k, v)
+    assert sce._collector_endpoint() == expected
