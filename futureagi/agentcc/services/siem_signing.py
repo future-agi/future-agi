@@ -60,7 +60,7 @@ def headers(destination, delivery, raw, now):
     if destination.kind == AgentccSIEMDestination.Kind.WEBHOOK:
         try:
             secret = decrypt_token(destination.encrypted_secret or "")
-        except Exception:  # a secret that no longer decrypts signs nothing
+        except Exception:  # noqa: BLE001 - a secret that no longer decrypts signs nothing: fail closed
             raise SigningSecretMissing() from None
         message_id = str(delivery.id)
         timestamp = int(now.timestamp())
@@ -70,7 +70,7 @@ def headers(destination, delivery, raw, now):
     elif destination.kind == AgentccSIEMDestination.Kind.HEC:
         try:
             secret = decrypt_token(destination.encrypted_secret or "")
-        except Exception:
+        except Exception:  # noqa: BLE001 - a secret that no longer decrypts signs nothing: fail closed
             raise SigningSecretMissing() from None
         if not secret:
             raise SigningSecretMissing()

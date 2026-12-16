@@ -77,7 +77,7 @@ def _saved_gateway_retention_days(org_id) -> int | None:
         return None
     try:
         return _days(get_effective_retention_days(str(org_id), "gateway_logs"))
-    except Exception:
+    except Exception:  # noqa: BLE001 - optional EE policy lookup: logged, then the default window applies
         logger.warning(
             "agentcc_saved_retention_policy_lookup_failed",
             org_id=str(org_id),
@@ -123,7 +123,7 @@ def _orgs_for_retention_purge() -> list[tuple[object, dict | None]]:
                 by_org_id[key] = (row.organization, None)
     except ImportError:
         pass
-    except Exception:
+    except Exception:  # noqa: BLE001 - optional EE policy listing: logged, then only orgs found so far are swept
         logger.warning("agentcc_saved_retention_policy_list_failed")
     return list(by_org_id.values())
 

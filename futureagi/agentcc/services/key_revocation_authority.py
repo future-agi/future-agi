@@ -57,7 +57,7 @@ def revocation_authority():
         yield client
     except RevocationAuthorityUnavailable:
         raise
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - fail closed: any Redis or database failure becomes RevocationAuthorityUnavailable with only the step and class
         # Redis exceptions may contain connection credentials or members: keep
         # only the step and the exception class.
         if isinstance(exc, UNREACHABLE):
@@ -67,7 +67,7 @@ def revocation_authority():
         if client is not None:
             try:
                 client.close()
-            except Exception:
+            except Exception:  # noqa: BLE001, S110 - best-effort close of a throwaway client; the outcome is already decided
                 pass
 
 

@@ -102,7 +102,7 @@ def _check_dependencies():
             reason = "shared_state"
             if not shared_state_ready():
                 return reason
-    except Exception:
+    except Exception:  # noqa: BLE001 - fail closed on the unauthenticated probe: a dependency error is reported only by its step name
         # Dependency exceptions frequently contain addresses/passwords/SQL.
         # Neither log nor return them from this unauthenticated probe.
         return reason
@@ -110,7 +110,7 @@ def _check_dependencies():
 
 
 def readiness(request):
-    global _pending
+    global _pending  # noqa: PLW0603 - the single in-flight probe future, guarded by _probe_lock
     if not _probe_lock.acquire(blocking=False):
         return _not_ready("probe_busy")
     try:

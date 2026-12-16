@@ -472,7 +472,7 @@ def resolve_managed_tool_rate(
                     )
                     continue
                 return _from_row(row, "db_default")
-    except Exception:
+    except Exception:  # noqa: BLE001, S110 - unit-test or unmigrated DB contexts fall back to the default rates below
         # Pure unit-test or unmigrated DB contexts safely fall back to defaults.
         pass
 
@@ -516,7 +516,7 @@ def build_tool_price_cards_payload(*, now: datetime | None = None) -> dict[str, 
                 continue
             src = "db_tool_override" if row.tool_name else "db_default"
             by_key[(row.app_id, row.tool_name)] = _from_row(row, src)
-    except Exception:
+    except Exception:  # noqa: BLE001, S110 - unit-test or unmigrated DB contexts publish the default price cards only
         pass
 
     cards = [by_key[key].to_gateway_price_card() for key in sorted(by_key.keys())]

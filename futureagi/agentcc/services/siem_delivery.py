@@ -230,7 +230,7 @@ def _post(url, raw, headers, *, hec=False):
                 )
             finally:
                 response.close()
-        except Exception as exc:  # network, TLS, SSRF refusal at connect time
+        except Exception as exc:  # noqa: BLE001 - network, TLS, SSRF refusal at connect time: recorded as a failed attempt by class name
             outcome["result"] = (None, 0, type(exc).__name__)
         finally:
             session.close()
@@ -324,7 +324,7 @@ def deliver_due(limit=100, delivery_ids=None):
             logger.warning("siem_delivery_lease_lost", delivery_id=str(delivery.id))
             lost += 1
             continue
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - worker loop boundary: an unexpected failure is logged and recorded as a failed attempt
             # An unexpected failure (an OTLP header value that no longer
             # decrypts, a row that cannot be encoded) is an attempt like any
             # other, so it backs off and dead-letters instead of retrying
@@ -348,7 +348,7 @@ def deliver_due(limit=100, delivery_ids=None):
             except LeaseLost:
                 lost += 1
                 continue
-            except Exception:
+            except Exception:  # noqa: BLE001 - the store itself failed: logged, and the lease ends on its own
                 # The store itself failed; the lease ends on its own.
                 logger.warning("siem_delivery_unrecorded", delivery_id=str(delivery.id))
         delivered += int(ok)

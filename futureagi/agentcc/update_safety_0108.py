@@ -117,7 +117,7 @@ def run_remedy(sql_bytes, *, connect=_connect_default):
     with _quiet_driver(), suppress_instrumentation():
         try:
             native = connect()
-        except Exception:
+        except Exception:  # noqa: BLE001 - fail closed: no connection means the key is left unchanged
             return "stopped-connection-failed"
 
         try:
@@ -141,12 +141,12 @@ def run_remedy(sql_bytes, *, connect=_connect_default):
                 return "stopped-no-outcome"
             try:
                 native.execute(commit)
-            except Exception:
+            except Exception:  # noqa: BLE001 - a lost commit acknowledgement leaves the key state unknown, reported as such
                 # The server may have committed before its acknowledgement was
                 # lost: the key's state is unknown, never "not changed".
                 return "stopped-commit-unknown"
             return outcomes[0]
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 - fail closed: roll back and report the database outcome by class
             with suppress(Exception):
                 native.execute("ROLLBACK")
             return _database_outcome(error)
