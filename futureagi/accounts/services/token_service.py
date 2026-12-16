@@ -20,6 +20,16 @@ from accounts.models.user import User
 logger = structlog.get_logger(__name__)
 
 
+def retire_password_reset_links(user, *, using=None):
+    """Retire only reset links; the caller holds the account's write lock."""
+    AuthToken.objects.using(using).filter(
+        user_id=user.pk,
+        auth_type=AuthTokenType.ACCESS,
+        auth_origin=PASSWORD_RESET_ORIGIN,
+        is_active=True,
+    ).update(is_active=False)
+
+
 class CredentialStateChanged(ValueError):
     """The account no longer matches the caller's credential snapshot."""
 
