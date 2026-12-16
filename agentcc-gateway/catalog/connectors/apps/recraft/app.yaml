@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "recraft"
-version: "1.0.0"
+version: "1.0.1"
 name: "Recraft"
 description: "Generate editable SVG vectors, cohesive icon sets, and brand-locked illustrations with Recraft V3."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://www.recraft.ai/docs"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://www.recraft.ai/docs"

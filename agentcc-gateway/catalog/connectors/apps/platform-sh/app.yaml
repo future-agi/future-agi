@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "platform-sh"
-version: "1.0.0"
+version: "1.0.1"
 name: "Platform.sh"
 description: "Manage Platform.sh Git-driven cloud projects, branch environments, backups, and routes."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://api.platform.sh/docs/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://api.platform.sh/docs/"
