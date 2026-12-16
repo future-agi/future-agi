@@ -108,13 +108,8 @@ func (h *Handlers) modelsScope(r *http.Request) (*authpkg.APIKey, *tenant.OrgCon
 	return key, orgCfg, true
 }
 
-// orgModelObjects is what a key limited to its org's providers can call:
-// the models of the org's own providers that hold credentials and
-// that the key's provider and model ACLs allow, described as the org sees
-// them (its Model Database overrides and Cost Tracking prices on top of the
-// model database, orgdb.Info); "auto"; and the managed catalog when the org
-// has opted in to managed models. No operator (global) provider's model is
-// listed: chat refuses them to this key.
+// unscopedModelObjects returns enriched models from the global registry, merged
+// with org-scoped provider models when the request carries a tenant key.
 func (h *Handlers) unscopedModelObjects(r *http.Request) []models.EnrichedModelObject {
 	allModels := h.registry.ListAllModels()
 	db := h.ModelDB()
@@ -159,6 +154,13 @@ func (h *Handlers) OrgModelObjectsForOrg(r *http.Request, orgID string) []models
 	return h.orgModelObjectsForID(orgID, nil, orgCfg)
 }
 
+// orgModelObjects is what a key limited to its org's providers can call:
+// the models of the org's own providers that hold credentials and
+// that the key's provider and model ACLs allow, described as the org sees
+// them (its Model Database overrides and Cost Tracking prices on top of the
+// model database, orgdb.Info); "auto"; and the managed catalog when the org
+// has opted in to managed models. No operator (global) provider's model is
+// listed: chat refuses them to this key.
 func (h *Handlers) orgModelObjects(key *authpkg.APIKey, orgCfg *tenant.OrgConfig) []models.EnrichedModelObject {
 	orgID := ""
 	if key != nil {

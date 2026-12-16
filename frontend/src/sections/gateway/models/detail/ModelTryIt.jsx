@@ -116,7 +116,7 @@ function estimateCost(inTok, outTok, inputPerM, outputPerM) {
     !Number.isFinite(inputPerM) ||
     !Number.isFinite(outputPerM)
   ) {
-    return "unknown";
+    return "—";
   }
   const cost = (inTok / 1e6) * inputPerM + (outTok / 1e6) * outputPerM;
   if (!Number.isFinite(cost) || cost <= 0) return "$0.0000";

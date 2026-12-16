@@ -179,19 +179,33 @@ export function findGatewayModel(gatewayModels, id, providers = []) {
   const entries = listOf(gatewayModels).filter((m) => m && typeof m === "object" && m.id);
   if (!entries.length || typeof id !== "string" || !id) return null;
 
-  const exact = entries.find((m) => m.id === id);
-  if (exact) return exact;
-
   const routes = orgServedRoutes(providers, id);
   for (const route of routes) {
     const provider = route.providerId.toLowerCase();
     const byOwnerAndListed = entries.find(
       (m) =>
-        m.id === route.listedAs &&
-        (!m.owned_by || String(m.owned_by).toLowerCase() === provider),
+        (m.id === id || m.id === route.listedAs) &&
+        m.owned_by &&
+        String(m.owned_by).toLowerCase() === provider,
     );
     if (byOwnerAndListed) return byOwnerAndListed;
   }
+
+  for (const route of routes) {
+    const byUnownedListed = entries.find(
+      (m) => (m.id === id || m.id === route.listedAs) && !m.owned_by,
+    );
+    if (byUnownedListed) return byUnownedListed;
+  }
+
+  const routeProviders = new Set(routes.map((r) => r.providerId.toLowerCase()));
+  const ownerMatchesRoutes = (entry) => {
+    if (!routeProviders.size || !entry.owned_by) return true;
+    return routeProviders.has(String(entry.owned_by).toLowerCase());
+  };
+
+  const exact = entries.find((m) => m.id === id && ownerMatchesRoutes(m));
+  if (exact) return exact;
 
   const lowerId = id.toLowerCase();
   const at = id.indexOf("/");
@@ -199,6 +213,7 @@ export function findGatewayModel(gatewayModels, id, providers = []) {
   const owner = at > 0 ? id.slice(0, at).toLowerCase() : "";
   return (
     entries.find((m) => {
+      if (!ownerMatchesRoutes(m)) return false;
       const mid = String(m.id);
       if (mid.toLowerCase() === lowerId) return true;
       return Boolean(

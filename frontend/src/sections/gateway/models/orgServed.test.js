@@ -264,4 +264,34 @@ describe("gateway model matching and pricing extraction", () => {
       ["openrouter/openai/gpt-6-luna", null, null],
     ]);
   });
+
+  it("matches owned_by for the routed provider before an exact id from another provider", () => {
+    const providers = [
+      {
+        id: "ws-b-openai",
+        name: "WS B OpenAI",
+        pushed: true,
+        models: ["gpt-4o-mini"],
+      },
+    ];
+    const gatewayModels = [
+      {
+        id: "gpt-4o-mini",
+        owned_by: "ws-a-openai",
+        pricing: { input_per_m_tokens: 99, output_per_m_tokens: 199 },
+      },
+      {
+        id: "gpt-4o-mini",
+        owned_by: "ws-b-openai",
+        pricing: { input_per_m_tokens: 0.15, output_per_m_tokens: 0.6 },
+      },
+    ];
+
+    const match = findGatewayModel(gatewayModels, "gpt-4o-mini", providers);
+    expect(match?.owned_by).toBe("ws-b-openai");
+    expect(extractGatewayModelPricing(match).input).toBe(0.15);
+
+    const noForeignLeak = findGatewayModel([gatewayModels[0]], "gpt-4o-mini", providers);
+    expect(noForeignLeak).toBeNull();
+  });
 });

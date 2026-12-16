@@ -115,7 +115,7 @@ describe("ModelDetailPage self-hosted gateway pricing and Try It Compare", () =>
     expect(screen.getAllByText("Not reported").length).toBeGreaterThanOrEqual(2);
   });
 
-  it("populates Try It Compare strictly from org/catalog routable models with gateway prices and unknown cost without a quote", async () => {
+  it("populates Try It Compare strictly from org/catalog routable models with gateway prices and dash cost without a quote", async () => {
     const gw = endpoints.gateway;
     const responses = demoResponses(endpoints, {
       [gw.managedModels]: { status: true, result: { available: false, enabled: false } },
@@ -211,7 +211,9 @@ describe("ModelDetailPage self-hosted gateway pricing and Try It Compare", () =>
     });
     fireEvent.click(screen.getByTestId("try-run-btn"));
     await waitFor(() => {
-      expect(screen.getByTestId("try-telemetry-bar")).toHaveTextContent("unknown");
+      const bar = screen.getByTestId("try-telemetry-bar");
+      expect(bar).toHaveTextContent("Est. Cost—");
+      expect(bar.textContent).not.toContain("$0.0000");
     });
   });
 });
