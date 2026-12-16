@@ -139,18 +139,39 @@ def _in_place(coords, groups) -> float:
     return hits / len(names)
 
 
+def _planar(weight):
+    """A direction per group that carries the group's place in the design
+    (``weight`` times it, over the first three axes) plus its own random
+    part."""
+    original = seed.ProjectSeed._direction
+
+    def direction(self, *key):
+        raw = original(self, *key)
+        if key[0] not in ("want", "suggestion"):
+            return raw
+        group = key[1] if key[0] == "want" else f"sug:{key[1]}"
+        x, y, z = seed.map_place("support", "want", group)
+        head = [weight * x / 10, weight * y / 10, weight * z / 10]
+        out = head + list(raw[3:])
+        norm = sum(v * v for v in out) ** 0.5
+        return [v / norm for v in out]
+
+    return direction
+
+
 def test_groups_start_where_the_design_puts_them_and_stay_apart(monkeypatch):
     notes = []
-    for weight in (seed.SUB_WEIGHT, 0.15):
-        monkeypatch.setattr(seed, "SUB_WEIGHT", weight)
+    for name, weight in (("random", None), ("planar2", 2.0), ("planar4", 4.0)):
+        if weight is not None:
+            monkeypatch.setattr(seed.ProjectSeed, "_direction", _planar(weight))
         groups, vectors, starts = _support_want(1500)
-        for name, laid in (
-            ("fresh", map_layout.layout(vectors)),
-            ("start", map_layout.layout(vectors, starts)),
-        ):
+        runs = [("fresh", map_layout.layout(vectors))]
+        if weight is None:
+            runs.append(("start", map_layout.layout(vectors, starts)))
+        for how, laid in runs:
             notes.append(
-                f"{weight}/{name}: apart {_apart(laid, groups):.2f} "
-                f"own {_own_centre(laid, groups):.2f} "
+                f"{name}/{how}: apart {_apart(laid, groups):.3f} "
+                f"own {_own_centre(laid, groups):.3f} "
                 f"placed {_in_place(laid, groups):.2f}"
             )
     pytest.fail(" | ".join(notes))

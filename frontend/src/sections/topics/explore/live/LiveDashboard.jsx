@@ -1023,7 +1023,7 @@ function ReadyDashboard({
             />
           </TopicsActionSlot>
         </Stack>
-        <Stack {...row} sx={{ minHeight: 28 }}>
+        <Stack {...row} sx={{ minHeight: map ? 0 : 28 }}>
           {!map && <StatusItem config={config} view={statusView} />}
           {grid && (
             <SortButton

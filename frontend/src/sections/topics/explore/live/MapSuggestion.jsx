@@ -240,7 +240,9 @@ export default function SuggestionPanel({
             {topic.name}
           </Typography>
           <Typography variant="s3" color="text.secondary">
-            <Box component="span" sx={CHIP}>Suggested</Box>
+            <Box component="span" sx={CHIP}>
+              Suggested
+            </Box>
             {formatCount(topic.size ?? emerging?.sessions ?? 0)} {unit}
             {topic.since ? ` · since ${topic.since}` : ""}
           </Typography>
@@ -255,15 +257,21 @@ export default function SuggestionPanel({
       </Stack>
       {emerging?.daily?.length > 0 && (
         <Stack spacing={0.5}>
-          <Typography variant="s1" sx={SECTION}>Per day</Typography>
+          <Typography variant="s1" sx={SECTION}>
+            Per day
+          </Typography>
           <DailyBars daily={emerging.daily} days={days} />
         </Stack>
       )}
       {examples.length > 0 && (
         <Stack spacing={0.75}>
-          <Typography variant="s1" sx={SECTION}>Examples</Typography>
+          <Typography variant="s1" sx={SECTION}>
+            Examples
+          </Typography>
           {examples.map((text) => (
-            <Typography key={text} variant="s1" sx={WRAP}>{text}</Typography>
+            <Typography key={text} variant="s1" sx={WRAP}>
+              {text}
+            </Typography>
           ))}
         </Stack>
       )}

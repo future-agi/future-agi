@@ -51,7 +51,9 @@ export default function MapTranscript({
     >
       <Stack direction="row" alignItems="flex-start" gap={1} sx={{ mb: 1.5 }}>
         <Box sx={{ flex: 1, minWidth: 0 }}>
-          <Typography component="h2" variant="m1">{title}</Typography>
+          <Typography component="h2" variant="m1">
+            {title}
+          </Typography>
           <Typography variant="s1" color="text.secondary">
             {group.topic.name}
           </Typography>

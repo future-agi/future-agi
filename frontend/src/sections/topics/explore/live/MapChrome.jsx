@@ -88,7 +88,9 @@ export function MenuRow({ label, detail, note }) {
   return (
     <>
       <Box sx={{ minWidth: 0, maxWidth: 300, whiteSpace: "normal" }}>
-        <Typography variant="s1" component="div">{label}</Typography>
+        <Typography variant="s1" component="div">
+          {label}
+        </Typography>
         {detail && (
           <Typography variant="s3" color="text.secondary" component="div">
             {detail}
@@ -496,7 +498,9 @@ export function ShowMe({ highlights, max = 3, onPick }) {
       rowGap={0.5}
       sx={{ px: 1.5, pt: 1, pb: 0.5 }}
     >
-      <Typography variant="s1" color="text.disabled">Show me</Typography>
+      <Typography variant="s1" color="text.disabled">
+        Show me
+      </Typography>
       {links.map((link) => (
         <Tooltip key={link.id} title={link.text || ""} describeChild arrow>
           <ButtonBase
@@ -742,10 +746,18 @@ export function GroupList({ groups, onPick, onClose }) {
               "&:hover, &.Mui-focusVisible": { bgcolor: "action.hover" },
             }}
           >
-            <Box component="span" sx={NAME_CELL}>{group.topic.name}</Box>
-            <Box component="span" sx={NUMBER_CELL}>{compactCount(size)}</Box>
-            <Box component="span" sx={NUMBER_CELL}>{formatPercent(bad)}</Box>
-            <Box component="span" sx={NUMBER_CELL}>{change}</Box>
+            <Box component="span" sx={NAME_CELL}>
+              {group.topic.name}
+            </Box>
+            <Box component="span" sx={NUMBER_CELL}>
+              {compactCount(size)}
+            </Box>
+            <Box component="span" sx={NUMBER_CELL}>
+              {formatPercent(bad)}
+            </Box>
+            <Box component="span" sx={NUMBER_CELL}>
+              {change}
+            </Box>
           </ButtonBase>
         );
       })}

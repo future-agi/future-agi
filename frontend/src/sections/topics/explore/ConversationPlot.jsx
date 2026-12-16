@@ -441,7 +441,12 @@ export default function ConversationPlot({
       cancelAnimationFrame(frame.current);
       frame.current = requestAnimationFrame(() => {
         const hit = pick(projected, at);
-        setHover(hit ? { ...hit, at, visible } : null);
+        // The card never covers the hovered group's own label.
+        const own = hit && labels.find((l) => l.key === hit.group.topic.id);
+        const avoid = own?.w
+          ? [own.left - 4, own.top - 4, own.left + own.w + 4, own.top + 22]
+          : undefined;
+        setHover(hit ? { ...hit, at, visible, avoid } : null);
       });
       return;
     }
@@ -663,10 +668,7 @@ export default function ConversationPlot({
         ))}
         {spatial &&
           motion?.leaving.map((group) => (
-            <g
-              key={`leaving:${group.topic.id}`}
-              opacity={1 - motion.progress}
-            >
+            <g key={`leaving:${group.topic.id}`} opacity={1 - motion.progress}>
               <MapDots
                 points={group.points}
                 colorOf={() => palette.other}

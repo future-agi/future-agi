@@ -90,11 +90,7 @@ export function Choice({ label, value, options, onSelect, icon }) {
             >
               {o.label}
               {o.detail && (
-                <Typography
-                  variant="s3"
-                  color="text.secondary"
-                  component="div"
-                >
+                <Typography variant="s3" color="text.secondary" component="div">
                   {o.detail}
                 </Typography>
               )}

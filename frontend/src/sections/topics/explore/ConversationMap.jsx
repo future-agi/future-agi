@@ -944,7 +944,9 @@ export function MapView({
       {dimToggle}
       {!focusId && selectButton}
       <Tooltip title="Fit the view (F)" arrow>
-        <Button color="inherit" size="small" onClick={fit}>Fit</Button>
+        <Button color="inherit" size="small" onClick={fit}>
+          Fit
+        </Button>
       </Tooltip>
     </>
   );
