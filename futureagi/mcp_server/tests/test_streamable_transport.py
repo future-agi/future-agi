@@ -1396,3 +1396,39 @@ async def test_protocol_online_eval_pause_edit_resume(protocol_client, user, wor
             resumed = await client.call_tool("resume_eval_task", args)
         assert not resumed.isError, resumed
         resume.assert_called_once()
+
+
+async def test_streamable_http_deactivated_connection_blocks_and_restores(
+    protocol_client, user, workspace
+):
+    async with protocol_client() as client:
+        listed = await client.list_tools()
+        assert "list_datasets" in {tool.name for tool in listed.tools}
+
+        active_result = await client.call_tool("list_datasets", {})
+        assert not active_result.isError, active_result
+
+        connection = await sync_to_async(MCPConnection.no_workspace_objects.get)(
+            user=user, workspace=workspace, deleted=False
+        )
+        connection.is_active = False
+        await sync_to_async(connection.save)(update_fields=["is_active"])
+
+        inactive_listed = await client.list_tools()
+        assert inactive_listed.tools == []
+
+        with patch("mcp_server.mcp_app.executor.execute") as execute_mock:
+            inactive_result = await client.call_tool("list_datasets", {})
+
+        assert inactive_result.isError is True
+        assert inactive_result.structuredContent["error"]["code"] == "FORBIDDEN"
+        execute_mock.assert_not_called()
+
+        connection.is_active = True
+        await sync_to_async(connection.save)(update_fields=["is_active"])
+
+        restored_listed = await client.list_tools()
+        assert "list_datasets" in {tool.name for tool in restored_listed.tools}
+
+        restored_result = await client.call_tool("list_datasets", {})
+        assert not restored_result.isError, restored_result

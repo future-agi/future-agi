@@ -232,6 +232,11 @@ def _create_session(connection, transport):
 
 def get_enabled_tools(connection):
     """Get the set of enabled tool names for a connection."""
+    if not getattr(connection, "is_active", True) or getattr(
+        connection, "deleted", False
+    ):
+        return set()
+
     from mcp_server.generated_registry import registry
 
     try:
