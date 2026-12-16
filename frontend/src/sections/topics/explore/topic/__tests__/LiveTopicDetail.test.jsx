@@ -520,6 +520,31 @@ describe("live topic page header", () => {
     );
   });
 
+  // Without explanations the header keeps the design's Explain → Reports.
+  it("explains the topic in Reports from the header while explanations are off", async () => {
+    h.whyOn = false;
+    h.units.mockResolvedValue({
+      unit: "sessions",
+      unit_ids: ["u1"],
+      truncated: false,
+    });
+    mount();
+    const explain = screen.getByRole("button", { name: "Explain" });
+    fireEvent.mouseOver(explain);
+    expect(
+      await screen.findByText("New report on these 12,480 sessions"),
+    ).toBeInTheDocument();
+    fireEvent.click(explain);
+    await waitFor(() =>
+      expect(pathname()).toBe("/dashboard/insights/p1/reports"),
+    );
+  });
+
+  it("leaves Explain to the explanation while explanations are on", () => {
+    mount();
+    expect(screen.queryByRole("button", { name: "Explain" })).toBeNull();
+  });
+
   it("keeps Ask and New report in the ⋯ menu, not the header", () => {
     mount();
     expect(screen.queryByRole("button", { name: "New report" })).toBeNull();

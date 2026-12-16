@@ -1401,6 +1401,26 @@ function ScopedTopic({ cohort, filters, start, end }) {
                 {...range}
               />
             ))}
+          {/* Without explanations, the header keeps the design's Explain:
+              a new report on the topic's sessions. */}
+          {canRun && topic.sessions > 0 && !why.on && (
+            <Tooltip
+              title={`New report on these ${formatCount(topic.sessions)} ${units}`}
+              arrow
+              describeChild
+            >
+              <Button
+                size="small"
+                color="inherit"
+                variant="outlined"
+                disabled={busy}
+                startIcon={<Iconify icon="solar:stars-minimalistic-linear" />}
+                onClick={() => handoff(false)}
+              >
+                Explain
+              </Button>
+            </Tooltip>
+          )}
           {canRun && topic.sessions > 0 && (
             <Button
               size="small"
