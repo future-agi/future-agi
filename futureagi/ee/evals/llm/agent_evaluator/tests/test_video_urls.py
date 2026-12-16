@@ -2,7 +2,6 @@
 
 import base64
 import copy
-import gzip
 import io
 import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -11,10 +10,8 @@ from threading import Thread
 from urllib.parse import urlsplit
 
 import pytest
-import requests
 from PIL import Image
 from requests.structures import CaseInsensitiveDict
-from urllib3 import HTTPResponse
 
 from ee.evals.llm.agent_evaluator import evaluator as evaluator_module
 from ee.evals.llm.agent_evaluator.evaluator import (
@@ -240,27 +237,24 @@ def test_unreachable_media_still_fails_before_the_judge(media_server, judge_requ
     assert len(requests) == 1
 
 
-def test_kept_media_never_reads_a_video_body(monkeypatch):
-    from agentic_eval.core.utils.functions import _URL_SNIFF_BYTES
+def _fake_safe_response(body: bytes, content_type: str, status_code: int = 200):
+    from types import SimpleNamespace
 
-    class EndlessVideo:
-        status_code = 200
-        headers = {"Content-Type": "video/mp4"}
-        bytes_read = 0
+    return SimpleNamespace(
+        status_code=status_code,
+        headers=CaseInsensitiveDict({"Content-Type": content_type}),
+        content=body,
+    )
 
-        def iter_content(self, chunk_size=1):
-            while True:
-                self.bytes_read += 1024
-                yield b"\x00" * 1024
 
-        def __enter__(self):
-            return self
+def test_kept_media_never_keeps_a_video_body(monkeypatch):
+    seen_kwargs = {}
 
-        def __exit__(self, *exc):
-            return False
+    def fake_safe_fetch(url, **kwargs):
+        seen_kwargs.update(kwargs)
+        return _fake_safe_response(b"\x00" * 1024, "video/mp4")
 
-    response = EndlessVideo()
-    monkeypatch.setattr("requests.get", lambda url, **kwargs: response)
+    monkeypatch.setattr("tfc.utils.ssrf_guard.safe_fetch", fake_safe_fetch)
     kept = {}
 
     urls, _, _ = AgentEvaluator.detect_eval_media(
@@ -268,61 +262,13 @@ def test_kept_media_never_reads_a_video_body(monkeypatch):
     )
 
     assert urls == [] and kept == {}
-    assert response.bytes_read <= _URL_SNIFF_BYTES + 1024
+    assert seen_kwargs.get("truncate_at_max_bytes") is True
 
 
 def _png():
     image = io.BytesIO()
     Image.new("RGB", (2, 2), "blue").save(image, format="PNG")
     return image.getvalue()
-
-
-class _CountingResponse(requests.Response):
-    """A real requests response over an in-memory body (no network).
-
-    requests decodes Content-Encoding exactly as it does for a live socket.
-    ``decoded_bytes`` counts the decoded bytes handed to the caller.
-    """
-
-    def __init__(self, raw_body, headers):
-        super().__init__()
-        self.status_code = 200
-        self.headers = CaseInsensitiveDict(headers)
-        self.raw = HTTPResponse(
-            body=io.BytesIO(raw_body),
-            headers=headers,
-            status=200,
-            preload_content=False,
-        )
-        self.decoded_bytes = 0
-
-    def iter_content(self, chunk_size=1, decode_unicode=False):
-        for chunk in super().iter_content(chunk_size, decode_unicode):
-            self.decoded_bytes += len(chunk)
-            yield chunk
-
-
-def test_kept_media_stops_at_the_cap_for_an_encoded_body(monkeypatch):
-    from agentic_eval.core.utils.functions import _URL_SNIFF_BYTES
-
-    cap = 64 * 1024
-    monkeypatch.setattr(evaluator_module, "_KEPT_MEDIA_MAX_BYTES", cap)
-    decoded = _png() + b"\x00" * (4 * 1024 * 1024)
-    encoded = gzip.compress(decoded)
-    assert len(encoded) < cap < len(decoded)
-    response = _CountingResponse(
-        encoded, {"Content-Type": "image/png", "Content-Encoding": "gzip"}
-    )
-    monkeypatch.setattr("requests.get", lambda url, **kwargs: response)
-    kept = {}
-
-    kind = _sniff_and_keep_url("https://media.example.invalid/p", kept)
-
-    assert kind == "image"
-    assert kept == {}
-    # Reading stopped one chunk past the cap, not at the decoded end.
-    assert response.decoded_bytes <= cap + _URL_SNIFF_BYTES
-    assert response.decoded_bytes < len(decoded)
 
 
 def _patterned_png(size):
@@ -334,8 +280,10 @@ def test_kept_media_keeps_a_body_past_the_sniff_budget_intact(monkeypatch):
     from agentic_eval.core.utils.functions import _URL_SNIFF_BYTES
 
     data = _patterned_png(3 * _URL_SNIFF_BYTES + 1234)
-    response = _CountingResponse(data, {"Content-Type": "application/octet-stream"})
-    monkeypatch.setattr("requests.get", lambda url, **kwargs: response)
+    monkeypatch.setattr(
+        "tfc.utils.ssrf_guard.safe_fetch",
+        lambda url, **kwargs: _fake_safe_response(data, "application/octet-stream"),
+    )
     kept = {}
     url = "https://media.example.invalid/p"
 
@@ -348,9 +296,14 @@ def test_kept_media_keeps_a_body_past_the_sniff_budget_intact(monkeypatch):
 @pytest.mark.parametrize("over", [0, 1])
 def test_kept_media_cap_boundary(monkeypatch, over):
     data = _patterned_png(20_000)
-    monkeypatch.setattr(evaluator_module, "_KEPT_MEDIA_MAX_BYTES", len(data) - over)
-    response = _CountingResponse(data, {"Content-Type": "image/png"})
-    monkeypatch.setattr("requests.get", lambda url, **kwargs: response)
+    cap = len(data) - over
+    monkeypatch.setattr(evaluator_module, "_KEPT_MEDIA_MAX_BYTES", cap)
+    monkeypatch.setattr(
+        "tfc.utils.ssrf_guard.safe_fetch",
+        lambda url, **kwargs: _fake_safe_response(
+            data[: kwargs["max_bytes"]], "image/png"
+        ),
+    )
     kept = {}
     url = "https://media.example.invalid/p"
 
@@ -361,32 +314,21 @@ def test_kept_media_cap_boundary(monkeypatch, over):
         assert bytes(kept[url][0]) == data
 
 
-def test_kept_media_drops_a_body_truncated_mid_stream(monkeypatch):
-    from agentic_eval.core.utils.functions import _URL_SNIFF_BYTES
+def test_kept_media_blocks_private_and_imds_urls_via_safe_fetch(monkeypatch):
+    from agentic_eval.core_evals.fi_utils.exceptions import MediaNotAccessibleError
 
-    data = _patterned_png(2 * _URL_SNIFF_BYTES)
+    def forbid_raw_requests(*_args, **_kwargs):
+        raise AssertionError("raw requests.get must not be called")
 
-    class Truncated:
-        status_code = 200
-        headers = {"Content-Type": "image/png"}
-
-        def iter_content(self, chunk_size=1):
-            yield data[:_URL_SNIFF_BYTES]
-            yield data[_URL_SNIFF_BYTES:]
-            # What requests raises when the connection ends early.
-            raise requests.exceptions.ChunkedEncodingError("connection broken")
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *exc):
-            return False
-
-    monkeypatch.setattr("requests.get", lambda url, **kwargs: Truncated())
+    monkeypatch.setattr("requests.get", forbid_raw_requests)
     kept = {}
 
-    # Sniffed as an image from the first chunk; the broken read is not kept.
-    assert _sniff_and_keep_url("https://media.example.invalid/p", kept) == "image"
+    with pytest.raises(MediaNotAccessibleError, match="not accessible"):
+        AgentEvaluator.detect_eval_media(
+            {"img": "http://169.254.169.254/latest/meta-data/"},
+            raise_on_unfetchable=True,
+            kept_media=kept,
+        )
     assert kept == {}
 
 

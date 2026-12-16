@@ -550,54 +550,48 @@ _KEPT_MEDIA_MAX_BYTES = 32 * 1024 * 1024
 
 
 def _sniff_and_keep_url(url: str, kept_media: dict) -> str | None:
-    """Classify ``url`` exactly as ``detect_input_type`` does, from one GET.
+    """Classify ``url`` as ``detect_input_type`` does, from one guarded GET.
 
-    Same request, byte budget and classification as the shared sniff. When
-    the URL is image, audio or PDF (media the judge downloads anyway), the
-    rest of that response is kept in ``kept_media`` so the media blocks need
-    no second request. Other types still stop at the sniff budget. A body
-    over ``_KEPT_MEDIA_MAX_BYTES`` decoded bytes, or one whose read fails,
-    is not kept; the media blocks fetch that URL as before.
+    Uses ``safe_fetch`` with the same outbound policy as ``detect_input_type``
+    (raising ``MediaNotAccessibleError`` when blocked). When the URL is image,
+    audio or PDF (media the judge downloads anyway) and fits within
+    ``_KEPT_MEDIA_MAX_BYTES``, the response bytes are kept in ``kept_media`` so
+    the media blocks need no second request. A body over
+    ``_KEPT_MEDIA_MAX_BYTES`` is not kept; the media blocks fetch it as before.
     """
-    import requests
-
     from agentic_eval.core.utils.functions import (
+        _MEDIA_DOWNLOAD_TIMEOUT_SECONDS,
         _URL_SNIFF_BYTES,
         classify_sniffed_media,
     )
+    from tfc.utils.ssrf_guard import SsrfBlocked, safe_fetch
 
     try:
-        with requests.get(url, timeout=100, stream=True) as response:
-            if response.status_code != 200:
-                return "file"
-            chunks = response.iter_content(chunk_size=_URL_SNIFF_BYTES)
-            body = bytearray()
-            for chunk in chunks:
-                body.extend(chunk or b"")
-                if len(body) >= _URL_SNIFF_BYTES:
-                    break
-            header = response.headers.get("Content-Type")
-            kind = classify_sniffed_media(
-                bytes(body[:_URL_SNIFF_BYTES]), (header or "").lower()
-            )
-            if kind in _KEPT_MEDIA_TYPES and len(body) <= _KEPT_MEDIA_MAX_BYTES:
-                # Not kept on an over-cap or failed read: the media blocks
-                # fetch the URL as before.
-                try:
-                    for chunk in chunks:
-                        if not chunk:
-                            continue
-                        if len(body) + len(chunk) > _KEPT_MEDIA_MAX_BYTES:
-                            break
-                        body.extend(chunk)
-                    else:
-                        # The buffer itself is kept (no copy); base64 reads it.
-                        kept_media[url] = (body, header)
-                except Exception:
-                    pass
-            return kind
+        response = safe_fetch(
+            url,
+            method="GET",
+            timeout=_MEDIA_DOWNLOAD_TIMEOUT_SECONDS,
+            total_timeout=_MEDIA_DOWNLOAD_TIMEOUT_SECONDS,
+            max_bytes=_KEPT_MEDIA_MAX_BYTES + 1,
+            truncate_at_max_bytes=True,
+        )
+    except SsrfBlocked as exc:
+        logger.warning("sniff_and_keep_url_blocked", url=url[:120])
+        raise MediaNotAccessibleError(
+            "Media URL is not accessible (blocked by outbound policy)"
+        ) from exc
     except Exception:
         return "text"
+
+    if response.status_code not in (200, 206):
+        return "file"
+    content = response.content or b""
+    header = response.headers.get("Content-Type")
+    header_type = (header or "").split(";")[0].strip().lower()
+    kind = classify_sniffed_media(content[:_URL_SNIFF_BYTES], header_type)
+    if kind in _KEPT_MEDIA_TYPES and len(content) <= _KEPT_MEDIA_MAX_BYTES:
+        kept_media[url] = (content, header)
+    return kind
 
 
 def _require_readable_audio(block: dict, key: str | None, strict: bool) -> dict:
