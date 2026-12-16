@@ -129,7 +129,7 @@ def bind_sent_credentials(apps, schema_editor):
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("prism", "0056_mcp_secrets_to_vault"),
+        ("prism", "0055_ee_agent_key_mint_idempotency"),
     ]
 
     operations = [

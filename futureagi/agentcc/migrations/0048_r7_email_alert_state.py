@@ -14,7 +14,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("prism", "0047_encrypt_org_config_secrets"),
+        ("prism", "0046_org_config_db_defaults"),
     ]
 
     operations = [

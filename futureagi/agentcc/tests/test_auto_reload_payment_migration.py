@@ -10,7 +10,7 @@ from django.utils import timezone
 
 pytestmark = [pytest.mark.integration, pytest.mark.django_db(transaction=True)]
 MODULE = "agentcc.migrations.0079_auto_reload_payment_method"
-BEFORE = ("prism", "0078_historical_key_revocations")
+BEFORE = ("prism", "0078_merge_w11_webhook_credentials")
 AFTER = ("prism", "0079_auto_reload_payment_method")
 
 

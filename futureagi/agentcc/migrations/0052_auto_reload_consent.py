@@ -14,7 +14,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
     dependencies = [
         ("accounts", "0025_gcpmarketplaceprocessedevent_gcpmarketplaceaccount_and_more"),
-        ("prism", "0051_encrypt_alert_channel_urls"),
+        ("prism", "0049_merge_r7"),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]
 

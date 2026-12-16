@@ -8,7 +8,7 @@ from django.db import migrations, models
 
 
 class Migration(migrations.Migration):
-    dependencies = [("prism", "0078_historical_key_revocations")]
+    dependencies = [("prism", "0078_merge_w11_webhook_credentials")]
 
     operations = [
         migrations.AddField(

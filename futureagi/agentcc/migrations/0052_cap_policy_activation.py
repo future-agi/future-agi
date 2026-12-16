@@ -4,7 +4,7 @@ import django.utils.timezone
 
 
 class Migration(migrations.Migration):
-    dependencies = [("prism", "0051_encrypt_alert_channel_urls")]
+    dependencies = [("prism", "0049_merge_r7")]
 
     operations = [
         migrations.CreateModel(

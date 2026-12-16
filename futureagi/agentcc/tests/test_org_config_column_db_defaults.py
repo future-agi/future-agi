@@ -202,7 +202,7 @@ def test_0046_changes_nothing_after_the_migration(migration_name):
 
 
 def test_a_database_that_applied_them_has_nothing_to_migrate():
-    """A database that already applied 0029-0047 (this one) plans no work for
+    """A database that already applied 0029-0046 (this one) plans no work for
     the edited migrations, and its real columns keep 0046's defaults."""
     executor = MigrationExecutor(_conn())
     applied = executor.loader.applied_migrations
@@ -210,7 +210,6 @@ def test_a_database_that_applied_them_has_nothing_to_migrate():
         "0029_org_config_managed_models",
         "0045_org_config_tools_identity",
         "0046_org_config_db_defaults",
-        "0047_encrypt_org_config_secrets",
     ):
         assert (APP, name) in applied, name
     assert executor.migration_plan(executor.loader.graph.leaf_nodes()) == []

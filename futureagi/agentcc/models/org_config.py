@@ -82,7 +82,7 @@ class AgentccOrgConfig(BaseModel):
     # columns. New code still writes the Python default.
 
     # Opt-in to FutureAGI-managed models ({"enabled": bool}): the gateway's
-    # managed providers, billed at upstream cost plus the managed markup.
+    # managed providers, billed at upstream cost.
     managed_models = models.JSONField(default=dict, db_default={}, blank=True)
 
     # Per-org capability tools (VC.1: tools.capabilities, tools.policy).
