@@ -36,6 +36,7 @@ import {
   howChecks,
   isCurrentMeasure,
   isFinalError,
+  isScopedRequest,
   leadEventId,
   markExpected,
   measureRequest,
@@ -591,6 +592,28 @@ describe("primaryAction", () => {
     // Ruled out, or a row that names no change, opens nothing.
     expect(primaryAction(timing([row("not_it", cancel.id)]))).toBeNull();
     expect(primaryAction(timing([row("not_tested", null)]))).toBeNull();
+    // A topic's own explanation (or one inside filters) never opens
+    // another topic as its one button.
+    const fits = timing([row("not_tested", cancel.id)]);
+    expect(primaryAction(fits, { worse: true, scoped: true })).toBeNull();
+  });
+
+  it("reads a topic or filtered request as scoped", () => {
+    expect(
+      isScopedRequest({
+        metric: { type: "topic_measure", id: "resolution_rate" },
+      }),
+    ).toBe(true);
+    expect(isScopedRequest({ scope: { filters: [{ column_id: "x" }] } })).toBe(
+      true,
+    );
+    expect(isScopedRequest({ scope: { filter_count: 1 } })).toBe(true);
+    expect(
+      isScopedRequest({
+        metric: { type: "system_metric", id: "error_rate" },
+        scope: {},
+      }),
+    ).toBe(false);
   });
 
   it("offers the replay, once built, for changes that landed together, whichever way it moved and whatever led", () => {

@@ -3783,7 +3783,7 @@ const UUID_TEXT =
 
 // Whether a saved request reads less than the whole project: scope filters
 // or one topic. The server saves no runs for those yet.
-function scopedRequest(request) {
+export function isScopedRequest(request) {
   const scope = request?.scope;
   if (Array.isArray(scope?.filters) && scope.filters.length > 0) return true;
   if (Number(scope?.filter_count) > 0) return true;
@@ -3803,7 +3803,7 @@ function scopedRequest(request) {
  */
 export function guardOffer(explanation) {
   if (explanation?.status !== "completed") return null;
-  if (scopedRequest(explanation?.request)) return null;
+  if (isScopedRequest(explanation?.request)) return null;
   const result = explanation?.result;
   const lead = eventById(result, leadEventId(result));
   if (!lead || !GUARDED_KINDS.includes(lead.kind)) return null;
@@ -3891,7 +3891,8 @@ export function verdictSentence(explanation) {
  * change in how it is measured is marked as expected. Changes that fit
  * only by timing, or none at all, go the way of changes that landed
  * together, except that a new kind of request fitting by timing opens its
- * topic. A change for the better is marked as expected; a change in
+ * topic when the number is the whole project's (not `scoped` to a topic or
+ * filters). A change for the better is marked as expected; a change in
  * the kinds of requests opens its topic; a prompt that caused a change
  * for the worse is restored to the version before it when `restore` (the
  * server's plan, for those who can change Prompts) names one, else opens
@@ -3901,7 +3902,7 @@ export function verdictSentence(explanation) {
  */
 export function primaryAction(
   result,
-  { worse = null, built = BUILT_ACTIONS, restore = null } = {},
+  { worse = null, built = BUILT_ACTIONS, restore = null, scoped = false } = {},
 ) {
   const kind = result?.verdict?.kind;
   if (!isText(kind)) return null;
@@ -3912,7 +3913,9 @@ export function primaryAction(
   else if (result.family === "measurement") {
     candidates = [MARK_EXPECTED_ACTION];
   } else if (NO_CAUSE_VERDICTS.includes(kind)) {
-    candidates = [timingTopicAction(result), ...findOne];
+    // A whole-project number only: a topic's own explanation would open
+    // another topic as its one button.
+    candidates = [scoped ? null : timingTopicAction(result), ...findOne];
   } else if (worse === false) candidates = [MARK_EXPECTED_ACTION];
   else if (result.family === "users") candidates = [openTopicAction(result)];
   else if (kind === "cause" && worse === true) {

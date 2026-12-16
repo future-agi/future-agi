@@ -83,6 +83,7 @@ import {
   OPEN_STATUSES,
   STATE,
   actionWorse,
+  isScopedRequest,
   baselineWord,
   canMarkExpected,
   causeRows,
@@ -1398,6 +1399,7 @@ export default function WhyPage() {
   const action = primaryAction(result, {
     worse: actionWorse(explanation.request, changeOf(result)?.delta),
     restore: restorePlan,
+    scoped: isScopedRequest(explanation.request),
   });
   const restoring = action?.id === ACTION.RESTORE_PROMPT ? action : null;
   // While Restore is the primary action, the ⋯ menu still opens the prompt.
