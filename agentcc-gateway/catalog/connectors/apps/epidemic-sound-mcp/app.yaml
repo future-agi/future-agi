@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "epidemic-sound-mcp"
-version: "1.0.0"
+version: "1.0.1"
 name: "Epidemic Sound MCP"
 description: "Search cleared production music, stems, and sound effects catalogs via Epidemic Sound MCP."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developers.epidemicsound.com/"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.epidemicsound.com/"

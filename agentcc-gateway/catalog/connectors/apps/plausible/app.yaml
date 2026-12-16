@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "plausible"
-version: "1.0.0"
+version: "1.0.1"
 name: "Plausible Analytics"
 description: "Privacy-friendly, cookie-free web analytics for traffic, goals, and funnels."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://plausible.io/docs"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://plausible.io/docs"
