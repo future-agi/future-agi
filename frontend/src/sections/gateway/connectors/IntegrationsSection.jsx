@@ -51,6 +51,14 @@ import {
 import Typography from "@mui/material/Typography";
 import { MCP_SETUP_GUIDE } from "../mcp/MCPOffState";
 import { isMCPRuntimeOff } from "../mcp/hooks/mcpRuntimeState";
+import {
+  HOSTED_UNAVAILABLE_MESSAGE,
+  HOSTED_UNAVAILABLE_TITLE,
+  HOSTED_UNKNOWN_MESSAGE,
+  isGatewayRuntimeSurfaceOff,
+  isHostedClosed,
+  isHostedDeployment,
+} from "../mcp/hooks/hostedAvailability";
 import { useGatewayConfig } from "../providers/hooks/useGatewayConfig";
 import { GatewayIcon } from "../shell/gateway-icons";
 import {
@@ -518,7 +526,19 @@ export default function IntegrationsSection() {
     gatewayId,
     Boolean(gatewayId) && !statusError && mcpStatus?.features?.approvals === true,
   );
-  const mcpOff = isMCPRuntimeOff(mcpStatus);
+  const hostedDeployment = isHostedDeployment({
+    status: mcpStatus,
+    gatewayHosted: hosted,
+    deploymentModeConfirmed,
+  });
+  const hostedSurfaceClosed = isHostedClosed({
+    status: mcpStatus,
+    isError: statusError,
+    isLoading: statusPending,
+    gatewayHosted: hosted,
+    deploymentModeConfirmed,
+  });
+  const mcpOff = isMCPRuntimeOff(mcpStatus) || isGatewayRuntimeSurfaceOff(mcpStatus);
   const runtimeBlocked =
     mcpStatus?.reason === "gateway_unreachable" ||
     statusRead.error?.code === "gateway_unreachable";
@@ -779,7 +799,10 @@ export default function IntegrationsSection() {
       : { serverId: null, binding: null };
   const ownAppStorable = upstreamOAuth && Boolean(ownAppRoutes());
   const managedInstantEnabled =
-    hosted === true || mcpStatus?.features?.managed_connectors === true;
+    mcpStatus?.features?.managed_connectors === true ||
+    (hosted === true &&
+      !hostedSurfaceClosed &&
+      mcpStatus?.gateway_tools_enabled === true);
   const rawSearchParam = readConnectorFilters(searchParams).search;
   const serverSearchRead = useConnectorCatalogSearch({
     enabled: Boolean(
@@ -1509,6 +1532,56 @@ export default function IntegrationsSection() {
       )}
     </>
   );
+  if (hostedDeployment && (statusError || mcpStatus?.reason === "gateway_unreachable")) {
+    return (
+      <GatewayPageFrame
+        adminNotice
+        title="Connectors"
+        description={description}
+        testId="integrations-page"
+      >
+        {pageRemovalNotice}
+        <GatewayEmptyState
+          title={HOSTED_UNAVAILABLE_TITLE}
+          titleComponent="h2"
+          description={
+            <Box
+              component="span"
+              data-testid="connectors-off-state"
+              sx={{
+                display: "flex",
+                flexDirection: "column",
+                alignItems: "center",
+                gap: 1,
+              }}
+            >
+              <Typography typography="s2" color="text.secondary">
+                {HOSTED_UNKNOWN_MESSAGE}
+              </Typography>
+              <Box sx={{ display: "flex", flexWrap: "wrap", justifyContent: "center", gap: 1 }}>
+                <Button
+                  variant="outlined"
+                  onClick={() => statusRead.refetch?.()}
+                  sx={ACTION_SX}
+                >
+                  Retry
+                </Button>
+                <Button
+                  component={RouterLink}
+                  href={paths.dashboard.gateway.root}
+                  variant="contained"
+                  color="primary"
+                  sx={ACTION_SX}
+                >
+                  Go back
+                </Button>
+              </Box>
+            </Box>
+          }
+        />
+      </GatewayPageFrame>
+    );
+  }
   if (mcpOff || catalogOff || !catalog) {
     return (
       <GatewayPageFrame
@@ -1519,7 +1592,7 @@ export default function IntegrationsSection() {
       >
         {pageRemovalNotice}
         <GatewayEmptyState
-          title={DEPLOYMENT_UNAVAILABLE}
+          title={hostedDeployment ? HOSTED_UNAVAILABLE_TITLE : DEPLOYMENT_UNAVAILABLE}
           titleComponent="h2"
           description={
             <Box
@@ -1527,25 +1600,32 @@ export default function IntegrationsSection() {
               data-testid="connectors-off-state"
               sx={{
                 display: "flex",
-                flexWrap: "wrap",
-                justifyContent: "center",
+                flexDirection: "column",
+                alignItems: "center",
                 gap: 1,
               }}
             >
-              <Button
-                component={RouterLink}
-                href={paths.dashboard.gateway.root}
-                variant="contained"
-                color="primary"
-                sx={ACTION_SX}
-              >
-                Go back
-              </Button>
-              {mcpOff && canEdit && (
-                <Link href={MCP_SETUP_GUIDE} sx={INLINE_ACTION_SX}>
-                  Open gateway setup guide
-                </Link>
+              {hostedDeployment && (
+                <Typography typography="s2" color="text.secondary">
+                  {HOSTED_UNAVAILABLE_MESSAGE}
+                </Typography>
               )}
+              <Box sx={{ display: "flex", flexWrap: "wrap", justifyContent: "center", gap: 1 }}>
+                <Button
+                  component={RouterLink}
+                  href={paths.dashboard.gateway.root}
+                  variant="contained"
+                  color="primary"
+                  sx={ACTION_SX}
+                >
+                  Go back
+                </Button>
+                {mcpOff && !hostedDeployment && canEdit && (
+                  <Link href={MCP_SETUP_GUIDE} sx={INLINE_ACTION_SX}>
+                    Open gateway setup guide
+                  </Link>
+                )}
+              </Box>
             </Box>
           }
         />
@@ -1768,7 +1848,7 @@ export default function IntegrationsSection() {
         >
           {/* Universal MCP exposes connected apps, so it is not offered
               while connectors or the MCP runtime are off. */}
-          {!connectorsOff && !mcpOff && (
+          {!connectorsOff && !mcpOff && !hostedSurfaceClosed && (
             <Button
               variant="contained"
               color="primary"
@@ -1780,6 +1860,7 @@ export default function IntegrationsSection() {
               Connect via MCP
             </Button>
           )}
+          {!hostedSurfaceClosed && (
           <Button
             variant="outlined"
             onClick={() => setRouterOpen(true)}
@@ -1789,7 +1870,8 @@ export default function IntegrationsSection() {
           >
             Tool router & Virtual MCP
           </Button>
-          {showCustom && (
+          )}
+          {showCustom && !hostedSurfaceClosed && (
             // At the native button size (IntegrationsSection.v2.test.jsx).
             <Button
               component={RouterLink}

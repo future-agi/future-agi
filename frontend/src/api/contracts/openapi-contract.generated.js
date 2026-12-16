@@ -156372,6 +156372,28 @@ export const OPENAPI_CONTRACT = Object.freeze({
             type: "object",
           },
         },
+        reason: {
+          title: "Reason",
+          type: "string",
+          minLength: 1,
+        },
+        deployment_profile: {
+          title: "Deployment profile",
+          type: "string",
+          enum: ["hosted", "self-hosted"],
+        },
+        gateway_mcp_enabled: {
+          title: "Gateway mcp enabled",
+          type: "boolean",
+        },
+        gateway_tools_enabled: {
+          title: "Gateway tools enabled",
+          type: "boolean",
+        },
+        gateway_triggers_enabled: {
+          title: "Gateway triggers enabled",
+          type: "boolean",
+        },
       },
     },
     GatewayMCPToolTestResult: {
@@ -199964,6 +199986,23 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Status",
           type: "string",
           minLength: 1,
+        },
+        deployment_profile: {
+          title: "Deployment profile",
+          type: "string",
+          enum: ["hosted", "self-hosted"],
+        },
+        mcp_enabled: {
+          title: "Mcp enabled",
+          type: "boolean",
+        },
+        tools_enabled: {
+          title: "Tools enabled",
+          type: "boolean",
+        },
+        triggers_enabled: {
+          title: "Triggers enabled",
+          type: "boolean",
         },
       },
     },

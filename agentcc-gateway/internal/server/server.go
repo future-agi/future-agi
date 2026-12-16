@@ -1769,6 +1769,7 @@ func (s *Server) configHandler(w http.ResponseWriter, r *http.Request) {
 			"batch":      s.delegated != nil && (!cfg.Cluster.Enabled || (s.delegated.Shared() && s.batchProcessor.Shared())),
 			"cluster":    cfg.Cluster.Enabled,
 		},
+		"deployment_profile": cfg.DeploymentProfile(),
 		"mcp": map[string]interface{}{
 			"enabled":                 cfg.MCP.Enabled,
 			"virtual_servers_enabled": cfg.MCP.VirtualServersEnabled,
@@ -1777,6 +1778,9 @@ func (s *Server) configHandler(w http.ResponseWriter, r *http.Request) {
 		},
 		"tools": map[string]interface{}{
 			"enabled": cfg.Tools.Enabled,
+		},
+		"triggers": map[string]interface{}{
+			"enabled": cfg.ConnectorTriggersConfigured(),
 		},
 		"providers_count": s.registry.ProviderCount(),
 		"models_count":    len(cfg.ModelMap),

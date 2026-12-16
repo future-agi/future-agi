@@ -134,6 +134,11 @@ from agentcc.services.credential_manager import (
     STORED_CREDENTIAL_FIELDS,
     secret_keys_in,
 )
+from agentcc.services.gateway_runtime import (
+    extract_gateway_surface_capabilities,
+    hosted_profile_from_env,
+    probe_gateway_runtime_capabilities,
+)
 from agentcc.services.gateway_client import (
     AGENTCC_GATEWAY_URL,
     GatewayClientError,
@@ -1050,6 +1055,9 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             gateway_status = "unreachable"
             gateway_cache_enabled = None
             gateway_org_sections_enforced = None
+            gateway_surface_caps: dict[str, Any] = (
+                {"deployment_profile": "hosted"} if hosted_profile_from_env() else {}
+            )
             try:
                 client = get_gateway_client()
                 health = client.health_check()
@@ -1059,6 +1067,9 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                     gw_cfg = client.get_config()
                     if isinstance(gw_cfg, dict):
                         probe_sources.append(gw_cfg)
+                        gateway_surface_caps.update(
+                            extract_gateway_surface_capabilities(gw_cfg)
+                        )
                 except GatewayClientError:
                     pass
                 if isinstance(health, dict):
@@ -1094,6 +1105,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 gateway_info["cache_enabled"] = gateway_cache_enabled
             if gateway_org_sections_enforced is not None:
                 gateway_info["org_sections_enforced"] = gateway_org_sections_enforced
+            gateway_info.update(gateway_surface_caps)
             result["gateway"] = gateway_info
             return self._gm.success_response(result)
         except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
@@ -2582,16 +2594,37 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
         ).first()
         mcp = (cfg.mcp or {}) if cfg else {}
         servers = mcp.get("servers") or {}
-        return self._gm.success_response(
-            {
-                "enabled": mcp.get("enabled") is True,
-                "sessions": 0,
-                "tools": 0,
-                "resources": 0,
-                "prompts": 0,
-                "servers": [{"id": sid, "status": "configured"} for sid in servers],
-            }
-        )
+        payload: dict[str, Any] = {
+            "enabled": mcp.get("enabled") is True,
+            "sessions": 0,
+            "tools": 0,
+            "resources": 0,
+            "prompts": 0,
+            "servers": [{"id": sid, "status": "configured"} for sid in servers],
+        }
+        caps = probe_gateway_runtime_capabilities()
+        profile = caps.get("deployment_profile")
+        if profile:
+            payload["deployment_profile"] = profile
+        if "mcp_enabled" in caps:
+            payload["gateway_mcp_enabled"] = caps["mcp_enabled"]
+            if caps["mcp_enabled"] is False:
+                payload["enabled"] = False
+                payload["reason"] = "gateway_mcp_disabled"
+        elif profile == "hosted":
+            # Hosted fails closed unless GET /-/config explicitly reports mcp.enabled=true.
+            payload["enabled"] = False
+            payload["reason"] = "gateway_mcp_disabled"
+            payload["gateway_mcp_enabled"] = False
+        if "tools_enabled" in caps:
+            payload["gateway_tools_enabled"] = caps["tools_enabled"]
+        elif profile == "hosted":
+            payload["gateway_tools_enabled"] = False
+        if "triggers_enabled" in caps:
+            payload["gateway_triggers_enabled"] = caps["triggers_enabled"]
+        elif profile == "hosted":
+            payload["gateway_triggers_enabled"] = False
+        return self._gm.success_response(payload)
 
     @swagger_auto_schema(
         responses={
