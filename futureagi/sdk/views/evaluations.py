@@ -75,6 +75,7 @@ from sdk.utils.evaluations import (
     _run_batched_standalone_eval,
     _run_protect,
     _run_standalone_eval,
+    _validate_protect_standalone_template,
 )
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import build_error_envelope
@@ -409,7 +410,10 @@ def _standalone_error_response(gm, error):
     from model_hub.views.utils.evals import failed_evaluation_reason
 
     refusal = input_too_large_refusal(error)
-    if refusal is not None:
+    unsupported = _unsupported_protect_rule(error)
+    if unsupported is not None:
+        response = gm.bad_request(str(unsupported))
+    elif refusal is not None:
         response = Response(
             build_error_envelope(str(refusal), code=INPUT_TOO_LARGE_NOT_SENT),
             status=400,
@@ -840,6 +844,13 @@ class StandaloneEvalView_v2(APIView):
             )
             if gate_response is not None:
                 return gate_response
+
+            _validate_protect_standalone_template(
+                eval_template,
+                model,
+                serializer.validated_data.get("config", {}),
+                organization=organization,
+            )
 
             if claim is not None:
                 claim.eval_template_id = str(eval_template.id)
