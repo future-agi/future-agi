@@ -869,7 +869,14 @@ export function MapView({
       ? `${formatDay(days[0])} – ${formatDay(days[days.length - 1])}`
       : undefined;
   const marks = scale
-    ? legendMarks({ groups: sources, lens, scale, showOther, theme })
+    ? legendMarks({
+        groups: sources,
+        lens,
+        scale,
+        showOther,
+        theme,
+        unit: meta.unit_label?.many,
+      })
     : [];
   // A topic page's legend keeps the one word its map needs.
   if (focusId)

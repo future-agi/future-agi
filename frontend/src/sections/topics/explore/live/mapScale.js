@@ -448,7 +448,14 @@ export function isolate(current, value, add) {
  * did, Suggested, Other, Recent and Failing, each shown only when the map
  * has one.
  */
-export function legendMarks({ groups, lens, scale, showOther, theme }) {
+export function legendMarks({
+  groups,
+  lens,
+  scale,
+  showOther,
+  theme,
+  unit = "sessions",
+}) {
   const colors = mapColors(theme);
   const marks = [];
   if (scale.kind === "group" && lens === "did") {
@@ -474,7 +481,7 @@ export function legendMarks({ groups, lens, scale, showOther, theme }) {
         label: "Other",
         color: colors.other,
         tip: Number.isFinite(other.topic.size)
-          ? `Fits no group yet · ${other.topic.size.toLocaleString("en-US")}`
+          ? `Fits no group yet · ${other.topic.size.toLocaleString("en-US")} ${unit}`
           : "Fits no group yet",
       });
   }

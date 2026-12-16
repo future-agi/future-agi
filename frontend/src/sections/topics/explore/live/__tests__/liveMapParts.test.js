@@ -245,6 +245,16 @@ describe("colour by", () => {
       );
     expect(ids(true)).toEqual(["suggested", "other", "recent", "failing"]);
     expect(ids(false)).not.toContain("other");
+    const marks = legendMarks({
+      groups,
+      lens: "want",
+      scale,
+      showOther: true,
+      theme,
+      unit: "runs",
+    });
+    const other = marks.find((m) => m.id === "other");
+    expect(other.tip).toBe("Fits no group yet · 100 runs");
     const did = groups.map((g) => ({
       ...g,
       topic: { ...g.topic, region: "failed_quietly" },
