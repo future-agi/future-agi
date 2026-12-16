@@ -1,4 +1,5 @@
 import concurrent.futures
+import copy
 import hashlib
 import json
 import math
@@ -15,6 +16,7 @@ from django.conf import settings
 from django.core.cache import cache as django_cache
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import (
+    DatabaseError,
     IntegrityError,
     InterfaceError,
     OperationalError,
@@ -44,6 +46,7 @@ from rest_framework import serializers, status
 from rest_framework.decorators import action
 from rest_framework.exceptions import APIException
 from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
 from rest_framework.viewsets import ModelViewSet
 
 from agentic_eval.core.embeddings.embedding_manager import EmbeddingManager
@@ -294,6 +297,14 @@ SPAN_LIST_ENRICHMENT_TIMEOUT_MS = settings.INTERACTIVE_ANALYTICS_DEFAULT_WALL_MS
 # plus a resumable checkpoint. Numbered pages cannot resume, so they keep the
 # candidate deadline above; hydration stays under the request wall.
 SPAN_LIST_PAGE_WALL_MS = settings.SPAN_LIST_PAGE_WALL_MS
+# A request that refuses a lower-bound total (allow_sampled=false without a
+# cursor) when only a bounded page is available.
+EXACT_TOTAL_UNAVAILABLE_CODE = "exact_total_unavailable"
+EXACT_TOTAL_UNAVAILABLE_MESSAGE = (
+    "An exact total for these spans is not available within the time limit. "
+    "Send cursor_mode=true to page through them, or leave out allow_sampled "
+    "to accept a lower-bound total."
+)
 # Bound header and data cells, including blanks for sparse custom attributes.
 SPAN_EXPORT_MAX_CELLS = 100_000
 # Bound the text one export holds: rows are kept in memory and the CSV is
@@ -1144,6 +1155,105 @@ def _accepted(feedback, action_type, properties) -> None:
     the feedback's action and report the run as started."""
     _record_action_type(feedback, action_type)
     track_mixpanel_event(MixpanelEvents.EVAL_RUN_STARTED.value, properties)
+
+
+class _SpanRecordingsUnavailable(Exception):
+    """Raised when a span recording gate cannot reach a verdict."""
+
+
+def _batch_trace_row_metadata(
+    trace_keys: list[tuple[str, str]],
+) -> dict[tuple[str, str], Any]:
+    """Read Postgres trace-row metadata for the distinct (project_id, trace_id)
+    keys of a page in one bounded query, matching ``trace_row_metadata``."""
+    from django.db.utils import ProgrammingError
+
+    from tracer.services.simulation_recordings import recording_lookups
+
+    uuid_pairs: set[tuple[uuid.UUID, uuid.UUID]] = set()
+    for project_id, trace_id in trace_keys:
+        try:
+            uuid_pairs.add((uuid.UUID(str(project_id)), uuid.UUID(str(trace_id))))
+        except (TypeError, ValueError):
+            continue
+    if not uuid_pairs:
+        return {}
+    project_ids = {pair[0] for pair in uuid_pairs}
+    trace_ids = {pair[1] for pair in uuid_pairs}
+    rows = Trace.no_workspace_objects.filter(
+        project_id__in=project_ids,
+        id__in=trace_ids,
+    ).values_list("project_id", "id", "metadata")
+    with recording_lookups():
+        try:
+            result: dict[tuple[str, str], Any] = {}
+            for project_uuid, trace_uuid, metadata in rows:
+                if (project_uuid, trace_uuid) in uuid_pairs and metadata is not None:
+                    result[(str(project_uuid), str(trace_uuid))] = metadata
+            return result
+        except ProgrammingError:
+            return {}
+
+
+_PG_TRACE_SPAN_MARKS_ROW_CAP = 5000
+
+
+def _batch_pg_trace_span_marks(
+    trace_keys: list[tuple[str, str]],
+    *,
+    row_cap: int | None = None,
+) -> dict[tuple[str, str], list[dict[str, Any]]]:
+    """Read Postgres span attributes, metadata, and resource marks for the
+    distinct (project_id, trace_id) keys in one bounded narrow-projection
+    query so Postgres-only marked siblings withhold their whole trace."""
+    from django.db.utils import ProgrammingError
+
+    from tracer.services.simulation_recordings import (
+        recording_lookups,
+        recording_resource_marks,
+    )
+
+    uuid_pairs: set[tuple[uuid.UUID, uuid.UUID]] = set()
+    for project_id, trace_id in trace_keys:
+        try:
+            uuid_pairs.add((uuid.UUID(str(project_id)), uuid.UUID(str(trace_id))))
+        except (TypeError, ValueError):
+            continue
+    if not uuid_pairs:
+        return {}
+    project_ids = {pair[0] for pair in uuid_pairs}
+    trace_ids = {pair[1] for pair in uuid_pairs}
+    effective_cap = _PG_TRACE_SPAN_MARKS_ROW_CAP if row_cap is None else row_cap
+    qs = ObservationSpan.no_workspace_objects.filter(
+        project_id__in=project_ids,
+        trace_id__in=trace_ids,
+    ).values_list(
+        "project_id",
+        "trace_id",
+        "span_attributes",
+        "metadata",
+        "resource_attributes",
+    )[: effective_cap + 1]
+    with recording_lookups():
+        try:
+            fetched = list(qs)
+        except ProgrammingError:
+            return {}
+    if len(fetched) > effective_cap:
+        raise _SpanRecordingsUnavailable("pg_trace_span_marks_cap_exceeded")
+    result: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for project_uuid, trace_uuid, span_attrs, meta, res_attrs in fetched:
+        if (project_uuid, trace_uuid) not in uuid_pairs:
+            continue
+        trace_key = (str(project_uuid), str(trace_uuid))
+        result.setdefault(trace_key, []).append(
+            {
+                "span_attributes": span_attrs,
+                "metadata": meta,
+                "resource_marks": recording_resource_marks(res_attrs),
+            }
+        )
+    return result
 
 
 class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
@@ -2104,10 +2214,26 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                                 "output_type": output_type,
                             }
 
+            observation_span, gated_evals_metrics, _ = self._gate_postgres_single_span(
+                request,
+                observation_span_obj,
+                dict(observation_span),
+                extra_spans=list(observation_spans),
+                evals_metrics=evals_metrics,
+            )
             return self._gm.success_response(
-                {"observation_span": observation_span, "evals_metrics": evals_metrics}
+                {
+                    "observation_span": observation_span,
+                    "evals_metrics": gated_evals_metrics,
+                }
             )
 
+        except _SpanRecordingsUnavailable:
+            return self._gm.custom_error_response(
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+                "Span data is temporarily unavailable. Please retry.",
+                code="service_unavailable",
+            )
         except Exception as e:
             logger.exception(f"Error in fetching observation span: {str(e)}")
             return self._gm.bad_request(
@@ -2523,10 +2649,11 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
         self,
         failure: _SpanListFailure,
         message="Span data is temporarily unavailable. Please retry.",
+        code="service_unavailable",
     ):
         self._span_list_failure = failure
         return self._gm.custom_error_response(
-            status.HTTP_503_SERVICE_UNAVAILABLE, message, code="service_unavailable"
+            status.HTTP_503_SERVICE_UNAVAILABLE, message, code=code
         )
 
     @bounded_list_request(
@@ -2597,6 +2724,17 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             return self._gm.bad_request(str(exc))
         except _TRAJECTORY_READ_ERRORS:
             raise  # 503 (Retry-After when retryable) from the global handler
+        except (RecordingLookupUnavailable, TraceEvidenceUnavailable) as exc:
+            logger.warning(
+                "span_list_trace_evidence_unavailable",
+                project_version_id=str(project_version_id),
+                error_type=type(exc).__name__,
+            )
+            return self._gm.custom_error_response(
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+                "Span data is temporarily unavailable. Please retry.",
+                code="service_unavailable",
+            )
         except Exception as exc:  # noqa: BLE001 - request boundary, class-only log
             if is_read_budget_error(exc) or is_clickhouse_query_error(exc):
                 logger.warning(
@@ -4140,7 +4278,13 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             validated_data,
             allow_exact_cursor_lower_bound=True,
         ):
-            return self._span_list_503(_SpanListFailure("strict_total_refused"))
+            # Retrying the same request does the same read and fails the same
+            # way, so say how to get an answer instead of asking for a retry.
+            return self._span_list_503(
+                _SpanListFailure("strict_total_refused"),
+                message=EXACT_TOTAL_UNAVAILABLE_MESSAGE,
+                code=EXACT_TOTAL_UNAVAILABLE_CODE,
+            )
         if project_id:
             filter_evidence = applied_filter_attestation(
                 project_id=project_id,
@@ -4329,6 +4473,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 builder=builder,
             )
         )
+        content_rows: list[dict[str, Any]] = []
         if span_identities:
             from tracer.services.clickhouse.v2.trajectory_hydration import (
                 CONTENT_STATE_KEY,
@@ -4372,17 +4517,19 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 merge_keys: tuple[str, ...] = (
                     "input",
                     "output",
+                    "metadata",
                     "attributes_extra",
                     "attrs_string",
                     "attrs_number",
                     "attrs_bool",
                 )
-                if any(CONTENT_STATE_KEY in r for r in content_result.data or ()):
+                content_rows = list(content_result.data or ())
+                if any(CONTENT_STATE_KEY in r for r in content_rows):
                     # Only hydrated rows carry a content state.
                     merge_keys += (CONTENT_STATE_KEY,)
                 if not _merge_span_page_content(
                     result.data,
-                    content_result.data,
+                    content_rows,
                     builder=builder,
                     keys=merge_keys,
                 ):
@@ -4459,9 +4606,69 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             column_config, annotation_labels
         )
 
+        # Recording gate matching list_spans_observe: decide each span by every
+        # stored physical row of its trace, reading has_resource_mark from the
+        # unmerged content rows before payload assembly.
+        from simulate.utils.recording_visibility import organization_has_calls
+        from tracer.services import simulation_recordings
+        from tracer.services.simulation_recordings import (
+            TracePageRecordingGate,
+            recording_lookups,
+            request_organization,
+            request_recording_memo,
+        )
+
+        page_traces = [
+            (
+                (str(row["project_id"]), str(row["trace_id"]))
+                if row.get("project_id") and row.get("trace_id")
+                else None
+            )
+            for row in result.data
+        ]
+        trace_keys = list(dict.fromkeys(filter(None, page_traces)))
+        recording_memo = request_recording_memo(request)
+        organization = request_organization(request)
+        page_attributes = [merged_row_span_attributes(row) for row in result.data]
+        trace_evidence = None
+        if trace_keys:
+            with recording_lookups():
+                organization_may_link = organization_has_calls(
+                    organization, recording_memo
+                )
+            needs_evidence = (
+                organization_may_link
+                or any(row.get("has_resource_mark") for row in content_rows)
+                or simulation_recordings.spans_name_a_link(
+                    (
+                        (attrs, row.get("metadata"))
+                        for attrs, row in zip(page_attributes, result.data, strict=True)
+                    ),
+                    provider_ids=False,
+                )
+            )
+            if needs_evidence:
+                trace_evidence = simulation_recordings.read_trace_evidence(
+                    trace_keys,
+                    execute=simulation_recordings.evidence_execute,
+                    deadline=read_deadline,
+                    memo=recording_memo,
+                )
+
+        recording_gate = TracePageRecordingGate(
+            organization,
+            page_attributes,
+            page_traces,
+            span_metadata=[row.get("metadata") for row in result.data],
+            evidence=trace_evidence,
+            memo=recording_memo,
+        )
+
         # Format response matching PG format
         table_data = []
-        for row in result.data:
+        for row, span_attributes, page_trace in zip(
+            result.data, page_attributes, page_traces, strict=True
+        ):
             span_id = str(row.get("id", ""))
             span_entity = (
                 str(row.get("project_id", "")),
@@ -4521,6 +4728,8 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 label_id = str(label.id)
                 if label_id in span_annotations:
                     entry[label_id] = span_annotations[label_id]
+
+            recording_gate.payload(entry, span_attributes, page_trace)
 
             table_data.append(entry)
 
@@ -6667,6 +6876,425 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     code="service_unavailable",
                 )
             return self._gm.bad_request("Span navigation could not be loaded")
+
+    def _gate_postgres_single_span(
+        self,
+        request,
+        span_obj: Any,
+        span_payload: dict[str, Any],
+        *,
+        extra_spans: list[ObservationSpan] | tuple[ObservationSpan, ...] = (),
+        extra_trace_spans: list[dict[str, Any]] | tuple[dict[str, Any], ...] = (),
+        evals_metrics: dict[str, Any] | None = None,
+        force_withhold: bool = False,
+    ) -> tuple[dict[str, Any], dict[str, Any] | None, bool]:
+        """Apply the trace-detail recording rules to a Postgres-backed span response
+        and optional ``evals_metrics``, including all Postgres sibling rows."""
+        from model_hub.utils.eval_playground_span_context import (
+            TRACE_SPAN_EVIDENCE_WALL_MS,
+            TraceSpanEvidence,
+            TraceSpansUnavailable,
+            _span_gate,
+            span_for_run,
+        )
+        from simulate.utils.recording_visibility import recording_urls_in, without_urls
+        from tracer.services import simulation_recordings
+        from tracer.services.clickhouse.v2.query_builders.trace_detail import (
+            _without_quoted_recordings,
+        )
+        from tracer.services.simulation_recordings import (
+            recording_resource_marks,
+            request_organization,
+            request_recording_memo,
+            trace_row_metadata,
+        )
+
+        organization = request_organization(request)
+        recording_memo = request_recording_memo(request)
+        deadline = ReadDeadline.start(TRACE_SPAN_EVIDENCE_WALL_MS)
+
+        seen_ids: set[str] = set()
+        gate_objs: list[Any] = []
+        for candidate in (span_obj, *extra_spans):
+            cid = str(getattr(candidate, "id", ""))
+            if cid and cid in seen_ids:
+                continue
+            if cid:
+                seen_ids.add(cid)
+            gate_objs.append(candidate)
+
+        try:
+            trace_spans: list[dict[str, Any]] = [
+                {
+                    "span_attributes": obj.span_attributes,
+                    "metadata": obj.metadata,
+                    "resource_marks": recording_resource_marks(obj.resource_attributes),
+                }
+                for obj in gate_objs
+            ]
+            if span_obj.project_id and span_obj.trace_id:
+                trace_key = (str(span_obj.project_id), str(span_obj.trace_id))
+                pg_siblings = _batch_pg_trace_span_marks([trace_key]).get(trace_key, ())
+                trace_spans.extend(pg_siblings)
+            if extra_trace_spans:
+                trace_spans.extend(extra_trace_spans)
+
+            trace_metadata = trace_row_metadata(span_obj.trace_id, span_obj.project_id)
+            span_resource = recording_resource_marks(span_obj.resource_attributes)
+
+            triples: list[tuple[Any, ...]] = [
+                (row["span_attributes"], row["metadata"], row["resource_marks"])
+                for row in trace_spans
+            ]
+            if trace_metadata is not None:
+                triples.append(({}, trace_metadata, None))
+
+            span_evidence = TraceSpanEvidence()
+            if span_obj.project_id and span_obj.trace_id:
+                evidence_key = simulation_recordings.trace_evidence_key(
+                    span_obj.project_id, span_obj.trace_id
+                )
+                needs_evidence = simulation_recordings.spans_may_link_a_call(
+                    organization, triples, recording_memo
+                )
+                if not needs_evidence:
+                    needs_evidence = bool(
+                        simulation_recordings.read_resource_marked_traces(
+                            [evidence_key],
+                            execute=simulation_recordings.evidence_execute,
+                            deadline=deadline,
+                        )
+                    )
+                if needs_evidence:
+                    evidence = simulation_recordings.read_trace_evidence(
+                        [evidence_key],
+                        execute=simulation_recordings.evidence_execute,
+                        deadline=deadline,
+                        memo=recording_memo,
+                    )
+                    if evidence_key in evidence.strict:
+                        span_evidence = TraceSpanEvidence(strict=True)
+                    elif evidence_key not in evidence.elements:
+                        raise _SpanRecordingsUnavailable(
+                            "recording_evidence_unavailable"
+                        )
+                    else:
+                        span_evidence = TraceSpanEvidence(
+                            elements=tuple(evidence.elements.get(evidence_key, ()))
+                        )
+
+            strict_mode = span_evidence.strict or (
+                organization is None and bool(span_evidence.elements)
+            )
+            recording_gate = _span_gate(
+                span_payload,
+                organization,
+                recording_memo,
+                trace_spans,
+                trace_metadata,
+                span_evidence=span_evidence.elements,
+                span_resource=span_resource,
+            )
+            withheld = bool(
+                strict_mode or recording_gate.withholds_any or force_withhold
+            )
+            if withheld:
+                effective_strict = strict_mode or (
+                    force_withhold and not recording_gate.withholds_any
+                )
+                effective_evidence = (
+                    TraceSpanEvidence(strict=True)
+                    if effective_strict
+                    else span_evidence
+                )
+                if evals_metrics is not None:
+                    urls = (
+                        (set() if effective_strict else set(recording_gate.call_urls()))
+                        | recording_urls_in(span_payload)
+                        | recording_urls_in(evals_metrics)
+                        | recording_urls_in(trace_metadata)
+                    )
+                    for other in trace_spans:
+                        urls |= recording_urls_in(other["span_attributes"])
+                        urls |= recording_urls_in(other["metadata"])
+                    evals_metrics = without_urls(evals_metrics)
+                    evals_metrics = _without_quoted_recordings(
+                        evals_metrics, frozenset(urls)
+                    )
+                span_payload = span_for_run(
+                    span_payload,
+                    organization,
+                    recording_memo,
+                    trace_spans=trace_spans,
+                    trace_metadata=trace_metadata,
+                    span_resource=span_resource,
+                    span_evidence=effective_evidence,
+                )
+            deadline.remaining_ms(floor_ms=1)
+        except _SpanRecordingsUnavailable:
+            raise
+        except Exception as exc:  # noqa: BLE001 - fail closed on lookup/evidence error
+            if not (
+                isinstance(
+                    exc,
+                    (
+                        DatabaseError,
+                        RecordingLookupUnavailable,
+                        TraceEvidenceUnavailable,
+                        TraceSpansUnavailable,
+                        ReadDeadlineExceeded,
+                    ),
+                )
+                or is_clickhouse_api_read_unavailable_error(exc)
+            ):
+                raise
+            logger.warning(
+                "postgres_span_recordings_unavailable",
+                error_type=type(exc).__name__,
+            )
+            raise _SpanRecordingsUnavailable("span recordings unavailable") from exc
+        return span_payload, evals_metrics, withheld
+
+    def _gate_postgres_span_list(
+        self,
+        request,
+        instances: list[ObservationSpan],
+        rows: list[dict[str, Any]],
+    ) -> None:
+        """Apply page recording rules in place to serialized Postgres span rows."""
+        from tracer.services import simulation_recordings
+        from tracer.services.simulation_recordings import (
+            TracePageRecordingGate,
+            recording_resource_marks,
+            request_organization,
+            request_recording_memo,
+        )
+
+        if not rows:
+            return
+        organization = request_organization(request)
+        recording_memo = request_recording_memo(request)
+        deadline = ReadDeadline.start(SPAN_LIST_WALL_DEADLINE_MS)
+
+        try:
+            page_traces: list[tuple[str, str] | None] = [
+                (
+                    (str(obj.project_id), str(obj.trace_id))
+                    if obj.project_id and obj.trace_id
+                    else None
+                )
+                for obj in instances
+            ]
+            # Fresh dict per row so PageRecordingGate keys each row distinctly by id().
+            row_attributes: list[dict[str, Any]] = [
+                dict(row["span_attributes"])
+                if isinstance(row.get("span_attributes"), dict)
+                else {}
+                for row in rows
+            ]
+            row_metadata = [row.get("metadata") for row in rows]
+            row_resources = [
+                recording_resource_marks(obj.resource_attributes) for obj in instances
+            ]
+            trace_keys = list(dict.fromkeys(filter(None, page_traces)))
+            trace_metadata_by_key = _batch_trace_row_metadata(trace_keys)
+            trace_sibling_spans_by_key = _batch_pg_trace_span_marks(trace_keys)
+
+            gate_attributes = list(row_attributes)
+            gate_traces: list[tuple[str, str] | None] = list(page_traces)
+            gate_metadata = list(row_metadata)
+            gate_resources = list(row_resources)
+            for meta_key, trace_meta in trace_metadata_by_key.items():
+                gate_attributes.append({})
+                gate_traces.append(meta_key)
+                gate_metadata.append(trace_meta)
+                gate_resources.append(None)
+            for sib_key, sibling_spans in trace_sibling_spans_by_key.items():
+                for sib in sibling_spans:
+                    sib_attrs = sib["span_attributes"]
+                    gate_attributes.append(
+                        dict(sib_attrs) if isinstance(sib_attrs, dict) else {}
+                    )
+                    gate_traces.append(sib_key)
+                    gate_metadata.append(sib["metadata"])
+                    gate_resources.append(sib["resource_marks"])
+
+            triples = list(
+                zip(gate_attributes, gate_metadata, gate_resources, strict=True)
+            )
+            evidence = None
+            if trace_keys and (
+                simulation_recordings.spans_may_link_a_call(
+                    organization, triples, recording_memo
+                )
+                or simulation_recordings.read_resource_marked_traces(
+                    trace_keys,
+                    execute=simulation_recordings.evidence_execute,
+                    deadline=deadline,
+                )
+            ):
+                evidence = simulation_recordings.read_trace_evidence(
+                    trace_keys,
+                    execute=simulation_recordings.evidence_execute,
+                    deadline=deadline,
+                    memo=recording_memo,
+                )
+
+            recording_gate = TracePageRecordingGate(
+                organization,
+                gate_attributes,
+                gate_traces,
+                span_metadata=gate_metadata,
+                span_resources=gate_resources,
+                evidence=evidence,
+                memo=recording_memo,
+            )
+            for row, attrs, page_trace in zip(
+                rows, row_attributes, page_traces, strict=True
+            ):
+                if isinstance(row.get("span_attributes"), dict):
+                    row["span_attributes"] = recording_gate.attributes(
+                        attrs, page_trace
+                    )
+                recording_gate.payload(row, attrs, page_trace)
+            deadline.remaining_ms(floor_ms=1)
+        except _SpanRecordingsUnavailable:
+            raise
+        except Exception as exc:  # noqa: BLE001 - fail closed on lookup/evidence error
+            if not (
+                isinstance(
+                    exc,
+                    (
+                        DatabaseError,
+                        RecordingLookupUnavailable,
+                        TraceEvidenceUnavailable,
+                        ReadDeadlineExceeded,
+                    ),
+                )
+                or is_clickhouse_api_read_unavailable_error(exc)
+            ):
+                raise
+            logger.warning(
+                "postgres_span_list_recordings_unavailable",
+                error_type=type(exc).__name__,
+            )
+            raise _SpanRecordingsUnavailable("span recordings unavailable") from exc
+
+    def update(self, request, *args, **kwargs):
+        # Gate before mutating so withheld spans cannot be detached or stripped
+        # of link metadata and unavailable gates fail closed with zero DB write.
+        # (No docstring: it would become the API description.)
+        partial = kwargs.pop("partial", False)
+        instance = self.get_object()
+        pre_project_id = instance.project_id
+        pre_trace_id = instance.trace_id
+        pre_attrs = copy.deepcopy(instance.span_attributes)
+        pre_metadata = copy.deepcopy(instance.metadata)
+        pre_resource = copy.deepcopy(instance.resource_attributes)
+        pre_payload = dict(self.get_serializer(instance).data)
+
+        serializer = self.get_serializer(instance, data=request.data, partial=partial)
+        serializer.is_valid(raise_exception=True)
+
+        try:
+            _, _, pre_withheld = self._gate_postgres_single_span(
+                request, instance, pre_payload
+            )
+        except _SpanRecordingsUnavailable:
+            return self._gm.custom_error_response(
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+                "Span data is temporarily unavailable. Please retry.",
+                code="service_unavailable",
+            )
+
+        validated = serializer.validated_data
+        post_trace_id = (
+            getattr(validated["trace"], "pk", validated["trace"])
+            if "trace" in validated
+            else pre_trace_id
+        )
+        post_project_id = (
+            getattr(validated["project"], "pk", validated["project"])
+            if "project" in validated
+            else pre_project_id
+        )
+        reparented = str(post_trace_id or "") != str(pre_trace_id or "") or str(
+            post_project_id or ""
+        ) != str(pre_project_id or "")
+        metadata_changed = (
+            "metadata" in validated and validated["metadata"] != pre_metadata
+        )
+        if pre_withheld and (reparented or metadata_changed):
+            return self._gm.bad_request(
+                "Trace, project, and metadata cannot be modified on this span."
+            )
+
+        if reparented or metadata_changed:
+            target_stub = SimpleNamespace(
+                id=instance.id,
+                project_id=post_project_id,
+                trace_id=post_trace_id,
+                span_attributes=pre_attrs,
+                metadata=validated.get("metadata", pre_metadata),
+                resource_attributes=pre_resource,
+            )
+            try:
+                self._gate_postgres_single_span(request, target_stub, dict(pre_payload))
+            except _SpanRecordingsUnavailable:
+                return self._gm.custom_error_response(
+                    status.HTTP_503_SERVICE_UNAVAILABLE,
+                    "Span data is temporarily unavailable. Please retry.",
+                    code="service_unavailable",
+                )
+
+        self.perform_update(serializer)
+
+        if getattr(instance, "_prefetched_objects_cache", None):
+            instance._prefetched_objects_cache = {}
+
+        data = dict(serializer.data)
+        from tracer.services.simulation_recordings import recording_resource_marks
+
+        pre_snapshot = {
+            "span_attributes": pre_attrs,
+            "metadata": pre_metadata,
+            "resource_marks": recording_resource_marks(pre_resource),
+        }
+        try:
+            data, _, _ = self._gate_postgres_single_span(
+                request,
+                instance,
+                data,
+                extra_trace_spans=(pre_snapshot,),
+                force_withhold=pre_withheld,
+            )
+        except _SpanRecordingsUnavailable:
+            return self._gm.custom_error_response(
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+                "Span data is temporarily unavailable. Please retry.",
+                code="service_unavailable",
+            )
+        return Response(data)
+
+    def list(self, request, *args, **kwargs):
+        # Apply trace recording rules to Postgres span rows before serving.
+        # (No docstring: it would become the API description.)
+        queryset = self.filter_queryset(self.get_queryset())
+        page = self.paginate_queryset(queryset)
+        instances = list(page if page is not None else queryset)
+        serializer = self.get_serializer(instances, many=True)
+        rows = list(serializer.data)
+        try:
+            self._gate_postgres_span_list(request, instances, rows)
+        except _SpanRecordingsUnavailable:
+            return self._gm.custom_error_response(
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+                "Span data is temporarily unavailable. Please retry.",
+                code="service_unavailable",
+            )
+        if page is not None:
+            return self.get_paginated_response(rows)
+        return Response(rows)
 
 
 def get_observation_spans(filters):

@@ -113,7 +113,7 @@ def test_attribute_reads_candidate_templates_qualify_prewhere_project_id():
 def test_cluster_rca_spans_queries_preserve_trace_id_bloom_index():
     captured: list[str] = []
 
-    def _fake_exec(sql: str, _params: dict):
+    def _fake_exec(sql: str, _params: dict, **_kwargs):
         captured.append(sql)
         return []
 
