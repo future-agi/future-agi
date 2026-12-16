@@ -1104,7 +1104,7 @@ class EntryPointTest(unittest.TestCase):
 
     def test_a_refused_configuration_is_named_on_the_starting_status(self):
         # Stripe billing on, the mode's webhook signing secret missing: the
-        # settings refusal names the variable to set (OME-2013).
+        # settings refusal names the variable to set.
         key = "sk_test_" + "planted0value0for0the0redaction0check"
         refusal = (
             "WEBHOOK_SECRET_TEST must be set when STRIPE_SECRET_KEY is set: "

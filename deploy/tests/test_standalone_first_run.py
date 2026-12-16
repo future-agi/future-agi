@@ -394,7 +394,7 @@ class PlaceholderTest(unittest.TestCase):
         self.assertIn("Migrating the database", body["message"])
 
     def test_a_configuration_refusal_names_the_variable_not_its_value(self):
-        # OME-2013: /health/ named nothing while settings refused to start.
+        # /health/ named nothing while settings refused to start.
         key = "sk_test_" + "planted0value0for0the0redaction0check"
         error = ValueError(
             "WEBHOOK_SECRET_TEST must be set when STRIPE_SECRET_KEY is set: "
