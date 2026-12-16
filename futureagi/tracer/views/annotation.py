@@ -1491,7 +1491,7 @@ class BulkAnnotationView(APIView):
 
     def _process_notes(self, request, record, span, note_seen, existing_notes_set, idx):
         """Process all notes for a single record."""
-        notes_to_create = []
+        notes_to_create: list[SpanNotes] = []
         errors = []
 
         # A span note has no project or organization column, so a note on a
