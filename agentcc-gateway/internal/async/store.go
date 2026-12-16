@@ -285,7 +285,7 @@ func (s *Store) GetForOrgErr(id, orgID string) (*Job, error) {
 		if err != nil || job == nil {
 			return nil, err
 		}
-		if job.OrgID != "" && orgID != "" && job.OrgID != orgID {
+		if job.OrgID != orgID {
 			return nil, nil
 		}
 		return job, nil

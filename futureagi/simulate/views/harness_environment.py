@@ -3617,11 +3617,15 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         from simulate.services.harness_failure_attribution import viewer_audience
 
         version = request.validated_query_data["contract_version"]
+        hidden = _held_back_from(request, job)
         detail = detail_without(
             environment_detail(
-                job, contract_version=version, audience=viewer_audience(request)
+                job,
+                contract_version=version,
+                audience=viewer_audience(request),
+                hidden_scenarios=hidden,
             ),
-            _held_back_from(request, job),
+            hidden,
         )
         if version == 2:
             return Response(HarnessEnvironmentDetailV2Serializer(detail).data)

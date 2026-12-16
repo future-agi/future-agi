@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "zoho-sign"
-version: "1.0.0"
+version: "1.0.1"
 name: "Zoho Sign"
 description: "Digital signature platform supporting QES/AES certificates, Aadhaar eSign, and CRM workflows."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://www.zoho.com/sign/api/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://www.zoho.com/sign/api/"

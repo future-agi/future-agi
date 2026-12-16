@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "google-classroom"
-version: "1.0.0"
+version: "1.0.1"
 name: "Google Classroom"
 description: "Automate K-12 classroom rosters, coursework, submissions, and guardians in Google Classroom."
 vendor:
@@ -23,7 +23,8 @@ tags:
 docsUrl: "https://developers.google.com/classroom/reference/rest"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.google.com/classroom/reference/rest"

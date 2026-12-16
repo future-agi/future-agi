@@ -186,14 +186,18 @@ class UserAlertMonitorSerializer(serializers.ModelSerializer):
         return value
 
     def validate_slack_webhook_url(self, value):
-        if (
-            value
-            and self.instance is not None
-            and isinstance(value, str)
-            and "****" in value
-            and value == mask_delivery_credential(self.instance.slack_webhook_url)
-        ):
-            return self.instance.slack_webhook_url
+        if value:
+            if (
+                self.instance is not None
+                and isinstance(value, str)
+                and "****" in value
+                and value == mask_delivery_credential(self.instance.slack_webhook_url)
+            ):
+                return self.instance.slack_webhook_url
+            try:
+                validate_webhook_url(value)
+            except SsrfBlocked as error:
+                raise serializers.ValidationError(str(error)) from None
         return value
 
     def to_representation(self, instance):

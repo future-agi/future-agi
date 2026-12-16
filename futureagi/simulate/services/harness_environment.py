@@ -15,7 +15,7 @@ from __future__ import annotations
 import json
 import re
 import uuid
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from functools import cached_property
 from typing import TYPE_CHECKING, Any, TypedDict, cast
@@ -108,6 +108,7 @@ from simulate.services.harness_environment_evidence import (
     has_verified_system_prompt,
 )
 from simulate.services.harness_scenarios import (
+    actor_ids_named,
     call_actor_choice_labels,
     call_actor_entries,
 )
@@ -223,6 +224,10 @@ def annotate_for_list(
         annotate_design_phase(queryset)
         .annotate(
             registered_scenarios=Coalesce(Subquery(scenarios), 0),
+            # Removed rows included: an edit that removed every scenario leaves them.
+            scenarios_ever_registered=Exists(
+                HostedHarnessScenario.all_objects.filter(job_id=OuterRef("pk"))
+            ),
             simulation_run_count=Coalesce(Subquery(runs), 0)
             + Coalesce(Subquery(sdk_runs), 0),
             approval_requested=Exists(
@@ -1172,6 +1177,7 @@ def environment_row(
     contract: dict[str, Any] | None = None,
     *,
     registered_scenarios: int | None = None,
+    scenarios_ever_registered: bool | None = None,
     runs_count: int | None = None,
     sources_reading: bool | None = None,
     source_review: HarnessSourceReview | None | _Unset = _UNSET,
@@ -1229,7 +1235,9 @@ def environment_row(
             job, sources_reading=sources_reading, source_review=active_review
         ),
         "stage": row_stage_for(job, source_review=active_review),
-        "scenario_count": scenario_count(job, registered_scenarios),
+        "scenario_count": scenario_count(
+            job, registered_scenarios, ever_registered=scenarios_ever_registered
+        ),
         "sub_goals_count": listed.sub_goals_count,
         "tools_count": listed.tools_count,
         "runs_count": max(runs_count, 1)
@@ -1296,14 +1304,14 @@ def environment_rows(
     # Count each relation on its own, after pagination: joining both would
     # visit every pairing of a scenario and a run for each environment.
     ids = [job.id for job in jobs if not hasattr(job, "registered_scenarios")]
+    # Removed rows are grouped too, so a job they list has registered a suite even
+    # when none of its scenarios is left.
     scenario_counts = (
         dict(
-            HostedHarnessScenario.no_workspace_objects.filter(
-                job_id__in=ids, deleted=False
-            )
+            HostedHarnessScenario.all_objects.filter(job_id__in=ids)
             .order_by()
             .values("job_id")
-            .annotate(total=Count("pk"))
+            .annotate(total=Count("pk", filter=Q(deleted=False)))
             .values_list("job_id", "total")
         )
         if ids
@@ -1340,6 +1348,9 @@ def environment_rows(
                 job,
                 registered_scenarios=getattr(
                     job, "registered_scenarios", scenario_counts.get(job.id, 0)
+                ),
+                scenarios_ever_registered=getattr(
+                    job, "scenarios_ever_registered", job.id in scenario_counts
                 ),
                 runs_count=getattr(
                     job, "simulation_run_count", run_counts.get(job.id, 0)
@@ -1904,14 +1915,23 @@ def agent_type(
     return AGENT_TYPE_CHAT
 
 
-def scenario_count(job: HostedHarnessJob, registered: int | None = None) -> int:
+def scenario_count(
+    job: HostedHarnessJob,
+    registered: int | None = None,
+    *,
+    ever_registered: bool | None = None,
+) -> int:
     """How many scenarios this environment has, not how many were asked for.
 
     While authoring is still in progress, incremental indexing writes partial
     registrations (e.g. 1 or 12 of 30); report the target build count until
     authoring finishes so the list, environment header, and builder chat agree.
     Afterwards the registrations are the truth, and they can differ when a
-    suite is extended or capped by build yield.
+    suite is extended or capped by build yield. Once a suite has been
+    registered, an edit that removes every scenario leaves 0; only an
+    environment that never registered one reports the target count.
+    ``ever_registered`` says whether any registration exists, removed ones
+    included, when the caller already knows.
     """
     if (
         job.state
@@ -1924,7 +1944,15 @@ def scenario_count(job: HostedHarnessJob, registered: int | None = None) -> int:
         registered = getattr(job, "registered_scenarios", None)
     if registered is None:
         registered = job.scenario_registrations.filter(deleted=False).count()
-    return int(registered or 0) or int(job.scenario_count or 0)
+    if registered or not job.scenario_count:
+        return int(registered or 0)
+    if ever_registered is None:
+        ever_registered = getattr(job, "scenarios_ever_registered", None)
+    if ever_registered is None:
+        # Removed rows included: an edit that removed every scenario leaves them.
+        rows = HostedHarnessScenario.all_objects.filter(job_id=job.id)
+        ever_registered = rows.exists()
+    return 0 if ever_registered else int(job.scenario_count)
 
 
 def _source_kind(job: HostedHarnessJob) -> str:
@@ -2053,8 +2081,91 @@ _SETTINGS_FIELDS = ("runtime", "security", "artifacts", "scenario_count", "seed"
 _PERSONA_COLUMNS = ("persona", "situation", "outcome")
 
 
+def _doc_is_hidden(
+    doc: Mapping[str, Any],
+    hidden: set[str],
+    hidden_normalized: set[str],
+) -> bool:
+    for field in ("scenario_key", "name"):
+        raw = doc.get(field)
+        if raw:
+            text = str(raw)
+            if text in hidden:
+                return True
+            normalized = registration_key(text)
+            if normalized and normalized in hidden_normalized:
+                return True
+    return False
+
+
+def _visible_actor_scope(
+    scenario_docs: object,
+    call_actors: object,
+    actor_cast: list[ActorRecord],
+    hidden_scenarios: Collection[str],
+) -> tuple[object, object, list[ActorRecord]]:
+    """Filter call_actors, actor_cast, and counted scenario docs for hidden cases."""
+    hidden = {str(key) for key in hidden_scenarios if key}
+    if not hidden:
+        return scenario_docs, call_actors, actor_cast
+    from simulate.services.harness_actor_rules import CALLER
+
+    hidden_normalized = {
+        normalized for key in hidden if (normalized := registration_key(key))
+    }
+    docs = (
+        [doc for doc in scenario_docs if isinstance(doc, dict)]
+        if isinstance(scenario_docs, list)
+        else []
+    )
+    visible_docs: list[dict[str, Any]] = []
+    hidden_docs: list[dict[str, Any]] = []
+    for doc in docs:
+        if _doc_is_hidden(doc, hidden, hidden_normalized):
+            hidden_docs.append(doc)
+        else:
+            visible_docs.append(doc)
+    shown_actor_ids = {
+        actor_id for doc in visible_docs for actor_id in actor_ids_named(doc)
+    }
+    if any(not doc.get("starts_with") for doc in visible_docs):
+        shown_actor_ids.add(CALLER)
+    hidden_only_actor_ids = {
+        actor_id for doc in hidden_docs for actor_id in actor_ids_named(doc)
+    } - shown_actor_ids
+    filtered_call_actors = call_actors
+    if isinstance(call_actors, dict) and isinstance(
+        call_actors.get("call_actors"), list
+    ):
+        filtered_call_actors = {
+            **call_actors,
+            "call_actors": [
+                entry
+                for entry in call_actors["call_actors"]
+                if not (
+                    isinstance(entry, dict)
+                    and str(entry.get("id") or "") in hidden_only_actor_ids
+                )
+            ],
+        }
+    filtered_cast = [
+        actor
+        for actor in actor_cast
+        if str(actor.get("id") or "") not in hidden_only_actor_ids
+    ]
+    return (
+        visible_docs if isinstance(scenario_docs, list) else scenario_docs,
+        filtered_call_actors,
+        filtered_cast,
+    )
+
+
 def environment_detail(
-    job: HostedHarnessJob, *, contract_version: int = 1, audience: str = "customer"
+    job: HostedHarnessJob,
+    *,
+    contract_version: int = 1,
+    audience: str = "customer",
+    hidden_scenarios: Collection[str] = (),
 ) -> dict[str, Any]:
     """The whole environment, section by section, from what the job already holds.
 
@@ -2090,13 +2201,16 @@ def environment_detail(
         actor_cast, rules = environment_actor_side(job)
     else:
         actor_cast, rules = [], actor_rules({})
+    visible_scenario_docs, visible_call_actors, visible_actor_cast = (
+        _visible_actor_scope(scenario_docs, call_actors, actor_cast, hidden_scenarios)
+    )
     scenarios = _scenarios(
         registrations,
         scenario_docs,
         catalogue,
         receipts,
         rows,
-        targets=door_targets(contract, rules, actor_cast),
+        targets=door_targets(contract, rules, visible_actor_cast),
         actor_cast=actor_cast,
     )
     personas = _personas(scenarios)
@@ -2124,9 +2238,10 @@ def environment_detail(
         job,
         evidence,
         schema_tables,
-        call_actors=call_actors,
+        call_actors=visible_call_actors,
+        call_actor_scenarios=visible_scenario_docs,
         rules=rules,
-        cast=actor_cast,
+        cast=visible_actor_cast,
     )
     if contract_section is not None:
         # An open draft's contract: shown here, used by no run until it is saved.
@@ -2827,6 +2942,7 @@ def _contract_section(
     schema_tables: list[dict[str, Any]] | None,
     *,
     call_actors: object,
+    call_actor_scenarios: object = None,
     rules: ActorRules,
     cast: list[ActorRecord],
 ) -> dict[str, Any] | None:
@@ -2863,7 +2979,10 @@ def _contract_section(
                 }
                 for item in section[field]
             ]
-    section["call_actors"] = _call_actor_list(call_actors, evidence.scenarios)
+    section["call_actors"] = _call_actor_list(
+        call_actors,
+        evidence.scenarios if call_actor_scenarios is None else call_actor_scenarios,
+    )
     section["end_conditions"] = _end_conditions(job, contract, evidence.scenarios)
     section["provenance"] = _provenance(job, evidence.environment)
     from simulate.services.harness_tool_reach import (

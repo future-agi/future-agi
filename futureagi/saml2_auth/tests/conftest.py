@@ -248,7 +248,10 @@ def bound_attempt(client: APIClient, *, email: str) -> BoundAttempt:
     assert len(request_values) == 1, "initiation must emit one AuthnRequest"
     request_xml = zlib.decompress(base64.b64decode(request_values[0]), -zlib.MAX_WBITS)
     request_id = ElementTree.fromstring(request_xml).attrib["ID"]
-    binder_names = [name for name in response.cookies if name.startswith("fai_saml_b_")]
+    from saml2_auth.oauth_state import saml_binder_cookie_prefix
+
+    binder_prefix = saml_binder_cookie_prefix()
+    binder_names = [name for name in response.cookies if name.startswith(binder_prefix)]
     assert len(binder_names) == 1, (
         "new SAML initiation must set one browser binder cookie"
     )
