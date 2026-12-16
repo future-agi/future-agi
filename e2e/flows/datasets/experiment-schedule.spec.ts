@@ -50,8 +50,7 @@ test('DATA-E2E-007: experiment schedule CRUD enforces RBAC and workspace tenancy
     '-c',
     `cd /app/backend && PYTHONPATH=/app/backend python -c '${SEED_SCRIPT}'`,
   ]);
-  const { experimentId } = JSON.parse(stdout.trim().split('
-').pop() ?? '') as { experimentId: string };
+  const { experimentId } = JSON.parse(stdout.trim().split('\n').pop() ?? '') as { experimentId: string };
   const route = `/model-hub/experiments/v2/${experimentId}/schedule/`;
   const payload = {
     frequency: 'daily', time: '07:30', weekday: 0, timezone: 'UTC',
