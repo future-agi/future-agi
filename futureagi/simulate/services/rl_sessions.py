@@ -177,6 +177,11 @@ CAPACITY_RETRY_SECONDS = 30
 # The reward a lock pins. Every session records it at open, so a cancelled one still says
 # which reward it would have been scored by.
 REWARD_VERSION = "futureagi.reward.v2"
+# The optional weighted reward a session may ask for, by definition id, as agent-learning-kit
+# ``fi/alk/harness/reward_weighting.py`` defines it (the web backend does not ship that package).
+WEIGHTED_REWARD_HEADER = "X-FI-Weighted-Reward"
+WEIGHTED_REWARD_V1 = "futureagi.reward.weighted_subgoals.v1"
+KNOWN_WEIGHTED_REWARDS = frozenset({WEIGHTED_REWARD_V1})
 # A move's output kept on the session record is cut to this, and a session keeps at most this
 # many moves: enough to read the conversation back, bounded however long a trainer plays.
 _MOVE_TEXT_CHARS = 2000
@@ -969,6 +974,15 @@ def check_create(
     return vetted
 
 
+def create_body(session: RlSession, vetted: Mapping[str, object]) -> dict[str, object]:
+    """The `/create` body relayed to the sandbox: the vetted fields, plus the weighted reward a train session
+    asked for. Never for a blind evaluation's session."""
+    body = dict(vetted)
+    if session.weighted_reward and session.test_evaluation_id is None:
+        body["weighted_reward"] = session.weighted_reward
+    return body
+
+
 def _check_test_create(
     body: Mapping[str, object], playable: Playable
 ) -> dict[str, object]:
@@ -1027,6 +1041,20 @@ def _speech_tool_for(playable: Playable) -> str:
     return "say"
 
 
+def parse_weighted_reward(raw: str | None) -> str:
+    """The weighted reward a ``create_session`` asks for: "" for none, a known id, or a refusal."""
+    value = (raw or "").strip()
+    if not value:
+        return ""
+    if value not in KNOWN_WEIGHTED_REWARDS:
+        raise _refuse(
+            "weighted_reward_invalid",
+            f"Unknown weighted reward {value[:80]!r}. Supported: {', '.join(sorted(KNOWN_WEIGHTED_REWARDS))}.",
+            400,
+        )
+    return value
+
+
 def open_session(request, playable: Playable) -> RlSession:
     """A session holds no sandbox until its first episode. An organization out of credits is
     refused here, before anything is made for it."""
@@ -1040,6 +1068,7 @@ def open_session(request, playable: Playable) -> RlSession:
         round_present="X-FI-Round" in request.headers,
         checkpoint_present="X-FI-Checkpoint" in request.headers,
     )
+    weighted_reward = parse_weighted_reward(request.headers.get(WEIGHTED_REWARD_HEADER))
     return open_session_for(
         playable,
         organization=request_organization(request),
@@ -1047,6 +1076,7 @@ def open_session(request, playable: Playable) -> RlSession:
         training_run_name=training_run_name,
         round_value=round_value,
         checkpoint=checkpoint,
+        weighted_reward=weighted_reward,
     )
 
 
@@ -1059,6 +1089,7 @@ def open_session_for(
     training_run_name: str | None = None,
     round_value: int | None = None,
     checkpoint: str = "",
+    weighted_reward: str = "",
 ) -> RlSession:
     """``open_session`` without a request: ``organization`` and ``api_key`` are the caller's.
     A blind test evaluation opens its trials' sessions with the key that started it, so the
@@ -1100,6 +1131,7 @@ def open_session_for(
         training_run=training_run,
         round=round_value,
         checkpoint=checkpoint,
+        weighted_reward="" if test_evaluation is not None else weighted_reward,
         organization=organization,
         workspace=workspace,
         locked_version=playable.lock,
@@ -3770,6 +3802,8 @@ def record_call(session_id, request_body: bytes, stream: bytes) -> None:
                     obs = dict(obs)
                     obs.pop("sub_goal_reasons", None)
                     grading["observations"] = obs
+            if session.test_evaluation_id is not None:
+                grading.pop("weighted_reward", None)
             billable = bool(grading.get("graded")) or bool(
                 (session.grading or {}).get("customer_spoke")
             )
@@ -4021,6 +4055,7 @@ def session_view(session: RlSession) -> dict[str, Any]:
         "release": session.release,
         "reward_version": grading.get("reward_definition")
         or (session.release or {}).get("reward_version"),
+        "weighted_reward": session.weighted_reward or None,
         "status": session.outcome,
         "ended": grading.get("ended"),
         "reward": session.reward

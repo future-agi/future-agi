@@ -350,7 +350,10 @@ class CreateView(_OrsView):
         if not rl_sessions.ensure_booting(session):
             return rl_sessions.starting_response()
         status, content, content_type = rl_sessions.relay_buffered(
-            session, "POST", "create", json.dumps(vetted).encode()
+            session,
+            "POST",
+            "create",
+            json.dumps(rl_sessions.create_body(session, vetted)).encode(),
         )
         # A `/create` repeated for the episode the session already holds answers as the first did.
         if 200 <= status < 300 or rl_sessions.episode_already_created(
