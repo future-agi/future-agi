@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "airbnb-host-mcp"
-version: "1.0.0"
+version: "1.0.1"
 name: "Airbnb Partner MCP"
 description: "Search listings, manage verified partner availability calendars, and guest messages via Airbnb MCP."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developer.airbnb.com/"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.airbnb.com/"

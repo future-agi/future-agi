@@ -27,6 +27,7 @@ import { generateNameFromEmail, redirectAfterOrgSetup } from "./common";
 import FormTextFieldV2 from "src/components/FormTextField/FormTextFieldV2";
 import SvgColor from "src/components/svg-color";
 import { useSearchParams } from "react-router-dom";
+import { resolvePostLoginTarget } from "src/utils/postLoginTarget";
 import AuthSignalLayout from "src/sections/auth/signal/AuthSignalLayout";
 import {
   Alert as SgAlert,
@@ -40,7 +41,6 @@ import {
   Tile,
   Wait,
 } from "src/sections/auth/signal/parts";
-import { safeInAppPath } from "src/utils/safeInAppPath";
 
 // Role choices for the Signal invite rows, Owner listed once.
 const SIGNAL_ROLE_OPTIONS = ROLE_OPTIONS.filter(
@@ -235,9 +235,6 @@ const SetupOrganization = ({ getStarted = false }) => {
   const [addedOrgName, setAddedOrgName] = useState("");
   const [searchParams, setSearchParams] = useSearchParams();
   const activeStep = parseInt(searchParams.get("step") || "0", 10);
-  // Where to land once org setup finishes — honor an internal `returnTo`
-  // persisted in localStorage over the default dashboard page.
-  const returnTo = safeInAppPath(localStorage.getItem("redirectUrl"));
 
   const setActiveStep = useCallback(
     (newStep) => {
@@ -254,6 +251,10 @@ const SetupOrganization = ({ getStarted = false }) => {
   // invite step from a cloud user.
   const { isOSS: ossMode, isSuccess: modeConfirmed } = useDeploymentMode();
   const isOSS = modeConfirmed && ossMode;
+  // Where to land once org setup finishes — honor an internal `returnTo`
+  // persisted in localStorage over the default dashboard page.
+  const storedReturnTo = localStorage.getItem("redirectUrl");
+  const returnTo = resolvePostLoginTarget(storedReturnTo, { isOSS: ossMode });
   const { initialData, isLoading: isFetchingInitialData } =
     useOrganizationInitialData(isOwner, !isOSS);
 
@@ -325,8 +326,8 @@ const SetupOrganization = ({ getStarted = false }) => {
         // They're already part of an org, no need for additional onboarding
         if (returnTo) {
           localStorage.setItem("initial-render", "done");
-          localStorage.removeItem("redirectUrl");
         }
+        localStorage.removeItem("redirectUrl");
         window.location.href = returnTo || paths.dashboard.develop;
       }
     },
@@ -419,8 +420,8 @@ const SetupOrganization = ({ getStarted = false }) => {
   const markSetupDone = () => {
     if (returnTo) {
       localStorage.setItem("initial-render", "done");
-      localStorage.removeItem("redirectUrl");
     }
+    localStorage.removeItem("redirectUrl");
   };
   const continueToDashboard = () => {
     markSetupDone();

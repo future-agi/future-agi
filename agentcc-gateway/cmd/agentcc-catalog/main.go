@@ -345,7 +345,18 @@ func resolveDjangoCopy(catalogDir, flagValue string) (string, error) {
 	if info, err := os.Stat(app); err != nil || !info.IsDir() {
 		return "", errors.New("--django-copy auto: no futureagi/agentcc beside agentcc-gateway; pass --django-copy PATH, or --django-copy= for no copy")
 	}
-	return filepath.Join(app, "connector_catalog", "catalog.json"), nil
+	plain := filepath.Join(app, "connector_catalog", "catalog.json")
+	if _, err := os.Stat(plain); err == nil {
+		return plain, nil
+	}
+	gz := filepath.Join(app, "connector_catalog", "catalog.json.gz")
+	if _, err := os.Stat(gz); err == nil {
+		return gz, nil
+	}
+	if _, err := os.Stat(filepath.Join(catalogDir, filepath.FromSlash(bundleGzPath))); err == nil {
+		return gz, nil
+	}
+	return plain, nil
 }
 
 func boolInt(b bool) int {
