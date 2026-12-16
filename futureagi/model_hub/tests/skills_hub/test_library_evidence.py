@@ -533,3 +533,44 @@ def test_runtime_counts_are_batched_and_fail_closed(
         with pytest.raises(SkillsHubError) as exc:
             found(no_runtime_load_days=7)
         assert exc.value.code == "runtime_read_too_large"
+
+
+def test_regression_filter_reads_exactly_one_label(
+    organization, workspace, evidence, hub_skill, publish_skill
+):
+    publish_skill(hub_skill, labels=["production"])
+
+    def found(label):
+        return list(
+            list_skills(
+                organization,
+                workspace,
+                evidence=evidence,
+                regressed_after_last_label_move=True,
+                label=label,
+            )
+        )
+
+    with patch(
+        "model_hub.services.skills_hub.runtime_api.library_evidence_ids",
+        return_value=[hub_skill.pk],
+    ) as runtime:
+        for label, read in (
+            ("production", "production"),
+            (["production"], "production"),
+            # Repeats and blanks are not extra labels.
+            (["latest", "", "latest"], "latest"),
+            ([], ""),
+        ):
+            runtime.reset_mock()
+            assert found(label) == [hub_skill], label
+            assert runtime.call_args.kwargs["label"] == read, label
+        runtime.reset_mock()
+        # Callers that skip the query serializer get the same refusal.
+        with pytest.raises(SkillsHubError) as exc:
+            found(["production", "latest"])
+        assert (exc.value.code, exc.value.status) == ("invalid_selector", 400)
+        runtime.assert_not_called()
+    # Without the regression check, several labels are any of them.
+    several = list_skills(organization, workspace, label=["missing", "production"])
+    assert list(several) == [hub_skill]

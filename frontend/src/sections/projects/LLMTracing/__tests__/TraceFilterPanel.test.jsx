@@ -1025,6 +1025,79 @@ describe("TraceFilterPanel custom value picker", () => {
     });
     expect(screen.getByPlaceholderText("Enter text...")).toHaveValue("west");
   });
+
+  // A shared-panel pick-several field that takes typed values, with no
+  // choices loaded: its row holds a list, which one text box could not.
+  const typedList = (more = {}) => ({
+    id: "tag",
+    name: "Tag",
+    category: "system",
+    type: "string",
+    allowCustomValue: true,
+    operators: ["in"],
+    ...more,
+  });
+  const tagRow = [
+    { field: "tag", fieldType: "string", operator: "in", value: [] },
+  ];
+  const specify = (value) => {
+    fireEvent.change(screen.getByPlaceholderText("Search values..."), {
+      target: { value },
+    });
+    const option = document.querySelector(
+      `[data-filter-value-option="${value}"]`,
+    );
+    expect(option).toHaveTextContent(`+ Specify: ${value}`);
+    fireEvent.click(option);
+  };
+
+  it("keeps the text box of a string row unless the property is multiValue and takes typed values", () => {
+    // Tracing's own string properties, and a fixed pick-several list.
+    for (const more of [{}, { multiValue: true, allowCustomValue: false }]) {
+      const { anchorEl, unmount } = renderPanel({
+        source: "filter",
+        properties: [typedList(more)],
+        currentFilters: tagRow,
+      });
+      expect(screen.getByPlaceholderText("Enter text...")).toBeInTheDocument();
+      expect(
+        document.querySelector('[data-filter-value-trigger="tag"]'),
+      ).toBeNull();
+      unmount();
+      document.body.removeChild(anchorEl);
+    }
+  });
+
+  it("lists a multiValue property's typed values with no choices loaded, each through + Specify", async () => {
+    const { anchorEl, onApply } = renderPanel({
+      source: "filter",
+      properties: [typedList({ multiValue: true })],
+      currentFilters: tagRow,
+    });
+    try {
+      expect(screen.queryByPlaceholderText("Enter text...")).toBeNull();
+      const trigger = document.querySelector(
+        '[data-filter-value-trigger="tag"]',
+      );
+      expect(trigger).toHaveTextContent("Search or enter an exact value");
+      fireEvent.click(trigger);
+      specify("billing");
+      await waitFor(() =>
+        expect(onApply.mock.lastCall[0][0].value).toEqual(["billing"]),
+      );
+      // The list stays open, so a second typed value joins the first.
+      specify("support");
+      await waitFor(() =>
+        expect(onApply.mock.lastCall[0][0].value).toEqual([
+          "billing",
+          "support",
+        ]),
+      );
+      expect(onApply.mock.lastCall[0][0].operator).toBe("in");
+    } finally {
+      document.body.removeChild(anchorEl);
+    }
+  });
 });
 
 describe("TraceFilterPanel workspace property scope", () => {
@@ -1870,6 +1943,109 @@ describe("TraceFilterPanel AI apply: schema grounding", () => {
         ),
       ).toBeInTheDocument();
       expect(onClose).not.toHaveBeenCalled();
+    } finally {
+      document.body.removeChild(anchorEl);
+    }
+  });
+
+  it("keeps every value for a multiValue field that takes typed values, with no choices loaded", async () => {
+    // A pick-several Tag of the shared panel before any tag is loaded.
+    const typedTags = (more = {}) => ({
+      id: "tag",
+      name: "Tag",
+      category: "system",
+      type: "string",
+      allowCustomValue: true,
+      operators: ["in"],
+      rowGroup: "tag",
+      ...more,
+    });
+    const answer = [
+      { field: "tag", operator: "is", value: ["billing", "support"] },
+    ];
+
+    // Without multiValue the row is a text box, which keeps the first value.
+    parseQueryMock.mockResolvedValue(answer);
+    const without = renderPanel({
+      properties: [typedTags()],
+      source: "filter",
+      aiGrounding: "schema",
+    });
+    try {
+      ask("billing or support skills");
+      await waitFor(() => expect(without.onApply).toHaveBeenCalledTimes(1));
+      expect(without.onApply.mock.calls[0][0]).toEqual([
+        expect.objectContaining({
+          field: "tag",
+          operator: "in",
+          value: "billing",
+        }),
+      ]);
+      expect(
+        await screen.findByText(
+          "Tag: only billing was added; filter one value at a time.",
+        ),
+      ).toBeInTheDocument();
+    } finally {
+      without.unmount();
+      document.body.removeChild(without.anchorEl);
+    }
+
+    parseQueryMock.mockResolvedValue(answer);
+    const { anchorEl, onApply, onClose } = renderPanel({
+      properties: [typedTags({ multiValue: true })],
+      source: "filter",
+      aiGrounding: "schema",
+    });
+    try {
+      ask("billing or support skills");
+      await waitFor(() => expect(onApply).toHaveBeenCalledTimes(1));
+      // The row lists both, as its value list does, and nothing is left out.
+      expect(onApply.mock.calls[0][0]).toEqual([
+        expect.objectContaining({
+          field: "tag",
+          operator: "in",
+          value: ["billing", "support"],
+        }),
+      ]);
+      expect(screen.queryByText(/only billing was added/)).toBeNull();
+      expect(onClose).toHaveBeenCalled();
+    } finally {
+      document.body.removeChild(anchorEl);
+    }
+  });
+
+  it("still keeps one value for a multiValue field on an operator that takes one", async () => {
+    parseQueryMock.mockResolvedValue([
+      { field: "tag", operator: "contains", value: ["billing", "support"] },
+    ]);
+    const { anchorEl, onApply } = renderPanel({
+      properties: [
+        {
+          id: "tag",
+          name: "Tag",
+          category: "system",
+          type: "string",
+          allowCustomValue: true,
+          multiValue: true,
+          operators: ["in", "contains"],
+        },
+      ],
+      source: "filter",
+      aiGrounding: "schema",
+    });
+    try {
+      ask("skills tagged like billing or support");
+      await waitFor(() => expect(onApply).toHaveBeenCalledTimes(1));
+      const [row, ...rest] = onApply.mock.calls[0][0];
+      expect(rest).toEqual([]);
+      expect(row).toMatchObject({ field: "tag", operator: "contains" });
+      expect([].concat(row.value)).toEqual(["billing"]);
+      expect(
+        await screen.findByText(
+          "Tag: only billing was added; filter one value at a time.",
+        ),
+      ).toBeInTheDocument();
     } finally {
       document.body.removeChild(anchorEl);
     }

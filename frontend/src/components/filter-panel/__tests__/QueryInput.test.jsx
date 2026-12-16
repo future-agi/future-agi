@@ -574,6 +574,125 @@ describe("QueryInput row groups and replay", () => {
     expect(lists(options, "Owner")).toBe(false);
     expect(lists(options, "Kind")).toBe(true);
   });
+
+  // A pick-several field with a row group, holding one "in" token.
+  const LIST_OPS = [
+    { value: "in", label: "Is one of" },
+    { value: "not_in", label: "Excludes" },
+  ];
+  const tag = { value: "tag", label: "Tag", type: "string", rowGroup: "tag" };
+  const tagToken = [{ field: "tag", operator: "in", value: ["a"] }];
+  const renderTags = (field, more = {}) => {
+    const onApply = vi.fn();
+    const utils = renderFields([field, kind], {
+      initialTokens: tagToken,
+      getOperators: () => LIST_OPS,
+      onApply,
+      ...more,
+    });
+    return { onApply, utils };
+  };
+  // Tag, an operator, then a typed value and Enter.
+  const commitTag = async (utils, operator, typed) => {
+    await selectPhaseOption(utils, "Tag", "pick operator...");
+    await selectPhaseOption(utils, operator, "type or pick value...");
+    const input = utils.getByRole("combobox");
+    fireEvent.change(input, { target: { value: typed } });
+    fireEvent.keyDown(input, { key: "Enter" });
+  };
+
+  it("keeps a multiValue field listed while its own list token holds its group", async () => {
+    const without = renderTags(tag);
+    expect(lists(await fieldOptions(without.utils), "Tag")).toBe(false);
+    without.utils.unmount();
+
+    const multi = renderTags({ ...tag, multiValue: true });
+    expect(lists(await fieldOptions(multi.utils), "Tag")).toBe(true);
+    multi.utils.unmount();
+
+    // Held by another field of its group, or on another operator, it is not.
+    const tagLead = { value: "lead", label: "Lead", type: "string", rowGroup: "tag" };
+    const other = render(
+      <QueryInput
+        filterFields={[{ ...tag, multiValue: true }, tagLead, kind]}
+        fieldMap={{ tag: { ...tag, multiValue: true }, lead: tagLead, kind }}
+        onApply={vi.fn()}
+        getOperators={() => LIST_OPS}
+        initialTokens={[{ field: "lead", operator: "in", value: ["x"] }]}
+      />,
+    );
+    expect(lists(await fieldOptions(other), "Tag")).toBe(false);
+    other.unmount();
+    const excluded = renderTags(
+      { ...tag, multiValue: true },
+      { initialTokens: [{ field: "tag", operator: "not_in", value: ["a"] }] },
+    );
+    expect(lists(await fieldOptions(excluded.utils), "Tag")).toBe(false);
+  });
+
+  it("adds a multiValue field's next value to its list token, once, and × takes the token with every value", async () => {
+    const { onApply, utils } = renderTags({ ...tag, multiValue: true });
+    await commitTag(utils, "one of", "b");
+    await waitFor(() =>
+      expect(onApply).toHaveBeenLastCalledWith([
+        { field: "tag", operator: "in", value: ["a", "b"] },
+      ]),
+    );
+    // Still one token, its values joined as a row's list is.
+    expect(utils.getByText("Tag Is one of a – b")).toBeInTheDocument();
+    // A value the list holds is not added twice.
+    await commitTag(utils, "one of", "a");
+    await waitFor(() => expect(onApply).toHaveBeenCalledTimes(2));
+    expect(onApply).toHaveBeenLastCalledWith([
+      { field: "tag", operator: "in", value: ["a", "b"] },
+    ]);
+    fireEvent.click(
+      utils
+        .getByText("Tag Is one of a – b")
+        .closest(".MuiChip-root")
+        .querySelector(".MuiChip-deleteIcon"),
+    );
+    expect(onApply).toHaveBeenLastCalledWith([]);
+  });
+
+  it("adds a token of its own on another operator, and for a multiValue field with no row group", async () => {
+    const multi = renderTags({ ...tag, multiValue: true });
+    await commitTag(multi.utils, "Excludes", "b");
+    await waitFor(() => expect(multi.onApply).toHaveBeenCalledTimes(1));
+    // As before: the panel turns the first token of the group into a row and
+    // names the other as left out.
+    expect(multi.onApply).toHaveBeenLastCalledWith([
+      ...tagToken,
+      { field: "tag", operator: "not_in", value: "b" },
+    ]);
+    multi.utils.unmount();
+
+    // With no row group every token is a filter of its own, as before.
+    const ungrouped = renderTags({ ...tag, multiValue: true, rowGroup: undefined });
+    await commitTag(ungrouped.utils, "one of", "b");
+    await waitFor(() => expect(ungrouped.onApply).toHaveBeenCalledTimes(1));
+    expect(ungrouped.onApply).toHaveBeenLastCalledWith([
+      ...tagToken,
+      { field: "tag", operator: "in", value: "b" },
+    ]);
+  });
+
+  it("joins the list token on a flushed value too", async () => {
+    const inputRef = createRef();
+    const { onApply, utils } = renderTags(
+      { ...tag, multiValue: true },
+      { ref: inputRef },
+    );
+    await selectPhaseOption(utils, "Tag", "pick operator...");
+    await selectPhaseOption(utils, "one of", "type or pick value...");
+    fireEvent.change(utils.getByRole("combobox"), { target: { value: "c" } });
+    let flushed;
+    act(() => {
+      flushed = inputRef.current.flushPartial();
+    });
+    expect(flushed).toEqual([{ field: "tag", operator: "in", value: ["a", "c"] }]);
+    expect(onApply).not.toHaveBeenCalled();
+  });
 });
 
 // Each opt-in below changes nothing unless set, so each test also runs the

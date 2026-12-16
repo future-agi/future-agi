@@ -388,8 +388,11 @@ function passes(row, options) {
   const term = lowered(options.search).trim();
   const searched = [row.name, row.description].concat(row.tags);
   if (term && !searched.some((field) => lowered(field).includes(term))) return false;
-  if (options.tag && !row.tags.includes(options.tag)) return false;
-  if (options.label && !row.labels.some((label) => label.name === options.label)) return false;
+  // Tag and label are lists, as the view sends them: any of their values matches.
+  const tags = [].concat(options.tag || []);
+  const labels = [].concat(options.label || []);
+  if (tags.length && !tags.some((tag) => row.tags.includes(tag))) return false;
+  if (labels.length && !row.labels.some((label) => labels.includes(label.name))) return false;
   if (options.latestTestFailed && !detail.testFailed) return false;
   if (options.regressedAfterLastLabelMove && !detail.worse) return false;
   if (options.noRuntimeLoadDays && !(row.fetches7d > 0 && detail.loaded === 0)) return false;
@@ -962,6 +965,9 @@ const valueTrigger = (page, field) => page.locator(`[data-filter-value-trigger="
 // Resolves once the page URL's `key` param reads `value`; null waits for it to be gone.
 const urlParam = (page, key, value) =>
   page.waitForFunction(({ name, wanted }) => new URLSearchParams(window.location.search).get(name) === wanted, { name: key, wanted: value });
+// Resolves once every `key` param in the page URL, in order, reads `values`.
+const urlParams = (page, key, values) =>
+  page.waitForFunction(({ name, wanted }) => new URLSearchParams(window.location.search).getAll(name).join("\n") === wanted, { name: key, wanted: values.join("\n") });
 
 async function settle(page) {
   await page.waitForLoadState("networkidle", { timeout: 8000 }).catch(() => {});
@@ -1390,17 +1396,22 @@ async function tagFilterCheck(page, origin, theme) {
   await rowLink(page, "tagged-skill-25").waitFor();
   assert.match(await tagChip.innerText(), /Tag\s*=\s*finance/);
 
-  // Clicking the chip reopens the panel on its row.
+  // Clicking the chip reopens the panel on its row. A second tag joins the
+  // first: skills with either one are listed.
   await tagChip.click();
   await pickPanelValue(page, "tag", "support", { typed: true });
-  await urlParam(page, "tag", "support");
+  await urlParams(page, "tag", ["finance", "support"]);
   await page.keyboard.press("Escape");
   await rowLink(page, "tagged-skill-0").waitFor();
-  assert.equal(await rowLink(page, "tagged-skill-25").count(), 0);
+  await rowLink(page, "tagged-skill-25").waitFor();
+  assert.match(await tagChip.innerText(), /Tag\s*is one of\s*finance, support/);
 
+  // Unpick both, then pick a tag no skill has.
   await tagChip.click();
+  await pickPanelValue(page, "tag", "finance");
+  await pickPanelValue(page, "tag", "support");
   await pickPanelValue(page, "tag", "missing-tag", { typed: true });
-  await urlParam(page, "tag", "missing-tag");
+  await urlParams(page, "tag", ["missing-tag"]);
   await page.keyboard.press("Escape");
   await page.getByText("No skills match your filters").first().waitFor();
 
