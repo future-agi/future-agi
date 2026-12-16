@@ -1317,6 +1317,7 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
 
         if await self._close_if_workspace_unavailable():
             return
+        last_workspace_check = time.monotonic()
         await self.send_json(
             {
                 "type": "reconnect_status",
@@ -1326,12 +1327,17 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
 
         # Replay every unseen event — the frontend handlers (text_delta, tool_call_start, etc.)
         # work identically for replayed events. Re-check live workspace access
-        # from the server before each frame so a revocation mid-replay stops it.
+        # from the server on a bounded interval so mid-replay revocations stop
+        # delivery without issuing per-frame DB queries on large replays.
+        replay_recheck_interval_s = 1.0
         for event in events:
-            if await self._close_if_workspace_unavailable():
-                return
             if self._access_refused():
                 return
+            now = time.monotonic()
+            if now - last_workspace_check >= replay_recheck_interval_s:
+                if await self._close_if_workspace_unavailable():
+                    return
+                last_workspace_check = now
             await self.send_json(event)
 
         logger.info(

@@ -2049,23 +2049,27 @@ def test_refused_chat_bills_spend_arriving_after_first_text(
     assert event.amount == (25 if gateway_only else 10)
 
 
-def test_reconnect_replay_rechecks_workspace_access_from_server(organization, workspace):
-    """Reconnect replay re-checks live workspace access against the server on
-    each replayed frame, stopping immediately when workspace membership is
-    revoked mid-replay even though no local refusal flag was pre-set."""
+def test_reconnect_replay_rechecks_workspace_access_from_server(
+    organization, workspace
+):
+    """Reconnect replay re-checks live workspace access against the server
+    before replay starts and on a bounded interval during replay, stopping
+    mid-replay revocations without per-frame DB queries on fast bursts."""
     from ee.falcon_ai.consumers import StreamBuffer
 
     member = _member(organization, [workspace])
     conversation = _conversation(member, organization, workspace)
     consumer = _open_socket(member)
     delivered: list[dict] = []
+    clock = [100.0]
 
     async def send_and_revoke_after_first_replay(payload, close=False):
         delivered.append(payload)
-        if payload.get("type") == "text_delta":
+        if payload.get("type") == "text_delta" and payload.get("seq") == 1:
             await sync_to_async(_end_access)(
                 "workspace_access_removed", member, organization, workspace
             )
+            clock[0] += 1.5
 
     consumer.send_json = send_and_revoke_after_first_replay
 
@@ -2075,6 +2079,7 @@ def test_reconnect_replay_rechecks_workspace_access_from_server(organization, wo
     ]
 
     with (
+        patch("ee.falcon_ai.consumers.time.monotonic", side_effect=lambda: clock[0]),
         patch.object(StreamBuffer, "get_status", return_value="done"),
         patch.object(StreamBuffer, "get_all_events", return_value=buffered_events),
     ):
