@@ -31,13 +31,17 @@ def _make_org_workspace_projects():
         name="Project A",
         organization=org,
         workspace=workspace,
-        created_by=user,
+        model_type="GenerativeLLM",
+        trace_type="observe",
+        metadata={},
     )
     project_b = Project.no_workspace_objects.create(
         name="Project B",
         organization=org,
         workspace=workspace,
-        created_by=user,
+        model_type="GenerativeLLM",
+        trace_type="observe",
+        metadata={},
     )
     return org, workspace, user, project_a, project_b
 
@@ -131,7 +135,9 @@ class TestSharedLinkTraceProjectBinding:
             name="Other WS Project",
             organization=org,
             workspace=other_ws,
-            created_by=user,
+            model_type="GenerativeLLM",
+            trace_type="observe",
+            metadata={},
         )
         trace_id = str(uuid.uuid4())
 

@@ -680,12 +680,13 @@ def _resolve_resource(link):
             # One wall for the reads of the link, as the trace detail keeps one
             # for its own: the version evidence read takes what is left of it.
             read_deadline = ReadDeadline.start(TRACE_DETAIL_DEADLINE_MS)
-            if link.trace_project_id is not None:
-                project_id = _resolve_bound_shared_trace_project_id(
+            pinned_project_id = getattr(link, "trace_project_id", None)
+            if pinned_project_id is not None:
+                project_id = _get_shared_trace_project_id(
                     trace_id,
-                    link.trace_project_id,
                     link.organization,
                     link.workspace,
+                    pinned_project_id,
                 )
             else:
                 project_id = _get_shared_trace_project_id(
@@ -693,7 +694,7 @@ def _resolve_resource(link):
                     link.organization,
                     link.workspace,
                 )
-                if project_id:
+                if project_id and isinstance(link, SharedLink) and link.pk is not None:
                     try:
                         bound_uuid = uuid.UUID(str(project_id))
                     except (TypeError, ValueError):
@@ -1062,12 +1063,18 @@ def _workspace_scope_q(workspace, lookup):
     return models.Q(**{lookup: workspace})
 
 
-def _get_shared_trace_project_id(resource_id, organization, workspace):
+def _get_shared_trace_project_id(
+    resource_id, organization, workspace, pinned_project_id=None
+):
     """The trace's project id when its spans live in the org and workspace.
 
     Collector traces only reach ClickHouse, so the spans decide whether the
     trace exists, as in the trace drawer.
     """
+    if pinned_project_id is not None:
+        return _resolve_bound_shared_trace_project_id(
+            resource_id, pinned_project_id, organization, workspace
+        )
     from tracer.models.project import Project
     from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
     from tracer.services.clickhouse.v2.trace_detail_reads import (
@@ -1088,7 +1095,9 @@ def _get_shared_trace_project_id(resource_id, organization, workspace):
     ).build_identity_query()
     rows = V2AnalyticsQueryService().execute_ch_query(query, params).data or []
     live_projects = {
-        str(row["project_id"]) for row in rows if not row.get("latest_is_deleted")
+        str(row["project_id"])
+        for row in rows
+        if row.get("project_id") is not None and not row.get("latest_is_deleted")
     }
     return live_projects.pop() if len(live_projects) == 1 else None
 
@@ -1117,7 +1126,9 @@ def _resolve_bound_shared_trace_project_id(
     ).build_identity_query()
     rows = V2AnalyticsQueryService().execute_ch_query(query, params).data or []
     live_projects = {
-        str(row["project_id"]) for row in rows if not row.get("latest_is_deleted")
+        str(row["project_id"])
+        for row in rows
+        if row.get("project_id") is not None and not row.get("latest_is_deleted")
     }
     return pinned_str if pinned_str in live_projects else None
 
