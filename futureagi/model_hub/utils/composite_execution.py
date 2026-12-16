@@ -196,6 +196,7 @@ def _execute_child(
     call_context: dict | None,
     error_localizer: bool,
     source: str,
+    agent_context_evidence: bool = True,
     resolved_version: Any = _UNSET,
 ) -> CompositeChildResult:
     """Run a single child eval and return a normalized result row.
@@ -237,6 +238,7 @@ def _execute_child(
             trace_context=trace_context,
             session_context=session_context,
             call_context=call_context,
+            agent_context_evidence=agent_context_evidence,
             resolved_version=effective_resolved_version,
         )
 
@@ -431,6 +433,7 @@ def execute_composite_children_sync(
     error_localizer: bool = False,
     source: str = "composite_eval",
     weight_overrides: dict[str, float] | None = None,
+    agent_context_evidence: bool = True,
     prepared_children: dict[str, tuple[EvalTemplate, Any]] | None = None,
 ) -> CompositeRunOutcome:
     """Run every child of a composite against shared inputs and aggregate.
@@ -456,6 +459,10 @@ def execute_composite_children_sync(
       parent declares one. This helper trusts what it is handed.
     - Providing resolved (non-template) mapping values. For dataset-row
       callers that means inputs already pulled from cells.
+
+    `agent_context_evidence` is handed to each child's agent evaluator (eval
+    tasks pass False while AGENT_EVAL_CONTEXT_DIGEST_TASKS is off; see
+    EvalRequest.agent_context_evidence).
     """
     from model_hub.services.eval_template_as_of import is_template_version_copy
 
@@ -494,6 +501,7 @@ def execute_composite_children_sync(
                 call_context=call_context,
                 error_localizer=error_localizer,
                 source=source,
+                agent_context_evidence=agent_context_evidence,
             )
         )
 
