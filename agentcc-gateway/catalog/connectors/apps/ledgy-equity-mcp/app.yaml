@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "ledgy-equity-mcp"
-version: "1.0.0"
+version: "1.0.1"
 name: "Ledgy Equity MCP"
 description: "Query European and global cap tables, employee ESOP grants, and KPI reports via Ledgy MCP."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developers.ledgy.com/"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.ledgy.com/"

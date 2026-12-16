@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "coupa"
-version: "1.0.0"
+version: "1.0.1"
 name: "Coupa"
 description: "Enterprise Business Spend Management platform for e-procurement, invoicing, expenses, and sourcing."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://compass.coupa.com/en-us/products/core-platform/integration-playbooks-and-resources/integration-knowledge-articles/coupa-rest-api-documentation"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://compass.coupa.com/en-us/products/core-platform/integration-playbooks-and-resources/integration-knowledge-articles/coupa-rest-api-documentation"
