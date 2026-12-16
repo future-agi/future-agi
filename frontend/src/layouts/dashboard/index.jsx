@@ -15,7 +15,12 @@ import { dashboardFrameSx, PHONE_BAR_HEIGHT } from "./frame";
 import NavMini from "./nav-mini";
 import NavVertical from "./nav-vertical";
 import NavHorizontal from "./nav-horizontal";
-import NavGatewayPanel from "./NavGatewayPanel";
+import { relaxesMinWidth } from "./narrow-routes";
+import {
+  isGatewayPath,
+  rememberHostPath,
+} from "src/sections/omega/shell/products";
+import GatewayNavigationFocus from "src/sections/gateway/shell/GatewayNavigationFocus";
 import FalconAIFab from "src/sections/falcon-ai/components/FalconAIFab";
 import useFalconStore from "src/sections/falcon-ai/store/useFalconStore";
 import CreateWorkspaceModal from "./WorkspaceSwitcher/CreateWorkspaceModal";
@@ -54,14 +59,31 @@ export default function DashboardLayout({ children }) {
 
   const lgUp = useResponsive("up", "md");
 
+  const pathname = usePathname();
   const nav = useBoolean();
+  const { onFalse: closeNav } = nav;
 
-  const isHorizontal = settings.themeLayout === "horizontal";
+  useEffect(() => {
+    if (lgUp) closeNav();
+  }, [lgUp, closeNav]);
+
+  useEffect(() => {
+    rememberHostPath(pathname);
+  }, [pathname]);
+
+  const narrow = relaxesMinWidth(pathname) && !lgUp;
+  // Override the rendered layout on gateway pages; horizontal nav has no gateway destinations.
+  const isHorizontal =
+    settings.themeLayout === "horizontal" && !isGatewayPath(pathname);
 
   const isMini = settings.themeLayout === "mini";
 
   let navComponent;
-  if (isHorizontal) {
+  if (narrow) {
+    navComponent = (
+      <NavVertical temporary openNav={nav.value} onCloseNav={nav.onFalse} />
+    );
+  } else if (isHorizontal) {
     navComponent = lgUp ? (
       <NavHorizontal />
     ) : (
@@ -79,7 +101,6 @@ export default function DashboardLayout({ children }) {
 
   // Skills pages also contain and clip absolutely positioned content, so it
   // can never scroll the shell (see dashboardFrameSx).
-  const pathname = usePathname();
   const skillsRoot = paths.dashboard.skills.root;
   const inSkills = pathname === skillsRoot || pathname.startsWith(`${skillsRoot}/`);
   const boxStyles = dashboardFrameSx({
@@ -90,7 +111,7 @@ export default function DashboardLayout({ children }) {
   });
 
   return (
-    <>
+    <GatewayNavigationFocus pathname={pathname}>
       {/* Below md the sidebar is a drawer with the product switcher beside the menu button. */}
       {!lgUp && (
         <OmegaMobileBar onOpenNav={nav.onTrue} navOpen={nav.value} />
@@ -123,9 +144,12 @@ export default function DashboardLayout({ children }) {
       </ShowComponent>
       <Box sx={boxStyles}>
         {navComponent}
-        <NavGatewayPanel />
         {/* The phone bar sits above the scrolling panel; the panel fills the frame under it. */}
-        <Main sx={lgUp ? undefined : { height: `calc(100vh - ${PHONE_BAR_HEIGHT}px)` }}>
+        <Main
+          id="main-content"
+          tabIndex={-1}
+          sx={lgUp ? undefined : { height: `calc(100vh - ${PHONE_BAR_HEIGHT}px)` }}
+        >
           <HostUpdateNotice />
           {children}
         </Main>
@@ -136,7 +160,7 @@ export default function DashboardLayout({ children }) {
         )}
       </Box>
       <FalconAIFab />
-    </>
+    </GatewayNavigationFocus>
   );
 }
 
