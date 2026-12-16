@@ -98,8 +98,11 @@ function LimitBox({ testId, highlighted, boxRef, children }) {
       data-testid={testId}
       data-highlighted={highlighted ? "true" : undefined}
       aria-current={highlighted ? "true" : undefined}
+      // The padding sits outside the text column, so the fields line up
+      // with the card's title; the highlight border still has room.
       sx={{
         p: 1.5,
+        mx: -1.5,
         ...(highlighted
           ? { border: 2, borderColor: "primary.main", borderRadius: 1 }
           : {}),
@@ -312,7 +315,7 @@ export default function RunGuardTab() {
         )}
       </LimitBox>
       {canEdit ? (
-        <Stack direction="row" spacing={1} sx={{ px: 1.5 }}>
+        <Stack direction="row" spacing={1}>
           <GatewayAdminOnly allowed={canEdit}>
             <Button
               variant="contained"
@@ -324,7 +327,8 @@ export default function RunGuardTab() {
             </Button>
           </GatewayAdminOnly>
           {stored !== null && (
-            <Button variant="outlined"
+            <Button
+              variant="outlined"
               color="error"
               onClick={() => setConfirmRemove(true)}
               disabled={save.isPending}

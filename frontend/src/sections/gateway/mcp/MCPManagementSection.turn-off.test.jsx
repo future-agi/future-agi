@@ -109,6 +109,10 @@ const BANNER_TITLE = "MCP is off for this organization";
 // Under the banner, on every tab, while MCP is off for the organization.
 const ORG_OFF_LINE =
   "What you add here is saved and connects when you turn MCP on.";
+// The line is now the end of the banner's message, not an element of its own.
+const ORG_OFF_RE = new RegExp(
+  ORG_OFF_LINE.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
+);
 // Why Try a tool is disabled while MCP is off for the organization.
 const TRY_REASON = "Turn on MCP to test";
 // The hover hint on Connect; the banner says MCP is off.
@@ -361,17 +365,24 @@ describe("Turn off MCP", () => {
     expect(screen.queryByRole("button", { name: "Turn off MCP" })).toBeNull();
   });
 
-  // The saved switch is on in both, but MCP does not read as on.
+  // The saved switch is on in both, but MCP does not read as on. The banner
+  // says so; the header adds no chip repeating it.
   it.each([
     [
       "Gateway unreachable",
       { enabled: false, reason: "gateway_unreachable", features: ON },
+      "The gateway could not be reached",
     ],
-    ["Not reported", { enabled: false, features: ON }],
-  ])("is not shown beside %s", (label, data) => {
+    [
+      "Not reported",
+      { enabled: false, features: ON },
+      "The gateway did not report MCP as on for this organization",
+    ],
+  ])("is not shown beside %s", (label, data, title) => {
     statusQuery.current = { data, isError: false };
     mount();
-    expect(screen.getByText(label)).toBeInTheDocument();
+    expect(screen.getByText(title)).toBeInTheDocument();
+    expect(screen.queryByText(label)).toBeNull();
     expect(screen.queryByRole("button", { name: "Turn off MCP" })).toBeNull();
   });
 
@@ -602,31 +613,19 @@ describe("tabs while MCP is off for the organization", () => {
     ).toHaveAccessibleDescription(BANNER_TITLE);
   });
 
-  it("says why Try a tool is disabled in text on the page, without a hover", () => {
+  // The tab's own tooltip (on hover and on keyboard focus) shows the reason;
+  // the page keeps it for screen readers only, so it is not said on every tab.
+  it("says why Try a tool is disabled to screen readers, not as a line on every tab", () => {
     setOrgOff();
     mount("/dashboard/gateway/mcp?tab=servers");
     expect(screen.getByText("servers tab")).toBeInTheDocument();
-    expect(screen.queryByRole("tooltip")).toBeNull();
     const tryTab = screen.getByRole("tab", { name: "Try a tool" });
     const reason = document.getElementById(
       tryTab.getAttribute("aria-describedby"),
     );
     expect(reason?.textContent).toBe(TRY_REASON);
-    expect(visuallyHidden(reason)).toBe(false);
-    expect(reason).toBeVisible();
+    expect(visuallyHidden(reason)).toBe(true);
     expect(screen.getAllByText(TRY_REASON)).toHaveLength(1);
-    // The page's text colour: 4.5:1 or better on the page, in both themes.
-    expect(shownColor(reason)).toBe(
-      normalizedColor(theme.palette.text.secondary),
-    );
-    for (const mode of ["light", "dark"]) {
-      const { text, background } = palette(mode);
-      for (const surface of [background.paper, background.default])
-        expect([
-          mode,
-          getContrastRatio(text.secondary, surface) >= 4.5,
-        ]).toEqual([mode, true]);
-    }
   });
 
   it("opens a Try a tool link with its reason as the page's line, said once", () => {
@@ -642,7 +641,7 @@ describe("tabs while MCP is off for the organization", () => {
     expect(screen.getAllByText(TRY_REASON)).toHaveLength(1);
     expect(screen.queryByText("playground tab")).toBeNull();
     expectSaidOnce();
-    expect(screen.getByText(ORG_OFF_LINE)).toBeInTheDocument();
+    expect(screen.getByText(ORG_OFF_RE)).toBeInTheDocument();
   });
 
   it.each([
@@ -653,11 +652,11 @@ describe("tabs while MCP is off for the organization", () => {
     mount(`/dashboard/gateway/mcp?tab=${slug}`);
     expect(screen.getByText(`${slug} tab`)).toBeInTheDocument();
     const title = expectSaidOnce();
-    // The line under it says what adding does, and only that.
-    const line = screen.getByText(ORG_OFF_LINE);
-    expect(
-      title.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
+    // The banner also says what adding does, and only once.
+    const line = screen.getByText(ORG_OFF_RE);
+    // It is part of the banner, not a line repeated under the tabs.
+    expect(line.closest(".MuiAlert-root")).not.toBeNull();
+    expect(screen.getAllByText(ORG_OFF_RE)).toHaveLength(1);
     expect(screen.queryByTestId("mcp-tab-off-notice")).toBeNull();
   });
 
@@ -677,7 +676,7 @@ describe("tabs while MCP is off for the organization", () => {
     expect(screen.getByText("Connect a client")).toBeInTheDocument();
     // Connect keeps its own, different sentence.
     expect(screen.getByText(CONNECT_NOTE)).toBeInTheDocument();
-    expect(screen.getByText(ORG_OFF_LINE)).toBeInTheDocument();
+    expect(screen.getByText(ORG_OFF_RE)).toBeInTheDocument();
     expectSaidOnce();
     expect(screen.queryByTestId("mcp-tab-off-notice")).toBeNull();
   });
@@ -732,7 +731,7 @@ describe("tabs while MCP is off for the organization", () => {
     }
     expect(screen.queryByText(BANNER_TITLE)).toBeNull();
     expect(screen.queryByText(ORG_OFF_HINT)).toBeNull();
-    expect(screen.queryByText(ORG_OFF_LINE)).toBeNull();
+    expect(screen.queryByText(ORG_OFF_RE)).toBeNull();
     expect(screen.queryByText(TRY_REASON)).toBeNull();
   });
 

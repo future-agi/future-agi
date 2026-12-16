@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
+import Alert from "@mui/material/Alert";
 import Button from "@mui/material/Button";
 import Typography from "@mui/material/Typography";
 import { enqueueSnackbar } from "notistack";
@@ -17,10 +18,7 @@ import ConfirmDialog from "../../components/ConfirmDialog";
 import { useGatewayConfig } from "../../providers/hooks/useGatewayConfig";
 import { useGatewayAdmin } from "../../hooks/useGatewayAdmin";
 import EventTime from "../../components/EventTime";
-import {
-  EVENT_TIME_CELL_STYLE,
-  formatEventTime,
-} from "../../utils/eventTime";
+import { EVENT_TIME_CELL_STYLE, formatEventTime } from "../../utils/eventTime";
 import { apiErrorMessage } from "../api";
 import {
   useMCPCredentials,
@@ -79,13 +77,16 @@ function ActionsCell({ data, context }) {
     // The pinned column is narrow: the button reads "Manage", its name says
     // whose account.
     return (
-      <Button variant="outlined"
+      <Button
+        variant="outlined"
         component="a"
         size="small"
         aria-label={personal ? "Manage your account" : "Manage shared account"}
-        href={personal
-          ? `${paths.dashboard.gateway.integrations}?connect=${encodeURIComponent(data.server_id)}`
-          : paths.dashboard.gateway.integrations}
+        href={
+          personal
+            ? `${paths.dashboard.gateway.integrations}?connect=${encodeURIComponent(data.server_id)}`
+            : paths.dashboard.gateway.integrations
+        }
         disabled={!personal && !context.canEdit}
         onClick={(event) => event.stopPropagation()}
       >
@@ -314,13 +315,17 @@ function EnabledCredentialsTab({ gatewayId }) {
   let body;
   if (isError) {
     body = (
-      <GatewayEmptyState
-        icon="monitoring"
-        title="Credentials could not be loaded"
-        description="The credential vault did not answer. Try again."
-        actionLabel="Try again"
-        onAction={() => refetch()}
-      />
+      // The page's one error style: an alert with an outlined Try again.
+      <Alert
+        severity="error"
+        action={
+          <Button variant="outlined" color="inherit" onClick={() => refetch()}>
+            Try again
+          </Button>
+        }
+      >
+        Credentials could not be loaded. The credential vault did not answer.
+      </Alert>
     );
   } else if (!isLoading && rows.length === 0) {
     body = (
@@ -334,7 +339,11 @@ function EnabledCredentialsTab({ gatewayId }) {
         }
         // With no server yet, the one action goes to where a server is added.
         actionLabel={
-          canAdd ? "Add credential" : canEdit && serverIds.length === 0 ? "Add server" : undefined
+          canAdd
+            ? "Add credential"
+            : canEdit && serverIds.length === 0
+              ? "Add server"
+              : undefined
         }
         onAction={
           canAdd
@@ -389,7 +398,8 @@ function EnabledCredentialsTab({ gatewayId }) {
       {!canEdit && (
         <Typography color="text.secondary">{disabledReason}</Typography>
       )}
-      {!empty && (
+      {/* Nothing to search or add to while the list failed to load. */}
+      {!empty && !isError && (
         <GatewayFilterBar
           search={search}
           onSearchChange={setSearch}

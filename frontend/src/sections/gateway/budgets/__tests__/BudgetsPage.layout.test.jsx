@@ -267,8 +267,7 @@ describe("Budgets page layout", () => {
     expect(
       within(section).getByRole("link", { name: "Manage scopes" }),
     ).toBeInTheDocument();
-    expect(
-      within(section).getByTestId("budget-levels-count"),
-    ).toHaveTextContent("0");
+    // No "0 levels": the empty state already says there are none.
+    expect(within(section).queryByTestId("budget-levels-count")).toBeNull();
   });
 });

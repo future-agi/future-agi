@@ -16,6 +16,7 @@ import Skeleton from "@mui/material/Skeleton";
 import Tab from "@mui/material/Tab";
 import { tabsClasses } from "@mui/material/Tabs";
 import TextField from "@mui/material/TextField";
+import Alert from "@mui/material/Alert";
 import Tooltip from "@mui/material/Tooltip";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { enqueueSnackbar } from "notistack";
@@ -41,7 +42,6 @@ import { confirmedTurnOn } from "./turnOnToast";
 import McpIcon from "./components/McpIcon";
 import MCPStatusBanner, {
   MCP_ORG_OFF_HINT,
-  MCP_ORG_OFF_LINE,
   MCP_TURN_ON_TO_TEST,
   mcpVerdict,
 } from "./MCPStatusBanner";
@@ -754,7 +754,8 @@ const MCPManagementSession = ({ gatewayId }) => {
       // Explorer/download gates are independent and do not hide base MCP controls.
       actions={
         <>
-          {verdict.label && (
+          {/* A state with a banner says it there, not in a chip as well. */}
+          {verdict.label && !verdict.title && (
             <GatewayStatusChip tone={verdict.tone} label={verdict.label} />
           )}
           {siemAvailable && (
@@ -806,11 +807,12 @@ const MCPManagementSession = ({ gatewayId }) => {
       ))}
 
       {turnOnReasonShown && (
+        // The tab's hover hint shows this; kept for screen readers only.
         <Typography
           typography="s2"
           color="text.secondary"
           data-testid="mcp-try-tool-off-reason"
-          sx={{ my: 0 }}
+          sx={visuallyHidden}
         >
           Try a tool:{" "}
           <Box component="span" id={turnOnNoticeId}>
@@ -835,16 +837,6 @@ const MCPManagementSession = ({ gatewayId }) => {
           />
         ) : (
           <>
-            {orgOff && (
-              <Typography
-                typography="s2"
-                color="text.secondary"
-                data-testid="mcp-org-off-line"
-                sx={{ mb: offNotice ? 0.5 : 1.5 }}
-              >
-                {MCP_ORG_OFF_LINE}
-              </Typography>
-            )}
             {offNotice && (
               <Typography
                 typography="s2"
@@ -882,23 +874,35 @@ const MCPManagementSession = ({ gatewayId }) => {
                       {CLIENTS_SETUP_DOCS}
                     </Typography>
                   </Box>
-                ) : (
+                ) : clientStatusKnown || fetchStatus === "fetching" ? (
                   <Typography>
                     {clientStatusKnown
                       ? CLIENTS_OFF_MEMBER_LINE
-                      : fetchStatus === "fetching"
-                        ? "Checking MCP client status."
-                        : "MCP client status could not be checked."}
+                      : "Checking MCP client status."}
                   </Typography>
+                ) : (
+                  // The page's one error style. Status errors and unreachable
+                  // gateways already have a retry in the banner.
+                  <Alert
+                    severity="error"
+                    action={
+                      !statusError &&
+                      verdict.kind !== "unreachable" &&
+                      fetchStatus === "idle" &&
+                      refetchStatus ? (
+                        <Button
+                          variant="outlined"
+                          color="inherit"
+                          onClick={() => refetchStatus()}
+                        >
+                          Try again
+                        </Button>
+                      ) : undefined
+                    }
+                  >
+                    MCP client status could not be checked.
+                  </Alert>
                 )}
-                {/* Status errors and unreachable gateways already have a retry in the banner. */}
-                {!clientStatusKnown &&
-                  !statusError &&
-                  verdict.kind !== "unreachable" &&
-                  fetchStatus === "idle" &&
-                  refetchStatus && (
-                    <Button variant="outlined" onClick={() => refetchStatus()}>Try again</Button>
-                  )}
               </>
             )}
             {!disabled && !playgroundActive && !clientsBlocked && (
