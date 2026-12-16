@@ -131263,22 +131263,6 @@
         }
     },
     "definitions": {
-        "ConsoleModelsResponse": {
-            "required": [
-                "result"
-            ],
-            "type": "object",
-            "properties": {
-                "status": {
-                    "title": "Status",
-                    "type": "boolean",
-                    "default": true
-                },
-                "result": {
-                    "$ref": "#/definitions/_ConsoleModelsResult"
-                }
-            }
-        },
         "RecoveryCodesRemainingResponse": {
             "required": [
                 "remaining"
@@ -139633,6 +139617,61 @@
                         "type": "string",
                         "x-nullable": true
                     }
+                }
+            }
+        },
+        "_ConsoleModelsResult": {
+            "required": [
+                "sources",
+                "models",
+                "total",
+                "truncated",
+                "attestation"
+            ],
+            "type": "object",
+            "properties": {
+                "sources": {
+                    "title": "Sources",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    }
+                },
+                "models": {
+                    "type": "array",
+                    "items": {
+                        "type": "object"
+                    }
+                },
+                "total": {
+                    "title": "Total",
+                    "type": "integer"
+                },
+                "truncated": {
+                    "title": "Truncated",
+                    "type": "boolean"
+                },
+                "attestation": {
+                    "title": "Attestation",
+                    "type": "object",
+                    "x-nullable": true
+                }
+            }
+        },
+        "ConsoleModelsResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/_ConsoleModelsResult"
                 }
             }
         },
@@ -276620,45 +276659,6 @@
                 },
                 "result": {
                     "$ref": "#/definitions/EvalTaskUsageResult"
-                }
-            }
-        },
-        "_ConsoleModelsResult": {
-            "required": [
-                "sources",
-                "models",
-                "total",
-                "truncated",
-                "attestation"
-            ],
-            "type": "object",
-            "properties": {
-                "sources": {
-                    "title": "Sources",
-                    "type": "object",
-                    "additionalProperties": {
-                        "type": "string",
-                        "x-nullable": true
-                    }
-                },
-                "models": {
-                    "type": "array",
-                    "items": {
-                        "type": "object"
-                    }
-                },
-                "total": {
-                    "title": "Total",
-                    "type": "integer"
-                },
-                "truncated": {
-                    "title": "Truncated",
-                    "type": "boolean"
-                },
-                "attestation": {
-                    "title": "Attestation",
-                    "type": "object",
-                    "x-nullable": true
                 }
             }
         },
