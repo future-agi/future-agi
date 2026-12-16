@@ -6062,7 +6062,8 @@
             },
             "post": {
                 "operationId": "accounts_workspaces_create",
-                "description": "Create a new workspace",
+                "summary": "Create a new workspace.",
+                "description": "Requires an active Admin or Owner organization membership; an account without an active Admin/Owner membership or legacy admin\nrole in the resolved organization fails closed with HTTP 403.",
                 "parameters": [
                     {
                         "name": "data",
@@ -6297,7 +6298,8 @@
             },
             "post": {
                 "operationId": "accounts_workspaces_create",
-                "description": "Create a new workspace",
+                "summary": "Create a new workspace.",
+                "description": "Requires an active Admin or Owner organization membership; an account without an active Admin/Owner membership or legacy admin\nrole in the resolved organization fails closed with HTTP 403.",
                 "parameters": [
                     {
                         "name": "data",
@@ -16278,6 +16280,71 @@
                 },
                 "tags": [
                     "ai-tools"
+                ]
+            },
+            "parameters": []
+        },
+        "/api/audit-logs/": {
+            "get": {
+                "operationId": "api_audit-logs_list",
+                "description": "List audit events for an organization administered by the caller.",
+                "parameters": [
+                    {
+                        "name": "page",
+                        "in": "query",
+                        "description": "A page number within the paginated result set.",
+                        "required": false,
+                        "type": "integer"
+                    },
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "description": "Number of results to return per page.",
+                        "required": false,
+                        "type": "integer"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "required": [
+                                "count",
+                                "results"
+                            ],
+                            "type": "object",
+                            "properties": {
+                                "count": {
+                                    "type": "integer"
+                                },
+                                "next": {
+                                    "type": "string",
+                                    "format": "uri",
+                                    "x-nullable": true
+                                },
+                                "previous": {
+                                    "type": "string",
+                                    "format": "uri",
+                                    "x-nullable": true
+                                },
+                                "results": {
+                                    "type": "array",
+                                    "items": {
+                                        "$ref": "#/definitions/AuditLog"
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "api"
                 ]
             },
             "parameters": []
@@ -73369,6 +73436,12 @@
                         "in": "query",
                         "required": false,
                         "type": "string"
+                    },
+                    {
+                        "name": "error",
+                        "in": "query",
+                        "required": false,
+                        "type": "string"
                     }
                 ],
                 "responses": {
@@ -73409,6 +73482,12 @@
                     },
                     {
                         "name": "state",
+                        "in": "query",
+                        "required": false,
+                        "type": "string"
+                    },
+                    {
+                        "name": "error",
                         "in": "query",
                         "required": false,
                         "type": "string"
@@ -74303,6 +74382,18 @@
                             "$ref": "#/definitions/SDKErrorResponse"
                         }
                     },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SDKErrorResponse"
+                        }
+                    },
+                    "429": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SDKErrorResponse"
+                        }
+                    },
                     "500": {
                         "description": "",
                         "schema": {
@@ -74343,6 +74434,12 @@
                         }
                     },
                     "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SDKErrorResponse"
+                        }
+                    },
+                    "404": {
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/SDKErrorResponse"
@@ -106420,7 +106517,7 @@
             },
             "delete": {
                 "operationId": "tracer_insights_configs_delete",
-                "description": "Delete a saved report and hide its runs.",
+                "description": "Delete a saved report, stop active runs, and hide its runs.",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -143293,6 +143390,62 @@
                             "minLength": 1
                         }
                     }
+                }
+            }
+        },
+        "AuditLog": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "type": "string",
+                    "format": "date-time",
+                    "readOnly": true
+                },
+                "action": {
+                    "title": "Action",
+                    "type": "string",
+                    "enum": [
+                        "member.invited",
+                        "member.removed",
+                        "member.role_updated",
+                        "member.reactivated",
+                        "member.deactivated",
+                        "invite.resent",
+                        "invite.cancelled",
+                        "workspace_member.added",
+                        "workspace_member.removed",
+                        "workspace_member.role_updated"
+                    ],
+                    "readOnly": true
+                },
+                "scope": {
+                    "title": "Scope",
+                    "type": "string",
+                    "enum": [
+                        "organization",
+                        "workspace"
+                    ],
+                    "readOnly": true
+                },
+                "actor_id": {
+                    "title": "Actor id",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "target_id": {
+                    "title": "Target id",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true
                 }
             }
         },
@@ -203409,6 +203562,199 @@
                 }
             }
         },
+        "SDKCICDVerdictCheck": {
+            "required": [
+                "eval_template",
+                "metric",
+                "value",
+                "min_value",
+                "completed_count",
+                "usable_count",
+                "failed_count",
+                "baseline_value",
+                "delta",
+                "max_regression",
+                "passed",
+                "reasons"
+            ],
+            "type": "object",
+            "properties": {
+                "eval_template": {
+                    "title": "Eval template",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "metric": {
+                    "title": "Metric",
+                    "type": "string",
+                    "enum": [
+                        "pass_rate",
+                        "average_score"
+                    ],
+                    "x-nullable": true
+                },
+                "value": {
+                    "title": "Value",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "min_value": {
+                    "title": "Min value",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "completed_count": {
+                    "title": "Completed count",
+                    "type": "integer"
+                },
+                "usable_count": {
+                    "title": "Usable count",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "failed_count": {
+                    "title": "Failed count",
+                    "type": "integer"
+                },
+                "baseline_value": {
+                    "title": "Baseline value",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "delta": {
+                    "title": "Delta",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "max_regression": {
+                    "title": "Max regression",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "passed": {
+                    "title": "Passed",
+                    "type": "boolean"
+                },
+                "reasons": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                }
+            }
+        },
+        "SDKCICDBaselineDiffChoice": {
+            "required": [
+                "value",
+                "baseline_value",
+                "delta"
+            ],
+            "type": "object",
+            "properties": {
+                "value": {
+                    "title": "Value",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "baseline_value": {
+                    "title": "Baseline value",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "delta": {
+                    "title": "Delta",
+                    "type": "number",
+                    "x-nullable": true
+                }
+            }
+        },
+        "SDKCICDBaselineDiff": {
+            "required": [
+                "eval_template"
+            ],
+            "type": "object",
+            "properties": {
+                "eval_template": {
+                    "title": "Eval template",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "value": {
+                    "title": "Value",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "baseline_value": {
+                    "title": "Baseline value",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "delta": {
+                    "title": "Delta",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "choices": {
+                    "title": "Choices",
+                    "type": "object",
+                    "additionalProperties": {
+                        "$ref": "#/definitions/SDKCICDBaselineDiffChoice"
+                    }
+                }
+            },
+            "x-nullable": true
+        },
+        "SDKCICDVerdict": {
+            "required": [
+                "status",
+                "passed",
+                "checks",
+                "baseline_version",
+                "baseline_found",
+                "baseline_diff"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "enum": [
+                        "pass",
+                        "fail",
+                        "neutral"
+                    ]
+                },
+                "passed": {
+                    "title": "Passed",
+                    "type": "boolean"
+                },
+                "checks": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/SDKCICDVerdictCheck"
+                    }
+                },
+                "baseline_version": {
+                    "title": "Baseline version",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "baseline_found": {
+                    "title": "Baseline found",
+                    "type": "boolean",
+                    "x-nullable": true
+                },
+                "baseline_diff": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/SDKCICDBaselineDiff"
+                    },
+                    "x-nullable": true
+                }
+            }
+        },
         "SDKCICDEvaluationRunSummary": {
             "required": [
                 "id",
@@ -203440,6 +203786,9 @@
                         "type": "string",
                         "x-nullable": true
                     }
+                },
+                "verdict": {
+                    "$ref": "#/definitions/SDKCICDVerdict"
                 }
             }
         },
@@ -203523,6 +203872,35 @@
                 }
             }
         },
+        "CICDThreshold": {
+            "required": [
+                "eval_template"
+            ],
+            "type": "object",
+            "properties": {
+                "eval_template": {
+                    "title": "Eval template",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "min_pass_rate": {
+                    "title": "Min pass rate",
+                    "type": "number",
+                    "maximum": 100,
+                    "minimum": 0
+                },
+                "min_average_score": {
+                    "title": "Min average score",
+                    "type": "number",
+                    "minimum": 0
+                },
+                "max_regression": {
+                    "title": "Max regression",
+                    "type": "number",
+                    "minimum": 0
+                }
+            }
+        },
         "CICDJob": {
             "required": [
                 "project_name",
@@ -203546,6 +203924,17 @@
                     "items": {
                         "$ref": "#/definitions/CICDEvaluationItem"
                     }
+                },
+                "thresholds": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/CICDThreshold"
+                    }
+                },
+                "baseline_version": {
+                    "title": "Baseline version",
+                    "type": "string",
+                    "minLength": 1
                 }
             }
         },
@@ -206081,8 +206470,7 @@
                 },
                 "description": {
                     "title": "Description",
-                    "type": "string",
-                    "x-nullable": true
+                    "type": "string"
                 },
                 "provider": {
                     "title": "Provider",
@@ -207527,8 +207915,7 @@
                 },
                 "description": {
                     "title": "Description",
-                    "type": "string",
-                    "x-nullable": true
+                    "type": "string"
                 },
                 "provider": {
                     "title": "Provider",
