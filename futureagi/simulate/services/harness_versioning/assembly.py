@@ -878,20 +878,45 @@ def _cached_files(bundle: HarnessAssembledBundle) -> dict[str, bytes] | None:
 _PROVIDER_MANIFEST_METADATA_KEYS = ("provider_import", "provider_lifecycle")
 
 
-def _preserved_provider_manifest(files: Mapping[str, bytes] | None) -> bytes | None:
-    """Keep the prior manifest when recertifying for actors if it records provider metadata."""
-    if not files:
+def _provider_manifest(job: HostedHarnessJob) -> bytes | None:
+    """The sealed manifest the run's environment keeps, when the run's agent is a provider import and the manifest
+    records one: from the sealed bundle its edits carry, else from its default pair's archive.
+
+    A certify seals a new bundle from the pair's own files, and the import a build made of a provider agent is
+    recorded only in a sealed manifest: every certify for such an agent is given this one to carry it over. Read
+    from storage each time, so a certify that failed or a launch that died loses nothing. A storage outage is raised.
+    """
+    if ((job.payload or {}).get("agent") or {}).get("mode") != "provider_import":
         return None
-    raw = files.get(SEALED_MANIFEST)
-    manifest = _json_object(raw)
-    metadata = manifest.get("metadata") if manifest else None
-    if not isinstance(metadata, dict):
-        return None
-    if not any(
-        isinstance(metadata.get(key), dict) for key in _PROVIDER_MANIFEST_METADATA_KEYS
+    payload = (
+        HostedHarnessJob.no_workspace_objects.filter(id=job.environment_id or job.id)
+        .values_list("payload", flat=True)
+        .first()
+    )
+    metadata = (payload or {}).get("metadata") or {}
+    for key in (
+        archives.own_sealed_key(job, metadata),
+        archives.own_key(
+            job, metadata.get("authoring_object_key"), archives.AUTHORING_KEY_ROOTS
+        ),
     ):
-        return None
-    return raw
+        if not key:
+            continue
+        try:
+            raw = archives.read_archive(archives.get_archive(key)).get(SEALED_MANIFEST)
+        except S3Error as exc:
+            if exc.code not in _MISSING_CODES:
+                raise
+            continue
+        except HostedHarnessError:
+            continue
+        recorded = (_json_object(raw) or {}).get("metadata")
+        if isinstance(recorded, dict) and any(
+            isinstance(recorded.get(name), dict)
+            for name in _PROVIDER_MANIFEST_METADATA_KEYS
+        ):
+            return raw
+    return None
 
 
 def _predates_cast(
@@ -1455,7 +1480,7 @@ def _assembled_inputs(
     environment_version: HarnessEnvironmentVersion,
     suite_version: HarnessSuiteVersion,
     bundle: HarnessAssembledBundle | None,
-    prior_manifest: bytes | None = None,
+    provider_manifest: bytes | None = None,
 ) -> dict[str, str]:
     # Only a miss is overlaid; a hit replays the sealed bundle's own contract.
     prompt = (
@@ -1469,8 +1494,8 @@ def _assembled_inputs(
         "bundle": (bundle.sha256 or bundle.object_key or "") if bundle else "miss",
         "prompt": archives.sha256_hex(prompt.encode()) if prompt else "",
     }
-    if prior_manifest is not None:
-        inputs["provider_manifest"] = archives.sha256_hex(prior_manifest)
+    if provider_manifest is not None:
+        inputs["provider_manifest"] = archives.sha256_hex(provider_manifest)
     return inputs
 
 
@@ -1628,14 +1653,20 @@ def prepare_launch(job: HostedHarnessJob) -> LaunchAssembly | None:
         suite_version = HarnessSuiteVersion._base_manager.get(id=job.suite_version_id)
         # Sealed before its environment's actors: certified again once, so later runs replay a bundle that has them.
         without_actors = False
-        prior_manifest: bytes | None = None
         if hit and (cast := _predates_cast(bundle, environment_version)):
             if certify_enabled() and _recertify(bundle, cast, job):
-                prior_manifest = _preserved_provider_manifest(_cached_files(bundle))
                 hit, certifies = False, True
             else:
                 # Replayed as sealed, without the environment's actors: said on the run.
                 without_actors = True
+
+        kept_manifest: list[bytes | None] = []
+
+        def provider_manifest() -> bytes | None:
+            # Read once, and only for a miss: a hit replays its own sealed manifest.
+            if not kept_manifest:
+                kept_manifest.append(_provider_manifest(job))
+            return kept_manifest[0]
 
         def key_for(cached_bundle: HarnessAssembledBundle | None) -> str:
             return assembled_key(
@@ -1646,15 +1677,13 @@ def prepare_launch(job: HostedHarnessJob) -> LaunchAssembly | None:
                     environment_version,
                     suite_version,
                     cached_bundle,
-                    prior_manifest if cached_bundle is None else None,
+                    provider_manifest() if cached_bundle is None else None,
                 ),
             )
 
         object_key = key_for(bundle if hit else None)
         built = archives.archive_exists(object_key)
-        cached = (
-            {SEALED_MANIFEST: prior_manifest} if prior_manifest is not None else None
-        )
+        cached = None
         if hit and not built:
             cached = _cached_files(bundle)
             if cached is None:
@@ -1678,6 +1707,8 @@ def prepare_launch(job: HostedHarnessJob) -> LaunchAssembly | None:
                 object_key = key_for(bundle if hit else None)
                 built = archives.archive_exists(object_key)
         if not built:
+            if not hit and provider_manifest() is not None:
+                cached = {SEALED_MANIFEST: provider_manifest()}
             tree = archives.compose(
                 archives.read_archive(
                     archives.get_archive(environment_version.archive_object_key)

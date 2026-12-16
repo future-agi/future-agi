@@ -1071,25 +1071,24 @@ class TestCast:
 
         opened.assert_not_called()
 
-    def test_recertifying_for_cast_keeps_provider_metadata_manifest_only(
-        self, user, workspace, storage, settings
+    @pytest.mark.parametrize(
+        "cached", [True, False], ids=["a cached bundle", "the default pair's archive"]
+    )
+    def test_every_certify_is_given_the_manifest_that_records_the_provider_import(
+        self, user, workspace, storage, settings, cached
     ):
         settings.HARNESS_BUNDLE_CERTIFY_ENABLED = True
-        provider_import = {
-            "type": "vapi",
-            "source_target_id": "asst_123",
-            "public_capability": "http",
-            "environment_tools": [],
-        }
         provider_manifest = {
             **MANIFEST,
             "digest": BUNDLE_DIGEST,
-            "metadata": {"provider_import": provider_import},
+            "metadata": {
+                "provider_import": {"type": "vapi", "source_target_id": "asst_123"}
+            },
         }
         environment = _environment(
             user,
             workspace,
-            "asm-cast-provider-import",
+            f"asm-provider-import-{cached}",
             storage,
             body=_sealed_authoring(
                 **{
@@ -1098,19 +1097,35 @@ class TestCast:
                 }
             ),
         )
-        run = _run(environment)
+        rows = HarnessAssembledBundle._base_manager.filter(job=environment)
+        if not cached:
+            _uncache(environment)
 
-        assert assembly.prepare_launch(run).outcome == "miss"
-        assert _row(environment).state == "pending"
-        assembled = _files(
-            storage.objects[run.payload["metadata"]["authoring_object_key"]]
+        def assembled_for(key, mode):
+            run = _run(environment, key=key)
+            run.payload = {
+                **run.payload,
+                "agent": {**run.payload["agent"], "mode": mode},
+            }
+            run.save(update_fields=["payload"])
+            assert assembly.prepare_launch(run).outcome == "miss"
+            # That certify fails: the launch after it certifies again.
+            rows.update(state="failed", error={"code": "x"})
+            return _files(
+                storage.objects[run.payload["metadata"]["authoring_object_key"]]
+            )
+
+        for key in ("r1", "r2"):
+            assembled = assembled_for(key, "provider_import")
+            assert json.loads(assembled["environment-bundle/manifest.json"]) == (
+                provider_manifest
+            )
+            assert "runtime-validation.json" not in assembled
+            assert "environment-bundle/actors.json" not in assembled
+        # A run of an agent that is not a provider import is given none.
+        assert "environment-bundle/manifest.json" not in assembled_for(
+            "r3", "connect_only"
         )
-        assert json.loads(assembled["environment-bundle/manifest.json"]) == (
-            provider_manifest
-        )
-        assert "runtime-validation.json" not in assembled
-        assert "generic-harness/certification.json" not in assembled
-        assert "environment-bundle/actors.json" not in assembled
 
 
 class TestTodaysPath:
