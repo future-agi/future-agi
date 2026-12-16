@@ -2,6 +2,8 @@
 
 from rest_framework import serializers
 
+from simulate.credential_validation import STORED_PREFIX_ERROR, has_encrypted_prefix
+
 
 class RlPolicySerializer(serializers.Serializer):
     """The trainer's model endpoint. Where it points is checked by the service."""
@@ -12,6 +14,11 @@ class RlPolicySerializer(serializers.Serializer):
         choices=("header", "path"), required=False, default="header"
     )
     model = serializers.CharField(required=False, allow_blank=False, max_length=255)
+
+    def validate_api_key(self, value):
+        if has_encrypted_prefix(value):
+            raise serializers.ValidationError(STORED_PREFIX_ERROR)
+        return value
 
     def to_internal_value(self, data):
         if isinstance(data, dict) and set(data) - set(self.fields):
