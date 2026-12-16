@@ -1,4 +1,4 @@
-"""Live Postgres upgrade-safety tests for datasets and eval templates (OME-2324).
+"""Live Postgres upgrade-safety tests for datasets and eval templates.
 
 Covers:
 - #5343: classify_legacy_error_text + 500-row keyset migration 0135 scrubbing

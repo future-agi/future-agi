@@ -1,4 +1,4 @@
-"""Live Postgres & ClickHouse upgrade-safety tests for tracer/observe (OME-2323).
+"""Live Postgres & ClickHouse upgrade-safety tests for tracer/observe.
 
 Covers:
 - #3285: SavedView.revision db_default=1 migration (0158), legacy SQL INSERT, and idempotency

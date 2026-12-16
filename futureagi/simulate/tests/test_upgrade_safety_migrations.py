@@ -1,4 +1,4 @@
-"""Live Postgres upgrade-safety migration tests for simulate (OME-2326).
+"""Live Postgres upgrade-safety migration tests for simulate.
 
 Covers:
 - #4668: Non-atomic 500-row keyset scrub of legacy user_api_key metadata (0186)
