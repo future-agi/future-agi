@@ -1238,8 +1238,8 @@ def _send_hubspot_login_update(email, lead_type):
         response.raise_for_status()
         logger.info("hubspot_login_recorded")
     except requests.exceptions.RequestException as e:
-        response = e.response
-        status_code = response.status_code if response is not None else None
+        err_response = e.response
+        status_code = err_response.status_code if err_response is not None else None
         logger.error(
             "hubspot_login_update_failed",
             error_type=type(e).__name__,
