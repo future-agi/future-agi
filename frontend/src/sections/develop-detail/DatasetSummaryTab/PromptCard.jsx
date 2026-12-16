@@ -15,12 +15,6 @@ import PromptCardLoading from "./Loaders/PromptCardLoading";
 import { scopeParams, validateSummaryResponse } from "./summaryApi";
 import SummaryReadError from "./SummaryReadError";
 
-const isMissingSummaryMetric = (raw) =>
-  raw === null ||
-  raw === undefined ||
-  raw === "" ||
-  (typeof raw === "number" && !Number.isFinite(raw));
-
 const headerData = [
   {
     id: "1",
@@ -166,17 +160,25 @@ const PromptCard = ({
                   >
                     {(() => {
                       const raw = data?.[item?.valueKey];
-                      const usingLegacy =
-                        raw == null && Boolean(item?.legacyValueKey);
-                      if (usingLegacy) {
+                      const isMissing =
+                        raw === null ||
+                        raw === undefined ||
+                        raw === "" ||
+                        (typeof raw === "number" && !Number.isFinite(raw));
+                      if (raw == null && item?.legacyValueKey) {
                         const legacyRaw = data?.[item.legacyValueKey];
-                        if (isMissingSummaryMetric(legacyRaw)) return "unknown";
-                        const legacyUnit = item.legacyUnit ?? item.unit;
-                        return legacyUnit === "$"
-                          ? `$${legacyRaw}`
-                          : `${legacyRaw}${legacyUnit || ""}`;
+                        if (
+                          legacyRaw !== null &&
+                          legacyRaw !== undefined &&
+                          legacyRaw !== "" &&
+                          !(typeof legacyRaw === "number" && !Number.isFinite(legacyRaw))
+                        ) {
+                          const legacyUnit = item.legacyUnit ?? item.unit;
+                          return legacyUnit === "$"
+                            ? `$${legacyRaw}`
+                            : `${legacyRaw}${legacyUnit || ""}`;
+                        }
                       }
-                      const isMissing = isMissingSummaryMetric(raw);
                       if (!isMissing && item.unit === "$") return `$${raw}`;
                       return isMissing ? "unknown" : `${raw}${item.unit || ""}`;
                     })()}
