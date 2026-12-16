@@ -36,6 +36,7 @@ If you just want to try it on your laptop, jump to [Quick start](#quick-start).
   - [Ports reference](#ports-reference)
 - [Telemetry and outbound connections](#telemetry-and-outbound-connections)
 - [Services and what they do](#services-and-what-they-do)
+- [Sandboxes on Omega EE (optional)](#sandboxes-on-omega-ee-optional)
 - [Configuring LLM providers](#configuring-llm-providers)
 - [Email](#email)
 - [Upgrading](#upgrading)
@@ -1063,6 +1064,53 @@ The one-shot jobs (`postgres-schema-bootstrap`, `clickhouse-native-bootstrap`,
 `peerdb-init` and four for the catalog) set up the schema, the mirrors and the
 catalog, then exit. `metrics-schema-bootstrap` changes nothing unless
 `METRICS_ENABLED=1` is set in `.env`.
+
+---
+
+## Sandboxes on Omega EE (optional)
+
+The Omega **Sandboxes** product runs on Omega EE, Future AGI's separate agent
+platform (a separate deployment, not in this repository), which this install
+reaches through the Omega gateway
+([services/omega-gateway/README.md](services/omega-gateway/README.md)). An
+organization can create a sandbox only when both of these are on:
+
+1. **Future AGI admits the organization to `sandboxes`.** Self-hosted installs
+   admit new organizations to the Omega products by default, after migrations
+   and when the first owner is created; set `OMEGA_SELFHOST_DEFAULT_ADMIT=false`
+   to opt out. On hosted Future AGI, `sandboxes` stays withheld from every
+   organization until the release declares `hosted_sandboxes` in Future AGI's
+   own `OMEGA_RELEASED_PARTS`. A rollout operator changes one organization with
+   `omega_rollout` (`allow` or `deny`; run it in `app` for Standalone, `backend`
+   for Distributed), and a superuser makes someone an operator first:
+
+   ```bash
+   docker compose exec app python manage.py omega_rollout grant-operator \
+     --email <operator@example.com> --by <superuser@example.com> --reason "<why>"
+   docker compose exec app python manage.py omega_rollout allow sandboxes \
+     --org <org-uuid> --cohort staff --actor <operator@example.com> --reason "<why>"
+   ```
+
+   `allow` defaults to `--cohort partner`, which admits nothing until the
+   product reaches stage `S1`; `--cohort staff` admits from `S0`.
+
+2. **Omega EE has its sandbox runtime on.** Admitting `sandboxes` in Future AGI
+   does not turn it on. EE decides by its own rule, and until it is on EE
+   refuses every sandbox call with `sandboxes_unavailable`:
+   - **Single node:** run Omega EE with the `selfhost` profile
+     (`OMEGA_RELEASE_PROFILE=selfhost`) or a local container binding
+     (`OMEGA_CONTAINER_SANDBOX=1` or `OMEGA_WORKSPACE_SANDBOX_ALLOW_LOCAL=1`),
+     with `OMEGA_WORKSPACE_SANDBOXES=1`. No `OMEGA_RELEASED_PARTS=hosted_sandboxes`
+     declaration is needed on a single node.
+   - **Two machines (a dedicated sandbox host):** declare
+     `OMEGA_RELEASED_PARTS=hosted_sandboxes` on **both** the Console daemon and
+     the sandbox-host daemon (the sandbox host runs under EE's hosted profile),
+     then follow Omega EE `docs/sandboxes/SECOND-MACHINE.md` for the sandbox-host
+     role, TLS, the CA (`OMEGA_WORKSPACE_SANDBOX_REMOTE_CA_FILE`), the remote
+     host URL (`OMEGA_WORKSPACE_SANDBOX_REMOTE_HOST`) and the Console daemon's
+     key (`OMEGA_WORKSPACE_SANDBOX_REMOTE_KEY_FILE`).
+
+`futureagi/omega_rollout/readiness.py` states the same rule.
 
 ---
 

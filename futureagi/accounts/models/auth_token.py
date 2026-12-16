@@ -78,3 +78,10 @@ SOS_ORIGIN: str = "sos"
 # A support session's access row authenticates for at most this long after it
 # was created, however recently it was used, and it cannot be renewed.
 SOS_SESSION_LIFETIME_MINUTES = 60
+
+# The ``auth_origin`` values for OAuth sign-in access rows, which are minted
+# without a refresh sibling. Kept outside ``AuthTokenOrigin`` so the field's
+# choices, and with them the migration state, stay as they are.
+OAUTH_GOOGLE_ORIGIN: str = "oauth_google"
+OAUTH_GITHUB_ORIGIN: str = "oauth_github"
+OAUTH_MICROSOFT_ORIGIN: str = "oauth_microsoft"

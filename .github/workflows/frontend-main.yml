@@ -76,7 +76,20 @@ jobs:
         env:
           NODE_OPTIONS: --max-old-space-size=8192
 
-      - name: Security audit
+      - name: Audit runtime dependencies (no high/critical)
+        shell: bash
+        run: |
+          set +e
+          yarn audit --groups dependencies --level high
+          rc=$?
+          set -e
+          # Yarn v1 audit exit code bitmask: 1=info, 2=low, 4=moderate, 8=high, 16=critical.
+          if (( (rc & 24) != 0 )); then
+            echo "::error::High or critical runtime dependency vulnerability found (yarn audit exit $rc)"
+            exit 1
+          fi
+
+      - name: Security audit (advisory moderate)
         run: yarn audit --level moderate
         continue-on-error: true
 

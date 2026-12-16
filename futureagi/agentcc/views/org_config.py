@@ -22,7 +22,10 @@ from agentcc.mcp_settings import (
 from agentcc.models import AgentccOrgConfig
 from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
 from agentcc.org_config_defaults import default_cost_tracking_config
-from agentcc.permissions import GatewaySettingsWritePermissionMixin
+from agentcc.permissions import (
+    GatewaySettingsWritePermissionMixin,
+    IsOrgGatewayAdmin,
+)
 from agentcc.serializers.guardrail_policy import (
     _ORG_CONFIG_EDITOR_CONTEXT,
     AgentccGuardrailPolicySerializer,
@@ -30,10 +33,12 @@ from agentcc.serializers.guardrail_policy import (
 from agentcc.serializers.org_config import (
     AgentccOrgConfigSerializer,
     AgentccOrgConfigWriteSerializer,
+    InvalidKeyPolicy,
     MissingEvalId,
     futureagi_checks,
     prepare_guardrail_eval_ids,
     prepare_inline_policy_eval_ids,
+    validate_inline_key_policies,
 )
 from agentcc.services.config_push import (
     GATEWAY_SYNC_WARNING,
@@ -172,6 +177,18 @@ class AgentccOrgConfigViewSet(
     # already serves it to every member of the organization.
     allow_org_wide_without_workspace = True
     _gm = GeneralMethods()
+
+    # ``metadata`` answers OPTIONS.
+    _READ_ONLY_ACTIONS = frozenset({"list", "retrieve", "active", "diff", "metadata"})
+
+    def get_permissions(self):
+        # Every change needs the organization role
+        # GatewaySettingsWritePermissionMixin asks for, checked first, and an
+        # organization Owner or Admin.
+        permissions = list(super().get_permissions())
+        if self.action not in self._READ_ONLY_ACTIONS:
+            permissions.append(IsOrgGatewayAdmin())
+        return permissions
 
     def get_queryset(self):
         return super().get_queryset().order_by("-version")
@@ -475,12 +492,20 @@ class AgentccOrgConfigViewSet(
             # Fail closed: an older version can hold keys the gateway contract
             # no longer accepts.
             validate_org_config(instance)
+            # The key-policy rules a save applies: an older version can hold an
+            # inline key policy the key-policy API refuses, or one that names
+            # a key the gateway will not match.
+            try:
+                validate_inline_key_policies(
+                    instance.guardrails or {}, organization=org, lookups=lookups
+                )
+            except InvalidKeyPolicy as exc:
+                return self._gm.bad_request(exc.detail)
 
             with transaction.atomic():
+                lock_active_org_config(org)
                 # Deactivate current active config
-                AgentccOrgConfig.no_workspace_objects.filter(
-                    organization=org, is_active=True, deleted=False
-                ).update(is_active=False)
+                org_config_versions(org).filter(is_active=True).update(is_active=False)
 
                 # Activate the selected version
                 instance.is_active = True

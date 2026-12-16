@@ -394,6 +394,21 @@ def bearer_is_support_session(user, token: str) -> bool:
     return not own_sign_in
 
 
+def _enforce_org_api_rate_limit(request, organization):
+    try:
+        from ee.usage.middleware.rate_limit import check_org_api_rate_limit
+    except ImportError:
+        denied = None
+    else:
+        denied = check_org_api_rate_limit(request, organization)
+    if denied is not None:
+        raise Throttled(
+            wait=denied.retry_after,
+            detail=denied.reason or "Rate limit exceeded",
+            code="RATE_LIMITED",
+        )
+
+
 class APIKeyAuthentication(BaseAuthentication):
     # Only the RL front door's authenticator turns this on: a trainer key is refused
     # everywhere else, so a trainer holding one cannot reach the held-out test split.
@@ -508,8 +523,8 @@ class APIKeyAuthentication(BaseAuthentication):
                     "saml_credential_denied", reason=exc.reason, transport="http"
                 )
                 raise
-            except (PermissionDenied, *INFRASTRUCTURE_ERRORS):
-                raise  # Authorization denials and database or cache failures are not bad tokens.
+            except (PermissionDenied, Throttled, *INFRASTRUCTURE_ERRORS):
+                raise  # Authorization denials, rate limits, and database or cache failures are not bad tokens.
             except AuthenticationFailed:
                 # A refused token already carries its message; decode_token logs it.
                 raise
@@ -591,18 +606,7 @@ class APIKeyAuthentication(BaseAuthentication):
         http_request._authenticated_request_scope = (organization, workspace)
         setattr(http_request, NO_WORKSPACE_ACCESS, no_workspace_access)
         if organization is not None:
-            try:
-                from ee.usage.middleware.rate_limit import check_org_api_rate_limit
-            except ImportError:
-                denied = None
-            else:
-                denied = check_org_api_rate_limit(request, organization)
-            if denied is not None:
-                raise Throttled(
-                    wait=denied.retry_after,
-                    detail=denied.reason or "Rate limit exceeded",
-                    code="RATE_LIMITED",
-                )
+            _enforce_org_api_rate_limit(request, organization)
 
     def _set_workspace_context(self, request, user):
         """Bind the authorized scope for views, response middleware and model code."""
@@ -613,6 +617,8 @@ class APIKeyAuthentication(BaseAuthentication):
         organization = self._resolve_organization(request, user)
 
         if not organization:
+            if hasattr(user, "role"):
+                user.role = None
             if not request.path.startswith(NO_ORGANIZATION_READ_PREFIX) or (
                 _is_workspace_write(request)
                 and not request.path.startswith(NO_ORGANIZATION_WRITE_PATHS)

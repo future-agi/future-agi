@@ -285,6 +285,20 @@ def _allow_network_setting() -> bool:
     return raw in {"1", "true", "yes", "on"}
 
 
+# Seccomp policy (kafel) passed to nsjail on every run so evaluated code cannot
+# create a new user or network namespace via unshare/setns/clone/clone3.
+# Returning ENOSYS (38) for clone3 (SYSCALL[435] on amd64 & aarch64) lets glibc
+# fall back to clone, where CLONE_NEWUSER | CLONE_NEWNET (0x50000000) is denied
+# with EPERM (1) while regular thread and child-process creation continues to work.
+_NSJAIL_SECCOMP_POLICY = (
+    "POLICY eval_sandbox { "
+    "ERRNO(1) { unshare, setns, clone { (clone_flags & 0x50000000) != 0 } }, "
+    "ERRNO(38) { SYSCALL[435] } "
+    "} "
+    "USE eval_sandbox DEFAULT ALLOW"
+)
+
+
 def _nsjail_command(run_dir: str, limits: list, argv: list) -> list:
     """nsjail's command line for one run: `limits` are its rlimit and time
     flags, `argv` the interpreter command run inside the jail."""
@@ -295,15 +309,26 @@ def _nsjail_command(run_dir: str, limits: list, argv: list) -> list:
         "-Q",  # Really quiet (only fatal logs)
         *limits,
         *network_flags,
+        "--seccomp_string",
+        _NSJAIL_SECCOMP_POLICY,
         "-R",
         "/",  # Bind-mount root read-only
-        "-T",
-        "/tmp:size=16777216",  # Writable tmpfs at /tmp (16MB)
+        # -T takes a destination path only (no :size=...); -m mounts a sized
+        # tmpfs at /tmp so temp files, cwd and HOME stay writable on the
+        # read-only root.
+        "-m",
+        "none:/tmp:tmpfs:size=16777216",
         # After "/" and over it: the jail's /sandbox is this run's directory
         # alone, read-only, which hides RUN_BASE_DIR and every other run's
         # directory in it.
         "-R",
         f"{run_dir}:{JAIL_SANDBOX_DIR}",
+        "-D",
+        "/tmp",
+        "-E",
+        "TMPDIR=/tmp",
+        "-E",
+        "HOME=/tmp",
         "--",
         *argv,
     ]
