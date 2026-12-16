@@ -22,6 +22,10 @@ import {
 import AgGridLoadingOverlay from "src/components/ag-grid/AgGridLoadingOverlay";
 import { AG_GRID_LICENSE_KEY } from "src/config-global";
 
+// Every build registers the modules its grids use, with or without a licence
+// key: the server-side grids (traces, spans, sessions, users, annotations,
+// Error Feed, alerts, knowledge bases, datasets) need ServerSideRowModelModule
+// to render at all. The key only sets the licence (setLicenseKey below).
 ModuleRegistry.registerModules([
   AllCommunityModule,
   ServerSideRowModelModule,
