@@ -67,6 +67,8 @@ export const CONSOLE_COPY = {
   jumpWorking: "Still working. Jump to latest",
   jumpNewMessage: "New message. Jump to latest",
   frozen: "Environment is still being built",
+  blockedWhileBuilding:
+    "You can't send messages while the environment is building.",
   stopped: "Build stopped. Retry the build to continue.",
   stoppedUnstarted:
     "Build stopped before it started. Build again from the agent to continue.",
@@ -115,6 +117,8 @@ export const NUDGE_COPY = {
   notDefault:
     "Rebuild updates this environment for it and makes it the default agent when the update lands.",
   suiteChanged: (label) => `The environment changed (${label})`,
+  firstBuild: (label) =>
+    `The build stopped before it finished. Use Try again on ${label} on the build card to build it on this version.`,
   source: {
     commit: (from, to) => `Commit ${from} → ${to}`,
     rolledBack: (to) => `Rolled back to commit ${to}`,

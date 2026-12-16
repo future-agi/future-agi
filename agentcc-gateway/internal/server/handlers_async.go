@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"slices"
 	"strconv"
 	"time"
 
@@ -105,20 +106,21 @@ func (h *Handlers) AsyncMiddleware(w http.ResponseWriter, r *http.Request, rc *m
 
 	now := time.Now()
 	job := &async.Job{
-		ID:             async.GenerateJobID(),
-		Status:         async.StatusQueued,
-		OrgID:          orgID,
-		Principal:      caller.principal,
-		SubmitterKeyID: caller.identity.KeyID,
-		SubmitterOrgID: caller.identity.OrgID,
-		SubmitterHash:  caller.keyHash,
-		EndpointType:   rc.EndpointType,
-		Request:        rc.Request,
-		Metadata:       jobMetadata(rc.Metadata),
-		Exec:           h.asyncExecutor(r.Context(), r.Header, rc, provider, orgCfg),
-		CreatedAt:      now,
-		TTL:            ttl,
-		ExpiresAt:      now.Add(ttl + 24*time.Hour), // extra buffer before GC
+		ID:                 async.GenerateJobID(),
+		Status:             async.StatusQueued,
+		OrgID:              orgID,
+		Principal:          caller.principal,
+		SubmitterKeyID:     caller.identity.KeyID,
+		SubmitterOrgID:     caller.identity.OrgID,
+		SubmitterHash:      caller.keyHash,
+		EndpointType:       rc.EndpointType,
+		Request:            rc.Request,
+		Metadata:           jobMetadata(rc.Metadata),
+		CallerMetadataKeys: slices.Clone(rc.CustomMetadataKeys),
+		Exec:               h.asyncExecutor(r.Context(), r.Header, rc, provider, orgCfg),
+		CreatedAt:          now,
+		TTL:                ttl,
+		ExpiresAt:          now.Add(ttl + 24*time.Hour), // extra buffer before GC
 	}
 
 	// Once submitted, the job belongs to the store and a worker may already be
@@ -169,7 +171,7 @@ func (h *Handlers) asyncExecutor(reqCtx context.Context, header http.Header, rc 
 
 	return func(ctx context.Context) (*async.Execution, error) {
 		jobRC.StartTime = time.Now()
-		jobCtx := routing.WithRetryOverrides(middleware.WithAuthorizationOf(ctx, admitted), retries)
+		jobCtx := withAsyncJobContext(routing.WithRetryOverrides(middleware.WithAuthorizationOf(ctx, admitted), retries))
 		// A key rotation promoted since the job was queued: run on the
 		// instance serving now (an org's own provider stays as captured).
 		_, err := h.runNonStream(jobCtx, jobRC, h.registry.CurrentInstance(provider), orgCfg)

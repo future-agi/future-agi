@@ -96,7 +96,7 @@ class AnalysisGuard:
                     value = operation()
                     self.check()
                     outcome.append((True, value))
-            except BaseException as exc:
+            except BaseException as exc:  # noqa: BLE001 - marshal worker thread exception back to caller thread
                 outcome.append((False, exc))
             finally:
                 try:

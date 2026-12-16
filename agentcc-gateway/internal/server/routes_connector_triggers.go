@@ -247,15 +247,16 @@ func (s *Server) registerConnectorTriggerRoutes(router *Router) {
 // checkTriggerAdminAuth grants only the connector trigger admin route scope.
 func (s *Server) checkTriggerAdminAuth(w http.ResponseWriter, r *http.Request) bool {
 	header := r.Header.Get("Authorization")
-	if s.cfg.Admin.Token != "" && subtle.ConstantTimeCompare([]byte(header), []byte("Bearer "+s.cfg.Admin.Token)) == 1 {
+	if _, ok := s.matchAdminBearer(header); ok {
 		slog.Info("connector trigger authentication", "credential_class", "admin")
 		return true
 	}
+	admin := s.currentConfig().Admin
 	if token, ok := strings.CutPrefix(header, "Bearer "); ok && token != "" {
 		sum := sha256.Sum256([]byte(token))
 		digest := []byte(hex.EncodeToString(sum[:]))
-		current := subtle.ConstantTimeCompare(digest, []byte(s.cfg.Admin.TriggerAdminTokenSHA256))
-		next := subtle.ConstantTimeCompare(digest, []byte(s.cfg.Admin.TriggerAdminTokenSHA256Next))
+		current := subtle.ConstantTimeCompare(digest, []byte(admin.TriggerAdminTokenSHA256))
+		next := subtle.ConstantTimeCompare(digest, []byte(admin.TriggerAdminTokenSHA256Next))
 		if current|next == 1 {
 			slog.Info("connector trigger authentication", "credential_class", "trigger-admin")
 			return true

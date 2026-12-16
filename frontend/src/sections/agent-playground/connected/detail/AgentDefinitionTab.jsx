@@ -425,8 +425,12 @@ export default function AgentDefinitionTab() {
         </Typography>
         {isCode && (
           <CustomTooltip
-            show={!canEdit}
-            title="You don't have permission to link a project."
+            show={!canEdit || Boolean(agent?.managedByEnvironment)}
+            title={
+              agent?.managedByEnvironment
+                ? "An environment manages this agent; change it from there."
+                : "You don't have permission to link a project."
+            }
             size="small"
             arrow
           >
@@ -435,7 +439,7 @@ export default function AgentDefinitionTab() {
                 size="small"
                 variant="outlined"
                 color="inherit"
-                disabled={!canEdit}
+                disabled={!canEdit || Boolean(agent?.managedByEnvironment)}
                 onClick={() => setConnecting(true)}
               >
                 {traced
@@ -642,7 +646,7 @@ export default function AgentDefinitionTab() {
           mode={traceMode}
           open={connecting}
           onClose={() => setConnecting(false)}
-          canEdit={canEdit}
+          canEdit={canEdit && !agent?.managedByEnvironment}
         />
       )}
     </Stack>

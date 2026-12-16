@@ -5,11 +5,14 @@ from typing import Any, NamedTuple, TypeVar
 from pydantic import TypeAdapter
 from rest_framework import serializers
 
+from agentcc.guardrail_collision_merge import collision_unmerged_fields_for_guardrails
 from agentcc.guardrail_config_validation import (
     BUILTIN_CONFIG_ALIASES,
     BUILTIN_CONFIG_NAMES,
+    canonical_check_name,
     check_collision_error,
     guardrail_check_collisions,
+    guardrails_remediation_error,
     runtime_check_actions,
 )
 from agentcc.guardrail_settings import (
@@ -17,13 +20,14 @@ from agentcc.guardrail_settings import (
     normalize_saved_guardrail_settings,
 )
 from agentcc.mcp_settings import masked_mcp_settings
-from agentcc.models import AgentccOrgConfig
+from agentcc.models import AgentccAPIKey, AgentccOrgConfig
 from agentcc.org_config_defaults import (
     default_cache_config,
     default_cost_tracking_config,
     normalize_cache_config,
     normalize_cost_tracking_config,
 )
+from agentcc.serializers.guardrail_policy import AgentccGuardrailPolicySerializer
 from agentcc.services.budget_validation import (
     budget_keys_validation_error,
     match_budget_keys,
@@ -58,6 +62,10 @@ class MissingEvalId(serializers.ValidationError):
 
     def __init__(self, path: str) -> None:
         super().__init__({f"{path}.config.eval_ids": self.default_detail})
+
+
+class InvalidKeyPolicy(serializers.ValidationError):
+    pass
 
 
 class _EvalCheck(NamedTuple):
@@ -232,6 +240,92 @@ def prepare_inline_policy_eval_ids(
         )
 
 
+def _policy_checks(raw: object) -> object:
+    if raw is None:
+        return []
+    if not isinstance(raw, dict):
+        return raw
+    # An omitted flag on a map entry is off, as push reads it.
+    return [
+        {**row, "name": name, "enabled": row.get("enabled", False)}
+        if isinstance(row, dict)
+        else row
+        for name, row in raw.items()
+    ]
+
+
+def _policy_key_ids(
+    policy: dict[str, Any], organization: Any
+) -> tuple[object, list[str]]:
+    """The policy's key refs as the key-policy API names them, and the refs
+    that did not name a gateway key ID of the organization."""
+    key_ids = policy["key_ids"] if "key_ids" in policy else policy.get("keyIds", [])
+    if not isinstance(key_ids, list) or organization is None:
+        return key_ids, []
+    # An inline policy is pushed as saved, and the gateway matches its refs
+    # to gateway key IDs only. The key-policy API names dashboard key IDs, so
+    # each gateway key ID is mapped to its key's dashboard ID for its checks.
+    refs = [ref for ref in key_ids if isinstance(ref, str) and ref]
+    known = dict(
+        AgentccAPIKey.no_workspace_objects.filter(
+            organization=organization, deleted=False, gateway_key_id__in=refs
+        ).values_list("gateway_key_id", "id")
+    )
+    unmapped = list(dict.fromkeys(ref for ref in refs if ref not in known))
+    mapped = [
+        str(known[ref]) if isinstance(ref, str) and ref in known else ref
+        for ref in key_ids
+    ]
+    return mapped, unmapped
+
+
+def _validate_inline_key_policy(
+    policy: dict[str, Any], path: str, context: dict[str, Any]
+) -> None:
+    checks = _policy_checks(policy.get("checks"))
+    key_ids, unmapped = _policy_key_ids(policy, context["organization"])
+    serializer = AgentccGuardrailPolicySerializer(
+        data={"scope": "key", "checks": checks, "applied_keys": key_ids},
+        context=context,
+    )
+    field = "checks"
+    try:
+        checks = serializer.validate_checks(checks)
+        field = "applied_keys"
+        keys = serializer.validate_applied_keys(key_ids)
+        if unmapped:
+            # Every ref left unmapped passed the check above, so it is the
+            # dashboard ID of one of the organization's keys. The gateway
+            # never matches a dashboard ID, so the policy would never run.
+            raise serializers.ValidationError(
+                "Inline key policies name keys by gateway_key_id; the gateway "
+                f"does not match these dashboard key IDs: {unmapped}"
+            )
+        serializer.validate({"scope": "key", "checks": checks, "applied_keys": keys})
+    except serializers.ValidationError as exc:
+        detail = exc.detail if isinstance(exc.detail, dict) else {field: exc.detail}
+        raise InvalidKeyPolicy(
+            {f"{path}.{name}": message for name, message in detail.items()}
+        ) from exc
+
+
+def validate_inline_key_policies(
+    guardrails: object, *, organization: object, lookups: object = None
+) -> None:
+    """Refuse an inline key policy that the key-policy API would refuse, or
+    that names a key by its dashboard ID, which the gateway never matches."""
+    if not isinstance(guardrails, dict):
+        return
+    field = "key_policies" if "key_policies" in guardrails else "keyPolicies"
+    policies = guardrails.get(field)
+    if not isinstance(policies, list):
+        return
+    context = {"organization": organization, "lookups": lookups}
+    for index, policy in enumerate(policies):
+        if isinstance(policy, dict):
+            _validate_inline_key_policy(policy, f"guardrails.{field}[{index}]", context)
+
+
 class AgentccOrgConfigSerializer(serializers.ModelSerializer):
     def to_representation(self, instance):
         data = super().to_representation(instance)
@@ -246,6 +340,12 @@ class AgentccOrgConfigSerializer(serializers.ModelSerializer):
         data["guardrails"] = normalize_saved_guardrail_settings(
             data.get("guardrails") or {}
         )
+        # Inspect unmasked colliding entries for differing identity/undefined
+        # field names (never returning values) before secret masking replaces
+        # distinct credentials with the same sentinel.
+        unmerged_conflict_fields = collision_unmerged_fields_for_guardrails(
+            data["guardrails"]
+        )
         # The credentials in MCP server URLs and their header values, and those
         # in the A2A, cache, alerting and audit sections, read as the same
         # placeholder, after the normalising above; a save that sends it back
@@ -258,10 +358,21 @@ class AgentccOrgConfigSerializer(serializers.ModelSerializer):
         # config names twice, which a push merges into one entry until one is
         # removed.
         data["guardrail_runtime_actions"] = runtime_check_actions(data["guardrails"])
-        data["guardrail_conflicts"] = [
-            {"section": section, "keys": [first, later]}
-            for section, first, later in guardrail_check_collisions(data["guardrails"])
-        ]
+        conflicts = []
+        for section, first, later in guardrail_check_collisions(data["guardrails"]):
+            item: dict[str, Any] = {"section": section, "keys": [first, later]}
+            fields = unmerged_conflict_fields.get(
+                (section, canonical_check_name(first))
+            )
+            if fields:
+                item["fields"] = fields
+            conflicts.append(item)
+        data["guardrail_conflicts"] = conflicts
+        # Read-only: a stored remediation the gateway does not support, described
+        # the same way a save refuses it, so older versions stay loadable.
+        data["guardrail_remediation_error"] = guardrails_remediation_error(
+            data["guardrails"]
+        )
         # Mask any guardrail secrets (both nested config.* and one-level-up
         # fields) on all org-config reads and gateway config responses.
         data["guardrails"] = mask_guardrail_secrets(data["guardrails"])
@@ -341,6 +452,11 @@ class AgentccOrgConfigWriteSerializer(serializers.Serializer):
             raise serializers.ValidationError(reason)
         if reason := check_collision_error(value):
             raise serializers.ValidationError(reason)
+        if reason := guardrails_remediation_error(value):
+            raise serializers.ValidationError(reason)
+        validate_inline_key_policies(
+            value, organization=self.context.get("organization"), lookups=lookups
+        )
         try:
             return normalize_guardrail_settings(value)
         except ValueError as exc:

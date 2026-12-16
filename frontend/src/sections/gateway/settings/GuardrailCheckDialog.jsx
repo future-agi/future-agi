@@ -22,6 +22,7 @@ import { ClosableDialog } from "src/components/custom-dialog";
 import axios, { endpoints } from "src/utils/axios";
 import { logger } from "src/utils/logger";
 import {
+  CHECK_ACTIONS,
   builtinConfigHelp,
   hasBuiltinConfigEditor,
   keywordConfigErrors,
@@ -93,6 +94,7 @@ const GuardrailCheckDialog = ({
     action: "block",
     confidence_threshold: 0.8,
   });
+  const [actionRefused, setActionRefused] = useState(false);
   const [providerFields, setProviderFields] = useState({});
   // Track which credential fields had existing values (to avoid overwriting with mask)
   const [maskedCredentials, setMaskedCredentials] = useState({});
@@ -102,6 +104,8 @@ const GuardrailCheckDialog = ({
 
   useEffect(() => {
     if (!open) return;
+
+    setActionRefused(false);
 
     if (editPolicyBuiltin) {
       const config = initialData?.config;
@@ -237,6 +241,13 @@ const GuardrailCheckDialog = ({
   };
 
   const handleSave = () => {
+    // Policies accept only the actions the gateway runs. A saved Mask is not
+    // replaced silently: the operator chooses its replacement.
+    if (policyEditor && !CHECK_ACTIONS.includes(form.action)) {
+      setActionRefused(true);
+      return;
+    }
+
     const hadAction = Boolean(initialData?.action);
     const hadThreshold =
       initialData?.confidence_threshold !== undefined ||
@@ -254,11 +265,6 @@ const GuardrailCheckDialog = ({
       form.confidence_threshold !== absentThreshold
     ) {
       data.confidence_threshold = form.confidence_threshold;
-    }
-
-    // Add provider field
-    if (providerMeta?.provider) {
-      data.provider = providerMeta.provider;
     }
 
     if (editPolicyKeyword) {
@@ -628,10 +634,18 @@ const GuardrailCheckDialog = ({
             select
             label="Action"
             value={form.action}
-            onChange={(e) => setForm((p) => ({ ...p, action: e.target.value }))}
+            onChange={(e) => {
+              setActionRefused(false);
+              setForm((p) => ({ ...p, action: e.target.value }));
+            }}
             fullWidth
+            error={actionRefused}
             helperText={
-              actionRunsAsLog ? RUNS_AS_LOG : actionHelp(form.action)
+              actionRefused
+                ? "Choose Block, Warn or Log."
+                : actionRunsAsLog
+                  ? RUNS_AS_LOG
+                  : actionHelp(form.action)
             }
             SelectProps={{ renderValue: (action) => actionName(action) }}
           >

@@ -53,10 +53,19 @@ def _clear_cache():
 @pytest.fixture(autouse=True)
 def _principals_active(monkeypatch):
     # These tests pin the provider's storage behaviour with synthetic ids and
-    # no database. The check that a token's user and membership are still
-    # active is covered against real rows in test_oauth_active_principal.py.
+    # no database. Real account, workspace and connection revocation checks are
+    # covered against PostgreSQL rows in test_oauth_active_principal.py and
+    # test_oauth_revocation_enforcement.py.
     monkeypatch.setattr(
         "mcp_server.oauth_provider._principal_is_active", lambda *args: True
+    )
+    monkeypatch.setattr(
+        "mcp_server.oauth_provider._workspace_and_connection_is_active",
+        lambda *args: True,
+    )
+    monkeypatch.setattr(
+        "mcp_server.oauth_provider._grant_connection",
+        lambda *args, **kwargs: ("connection-1", "gen-1", None),
     )
     monkeypatch.setattr("mcp_server.oauth_provider.close_old_connections", lambda: None)
 
@@ -308,7 +317,13 @@ class TestExchangeRefreshToken:
         token = await provider.exchange_refresh_token(client, rt, ["read"])
 
         assert cache.get(f"{REFRESH_PREFIX}{rt.token}") is None
-        assert await provider.load_refresh_token(client, rt.token) is None
+        # The old token still loads from its spent record (so /revoke can end
+        # its grant), but it can no longer be exchanged.
+        spent = await provider.load_refresh_token(client, rt.token)
+        assert spent is not None and spent.spent
+        with pytest.raises(TokenError) as refused:
+            await provider.exchange_refresh_token(client, spent, ["read"])
+        assert refused.value.error == "invalid_grant"
         assert token.refresh_token != rt.token
 
     async def test_new_refresh_token_is_usable(self, provider, client):

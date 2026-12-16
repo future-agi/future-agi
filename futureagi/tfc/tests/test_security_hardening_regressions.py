@@ -107,25 +107,26 @@ def test_serving_client_prefetches_media_through_safe_fetch():
 
 
 def test_model_serving_safe_download_blocks_private_ips_redirects_and_oversize():
-    import sys
-
-    sys.modules.setdefault("av", MagicMock())
-    from model_serving.app.utils.utils import (
-        AudioFetchBlockedError,
-        _is_public_ip,
+    # Model serving fetches media through its outbound guard; the guard module
+    # imports nothing from the model serving app, so it loads from here too.
+    # Redirects and size caps are covered in model_serving/tests.
+    from model_serving.app.utils.outbound_guard import (
+        IPClass,
+        SsrfBlocked,
         _resolve_pinned_ip,
+        classify_ip,
     )
 
-    assert _is_public_ip("169.254.169.254") is False
-    assert _is_public_ip("127.0.0.1") is False
-    assert _is_public_ip("10.0.0.1") is False
-    assert _is_public_ip("93.184.216.34") is True
+    assert classify_ip("169.254.169.254") is not IPClass.PUBLIC
+    assert classify_ip("127.0.0.1") is not IPClass.PUBLIC
+    assert classify_ip("10.0.0.1") is not IPClass.PUBLIC
+    assert classify_ip("93.184.216.34") is IPClass.PUBLIC
 
-    with pytest.raises(AudioFetchBlockedError):
-        _resolve_pinned_ip("169.254.169.254", 80)
+    with pytest.raises(SsrfBlocked):
+        _resolve_pinned_ip("169.254.169.254")
 
-    with pytest.raises(AudioFetchBlockedError):
-        _resolve_pinned_ip("127.0.0.1", 80)
+    with pytest.raises(SsrfBlocked):
+        _resolve_pinned_ip("127.0.0.1")
 
 
 # ---------------------------------------------------------------------------
@@ -186,6 +187,7 @@ def test_rl_episode_metering_ignores_sandbox_platform_failure_claim_and_enforces
                 "amount": 1,
                 "funding": "platform",
                 "outcome": "completed",
+                "failure_domain": None,
             },
         ),
         patch.object(rl_sessions.transaction, "on_commit", side_effect=lambda fn: fn()),
@@ -198,9 +200,21 @@ def test_rl_episode_metering_ignores_sandbox_platform_failure_claim_and_enforces
         rl_sessions._emit_episode_usage(
             fake_session,
             forged_record,
-            billable=True,
-            server_move_count=4,
-            server_platform_failure=False,
+        )
+        assert len(emitted) == 1
+        assert emitted[0]["record"]["amount"] == 1
+        assert emitted[0]["record"]["failure_domain"] is None
+
+        emitted.clear()
+        rl_sessions._emit_episode_usage(
+            fake_session,
+            {
+                "action": "text_call",
+                "amount": 4,
+                "funding": "platform",
+                "outcome": "failed",
+                "failure_domain": "agent",
+            },
         )
         assert len(emitted) == 1
         assert emitted[0]["record"]["amount"] == 4
@@ -210,22 +224,9 @@ def test_rl_episode_metering_ignores_sandbox_platform_failure_claim_and_enforces
         rl_sessions._emit_episode_usage(
             fake_session,
             {"action": "invalid_bad"},
-            billable=True,
-            server_move_count=3,
-            server_platform_failure=False,
         )
         assert len(emitted) == 1
-        assert emitted[0]["record"]["amount"] == 3
-
-        emitted.clear()
-        rl_sessions._emit_episode_usage(
-            fake_session,
-            forged_record,
-            billable=True,
-            server_move_count=4,
-            server_platform_failure=True,
-        )
-        assert emitted == []
+        assert emitted[0]["record"]["amount"] == 1
 
 
 # ---------------------------------------------------------------------------
@@ -287,13 +288,20 @@ def test_livekit_url_validator_blocks_private_and_loopback_hosts(bad_url):
         validate_livekit_url_value(bad_url)
 
 
-def test_livekit_bridge_connector_blocks_ssrf_and_disables_redirects():
+def test_livekit_bridge_connector_blocks_ssrf_and_disables_redirects(monkeypatch):
+    from ee.voice.services.livekit.bridge.connector import ConnectorConfig
     from ee.voice.services.livekit.bridge.livekit_connector import (
         LiveKitBridgeConnector,
-        _no_redirect_session,
     )
+    from simulate.services import livekit_url_policy
+    from simulate.services.livekit_url_policy import (
+        LiveKitUrlRefused,
+        create_livekit_aiohttp_session,
+    )
+    from tfc.utils.ssrf_guard import SsrfBlocked
 
-    cfg = SimpleNamespace(
+    monkeypatch.delenv("AGENTCC_ALLOW_PRIVATE_PROVIDER_URLS", raising=False)
+    cfg = ConnectorConfig(
         api_key="k",
         livekit_api_secret="s",
         assistant_id="agent-1",
@@ -302,13 +310,28 @@ def test_livekit_bridge_connector_blocks_ssrf_and_disables_redirects():
         call_id="call-1",
     )
     connector = LiveKitBridgeConnector(cfg)
-    with pytest.raises(RuntimeError, match="Failed to connect to LiveKit"):
+    with pytest.raises(LiveKitUrlRefused) as exc_info:
         asyncio.run(connector.connect())
+    assert isinstance(exc_info.value, SsrfBlocked)
 
-    assert callable(_no_redirect_session)
+    async def _check_redirect_hook():
+        session = create_livekit_aiohttp_session(allow_private=False, plain=False)
+        try:
+            return [
+                hook
+                for trace in session.trace_configs
+                for hook in trace.on_request_redirect
+            ]
+        finally:
+            await session.close()
+
+    hooks = asyncio.run(_check_redirect_hook())
+    assert livekit_url_policy._refuse_redirect in hooks
 
 
 def test_phone_telephony_livekit_request_checks_ssrf_and_disables_redirects():
+    import requests
+
     from simulate.services.phone_telephony import _livekit_room_request
     from tfc.utils.ssrf_guard import SsrfBlocked
 
@@ -319,14 +342,16 @@ def test_phone_telephony_livekit_request_checks_ssrf_and_disables_redirects():
             api_secret="s",
             method="DeleteRoom",
             body={"room": "r"},
+            customer_url=True,
         )
 
-    redirect_resp = MagicMock()
-    redirect_resp.status_code = 302
+    redirect_resp = SimpleNamespace(status_code=302, content=b"")
     with (
-        patch("tfc.utils.ssrf_guard.assert_url_host_public"),
-        patch("requests.post", return_value=redirect_resp) as mock_post,
-        pytest.raises(ValueError, match="Refused redirect"),
+        patch(
+            "simulate.services.harness_credential_probes.safe_fetch",
+            return_value=redirect_resp,
+        ) as mock_fetch,
+        pytest.raises(requests.HTTPError, match="redirected"),
     ):
         _livekit_room_request(
             url="https://livekit.example.com",
@@ -334,8 +359,9 @@ def test_phone_telephony_livekit_request_checks_ssrf_and_disables_redirects():
             api_secret="s",
             method="DeleteRoom",
             body={"room": "r"},
+            customer_url=True,
         )
-    assert mock_post.call_args.kwargs["allow_redirects"] is False
+    assert mock_fetch.call_args.kwargs["follow_redirects"] is False
 
 
 # ---------------------------------------------------------------------------
@@ -610,7 +636,6 @@ def test_drf_parser_blocks_byte_transform_charsets_and_oversize_and_accept_bomb(
 def test_licensing_uses_domain_separated_hmac_and_activation_proof(monkeypatch):
     from ee.licensing import activation_client, heartbeat
     from ee.licensing.validator import (
-        derive_activation_proof,
         derive_heartbeat_key,
         hash_key,
         verify_hmac_constant_time,
@@ -713,7 +738,18 @@ def test_licensing_uses_domain_separated_hmac_and_activation_proof(monkeypatch):
         tok = activation_client._activate()
 
     assert tok is not None
-    ts = act_captured["headers"]["X-FutureAGI-Activation-Timestamp"]
-    proof = act_captured["headers"]["X-FutureAGI-Activation-Proof"]
-    expected_proof = derive_activation_proof(raw_key, "inst-1", ts)
-    assert verify_hmac_constant_time(proof, expected_proof) is True
+    # The control plane takes the raw key over TLS and checks a fresh body
+    # proof; the stored hash is never sent as a credential.
+    body = act_captured["json"]
+    assert not act_captured["headers"]
+    assert "license_key_hash" not in body
+    assert body["license_key"] == raw_key
+    ts = body["activation_timestamp"]
+    assert isinstance(ts, int)
+    expected_proof = hmac.new(
+        raw_key.encode(),
+        f"futureagi-activation-v2:inst-1:{ts}".encode(),
+        "sha256",
+    ).hexdigest()
+    assert verify_hmac_constant_time(body["activation_proof"], expected_proof) is True
+    assert body["activation_proof"] != stored_hash

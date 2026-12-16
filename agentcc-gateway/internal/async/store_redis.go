@@ -16,11 +16,12 @@ import (
 )
 
 const (
-	defaultRedisOpTimeout = 5 * time.Second
-	defaultLeaseTTL       = 30 * time.Second
-	defaultPollInterval   = 100 * time.Millisecond
-	defaultReapInterval   = 5 * time.Second
-	minLeaseTTL           = 50 * time.Millisecond
+	defaultRedisOpTimeout        = 5 * time.Second
+	defaultLeaseTTL              = 30 * time.Second
+	defaultPollInterval          = 100 * time.Millisecond
+	defaultReapInterval          = 5 * time.Second
+	minLeaseTTL                  = 50 * time.Millisecond
+	maxExpiredJobIndexPruneBatch = 64
 )
 
 // redisBackend persists async jobs in Redis with fenced single-worker leases
@@ -30,7 +31,7 @@ const (
 //	{id}:lease  string  "owner:fence" with PX TTL
 //	queued      zset    queued job IDs scored by created_at (Unix ms)
 //	running     set     processing job IDs monitored for expired leases
-//	all         set     tracked job IDs for Count()
+//	all         zset    tracked job IDs scored by expiry time (Unix ms)
 //	cancel      pubsub  channel carrying cancelled job IDs
 type redisBackend struct {
 	client *redisstate.Client
@@ -252,7 +253,31 @@ if ttl > 0 then
 end
 return 1
 `)
+	asyncPruneExpiredIndexScript = redis.NewScript(`
+local expired = redis.call('ZRANGEBYSCORE', KEYS[1], '-inf', ARGV[1], 'LIMIT', 0, tonumber(ARGV[2]))
+if #expired > 0 then
+  redis.call('ZREM', KEYS[1], unpack(expired))
+end
+return #expired
+`)
 )
+
+func jobExpiresAtMs(j *Job, now time.Time) int64 {
+	if !j.ExpiresAt.IsZero() {
+		return j.ExpiresAt.UnixMilli()
+	}
+	return now.UnixMilli() + jobTTLMs(j, now)
+}
+
+func (b *redisBackend) pruneAllIndex(ctx context.Context, nowMs int64) {
+	_ = b.do("prune_all", func(rdb redis.UniversalClient) error {
+		return asyncPruneExpiredIndexScript.Run(ctx, rdb,
+			[]string{b.allKey()},
+			strconv.FormatInt(nowMs, 10),
+			maxExpiredJobIndexPruneBatch,
+		).Err()
+	})
+}
 
 func (b *redisBackend) put(job *Job) error {
 	payload, err := encodeStoredJob(job)
@@ -282,9 +307,10 @@ func (b *redisBackend) put(job *Job) error {
 		return err
 	}
 
+	expScore := float64(jobExpiresAtMs(job, now))
 	if err := b.do("put_index", func(rdb redis.UniversalClient) error {
 		pipe := rdb.Pipeline()
-		pipe.SAdd(ctx, b.allKey(), job.ID)
+		pipe.ZAdd(ctx, b.allKey(), redis.Z{Score: expScore, Member: job.ID})
 		if job.Status == StatusQueued {
 			score := float64(job.CreatedAt.UnixMilli())
 			if job.CreatedAt.IsZero() {
@@ -300,6 +326,7 @@ func (b *redisBackend) put(job *Job) error {
 		})
 		return err
 	}
+	b.pruneAllIndex(ctx, now.UnixMilli())
 	return nil
 }
 
@@ -373,10 +400,19 @@ func (b *redisBackend) update(id string, fn func(job *Job)) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if updated && job.Status != StatusQueued {
+	if updated {
+		now := time.Now()
+		expScore := float64(jobExpiresAtMs(job, now))
 		_ = b.do("update_index", func(rdb redis.UniversalClient) error {
-			return rdb.ZRem(ctx, b.queuedKey(), id).Err()
+			pipe := rdb.Pipeline()
+			pipe.ZAdd(ctx, b.allKey(), redis.Z{Score: expScore, Member: id})
+			if job.Status != StatusQueued {
+				pipe.ZRem(ctx, b.queuedKey(), id)
+			}
+			_, pipeErr := pipe.Exec(ctx)
+			return pipeErr
 		})
+		b.pruneAllIndex(ctx, now.UnixMilli())
 	}
 	return updated, nil
 }
@@ -413,11 +449,12 @@ func (b *redisBackend) cancel(id string, principal *string) (bool, error) {
 			pipe := rdb.Pipeline()
 			pipe.ZRem(ctx, b.queuedKey(), id)
 			pipe.SRem(ctx, b.runningKey(), id)
-			pipe.SRem(ctx, b.allKey(), id)
+			pipe.ZRem(ctx, b.allKey(), id)
 			pipe.Publish(ctx, b.cancelChannel(), id)
 			_, err := pipe.Exec(ctx)
 			return err
 		})
+		b.pruneAllIndex(ctx, time.Now().UnixMilli())
 	}
 	return deleted, nil
 }
@@ -588,9 +625,16 @@ func (b *redisBackend) finishLease(lease Lease, job *Job) error {
 		// still-processing job to failed once the expired lease is observed.
 		return ErrLeaseLost
 	}
+	now := time.Now()
+	expScore := float64(jobExpiresAtMs(job, now))
 	_ = b.do("finish_index", func(rdb redis.UniversalClient) error {
-		return rdb.SRem(ctx, b.runningKey(), lease.JobID).Err()
+		pipe := rdb.Pipeline()
+		pipe.SRem(ctx, b.runningKey(), lease.JobID)
+		pipe.ZAdd(ctx, b.allKey(), redis.Z{Score: expScore, Member: lease.JobID})
+		_, pipeErr := pipe.Exec(ctx)
+		return pipeErr
 	})
+	b.pruneAllIndex(ctx, now.UnixMilli())
 	return nil
 }
 
@@ -686,11 +730,17 @@ func (b *redisBackend) reapExpiredLeases(now time.Time) (int, error) {
 		}
 		if marked {
 			reaped++
+			expScore := float64(jobExpiresAtMs(job, now))
 			_ = b.do("reap_done", func(rdb redis.UniversalClient) error {
-				return rdb.SRem(ctx, b.runningKey(), id).Err()
+				pipe := rdb.Pipeline()
+				pipe.SRem(ctx, b.runningKey(), id)
+				pipe.ZAdd(ctx, b.allKey(), redis.Z{Score: expScore, Member: id})
+				_, pipeErr := pipe.Exec(ctx)
+				return pipeErr
 			})
 		}
 	}
+	b.pruneAllIndex(ctx, now.UnixMilli())
 	return reaped, nil
 }
 
@@ -698,9 +748,11 @@ func (b *redisBackend) count() (int, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), defaultRedisOpTimeout)
 	defer cancel()
 
+	b.pruneAllIndex(ctx, time.Now().UnixMilli())
+
 	var ids []string
 	if err := b.do("count_ids", func(rdb redis.UniversalClient) error {
-		got, err := rdb.SMembers(ctx, b.allKey()).Result()
+		got, err := rdb.ZRange(ctx, b.allKey(), 0, -1).Result()
 		if err != nil {
 			return err
 		}
@@ -742,7 +794,7 @@ func (b *redisBackend) count() (int, error) {
 
 	if len(stale) > 0 {
 		_ = b.do("count_prune", func(rdb redis.UniversalClient) error {
-			return rdb.SRem(ctx, b.allKey(), stale...).Err()
+			return rdb.ZRem(ctx, b.allKey(), stale...).Err()
 		})
 	}
 	return live, nil

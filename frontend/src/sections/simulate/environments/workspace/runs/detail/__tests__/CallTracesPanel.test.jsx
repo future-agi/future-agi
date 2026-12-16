@@ -248,6 +248,23 @@ describe("CallTracesPanel", () => {
       ).not.toBeInTheDocument();
     });
 
+    it("shows the loader, not that there is no trace, on an offline paused first read", () => {
+      renderPanel({
+        traces: [],
+        projectId: null,
+        isLoading: true,
+        isFetching: false,
+        onRetry: vi.fn(),
+      });
+
+      expect(
+        screen.getByRole("progressbar", { name: CALL_TRACES_COPY.loading }),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByText(CALL_TRACES_COPY.empty),
+      ).not.toBeInTheDocument();
+    });
+
     it("keeps saying there is no trace while an empty result refreshes", () => {
       renderPanel({ traces: [], isFetching: true, onRetry: vi.fn() });
 

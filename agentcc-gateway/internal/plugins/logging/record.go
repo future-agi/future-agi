@@ -296,15 +296,23 @@ func buildRecord(rc *models.RequestContext, cfg config.RequestLoggingConfig) Tra
 		}
 	}
 
-	if rc.Metadata["outcome"] == "cancelled" && (rec.StatusCode == 0 || rec.StatusCode == http.StatusOK) {
-		rec.StatusCode = 499
-		if rec.ErrorCode == "" {
-			rec.ErrorCode = "client_cancelled"
-		}
-	}
-
 	if rc.Flags.Timeout && rec.StatusCode == 0 {
 		rec.StatusCode = 408
+	}
+
+	// Client-initiated cancellation (stream or non-stream) logs 499 client_cancelled
+	// rather than 502/504 so aborts never inflate gateway error rates.
+	clientCancelled := rc.Metadata["call_end"] == "client_cancelled" || rc.Metadata["stream_outcome"] == "cancelled"
+	if !clientCancelled && len(rc.Errors) > 0 {
+		clientCancelled = errors.Is(rc.Errors[len(rc.Errors)-1], context.Canceled)
+	}
+	if clientCancelled && (rec.StatusCode == 0 || rec.StatusCode == http.StatusOK || rec.StatusCode == 408 || rec.StatusCode == 500 || rec.StatusCode == 502 || rec.StatusCode == 504) {
+		rec.StatusCode = 499
+		rec.Timeout = false
+		rec.ErrorCode = "client_cancelled"
+		if rec.ErrorMessage == "" {
+			rec.ErrorMessage = "client cancelled request"
+		}
 	}
 
 	// Copy timings.
@@ -315,19 +323,9 @@ func buildRecord(rc *models.RequestContext, cfg config.RequestLoggingConfig) Tra
 		}
 	}
 
-	// Copy metadata (exclude internal keys).
-	if len(rc.Metadata) > 0 {
-		rec.Metadata = make(map[string]string, len(rc.Metadata))
-		for k, v := range rc.Metadata {
-			if k == "authorization" {
-				continue // Never log auth header value.
-			}
-			rec.Metadata[k] = v
-		}
-		if len(rec.Metadata) == 0 {
-			rec.Metadata = nil
-		}
-	}
+	// Copy metadata without credentials: the caller's gateway key is held
+	// under "authorization", and caller and key metadata are free-form.
+	rec.Metadata = models.ExportMetadata(rc.Metadata)
 	// An answer an output check withheld: the provider answered and the
 	// request was priced, but the client got the check's refusal. The mark
 	// is set on the record's own copy (rc is read-only here) and tells it
@@ -463,14 +461,15 @@ func redactMessage(m models.Message, r *privacy.Redactor, mode string) models.Me
 
 // sanitizeHeaders is h as the request log keeps it: the value of every
 // credential header (credentials.IsHeader, the list the trace export never
-// exports) is "***", so the log shows that the header was sent and never
-// what it held. x-agentcc-provider-key, an internal caller's own provider key
-// for one decision call (models.ProviderKeyHeader), is named here as well, so
-// no change to the credential word rules can ever log it.
+// exports) or credential-shaped name (models.IsCredentialMetadataKey) is
+// "***", so the log shows that the header was sent and never what it held.
+// x-agentcc-provider-key, an internal caller's own provider key for one
+// decision call (models.ProviderKeyHeader), is named here as well, so no
+// change to the credential word rules can ever log it.
 func sanitizeHeaders(h map[string][]string) map[string][]string {
 	out := make(map[string][]string, len(h))
 	for k, v := range h {
-		if credentials.IsHeader(k) || strings.EqualFold(k, models.ProviderKeyHeader) {
+		if credentials.IsHeader(k) || strings.EqualFold(k, models.ProviderKeyHeader) || models.IsCredentialMetadataKey(k) {
 			out[k] = []string{"***"}
 		} else {
 			out[k] = v

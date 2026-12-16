@@ -799,6 +799,10 @@ SELECT ce.id, ce.status, ce.surface_measurement_status, ce.duration_seconds,
   (ce.call_metadata #> '{{harness_call_actors,summary}}')::text,
   CASE WHEN jsonb_typeof(ce.call_metadata -> 'harness_outcome_status') = 'string'
     THEN ce.call_metadata ->> 'harness_outcome_status' END,
+  COALESCE(
+    (ce.call_metadata -> 'alk_visual_artifacts') ?| ARRAY['rlds_trajectory', 'timeline'],
+    false
+  ),
   ce.call_metadata #>> '{{hosted_harness_receipt,failure,domain}}',
   EXISTS (SELECT 1 FROM simulate_hosted_harness_scenario r WHERE r.call_execution_id = ce.id
     AND NOT r.deleted AND r.job_id = ANY(%s::uuid[])) OR
@@ -1014,6 +1018,7 @@ def scan_call_values(
                     trial_index,
                     actors_text,
                     harness_status,
+                    has_step_trajectory,
                     failure_domain,
                     hosted,
                     scenario_key,
@@ -1083,6 +1088,7 @@ def scan_call_values(
                     "result_attack": UNGROUPED,
                     "result_task": UNGROUPED,
                     "result_outcome": outcome,
+                    "result_failure_domain": failure_domain or None,
                     "result_environment_error": bool(
                         hosted
                         and outcome == "error"
@@ -1102,6 +1108,7 @@ def scan_call_values(
                     ),
                     "surface_measurement_status": surface_measurement_status,
                     "result_harness_passed": harness_status in _HARNESS_PASSED,
+                    "result_has_step_trajectory": bool(has_step_trajectory),
                     "scores": scores,
                 }
                 if scoring:

@@ -1,4 +1,5 @@
 import path from "node:path";
+import process from "node:process";
 import { defineConfig } from "vitest/config";
 import { BaseSequencer } from "vitest/node";
 import { mergeConfig } from "vite";

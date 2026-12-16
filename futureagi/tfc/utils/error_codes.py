@@ -202,6 +202,7 @@ err_dict = {
     "MISSING_PROPERTY_NAME": ["Property name is required."],
     "DATASET_NOT_FOUND_FOR_INSIGHT": ["No dataset found for this insight."],
     "MISSING_PROMPT": ["Prompt is required."],
+    "MISSING_NAME": ["Name is required."],
     "TEMPLATE_ALREADY_EXIST": ["A template with this name already exists."],
     "MISSING_STATEMENT": ["Statement is required for prompt generation."],
     "EXISTING_PROMTP_REQUIRED": ["Existing prompt is required for prompt generation."],
@@ -231,6 +232,9 @@ err_dict = {
     "FAILED_TO_CANCEL_SUBS": ["Unable to cancel the subscription. Please try again."],
     "COLUMN_DELETED": ["Column has been deleted in this metric: "],
     "ONLY_OWNER_CAN_VIEW_TEAMS": ["Only organization owners can view team members."],
+    "ONLY_OWNER_CAN_DELETE_WORKSPACES": [
+        "Only organization owners can delete workspaces."
+    ],
     "NOT_AUTHORIZED_TO_UPDATE": [
         "You do not have permission to update this annotation."
     ],
@@ -292,6 +296,9 @@ err_dict = {
     ],
     "FAILED_TO_RUN_STANDALONE_EVAL": [
         "Unable to run standalone evaluation. Please try again."
+    ],
+    "PROTECT_UPSTREAM_UNAVAILABLE": [
+        "The evaluation model is temporarily unavailable. Please try again."
     ],
     "FAILED_CREATION_OBSERVATION_SPAN": [
         "Unable to create observation span. Please try again."
@@ -842,7 +849,7 @@ err_dict = {
     ],
     "SECRET_KEY_NOT_ENABLED": ["Keys not enabled. Please try again."],
     "FAILED_TO_GET_KEYS": ["Unable to fetch keys. Please try again."],
-    "KEY_NAME_EXISTS": ["Keys with this already name exists."],
+    "KEY_NAME_EXISTS": ["A key with this name already exists."],
     "MODEL_NAME_ALREADY_EXISTS": [
         "Model name already exists. Please use a different name."
     ],
@@ -1309,6 +1316,23 @@ def get_error_for_api_status(status):
         return get_error_message("INSUFFICIENT_CREDITS")
     else:
         return f"API call not allowed: {status}"
+
+
+class UsageLimitDeclined(ValueError):
+    """The usage limiter declined a call before it was made.
+
+    Raised only for the ``rate_limited`` API call status: nothing was sent to a
+    model provider and nothing was charged. The message is the plan text users
+    see, and ``error_code`` is the per-cell usage code the upgrade banner reads
+    (see get_usage_error_code). Every other status keeps
+    get_error_for_api_status.
+    """
+
+    error_code = "RATE_LIMITED"
+
+    def __init__(self, status):
+        super().__init__(get_error_message("RATE_LIMIT_REACHED"))
+        self.status = str(status)
 
 
 # ── Billing & Entitlement Error Codes (Phase 4.7) ──────────────────────────

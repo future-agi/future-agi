@@ -15,7 +15,7 @@ import {
 import { LoadingButton } from "@mui/lab";
 import { useQuery } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
-import { apiPath } from "src/api/contracts/api-surface";
+import { uncontractedApiPath } from "src/api/contracts/api-surface";
 import {
   useDevelopDatasetList,
   useGetDatasetColumns,
@@ -146,8 +146,12 @@ export default function ProductionDataSheet({ initial, onClose, setDirty }) {
   const preview = useQuery({
     queryKey: ["production-import", "preview", body],
     queryFn: async () =>
-      (await axios.post(apiPath("/tracer/dataset/preview_sources/"), body)).data
-        .result,
+      (
+        await axios.post(
+          uncontractedApiPath("/tracer/dataset/preview_sources/"),
+          body,
+        )
+      ).data.result,
     enabled: Boolean(projectId),
     retry: false,
   });

@@ -31,7 +31,15 @@ type aclUpstream struct {
 	*httptest.Server
 	calls atomic.Int32
 	last  atomic.Pointer[[]byte]
+	// lookup, when set, answers the GET requests it claims (ok true): an
+	// assistant's or a run's stored object. They are counted in lookups,
+	// not in calls, and do not replace last.
+	lookup  atomic.Pointer[aclLookup]
+	lookups atomic.Int32
 }
+
+// aclLookup answers a GET the upstream gets with status and body when ok.
+type aclLookup func(r *http.Request) (status int, body string, ok bool)
 
 // lastBody is the body of the last request the upstream was sent.
 func (u *aclUpstream) lastBody() []byte {
@@ -49,6 +57,15 @@ func startACLUpstream(t *testing.T) *aclUpstream {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"object":"list","data":[]}`))
 			return
+		}
+		if fn := u.lookup.Load(); fn != nil && r.Method == http.MethodGet {
+			if status, body, ok := (*fn)(r); ok {
+				u.lookups.Add(1)
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(status)
+				_, _ = w.Write([]byte(body))
+				return
+			}
 		}
 		body, _ := io.ReadAll(r.Body)
 		u.last.Store(&body)
@@ -245,8 +262,8 @@ func TestKeyACLRecordedBeforeRouting(t *testing.T) {
 }
 
 // TestKeyProviderACLFailsClosedOnUnresolvedProvider: a key restricted to
-// some providers is refused when no provider was recorded, and a key with
-// no restriction, or an internal key, is not.
+// some providers (including an operator internal key with an explicit list) is
+// refused when no provider was recorded, while an unrestricted key is not.
 func TestKeyProviderACLFailsClosedOnUnresolvedProvider(t *testing.T) {
 	h := &Handlers{}
 	for _, tc := range []struct {
@@ -256,7 +273,8 @@ func TestKeyProviderACLFailsClosedOnUnresolvedProvider(t *testing.T) {
 	}{
 		{"restricted key", map[string]string{metaKeyAllowedProviders: "openai"}, true},
 		{"unrestricted key", map[string]string{}, false},
-		{"internal key", map[string]string{metaKeyAllowedProviders: "openai", "key_type": "internal"}, false},
+		{"restricted internal key", map[string]string{metaKeyAllowedProviders: "openai", "key_type": "internal"}, true},
+		{"unrestricted internal key", map[string]string{"key_type": "internal"}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rc := &models.RequestContext{Metadata: tc.meta}

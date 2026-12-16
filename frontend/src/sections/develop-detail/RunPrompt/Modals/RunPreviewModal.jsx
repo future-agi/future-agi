@@ -20,7 +20,7 @@ import FormTextFieldV2 from "src/components/FormTextField/FormTextFieldV2";
 const runPreviewSchema = z
   .object({
     previewFor: z.enum(["firstNRows", "multipleRows"], {
-      required_error: "Please select a preview option.",
+      error: "Please select a preview option.",
     }),
     numberOfRows: z
       .string()

@@ -118,6 +118,11 @@ async def test_exchange_authorization_code_omits_refresh_token_when_not_register
     with (
         patch("mcp_server.oauth_provider.cache.get", return_value={"code": "code-123"}),
         patch("mcp_server.oauth_provider.cache.delete", return_value=True),
+        patch(
+            "mcp_server.oauth_provider._grant_connection",
+            return_value=("connection-1", "gen-1", None),
+        ),
+        patch("mcp_server.oauth_provider.close_old_connections", return_value=None),
         patch("mcp_server.oauth_provider._record_client_owner", return_value=None),
         patch(
             "mcp_server.oauth_utils.generate_oauth_token",

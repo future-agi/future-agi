@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"sort"
 	"strings"
@@ -320,7 +321,12 @@ func (s *Server) TestTool(ctx context.Context, toolName string, arguments map[st
 	result.DurationMs = float64(time.Since(start).Microseconds()) / 1000.0
 
 	if err != nil {
-		result.Error = "tool call failed: " + models.RedactForCaller(err.Error())
+		slog.Error("mcp test tool call failed",
+			"tool", toolName,
+			"server", regTool.Server,
+			"error", models.RedactSecrets(err.Error()),
+		)
+		result.Error = "tool call failed: " + upstreamFailureDetail
 		result.IsError = true
 		return result
 	}

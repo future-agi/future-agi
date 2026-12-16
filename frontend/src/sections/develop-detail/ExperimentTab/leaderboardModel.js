@@ -89,14 +89,14 @@ const RUN_TYPE_LABEL = {
 };
 
 export const TARGET_ICON = {
-  prompt: "hugeicons:message-programming",
-  agent: "hugeicons:ai-network",
-  external: "mdi:github",
-  http: "mdi:api",
+  prompt: "solar:chat-square-code-linear",
+  agent: "solar:cpu-bolt-linear",
+  external: "solar:code-square-linear",
+  http: "solar:global-linear",
   // The New experiment cards' icons.
-  code: "mdi:code-braces",
-  harness: "mdi:console",
-  traces: "mdi:transit-connection-variant",
+  code: "solar:code-linear",
+  harness: "solar:programming-linear",
+  traces: "solar:share-circle-linear",
 };
 
 const isNum = (v) => typeof v === "number" && Number.isFinite(v);

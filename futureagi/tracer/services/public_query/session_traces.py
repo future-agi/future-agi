@@ -9,6 +9,8 @@ column). Both are read here, scoped to one project, and merged.
 
 from __future__ import annotations
 
+import uuid
+
 from tracer.models.observation_span import ObservationSpan
 from tracer.models.trace import Trace
 from tracer.services.clickhouse.v2 import collector_tombstones
@@ -69,7 +71,7 @@ def live_session_trace_ids(project, session_id: str, limit: int) -> list[str]:
     found = {
         str(pk)
         for pk in Trace.no_workspace_objects.filter(
-            project=project, session_id=session_id, deleted=False
+            project=project, session_id=uuid.UUID(str(session_id)), deleted=False
         ).values_list("id", flat=True)[:limit]
     }
     if collector_tombstones.clickhouse_reads_enabled():

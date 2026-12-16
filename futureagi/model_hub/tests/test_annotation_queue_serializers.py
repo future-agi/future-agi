@@ -19,9 +19,11 @@ from model_hub.serializers.annotation_queues import (
     AddQueueItemSerializer,
     AnnotationQueueListQuerySerializer,
     BulkRemoveItemsSerializer,
+    QueueAddItemsResultSerializer,
     QueueDefaultRequestSerializer,
     QueueExportToDatasetRequestSerializer,
     QueueHardDeleteRequestSerializer,
+    QueueItemListQuerySerializer,
     QueueLabelRequestSerializer,
     QueueRemoveMemberRequestSerializer,
     QueueStatusRequestSerializer,
@@ -210,3 +212,35 @@ class TestAnnotationQueueListQuerySerializer:
         s = AnnotationQueueListQuerySerializer(data={"page_size": 0})
         assert not s.is_valid()
         assert "page_size" in s.errors
+
+
+class TestQueueItemListQuerySerializer:
+    def test_accepts_page_size(self):
+        s = QueueItemListQuerySerializer(data={"page_size": 50})
+        assert s.is_valid(), s.errors
+        assert s.validated_data["page_size"] == 50
+
+    def test_rejects_page_size_below_min(self):
+        s = QueueItemListQuerySerializer(data={"page_size": 0})
+        assert not s.is_valid()
+        assert "page_size" in s.errors
+
+
+class TestQueueAddItemsResultSerializer:
+    def test_serializes_structured_error_objects(self):
+        s = QueueAddItemsResultSerializer(
+            data={
+                "added": 0,
+                "duplicates": 0,
+                "errors": [
+                    {
+                        "source_type": "dataset_row",
+                        "source_id": _uuid(),
+                        "code": "not_found",
+                        "error": "Not found: dataset_row=123",
+                    }
+                ],
+                "queue_status": "active",
+            }
+        )
+        assert s.is_valid(), s.errors

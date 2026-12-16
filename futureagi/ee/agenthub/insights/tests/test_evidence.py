@@ -2233,7 +2233,18 @@ class TestMediaFetch:
     def test_only_trace_media_of_the_project_is_read_from_platform_storage(self):
         in_scope = evidence.own_storage_in_scope
         assert in_scope("tempcust/0b6f.png", PROJECT)
-        assert in_scope("call-recordings/9c1e/1700000000_stereo.mp3", PROJECT)
+        legacy = "call-recordings/9c1e/1700000000_stereo.mp3"
+
+        def own_call(cid):
+            return PROJECT if cid == "9c1e" else None
+
+        assert in_scope(legacy, PROJECT, legacy_call_project_resolver=own_call)
+        assert not in_scope(
+            legacy,
+            PROJECT,
+            legacy_call_project_resolver=lambda _cid: OTHER_PROJECT,
+        )
+        assert not in_scope(legacy, PROJECT)
         rehosted = "call-recordings/{}/vapi/call-1/stereo.wav"
         assert in_scope(rehosted.format(PROJECT), PROJECT)
         assert not in_scope(rehosted.format(OTHER_PROJECT), PROJECT)
@@ -2241,6 +2252,10 @@ class TestMediaFetch:
             "knowledge-base/kb-1/contract.pdf",
             "images/dataset-1/0b6f",
             "tempcust/../knowledge-base/kb-1/a.pdf",
+            f"call-recordings/{PROJECT}/vapi/stereo.wav",
+            f"call-recordings/{PROJECT}/vapi/call-1/extra/stereo.wav",
+            "call-recordings/unknown-project/vapi/call-1/stereo.wav",
+            "call-recordings/stereo.wav",
             "",
         ):
             assert not in_scope(key, PROJECT), key

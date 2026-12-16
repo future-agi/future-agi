@@ -276,7 +276,6 @@ const RunCompareEvaluation = ({
   const handleCancelClose = () => {
     setConfirmationModalOpen(false);
   };
-
   return (
     <SideDrawer
       size="md"
@@ -288,6 +287,8 @@ const RunCompareEvaluation = ({
           height: "100vh",
           position: "fixed",
           zIndex: 2,
+          borderRadius: "8px",
+          backgroundColor: "background.paper",
         },
       }}
       ModalProps={{

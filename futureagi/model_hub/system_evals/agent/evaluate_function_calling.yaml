@@ -1,5 +1,6 @@
 eval_id: 98
 name: evaluate_function_calling
+display_name: "Evaluate Function Calling"
 description: Tests if the model correctly identifies when to trigger a tool/function and includes the right arguments in the
   function call.
 criteria: "You are evaluating whether the model correctly selects and invokes functions with appropriate arguments.\n\n##\

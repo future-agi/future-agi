@@ -1,7 +1,7 @@
+import SideDrawer from "src/components/side-drawer";
 import {
   Box,
   Button,
-  Drawer,
   IconButton,
   Tab,
   Tabs,
@@ -30,7 +30,6 @@ import { RESPONSE_CODES } from "src/utils/constants";
 import FormTextFieldV2 from "src/components/FormTextField/FormTextFieldV2";
 import { useBeforeUnload } from "src/hooks/useBeforeUnload";
 import { isPrototypeMode } from "src/utils/prototype";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
 
 const tabItems = [
   { label: "Upload", value: "Upload", disabled: false },
@@ -541,12 +540,10 @@ const CreateKnowledgeBaseDrawer = ({
     }
   };
 
-  const covered = useDrawerCovered(open);
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size="md"
       open={open}
-      sx={coveredDrawerSx(covered)}
       onClose={handleConfirmCLose}
       PaperProps={{
         sx: {
@@ -579,7 +576,7 @@ const CreateKnowledgeBaseDrawer = ({
         handleConfirmCLose={handleConfirmCLose}
         handleClose={handleClose}
       />
-    </Drawer>
+    </SideDrawer>
   );
 };
 

@@ -40,7 +40,8 @@ type outputs struct {
 
 // sources loads the catalog's records and runs every check a record must
 // pass before anything is generated: the schema and L0 (manifest.LoadDir),
-// L1, the open-data rule, and no price overlay anywhere in the catalog.
+// L1, the open-data rule, the shared vendor MCP endpoint lint, and no price
+// overlay anywhere in the catalog.
 func sources(fsys fs.FS) (*manifest.Catalog, error) {
 	return sourcesAllowing(fsys, false)
 }
@@ -59,6 +60,9 @@ func sourcesAllowing(fsys fs.FS, allowTest bool) (*manifest.Catalog, error) {
 	}
 	if err := manifest.CheckPublic(cat); err != nil {
 		return nil, err
+	}
+	if err := manifest.CheckSharedMCPURLs(cat); err != nil {
+		return nil, fmt.Errorf("the catalog lists one vendor MCP endpoint under several apps:\n%w", err)
 	}
 	if testOnly := manifest.TestOnly(cat); len(testOnly) > 0 && !allowTest {
 		return nil, fmt.Errorf("the catalog holds test-only records (%s): they never enter the repository's catalog or its bundle; "+

@@ -294,4 +294,56 @@ describe("BuildStoppedStrip attribution rendering", () => {
       "https://docs.futureagi.com/docs/environments/reference/supported-agents#tool-shapes",
     );
   });
+
+  it("sends a Clone & rewire build with more than one service to a new build, not a resume", () => {
+    const publicFailure = {
+      attribution: "user_actionable",
+      code: "entrypoint_ambiguous",
+      title: "Your repo needs a change",
+      message: "We found more than one way to start your agent: api, tools.",
+      actions: ["edit_source", "retry"],
+      fields: { options: ["api", "tools"] },
+    };
+    const strip = (providerImport) => (
+      <BuildStoppedStrip
+        envId="env-1"
+        publicFailure={publicFailure}
+        status={{
+          stage: "failed",
+          retry_from: "validation",
+          public_failure: publicFailure,
+        }}
+        step={STEP}
+        counts={{ scenarios: 2 }}
+        providerImport={providerImport}
+        newBuildHref="/dashboard/simulate/environments?build=vapi"
+        onRetry={vi.fn()}
+      />
+    );
+    const hint = /set to the one that serves your tools/;
+
+    const { rerender } = render(strip(false));
+    expect(screen.queryByText(hint)).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /Resume from validation/ }),
+    ).toBeVisible();
+
+    rerender(strip(true));
+    expect(screen.getByText(hint)).toHaveTextContent(
+      "Start a new build with Public HTTP capability set to the one that serves your tools.",
+    );
+    expect(
+      screen.queryByRole("button", { name: /Resume from validation/ }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Start over from step 1" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(/resuming starts at validation/),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "New build" })).toHaveAttribute(
+      "href",
+      "/dashboard/simulate/environments?build=vapi",
+    );
+  });
 });

@@ -16,7 +16,7 @@ afterEach(cleanup);
 describe("DataTable header tone", () => {
   it("keeps the subtitle grey by default", () => {
     render(<DataTable columns={columns} data={data} rowCount={1} />);
-    expect(colorOf(title())).toBe("rgb(113, 113, 122)");
+    expect(colorOf(title())).toBe("rgb(109, 109, 118)");
   });
 
   it("draws a strong header at the default 12 px size, not the caption size", () => {

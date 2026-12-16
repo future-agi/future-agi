@@ -2,6 +2,7 @@ import React from "react";
 import PropTypes from "prop-types";
 
 import Button from "@mui/material/Button";
+import CircularProgress from "@mui/material/CircularProgress";
 
 import EmptyContent from "src/components/empty-content";
 import Iconify from "src/components/iconify";
@@ -16,6 +17,7 @@ import { statusColors } from "src/utils/runStatus";
  *   title?: import("react").ReactNode,
  *   detail?: import("react").ReactNode,
  *   onRetry?: () => unknown,
+ *   retrying?: boolean,
  *   sx?: object,
  *   [key: string]: unknown,
  * }} props
@@ -40,7 +42,15 @@ export default function ErrorState({
             variant="outlined"
             color="inherit"
             size="small"
-            startIcon={<Iconify icon="solar:refresh-linear" width={16} />}
+            disabled={Boolean(retrying)}
+            aria-busy={retrying ? "true" : undefined}
+            startIcon={
+              retrying ? (
+                <CircularProgress size={14} color="inherit" />
+              ) : (
+                <Iconify icon="solar:refresh-linear" width={16} />
+              )
+            }
             onClick={onRetry}
             disabled={retrying}
           >
