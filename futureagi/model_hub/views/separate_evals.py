@@ -7892,7 +7892,7 @@ def _playground_trace_and_spans(trace_id, org, project_id=None, *, bounded=False
         trace_read_note,
     )
 
-    not_found = (None, [], None)
+    not_found: tuple[Any, list[Any], Any] = (None, [], None)
     scoped_project_ids = [
         str(p)
         for p in Project.objects.filter(organization=org).values_list("id", flat=True)

@@ -1,14 +1,13 @@
 import functools
 import json
 import re
-import traceback
 import uuid
 from contextlib import contextmanager
 from contextvars import ContextVar
 from copy import deepcopy
 from dataclasses import asdict
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 import structlog
 from django.core.exceptions import ObjectDoesNotExist
@@ -1054,7 +1053,9 @@ def _context_cost_coverage(
 ) -> "CostCoverage":
     """``read_truncated``: the span read was capped, so spans were left out
     and the facts counted are not all of them; never "complete" then."""
-    status = "complete" if not unknown else "partial" if known else "unknown"
+    status: Literal["complete", "partial", "unknown"] = (
+        "complete" if not unknown else "partial" if known else "unknown"
+    )
     if read_truncated and status == "complete":
         status = "partial" if known else "unknown"
     return {

@@ -1634,7 +1634,7 @@ class CHSpanReader:
         return ", ".join(columns), read_params
 
     def _bounded_result(
-        self, rows, total: int, *, scope: "_ReadScope", io_chars: int | None
+        self, rows, total: int, *, scope: _ReadScope, io_chars: int | None
     ) -> BoundedSpanList:
         """Hydrate a capped read's rows, cut them to ``io_chars`` and return
         them in ``start_time, id`` order."""
