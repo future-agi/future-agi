@@ -124,6 +124,11 @@ import logging
 
 import sentry_sdk
 from app.servable_models.constants import LOGGING_CONFIG
+from app.utils.auth import (
+    configured_api_token,
+    is_authorized_bearer,
+    is_public_health_request,
+)
 from app.utils.load_model import ModelLoader
 from app.v1.endpoints import router as model_serving_router
 from fastapi import FastAPI
@@ -226,6 +231,26 @@ app.add_middleware(
 )
 
 app.add_middleware(GZipMiddleware, minimum_size=1000)
+
+
+@app.middleware("http")
+async def enforce_api_token(request, call_next):
+    """Require a matching bearer token on non-health routes when configured."""
+    if is_public_health_request(request.method, request.url.path):
+        return await call_next(request)
+
+    expected_token = configured_api_token()
+    if not expected_token:
+        return await call_next(request)
+
+    if not is_authorized_bearer(request.headers.get("authorization"), expected_token):
+        return JSONResponse(
+            status_code=401,
+            content={"detail": "Unauthorized"},
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    return await call_next(request)
 
 
 @app.middleware("http")
