@@ -11351,6 +11351,12 @@
                             "$ref": "#/definitions/AgentccErrorResponse"
                         }
                     },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
                     "default": {
                         "description": "Default error response",
                         "schema": {
@@ -11955,6 +11961,12 @@
                         }
                     },
                     "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "409": {
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/AgentccErrorResponse"
@@ -139741,6 +139753,11 @@
                 "model_count": {
                     "title": "Model count",
                     "type": "integer"
+                },
+                "delegated_batch_available": {
+                    "title": "Delegated batch available",
+                    "description": "Whether this console can submit a batch job through the gateway.",
+                    "type": "boolean"
                 }
             }
         },
@@ -143519,6 +143536,23 @@
             },
             "x-nullable": true
         },
+        "OAuthProviders": {
+            "required": [
+                "google",
+                "github"
+            ],
+            "type": "object",
+            "properties": {
+                "google": {
+                    "title": "Google",
+                    "type": "boolean"
+                },
+                "github": {
+                    "title": "Github",
+                    "type": "boolean"
+                }
+            }
+        },
         "DeploymentInfoResult": {
             "required": [
                 "mode",
@@ -143562,6 +143596,9 @@
                     "title": "Account exists",
                     "type": "boolean",
                     "x-nullable": true
+                },
+                "oauth_providers": {
+                    "$ref": "#/definitions/OAuthProviders"
                 }
             }
         },
@@ -168663,6 +168700,12 @@
                         "additionalProperties": false
                     },
                     "default": []
+                },
+                "search": {
+                    "title": "Search",
+                    "type": "object",
+                    "default": {},
+                    "additionalProperties": true
                 },
                 "sort": {
                     "type": "array",

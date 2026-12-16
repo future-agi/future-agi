@@ -6359,6 +6359,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           400: {
             $ref: "#/definitions/AgentccErrorResponse",
           },
+          403: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
           404: {
             $ref: "#/definitions/AgentccErrorResponse",
           },
@@ -6654,6 +6657,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/GatewayBatchSubmitResponse",
           },
           400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          409: {
             $ref: "#/definitions/AgentccErrorResponse",
           },
           default: {
@@ -90015,6 +90021,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
           default: [],
         },
+        search: {
+          title: "Search",
+          type: "object",
+          default: {},
+          additionalProperties: true,
+        },
         sort: {
           type: "array",
           items: {
@@ -150279,6 +150291,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "boolean",
           "x-nullable": true,
         },
+        oauth_providers: {
+          $ref: "#/definitions/OAuthProviders",
+        },
       },
     },
     TelemetryUser: {
@@ -156201,6 +156216,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
         model_count: {
           title: "Model count",
           type: "integer",
+        },
+        delegated_batch_available: {
+          title: "Delegated batch available",
+          description:
+            "Whether this console can submit a batch job through the gateway.",
+          type: "boolean",
         },
       },
     },
@@ -196802,6 +196823,20 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Description",
           type: "string",
           minLength: 1,
+        },
+      },
+    },
+    OAuthProviders: {
+      required: ["google", "github"],
+      type: "object",
+      properties: {
+        google: {
+          title: "Google",
+          type: "boolean",
+        },
+        github: {
+          title: "Github",
+          type: "boolean",
         },
       },
     },

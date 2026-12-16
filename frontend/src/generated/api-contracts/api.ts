@@ -15229,6 +15229,11 @@ export type agentccGatewaysCancelBatchResponse400 = {
   status: 400;
 };
 
+export type agentccGatewaysCancelBatchResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
 export type agentccGatewaysCancelBatchResponse404 = {
   data: AgentccErrorResponseApi;
   status: 404;
@@ -15236,7 +15241,7 @@ export type agentccGatewaysCancelBatchResponse404 = {
 
 export type agentccGatewaysCancelBatchResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400 | 404>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404>;
 };
 
 export type agentccGatewaysCancelBatchResponseSuccess =
@@ -15245,6 +15250,7 @@ export type agentccGatewaysCancelBatchResponseSuccess =
   };
 export type agentccGatewaysCancelBatchResponseError = (
   | agentccGatewaysCancelBatchResponse400
+  | agentccGatewaysCancelBatchResponse403
   | agentccGatewaysCancelBatchResponse404
   | agentccGatewaysCancelBatchResponseDefault
 ) & {
@@ -15965,9 +15971,14 @@ export type agentccGatewaysSubmitBatchResponse400 = {
   status: 400;
 };
 
+export type agentccGatewaysSubmitBatchResponse409 = {
+  data: AgentccErrorResponseApi;
+  status: 409;
+};
+
 export type agentccGatewaysSubmitBatchResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 409>;
 };
 
 export type agentccGatewaysSubmitBatchResponseSuccess =
@@ -15976,6 +15987,7 @@ export type agentccGatewaysSubmitBatchResponseSuccess =
   };
 export type agentccGatewaysSubmitBatchResponseError = (
   | agentccGatewaysSubmitBatchResponse400
+  | agentccGatewaysSubmitBatchResponse409
   | agentccGatewaysSubmitBatchResponseDefault
 ) & {
   headers: ApiResponseHeaders;
