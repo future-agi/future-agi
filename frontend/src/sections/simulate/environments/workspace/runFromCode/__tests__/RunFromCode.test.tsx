@@ -356,6 +356,21 @@ describe("Run from code", () => {
     expect(CLIENT_FIRST_WITH.cli).toMatch(/^\d+\.\d+\.\d+$/);
   });
 
+  it("never describes CLI run costs at list rates or with a monthly free tier", () => {
+    for (const maxCredits of [null, 500]) {
+      const text = cliSteps({
+        envId: "env-1",
+        trials: 2,
+        epochs: false,
+        maxCredits,
+      })
+        .map((step) => `${step.title} ${step.body} ${step.hint ?? ""}`)
+        .join("\n");
+      expect(text).not.toMatch(/list[- ]rates?/i);
+      expect(text).not.toMatch(/monthly free tier/i);
+    }
+  });
+
   it("pins the required minimum client version in every copyable install command", async () => {
     renderMenu();
     const { user, panel } = await openPanel();
@@ -570,20 +585,5 @@ describe("Run from code", () => {
     expect(snippet).not.toContain("/environments/");
     expect(snippet).not.toContain("/tools/call");
     expect(snippet).not.toContain("/finish");
-  });
-
-  it("never describes CLI run costs at list rates or with a monthly free tier", () => {
-    for (const maxCredits of [null, 500]) {
-      const text = cliSteps({
-        envId: "env-1",
-        trials: 2,
-        epochs: false,
-        maxCredits,
-      })
-        .map((step) => `${step.title} ${step.body} ${step.hint ?? ""}`)
-        .join("\n");
-      expect(text).not.toMatch(/list[- ]rates?/i);
-      expect(text).not.toMatch(/monthly free tier/i);
-    }
   });
 });
