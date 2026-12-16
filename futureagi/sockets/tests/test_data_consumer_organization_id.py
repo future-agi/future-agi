@@ -195,9 +195,25 @@ async def _exercise_ticket_socket(org_id, ticket: str) -> None:
             "step": 1,
         }
 
-        other_group, other_event = relay_delivery(uuid4(), {"event": "wrong_org"})
+        other_org_id = uuid4()
+        other_group, other_event = relay_delivery(other_org_id, {"event": "wrong_org"})
         await layer.group_send(other_group, other_event)
-        assert await comm.receive_nothing(timeout=0.3)
+
+        other_sub_group, other_sub_event = relay_delivery(
+            other_org_id,
+            {"event": "wrong_org_same_target"},
+            subscription=job_target,
+        )
+        await layer.group_send(other_sub_group, other_sub_event)
+
+        _, cross_org_own_room_event = relay_delivery(
+            other_org_id, {"event": "wrong_org_in_own_room"}
+        )
+        await layer.group_send(org_group, cross_org_own_room_event)
+
+        _, sentinel_event = relay_delivery(org_id, {"event": "own_org_sentinel"})
+        await layer.group_send(org_group, sentinel_event)
+        assert await comm.receive_json_from(timeout=5) == {"event": "own_org_sentinel"}
     finally:
         await comm.disconnect()
 
