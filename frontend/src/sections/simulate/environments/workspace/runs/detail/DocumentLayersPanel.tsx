@@ -55,22 +55,31 @@ function isSafeImageUrl(url: string | null | undefined): boolean {
   return trimmed.startsWith("data:image/png;base64,") || trimmed.startsWith("data:image/jpeg;base64,");
 }
 
-function formatCoord(value: number | undefined): string {
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function safeLabel(value: unknown): string | null {
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    return trimmed ? trimmed : null;
+  }
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return String(value);
+  }
+  if (typeof value === "boolean") {
+    return String(value);
+  }
+  return null;
+}
+
+function formatCoord(value: unknown): string {
   if (typeof value !== "number" || !Number.isFinite(value)) return "-";
   return Number.isInteger(value) ? String(value) : value.toFixed(1);
 }
 
 function layerSummary(el: DocumentLayerElement): string {
-  if (typeof el.text === "string" && el.text.trim()) {
-    return el.text;
-  }
-  if (typeof el.asset_id === "string" && el.asset_id.trim()) {
-    return el.asset_id;
-  }
-  if (typeof el.id === "string" && el.id.trim()) {
-    return el.id;
-  }
-  return "-";
+  return safeLabel(el.text) ?? safeLabel(el.asset_id) ?? safeLabel(el.id) ?? "-";
 }
 
 export default function DocumentLayersPanel({
@@ -78,22 +87,28 @@ export default function DocumentLayersPanel({
   finalRenderUrl,
 }: DocumentLayersPanelProps) {
   const isArray = Array.isArray(documentLayers);
-  const doc = !isArray && documentLayers && typeof documentLayers === "object"
-    ? documentLayers
+  const doc = !isArray && isPlainRecord(documentLayers)
+    ? (documentLayers as DocumentLayersData)
     : null;
-  const elements: DocumentLayerElement[] = isArray
+  const rawElements: unknown[] = isArray
     ? documentLayers
     : Array.isArray(doc?.elements)
       ? doc.elements
       : [];
+  const elements: DocumentLayerElement[] = rawElements.filter(isPlainRecord) as DocumentLayerElement[];
   const hasSafeRender = isSafeImageUrl(finalRenderUrl);
 
   if (!hasSafeRender && elements.length === 0 && !doc) {
     return null;
   }
 
+  const sourceApp = isPlainRecord(doc?.source) ? safeLabel(doc.source.app) : null;
   const canvasMeta =
-    doc && typeof doc.width === "number" && typeof doc.height === "number"
+    doc &&
+    typeof doc.width === "number" &&
+    Number.isFinite(doc.width) &&
+    typeof doc.height === "number" &&
+    Number.isFinite(doc.height)
       ? `${doc.width} × ${doc.height}`
       : null;
 
@@ -112,8 +127,8 @@ export default function DocumentLayersPanel({
           DOCUMENT LAYERS ({elements.length})
         </Typography>
         <Stack direction="row" spacing={0.75} alignItems="center">
-          {doc?.source?.app && (
-            <Chip size="small" variant="outlined" label={doc.source.app} />
+          {sourceApp && (
+            <Chip size="small" variant="outlined" label={sourceApp} />
           )}
           {canvasMeta && (
             <Chip
@@ -123,7 +138,7 @@ export default function DocumentLayersPanel({
               sx={{ fontFamily: "monospace" }}
             />
           )}
-          {doc?.truncated && (
+          {doc?.truncated === true && (
             <Chip size="small" color="warning" variant="outlined" label="Truncated" />
           )}
         </Stack>
@@ -188,36 +203,40 @@ export default function DocumentLayersPanel({
                 </TableRow>
               </TableHead>
               <TableBody>
-                {elements.map((el, idx) => (
-                  <TableRow key={`${el.id || "layer"}-${idx}`}>
-                    <TableCell sx={{ fontFamily: "monospace" }}>
-                      {idx + 1}
-                    </TableCell>
-                    <TableCell>
-                      <Chip
-                        size="small"
-                        variant="outlined"
-                        label={el.kind || "unknown"}
-                      />
-                    </TableCell>
-                    <TableCell
-                      sx={{
-                        maxWidth: 260,
-                        overflow: "hidden",
-                        textOverflow: "ellipsis",
-                        whiteSpace: "nowrap",
-                      }}
-                    >
-                      {layerSummary(el)}
-                    </TableCell>
-                    <TableCell sx={{ fontFamily: "monospace", whiteSpace: "nowrap" }}>
-                      {formatCoord(el.x)}, {formatCoord(el.y)}
-                    </TableCell>
-                    <TableCell sx={{ fontFamily: "monospace", whiteSpace: "nowrap" }}>
-                      {formatCoord(el.width)} × {formatCoord(el.height)}
-                    </TableCell>
-                  </TableRow>
-                ))}
+                {elements.map((el, idx) => {
+                  const rowKey = `${safeLabel(el.id) ?? "layer"}-${idx}`;
+                  const kindLabel = safeLabel(el.kind) ?? "unknown";
+                  return (
+                    <TableRow key={rowKey}>
+                      <TableCell sx={{ fontFamily: "monospace" }}>
+                        {idx + 1}
+                      </TableCell>
+                      <TableCell>
+                        <Chip
+                          size="small"
+                          variant="outlined"
+                          label={kindLabel}
+                        />
+                      </TableCell>
+                      <TableCell
+                        sx={{
+                          maxWidth: 260,
+                          overflow: "hidden",
+                          textOverflow: "ellipsis",
+                          whiteSpace: "nowrap",
+                        }}
+                      >
+                        {layerSummary(el)}
+                      </TableCell>
+                      <TableCell sx={{ fontFamily: "monospace", whiteSpace: "nowrap" }}>
+                        {formatCoord(el.x)}, {formatCoord(el.y)}
+                      </TableCell>
+                      <TableCell sx={{ fontFamily: "monospace", whiteSpace: "nowrap" }}>
+                        {formatCoord(el.width)} × {formatCoord(el.height)}
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
               </TableBody>
             </Table>
           )}

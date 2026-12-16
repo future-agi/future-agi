@@ -5905,6 +5905,39 @@ def _save_launch_payload(job: HostedHarnessJob, payload: dict[str, Any]) -> None
     job.updated_at = locked.updated_at
 
 
+def _cli_harness_egress_policy(
+    *,
+    policy_host: str | None,
+    platform_host: str | None,
+    secrets_map: Mapping[str, str],
+    egress_unrestricted: bool,
+) -> tuple[list[str], set[str], dict[str, str], dict[str, str]]:
+    """Enforce Track B S1-S3 egress & secret isolation for CLI harness runs:
+    strict two-host allowlist (trainer + Platform), empty agent proxy allowlist,
+    no simulator credentials, and fail-closed refusal when unrestricted egress is enabled.
+    """
+    from simulate.services.rl_runs import POLICY_SECRET_ALIAS
+
+    if egress_unrestricted:
+        raise HostedHarnessError(
+            "cli_harness_unrestricted_egress_refused",
+            "CLI harness runs require sandbox egress enforcement; disable "
+            "ALK_HOSTED_EGRESS_UNRESTRICTED.",
+            status_code=422,
+        )
+    allowed_domains = _normalize_egress_domains(
+        [h for h in (policy_host, platform_host) if h]
+    )
+    simulator_only_hosts = set(allowed_domains)
+    simulator_env: dict[str, str] = {}
+    filtered_secrets = {
+        name: value
+        for name, value in secrets_map.items()
+        if name == POLICY_SECRET_ALIAS
+    }
+    return allowed_domains, simulator_only_hosts, simulator_env, filtered_secrets
+
+
 class HostedHarnessGateway:
     # Set instead of a client when none is configured: raised on first sandbox use.
     _provider_error: HostedHarnessError | None = None
@@ -6893,26 +6926,19 @@ class HostedHarnessGateway:
         if policy is not None:
             policy_host = _hostname_from_url(policy[0])
             if is_cli_harness:
-                # Multi-harness Path B (Track B S1-S3): strict two-host sandbox allowlist
-                # (trainer + Platform), empty agent proxy allowlist, no simulator credentials,
-                # and fail-closed refusal when ALK_HOSTED_EGRESS_UNRESTRICTED is enabled.
-                if bool(getattr(settings, "ALK_HOSTED_EGRESS_UNRESTRICTED", False)):
-                    raise HostedHarnessError(
-                        "cli_harness_unrestricted_egress_refused",
-                        "CLI harness runs require sandbox egress enforcement; disable "
-                        "ALK_HOSTED_EGRESS_UNRESTRICTED.",
-                        status_code=422,
-                    )
-                allowed_domains = _normalize_egress_domains(
-                    [h for h in (policy_host, platform_host) if h]
+                (
+                    allowed_domains,
+                    simulator_only_hosts,
+                    simulator_env,
+                    secrets_map,
+                ) = _cli_harness_egress_policy(
+                    policy_host=policy_host,
+                    platform_host=platform_host,
+                    secrets_map=secrets_map,
+                    egress_unrestricted=bool(
+                        getattr(settings, "ALK_HOSTED_EGRESS_UNRESTRICTED", False)
+                    ),
                 )
-                simulator_only_hosts = set(allowed_domains)
-                simulator_env = {}
-                secrets_map = {
-                    name: value
-                    for name, value in secrets_map.items()
-                    if name == POLICY_SECRET_ALIAS
-                }
             else:
                 # The agent's model is the trainer's: the provider hosts its own keys and model base
                 # URLs would open stay closed, even when the customer lists one, so it cannot answer
@@ -7003,7 +7029,12 @@ class HostedHarnessGateway:
         # so it takes neither the package hosts nor their cap. A failure is recorded at the
         # launch stage below.
         install_egress_error: HostedHarnessError | None = None
-        if installs_agent_packages and not certify and not unrestricted and not is_cli_harness:
+        if (
+            installs_agent_packages
+            and not certify
+            and not unrestricted
+            and not is_cli_harness
+        ):
             try:
                 allowed_domains = _with_package_install_egress(
                     allowed_domains, max_domains=self.client.max_egress_domains

@@ -178,7 +178,8 @@ def _lock_corpus_release(suite):
             "evaluation_only": roster.evaluation_only,
             "scorer": {
                 "suite": suite.digest,
-                "verifier": corpus_meta.get("verifier_id") or corpus_meta.get("verifier"),
+                "verifier": corpus_meta.get("verifier_id")
+                or corpus_meta.get("verifier"),
                 "policy_profile": suite.manifest.get("policy_profile") or {},
             },
             "proof_sha256": hashlib.sha256(files["proofs.json"]).hexdigest(),

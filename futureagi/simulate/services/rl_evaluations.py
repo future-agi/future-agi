@@ -36,7 +36,7 @@ from django.utils import timezone
 from simulate.models import HostedHarnessJob, HostedHarnessSecret, RlEvaluation
 from simulate.models.harness_versioning import HarnessLockedVersion, TaskSplit
 from simulate.pydantic_schemas.agent_fix import HELD_BACK_VERIFIED_MIN
-from simulate.services import rl_harness, rl_runs, rl_sessions
+from simulate.services import rl_corpora, rl_harness, rl_runs, rl_sessions
 from simulate.services.harness_environment import environment_name
 from simulate.services.harness_provider import request_organization
 from simulate.services.harness_versioning.locked_versions import locked_version_splits
@@ -386,7 +386,9 @@ def start_evaluation(
             "This environment's lock has no test tasks to evaluate on.",
             409,
         )
-    harnesses = list(harness["names"]) if harness is not None else []
+    harnesses = (
+        sorted(str(name) for name in harness["names"]) if harness is not None else []
+    )
     trials = int(body["trials"])
     effective_trials = trials * len(harnesses) if harnesses else trials
     limit = int(settings.HARNESS_MAX_EXECUTIONS_PER_RUN)
@@ -403,6 +405,8 @@ def start_evaluation(
             "A locked environment is required.",
             404,
         )
+    if target.suite_release is not None:
+        rl_corpora.require_corpus_source(target.suite_release, target.organization)
     rl_sessions.require_rl_usage(target.lock, target.organization.id)
     platform_base_url: str | None = None
     if hosted_lock is not None:
@@ -543,7 +547,9 @@ def _launch_hosted(
             else public_base_url(request, error_status=503)
         )
         harnesses = list(evaluation.harnesses or [])
-        run_trials = evaluation.trials * len(harnesses) if harnesses else evaluation.trials
+        run_trials = (
+            evaluation.trials * len(harnesses) if harnesses else evaluation.trials
+        )
         policy_endpoint: dict[str, Any] = {
             "base_url": evaluation.policy_base_url,
             "secret": evaluation.policy_secret,
@@ -561,9 +567,7 @@ def _launch_hosted(
                 test_keys, harnesses, evaluation.trials
             )
             harness_spec = (
-                dict(harness)
-                if isinstance(harness, Mapping)
-                else {"names": harnesses}
+                dict(harness) if isinstance(harness, Mapping) else {"names": harnesses}
             )
             harness_spec["names"] = harnesses
             extra_metadata["cli_harness"] = rl_harness.build_cli_harness_metadata(
@@ -938,7 +942,7 @@ def _hosted_counts(evaluation: RlEvaluation) -> Counts:
             value,
             code,
             task_key=task_key,
-            harness=reported_h or assigned_h,
+            harness=assigned_h or reported_h,
             tool_calls=tool_calls,
         )
     if played or not live:
@@ -1166,7 +1170,9 @@ def _in_flight_of(evaluation: RlEvaluation) -> tuple[int, int]:
     return by_state.get("running", 0), by_state.get("pending", 0)
 
 
-def _mean_reward(evaluation: RlEvaluation, counts: Counts, *, rated: bool) -> float | None:
+def _mean_reward(
+    evaluation: RlEvaluation, counts: Counts, *, rated: bool
+) -> float | None:
     if not rated or counts.graded <= 0:
         return None
     if evaluation.mode == POLICY_ONLY:

@@ -87,9 +87,7 @@ DEFAULT_PROMPT = (
     "You are an agent helping a customer. Use the tools to act. {speech_line}"
     "When the conversation is over, call {terminal}."
 )
-CORPUS_SYSTEM_PROMPT = (
-    "Follow the task instructions carefully and provide your final answer directly."
-)
+CORPUS_SYSTEM_PROMPT = "Follow the instructions in the prompt carefully and provide your final answer directly."
 CHECKPOINT_VISION_UNSUPPORTED = "checkpoint_vision_unsupported"
 MAX_RETAINED_SCREENSHOTS = 3
 _EARLIER_SCREENSHOT_PLACEHOLDER = "[earlier screenshot omitted]"
@@ -99,6 +97,45 @@ _PROBE_PNG_DATA_URI = (
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
 )
 _AUDIO_MARKER_RE = re.compile(r"^\s*\[audio clip,[^\]]*\]\s*$")
+
+# Verbatim parity with alk/src/fi/alk/trainer_adapters/_core.py:clean_speech_text.
+_REASONING_TAGS = ("think", "thought", "reasoning", "scratchpad", "reflection")
+_TOOL_TAGS = ("tool_call", "function_call", "invoke")
+_REASONING_PATTERNS = tuple(
+    (
+        f"</{tag}>",
+        re.compile(rf"<{tag}(?:\s[^>]*)?>.*?</{tag}>", re.IGNORECASE | re.DOTALL),
+        re.compile(rf"^.*?</{tag}>", re.IGNORECASE | re.DOTALL),
+        re.compile(rf"<{tag}(?:\s[^>]*)?>.*$", re.IGNORECASE | re.DOTALL),
+    )
+    for tag in _REASONING_TAGS
+)
+_TOOL_PATTERNS = tuple(
+    (
+        re.compile(rf"<{tag}(?:\s[^>]*)?>.*?</{tag}>", re.IGNORECASE | re.DOTALL),
+        re.compile(rf"<{tag}(?:\s[^>]*)?>.*$", re.IGNORECASE | re.DOTALL),
+    )
+    for tag in _TOOL_TAGS
+)
+
+
+def clean_speech_text(text: str) -> str:
+    """Strip reasoning blocks and unparsed tool markup before forwarding plain text to ``speech_tool``.
+
+    Handles ``<think>``, ``<thought>``, ``<reasoning>``, ``<scratchpad>``, ``<reflection>``, ``<tool_call>``,
+    ``<function_call>``, and ``<invoke>`` blocks (including unclosed or leading-close fragments). When a plain-text
+    turn contains only reasoning/tool markup, the returned string is empty and the adapter ends the episode.
+    """
+    cleaned = text
+    for close_tag, full_re, leading_re, unclosed_re in _REASONING_PATTERNS:
+        cleaned = full_re.sub("", cleaned)
+        if close_tag in cleaned.lower():
+            cleaned = leading_re.sub("", cleaned)
+        cleaned = unclosed_re.sub("", cleaned)
+    for full_re, unclosed_re in _TOOL_PATTERNS:
+        cleaned = full_re.sub("", cleaned)
+        cleaned = unclosed_re.sub("", cleaned)
+    return cleaned.strip()
 
 
 class _Wait(Exception):
@@ -677,8 +714,9 @@ def _block_to_media_part(block: dict[str, Any]) -> dict[str, Any] | None:
             url = raw_data
         else:
             mime = (
-                str(block.get("mimeType") or block.get("mime_type") or "image/png")
-                .strip()
+                str(
+                    block.get("mimeType") or block.get("mime_type") or "image/png"
+                ).strip()
                 or "image/png"
             )
             url = f"data:{mime};base64,{raw_data}"
@@ -761,25 +799,23 @@ def _trim_screenshot_history(
     *,
     max_screenshots: int = MAX_RETAINED_SCREENSHOTS,
 ) -> list[dict[str, Any]]:
-    """Keep the target image (first image in the initial prompt) and the last
-    ``max_screenshots`` screenshots, replacing older screenshots with a short text placeholder."""
+    """Keep all initial prompt images (message 1) and the last ``max_screenshots``
+    subsequent screenshots, replacing older screenshots with a short text placeholder."""
     image_positions: list[tuple[int, int]] = []
-    pinned_target: tuple[int, int] | None = None
     for msg_idx, msg in enumerate(messages):
-        if msg.get("role") != "user":
+        if msg.get("role") != "user" or msg_idx == 1:
             continue
         content = msg.get("content")
         if not isinstance(content, list):
             continue
         for part_idx, part in enumerate(content):
             if isinstance(part, dict) and part.get("type") == "image_url":
-                if msg_idx == 1 and pinned_target is None:
-                    pinned_target = (msg_idx, part_idx)
-                else:
-                    image_positions.append((msg_idx, part_idx))
+                image_positions.append((msg_idx, part_idx))
     if len(image_positions) <= max_screenshots:
         return messages
-    drop_positions = set(image_positions[:-max_screenshots] if max_screenshots > 0 else image_positions)
+    drop_positions = set(
+        image_positions[:-max_screenshots] if max_screenshots > 0 else image_positions
+    )
     trimmed: list[dict[str, Any]] = []
     for msg_idx, msg in enumerate(messages):
         content = msg.get("content")
@@ -800,9 +836,15 @@ def _is_screen_environment(playable: rl_sessions.Playable) -> bool:
     """True when the playable runs a visual screen/browser/desktop surface requiring vision."""
     if playable.lock is not None:
         from simulate.services.browser_surface import detect_surface_kind
+        from simulate.services.hosted_harness import authored_contract_data
 
-        payload = getattr(playable.lock.environment, "payload", None)
-        if detect_surface_kind(payload) in ("browser", "desktop"):
+        environment = playable.lock.environment
+        payload = getattr(environment, "payload", None)
+        contract = authored_contract_data(environment)
+        if detect_surface_kind(payload, contract=contract, is_payload=True) in (
+            "browser",
+            "desktop",
+        ):
             return True
     env_rel = getattr(playable, "environment_release", None)
     manifest = getattr(env_rel, "manifest", None) if env_rel is not None else None
@@ -1426,9 +1468,11 @@ def _play(
                         messages.append({"role": "user", "content": reply_text})
                     continue
                 if terminal_arg is not None:
-                    answer = episode.call(terminal, {terminal_arg: text.strip()})
-                    if _finished(answer):
-                        finished = True
+                    cleaned = clean_speech_text(text)
+                    answer = episode.call(terminal, {terminal_arg: cleaned})
+                    if not _finished(answer):
+                        raise _PlatformFault("terminal_not_finished")
+                    finished = True
                     break
                 break
             turn_media_parts: list[dict[str, Any]] = []
@@ -1498,6 +1542,7 @@ __all__ = [
     "CORPUS_SYSTEM_PROMPT",
     "advance",
     "begin",
+    "clean_speech_text",
     "counts",
     "play_trial",
     "stop_reason_of",

@@ -57,7 +57,12 @@ class _FakeCorpusRoster(Mapping[str, str]):
 def test_playable_standard_and_corpus_rosters() -> None:
     standard = Playable(
         lock=None,
-        roster={"b": TaskSplit.TRAIN, "a": TaskSplit.TRAIN, "t1": TaskSplit.TEST, "u1": TaskSplit.TRAIN},
+        roster={
+            "b": TaskSplit.TRAIN,
+            "a": TaskSplit.TRAIN,
+            "t1": TaskSplit.TEST,
+            "u1": TaskSplit.TRAIN,
+        },
         environment_release=None,
         suite_release=None,
         unserved={"u1": "excluded"},
@@ -85,7 +90,9 @@ def test_playable_standard_and_corpus_rosters() -> None:
 
 
 @pytest.mark.django_db
-def test_harness_corpus_source_license_and_soft_delete_constraints(organization) -> None:
+def test_harness_corpus_source_license_and_soft_delete_constraints(
+    organization,
+) -> None:
     env_rel = HarnessEnvironmentRelease.objects.create(
         name="fleurs_asr",
         digest="a" * 64,

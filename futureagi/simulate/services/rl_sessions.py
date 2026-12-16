@@ -316,9 +316,7 @@ def _world_runtime_of(suite: Any, environment: Any = None) -> str:
         if isinstance(projected, str) and projected.strip():
             return projected.strip()
         deferred = (
-            obj.get_deferred_fields()
-            if hasattr(obj, "get_deferred_fields")
-            else set()
+            obj.get_deferred_fields() if hasattr(obj, "get_deferred_fields") else set()
         )
         if "manifest" in deferred:
             continue
@@ -733,11 +731,24 @@ def ready_suites(
         )
         .order_by("-created_at")
     )
+    from simulate.services import rl_corpora
+
     for suite in suites:
         if not include_withheld and is_ready_withheld(suite):
             continue
-        playable = Playable.of_release(suite)
-        counts = playable.split_counts()
+        try:
+            if rl_corpora.is_corpus_suite(suite):
+                rl_corpora.require_corpus_source(suite, None)
+            playable = Playable.of_release(suite)
+            counts = playable.split_counts()
+        except (HostedHarnessError, ValueError, TypeError, KeyError) as exc:
+            logger.warning(
+                "skipping_malformed_or_disallowed_ready_suite",
+                suite_id=str(getattr(suite, "id", "")),
+                suite_name=str(getattr(suite, "name", "")),
+                error=str(exc),
+            )
+            continue
         has_train_or_eval_only = (
             counts.get(TaskSplit.TRAIN, 0) > 0 or playable.evaluation_only
         )
@@ -3659,20 +3670,6 @@ def _extract_media_digests(
     return media
 
 
-def _extract_prompt_blocks(body: bytes) -> list[Any]:
-    if not body:
-        return []
-    try:
-        parsed = json.loads(body.decode("utf-8", "replace"))
-    except ValueError:
-        return []
-    if isinstance(parsed, list):
-        return parsed
-    if isinstance(parsed, Mapping) and isinstance(parsed.get("blocks"), list):
-        return parsed["blocks"]
-    return []
-
-
 def _extract_prompt_text(body: bytes) -> str:
     """Extract the customer's opening message from a /prompt response body."""
     if not body:
@@ -3702,35 +3699,15 @@ def _extract_prompt_text(body: bytes) -> str:
 
 
 def record_prompt(session_id, response_body: bytes) -> None:
-    """Store the opening message (and digest-only media metadata) once per session."""
+    """Store the opening message once per session."""
     text = _extract_prompt_text(response_body)
-    media = _extract_media_digests(_extract_prompt_blocks(response_body))
-    if not text and not media:
+    if not text:
         return
     if len(text) > _SPEECH_TEXT_CHARS:
         text = text[:_SPEECH_TEXT_CHARS] + "…"
-    if not media:
-        RlSession.no_workspace_objects.filter(id=session_id, first_message="").update(
-            first_message=text
-        )
-        return
-    with transaction.atomic():
-        session = (
-            RlSession.no_workspace_objects.select_for_update(of=("self",))
-            .filter(id=session_id)
-            .first()
-        )
-        if session is None:
-            return
-        updates: dict[str, Any] = {}
-        if text and not session.first_message:
-            updates["first_message"] = text
-        release = dict(session.release or {})
-        if "prompt_media" not in release:
-            release["prompt_media"] = media
-            updates["release"] = release
-        if updates:
-            RlSession.no_workspace_objects.filter(id=session_id).update(**updates)
+    RlSession.no_workspace_objects.filter(id=session_id, first_message="").update(
+        first_message=text
+    )
 
 
 def _enqueue_episode_log(session_id) -> None:

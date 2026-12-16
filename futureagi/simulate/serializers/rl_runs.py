@@ -46,7 +46,9 @@ class RlHarnessSerializer(serializers.Serializer):
 
     def validate_names(self, value):
         if len(value) != len(set(value)):
-            raise serializers.ValidationError("harness.names must not contain duplicates.")
+            raise serializers.ValidationError(
+                "harness.names must not contain duplicates."
+            )
         return value
 
     def to_internal_value(self, data):

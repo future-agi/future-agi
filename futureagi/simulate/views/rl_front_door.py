@@ -14,11 +14,10 @@ import json
 from urllib.parse import urlencode
 
 import structlog
-from django.conf import settings
 from django.http import HttpResponse, JsonResponse
 from rest_framework.exceptions import AuthenticationFailed, NotAuthenticated
 from rest_framework.negotiation import BaseContentNegotiation
-from rest_framework.parsers import JSONParser, MultiPartParser
+from rest_framework.parsers import MultiPartParser
 from rest_framework.permissions import BasePermission, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -30,6 +29,10 @@ from simulate.selectors import rl_ready
 from simulate.serializers.rl_access import (
     RlAccessErrorSerializer,
     RlAccessResponseSerializer,
+)
+from simulate.serializers.rl_corpora import (
+    HarnessCorpusRegisterRequestSerializer,
+    HarnessCorpusRegisterResponseSerializer,
 )
 from simulate.serializers.rl_evaluations import (
     RlEvaluationRequestSerializer,
@@ -57,6 +60,7 @@ from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.sandbox_relay import request_body
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import EmptyRequestSerializer
+from tfc.utils.drf_hardening import SafeJSONParser
 from tfc.utils.errors import format_validation_error
 
 logger = structlog.get_logger(__name__)
@@ -198,9 +202,7 @@ class TasksView(_OrsView):
                 "use /task_groups and /task or /task_range instead.",
                 status_code=400,
             )
-        return JsonResponse(
-            {"tasks": list(train), "env_name": playable.public_name}
-        )
+        return JsonResponse({"tasks": list(train), "env_name": playable.public_name})
 
 
 class NumTasksView(_OrsView):
@@ -765,34 +767,6 @@ class ReadyRlAccessView(_RlAccessScreenView):
         )
 
 
-def _parse_json_field(raw, field_name: str):
-    if raw in (None, ""):
-        return None
-    if isinstance(raw, dict):
-        return raw
-    if isinstance(raw, str):
-        try:
-            parsed = json.loads(raw)
-        except ValueError as exc:
-            raise HostedHarnessError(
-                "invalid_json",
-                f"{field_name} must be valid JSON.",
-                status_code=400,
-            ) from exc
-        if not isinstance(parsed, dict):
-            raise HostedHarnessError(
-                "invalid_json",
-                f"{field_name} must be a JSON object.",
-                status_code=400,
-            )
-        return parsed
-    raise HostedHarnessError(
-        "invalid_json",
-        f"{field_name} must be a JSON object.",
-        status_code=400,
-    )
-
-
 class HarnessCorporaView(_RlAccessScreenView):
     """Register a customer's BYO corpus release + bucket source (gated on RL_BYO_CORPORA).
 
@@ -800,32 +774,58 @@ class HarnessCorporaView(_RlAccessScreenView):
     attributable to a person.
     """
 
-    swagger_schema = None
-    parser_classes = [MultiPartParser, JSONParser]
+    parser_classes = [MultiPartParser, SafeJSONParser]
 
+    def check_permissions(self, request):
+        super().check_permissions(request)
+        rl_corpora.require_byo_registration_allowed(
+            user=request.user,
+            api_key=getattr(request, "org_api_key", None),
+        )
+
+    @validated_request(
+        request_serializer=HarnessCorpusRegisterRequestSerializer,
+        responses={
+            201: HarnessCorpusRegisterResponseSerializer,
+            400: RlAccessErrorSerializer,
+            403: RlAccessErrorSerializer,
+            404: RlAccessErrorSerializer,
+            409: RlAccessErrorSerializer,
+        },
+        validation_error_response=_run_refused,
+    )
     def post(self, request):
-        if not getattr(settings, "RL_BYO_CORPORA", False):
-            raise HostedHarnessError(
-                "byo_corpora_disabled",
-                "BYO corpus registration is not enabled.",
-                status_code=404,
-            )
-        if getattr(request, "org_api_key", None) is not None:
-            raise HostedHarnessError(
-                "user_session_required",
-                "A signed-in user is required to register a BYO corpus and accept its license; "
-                "API keys are not accepted.",
-                status_code=403,
-            )
-        uploaded = request.FILES.get("archive")
+        data = request.validated_data
+        uploaded = data.get("archive") or request.FILES.get("archive")
+        max_bytes = rl_corpora.MAX_BYO_ARCHIVE_BYTES
         if uploaded is not None:
-            archive_bytes = uploaded.read()
+            uploaded_size = getattr(uploaded, "size", None)
+            if uploaded_size is not None and uploaded_size > max_bytes:
+                raise HostedHarnessError(
+                    "release_invalid",
+                    f"corpus archive exceeds {max_bytes} bytes",
+                    status_code=400,
+                )
+            archive_bytes = uploaded.read(max_bytes + 1)
+            if len(archive_bytes) > max_bytes:
+                raise HostedHarnessError(
+                    "release_invalid",
+                    f"corpus archive exceeds {max_bytes} bytes",
+                    status_code=400,
+                )
         else:
-            raw_b64 = request.data.get("archive_b64")
+            raw_b64 = data.get("archive_b64") or ""
             if not isinstance(raw_b64, str) or not raw_b64:
                 raise HostedHarnessError(
                     "archive_missing",
                     "Upload a sealed corpus archive file ('archive') or base64 'archive_b64'.",
+                    status_code=400,
+                )
+            max_b64_len = ((max_bytes + 2) // 3) * 4 + 4
+            if len(raw_b64) > max_b64_len:
+                raise HostedHarnessError(
+                    "release_invalid",
+                    f"corpus archive exceeds {max_bytes} bytes",
                     status_code=400,
                 )
             try:
@@ -837,23 +837,19 @@ class HarnessCorporaView(_RlAccessScreenView):
                     status_code=400,
                 ) from exc
 
-        credentials = _parse_json_field(request.data.get("credentials"), "credentials")
-        license_ack = _parse_json_field(
-            request.data.get("license_acknowledgement"), "license_acknowledgement"
-        )
         organization = rl_sessions.request_organization(request)
         environment, suite, source = rl_corpora.register_byo_corpus(
             organization=organization,
             user=request.user,
             api_key=getattr(request, "org_api_key", None),
             archive_bytes=archive_bytes,
-            provider=str(request.data.get("provider") or ""),
-            bucket=str(request.data.get("bucket") or ""),
-            endpoint=str(request.data.get("endpoint") or ""),
-            region=str(request.data.get("region") or ""),
-            prefix=str(request.data.get("prefix") or ""),
-            credentials=credentials,
-            license_acknowledgement=license_ack,
+            provider=data["provider"],
+            bucket=data["bucket"],
+            endpoint=data.get("endpoint") or "",
+            region=data.get("region") or "",
+            prefix=data.get("prefix") or "",
+            credentials=data.get("credentials"),
+            license_acknowledgement=data.get("license_acknowledgement"),
         )
         return Response(
             {

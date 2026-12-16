@@ -47,7 +47,9 @@ class Command(BaseCommand):
 
         if bundle_dir is not None:
             if env_dir is not None or suite_dir is not None:
-                raise CommandError("pass either --dir or --environment/--suite, not both")
+                raise CommandError(
+                    "pass either --dir or --environment/--suite, not both"
+                )
             env_dir = bundle_dir / "environment"
             suite_dir = bundle_dir / "suite"
         elif env_dir is None or suite_dir is None:
@@ -59,7 +61,9 @@ class Command(BaseCommand):
         try:
             suite_manifest = json.loads(suite_manifest_path.read_text(encoding="utf-8"))
         except (OSError, ValueError) as exc:
-            raise CommandError(f"release_invalid: could not parse suite.json: {exc}") from exc
+            raise CommandError(
+                f"release_invalid: could not parse suite.json: {exc}"
+            ) from exc
         if not is_corpus_manifest(suite_manifest):
             raise CommandError(
                 "not_a_corpus_release: suite.json must declare source='corpus'"

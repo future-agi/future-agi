@@ -41,7 +41,7 @@ from rest_framework.test import APIRequestFactory, force_authenticate
 from simulate.management.commands.register_harness_release import (
     BENCHMARK_PROOF_ENGINES as CMD_BENCHMARK_PROOF_ENGINES,
 )
-from simulate.models import RlSession
+from simulate.models import HarnessEnvironmentRelease, RlSession
 from simulate.models.harness_versioning import TaskSplit
 from simulate.services import (
     harness_release_locks,
@@ -143,9 +143,7 @@ def _make_sealed_bench_suite(
         "name": name,
         "environment": {"digest": env_digest},
         "world_runtime": world_runtime,
-        "scenarios": [
-            {"key": "task_1", "origin": "base", "path": "scenarios/task_1"}
-        ],
+        "scenarios": [{"key": "task_1", "origin": "base", "path": "scenarios/task_1"}],
     }
     return _write_sealed_manifest(root, "suite.json", manifest)
 
@@ -182,7 +180,9 @@ def _make_sealed_corpus_suite(
             {
                 "group": 0,
                 "first": 0,
-                "count": shard_count_override if shard_count_override is not None else 20,
+                "count": shard_count_override
+                if shard_count_override is not None
+                else 20,
                 "path": "shards/train_0.sqlite.gz",
                 "size": 1024,
                 "sha256": "1" * 64,
@@ -299,7 +299,10 @@ def test_corpus_roster_matches_shared_vectors() -> None:
 
     assert isinstance(roster, rl_sessions._CorpusRosterProtocol)
     assert len(roster.train()) == vectors["expected_counts"]["train"]
-    assert len(roster.split_handles("validation")) == vectors["expected_counts"]["validation"]
+    assert (
+        len(roster.split_handles("validation"))
+        == vectors["expected_counts"]["validation"]
+    )
     assert len(roster.split_handles("test")) == vectors["expected_counts"]["test"]
     assert roster.counts() == {
         TaskSplit.TRAIN: vectors["expected_counts"]["train"],
@@ -348,10 +351,17 @@ def test_corpus_roster_matches_shared_vectors() -> None:
 
 def test_corpus_roster_handles_12m_scale_lazily() -> None:
     groups = [
-        {"key": f"lang_{i}.ocr", "split": "train", "labels": {"lang": f"lang_{i}"}, "count": 1_000_000}
+        {
+            "key": f"lang_{i}.ocr",
+            "split": "train",
+            "labels": {"lang": f"lang_{i}"},
+            "count": 1_000_000,
+        }
         for i in range(12)
     ]
-    groups.append({"key": "eval.ocr", "split": "test", "labels": {"lang": "en"}, "count": 200_000})
+    groups.append(
+        {"key": "eval.ocr", "split": "test", "labels": {"lang": "en"}, "count": 200_000}
+    )
     roster = rl_corpora.CorpusRoster(
         snapshot="abcdef012345" + "9" * 52,
         groups=groups,
@@ -371,9 +381,14 @@ def test_corpus_roster_handles_12m_scale_lazily() -> None:
 
 
 def test_fixtures_contain_zero_non_commercial_or_forbidden_corpus_samples() -> None:
-    content = VECTORS_PATH.read_text(encoding="utf-8").lower()
-    assert "nayana" not in content
-    assert "cc-by-nc" not in content
+    simulate_root = Path(__file__).resolve().parent.parent
+    scanned = sorted(simulate_root.rglob("*.json"))
+    assert VECTORS_PATH in scanned
+    assert len(scanned) >= 2
+    for path in scanned:
+        content = path.read_text(encoding="utf-8", errors="ignore").lower()
+        assert "nayana" not in content, f"Forbidden sample reference in {path}"
+        assert "cc-by-nc" not in content, f"Non-commercial license found in {path}"
 
 
 # --- 2. Playable bench & corpus + _release_archives tests --------------------------------
@@ -404,13 +419,17 @@ def test_playable_bench_and_release_archives_staging() -> None:
     assert playable.train_tasks() == ["task_a"]
     assert playable.test_tasks() == ["task_b"]
 
-    with patch("simulate.services.harness_releases._download", side_effect=[b"ENV", b"SUITE"]):
+    with patch(
+        "simulate.services.harness_releases._download", side_effect=[b"ENV", b"SUITE"]
+    ):
         archives = rl_sessions._release_archives(playable)
     assert archives == [
         ("environment_release.tar.gz", b"ENV"),
         ("suite_release.tar.gz", b"SUITE"),
     ]
-    with patch("simulate.services.harness_releases._download", side_effect=[b"ENV", b"SUITE"]):
+    with patch(
+        "simulate.services.harness_releases._download", side_effect=[b"ENV", b"SUITE"]
+    ):
         staged = rl_sessions._staged_archives(playable)
     assert staged == [
         ("environment_release.tar.gz", "", b"ENV"),
@@ -439,7 +458,9 @@ def test_playable_bench_and_release_archives_staging() -> None:
     std_playable = rl_sessions.Playable.of_release(std_suite)
     assert std_playable.is_bench is False
     assert std_playable.world_runtime == ""
-    with patch("simulate.services.harness_releases._download", side_effect=[b"E2", b"S2"]):
+    with patch(
+        "simulate.services.harness_releases._download", side_effect=[b"E2", b"S2"]
+    ):
         assert rl_sessions._staged_archives(std_playable) == [
             ("environment", "environment", b"E2"),
             ("suite", "suite", b"S2"),
@@ -499,6 +520,89 @@ def test_checked_suite_bench_parity_proof_allowlist(tmp_path: Path) -> None:
         )
     assert exc_info.value.code == "suite_runtime_unproved"
 
+    # P2-1: public_benchmark with world_runtime MUST still require fixture_digest
+    pb_bench_dir = tmp_path / "suite_pb_no_digest"
+    pb_bench_dir.mkdir(parents=True, exist_ok=True)
+    scen_dir = pb_bench_dir / "scenarios" / "task_1"
+    scen_dir.mkdir(parents=True, exist_ok=True)
+    (scen_dir / "scenario.json").write_text('{"use_case": "coding"}', encoding="utf-8")
+    (pb_bench_dir / "proofs.json").write_text(
+        json.dumps(
+            {
+                "parity_proof": {
+                    "engine": "bench_oracle_nop_contrast",
+                    "parity_matched": True,
+                    "known_failure_matched": True,
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    (pb_bench_dir / "provision.json").write_text(
+        json.dumps({"personas": [{"scenario_key": "task_1"}]}), encoding="utf-8"
+    )
+    _write_sealed_manifest(
+        pb_bench_dir,
+        "suite.json",
+        {
+            "schema_version": harness_releases.SUITE_RELEASE_SCHEMA,
+            "name": "pb_bench_no_digest",
+            "source": "public_benchmark",
+            "environment": {"digest": env_manifest["digest"]},
+            "world_runtime": "harbor_bundle_world",
+            "scenarios": [
+                {"key": "task_1", "origin": "base", "path": "scenarios/task_1"}
+            ],
+        },
+    )
+    with pytest.raises(HostedHarnessError) as exc_info:
+        harness_releases._checked_suite(
+            pb_bench_dir, env_manifest["digest"], environment_manifest=env_manifest
+        )
+    assert exc_info.value.code == "suite_runtime_unproved"
+
+    # P2-1: non-bench public_benchmark only accepts engine == "benchmark_grader"
+    plain_env = _make_sealed_env(tmp_path / "plain_env", name="plain_pb")
+    pb_non_bench_dir = tmp_path / "suite_pb_non_bench"
+    pb_non_bench_dir.mkdir(parents=True, exist_ok=True)
+    scen_dir2 = pb_non_bench_dir / "scenarios" / "task_1"
+    scen_dir2.mkdir(parents=True, exist_ok=True)
+    (scen_dir2 / "scenario.json").write_text('{"use_case": "coding"}', encoding="utf-8")
+    (pb_non_bench_dir / "proofs.json").write_text(
+        json.dumps(
+            {
+                "parity_proof": {
+                    "engine": "bench_oracle_nop_contrast",
+                    "parity_matched": True,
+                    "known_failure_matched": True,
+                    "fixture_digest": "sha256:" + "a" * 64,
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    (pb_non_bench_dir / "provision.json").write_text(
+        json.dumps({"personas": [{"scenario_key": "task_1"}]}), encoding="utf-8"
+    )
+    _write_sealed_manifest(
+        pb_non_bench_dir,
+        "suite.json",
+        {
+            "schema_version": harness_releases.SUITE_RELEASE_SCHEMA,
+            "name": "pb_non_bench",
+            "source": "public_benchmark",
+            "environment": {"digest": plain_env["digest"]},
+            "scenarios": [
+                {"key": "task_1", "origin": "base", "path": "scenarios/task_1"}
+            ],
+        },
+    )
+    with pytest.raises(HostedHarnessError) as exc_info:
+        harness_releases._checked_suite(
+            pb_non_bench_dir, plain_env["digest"], environment_manifest=plain_env
+        )
+    assert exc_info.value.code == "suite_runtime_unproved"
+
 
 def test_checked_suite_corpus_license_and_proof_gates(tmp_path: Path) -> None:
     env_manifest = _make_sealed_env(tmp_path / "env", name="synthetic_asr")
@@ -506,10 +610,16 @@ def test_checked_suite_corpus_license_and_proof_gates(tmp_path: Path) -> None:
     # Commercial Apache-2.0 system corpus passes
     ok_dir = tmp_path / "corpus_ok"
     _make_sealed_corpus_suite(
-        ok_dir, env_digest=env_manifest["digest"], spdx="Apache-2.0", commercial_use=True
+        ok_dir,
+        env_digest=env_manifest["digest"],
+        spdx="Apache-2.0",
+        commercial_use=True,
     )
     suite, personas = harness_releases._checked_suite(
-        ok_dir, env_manifest["digest"], environment_manifest=env_manifest, organization=None
+        ok_dir,
+        env_manifest["digest"],
+        environment_manifest=env_manifest,
+        organization=None,
     )
     assert suite["source"] == "corpus"
     assert personas == []
@@ -517,12 +627,18 @@ def test_checked_suite_corpus_license_and_proof_gates(tmp_path: Path) -> None:
     # CC-BY-NC-4.0 MUST be refused for system release (no flag overrides!)
     nc_dir = tmp_path / "corpus_nc"
     _make_sealed_corpus_suite(
-        nc_dir, env_digest=env_manifest["digest"], spdx="CC-BY-NC-4.0", commercial_use=False
+        nc_dir,
+        env_digest=env_manifest["digest"],
+        spdx="CC-BY-NC-4.0",
+        commercial_use=False,
     )
     with override_settings(RL_BYO_CORPORA=True):
         with pytest.raises(HostedHarnessError) as exc_info:
             harness_releases._checked_suite(
-                nc_dir, env_manifest["digest"], environment_manifest=env_manifest, organization=None
+                nc_dir,
+                env_manifest["digest"],
+                environment_manifest=env_manifest,
+                organization=None,
             )
     assert exc_info.value.code == "corpus_license_not_hostable"
 
@@ -533,7 +649,10 @@ def test_checked_suite_corpus_license_and_proof_gates(tmp_path: Path) -> None:
     )
     with pytest.raises(HostedHarnessError) as exc_info:
         harness_releases._checked_suite(
-            overlap_dir, env_manifest["digest"], environment_manifest=env_manifest, organization=None
+            overlap_dir,
+            env_manifest["digest"],
+            environment_manifest=env_manifest,
+            organization=None,
         )
     assert exc_info.value.code == "suite_runtime_unproved"
 
@@ -544,7 +663,10 @@ def test_checked_suite_corpus_license_and_proof_gates(tmp_path: Path) -> None:
     )
     with pytest.raises(HostedHarnessError) as exc_info:
         harness_releases._checked_suite(
-            blind_fail_dir, env_manifest["digest"], environment_manifest=env_manifest, organization=None
+            blind_fail_dir,
+            env_manifest["digest"],
+            environment_manifest=env_manifest,
+            organization=None,
         )
     assert exc_info.value.code == "suite_runtime_unproved"
 
@@ -555,7 +677,10 @@ def test_checked_suite_corpus_license_and_proof_gates(tmp_path: Path) -> None:
     )
     with pytest.raises(HostedHarnessError) as exc_info:
         harness_releases._checked_suite(
-            shard_mismatch_dir, env_manifest["digest"], environment_manifest=env_manifest, organization=None
+            shard_mismatch_dir,
+            env_manifest["digest"],
+            environment_manifest=env_manifest,
+            organization=None,
         )
     assert exc_info.value.code == "release_invalid"
 
@@ -567,7 +692,12 @@ def test_tasks_and_task_range_cap_and_task_groups_view() -> None:
     big_roster = rl_corpora.CorpusRoster(
         snapshot="6c5e1f3ffdaf" + "0" * 52,
         groups=[
-            {"key": "en.asr", "split": "train", "labels": {"lang": "en"}, "count": 15_000},
+            {
+                "key": "en.asr",
+                "split": "train",
+                "labels": {"lang": "en"},
+                "count": 15_000,
+            },
             {"key": "en.asr", "split": "test", "labels": {"lang": "en"}, "count": 50},
         ],
         blind=["6c5e1f3ffdaf.test.en.asr.0"],
@@ -575,7 +705,9 @@ def test_tasks_and_task_range_cap_and_task_groups_view() -> None:
     playable = rl_sessions.Playable(
         lock=None,
         roster=big_roster,
-        environment_release=SimpleNamespace(name="big_asr", digest="sha256:" + "a" * 64),
+        environment_release=SimpleNamespace(
+            name="big_asr", digest="sha256:" + "a" * 64
+        ),
         suite_release=SimpleNamespace(
             name="v1",
             digest="sha256:" + "b" * 64,
@@ -589,7 +721,9 @@ def test_tasks_and_task_range_cap_and_task_groups_view() -> None:
     def _call(view_cls, method: str, path: str, data=None):
         req = getattr(factory, method)(path, data=data, format="json")
         force_authenticate(req, user=user)
-        req.org_api_key = SimpleNamespace(id="key-1", type="rl_trainer", simulation_environment_id=None)
+        req.org_api_key = SimpleNamespace(
+            id="key-1", type="rl_trainer", simulation_environment_id=None
+        )
         with patch("simulate.views.rl_front_door._playable", return_value=playable):
             return view_cls.as_view()(req, env_name="big_asr@v1")
 
@@ -600,14 +734,20 @@ def test_tasks_and_task_range_cap_and_task_groups_view() -> None:
 
     # /task_range over 10,000 -> 400 split_too_large
     resp_range_big = _call(
-        TaskRangeView, "post", "/big_asr@v1/task_range", {"split": "train", "start": 0, "stop": 10_001}
+        TaskRangeView,
+        "post",
+        "/big_asr@v1/task_range",
+        {"split": "train", "start": 0, "stop": 10_001},
     )
     assert resp_range_big.status_code == 400
     assert resp_range_big.data["error"] == "split_too_large"
 
     # /task_range within cap succeeds
     resp_range_ok = _call(
-        TaskRangeView, "post", "/big_asr@v1/task_range", {"split": "train", "start": 0, "stop": 3}
+        TaskRangeView,
+        "post",
+        "/big_asr@v1/task_range",
+        {"split": "train", "start": 0, "stop": 3},
     )
     assert resp_range_ok.status_code == 200
     assert json.loads(resp_range_ok.content)["tasks"] == [
@@ -711,7 +851,16 @@ def test_read_grant_presigns_hosted_corpus_and_caps_ttl() -> None:
         "adapter_version": 1,
         "split_rule": "doc-v1",
         "groups": [{"key": "en.asr", "split": "train", "labels": {}, "count": 10}],
-        "shards": [{"group": 0, "first": 0, "count": 10, "path": "shards/s0.sqlite.gz", "size": 100, "sha256": "1" * 64}],
+        "shards": [
+            {
+                "group": 0,
+                "first": 0,
+                "count": 10,
+                "path": "shards/s0.sqlite.gz",
+                "size": 100,
+                "sha256": "1" * 64,
+            }
+        ],
         "sources": [{"path": "data/p0.parquet", "size": 200, "etag": '"e1"'}],
     }
     buf = io.BytesIO()
@@ -749,8 +898,13 @@ def test_read_grant_presigns_hosted_corpus_and_caps_ttl() -> None:
 
     with (
         override_settings(RL_CORPUS_BUCKET="private-corpora"),
-        patch("simulate.services.harness_releases._download", return_value=buf.getvalue()),
-        patch("tfc.utils.storage_client.get_presigned_object_url", side_effect=_fake_presign),
+        patch(
+            "simulate.services.harness_releases._download", return_value=buf.getvalue()
+        ),
+        patch(
+            "tfc.utils.storage_client.get_presigned_object_url",
+            side_effect=_fake_presign,
+        ),
     ):
         bundle = rl_corpora.read_grant(playable, ttl_seconds=99_999)
 
@@ -758,14 +912,18 @@ def test_read_grant_presigns_hosted_corpus_and_caps_ttl() -> None:
     assert set(bundle["grant"]["urls"]) == {"shards/s0.sqlite.gz", "data/p0.parquet"}
     assert bundle["egress_hosts"] == ["storage.example.com"]
     assert len(bundle["redact_values"]) == 2
-    assert all(ttl == timedelta(seconds=rl_corpora.MAX_GRANT_TTL_SECONDS) for ttl in seen_ttls)
+    assert all(
+        ttl == timedelta(seconds=rl_corpora.MAX_GRANT_TTL_SECONDS) for ttl in seen_ttls
+    )
 
 
 # --- 6. DB-backed tests: locks, pins, moves_truncated, BYO gate, commands ----------------
 
 
 @pytest.mark.django_db
-def test_corpus_lock_and_pin_and_composition_refusal(organization, tmp_path: Path) -> None:
+def test_corpus_lock_and_pin_and_composition_refusal(
+    organization, tmp_path: Path
+) -> None:
     env_dir = tmp_path / "env"
     suite_dir = tmp_path / "suite"
     env_manifest = _make_sealed_env(env_dir, name="synthetic_asr")
@@ -788,7 +946,9 @@ def test_corpus_lock_and_pin_and_composition_refusal(organization, tmp_path: Pat
 
     with (
         patch("simulate.services.harness_releases._upload", side_effect=_fake_upload),
-        patch("simulate.services.harness_releases._download", side_effect=_fake_download),
+        patch(
+            "simulate.services.harness_releases._download", side_effect=_fake_download
+        ),
     ):
         env_rel, suite_rel = harness_releases.register_release(
             env_dir, suite_dir, organization=None
@@ -801,7 +961,9 @@ def test_corpus_lock_and_pin_and_composition_refusal(organization, tmp_path: Pat
     assert lock.document["test"] == 5
 
     # Summary reports counts without iterating roster
-    summary = harness_releases._suite_summary(suite_rel, harness_release_locks.lock_summary(lock))
+    summary = harness_releases._suite_summary(
+        suite_rel, harness_release_locks.lock_summary(lock)
+    )
     assert summary["train_count"] == 20
     assert summary["test_count"] == 5
     assert summary["source"] == "corpus"
@@ -828,7 +990,9 @@ def test_corpus_lock_and_pin_and_composition_refusal(organization, tmp_path: Pat
 
 
 @pytest.mark.django_db
-def test_record_call_sets_moves_truncated_at_max_moves_and_records_media(organization) -> None:
+def test_record_call_sets_moves_truncated_at_max_moves_and_records_media(
+    organization,
+) -> None:
     now = datetime.now(UTC)
     session = RlSession.no_workspace_objects.create(
         organization=organization,
@@ -845,7 +1009,12 @@ def test_record_call_sets_moves_truncated_at_max_moves_and_records_media(organiz
         "output": {
             "blocks": [
                 {"type": "text", "text": "ok"},
-                {"type": "image", "mimeType": "image/png", "data": img_b64, "detail": {}},
+                {
+                    "type": "image",
+                    "mimeType": "image/png",
+                    "data": img_b64,
+                    "detail": {},
+                },
             ]
         },
     }
@@ -872,7 +1041,9 @@ def test_byo_corpus_flag_gate_acknowledgement_and_require_corpus_source(
     organization, user, tmp_path: Path
 ) -> None:
     bundle_dir = tmp_path / "byo_bundle"
-    env_manifest = _make_sealed_env(bundle_dir / "environment", name="customer_private_ocr")
+    env_manifest = _make_sealed_env(
+        bundle_dir / "environment", name="customer_private_ocr"
+    )
     _make_sealed_corpus_suite(
         bundle_dir / "suite",
         env_digest=env_manifest["digest"],
@@ -980,7 +1151,9 @@ def test_rl_ready_roster_command_refuses_corpus_by_name(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     with pytest.raises(CommandError, match="corpus release"):
-        call_command("rl_ready_roster", "--world", "fleurs_asr", "--pinned", str(pinned))
+        call_command(
+            "rl_ready_roster", "--world", "fleurs_asr", "--pinned", str(pinned)
+        )
 
 
 def test_ready_rl_access_view_uses_split_counts_without_iterating_corpus() -> None:
@@ -992,7 +1165,9 @@ def test_ready_rl_access_view_uses_split_counts_without_iterating_corpus() -> No
         ],
         blind=["6c5e1f3ffdaf.test.en.asr.0", "6c5e1f3ffdaf.test.en.asr.1"],
     )
-    env_rel = SimpleNamespace(name="synthetic_asr", digest="sha256:" + "a" * 64, manifest={})
+    env_rel = SimpleNamespace(
+        name="synthetic_asr", digest="sha256:" + "a" * 64, manifest={}
+    )
     suite_rel = SimpleNamespace(
         id="11111111-1111-1111-1111-111111111111",
         name="v1",
@@ -1033,3 +1208,286 @@ def test_ready_rl_access_view_uses_split_counts_without_iterating_corpus() -> No
     assert resp.data["train_tasks"] == 500_000
     assert resp.data["test_tasks"] == 2
     assert len(roster.train()) == 500_000
+
+
+# --- 7. Wave 2 Review Remediation Regression Tests (P1-3, P1-5, P1-6, P2-11..16) ---------
+
+
+@pytest.mark.django_db
+def test_bench_suite_registration_persists_splits_and_serves_release_roster(
+    tmp_path: Path,
+) -> None:
+    """P1-6: bench registration must persist sealed splits.json into HarnessSuiteRelease.splits
+    so Playable.of_release -> release_roster serves the sealed benchmark split."""
+    env_dir = tmp_path / "bench_env"
+    suite_dir = tmp_path / "bench_suite"
+    env_manifest = _make_sealed_env(
+        env_dir, name="tb2_world", world_runtime="harbor_bundle_world"
+    )
+    suite_dir.mkdir(parents=True, exist_ok=True)
+    (suite_dir / "proofs.json").write_text(
+        json.dumps(
+            {
+                "parity_proof": {
+                    "engine": "bench_oracle_nop_contrast",
+                    "parity_matched": True,
+                    "known_failure_matched": True,
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    (suite_dir / "splits.json").write_text(
+        json.dumps(
+            {
+                "rule": "bench-sealed-v1",
+                "splits": {
+                    "tb2_train_1": "train",
+                    "tb2_test_1": "test",
+                    "tb2_test_2": "test",
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    _write_sealed_manifest(
+        suite_dir,
+        "suite.json",
+        {
+            "schema_version": harness_releases.SUITE_RELEASE_SCHEMA,
+            "name": "tb2_v1",
+            "environment": {"digest": env_manifest["digest"]},
+            "world_runtime": "harbor_bundle_world",
+            "scenarios": [],
+        },
+    )
+
+    with patch("simulate.services.harness_releases._upload"):
+        _env_rel, suite_rel = harness_releases.register_release(
+            env_dir, suite_dir, organization=None
+        )
+
+    assert suite_rel.splits == {
+        "tb2_train_1": "train",
+        "tb2_test_1": "test",
+        "tb2_test_2": "test",
+    }
+    playable = rl_sessions.Playable.of_release(suite_rel)
+    assert playable.is_bench is True
+    assert rl_sessions.release_roster(suite_rel) == suite_rel.splits
+    assert playable.train_tasks() == ["tb2_train_1"]
+    assert playable.test_tasks() == ["tb2_test_1", "tb2_test_2"]
+
+
+@pytest.mark.django_db
+def test_record_prompt_never_writes_prompt_media_on_get(organization) -> None:
+    """P1-5: record_prompt (GET /prompt) must not write prompt_media into RlSession.release."""
+    now = datetime.now(UTC)
+    session = RlSession.no_workspace_objects.create(
+        organization=organization,
+        sandbox_token="tok-prompt",
+        last_seen_at=now,
+        expires_at=now + timedelta(minutes=15),
+        release={"environment": {"name": "demo"}},
+    )
+    img_b64 = base64.b64encode(b"png-bytes").decode("ascii")
+    image_only = json.dumps(
+        [{"type": "image", "mimeType": "image/png", "data": img_b64}]
+    ).encode()
+    rl_sessions.record_prompt(session.id, image_only)
+    session.refresh_from_db()
+    assert session.first_message == ""
+    assert session.release == {"environment": {"name": "demo"}}
+    assert "prompt_media" not in session.release
+
+    text_and_image = json.dumps(
+        [
+            {"type": "image", "mimeType": "image/png", "data": img_b64},
+            {"type": "text", "text": "Transcribe this."},
+        ]
+    ).encode()
+    rl_sessions.record_prompt(session.id, text_and_image)
+    session.refresh_from_db()
+    assert session.first_message == "Transcribe this."
+    assert "prompt_media" not in session.release
+
+
+def test_byo_ssrf_region_bypass_and_endpoint_and_probe_hardening() -> None:
+    """P1-3 + P2-12: S3 region SSRF bypass, private endpoints, and probe failures
+    must all refuse with 400 and never leak presigned URLs."""
+    # P1-3: S3 region bypass attempt ("10.0.0.5.nip.io#") MUST be refused with 400
+    for bad_region in (
+        "10.0.0.5.nip.io#",
+        "us-east-1:8080",
+        "us-east-1/evil",
+        "US-EAST-1",
+        "a" * 33,
+    ):
+        with pytest.raises(HostedHarnessError) as err:
+            rl_corpora._validate_byo_endpoint(
+                "s3", "", "cust-bucket", region=bad_region
+            )
+        assert err.value.status_code == 400
+        assert err.value.code == "corpus_region_invalid"
+
+    # Private IP endpoint refused with 400
+    with pytest.raises(HostedHarnessError) as err:
+        rl_corpora._validate_byo_endpoint(
+            "s3", "http://127.0.0.1:9000", "cust-bucket", region="us-east-1"
+        )
+    assert err.value.status_code == 400
+    assert err.value.code == "corpus_endpoint_invalid"
+
+    # MinIO without endpoint refused with 400
+    with pytest.raises(HostedHarnessError) as err:
+        rl_corpora._validate_byo_endpoint(
+            "minio", "", "cust-bucket", region="us-east-1"
+        )
+    assert err.value.status_code == 400
+    assert err.value.code == "corpus_endpoint_invalid"
+
+    # HF off-domain endpoint refused with 400
+    with pytest.raises(HostedHarnessError) as err:
+        rl_corpora._validate_byo_endpoint(
+            "hf", "https://evil.example.com/ds", "org/ds", region=""
+        )
+    assert err.value.status_code == 400
+    assert err.value.code == "corpus_endpoint_invalid"
+
+    # Probe network/SSRF/oversize errors convert to 400 WITHOUT leaking presigned URL
+    secret_presigned = (
+        "https://s3.us-east-1.amazonaws.com/b/k?X-Amz-Signature=TOPSECRET"
+    )
+    with patch.object(
+        rl_corpora,
+        "safe_fetch",
+        side_effect=rl_corpora.SsrfBlocked(f"blocked {secret_presigned}"),
+    ):
+        with pytest.raises(HostedHarnessError) as err:
+            rl_corpora._probe_fetch(secret_presigned)
+        assert err.value.status_code == 400
+        assert "TOPSECRET" not in err.value.message
+
+    with patch.object(
+        rl_corpora,
+        "safe_fetch",
+        side_effect=rl_corpora.BodyTooLarge("too big"),
+    ):
+        with pytest.raises(HostedHarnessError) as err:
+            rl_corpora._probe_fetch(secret_presigned)
+        assert err.value.status_code == 400
+        assert err.value.code == "corpus_source_probe_failed"
+        assert "TOPSECRET" not in err.value.message
+
+
+def test_corpus_license_fail_closed_nc_variants_and_shard_cap() -> None:
+    """P2-11, P2-13, P2-14: missing system license fails closed, case-insensitive NC
+    patterns refused, and > MAX_CORPUS_SHARDS refused."""
+    # P2-11: system corpus missing license block fails closed with 403
+    no_license_suite = SimpleNamespace(
+        name="broken_system_corpus",
+        organization_id=None,
+        deleted=False,
+        environment=SimpleNamespace(deleted=False),
+        manifest={"source": "corpus", "corpus": {"snapshot": "a" * 64}},
+    )
+    with pytest.raises(HostedHarnessError) as err:
+        rl_corpora.require_corpus_source(no_license_suite, None)
+    assert err.value.status_code == 403
+    assert err.value.code == "corpus_license_not_hostable"
+
+    # P2-14: case-insensitive NC variants cannot claim commercial_use=True
+    for nc_spdx in ("cc-by-nc-4.0", "CC-BY-NC-SA-4.0", "CC-BY-NC-ND-3.0", "Custom-NC"):
+        assert rl_corpora.is_non_commercial_spdx(nc_spdx) is True
+        with pytest.raises(HostedHarnessError) as err:
+            rl_corpora.validate_corpus_license(
+                {
+                    "spdx": nc_spdx,
+                    "commercial_use": True,
+                    "text_sha256": "a" * 64,
+                },
+                is_system_release=False,
+                suite_name="test_nc",
+            )
+        assert err.value.code == "corpus_license_invalid"
+
+    # P2-13: > MAX_CORPUS_SHARDS refused in _collect_grant_paths
+    too_many_shards = {
+        "sources": [{"path": "data/p0.parquet"}],
+        "shards": [
+            {"path": f"shards/s{i}.sqlite.gz"}
+            for i in range(rl_corpora.MAX_CORPUS_SHARDS + 1)
+        ],
+    }
+    with pytest.raises(HostedHarnessError) as err:
+        rl_corpora._collect_grant_paths(too_many_shards)
+    assert err.value.code == "corpus_too_many_shards"
+
+
+@pytest.mark.django_db
+def test_byo_view_refuses_api_key_nondict_json_oversized_upload_and_name_shadow(
+    organization, user, tmp_path: Path
+) -> None:
+    """P2-12, P2-14, P2-16, P2-19: HarnessCorporaView enforces user-only (403 on API key),
+    rejects non-dict JSON (400, never 500), checks upload size before .read(), and
+    blocks case-insensitive system name shadowing (409)."""
+    factory = APIRequestFactory()
+
+    # 1. API key caller refused with 403 user_session_required at view gate
+    req_key = factory.post(
+        "/simulate/api/harness-corpora/",
+        data={"provider": "s3", "bucket": "b", "archive_b64": "e30="},
+        format="json",
+    )
+    force_authenticate(req_key, user=user)
+    req_key.org_api_key = SimpleNamespace(id="key-1")
+    with override_settings(RL_BYO_CORPORA=True):
+        resp_key = HarnessCorporaView.as_view()(req_key)
+    assert resp_key.status_code == 403
+    assert resp_key.data["error"] == "user_session_required"
+
+    # 2. Non-dict JSON body refused with 400 (never AttributeError 500)
+    req_list = factory.post(
+        "/simulate/api/harness-corpora/",
+        data=json.dumps(["not", "an", "object"]),
+        content_type="application/json",
+    )
+    force_authenticate(req_list, user=user)
+    with override_settings(RL_BYO_CORPORA=True):
+        resp_list = HarnessCorporaView.as_view()(req_list)
+    assert resp_list.status_code == 400
+
+    # 3. Case-insensitive system name shadowing refused with 409
+    HarnessEnvironmentRelease.no_workspace_objects.create(
+        organization=None,
+        name="Retail",
+        digest="sha256:" + "9" * 64,
+        object_key="releases/sys_retail.tar.gz",
+        manifest={"name": "Retail"},
+        tools=[],
+        policy={},
+    )
+    bundle_dir = tmp_path / "shadow_bundle"
+    env_manifest = _make_sealed_env(bundle_dir / "environment", name="retail")
+    _make_sealed_corpus_suite(
+        bundle_dir / "suite",
+        env_digest=env_manifest["digest"],
+        name="retail_v1",
+        spdx="Apache-2.0",
+        commercial_use=True,
+        num_blind=5,
+    )
+    archive = _tar_bundle_bytes(bundle_dir)
+    with override_settings(RL_BYO_CORPORA=True):
+        with pytest.raises(HostedHarnessError) as shadow_err:
+            rl_corpora.register_byo_corpus(
+                organization=organization,
+                user=user,
+                archive_bytes=archive,
+                provider="s3",
+                bucket="cust-bucket",
+                region="us-east-1",
+                probe_fn=None,
+            )
+        assert shadow_err.value.status_code == 409
+        assert shadow_err.value.code == "corpus_name_conflicts_system"

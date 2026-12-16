@@ -2742,9 +2742,9 @@ MAX_DOCUMENT_LAYERS_BYTES = 256 * 1024
 
 def _json_byte_size(value: Any) -> int:
     return len(
-        json.dumps(value, separators=(",", ":"), ensure_ascii=False, default=str).encode(
-            "utf-8"
-        )
+        json.dumps(
+            value, separators=(",", ":"), ensure_ascii=False, default=str
+        ).encode("utf-8")
     )
 
 
@@ -2850,13 +2850,10 @@ def _ingest_hosted_visual_artifacts(
                 if "document_layers" in parsed_tl:
                     parsed_tl = dict(parsed_tl)
                     bounded_layers = _bound_document_layers(
-                        parsed_tl.get("document_layers")
+                        parsed_tl.pop("document_layers", None)
                     )
                     if bounded_layers is not None:
-                        parsed_tl["document_layers"] = bounded_layers
                         visual["document_layers"] = bounded_layers
-                    else:
-                        parsed_tl.pop("document_layers", None)
             visual["timeline"] = parsed_tl
             if isinstance(parsed_tl, dict):
                 if parsed_tl.get("surface"):

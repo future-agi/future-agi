@@ -130,7 +130,9 @@ export default function TrainingTab({ env }: TrainingTabProps) {
     environmentId,
     selectedRunRef ? { run: selectedRunRef } : undefined,
     {
-      enabled: Boolean(environmentId),
+      enabled: Boolean(
+        environmentId && !runsLoading && (runs.length === 0 || selectedRunRef),
+      ),
       refetchInterval: (query) => {
         const list = query.state.data?.results ?? [];
         return list.some((ev) => ev.state === "running" || ev.state === "pending")

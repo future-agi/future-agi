@@ -166,13 +166,21 @@ def _require_eligible(environment: HostedHarnessJob) -> None:
 
 
 def _require_harness_eligible(environment: HostedHarnessJob) -> None:
-    """Refuse a CLI-harness Path B run when the flag is off or the environment is not an
-    eligible coding benchmark (container_shell, repo_patch_swe, or harbor_bundle; never CTF)."""
+    """Refuse a CLI-harness Path B run when the flag is off, egress enforcement is disabled,
+    or the environment is not an eligible coding benchmark (container_shell, repo_patch_swe,
+    or harbor_bundle; never CTF)."""
     if not getattr(settings, "RL_CLI_HARNESS", False):
         raise _refuse(
             "cli_harness_unavailable",
             "Multi-harness Path B runs are not enabled for this deployment.",
             422,
+        )
+    if bool(getattr(settings, "ALK_HOSTED_EGRESS_UNRESTRICTED", False)):
+        raise _refuse(
+            "cli_harness_unrestricted_egress_refused",
+            "CLI harness runs require sandbox egress enforcement; disable "
+            "ALK_HOSTED_EGRESS_UNRESTRICTED.",
+            400,
         )
     from simulate.services.public_benchmarks import benchmark_release_metadata
 
@@ -451,7 +459,9 @@ def start_run(
             list(task_specs)
             if task_specs
             else sorted(
-                key for key, split_name in roster.items() if split_name == TaskSplit.TRAIN
+                key
+                for key, split_name in roster.items()
+                if split_name == TaskSplit.TRAIN
             )
         )
         harness_assignments = rl_harness.assignments(
@@ -729,9 +739,10 @@ def receipt_reward(
     )
     if cli_harness_requested and receipt.status in REWARDS:
         cli_meta = call.get("cli_harness")
-        if not isinstance(cli_meta, Mapping) or not str(
-            cli_meta.get("harness") or ""
-        ).strip():
+        if (
+            not isinstance(cli_meta, Mapping)
+            or not str(cli_meta.get("harness") or "").strip()
+        ):
             return None, HARNESS_NOT_RUN
     return reward(
         receipt.status,

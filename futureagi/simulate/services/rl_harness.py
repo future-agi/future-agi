@@ -111,9 +111,12 @@ def build_cli_harness_metadata(
     harness_spec: Mapping[str, Any],
     assignments_map: Mapping[str, Sequence[str]],
 ) -> dict[str, Any]:
-    """Build the canonical ``metadata.cli_harness`` dict stored on a hosted run."""
+    """Build the canonical ``metadata.cli_harness`` dict stored on a hosted run.
+
+    Keys match ALK's strict ``CliHarnessPlan`` schema (``extra="forbid"``) verbatim:
+    ``assignments``, ``max_calls``, ``timeout_seconds``, and ``context_tokens``.
+    """
     return {
-        "names": list(harness_spec["names"]),
         "assignments": {task: list(items) for task, items in assignments_map.items()},
         "max_calls": int(harness_spec.get("max_calls", DEFAULT_MAX_CALLS)),
         "timeout_seconds": int(

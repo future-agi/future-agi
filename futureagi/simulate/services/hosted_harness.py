@@ -92,7 +92,11 @@ def _run_seconds_per_scenario(metadata: Mapping[str, Any] | None) -> int:
     cli_harness = (metadata or {}).get("cli_harness")
     if isinstance(cli_harness, Mapping):
         raw_timeout = cli_harness.get("timeout_seconds")
-        if isinstance(raw_timeout, int) and not isinstance(raw_timeout, bool) and raw_timeout > 0:
+        if (
+            isinstance(raw_timeout, int)
+            and not isinstance(raw_timeout, bool)
+            and raw_timeout > 0
+        ):
             return max(
                 RUN_SECONDS_PER_SCENARIO,
                 raw_timeout + CLI_HARNESS_GRADING_RESERVE_SECONDS,

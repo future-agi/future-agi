@@ -652,6 +652,45 @@ def _has_bench_world_runtime(
     return False
 
 
+def _extract_bench_splits(
+    suite_dir: Path, suite: Mapping[str, Any]
+) -> dict[str, str] | None:
+    """Read and validate sealed train/test splits for a bench suite release.
+
+    Prefers ``splits.json`` in the sealed suite directory (supporting ALK's
+    ``{"rule": ..., "splits": {...}}`` envelope, ready-splits documents, and flat
+    ``{task_key: "train" | "test"}`` objects) and falls back to ``suite["splits"]``
+    when present on the manifest.
+    """
+    from simulate.models.harness_versioning import TaskSplit
+
+    raw_splits: Any = None
+    splits_path = suite_dir / "splits.json"
+    if splits_path.is_file():
+        doc = _read_object(suite_dir, "splits.json")
+        raw_splits = doc.get("splits") if "splits" in doc else doc
+    elif "splits" in suite and suite.get("splits") is not None:
+        raw_splits = suite.get("splits")
+    else:
+        return None
+
+    if not isinstance(raw_splits, Mapping) or not raw_splits:
+        raise _error(
+            "release_invalid",
+            "bench suite splits must be a non-empty mapping of task keys to train or test",
+        )
+    valid_splits = (TaskSplit.TRAIN, TaskSplit.TEST)
+    normalized: dict[str, str] = {}
+    for key, val in raw_splits.items():
+        if not isinstance(key, str) or not key.strip() or val not in valid_splits:
+            raise _error(
+                "release_invalid",
+                "bench suite splits must map non-empty task keys to train or test",
+            )
+        normalized[key] = str(val)
+    return normalized
+
+
 def _checked_suite(
     suite_dir: Path,
     environment_digest: str,
@@ -695,17 +734,21 @@ def _checked_suite(
     _check_entries(suite)
     proofs_doc = _read_object(suite_dir, "proofs.json")
     is_bench = _has_bench_world_runtime(suite, environment_manifest)
-    if is_bench or suite.get("source") == "public_benchmark":
+    is_public_benchmark = suite.get("source") == "public_benchmark"
+    if is_bench or is_public_benchmark:
         parity_proof = proofs_doc.get("parity_proof") or {}
         engine = parity_proof.get("engine")
         fixture_digest = str(parity_proof.get("fixture_digest") or "")
+        allowed_engines = (
+            BENCHMARK_PROOF_ENGINES if is_bench else frozenset({"benchmark_grader"})
+        )
         digest_ok = (
             bool(_DIGEST.fullmatch(fixture_digest))
-            if (fixture_digest or not is_bench)
+            if (fixture_digest or is_public_benchmark)
             else True
         )
         if not (
-            engine in BENCHMARK_PROOF_ENGINES
+            engine in allowed_engines
             and parity_proof.get("parity_matched") is True
             and parity_proof.get("known_failure_matched") is True
             and digest_ok
@@ -724,6 +767,8 @@ def _checked_suite(
             raise _error(
                 "suite_runtime_unproved", f"{suite['name']} has no PostgreSQL proof"
             )
+    if is_bench:
+        _extract_bench_splits(suite_dir, suite)
     provision_path = suite_dir / "provision.json"
     if is_bench and not suite["scenarios"] and not provision_path.is_file():
         return suite, []
@@ -761,6 +806,8 @@ def _store_suite(
     if rl_corpora.is_corpus_manifest(suite):
         blind_handles = rl_corpora.parse_blind_document(_read(suite_dir, "blind.json"))
         splits_payload = {"blind": blind_handles}
+    elif _has_bench_world_runtime(suite, environment.manifest):
+        splits_payload = _extract_bench_splits(suite_dir, suite)
     object_key = _key(organization, "suite", suite["digest"])
     _upload(object_key, _archive(suite_dir))
     return HarnessSuiteRelease.no_workspace_objects.create(

@@ -22,6 +22,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import tarfile
 import tempfile
 from bisect import bisect_right
@@ -33,10 +34,12 @@ from urllib.parse import urlsplit
 
 import requests
 import structlog
+import urllib3
 from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 from minio import Minio
+from minio.error import S3Error
 
 from agentcc.services.url_safety import ensure_public_http_url
 from simulate.models import (
@@ -47,6 +50,7 @@ from simulate.models import (
 )
 from simulate.models.harness_versioning import TaskSplit
 from simulate.services.hosted_harness import HostedHarnessError
+from tfc.utils.ssrf_guard import BodyTooLarge, SsrfBlocked, safe_fetch
 
 logger = structlog.get_logger(__name__)
 
@@ -67,15 +71,36 @@ HOSTABLE_CORPUS_LICENSES: frozenset[str] = frozenset(
 BYO_ONLY_CORPUS_LICENSES: frozenset[str] = frozenset({"CC-BY-NC-4.0"})
 
 MAX_CORPUS_SOURCES = 5_000
+MAX_CORPUS_SHARDS = 2_000
 MAX_GRANT_TTL_SECONDS = 4 * 60 * 60
 MAX_TASK_LIST_HANDLES = 10_000
 MAX_BLIND_TASKS = 400
 MAX_BYO_ARCHIVE_BYTES = 32 * 1024 * 1024
 MAX_BYO_ARCHIVE_MEMBERS = 256
+MAX_PROBE_BODY_BYTES = 1 * 1024 * 1024
+MAX_ENDPOINT_LEN = 2048
+MAX_REGION_LEN = 64
+MAX_BUCKET_LEN = 255
+MAX_PREFIX_LEN = 1024
 BYO_CORPUS_SECRET_PREFIX = "rl-corpus:"
 
 _VALID_CORPUS_SPLITS = frozenset({"train", "validation", "test"})
 _DIGEST_HEX_LEN = 64
+_S3_REGION_RE = re.compile(r"^[a-z0-9-]{1,32}$")
+_NC_LICENSE_RE = re.compile(r"(?:^|-)NC(?:$|[-.])", re.IGNORECASE)
+
+
+def is_non_commercial_spdx(spdx: str) -> bool:
+    """Case-insensitive non-commercial SPDX check covering all *-NC* / CC-BY-NC* patterns."""
+    cleaned = str(spdx or "").strip()
+    if not cleaned:
+        return False
+    upper = cleaned.upper()
+    if upper in {lic.upper() for lic in BYO_ONLY_CORPUS_LICENSES}:
+        return True
+    if upper.startswith("CC-BY-NC"):
+        return True
+    return bool(_NC_LICENSE_RE.search(upper))
 
 
 def _refuse(code: str, message: str, status_code: int = 400) -> HostedHarnessError:
@@ -93,7 +118,9 @@ def _snapshot12(snapshot: str) -> str:
 
 def _safe_relative_path(raw: Any, *, field_name: str = "path") -> str:
     if not isinstance(raw, str) or not raw.strip():
-        raise _refuse("release_invalid", f"corpus {field_name} must be a non-empty string")
+        raise _refuse(
+            "release_invalid", f"corpus {field_name} must be a non-empty string"
+        )
     cleaned = raw.strip()
     posix = PurePosixPath(cleaned)
     if (
@@ -287,7 +314,11 @@ class CorpusRoster(Mapping[str, str]):
         if len(parts) != 3:
             return None
         snap, split, rest = parts
-        if snap != self._snapshot12 or split not in _VALID_CORPUS_SPLITS or "." not in rest:
+        if (
+            snap != self._snapshot12
+            or split not in _VALID_CORPUS_SPLITS
+            or "." not in rest
+        ):
             return None
         group_key, ord_str = rest.rsplit(".", 1)
         if not group_key:
@@ -436,7 +467,10 @@ def parse_blind_document(raw: Any) -> list[str]:
     elif isinstance(raw, Mapping) and isinstance(raw.get("handles"), list):
         handles = raw["handles"]
     else:
-        raise _refuse("release_invalid", "blind.json must be a list of handles or {handles: [...]}")
+        raise _refuse(
+            "release_invalid",
+            "blind.json must be a list of handles or {handles: [...]}",
+        )
     if any(not isinstance(item, str) or not item for item in handles):
         raise _refuse("release_invalid", "blind.json entries must be non-empty strings")
     if len(set(handles)) != len(handles):
@@ -466,7 +500,7 @@ def validate_corpus_license(
             "release_invalid",
             "corpus license must declare spdx, boolean commercial_use, and 64-hex text_sha256",
         )
-    if spdx in BYO_ONLY_CORPUS_LICENSES and commercial_use:
+    if is_non_commercial_spdx(spdx) and commercial_use:
         raise _refuse(
             "corpus_license_invalid",
             f"License {spdx!r} is non-commercial and cannot declare commercial_use=true.",
@@ -510,11 +544,19 @@ def validate_corpus_proofs(
         )
     candidates = [
         proofs_doc,
-        proofs_doc.get("corpus") if isinstance(proofs_doc.get("corpus"), Mapping) else None,
-        proofs_doc.get("runtime") if isinstance(proofs_doc.get("runtime"), Mapping) else None,
+        proofs_doc.get("corpus")
+        if isinstance(proofs_doc.get("corpus"), Mapping)
+        else None,
+        proofs_doc.get("runtime")
+        if isinstance(proofs_doc.get("runtime"), Mapping)
+        else None,
     ]
     section = next(
-        (c for c in candidates if isinstance(c, Mapping) and c.get("engine") == CORPUS_PROOF_ENGINE),
+        (
+            c
+            for c in candidates
+            if isinstance(c, Mapping) and c.get("engine") == CORPUS_PROOF_ENGINE
+        ),
         None,
     )
     if section is None:
@@ -577,18 +619,29 @@ def validate_corpus_documents(
         suite_name=suite_name,
     )
 
-    if not isinstance(corpus_doc, Mapping) or corpus_doc.get("schema_version") != CORPUS_DOCUMENT_SCHEMA:
-        raise _refuse("release_invalid", f"corpus.json must declare schema_version={CORPUS_DOCUMENT_SCHEMA!r}")
+    if (
+        not isinstance(corpus_doc, Mapping)
+        or corpus_doc.get("schema_version") != CORPUS_DOCUMENT_SCHEMA
+    ):
+        raise _refuse(
+            "release_invalid",
+            f"corpus.json must declare schema_version={CORPUS_DOCUMENT_SCHEMA!r}",
+        )
 
     snapshot = str(corpus_meta.get("snapshot") or "").strip()
     doc_snapshot = str(corpus_doc.get("snapshot") or "").strip()
     if not snapshot or snapshot != doc_snapshot:
-        raise _refuse("release_invalid", "suite.json and corpus.json snapshots do not match")
+        raise _refuse(
+            "release_invalid", "suite.json and corpus.json snapshots do not match"
+        )
 
     groups = corpus_meta.get("groups")
     doc_groups = corpus_doc.get("groups")
     if not isinstance(groups, list) or not groups or groups != doc_groups:
-        raise _refuse("release_invalid", "suite.json and corpus.json group tables must be non-empty and identical")
+        raise _refuse(
+            "release_invalid",
+            "suite.json and corpus.json group tables must be non-empty and identical",
+        )
 
     sources = corpus_doc.get("sources")
     if not isinstance(sources, list) or len(sources) > MAX_CORPUS_SOURCES:
@@ -598,23 +651,35 @@ def validate_corpus_documents(
         )
     for src in sources:
         if not isinstance(src, Mapping):
-            raise _refuse("release_invalid", "corpus.json source entry must be an object")
+            raise _refuse(
+                "release_invalid", "corpus.json source entry must be an object"
+            )
         _safe_relative_path(src.get("path"), field_name="source path")
         size = src.get("size")
         if isinstance(size, bool) or not isinstance(size, int) or size < 0:
-            raise _refuse("release_invalid", "corpus.json source size must be a non-negative integer")
+            raise _refuse(
+                "release_invalid",
+                "corpus.json source size must be a non-negative integer",
+            )
         if not (src.get("etag") or src.get("sha256")):
-            raise _refuse("release_invalid", "corpus.json source must declare etag or sha256")
+            raise _refuse(
+                "release_invalid", "corpus.json source must declare etag or sha256"
+            )
 
     shards = corpus_doc.get("shards")
-    if not isinstance(shards, list):
-        raise _refuse("release_invalid", "corpus.json shards must be a list")
+    if not isinstance(shards, list) or len(shards) > MAX_CORPUS_SHARDS:
+        raise _refuse(
+            "release_invalid",
+            f"corpus.json shards must be a list of at most {MAX_CORPUS_SHARDS} entries",
+        )
     shards_by_group: dict[int, list[tuple[int, int]]] = {
         i: [] for i in range(len(groups))
     }
     for shard in shards:
         if not isinstance(shard, Mapping):
-            raise _refuse("release_invalid", "corpus.json shard entry must be an object")
+            raise _refuse(
+                "release_invalid", "corpus.json shard entry must be an object"
+            )
         g_idx = shard.get("group")
         first = shard.get("first")
         count = shard.get("count")
@@ -625,7 +690,10 @@ def validate_corpus_documents(
             or not isinstance(g_idx, int)
             or not (0 <= g_idx < len(groups))
         ):
-            raise _refuse("release_invalid", f"corpus.json shard references invalid group {g_idx!r}")
+            raise _refuse(
+                "release_invalid",
+                f"corpus.json shard references invalid group {g_idx!r}",
+            )
         if (
             isinstance(first, bool)
             or not isinstance(first, int)
@@ -637,9 +705,15 @@ def validate_corpus_documents(
             or not isinstance(size, int)
             or size < 0
         ):
-            raise _refuse("release_invalid", "corpus.json shard has invalid first/count/size")
-        if len(sha) != _DIGEST_HEX_LEN or any(c not in "0123456789abcdefABCDEF" for c in sha):
-            raise _refuse("release_invalid", "corpus.json shard sha256 must be 64 hex chars")
+            raise _refuse(
+                "release_invalid", "corpus.json shard has invalid first/count/size"
+            )
+        if len(sha) != _DIGEST_HEX_LEN or any(
+            c not in "0123456789abcdefABCDEF" for c in sha
+        ):
+            raise _refuse(
+                "release_invalid", "corpus.json shard sha256 must be 64 hex chars"
+            )
         _safe_relative_path(shard.get("path"), field_name="shard path")
         shards_by_group[g_idx].append((first, count))
 
@@ -725,15 +799,20 @@ def require_corpus_source(
     if suite.organization_id is None:
         corpus_meta = _corpus_meta_of(suite)
         license_doc = corpus_meta.get("license")
-        if isinstance(license_doc, Mapping):
-            spdx = str(license_doc.get("spdx") or "").strip()
-            commercial = license_doc.get("commercial_use") is True
-            if not commercial or spdx not in HOSTABLE_CORPUS_LICENSES:
-                raise _refuse(
-                    "corpus_license_not_hostable",
-                    f"System corpus release {suite.name!r} has non-hostable license {spdx!r}.",
-                    403,
-                )
+        if not isinstance(license_doc, Mapping):
+            raise _refuse(
+                "corpus_license_not_hostable",
+                f"System corpus release {suite.name!r} is missing a license declaration.",
+                403,
+            )
+        spdx = str(license_doc.get("spdx") or "").strip()
+        commercial = license_doc.get("commercial_use") is True
+        if not commercial or spdx not in HOSTABLE_CORPUS_LICENSES:
+            raise _refuse(
+                "corpus_license_not_hostable",
+                f"System corpus release {suite.name!r} has non-hostable license {spdx!r}.",
+                403,
+            )
         return None
 
     org_id = getattr(organization, "id", organization)
@@ -799,10 +878,16 @@ def byo_corpus_suites(
     for suite in queryset:
         try:
             require_corpus_source(suite, organization)
-        except HostedHarnessError:
+            roster = roster_for_suite(suite)
+            counts = roster.counts()
+        except (HostedHarnessError, ValueError, TypeError, KeyError) as exc:
+            logger.warning(
+                "skipping_malformed_or_disallowed_byo_corpus",
+                suite_id=str(getattr(suite, "id", "")),
+                suite_name=str(getattr(suite, "name", "")),
+                error=str(exc),
+            )
             continue
-        roster = roster_for_suite(suite)
-        counts = roster.counts()
         if counts[TaskSplit.TEST] >= MIN_TEST_TASKS and (
             counts[TaskSplit.TRAIN] > 0 or roster.evaluation_only
         ):
@@ -866,6 +951,12 @@ def _collect_grant_paths(corpus_doc: Mapping[str, Any]) -> list[str]:
             f"Corpus declares {len(sources)} sources (maximum {MAX_CORPUS_SOURCES}).",
             422,
         )
+    if len(shards) > MAX_CORPUS_SHARDS:
+        raise _refuse(
+            "corpus_too_many_shards",
+            f"Corpus declares {len(shards)} shards (maximum {MAX_CORPUS_SHARDS}).",
+            422,
+        )
     paths: list[str] = []
     seen: set[str] = set()
     for entry in (*shards, *sources):
@@ -906,22 +997,54 @@ def _byo_secret_payload(source: HarnessCorpusSource) -> dict[str, Any]:
     return {"token": raw}
 
 
+def _validate_byo_region(region: str) -> str:
+    cleaned = region.strip()
+    if not cleaned:
+        return ""
+    if len(cleaned) > MAX_REGION_LEN or not _S3_REGION_RE.fullmatch(cleaned):
+        raise _refuse(
+            "corpus_region_invalid",
+            "region must match ^[a-z0-9-]{1,32}$ (lowercase letters, digits, hyphens).",
+            400,
+        )
+    return cleaned
+
+
+def _resolved_byo_endpoint_url(
+    provider: str, endpoint: str, region: str, bucket: str
+) -> str:
+    cleaned = endpoint.strip()
+    if provider == HarnessCorpusSource.Provider.HF:
+        return cleaned or f"https://huggingface.co/datasets/{bucket.strip().strip('/')}"
+    if cleaned:
+        return cleaned
+    if provider == HarnessCorpusSource.Provider.GCS:
+        return "https://storage.googleapis.com"
+    if provider == HarnessCorpusSource.Provider.S3:
+        valid_region = _validate_byo_region(region) or "us-east-1"
+        return f"https://s3.{valid_region}.amazonaws.com"
+    raise _refuse(
+        "corpus_endpoint_invalid",
+        "MinIO BYO corpus sources must declare a public HTTP(S) endpoint.",
+        400,
+    )
+
+
 def _build_byo_minio_client(
     source: HarnessCorpusSource, creds: Mapping[str, Any]
 ) -> Minio:
-    endpoint_url = source.endpoint.strip()
-    if not endpoint_url:
-        if source.provider == HarnessCorpusSource.Provider.GCS:
-            endpoint_url = "https://storage.googleapis.com"
-        elif source.provider == HarnessCorpusSource.Provider.S3:
-            region = source.region.strip() or "us-east-1"
-            endpoint_url = f"https://s3.{region}.amazonaws.com"
-        else:
-            raise _refuse(
-                "corpus_endpoint_invalid",
-                "MinIO BYO corpus source requires an endpoint URL.",
-                400,
-            )
+    valid_region = _validate_byo_region(source.region)
+    endpoint_url = _resolved_byo_endpoint_url(
+        source.provider, source.endpoint, valid_region, source.bucket
+    )
+    try:
+        ensure_public_http_url(
+            endpoint_url,
+            "Corpus storage endpoint must be a public HTTP(S) URL.",
+            allow_unresolvable=bool(getattr(settings, "TESTING", False)),
+        )
+    except ValueError as exc:
+        raise _refuse("corpus_endpoint_invalid", str(exc), 400) from exc
     parsed = urlsplit(endpoint_url)
     host = parsed.netloc or parsed.path
     secure = parsed.scheme != "http"
@@ -930,7 +1053,7 @@ def _build_byo_minio_client(
         access_key=str(creds.get("access_key") or ""),
         secret_key=str(creds.get("secret_key") or ""),
         session_token=str(creds.get("session_token") or "") or None,
-        region=source.region.strip() or "us-east-1",
+        region=valid_region or "us-east-1",
         secure=secure,
     )
 
@@ -968,11 +1091,15 @@ def read_grant(
     files = archive_files(_download(suite.object_key))
     raw_corpus = files.get("corpus.json")
     if raw_corpus is None:
-        raise _refuse("release_invalid", "corpus release archive is missing corpus.json", 422)
+        raise _refuse(
+            "release_invalid", "corpus release archive is missing corpus.json", 422
+        )
     try:
         corpus_doc = json.loads(raw_corpus.decode("utf-8"))
     except (UnicodeDecodeError, ValueError) as exc:
-        raise _refuse("release_invalid", "corpus.json is not valid UTF-8 JSON", 422) from exc
+        raise _refuse(
+            "release_invalid", "corpus.json is not valid UTF-8 JSON", 422
+        ) from exc
 
     paths = _collect_grant_paths(corpus_doc)
     egress_hosts: set[str] = set()
@@ -982,7 +1109,8 @@ def read_grant(
         # System hosted corpus: presign every shard and source object from RL_CORPUS_BUCKET.
         require_corpus_source(suite, None)
         bucket = str(
-            getattr(settings, "RL_CORPUS_BUCKET", "") or os.getenv("RL_CORPUS_BUCKET", "")
+            getattr(settings, "RL_CORPUS_BUCKET", "")
+            or os.getenv("RL_CORPUS_BUCKET", "")
         ).strip()
         if not bucket:
             raise _refuse(
@@ -991,9 +1119,7 @@ def read_grant(
                 503,
             )
         prefix = str(
-            corpus_doc.get("prefix")
-            or getattr(settings, "RL_CORPUS_PREFIX", "")
-            or ""
+            corpus_doc.get("prefix") or getattr(settings, "RL_CORPUS_PREFIX", "") or ""
         ).strip()
         urls: dict[str, str] = {}
         for rel_path in paths:
@@ -1050,7 +1176,11 @@ def read_grant(
         if host:
             egress_hosts.add(host)
         redact_values.append(signed)
-    for secret_val in (creds.get("access_key"), creds.get("secret_key"), creds.get("session_token")):
+    for secret_val in (
+        creds.get("access_key"),
+        creds.get("secret_key"),
+        creds.get("session_token"),
+    ):
         if isinstance(secret_val, str) and secret_val:
             redact_values.append(secret_val)
     return {
@@ -1074,7 +1204,9 @@ def _safe_extract_byo_archive(archive_bytes: bytes, dest: Path) -> tuple[Path, P
     try:
         tf = tarfile.open(fileobj=io.BytesIO(archive_bytes), mode="r:gz")
     except (tarfile.TarError, OSError) as exc:
-        raise _refuse("release_invalid", "corpus archive is not a valid tar.gz file") from exc
+        raise _refuse(
+            "release_invalid", "corpus archive is not a valid tar.gz file"
+        ) from exc
 
     with tf:
         members = tf.getmembers()
@@ -1084,23 +1216,34 @@ def _safe_extract_byo_archive(archive_bytes: bytes, dest: Path) -> tuple[Path, P
         root_resolved = dest.resolve()
         for member in members:
             if member.issym() or member.islnk() or member.isdev():
-                raise _refuse("release_invalid", f"unsupported archive member: {member.name!r}")
+                raise _refuse(
+                    "release_invalid", f"unsupported archive member: {member.name!r}"
+                )
             posix = PurePosixPath(member.name)
             if posix.is_absolute() or ".." in posix.parts:
-                raise _refuse("release_invalid", f"unsafe archive path: {member.name!r}")
+                raise _refuse(
+                    "release_invalid", f"unsafe archive path: {member.name!r}"
+                )
             target = (dest / posix).resolve()
             if not target.is_relative_to(root_resolved):
-                raise _refuse("release_invalid", f"archive path escapes root: {member.name!r}")
+                raise _refuse(
+                    "release_invalid", f"archive path escapes root: {member.name!r}"
+                )
             if member.isdir():
                 target.mkdir(parents=True, exist_ok=True)
             elif member.isfile():
                 total_unpacked += member.size
                 if total_unpacked > MAX_BYO_ARCHIVE_BYTES:
-                    raise _refuse("release_invalid", "unpacked corpus archive exceeds size limit")
+                    raise _refuse(
+                        "release_invalid", "unpacked corpus archive exceeds size limit"
+                    )
                 target.parent.mkdir(parents=True, exist_ok=True)
                 extracted = tf.extractfile(member)
                 if extracted is None:
-                    raise _refuse("release_invalid", f"could not read archive member: {member.name!r}")
+                    raise _refuse(
+                        "release_invalid",
+                        f"could not read archive member: {member.name!r}",
+                    )
                 target.write_bytes(extracted.read())
 
     env_dir = dest / "environment"
@@ -1113,41 +1256,34 @@ def _safe_extract_byo_archive(archive_bytes: bytes, dest: Path) -> tuple[Path, P
     return env_dir, suite_dir
 
 
-def _validate_byo_endpoint(provider: str, endpoint: str, bucket: str) -> str:
+def _validate_byo_endpoint(
+    provider: str, endpoint: str, bucket: str, *, region: str = ""
+) -> str:
     cleaned = endpoint.strip()
+    if len(cleaned) > MAX_ENDPOINT_LEN:
+        raise _refuse(
+            "corpus_endpoint_invalid",
+            f"endpoint must be at most {MAX_ENDPOINT_LEN} characters.",
+            400,
+        )
+    valid_region = _validate_byo_region(region)
+    final_url = _resolved_byo_endpoint_url(provider, cleaned, valid_region, bucket)
+    try:
+        ensure_public_http_url(
+            final_url,
+            "Corpus storage endpoint must be a public HTTP(S) URL.",
+            allow_unresolvable=bool(getattr(settings, "TESTING", False)),
+        )
+    except ValueError as exc:
+        raise _refuse("corpus_endpoint_invalid", str(exc), 400) from exc
     if provider == HarnessCorpusSource.Provider.HF:
-        url = cleaned or f"https://huggingface.co/datasets/{bucket.strip().strip('/')}"
-        try:
-            ensure_public_http_url(
-                url,
-                "Corpus storage endpoint must be a public HTTP(S) URL.",
-                allow_unresolvable=bool(getattr(settings, "TESTING", False)),
-            )
-        except ValueError as exc:
-            raise _refuse("corpus_endpoint_invalid", str(exc), 400) from exc
-        host = (urlsplit(url).hostname or "").lower()
+        host = (urlsplit(final_url).hostname or "").lower()
         if host != "huggingface.co" and not host.endswith(".huggingface.co"):
             raise _refuse(
                 "corpus_endpoint_invalid",
                 "Hugging Face corpus endpoints must target huggingface.co.",
                 400,
             )
-        return cleaned
-    if cleaned:
-        try:
-            ensure_public_http_url(
-                cleaned,
-                "Corpus storage endpoint must be a public HTTP(S) URL.",
-                allow_unresolvable=bool(getattr(settings, "TESTING", False)),
-            )
-        except ValueError as exc:
-            raise _refuse("corpus_endpoint_invalid", str(exc), 400) from exc
-    elif provider == HarnessCorpusSource.Provider.MINIO:
-        raise _refuse(
-            "corpus_endpoint_invalid",
-            "MinIO BYO corpus sources must declare a public HTTP(S) endpoint.",
-            400,
-        )
     return cleaned
 
 
@@ -1192,25 +1328,54 @@ def _verify_license_acknowledgement(
     return True
 
 
-def _hf_get_no_auth_redirect(
-    url: str, *, headers: Mapping[str, str], timeout: tuple[float, float] = (5.0, 20.0)
-) -> requests.Response:
+def _probe_fetch(url: str, *, headers: Mapping[str, str] | None = None) -> Any:
+    """DNS-rebinding-safe, size-bounded GET used for BYO corpus probes.
+
+    Never echoes the target or presigned URL in raised error messages.
+    """
+    try:
+        return safe_fetch(
+            url,
+            method="GET",
+            headers=dict(headers or {}),
+            timeout=20.0,
+            total_timeout=25.0,
+            max_bytes=MAX_PROBE_BODY_BYTES,
+            follow_redirects=False,
+        )
+    except SsrfBlocked as exc:
+        raise _refuse(
+            "corpus_endpoint_invalid",
+            "Corpus storage endpoint must resolve to a public HTTP(S) address.",
+            400,
+        ) from exc
+    except BodyTooLarge as exc:
+        raise _refuse(
+            "corpus_source_probe_failed",
+            f"Probed corpus object exceeded the {MAX_PROBE_BODY_BYTES}-byte probe limit.",
+            400,
+        ) from exc
+    except (
+        requests.RequestException,
+        urllib3.exceptions.HTTPError,
+        TimeoutError,
+        OSError,
+        ValueError,
+    ) as exc:
+        raise _refuse(
+            "corpus_source_probe_failed",
+            "Could not reach corpus storage endpoint during probe.",
+            400,
+        ) from exc
+
+
+def _hf_get_no_auth_redirect(url: str, *, headers: Mapping[str, str]) -> Any:
     """GET a Hugging Face URL without forwarding Authorization to any redirect target."""
-    resp = requests.get(url, headers=dict(headers), timeout=timeout, allow_redirects=False)
+    resp = _probe_fetch(url, headers=headers)
     if resp.status_code in (301, 302, 303, 307, 308) and resp.headers.get("Location"):
         redirect_url = resp.headers["Location"]
-        try:
-            ensure_public_http_url(
-                redirect_url,
-                "Corpus redirect target must be a public HTTP(S) URL.",
-                allow_unresolvable=bool(getattr(settings, "TESTING", False)),
-            )
-        except ValueError as exc:
-            raise _refuse("corpus_endpoint_invalid", str(exc), 400) from exc
         stripped = {k: v for k, v in headers.items() if k.lower() != "authorization"}
-        resp = requests.get(
-            redirect_url, headers=stripped, timeout=timeout, allow_redirects=False
-        )
+        resp = _probe_fetch(redirect_url, headers=stripped)
     return resp
 
 
@@ -1252,7 +1417,10 @@ def _default_probe_byo_source(
                 f"Could not read shard from Hugging Face (status {shard_resp.status_code}).",
                 400,
             )
-        if hashlib.sha256(shard_resp.content).hexdigest() != str(first_shard["sha256"]).lower():
+        if (
+            hashlib.sha256(shard_resp.content).hexdigest()
+            != str(first_shard["sha256"]).lower()
+        ):
             raise _refuse(
                 "corpus_source_probe_failed",
                 "Probed shard SHA-256 does not match corpus.json.",
@@ -1261,7 +1429,10 @@ def _default_probe_byo_source(
         tail_start = max(0, int(first_source["size"]) - 8)
         footer_resp = _hf_get_no_auth_redirect(
             src_url,
-            headers={**headers, "Range": f"bytes={tail_start}-{int(first_source['size']) - 1}"},
+            headers={
+                **headers,
+                "Range": f"bytes={tail_start}-{int(first_source['size']) - 1}",
+            },
         )
         if footer_resp.status_code != 206 or not footer_resp.content.endswith(b"PAR1"):
             raise _refuse(
@@ -1272,37 +1443,71 @@ def _default_probe_byo_source(
         return
 
     client = _build_byo_minio_client(dummy_source, credentials)
-    shard_url = client.presigned_get_object(
-        bucket, _join_prefix(prefix, first_shard["path"]), expires=timedelta(minutes=5)
-    )
-    src_url = client.presigned_get_object(
-        bucket, _join_prefix(prefix, first_source["path"]), expires=timedelta(minutes=5)
-    )
-    shard_resp = requests.get(shard_url, timeout=(5.0, 20.0), allow_redirects=False)
+    try:
+        shard_url = client.presigned_get_object(
+            bucket,
+            _join_prefix(prefix, first_shard["path"]),
+            expires=timedelta(minutes=5),
+        )
+        src_url = client.presigned_get_object(
+            bucket,
+            _join_prefix(prefix, first_source["path"]),
+            expires=timedelta(minutes=5),
+        )
+    except (S3Error, ValueError, OSError) as exc:
+        raise _refuse(
+            "corpus_source_probe_failed",
+            "Could not sign probe request against the configured storage bucket.",
+            400,
+        ) from exc
+    shard_resp = _probe_fetch(shard_url)
     if shard_resp.status_code != 200:
         raise _refuse(
             "corpus_source_probe_failed",
             f"Could not read shard from bucket (status {shard_resp.status_code}).",
             400,
         )
-    if hashlib.sha256(shard_resp.content).hexdigest() != str(first_shard["sha256"]).lower():
+    if (
+        hashlib.sha256(shard_resp.content).hexdigest()
+        != str(first_shard["sha256"]).lower()
+    ):
         raise _refuse(
             "corpus_source_probe_failed",
             "Probed shard SHA-256 does not match corpus.json.",
             400,
         )
     tail_start = max(0, int(first_source["size"]) - 8)
-    footer_resp = requests.get(
+    footer_resp = _probe_fetch(
         src_url,
         headers={"Range": f"bytes={tail_start}-{int(first_source['size']) - 1}"},
-        timeout=(5.0, 20.0),
-        allow_redirects=False,
     )
     if footer_resp.status_code != 206 or not footer_resp.content.endswith(b"PAR1"):
         raise _refuse(
             "corpus_source_probe_failed",
             "Probed Parquet source failed HTTP 206 Range / PAR1 footer verification.",
             400,
+        )
+
+
+def require_byo_registration_allowed(*, user: Any, api_key: Any = None) -> None:
+    """Single canonical flag + signed-in user gate for BYO corpus registration."""
+    if not getattr(settings, "RL_BYO_CORPORA", False):
+        raise _refuse(
+            "byo_corpora_disabled",
+            "BYO corpus registration is not enabled.",
+            404,
+        )
+    if (
+        api_key is not None
+        or user is None
+        or not getattr(user, "is_authenticated", False)
+        or getattr(user, "is_anonymous", False)
+    ):
+        raise _refuse(
+            "user_session_required",
+            "A signed-in user is required to register a BYO corpus and accept its license; "
+            "API keys are not accepted.",
+            403,
         )
 
 
@@ -1322,24 +1527,7 @@ def register_byo_corpus(
     probe_fn: Callable[..., None] | None = _default_probe_byo_source,
 ) -> tuple[HarnessEnvironmentRelease, HarnessSuiteRelease, HarnessCorpusSource]:
     """Verify and register a customer's BYO corpus release + bucket source atomically."""
-    if not getattr(settings, "RL_BYO_CORPORA", False):
-        raise _refuse(
-            "byo_corpora_disabled",
-            "BYO corpus registration is not enabled.",
-            404,
-        )
-    if (
-        api_key is not None
-        or user is None
-        or not getattr(user, "is_authenticated", False)
-        or getattr(user, "is_anonymous", False)
-    ):
-        raise _refuse(
-            "user_session_required",
-            "A signed-in user is required to register a BYO corpus and accept its license; "
-            "API keys are not accepted.",
-            403,
-        )
+    require_byo_registration_allowed(user=user, api_key=api_key)
     if organization is None:
         raise _refuse("organization_required", "Organization context is required.", 403)
 
@@ -1351,12 +1539,23 @@ def register_byo_corpus(
             400,
         )
     bucket_clean = str(bucket or "").strip()
-    if not bucket_clean:
-        raise _refuse("corpus_bucket_invalid", "bucket is required.", 400)
-
-    endpoint_clean = _validate_byo_endpoint(provider_clean, str(endpoint or ""), bucket_clean)
-    region_clean = str(region or "").strip()
+    if not bucket_clean or len(bucket_clean) > MAX_BUCKET_LEN:
+        raise _refuse(
+            "corpus_bucket_invalid",
+            f"bucket is required and must be at most {MAX_BUCKET_LEN} characters.",
+            400,
+        )
+    region_clean = _validate_byo_region(str(region or ""))
     prefix_clean = str(prefix or "").strip()
+    if len(prefix_clean) > MAX_PREFIX_LEN:
+        raise _refuse(
+            "corpus_prefix_invalid",
+            f"prefix must be at most {MAX_PREFIX_LEN} characters.",
+            400,
+        )
+    endpoint_clean = _validate_byo_endpoint(
+        provider_clean, str(endpoint or ""), bucket_clean, region=region_clean
+    )
     creds_dict = dict(credentials) if isinstance(credentials, Mapping) else {}
 
     from simulate.services import harness_releases as releases
@@ -1377,12 +1576,12 @@ def register_byo_corpus(
                 400,
             )
 
-        # Refuse shadowing any system ready release by environment name.
+        # Refuse shadowing any system ready release by environment name (case-insensitive).
         env_name = str(env_manifest.get("name") or "")
         if HarnessEnvironmentRelease.no_workspace_objects.filter(
             organization__isnull=True,
             deleted=False,
-            name=env_name,
+            name__iexact=env_name,
         ).exists():
             raise _refuse(
                 "corpus_name_conflicts_system",
@@ -1420,8 +1619,10 @@ def register_byo_corpus(
         with releases.owned_by_organization(organization), transaction.atomic():
             if creds_dict:
                 secret_name = f"{BYO_CORPUS_SECRET_PREFIX}{suite_manifest['digest']}"
-                secret_payload = json.dumps(creds_dict, sort_keys=True, separators=(",", ":"))
-                existing_secret = HostedHarnessSecret.no_workspace_objects.filter(
+                secret_payload = json.dumps(
+                    creds_dict, sort_keys=True, separators=(",", ":")
+                )
+                existing_secret = HostedHarnessSecret._base_manager.filter(
                     organization=organization,
                     name=secret_name,
                     version="1",
@@ -1434,10 +1635,14 @@ def register_byo_corpus(
                         encrypted_value=secret_payload,
                     )
                 else:
+                    existing_secret.deleted = False
+                    existing_secret.deleted_at = None
                     existing_secret.encrypted_value = secret_payload
                     existing_secret.save()
 
-            environment = releases._store_environment(organization, env_dir, env_manifest)
+            environment = releases._store_environment(
+                organization, env_dir, env_manifest
+            )
             suite = releases._store_suite(
                 organization, suite_dir, suite_manifest, personas, environment
             )
