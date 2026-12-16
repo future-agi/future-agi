@@ -78,6 +78,7 @@ MAX_BLIND_TASKS = 400
 MAX_BYO_ARCHIVE_BYTES = 32 * 1024 * 1024
 MAX_BYO_ARCHIVE_MEMBERS = 256
 MAX_PROBE_BODY_BYTES = 1 * 1024 * 1024
+MAX_PROBE_SHARD_BYTES = 64 * 1024 * 1024
 MAX_ENDPOINT_LEN = 2048
 MAX_REGION_LEN = 64
 MAX_BUCKET_LEN = 255
@@ -880,7 +881,7 @@ def byo_corpus_suites(
             require_corpus_source(suite, organization)
             roster = roster_for_suite(suite)
             counts = roster.counts()
-        except (HostedHarnessError, ValueError, TypeError, KeyError) as exc:
+        except (HostedHarnessError, ValueError) as exc:
             logger.warning(
                 "skipping_malformed_or_disallowed_byo_corpus",
                 suite_id=str(getattr(suite, "id", "")),
@@ -1328,7 +1329,12 @@ def _verify_license_acknowledgement(
     return True
 
 
-def _probe_fetch(url: str, *, headers: Mapping[str, str] | None = None) -> Any:
+def _probe_fetch(
+    url: str,
+    *,
+    headers: Mapping[str, str] | None = None,
+    max_bytes: int = MAX_PROBE_BODY_BYTES,
+) -> Any:
     """DNS-rebinding-safe, size-bounded GET used for BYO corpus probes.
 
     Never echoes the target or presigned URL in raised error messages.
@@ -1340,7 +1346,7 @@ def _probe_fetch(url: str, *, headers: Mapping[str, str] | None = None) -> Any:
             headers=dict(headers or {}),
             timeout=20.0,
             total_timeout=25.0,
-            max_bytes=MAX_PROBE_BODY_BYTES,
+            max_bytes=max_bytes,
             follow_redirects=False,
         )
     except SsrfBlocked as exc:
@@ -1352,7 +1358,7 @@ def _probe_fetch(url: str, *, headers: Mapping[str, str] | None = None) -> Any:
     except BodyTooLarge as exc:
         raise _refuse(
             "corpus_source_probe_failed",
-            f"Probed corpus object exceeded the {MAX_PROBE_BODY_BYTES}-byte probe limit.",
+            f"Probed corpus object exceeded the {max_bytes}-byte probe limit.",
             400,
         ) from exc
     except (
@@ -1369,13 +1375,18 @@ def _probe_fetch(url: str, *, headers: Mapping[str, str] | None = None) -> Any:
         ) from exc
 
 
-def _hf_get_no_auth_redirect(url: str, *, headers: Mapping[str, str]) -> Any:
+def _hf_get_no_auth_redirect(
+    url: str,
+    *,
+    headers: Mapping[str, str],
+    max_bytes: int = MAX_PROBE_BODY_BYTES,
+) -> Any:
     """GET a Hugging Face URL without forwarding Authorization to any redirect target."""
-    resp = _probe_fetch(url, headers=headers)
+    resp = _probe_fetch(url, headers=headers, max_bytes=max_bytes)
     if resp.status_code in (301, 302, 303, 307, 308) and resp.headers.get("Location"):
         redirect_url = resp.headers["Location"]
         stripped = {k: v for k, v in headers.items() if k.lower() != "authorization"}
-        resp = _probe_fetch(redirect_url, headers=stripped)
+        resp = _probe_fetch(redirect_url, headers=stripped, max_bytes=max_bytes)
     return resp
 
 
@@ -1396,6 +1407,14 @@ def _default_probe_byo_source(
         return
     first_shard = shards[0]
     first_source = sources[0]
+    shard_size = int(first_shard["size"])
+    if shard_size <= 0 or shard_size > MAX_PROBE_SHARD_BYTES:
+        raise _refuse(
+            "corpus_source_probe_failed",
+            f"Declared index shard size ({shard_size} bytes) must be between 1 and "
+            f"{MAX_PROBE_SHARD_BYTES} bytes.",
+            400,
+        )
 
     dummy_source = HarnessCorpusSource(
         provider=provider,
@@ -1410,7 +1429,9 @@ def _default_probe_byo_source(
         headers = {"Authorization": f"Bearer {token}"} if token else {}
         shard_url = f"{base_url}/{first_shard['path'].lstrip('/')}"
         src_url = f"{base_url}/{first_source['path'].lstrip('/')}"
-        shard_resp = _hf_get_no_auth_redirect(shard_url, headers=headers)
+        shard_resp = _hf_get_no_auth_redirect(
+            shard_url, headers=headers, max_bytes=shard_size
+        )
         if shard_resp.status_code != 200:
             raise _refuse(
                 "corpus_source_probe_failed",
@@ -1433,6 +1454,7 @@ def _default_probe_byo_source(
                 **headers,
                 "Range": f"bytes={tail_start}-{int(first_source['size']) - 1}",
             },
+            max_bytes=MAX_PROBE_BODY_BYTES,
         )
         if footer_resp.status_code != 206 or not footer_resp.content.endswith(b"PAR1"):
             raise _refuse(
@@ -1460,7 +1482,7 @@ def _default_probe_byo_source(
             "Could not sign probe request against the configured storage bucket.",
             400,
         ) from exc
-    shard_resp = _probe_fetch(shard_url)
+    shard_resp = _probe_fetch(shard_url, max_bytes=shard_size)
     if shard_resp.status_code != 200:
         raise _refuse(
             "corpus_source_probe_failed",
@@ -1480,6 +1502,7 @@ def _default_probe_byo_source(
     footer_resp = _probe_fetch(
         src_url,
         headers={"Range": f"bytes={tail_start}-{int(first_source['size']) - 1}"},
+        max_bytes=MAX_PROBE_BODY_BYTES,
     )
     if footer_resp.status_code != 206 or not footer_resp.content.endswith(b"PAR1"):
         raise _refuse(

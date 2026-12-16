@@ -743,7 +743,7 @@ def ready_suites(
                 rl_corpora.require_corpus_source(suite, None)
             playable = Playable.of_release(suite)
             counts = playable.split_counts()
-        except (HostedHarnessError, ValueError, TypeError, KeyError) as exc:
+        except (HostedHarnessError, ValueError) as exc:
             logger.warning(
                 "skipping_malformed_or_disallowed_ready_suite",
                 suite_id=str(getattr(suite, "id", "")),

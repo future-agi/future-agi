@@ -1492,3 +1492,74 @@ def test_byo_view_refuses_api_key_nondict_json_oversized_upload_and_name_shadow(
             )
         assert shadow_err.value.status_code == 409
         assert shadow_err.value.code == "corpus_name_conflicts_system"
+
+
+def test_byo_probe_accepts_realistic_shard_over_1mib_and_caps_over_64mib() -> None:
+    """N-1: Realistic 20k-row shards (>1 MiB gzipped) pass probe with max_bytes=declared size;
+    shards over 64 MiB are refused upfront before any network call; Parquet footer stays 1 MiB."""
+    shard_payload = b"S" * (1_600_000)  # 1.6 MB > 1 MiB
+    shard_sha = hashlib.sha256(shard_payload).hexdigest()
+    corpus_doc = {
+        "shards": [
+            {
+                "path": "index/shard_00000.sqlite.gz",
+                "size": len(shard_payload),
+                "sha256": shard_sha,
+            }
+        ],
+        "sources": [
+            {
+                "path": "data/part_00000.parquet",
+                "size": 4096,
+            }
+        ],
+    }
+
+    calls: list[dict[str, Any]] = []
+
+    def _fake_safe_fetch(url: str, **kwargs: Any) -> Any:
+        calls.append({"url": url, "max_bytes": kwargs.get("max_bytes")})
+        if url.endswith(".sqlite.gz"):
+            return SimpleNamespace(status_code=200, content=shard_payload, headers={})
+        return SimpleNamespace(status_code=206, content=b"0000PAR1", headers={})
+
+    with patch("simulate.services.rl_corpora.safe_fetch", side_effect=_fake_safe_fetch):
+        rl_corpora._default_probe_byo_source(
+            provider="hf",
+            endpoint="https://huggingface.co/datasets/acme/big-corpus/resolve/main",
+            region="",
+            bucket="acme/big-corpus",
+            prefix="",
+            credentials={},
+            corpus_doc=corpus_doc,
+        )
+
+    assert len(calls) == 2
+    assert calls[0]["max_bytes"] == len(shard_payload)
+    assert calls[1]["max_bytes"] == rl_corpora.MAX_PROBE_BODY_BYTES
+
+    # Oversized shard (> 64 MiB) is refused upfront with zero network calls.
+    oversized_doc = {
+        "shards": [
+            {
+                "path": "index/huge.sqlite.gz",
+                "size": rl_corpora.MAX_PROBE_SHARD_BYTES + 1,
+                "sha256": "a" * 64,
+            }
+        ],
+        "sources": [{"path": "data/part_00000.parquet", "size": 4096}],
+    }
+    with patch("simulate.services.rl_corpora.safe_fetch") as mock_fetch:
+        with pytest.raises(HostedHarnessError) as oversized_err:
+            rl_corpora._default_probe_byo_source(
+                provider="hf",
+                endpoint="https://huggingface.co/datasets/acme/big-corpus/resolve/main",
+                region="",
+                bucket="acme/big-corpus",
+                prefix="",
+                credentials={},
+                corpus_doc=oversized_doc,
+            )
+        assert oversized_err.value.code == "corpus_source_probe_failed"
+        assert oversized_err.value.status_code == 400
+        mock_fetch.assert_not_called()
