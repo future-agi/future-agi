@@ -618,7 +618,7 @@ class MCPConnectorProxy:
                         return url, data
                     except AttemptRefused:
                         raise
-                    except Exception as init_err:
+                    except Exception as init_err:  # noqa: BLE001
                         if not allow_fallback_on_ambiguous and _is_ambiguous_tool_error(
                             init_err
                         ):
@@ -640,7 +640,7 @@ class MCPConnectorProxy:
                         error_class=type(e).__name__,
                         error=str(last_error),
                     )
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001
                 if not allow_fallback_on_ambiguous and _is_ambiguous_tool_error(e):
                     raise _safe_endpoint_error(e) from None
                 last_error = _safe_endpoint_error(e)
@@ -655,7 +655,7 @@ class MCPConnectorProxy:
         if self._legacy_sse_applies(connector, last_error):
             try:
                 data = self._legacy_sse_exchange(connector, payload, headers, timeout)
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001
                 raise _safe_endpoint_error(e) from None
             return connector.server_url, data
         # A server that answered outside the connector protocol at one of the
@@ -816,7 +816,7 @@ class MCPConnectorProxy:
                         return url, data
                     except AttemptRefused:
                         raise
-                    except Exception as init_err:
+                    except Exception as init_err:  # noqa: BLE001
                         if not allow_fallback_on_ambiguous and _is_ambiguous_tool_error(
                             init_err
                         ):
@@ -838,7 +838,7 @@ class MCPConnectorProxy:
                         error_class=type(e).__name__,
                         error=str(last_error),
                     )
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001
                 if not allow_fallback_on_ambiguous and _is_ambiguous_tool_error(e):
                     raise _safe_endpoint_error(e) from None
                 last_error = _safe_endpoint_error(e)
@@ -856,7 +856,7 @@ class MCPConnectorProxy:
                 data = await asyncio.to_thread(
                     self._legacy_sse_exchange, connector, payload, headers, timeout
                 )
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001
                 raise _safe_endpoint_error(e) from None
             return connector.server_url, data
         # A server that answered outside the connector protocol at one of the
