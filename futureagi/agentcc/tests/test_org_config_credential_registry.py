@@ -38,7 +38,6 @@ from agentcc.serializers.org_config import AgentccOrgConfigSerializer
 from agentcc.services import org_config_secrets, outbound_settings
 from agentcc.services.gateway_client import GatewayClientError
 from agentcc.services.org_config_secrets import (
-    MASKED_SECTIONS,
     OrgConfigSecretMissing,
     OrgConfigSecretTargetChanged,
     OrgConfigTextRefused,

@@ -71,7 +71,7 @@ class AgentccWebhookSerializer(serializers.ModelSerializer):
             normalized = header_map(raw_headers)
         except UnsupportedHeaders:
             normalized = {}
-        data["headers"] = {name: MASKED_SECRET for name in normalized}
+        data["headers"] = dict.fromkeys(normalized, MASKED_SECRET)
         return data
 
     def validate_url(self, value):
