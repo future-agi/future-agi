@@ -1,7 +1,6 @@
 """Retain the initiating actor without inventing identities for old null rows."""
 
 from django.db import migrations, models
-from tfc.migration_bridge import SkipDatabaseIfLegacyApplied
 
 UPDATE_SAFETY = {
     "schema_version": 1,
@@ -38,12 +37,11 @@ class Migration(migrations.Migration):
         ("prism", "0083_managed_credit_checkout_binding"),
         ("prism", "0079_merge_r8c_revocation_webhooks"),
     ]
-    # c2.5 recorded this as prism.0080_checkout_actor_identifier.
-    operations = [SkipDatabaseIfLegacyApplied(legacy=('prism', '0080_checkout_actor_identifier'), operations=[
+    operations = [
         migrations.AddField(
             model_name="agentcccheckoutbinding",
             name="actor_identifier",
             field=models.UUIDField(editable=False, null=True),
         ),
         migrations.RunPython(copy_existing_actor, migrations.RunPython.noop),
-    ])]
+    ]

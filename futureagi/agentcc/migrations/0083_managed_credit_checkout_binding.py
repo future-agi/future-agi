@@ -10,7 +10,6 @@ import uuid
 import django.db.models.deletion
 from django.conf import settings
 from django.db import migrations, models
-from tfc.migration_bridge import SkipDatabaseIfLegacyApplied
 
 
 class Migration(migrations.Migration):
@@ -23,8 +22,7 @@ class Migration(migrations.Migration):
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]
 
-    # c2.5 recorded this as prism.0079_managed_credit_checkout_binding.
-    operations = [SkipDatabaseIfLegacyApplied(legacy=('prism', '0079_managed_credit_checkout_binding'), operations=[
+    operations = [
         migrations.CreateModel(
             name="AgentccCheckoutBinding",
             fields=[
@@ -71,4 +69,4 @@ class Migration(migrations.Migration):
                 ],
             },
         ),
-    ])]
+    ]

@@ -1,7 +1,6 @@
 """Add the permanent, unique explicit-dispatch replay barrier."""
 
 from django.db import migrations, models
-from tfc.migration_bridge import SkipDatabaseIfLegacyApplied
 
 
 class Migration(migrations.Migration):
@@ -9,8 +8,7 @@ class Migration(migrations.Migration):
         ('prism', '0084_checkout_actor_identifier'),
     ]
 
-    # c2.5 recorded this as prism.0075_dispatch_claim.
-    operations = [SkipDatabaseIfLegacyApplied(legacy=('prism', '0075_dispatch_claim'), operations=[
+    operations = [
         migrations.CreateModel(
             name="AgentccDispatchClaim",
             fields=[
@@ -28,4 +26,4 @@ class Migration(migrations.Migration):
             ],
             options={"db_table": "agentcc_dispatch_claim"},
         ),
-    ])]
+    ]
