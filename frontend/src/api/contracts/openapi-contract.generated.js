@@ -97684,6 +97684,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
             description: "Any valid JSON value.",
           },
         },
+        change_description: {
+          title: "Change description",
+          type: "string",
+          maxLength: 500,
+        },
       },
     },
     GatewayConfigResponse: {

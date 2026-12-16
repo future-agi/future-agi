@@ -2273,7 +2273,9 @@ export const AccountsWorkspacesListResponse = zod.object({
 });
 
 /**
- * Create a new workspace
+ * Requires an active Admin or Owner organization membership; an account without an active Admin/Owner membership or legacy admin
+role in the resolved organization fails closed with HTTP 403.
+ * @summary Create a new workspace.
  */
 export const AccountsWorkspacesCreateParams = zod.object({
   workspace_id: zod.string(),
@@ -6579,6 +6581,8 @@ export const AgentccGatewaysUpdateConfigParams = zod.object({
   id: zod.string(),
 });
 
+export const agentccGatewaysUpdateConfigBodyChangeDescriptionMax = 500;
+
 export const AgentccGatewaysUpdateConfigBody = zod.object({
   guardrails: zod
     .record(zod.string(), zod.looseObject({}).describe("Any valid JSON value."))
@@ -6622,6 +6626,10 @@ export const AgentccGatewaysUpdateConfigBody = zod.object({
   model_database: zod.record(zod.string(), zod.looseObject({})).optional(),
   model_map: zod
     .record(zod.string(), zod.looseObject({}).describe("Any valid JSON value."))
+    .optional(),
+  change_description: zod
+    .string()
+    .max(agentccGatewaysUpdateConfigBodyChangeDescriptionMax)
     .optional(),
 });
 
@@ -145817,7 +145825,7 @@ export const TracerInsightsConfigsPartialUpdateResponse = zod.object({
 });
 
 /**
- * Delete a saved report and hide its runs.
+ * Delete a saved report, stop active runs, and hide its runs.
  */
 export const TracerInsightsConfigsDeleteParams = zod.object({
   config_id: zod.string(),

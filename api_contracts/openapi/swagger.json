@@ -6062,7 +6062,8 @@
             },
             "post": {
                 "operationId": "accounts_workspaces_create",
-                "description": "Create a new workspace",
+                "summary": "Create a new workspace.",
+                "description": "Requires an active Admin or Owner organization membership; an account without an active Admin/Owner membership or legacy admin\nrole in the resolved organization fails closed with HTTP 403.",
                 "parameters": [
                     {
                         "name": "data",
@@ -6297,7 +6298,8 @@
             },
             "post": {
                 "operationId": "accounts_workspaces_create",
-                "description": "Create a new workspace",
+                "summary": "Create a new workspace.",
+                "description": "Requires an active Admin or Owner organization membership; an account without an active Admin/Owner membership or legacy admin\nrole in the resolved organization fails closed with HTTP 403.",
                 "parameters": [
                     {
                         "name": "data",
@@ -106420,7 +106422,7 @@
             },
             "delete": {
                 "operationId": "tracer_insights_configs_delete",
-                "description": "Delete a saved report and hide its runs.",
+                "description": "Delete a saved report, stop active runs, and hide its runs.",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -141092,6 +141094,11 @@
                         "x-json-value": true,
                         "description": "Any valid JSON value."
                     }
+                },
+                "change_description": {
+                    "title": "Change description",
+                    "type": "string",
+                    "maxLength": 500
                 }
             }
         },

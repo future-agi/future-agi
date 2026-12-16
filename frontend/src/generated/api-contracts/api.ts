@@ -9477,7 +9477,9 @@ export const getAccountsWorkspacesCreateUrl = (workspaceId: string) => {
 };
 
 /**
- * Create a new workspace
+ * Requires an active Admin or Owner organization membership; an account without an active Admin/Owner membership or legacy admin
+role in the resolved organization fails closed with HTTP 403.
+ * @summary Create a new workspace.
  */
 export const accountsWorkspacesCreate = async (
   workspaceId: string,
@@ -119269,7 +119271,7 @@ export const getTracerInsightsConfigsDeleteUrl = (configId: string) => {
 };
 
 /**
- * Delete a saved report and hide its runs.
+ * Delete a saved report, stop active runs, and hide its runs.
  */
 export const tracerInsightsConfigsDelete = async (
   configId: string,
