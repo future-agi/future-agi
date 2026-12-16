@@ -48,9 +48,11 @@ from tracer.utils.pii_scrubber import (
     PIIScrubError,
     ScrubCache,
     id_token,
+    is_metadata_link_id,
     require_engines,
     scrub_column_source_values,
     scrub_pii_in_id,
+    scrub_pii_in_metadata,
     scrub_pii_in_span_batch,
     scrub_pii_in_value,
     scrub_span_attributes,
@@ -73,6 +75,11 @@ _ADAPTER_CONTENT_KEY_PREFIXES = (
     "traceloop.entity.output",
     "traceloop.association.properties",
     "langfuse.",
+)
+_ADAPTER_METADATA_KEY_PREFIXES = (
+    "traceloop.association.properties",
+    "langfuse.observation.metadata",
+    "langfuse.trace.metadata",
 )
 
 
@@ -135,6 +142,16 @@ def _scrub_adapter_value(
     has each item matched under the same path; keys and order are kept. Past
     ``_ADAPTER_WALK_MAX_DEPTH`` levels, such a dict or list is scrubbed whole."""
     if _is_adapter_key(path):
+        lower = path.lower()
+        if lower in _ADAPTER_METADATA_KEY_PREFIXES:
+            return scrub_pii_in_metadata(value, strict=True, cache=cache)
+        for prefix in _ADAPTER_METADATA_KEY_PREFIXES:
+            dotted = f"{prefix}."
+            if lower.startswith(dotted):
+                meta_suffix = path[len(dotted) :]
+                if is_metadata_link_id(meta_suffix, value):
+                    return value
+                break
         return scrub_pii_in_value(value, strict=True, cache=cache)
     if not isinstance(value, dict | list) or not _leads_to_adapter_key(path):
         return value
@@ -579,7 +596,10 @@ def _column_length(field: str) -> int | None:
 def _scrub_whole(field: str, value: object, cache: ScrubCache | None = None) -> object:
     """*value* scrubbed strictly. Text that scrubbing changed is cut to the
     column's length, since a token can be longer than the value it replaces."""
-    scrubbed = scrub_pii_in_value(value, strict=True, cache=cache)
+    if field == "metadata":
+        scrubbed = scrub_pii_in_metadata(value, strict=True, cache=cache)
+    else:
+        scrubbed = scrub_pii_in_value(value, strict=True, cache=cache)
     if not isinstance(scrubbed, str) or scrubbed == value:
         return scrubbed
     limit = _column_length(field)
@@ -1134,7 +1154,10 @@ def scrub_pii_in_trace_rows(rows: list[dict]) -> None:
         for field in ("name", "input", "output", "metadata", "tags", "error"):
             value = row.get(field)
             if value is not None:
-                scrubbed = scrub_pii_in_value(value, strict=True)
+                if field == "metadata":
+                    scrubbed = scrub_pii_in_metadata(value, strict=True)
+                else:
+                    scrubbed = scrub_pii_in_value(value, strict=True)
                 if field == "name" and isinstance(scrubbed, str) and scrubbed != value:
                     column = cast(models.Field, Trace._meta.get_field("name"))
                     scrubbed = scrubbed[: column.max_length]
@@ -1601,6 +1624,11 @@ def _store_otel_span(parsed_data: dict, organization_id: UUID | str):
                 "original_template__name": prompt_template_name,
                 "original_template__organization": organization_id,
                 "labels__name": prompt_template_label,
+                # Same filter() call as the name, so one live label row must match both.
+                "labels__deleted": False,
+                # A soft-deleted version or template never resolves.
+                "deleted": False,
+                "original_template__deleted": False,
             }
 
             if prompt_template_version:
@@ -1615,7 +1643,9 @@ def _store_otel_span(parsed_data: dict, organization_id: UUID | str):
                 req_label = None
                 if prompt_labels_ids:
                     req_label = PromptLabel.no_workspace_objects.filter(
-                        id__in=prompt_labels_ids, name=prompt_template_label
+                        id__in=prompt_labels_ids,
+                        name=prompt_template_label,
+                        deleted=False,
                     ).first()
 
                 if req_label:
