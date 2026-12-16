@@ -265,22 +265,23 @@ def suite_excused_sub_goals(
                 merged.setdefault(key, set()).update(scanned_names)
     else:
         call_rows: list[tuple[Any, Any]] = []
-        for key, unverified, provider_data in (
+        for key, unverified, tool_calls in (
             HostedHarnessExecution.no_workspace_objects.filter(job=source_run)
             .annotate(
                 _unverified=KeyTransform(
                     UNVERIFIED_KEY, F("call_execution__call_metadata")
-                )
+                ),
+                # Only the captured calls of each call's provider data, not the whole payload.
+                _tool_calls=KeyTransform(
+                    "tool_calls",
+                    KeyTransform("livekit", F("call_execution__provider_call_data")),
+                ),
             )
-            .values_list(
-                "source_scenario__scenario_key",
-                "_unverified",
-                "call_execution__provider_call_data",
-            )
+            .values_list("source_scenario__scenario_key", "_unverified", "_tool_calls")
         ):
             if key:
                 scanned_keys.add(key)
-                call_rows.append((key, provider_data))
+                call_rows.append((key, {"livekit": {"tool_calls": tool_calls}}))
             if key and isinstance(unverified, list):
                 stored_names = [str(one) for one in unverified if one]
                 if stored_names:

@@ -688,7 +688,11 @@ def test_the_run_page_and_epoch_agree_on_trials_that_did_and_did_not_capture_too
     ]
     calls = [trial.call_execution for trial in trials]
     stored = [
-        (_CALLS_KEY, call.call_metadata.get(UNVERIFIED_KEY), call.provider_call_data)
+        (
+            _CALLS_KEY,
+            call.call_metadata.get(UNVERIFIED_KEY),
+            call.provider_call_data["livekit"]["tool_calls"],
+        )
         for call in calls
     ]
     monkeypatch.setattr(
