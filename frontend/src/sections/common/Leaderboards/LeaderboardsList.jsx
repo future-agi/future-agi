@@ -362,10 +362,12 @@ function BoardRowMenu({ board, onEdit, onDelete }) {
             onDelete(board);
           }}
         >
-          <ListItemIcon>
+          <ListItemIcon sx={{ color: "error.main" }}>
             <Iconify icon="solar:trash-bin-trash-linear" width={16} />
           </ListItemIcon>
-          <ListItemText>Delete</ListItemText>
+          <ListItemText primaryTypographyProps={{ color: "error.main" }}>
+            Delete
+          </ListItemText>
         </MenuItem>
       </Menu>
     </>

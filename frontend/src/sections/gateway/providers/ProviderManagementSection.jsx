@@ -11,7 +11,12 @@ import Skeleton from "@mui/material/Skeleton";
 import Tab from "@mui/material/Tab";
 import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
-import { Navigate, useLocation, useNavigate, useParams } from "react-router-dom";
+import {
+  Navigate,
+  useLocation,
+  useNavigate,
+  useParams,
+} from "react-router-dom";
 import { enqueueSnackbar } from "notistack";
 
 import Iconify from "src/components/iconify";
@@ -328,118 +333,120 @@ export default function ProviderManagementSection() {
       }
     >
       <Stack spacing={2}>
-      <CustomTabs
-        value={tab}
-        onChange={handleTabChange}
-        variant="scrollable"
-        allowScrollButtonsMobile
-        sx={{ borderBottom: 1, borderColor: "divider" }}
-      >
-        {TABS.map((t) => (
-          <Tab
-            key={t.label}
-            label={t.label}
-          />
-        ))}
-      </CustomTabs>
+        <CustomTabs
+          value={tab}
+          onChange={handleTabChange}
+          variant="scrollable"
+          allowScrollButtonsMobile
+          sx={{ borderBottom: 1, borderColor: "divider" }}
+        >
+          {TABS.map((t) => (
+            <Tab key={t.label} label={t.label} />
+          ))}
+        </CustomTabs>
 
-      {cacheOff && tabSlugShown !== "cache" && (
-        <Typography typography="s2" color="text.secondary">
-          {CACHE_OFF_LINE}
-        </Typography>
-      )}
+        {cacheOff && tabSlugShown !== "cache" && (
+          <Typography typography="s2" color="text.secondary">
+            {CACHE_OFF_LINE}
+          </Typography>
+        )}
 
-      {/* One notice at a time: the list's Try again also rereads statistics. */}
-      {tab === 0 &&
-        !failed &&
-        !refreshFailed &&
-        (statsFailed ? (
+        {/* One notice at a time: the list's Try again also rereads statistics. */}
+        {tab === 0 &&
+          !failed &&
+          !refreshFailed &&
+          (statsFailed ? (
+            <Alert
+              severity="warning"
+              action={
+                <Button
+                  color="inherit"
+                  disabled={healthQuery.isFetching}
+                  onClick={() => healthQuery.refetch()}
+                >
+                  Try again
+                </Button>
+              }
+            >
+              Provider statistics could not be loaded. Health and traffic are
+              unknown; saved provider settings remain available.
+            </Alert>
+          ) : statsPending ? (
+            <Typography typography="s2" color="text.secondary" role="status">
+              Loading provider statistics…
+            </Typography>
+          ) : null)}
+
+        {tab === 0 && refreshFailed && (
           <Alert
             severity="warning"
             action={
-              <Button
-                color="inherit"
-                disabled={healthQuery.isFetching}
-                onClick={() => healthQuery.refetch()}
-              >
+              <Button color="inherit" onClick={retryList}>
                 Try again
               </Button>
             }
           >
-            Provider statistics could not be loaded. Health and traffic are
-            unknown; saved provider settings remain available.
+            {rowsFromGatewayOnly
+              ? "Saved provider settings could not be loaded. The list shows the providers on the gateway and may leave out saved ones not yet pushed."
+              : "The provider list could not be refreshed. It shows the providers from the last read and may be out of date."}
           </Alert>
-        ) : statsPending ? (
-          <Typography typography="s2" color="text.secondary" role="status">
-            Loading provider statistics…
-          </Typography>
-        ) : null)}
+        )}
 
-      {tab === 0 && refreshFailed && (
-        <Alert
-          severity="warning"
-          action={
-            <Button color="inherit" onClick={retryList}>
-              Try again
-            </Button>
-          }
-        >
-          {rowsFromGatewayOnly
-            ? "Saved provider settings could not be loaded. The list shows the providers on the gateway and may leave out saved ones not yet pushed."
-            : "The provider list could not be refreshed. It shows the providers from the last read and may be out of date."}
-        </Alert>
-      )}
+        {tab === 0 &&
+          (failed ? (
+            <GatewayEmptyState
+              icon="providers"
+              title="Providers could not be loaded"
+              description="The provider list did not load. Check that the gateway is reachable, then try again."
+              actionLabel="Try again"
+              onAction={retryList}
+            />
+          ) : (
+            <ProviderList
+              rows={rows}
+              loading={loading}
+              gatewayId={gatewayId}
+              canWrite={canEdit}
+              onAdd={() => openAddProvider("openai")}
+              managedOffered={managedOffered}
+              orgProviders={currentHealth?.providers}
+            />
+          ))}
 
-      {tab === 0 &&
-        (failed ? (
-          <GatewayEmptyState
-            icon="providers"
-            title="Providers could not be loaded"
-            description="The provider list did not load. Check that the gateway is reachable, then try again."
-            actionLabel="Try again"
-            onAction={retryList}
+        {tab === 0 && !failed && (
+          <DuplicateModelNotice
+            providers={duplicateSource}
+            modelMap={modelMap}
           />
-        ) : (
-          <ProviderList
+        )}
+
+        {tab === 0 && !failed && (
+          <ByokOverviewStrip
             rows={rows}
-            loading={loading}
-            gatewayId={gatewayId}
-            canWrite={canEdit}
-            onAdd={() => openAddProvider("openai")}
-            managedOffered={managedOffered}
-            orgProviders={currentHealth?.providers}
+            existingProviders={existingProviders}
+            canEdit={canEdit}
+            onQuickConnect={handleQuickConnect}
           />
-        ))}
+        )}
+        {tabSlugShown === "routing" &&
+          configForm(
+            <RoutingConfigView config={config} gatewayId={gatewayId} />,
+          )}
+        {tabSlugShown === "cache" &&
+          configForm(<CacheStatusView config={config} gatewayId={gatewayId} />)}
 
-      {tab === 0 && !failed && (
-        <DuplicateModelNotice providers={duplicateSource} modelMap={modelMap} />
-      )}
-
-      {tab === 0 && !failed && (
-        <ByokOverviewStrip
-          rows={rows}
+        <AddProviderDialog
+          open={addOpen}
+          onClose={() => {
+            setAddOpen(false);
+            setQuickEditProvider(null);
+          }}
+          gatewayId={gatewayId}
+          provider={quickEditProvider}
+          initialPreset={addPreset}
           existingProviders={existingProviders}
-          canEdit={canEdit}
-          onQuickConnect={handleQuickConnect}
+          existingNames={Object.keys(existingProviders)}
         />
-      )}
-      {tabSlugShown === "routing" &&
-        configForm(<RoutingConfigView config={config} gatewayId={gatewayId} />)}
-      {tabSlugShown === "cache" &&
-        configForm(<CacheStatusView config={config} gatewayId={gatewayId} />)}
-
-      <AddProviderDialog
-        open={addOpen}
-        onClose={() => {
-          setAddOpen(false);
-          setQuickEditProvider(null);
-        }}
-        gatewayId={gatewayId}
-        provider={quickEditProvider}
-        initialPreset={addPreset}
-        existingProviders={existingProviders}
-        existingNames={Object.keys(existingProviders)}
-      />
       </Stack>
     </GatewayPageFrame>
   );

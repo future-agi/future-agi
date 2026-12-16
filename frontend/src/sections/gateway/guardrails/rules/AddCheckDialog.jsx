@@ -226,7 +226,9 @@ function CheckCatalogCard({ entry, onSelect }) {
         },
       }}
     >
-      <Box sx={{ display: "flex", flexDirection: "column", gap: 1, width: "100%" }}>
+      <Box
+        sx={{ display: "flex", flexDirection: "column", gap: 1, width: "100%" }}
+      >
         <Box sx={{ display: "flex", alignItems: "flex-start", gap: 1.25 }}>
           <CheckAvatar entry={entry} size={34} />
           <Box sx={{ flex: 1, minWidth: 0 }}>
@@ -329,10 +331,8 @@ function CheckCatalogCard({ entry, onSelect }) {
                 theme.palette.status?.discovery?.fg ||
                 (isDark ? "text.primary" : "primary.dark"),
               border: "1px solid",
-              borderColor:
-                theme.palette.status?.discovery?.border || "divider",
-              bgcolor:
-                theme.palette.status?.discovery?.bg || "action.selected",
+              borderColor: theme.palette.status?.discovery?.border || "divider",
+              bgcolor: theme.palette.status?.discovery?.bg || "action.selected",
             }}
           >
             First-party
@@ -503,7 +503,10 @@ function ActionSelectorCards({
           display: "grid",
           gridTemplateColumns: {
             xs: "1fr",
-            sm: choices.length === 3 ? "repeat(3, minmax(0, 1fr))" : "repeat(2, minmax(0, 1fr))",
+            sm:
+              choices.length === 3
+                ? "repeat(3, minmax(0, 1fr))"
+                : "repeat(2, minmax(0, 1fr))",
           },
           gap: 1.25,
         }}
@@ -513,22 +516,30 @@ function ActionSelectorCards({
           const toneKey = ACTION_TONE[choice.value] || "primary";
           const accent =
             theme.palette[toneKey]?.main || theme.palette.primary.main;
-          const enabledChoices = choices.filter((c) => !disabled && !c.disabled);
+          const enabledChoices = choices.filter(
+            (c) => !disabled && !c.disabled,
+          );
           const firstEnabledValue = enabledChoices[0]?.value;
           const tabIndex =
-            selected || (!choices.some((c) => c.value === value) && choice.value === firstEnabledValue)
+            selected ||
+            (!choices.some((c) => c.value === value) &&
+              choice.value === firstEnabledValue)
               ? 0
               : -1;
 
           const handleRadioKeyDown = (event) => {
             if (disabled || enabledChoices.length === 0) return;
-            const currentPos = enabledChoices.findIndex((c) => c.value === choice.value);
+            const currentPos = enabledChoices.findIndex(
+              (c) => c.value === choice.value,
+            );
             if (currentPos < 0) return;
             let nextPos = null;
             if (event.key === "ArrowRight" || event.key === "ArrowDown") {
               nextPos = (currentPos + 1) % enabledChoices.length;
             } else if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
-              nextPos = (currentPos - 1 + enabledChoices.length) % enabledChoices.length;
+              nextPos =
+                (currentPos - 1 + enabledChoices.length) %
+                enabledChoices.length;
             } else if (event.key === "Home") {
               nextPos = 0;
             } else if (event.key === "End") {
@@ -842,8 +853,7 @@ export default function AddCheckDialog({
     !scoresOneOnMatch(selectedEntry.name, null);
   const selectedFields = selectedEntry?.fields || [];
 
-  const updateValues = (patch) =>
-    setValues((prev) => ({ ...prev, ...patch }));
+  const updateValues = (patch) => setValues((prev) => ({ ...prev, ...patch }));
   const updateField = (key, val) =>
     setValues((prev) => ({
       ...prev,
@@ -900,10 +910,7 @@ export default function AddCheckDialog({
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "center",
-                bgcolor: alpha(
-                  theme.palette.primary.main,
-                  isDark ? 0.2 : 0.1,
-                ),
+                bgcolor: alpha(theme.palette.primary.main, isDark ? 0.2 : 0.1),
                 color: "primary.main",
                 flexShrink: 0,
                 mt: 0.15,

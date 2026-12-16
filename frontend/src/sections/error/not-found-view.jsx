@@ -541,11 +541,7 @@ const NotFoundView = () => {
             width="15px"
             height="15px"
           />
-          <Typography
-            fontSize="12px"
-              fontWeight={600}
-            ml="5px"
-          >
+          <Typography fontSize="12px" fontWeight={600} ml="5px">
             Back to home
           </Typography>
         </Button>

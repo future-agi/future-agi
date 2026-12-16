@@ -43,7 +43,10 @@ describe("Gateway providers, connectors, guardrails, and logs DS alignment", () 
     expect(stripSrc).not.toMatch(/boxShadow:/);
 
     const mgmtSrc = readFileSync(
-      resolve(SRC_ROOT, "sections/gateway/providers/ProviderManagementSection.jsx"),
+      resolve(
+        SRC_ROOT,
+        "sections/gateway/providers/ProviderManagementSection.jsx",
+      ),
       "utf8",
     );
     expect(mgmtSrc).not.toMatch(
@@ -100,7 +103,9 @@ describe("Gateway providers, connectors, guardrails, and logs DS alignment", () 
   });
 
   it("documents UTF-8 byte length limits in input-validation and enforces clean tokens across AddCheckDialog & RequestRoutingDetails", () => {
-    const inputCheck = BUILT_IN_CHECKS.find((c) => c.name === "input-validation");
+    const inputCheck = BUILT_IN_CHECKS.find(
+      (c) => c.name === "input-validation",
+    );
     expect(inputCheck?.description).toContain("UTF-8 byte length limits");
     expect(inputCheck?.description).not.toContain("character length limits");
 

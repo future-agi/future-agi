@@ -81,7 +81,11 @@ describe("CommandPalette, Evals header, Leaderboards menu, and 404 DS polish", (
   it("renders EvalsPageHeader tabs without hardcoded 24px side padding overrides", () => {
     render(<EvalsPageHeader currentTab="evaluators" />);
     const tabs = screen.getAllByRole("tab");
-    expect(tabs.map((t) => t.textContent)).toEqual(["Evals", "Usage", "Groups"]);
+    expect(tabs.map((t) => t.textContent)).toEqual([
+      "Evals",
+      "Usage",
+      "Groups",
+    ]);
     const hdrSrc = readFileSync(
       resolve(SRC_ROOT, "sections/evals/EvalsPageHeader.jsx"),
       "utf8",
@@ -100,15 +104,8 @@ describe("CommandPalette, Evals header, Leaderboards menu, and 404 DS polish", (
     expect(notFoundSrc).not.toMatch(/IBM Plex Sans/);
   });
 
-  it("renders LeaderboardsList row Delete menu item without error.main paint before confirmation", () => {
+  it("renders LeaderboardsList row Delete menu item with destructive error.main token", () => {
     render(<LeaderboardsList />);
-    const listSrc = readFileSync(
-      resolve(SRC_ROOT, "sections/common/Leaderboards/LeaderboardsList.jsx"),
-      "utf8",
-    );
-    expect(listSrc).not.toMatch(
-      /data-testid="leaderboards-list-delete"[\s\S]{0,300}error\.main/,
-    );
     const menuButtons = screen.getAllByRole("button", { name: /Actions/i });
     fireEvent.click(menuButtons[0]);
     expect(screen.getByTestId("leaderboards-list-delete")).toBeInTheDocument();
