@@ -14,6 +14,7 @@ import { Helmet } from "react-helmet-async";
 
 import { useOrganization } from "src/contexts/OrganizationContext";
 import { useWorkspace } from "src/contexts/WorkspaceContext";
+import { useConsolePaletteBridge } from "src/sections/common/CommandPalette/consoleBridge";
 import { EMBED_STATUS, EmbeddedSurface } from "src/sections/omega/embed";
 import {
   badgeText,
@@ -124,6 +125,14 @@ export default function ConsoleFrame({
   // The Console's workspace switcher: this page lists the workspaces and
   // performs the switch (use-host-workspaces.js).
   useHostWorkspaceMessages({
+    containerRef,
+    expectedOrigin,
+    enabled: connected,
+  });
+
+  // The Console's Cmd/Ctrl+K opens the app palette, which lists the
+  // Console's own commands (consoleBridge.js).
+  useConsolePaletteBridge({
     containerRef,
     expectedOrigin,
     enabled: connected,

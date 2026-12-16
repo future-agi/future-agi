@@ -5,6 +5,7 @@ import Stack from "@mui/material/Stack";
 
 import TwoFactorBanner from "src/components/two-factor-enforcement/TwoFactorBanner";
 import SosModeBanner from "src/layouts/dashboard/sos-mode-banner";
+import ConsolePaletteHost from "src/sections/common/CommandPalette/ConsolePaletteHost";
 
 import ProductSwitcher from "./ProductSwitcher";
 import { OmegaConsoleChromeContext } from "./console-chrome";
@@ -12,7 +13,9 @@ import { OmegaConsoleChromeContext } from "./console-chrome";
 // /dashboard/console/*: a full-width page with no Future AGI sidebar. It has
 // no minimum width, so it works at 390 px. It keeps the host's account-level
 // banners (2FA enforcement overlay, SOS mode); it does not fire the dashboard
-// page-view event, which lane embed-host owns for framed pages.
+// page-view event, which lane embed-host owns for framed pages. It mounts
+// the app's command palette itself (Cmd/Ctrl+K), since the dashboard layout
+// that mounts it elsewhere is not around this page.
 export default function OmegaConsoleLayout({ children }) {
   const [frameShown, setFrameShown] = useState(false);
   const chrome = useMemo(() => ({ frameShown, setFrameShown }), [frameShown]);
@@ -21,6 +24,7 @@ export default function OmegaConsoleLayout({ children }) {
     <OmegaConsoleChromeContext.Provider value={chrome}>
       <TwoFactorBanner />
       <SosModeBanner />
+      <ConsolePaletteHost />
       <Box
         data-testid="omega-console-layout"
         data-frame-shown={frameShown ? "true" : "false"}
