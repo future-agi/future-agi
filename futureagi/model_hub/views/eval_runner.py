@@ -23,6 +23,7 @@ from agentic_eval.core.utils.model_config import ModelConfigs
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
 from agentic_eval.core_evals.fi_evals.grounded.similarity import *  # noqa: F403
 from agentic_eval.core_evals.fi_utils.exceptions import EvalConfigError
+from agentic_eval.core_evals.fi_utils.token_count_helper import known_total_cost
 from analytics.utils import (
     MixpanelEvents,
     MixpanelSources,
@@ -1537,8 +1538,10 @@ class EvaluationRunner:
             billing_config = None
             if BillingConfig is not None:
                 billing_config = BillingConfig.get()
-            eval_cost = getattr(eval_instance, "cost", {})
-            llm_cost = eval_cost.get("total_cost", 0)
+            eval_cost = getattr(eval_instance, "cost", None) or {}
+            llm_cost = known_total_cost(
+                eval_cost, model=getattr(self.user_eval_metric, "model", None)
+            )
             per_run_fee = billing_config.get_eval_per_run_fee() if billing_config else 0
             actual_cost = llm_cost + per_run_fee
             _token_usage = getattr(eval_instance, "token_usage", {})
@@ -1552,7 +1555,7 @@ class EvaluationRunner:
 
                 _model = self.user_eval_metric.model or "unknown"
                 _fallback = calculate_total_cost(_model, _token_usage)
-                _fallback_cost = _fallback.get("total_cost", 0)
+                _fallback_cost = _fallback.get("total_cost") or 0
             except Exception:
                 pass
 
@@ -3032,8 +3035,9 @@ class EvaluationRunner:
                     else:
                         cell_values_strings.append(cell.value if cell.value else "")
                 else:
-                    logger.error(
-                        f"unable to retrieve cell value for column id : {column_id}"
+                    logger.warning(
+                        "unable to retrieve cell value for column id : %s",
+                        column_id,
                     )
                     cell_values_strings.append("")
 

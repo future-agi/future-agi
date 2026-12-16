@@ -22,13 +22,17 @@ Covers every store sharing this key set across installed apps:
   - ``falcon_ai.MCPConnector.auth_header_value``, ``oauth_client_secret``,
     ``oauth_access_token``, and ``oauth_refresh_token`` (when ``ee.falcon_ai``
     is installed)
+- ``enc::``-prefixed ``EncryptedTokenField`` columns, which decrypt on ORM read
+  and so are read and rewritten at the SQL level:
+  - ``simulate.AgentDefinition.api_key``
+  - any other installed ``EncryptedTokenField`` column
 - ``enc:v1:``-prefixed ``EncryptedDeliveryField`` columns:
   - ``tracer.UserAlertMonitor.slack_webhook_url`` and ``webhook_url``
 - ``enc:v1:``-prefixed secrets stored inside ``JSONField`` columns:
   - ``tracer.ExternalEvalConfig.credentials["langfuse_secret_key"]``
 - Any additional installed ``BinaryField``, ``TextField``, ``CharField``
-  columns prefixed with ``encrypted_`` or using ``EncryptedDeliveryField``
-  that share this key set.
+  columns prefixed with ``encrypted_``, or using ``EncryptedDeliveryField`` or
+  ``EncryptedTokenField``, that share this key set.
 
 A retired key may be removed from ``INTEGRATION_ENCRYPTION_KEYS`` /
 ``INTEGRATION_ENCRYPTION_PREVIOUS_KEYS`` ONLY once ``remaining`` is 0 and
@@ -58,7 +62,8 @@ from integrations.services.credentials import (
     CredentialManager,
     UnreadableCredentials,
 )
-from simulate.models.agent_definition import ProviderCredentials
+from simulate.models.agent_definition import AgentDefinition, ProviderCredentials
+from simulate.models.fields import EncryptedTokenField
 from simulate.models.harness_environment_credentials import (
     HarnessCredentialFile,
     HarnessEnvironmentCredentials,
@@ -114,6 +119,13 @@ OPTIONAL_MODEL_COLUMNS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
 # whether a row is still encrypted under a retired key.
 DELIVERY_COLUMNS: tuple[tuple[type[models.Model], tuple[str, ...]], ...] = (
     (UserAlertMonitor, ("slack_webhook_url", "webhook_url")),
+)
+
+# Auto-decrypting EncryptedTokenField columns (``enc::`` CredentialManager
+# tokens). Like DELIVERY_COLUMNS they are read and updated at the SQL level:
+# from_db_value returns plaintext, so an ORM read would hide the ciphertext.
+TOKEN_COLUMNS: tuple[tuple[type[models.Model], tuple[str, ...]], ...] = (
+    (AgentDefinition, ("api_key",)),
 )
 
 # JSONField columns storing ``enc:v1:`` Fernet tokens under specific secret keys.
@@ -193,7 +205,7 @@ def discover_columns() -> tuple[tuple[type[models.Model], tuple[str, ...]], ...]
                 if isinstance(
                     field, (models.BinaryField, models.TextField, models.CharField)
                 )
-                and not isinstance(field, EncryptedDeliveryField)
+                and not isinstance(field, (EncryptedDeliveryField, EncryptedTokenField))
                 and field.name.startswith("encrypted_")
                 and field.name not in seen.get(installed_model, ())
             ]
@@ -202,10 +214,11 @@ def discover_columns() -> tuple[tuple[type[models.Model], tuple[str, ...]], ...]
     return tuple((m, tuple(seen[m])) for m in order)
 
 
-def discover_delivery_columns() -> tuple[
-    tuple[type[models.Model], tuple[str, ...]], ...
-]:
-    """Return ``DELIVERY_COLUMNS`` plus any other installed EncryptedDeliveryField columns."""
+def _discover_field_columns(
+    static: tuple[tuple[type[models.Model], tuple[str, ...]], ...],
+    field_class: type[models.Field],
+) -> tuple[tuple[type[models.Model], tuple[str, ...]], ...]:
+    """Return ``static`` plus any other installed column of ``field_class``."""
     seen: dict[type[models.Model], list[str]] = {}
     order: list[type[models.Model]] = []
 
@@ -217,7 +230,7 @@ def discover_delivery_columns() -> tuple[
             if col not in seen[model]:
                 seen[model].append(col)
 
-    for model, cols in DELIVERY_COLUMNS:
+    for model, cols in static:
         _register(model, cols)
 
     if apps.ready:
@@ -227,12 +240,24 @@ def discover_delivery_columns() -> tuple[
             extra = [
                 field.name
                 for field in installed_model._meta.local_fields
-                if isinstance(field, EncryptedDeliveryField)
+                if isinstance(field, field_class)
                 and field.name not in seen.get(installed_model, ())
             ]
             if extra:
                 _register(installed_model, extra)
     return tuple((m, tuple(seen[m])) for m in order)
+
+
+def discover_delivery_columns() -> tuple[
+    tuple[type[models.Model], tuple[str, ...]], ...
+]:
+    """Return ``DELIVERY_COLUMNS`` plus any other installed EncryptedDeliveryField columns."""
+    return _discover_field_columns(DELIVERY_COLUMNS, EncryptedDeliveryField)
+
+
+def discover_token_columns() -> tuple[tuple[type[models.Model], tuple[str, ...]], ...]:
+    """Return ``TOKEN_COLUMNS`` plus any other installed EncryptedTokenField columns."""
+    return _discover_field_columns(TOKEN_COLUMNS, EncryptedTokenField)
 
 
 def _use_default_extra_targets(columns) -> bool:
@@ -275,7 +300,7 @@ def _column_name(model, col: str) -> str:
 
 
 def _raw_delivery_rows(model, cols, after, chunk: int, *, using: str):
-    """Fetch raw database strings for EncryptedDeliveryField columns with row locks."""
+    """Fetch raw database strings for auto-decrypting columns with row locks."""
     conn = connections[using]
     tbl_ident = sql.Identifier(model._meta.db_table)
     pk_ident = sql.Identifier(model._meta.pk.column)
@@ -309,8 +334,17 @@ def _count_delivery_columns(
     undecryptable: dict[str, int],
     *,
     using: str | None = None,
+    targets=None,
+    prefix: str = ENC_V1_PREFIX,
 ) -> None:
-    for model, cols in discover_delivery_columns():
+    """Count raw ``prefix`` ciphertexts in auto-decrypting columns via SQL.
+
+    ``targets`` defaults to the EncryptedDeliveryField columns; pass the
+    EncryptedTokenField columns with ``prefix=ENC_PREFIX`` for those.
+    """
+    if targets is None:
+        targets = discover_delivery_columns()
+    for model, cols in targets:
         alias = using or router.db_for_read(model)
         conn = connections[alias]
         tbl_ident = sql.Identifier(model._meta.db_table)
@@ -326,9 +360,7 @@ def _count_delivery_columns(
                     )
                 )
                 for (value,) in cursor.fetchall():
-                    kind, raw = _inspect_prefixed_text(
-                        value, ENC_V1_PREFIX, "enc_v1_text"
-                    )
+                    kind, raw = _inspect_prefixed_text(value, prefix, "raw_text")
                     if kind == "skip":
                         continue
                     if kind == "undecryptable" or raw is None:
@@ -345,11 +377,18 @@ def _count_delivery_columns(
 
 
 def _rotate_delivery_columns(
-    chunk: int, *, using: str | None = None
+    chunk: int,
+    *,
+    using: str | None = None,
+    targets=None,
+    prefix: str = ENC_V1_PREFIX,
 ) -> tuple[int, int]:
+    """Rotate raw ``prefix`` ciphertexts in auto-decrypting columns via SQL."""
+    if targets is None:
+        targets = discover_delivery_columns()
     migrated = 0
     skipped = 0
-    for model, cols in discover_delivery_columns():
+    for model, cols in targets:
         alias = using or router.db_for_write(model)
         conn = connections[alias]
         tbl_ident = sql.Identifier(model._meta.db_table)
@@ -364,9 +403,7 @@ def _rotate_delivery_columns(
                     pk = row[0]
                     updates: dict[str, str] = {}
                     for col, value in zip(cols, row[1:], strict=True):
-                        kind, raw = _inspect_prefixed_text(
-                            value, ENC_V1_PREFIX, "enc_v1_text"
-                        )
+                        kind, raw = _inspect_prefixed_text(value, prefix, "raw_text")
                         if kind == "skip":
                             skipped += 1
                             continue
@@ -379,7 +416,7 @@ def _rotate_delivery_columns(
                             rotated = CredentialManager.rotate_credentials(raw)
                         except UnreadableCredentials:
                             continue
-                        updates[col] = ENC_V1_PREFIX + rotated.decode("utf-8")
+                        updates[col] = prefix + rotated.decode("utf-8")
                     if updates:
                         assignment_parts: list[sql.Composable] = [
                             sql.SQL("{col} = %s").format(
@@ -533,6 +570,13 @@ def count_status(
             undecryptable[key_name] = undec_count
     if include_extras:
         _count_delivery_columns(remaining, undecryptable, using=using)
+        _count_delivery_columns(
+            remaining,
+            undecryptable,
+            using=using,
+            targets=discover_token_columns(),
+            prefix=ENC_PREFIX,
+        )
         _count_json_key_columns(chunk, remaining, undecryptable, using=using)
     remaining["total"] = sum(remaining.values())
     undecryptable["total"] = sum(undecryptable.values())
@@ -555,8 +599,9 @@ def run(
 ) -> dict:
     """Re-encrypt stored credentials under the newest key.
 
-    Covers BinaryField, ``enc::`` TextField, ``enc:v1:`` EncryptedDeliveryField,
-    and ``enc:v1:`` JSONField secret columns. Resumable and idempotent:
+    Covers BinaryField, ``enc::`` TextField, ``enc::`` EncryptedTokenField,
+    ``enc:v1:`` EncryptedDeliveryField, and ``enc:v1:`` JSONField secret
+    columns. Resumable and idempotent:
     processes rows in primary-key order in atomic chunks with
     ``SELECT ... FOR UPDATE SKIP LOCKED`` (when supported), skips empty/
     disconnected/plaintext values and values already encrypted under the newest
@@ -613,6 +658,11 @@ def run(
             deliv_migrated, deliv_skipped = _rotate_delivery_columns(chunk, using=using)
             migrated += deliv_migrated
             skipped += deliv_skipped
+            token_migrated, token_skipped = _rotate_delivery_columns(
+                chunk, using=using, targets=discover_token_columns(), prefix=ENC_PREFIX
+            )
+            migrated += token_migrated
+            skipped += token_skipped
             json_migrated, json_skipped = _rotate_json_key_columns(chunk, using=using)
             migrated += json_migrated
             skipped += json_skipped
