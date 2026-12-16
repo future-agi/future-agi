@@ -6062,7 +6062,8 @@
             },
             "post": {
                 "operationId": "accounts_workspaces_create",
-                "description": "Create a new workspace",
+                "summary": "Create a new workspace.",
+                "description": "Requires an active Admin or Owner organization membership; an account without an active Admin/Owner membership or legacy admin\nrole in the resolved organization fails closed with HTTP 403.",
                 "parameters": [
                     {
                         "name": "data",
@@ -6297,7 +6298,8 @@
             },
             "post": {
                 "operationId": "accounts_workspaces_create",
-                "description": "Create a new workspace",
+                "summary": "Create a new workspace.",
+                "description": "Requires an active Admin or Owner organization membership; an account without an active Admin/Owner membership or legacy admin\nrole in the resolved organization fails closed with HTTP 403.",
                 "parameters": [
                     {
                         "name": "data",
@@ -8999,7 +9001,171 @@
             },
             "parameters": []
         },
+        "/agentcc/account-pools/models/": {
+            "get": {
+                "operationId": "agentcc_account-pools_models_list",
+                "description": "GET /agentcc/account-pools/models[/]",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountPoolsModelsResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/agentcc/account-pools/models/refresh/": {
+            "post": {
+                "operationId": "agentcc_account-pools_models_refresh_create",
+                "description": "POST /agentcc/account-pools/models/refresh[/]",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/AgentccEmptyRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountPoolsModelsRefreshResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/agentcc/account-pools/oauth/callback/": {
+            "get": {
+                "operationId": "agentcc_account-pools_oauth_callback_list",
+                "description": "GET /agentcc/account-pools/oauth/callback[/]",
+                "parameters": [
+                    {
+                        "name": "state",
+                        "in": "query",
+                        "required": false,
+                        "type": "string"
+                    },
+                    {
+                        "name": "code",
+                        "in": "query",
+                        "required": false,
+                        "type": "string"
+                    },
+                    {
+                        "name": "error",
+                        "in": "query",
+                        "required": false,
+                        "type": "string"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountPoolOAuthCallbackResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
         "/agentcc/account-pools/oauth/client-config/": {
+            "get": {
+                "operationId": "agentcc_account-pools_oauth_client-config_list",
+                "description": "",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountPoolOAuthClientConfigListResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "post": {
+                "operationId": "agentcc_account-pools_oauth_client-config_create",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/AccountPoolOAuthClientConfigRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountPoolOAuthClientConfigResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
             "put": {
                 "operationId": "agentcc_account-pools_oauth_client-config_update",
                 "description": "",
@@ -9131,6 +9297,39 @@
                 ],
                 "x-runtime-response-validation": true
             },
+            "post": {
+                "operationId": "agentcc_account-pools_policy_create",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/AccountPoolPolicyRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountPoolPolicyResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
             "put": {
                 "operationId": "agentcc_account-pools_policy_update",
                 "description": "",
@@ -9149,6 +9348,42 @@
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/AccountPoolPolicyResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/agentcc/account-pools/test/": {
+            "post": {
+                "operationId": "agentcc_account-pools_test_create",
+                "description": "POST /agentcc/account-pools/test[/]",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/AccountPoolTestRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountPoolTestResponse"
                         }
                     },
                     "default": {
@@ -14084,6 +14319,52 @@
                 "tags": [
                     "agentcc"
                 ]
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "description": "A UUID string identifying this agentcc provider credential.",
+                    "required": true,
+                    "type": "string",
+                    "format": "uuid"
+                }
+            ]
+        },
+        "/agentcc/provider-credentials/{id}/test/": {
+            "post": {
+                "operationId": "agentcc_provider-credentials_test",
+                "summary": "Report whether the saved credential reaches its provider.",
+                "description": "Only the saved key goes to the saved base URL; nothing in the body is\nread and no model id or secret is returned.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/AgentccEmptyRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ProviderConnectionTestResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
             },
             "parameters": [
                 {
@@ -73369,6 +73650,12 @@
                         "in": "query",
                         "required": false,
                         "type": "string"
+                    },
+                    {
+                        "name": "error",
+                        "in": "query",
+                        "required": false,
+                        "type": "string"
                     }
                 ],
                 "responses": {
@@ -73409,6 +73696,12 @@
                     },
                     {
                         "name": "state",
+                        "in": "query",
+                        "required": false,
+                        "type": "string"
+                    },
+                    {
+                        "name": "error",
                         "in": "query",
                         "required": false,
                         "type": "string"
@@ -74303,6 +74596,18 @@
                             "$ref": "#/definitions/SDKErrorResponse"
                         }
                     },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SDKErrorResponse"
+                        }
+                    },
+                    "429": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SDKErrorResponse"
+                        }
+                    },
                     "500": {
                         "description": "",
                         "schema": {
@@ -74343,6 +74648,12 @@
                         }
                     },
                     "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SDKErrorResponse"
+                        }
+                    },
+                    "404": {
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/SDKErrorResponse"
@@ -106420,7 +106731,7 @@
             },
             "delete": {
                 "operationId": "tracer_insights_configs_delete",
-                "description": "Delete a saved report and hide its runs.",
+                "description": "Delete a saved report, stop active runs, and hide its runs.",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -138684,6 +138995,311 @@
                 }
             }
         },
+        "AccountPoolModelSummary": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string"
+                },
+                "provider": {
+                    "title": "Provider",
+                    "type": "string"
+                },
+                "account_count": {
+                    "title": "Account count",
+                    "type": "integer"
+                },
+                "active_accounts": {
+                    "title": "Active accounts",
+                    "type": "integer"
+                },
+                "cooling_accounts": {
+                    "title": "Cooling accounts",
+                    "type": "integer"
+                },
+                "headroom_pct": {
+                    "title": "Headroom pct",
+                    "type": "number"
+                },
+                "scopes": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    "default": []
+                },
+                "auth_types": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    "default": []
+                }
+            },
+            "default": {
+                "scopes": [],
+                "auth_types": []
+            }
+        },
+        "AccountPoolsModelsResponse": {
+            "type": "object",
+            "properties": {
+                "object": {
+                    "title": "Object",
+                    "type": "string"
+                },
+                "models": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/AccountPoolModelSummary"
+                    },
+                    "default": []
+                },
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/AccountPoolModelSummary"
+                    },
+                    "default": []
+                }
+            }
+        },
+        "AgentccEmptyRequest": {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": false
+        },
+        "AccountPoolRefreshError": {
+            "type": "object",
+            "properties": {
+                "account_id": {
+                    "title": "Account id",
+                    "type": "string"
+                },
+                "provider": {
+                    "title": "Provider",
+                    "type": "string"
+                },
+                "label": {
+                    "title": "Label",
+                    "type": "string"
+                },
+                "error": {
+                    "title": "Error",
+                    "type": "string"
+                }
+            },
+            "default": {}
+        },
+        "AccountPoolProviderCatalogEntry": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string"
+                },
+                "auth_modes": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    "default": []
+                },
+                "oauth_provider": {
+                    "title": "Oauth provider",
+                    "type": "string"
+                },
+                "default_base_url": {
+                    "title": "Default base url",
+                    "type": "string"
+                },
+                "models": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    "default": []
+                },
+                "category": {
+                    "title": "Category",
+                    "type": "string"
+                }
+            },
+            "default": {
+                "auth_modes": [],
+                "models": []
+            }
+        },
+        "AccountPoolsModelsRefreshResponse": {
+            "type": "object",
+            "properties": {
+                "last_refreshed_at": {
+                    "title": "Last refreshed at",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "last_attempt_at": {
+                    "title": "Last attempt at",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "model_count": {
+                    "title": "Model count",
+                    "type": "integer"
+                },
+                "live_model_count": {
+                    "title": "Live model count",
+                    "type": "integer"
+                },
+                "static_fallback_count": {
+                    "title": "Static fallback count",
+                    "type": "integer"
+                },
+                "catalog_model_count": {
+                    "title": "Catalog model count",
+                    "type": "integer"
+                },
+                "provider_count": {
+                    "title": "Provider count",
+                    "type": "integer"
+                },
+                "connected_provider_count": {
+                    "title": "Connected provider count",
+                    "type": "integer"
+                },
+                "live_synced": {
+                    "title": "Live synced",
+                    "type": "integer"
+                },
+                "live_failed": {
+                    "title": "Live failed",
+                    "type": "integer"
+                },
+                "errors": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/AccountPoolRefreshError"
+                    },
+                    "default": []
+                },
+                "providers": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/AccountPoolProviderCatalogEntry"
+                    },
+                    "default": []
+                },
+                "models": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/AccountPoolModelSummary"
+                    },
+                    "default": []
+                }
+            }
+        },
+        "AccountPoolOAuthCallbackResponse": {
+            "type": "object",
+            "properties": {
+                "account": {
+                    "$ref": "#/definitions/AccountPoolItem"
+                },
+                "provider": {
+                    "title": "Provider",
+                    "type": "string"
+                },
+                "state": {
+                    "title": "State",
+                    "type": "string"
+                }
+            }
+        },
+        "AccountPoolOAuthClientConfigResponse": {
+            "type": "object",
+            "properties": {
+                "provider": {
+                    "title": "Provider",
+                    "type": "string"
+                },
+                "client_id": {
+                    "title": "Client id",
+                    "type": "string"
+                },
+                "has_client_secret": {
+                    "title": "Has client secret",
+                    "type": "boolean"
+                },
+                "has_secret": {
+                    "title": "Has secret",
+                    "type": "boolean"
+                },
+                "redirect_uri": {
+                    "title": "Redirect uri",
+                    "type": "string"
+                },
+                "auth_url": {
+                    "title": "Auth url",
+                    "type": "string"
+                },
+                "token_url": {
+                    "title": "Token url",
+                    "type": "string"
+                },
+                "scopes": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    "default": []
+                },
+                "configured": {
+                    "title": "Configured",
+                    "type": "boolean"
+                },
+                "updated_at": {
+                    "title": "Updated at",
+                    "type": "string",
+                    "x-nullable": true
+                }
+            },
+            "default": {
+                "scopes": [],
+                "updated_at": null
+            }
+        },
+        "AccountPoolOAuthClientConfigListResponse": {
+            "type": "object",
+            "properties": {
+                "object": {
+                    "title": "Object",
+                    "type": "string"
+                },
+                "configs": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/AccountPoolOAuthClientConfigResponse"
+                    },
+                    "default": []
+                },
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/AccountPoolOAuthClientConfigResponse"
+                    },
+                    "default": []
+                }
+            }
+        },
         "AccountPoolOAuthClientConfigRequest": {
             "type": "object",
             "properties": {
@@ -138717,19 +139333,6 @@
                         "type": "string",
                         "minLength": 1
                     }
-                }
-            }
-        },
-        "AccountPoolOAuthClientConfigResponse": {
-            "type": "object",
-            "properties": {
-                "provider": {
-                    "title": "Provider",
-                    "type": "string"
-                },
-                "client_id": {
-                    "title": "Client id",
-                    "type": "string"
                 }
             }
         },
@@ -138887,6 +139490,142 @@
                 }
             }
         },
+        "AccountPoolTestRequest": {
+            "type": "object",
+            "properties": {
+                "model": {
+                    "title": "Model",
+                    "type": "string"
+                },
+                "provider": {
+                    "title": "Provider",
+                    "type": "string"
+                },
+                "account_id": {
+                    "title": "Account id",
+                    "type": "string"
+                },
+                "prompt": {
+                    "title": "Prompt",
+                    "type": "string"
+                },
+                "system": {
+                    "title": "System",
+                    "type": "string"
+                },
+                "max_tokens": {
+                    "title": "Max tokens",
+                    "type": "integer",
+                    "minimum": 0
+                }
+            }
+        },
+        "AccountPoolTestAccount": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string"
+                },
+                "label": {
+                    "title": "Label",
+                    "type": "string"
+                },
+                "provider": {
+                    "title": "Provider",
+                    "type": "string"
+                },
+                "scope": {
+                    "title": "Scope",
+                    "type": "string"
+                },
+                "auth_type": {
+                    "title": "Auth type",
+                    "type": "string"
+                },
+                "key_fingerprint": {
+                    "title": "Key fingerprint",
+                    "type": "string"
+                }
+            },
+            "x-nullable": true
+        },
+        "AccountPoolTestUsage": {
+            "type": "object",
+            "properties": {
+                "prompt_tokens": {
+                    "title": "Prompt tokens",
+                    "type": "integer"
+                },
+                "completion_tokens": {
+                    "title": "Completion tokens",
+                    "type": "integer"
+                },
+                "total_tokens": {
+                    "title": "Total tokens",
+                    "type": "integer"
+                },
+                "cache_read_tokens": {
+                    "title": "Cache read tokens",
+                    "type": "integer"
+                },
+                "cache_write_tokens": {
+                    "title": "Cache write tokens",
+                    "type": "integer"
+                }
+            }
+        },
+        "AccountPoolTestResponse": {
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "string"
+                },
+                "requested_model": {
+                    "title": "Requested model",
+                    "type": "string"
+                },
+                "model": {
+                    "title": "Model",
+                    "type": "string"
+                },
+                "reply": {
+                    "title": "Reply",
+                    "type": "string"
+                },
+                "finish_reason": {
+                    "title": "Finish reason",
+                    "type": "string"
+                },
+                "routed_account": {
+                    "$ref": "#/definitions/AccountPoolTestAccount"
+                },
+                "latency_ms": {
+                    "title": "Latency ms",
+                    "type": "integer"
+                },
+                "usage": {
+                    "$ref": "#/definitions/AccountPoolTestUsage"
+                },
+                "cache_read_tokens": {
+                    "title": "Cache read tokens",
+                    "type": "integer"
+                },
+                "sticky_account_hit": {
+                    "title": "Sticky account hit",
+                    "type": "boolean"
+                },
+                "strategy": {
+                    "title": "Strategy",
+                    "type": "string"
+                },
+                "attempts": {
+                    "title": "Attempts",
+                    "type": "integer"
+                }
+            }
+        },
         "AccountPoolUpdateRequest": {
             "type": "object",
             "properties": {
@@ -138947,11 +139686,6 @@
                     "type": "string"
                 }
             }
-        },
-        "AgentccEmptyRequest": {
-            "type": "object",
-            "properties": {},
-            "additionalProperties": false
         },
         "AgentccRequestLog": {
             "type": "object",
@@ -142179,6 +142913,53 @@
                     "type": "string",
                     "format": "date-time",
                     "readOnly": true
+                }
+            }
+        },
+        "ProviderConnectionTestResult": {
+            "required": [
+                "outcome",
+                "message",
+                "code"
+            ],
+            "type": "object",
+            "properties": {
+                "outcome": {
+                    "title": "Outcome",
+                    "type": "string",
+                    "enum": [
+                        "connected",
+                        "refused",
+                        "timeout",
+                        "error",
+                        "not_tested"
+                    ]
+                },
+                "message": {
+                    "title": "Message",
+                    "type": "string"
+                },
+                "code": {
+                    "title": "Code",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            }
+        },
+        "ProviderConnectionTestResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/ProviderConnectionTestResult"
                 }
             }
         },
@@ -203409,6 +204190,199 @@
                 }
             }
         },
+        "SDKCICDVerdictCheck": {
+            "required": [
+                "eval_template",
+                "metric",
+                "value",
+                "min_value",
+                "completed_count",
+                "usable_count",
+                "failed_count",
+                "baseline_value",
+                "delta",
+                "max_regression",
+                "passed",
+                "reasons"
+            ],
+            "type": "object",
+            "properties": {
+                "eval_template": {
+                    "title": "Eval template",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "metric": {
+                    "title": "Metric",
+                    "type": "string",
+                    "enum": [
+                        "pass_rate",
+                        "average_score"
+                    ],
+                    "x-nullable": true
+                },
+                "value": {
+                    "title": "Value",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "min_value": {
+                    "title": "Min value",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "completed_count": {
+                    "title": "Completed count",
+                    "type": "integer"
+                },
+                "usable_count": {
+                    "title": "Usable count",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "failed_count": {
+                    "title": "Failed count",
+                    "type": "integer"
+                },
+                "baseline_value": {
+                    "title": "Baseline value",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "delta": {
+                    "title": "Delta",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "max_regression": {
+                    "title": "Max regression",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "passed": {
+                    "title": "Passed",
+                    "type": "boolean"
+                },
+                "reasons": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                }
+            }
+        },
+        "SDKCICDBaselineDiffChoice": {
+            "required": [
+                "value",
+                "baseline_value",
+                "delta"
+            ],
+            "type": "object",
+            "properties": {
+                "value": {
+                    "title": "Value",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "baseline_value": {
+                    "title": "Baseline value",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "delta": {
+                    "title": "Delta",
+                    "type": "number",
+                    "x-nullable": true
+                }
+            }
+        },
+        "SDKCICDBaselineDiff": {
+            "required": [
+                "eval_template"
+            ],
+            "type": "object",
+            "properties": {
+                "eval_template": {
+                    "title": "Eval template",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "value": {
+                    "title": "Value",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "baseline_value": {
+                    "title": "Baseline value",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "delta": {
+                    "title": "Delta",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "choices": {
+                    "title": "Choices",
+                    "type": "object",
+                    "additionalProperties": {
+                        "$ref": "#/definitions/SDKCICDBaselineDiffChoice"
+                    }
+                }
+            },
+            "x-nullable": true
+        },
+        "SDKCICDVerdict": {
+            "required": [
+                "status",
+                "passed",
+                "checks",
+                "baseline_version",
+                "baseline_found",
+                "baseline_diff"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "enum": [
+                        "pass",
+                        "fail",
+                        "neutral"
+                    ]
+                },
+                "passed": {
+                    "title": "Passed",
+                    "type": "boolean"
+                },
+                "checks": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/SDKCICDVerdictCheck"
+                    }
+                },
+                "baseline_version": {
+                    "title": "Baseline version",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "baseline_found": {
+                    "title": "Baseline found",
+                    "type": "boolean",
+                    "x-nullable": true
+                },
+                "baseline_diff": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/SDKCICDBaselineDiff"
+                    },
+                    "x-nullable": true
+                }
+            }
+        },
         "SDKCICDEvaluationRunSummary": {
             "required": [
                 "id",
@@ -203440,6 +204414,9 @@
                         "type": "string",
                         "x-nullable": true
                     }
+                },
+                "verdict": {
+                    "$ref": "#/definitions/SDKCICDVerdict"
                 }
             }
         },
@@ -203523,6 +204500,35 @@
                 }
             }
         },
+        "CICDThreshold": {
+            "required": [
+                "eval_template"
+            ],
+            "type": "object",
+            "properties": {
+                "eval_template": {
+                    "title": "Eval template",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "min_pass_rate": {
+                    "title": "Min pass rate",
+                    "type": "number",
+                    "maximum": 100,
+                    "minimum": 0
+                },
+                "min_average_score": {
+                    "title": "Min average score",
+                    "type": "number",
+                    "minimum": 0
+                },
+                "max_regression": {
+                    "title": "Max regression",
+                    "type": "number",
+                    "minimum": 0
+                }
+            }
+        },
         "CICDJob": {
             "required": [
                 "project_name",
@@ -203546,6 +204552,17 @@
                     "items": {
                         "$ref": "#/definitions/CICDEvaluationItem"
                     }
+                },
+                "thresholds": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/CICDThreshold"
+                    }
+                },
+                "baseline_version": {
+                    "title": "Baseline version",
+                    "type": "string",
+                    "minLength": 1
                 }
             }
         },
@@ -206081,8 +207098,7 @@
                 },
                 "description": {
                     "title": "Description",
-                    "type": "string",
-                    "x-nullable": true
+                    "type": "string"
                 },
                 "provider": {
                     "title": "Provider",
@@ -207527,8 +208543,7 @@
                 },
                 "description": {
                     "title": "Description",
-                    "type": "string",
-                    "x-nullable": true
+                    "type": "string"
                 },
                 "provider": {
                     "title": "Provider",

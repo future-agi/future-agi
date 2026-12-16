@@ -132,7 +132,7 @@ def test_proxy_headers_include_account_pool_user_id_and_role_and_overwrite_spoof
     assert headers["X-User-Role"] == "admin"
     assert headers["X-Account-Pool-User-Id"] == "user-42"
     assert headers["X-Account-Pool-Role"] == "admin"
-    assert headers["X-Account-Pool-User-Role"] == "admin"
+    assert "X-Account-Pool-User-Role" not in headers
 
     other_org = Organization.objects.create(name="Other Org")
     member = _make_org_user(organization, workspace)
@@ -161,8 +161,8 @@ def test_proxy_headers_include_account_pool_user_id_and_role_and_overwrite_spoof
     sent_headers = gw.account_pools_request.call_args.kwargs["headers"]
     assert sent_headers["X-Org-ID"] == str(organization.id)
     assert sent_headers["X-Account-Pool-User-Id"] == str(member.id)
-    assert sent_headers["X-Account-Pool-User-Role"] == "member"
     assert sent_headers["X-Account-Pool-Role"] == "member"
+    assert "X-Account-Pool-User-Role" not in sent_headers
 
 
 def test_migrate_legacy_command_sends_account_pool_user_headers():
@@ -198,7 +198,7 @@ def test_migrate_legacy_command_sends_account_pool_user_headers():
     sent_headers = gw.account_pools_request.call_args.kwargs["headers"]
     assert sent_headers["X-Account-Pool-User-Id"] == "user-9"
     assert sent_headers["X-Account-Pool-Role"] == "owner"
-    assert sent_headers["X-Account-Pool-User-Role"] == "owner"
+    assert "X-Account-Pool-User-Role" not in sent_headers
 
 
 PROXIED_ROUTE_CASES = [
@@ -438,7 +438,7 @@ def test_proxied_route_org_scoped_access_and_cross_org_refusal(
     assert sent_headers["X-Org-ID"] == str(organization.id)
     assert sent_headers["X-Account-Pool-User-Id"] == str(actor.id)
     assert sent_headers["X-Account-Pool-Role"] == expected_role
-    assert sent_headers["X-Account-Pool-User-Role"] == expected_role
+    assert "X-Account-Pool-User-Role" not in sent_headers
 
 
 def test_models_and_test_endpoints_handle_null_and_semantic_errors(
@@ -614,3 +614,119 @@ def test_oauth_start_sets_cookie_and_browser_callback_verifies_membership_and_pe
             HTTP_ACCEPT="text/html",
         )
     assert removed_resp.status_code == 401
+
+
+def test_browser_oauth_callback_uses_frontend_base_url_without_open_redirect(
+    organization, workspace
+):
+    actor = _make_org_user(organization, workspace)
+    signer = signing.TimestampSigner(salt=OAUTH_COOKIE_SALT)
+    browser = APIClient()
+    cookie_val = signer.sign_object(
+        {
+            "state": "csrf-front-1",
+            "org_id": str(organization.id),
+            "user_id": str(actor.id),
+        }
+    )
+
+    gw = MagicMock()
+    gw.account_pools_request.side_effect = [
+        (200, {"provider": "google-oauth", "state": "csrf-front-1"}),
+        (
+            400,
+            {
+                "error": {
+                    "code": "invalid_state",
+                    "message": "invalid or expired oauth state",
+                }
+            },
+        ),
+    ]
+
+    with (
+        override_settings(
+            FRONTEND_BASE_URL="https://app.example.com/ignored?next=https://evil.test#frag"
+        ),
+        patch(
+            "agentcc.views.account_pools.gateway_client.get_gateway_client",
+            return_value=gw,
+        ),
+    ):
+        browser.cookies[OAUTH_COOKIE_NAME] = cookie_val
+        ok_resp = browser.get(
+            "/agentcc/account-pools/oauth/callback?state=csrf-front-1&code=cd1",
+            HTTP_ACCEPT="text/html",
+        )
+        assert ok_resp.status_code == 302
+        assert (
+            ok_resp["Location"]
+            == "https://app.example.com/dashboard/gateway/accounts?oauth=connected"
+        )
+
+        # Replayed / error gateway response redirects to FRONTEND_BASE_URL ?oauth=error
+        browser.cookies[OAUTH_COOKIE_NAME] = cookie_val
+        err_resp = browser.get(
+            "/agentcc/account-pools/oauth/callback?state=csrf-front-1&code=cd1",
+            HTTP_ACCEPT="text/html",
+        )
+        assert err_resp.status_code == 302
+        assert (
+            err_resp["Location"]
+            == "https://app.example.com/dashboard/gateway/accounts?oauth=error"
+        )
+
+        # Missing/bad cookie stays 401 with X-Content-Type-Options: nosniff
+        browser.cookies.pop(OAUTH_COOKIE_NAME, None)
+        no_cookie = browser.get(
+            "/agentcc/account-pools/oauth/callback?state=csrf-front-1&code=cd1",
+            HTTP_ACCEPT="text/html",
+        )
+        assert no_cookie.status_code == 401
+        assert no_cookie["X-Content-Type-Options"] == "nosniff"
+
+
+def test_oauth_start_split_origin_cors_and_samesite_none_cookie(
+    organization, workspace
+):
+    actor = _make_org_user(organization, workspace)
+    client = sign_in(actor, workspace=workspace)
+    gw = MagicMock()
+    gw.account_pools_request.return_value = (
+        200,
+        {
+            "provider": "google-oauth",
+            "state": "csrf-cors-1",
+            "authorization_url": "https://accounts.google.com/o/oauth2/v2/auth?state=csrf-cors-1",
+        },
+    )
+
+    with (
+        override_settings(DEBUG=True, FI_REFRESH_COOKIE_SAMESITE="None"),
+        patch(
+            "agentcc.views.account_pools.gateway_client.get_gateway_client",
+            return_value=gw,
+        ),
+    ):
+        preflight = client.options(
+            "/agentcc/account-pools/oauth/start",
+            HTTP_ORIGIN="https://app.example.com",
+            HTTP_ACCESS_CONTROL_REQUEST_METHOD="POST",
+            HTTP_ACCESS_CONTROL_REQUEST_HEADERS="authorization,content-type",
+        )
+        assert preflight.status_code in (200, 204)
+        assert preflight["Access-Control-Allow-Origin"] == "https://app.example.com"
+        assert preflight["Access-Control-Allow-Credentials"] == "true"
+
+        start_resp = client.post(
+            "/agentcc/account-pools/oauth/start",
+            {"provider": "google-oauth", "scope": "personal"},
+            format="json",
+            HTTP_ORIGIN="https://app.example.com",
+        )
+        assert start_resp.status_code == 200
+        assert start_resp["Access-Control-Allow-Origin"] == "https://app.example.com"
+        assert start_resp["Access-Control-Allow-Credentials"] == "true"
+        cookie = start_resp.cookies[OAUTH_COOKIE_NAME]
+        assert cookie["samesite"] == "None"
+        assert cookie["secure"] is True

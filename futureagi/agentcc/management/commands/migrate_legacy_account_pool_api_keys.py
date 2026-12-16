@@ -72,7 +72,6 @@ def migrate_legacy_account_pool_records(
                         "X-User-Role": "owner",
                         "X-Account-Pool-User-Id": str(rec.owner_user_id or "system"),
                         "X-Account-Pool-Role": "owner",
-                        "X-Account-Pool-User-Role": "owner",
                     },
                     timeout=10.0,
                 )

@@ -4,6 +4,7 @@ import hmac
 import json
 import re
 from typing import Any
+from urllib.parse import urlsplit
 
 import structlog
 from django.conf import settings
@@ -80,7 +81,7 @@ OAUTH_RETURN_PATH = "/dashboard/gateway/accounts"
 
 
 def _pool_error(http_status, code, message):
-    return Response(
+    resp = Response(
         {
             "type": "api_error",
             "code": code,
@@ -89,6 +90,8 @@ def _pool_error(http_status, code, message):
         },
         status=http_status,
     )
+    resp["X-Content-Type-Options"] = "nosniff"
+    return resp
 
 
 def _verified_caller_context(request):
@@ -129,7 +132,6 @@ def _proxy_headers(org_id, user_id, role):
         "X-User-Role": str(role),
         "X-Account-Pool-User-Id": str(user_id),
         "X-Account-Pool-Role": str(role),
-        "X-Account-Pool-User-Role": str(role),
     }
 
 
@@ -646,6 +648,20 @@ class AccountPoolsPolicyView(APIView):
         return self._update_policy(request)
 
 
+def _frontend_origin() -> str | None:
+    """The origin (scheme://host[:port]) of the configured frontend, or None."""
+    base = (getattr(settings, "FRONTEND_BASE_URL", "") or "").strip()
+    parts = urlsplit(base)
+    if parts.scheme not in ("http", "https") or not parts.netloc:
+        return None
+    return f"{parts.scheme}://{parts.netloc}"
+
+
+def _oauth_cookie_samesite() -> str:
+    raw = str(getattr(settings, "FI_REFRESH_COOKIE_SAMESITE", "Lax") or "Lax")
+    return raw if raw in ("Lax", "Strict", "None") else "Lax"
+
+
 def _oauth_start_response(request, gw_status, body, caller):
     resp = Response(body or {}, status=gw_status)
     if gw_status == status.HTTP_200_OK and isinstance(body, dict):
@@ -659,14 +675,20 @@ def _oauth_start_response(request, gw_status, body, caller):
                     "user_id": caller[1],
                 }
             )
+            samesite = _oauth_cookie_samesite()
+            secure = (
+                samesite == "None"
+                or request.is_secure()
+                or not getattr(settings, "DEBUG", False)
+            )
             resp.set_cookie(
                 OAUTH_COOKIE_NAME,
                 cookie_val,
                 max_age=OAUTH_COOKIE_MAX_AGE,
                 path="/agentcc/account-pools/oauth/callback",
                 httponly=True,
-                secure=request.is_secure() or not getattr(settings, "DEBUG", False),
-                samesite="Lax",
+                secure=secure,
+                samesite=samesite,
             )
     return resp
 
@@ -1042,25 +1064,32 @@ class AccountPoolsOAuthCallbackView(APIView):
                     or body.get("provider", ""),
                 )
 
+        samesite = _oauth_cookie_samesite()
         if is_browser_redirect:
             outcome = (
                 "connected"
                 if 200 <= gw_status < status.HTTP_300_MULTIPLE_CHOICES
                 else "error"
             )
-            sep = "&" if "?" in OAUTH_RETURN_PATH else "?"
-            redirect_resp = HttpResponseRedirect(
-                f"{OAUTH_RETURN_PATH}{sep}oauth={outcome}"
+            origin = _frontend_origin()
+            target_path = (
+                f"{origin}{OAUTH_RETURN_PATH}" if origin else OAUTH_RETURN_PATH
             )
+            sep = "&" if "?" in target_path else "?"
+            redirect_resp = HttpResponseRedirect(f"{target_path}{sep}oauth={outcome}")
             redirect_resp["Cache-Control"] = "no-store"
             redirect_resp["Referrer-Policy"] = "no-referrer"
             redirect_resp.delete_cookie(
-                OAUTH_COOKIE_NAME, path="/agentcc/account-pools/oauth/callback"
+                OAUTH_COOKIE_NAME,
+                path="/agentcc/account-pools/oauth/callback",
+                samesite=samesite,
             )
             return redirect_resp
 
         resp = Response(body or {}, status=gw_status)
         resp.delete_cookie(
-            OAUTH_COOKIE_NAME, path="/agentcc/account-pools/oauth/callback"
+            OAUTH_COOKIE_NAME,
+            path="/agentcc/account-pools/oauth/callback",
+            samesite=samesite,
         )
         return resp

@@ -2678,6 +2678,85 @@ export interface AccountPoolsHealthResponseApi {
   accounts?: AccountPoolItemApi[];
 }
 
+export interface AccountPoolModelSummaryApi {
+  id?: string;
+  provider?: string;
+  account_count?: number;
+  active_accounts?: number;
+  cooling_accounts?: number;
+  headroom_pct?: number;
+  scopes?: string[];
+  auth_types?: string[];
+}
+
+export interface AccountPoolsModelsResponseApi {
+  object?: string;
+  models?: AccountPoolModelSummaryApi[];
+  data?: AccountPoolModelSummaryApi[];
+}
+
+export interface AgentccEmptyRequestApi {
+  [key: string]: unknown;
+}
+
+export interface AccountPoolRefreshErrorApi {
+  account_id?: string;
+  provider?: string;
+  label?: string;
+  error?: string;
+}
+
+export interface AccountPoolProviderCatalogEntryApi {
+  id?: string;
+  name?: string;
+  auth_modes?: string[];
+  oauth_provider?: string;
+  default_base_url?: string;
+  models?: string[];
+  category?: string;
+}
+
+export interface AccountPoolsModelsRefreshResponseApi {
+  last_refreshed_at?: string;
+  last_attempt_at?: string;
+  model_count?: number;
+  live_model_count?: number;
+  static_fallback_count?: number;
+  catalog_model_count?: number;
+  provider_count?: number;
+  connected_provider_count?: number;
+  live_synced?: number;
+  live_failed?: number;
+  errors?: AccountPoolRefreshErrorApi[];
+  providers?: AccountPoolProviderCatalogEntryApi[];
+  models?: AccountPoolModelSummaryApi[];
+}
+
+export interface AccountPoolOAuthCallbackResponseApi {
+  account?: AccountPoolItemApi;
+  provider?: string;
+  state?: string;
+}
+
+export interface AccountPoolOAuthClientConfigResponseApi {
+  provider?: string;
+  client_id?: string;
+  has_client_secret?: boolean;
+  has_secret?: boolean;
+  redirect_uri?: string;
+  auth_url?: string;
+  token_url?: string;
+  scopes?: string[];
+  configured?: boolean;
+  updated_at?: string;
+}
+
+export interface AccountPoolOAuthClientConfigListResponseApi {
+  object?: string;
+  configs?: AccountPoolOAuthClientConfigResponseApi[];
+  data?: AccountPoolOAuthClientConfigResponseApi[];
+}
+
 export interface AccountPoolOAuthClientConfigRequestApi {
   provider?: string;
   client_id?: string;
@@ -2686,11 +2765,6 @@ export interface AccountPoolOAuthClientConfigRequestApi {
   auth_url?: string;
   token_url?: string;
   scopes?: string[];
-}
-
-export interface AccountPoolOAuthClientConfigResponseApi {
-  provider?: string;
-  client_id?: string;
 }
 
 export interface AccountPoolOAuthExchangeRequestApi {
@@ -2739,6 +2813,48 @@ export interface AccountPoolPolicyRequestApi {
   allow_shared_codex_subscriptions?: boolean;
 }
 
+export interface AccountPoolTestRequestApi {
+  model?: string;
+  provider?: string;
+  account_id?: string;
+  prompt?: string;
+  system?: string;
+  /** @minimum 0 */
+  max_tokens?: number;
+}
+
+export interface AccountPoolTestAccountApi {
+  id?: string;
+  label?: string;
+  provider?: string;
+  scope?: string;
+  auth_type?: string;
+  key_fingerprint?: string;
+}
+
+export interface AccountPoolTestUsageApi {
+  prompt_tokens?: number;
+  completion_tokens?: number;
+  total_tokens?: number;
+  cache_read_tokens?: number;
+  cache_write_tokens?: number;
+}
+
+export interface AccountPoolTestResponseApi {
+  status?: string;
+  requested_model?: string;
+  model?: string;
+  reply?: string;
+  finish_reason?: string;
+  routed_account?: AccountPoolTestAccountApi;
+  latency_ms?: number;
+  usage?: AccountPoolTestUsageApi;
+  cache_read_tokens?: number;
+  sticky_account_hit?: boolean;
+  strategy?: string;
+  attempts?: number;
+}
+
 export interface AccountPoolUpdateRequestApi {
   label?: string;
   auth_type?: string;
@@ -2754,10 +2870,6 @@ export interface AccountPoolUpdateRequestApi {
   /** @minimum 0 */
   monthly_usd_cap?: number;
   strategy?: string;
-}
-
-export interface AgentccEmptyRequestApi {
-  [key: string]: unknown;
 }
 
 export type AgentccRequestLogApiMetadata = { [key: string]: unknown };
@@ -4095,6 +4207,29 @@ export interface AgentccProviderCredentialApi {
   last_rotated_at?: string;
   readonly created_at?: string;
   readonly updated_at?: string;
+}
+
+export type ProviderConnectionTestResultApiOutcome =
+  (typeof ProviderConnectionTestResultApiOutcome)[keyof typeof ProviderConnectionTestResultApiOutcome];
+
+export const ProviderConnectionTestResultApiOutcome = {
+  connected: "connected",
+  refused: "refused",
+  timeout: "timeout",
+  error: "error",
+  not_tested: "not_tested",
+} as const;
+
+export interface ProviderConnectionTestResultApi {
+  outcome: ProviderConnectionTestResultApiOutcome;
+  message: string;
+  /** @minLength 1 */
+  code: string;
+}
+
+export interface ProviderConnectionTestResponseApi {
+  status: boolean;
+  result: ProviderConnectionTestResultApi;
 }
 
 export interface AgentccRequestLogMetadataValuesApi {
@@ -25217,6 +25352,68 @@ export const SDKCICDEvaluationRunsResultApiStatus = {
   completed: "completed",
 } as const;
 
+export type SDKCICDVerdictApiStatus =
+  (typeof SDKCICDVerdictApiStatus)[keyof typeof SDKCICDVerdictApiStatus];
+
+export const SDKCICDVerdictApiStatus = {
+  pass: "pass",
+  fail: "fail",
+  neutral: "neutral",
+} as const;
+
+export type SDKCICDVerdictCheckApiMetric =
+  (typeof SDKCICDVerdictCheckApiMetric)[keyof typeof SDKCICDVerdictCheckApiMetric];
+
+export const SDKCICDVerdictCheckApiMetric = {
+  pass_rate: "pass_rate",
+  average_score: "average_score",
+} as const;
+
+export interface SDKCICDVerdictCheckApi {
+  /** @minLength 1 */
+  eval_template: string;
+  metric: SDKCICDVerdictCheckApiMetric;
+  value: number;
+  min_value: number;
+  completed_count: number;
+  usable_count: number;
+  failed_count: number;
+  baseline_value: number;
+  delta: number;
+  max_regression: number;
+  passed: boolean;
+  reasons: string[];
+}
+
+export interface SDKCICDBaselineDiffChoiceApi {
+  value: number;
+  baseline_value: number;
+  delta: number;
+}
+
+export type SDKCICDBaselineDiffApiChoices = {
+  [key: string]: SDKCICDBaselineDiffChoiceApi;
+};
+
+export interface SDKCICDBaselineDiffApi {
+  /** @minLength 1 */
+  eval_template: string;
+  value?: number;
+  baseline_value?: number;
+  delta?: number;
+  choices?: SDKCICDBaselineDiffApiChoices;
+}
+
+export interface SDKCICDVerdictApi {
+  status: SDKCICDVerdictApiStatus;
+  passed: boolean;
+  checks: SDKCICDVerdictCheckApi[];
+  /** @minLength 1 */
+  baseline_version: string;
+  baseline_found: boolean;
+  baseline_diff: SDKCICDBaselineDiffApi[];
+}
+
 export type SDKCICDEvaluationRunSummaryApiResultsSummary = {
   [key: string]: string;
 };
@@ -25228,6 +25425,7 @@ export interface SDKCICDEvaluationRunSummaryApi {
   /** @minLength 1 */
   version: string;
   results_summary: SDKCICDEvaluationRunSummaryApiResultsSummary;
+  verdict?: SDKCICDVerdictApi;
 }
 
 export interface SDKCICDEvaluationRunsResultApi {
@@ -25254,12 +25452,29 @@ export interface CICDEvaluationItemApi {
   config?: CICDEvaluationItemApiConfig;
 }
 
+export interface CICDThresholdApi {
+  /** @minLength 1 */
+  eval_template: string;
+  /**
+   * @minimum 0
+   * @maximum 100
+   */
+  min_pass_rate?: number;
+  /** @minimum 0 */
+  min_average_score?: number;
+  /** @minimum 0 */
+  max_regression?: number;
+}
+
 export interface CICDJobApi {
   /** @minLength 1 */
   project_name: string;
   /** @minLength 1 */
   version: string;
   eval_data: CICDEvaluationItemApi[];
+  thresholds?: CICDThresholdApi[];
+  /** @minLength 1 */
+  baseline_version?: string;
 }
 
 export interface SDKCICDEvaluationRunAcceptedApi {
@@ -27018,7 +27233,7 @@ export interface AgentVersionCreateRequestApi {
    */
   agent_name?: string;
   agent_type?: AgentVersionCreateRequestApiAgentType;
-  description?: string | null;
+  description?: string;
   provider?: string | null;
   api_key?: string | null;
   assistant_id?: string | null;
@@ -67530,6 +67745,12 @@ export type AgentccAccountPoolsAnalyticsListParams = {
   user_id?: string;
 };
 
+export type AgentccAccountPoolsOauthCallbackListParams = {
+  state?: string;
+  code?: string;
+  error?: string;
+};
+
 export type AgentccAnalyticsAttributionParams = {
   /**
    * A page number within the paginated result set.
@@ -71106,11 +71327,13 @@ export type Saml2AuthAcsCreateBodyTwo = {
 export type Saml2AuthAuthCallbackListParams = {
   code?: string;
   state?: string;
+  error?: string;
 };
 
 export type Saml2AuthAuthReadParams = {
   code?: string;
   state?: string;
+  error?: string;
 };
 
 export type Saml2AuthCompleteListParams = {
