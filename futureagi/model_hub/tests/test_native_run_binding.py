@@ -76,7 +76,9 @@ def make_native_world(organization, workspace, user, prompt_version):
         name="Native experiment",
         user=user,
     )
-    snapshot, columns, row_map = create_dataset_snapshot(dataset, experiment)
+    snapshot, columns, row_map = create_dataset_snapshot(
+        dataset, experiment, native_identity=True
+    )
     variant = ExperimentDatasetTable.objects.create(name="A", experiment=experiment)
     config = ExperimentPromptConfig.objects.create(
         experiment_dataset=variant,
@@ -264,7 +266,7 @@ def test_snapshot_is_not_recreated_and_does_not_backfill_old_experiment(native_w
     w = native_world
     count = Dataset.objects.count()
     with pytest.raises(RunWriteError):
-        create_dataset_snapshot(w["dataset"], w["experiment"])
+        create_dataset_snapshot(w["dataset"], w["experiment"], native_identity=True)
     assert Dataset.objects.count() == count
     old = ExperimentsTable.objects.create(
         name="Old", dataset=w["dataset"], user=w["created_by"]
@@ -544,3 +546,16 @@ def test_legacy_fixture_preserves_null_tenants_and_restores_context(
         instance.refresh_from_db()
         assert instance.workspace_id is None
         assert instance.organization_id == workspace.organization_id
+
+
+def test_default_snapshot_keeps_classic_behaviour_without_native_identity(native_world):
+    w = native_world
+    other = ExperimentsTable.objects.create(
+        name="Classic", dataset=w["dataset"], user=w["created_by"]
+    )
+    snapshot, columns, row_map = create_dataset_snapshot(w["dataset"], other)
+    other.refresh_from_db()
+    assert other.snapshot_dataset_id == snapshot.id
+    assert set(row_map) == {row.id for row in w["source_rows"]}
+    assert not NativeExperimentSnapshot.objects.filter(experiment=other).exists()
+    assert unbound_experiment(other)["reason"] == "native_identity_not_recorded"
