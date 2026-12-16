@@ -215,8 +215,10 @@ def _voice_list_call(monkeypatch, exc):
     )
     monkeypatch.setattr(
         trace_view,
-        "_project_queryset_for_request",
-        lambda _request: SimpleNamespace(get=lambda **_kwargs: object()),
+        "request_project_queryset",
+        lambda _request, **_kwargs: SimpleNamespace(
+            filter=lambda **_f: SimpleNamespace(first=lambda: object())
+        ),
     )
     monkeypatch.setattr(trace_view, "V2AnalyticsQueryService", MagicMock)
     monkeypatch.setattr(

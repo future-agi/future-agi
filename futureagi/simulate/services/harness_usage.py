@@ -56,6 +56,11 @@ _TERMINAL_JOB_STATES = frozenset(
         HostedHarnessJob.State.CANCELED,
     }
 )
+_ACTIVE_JOB_STATES = tuple(
+    state
+    for state in HostedHarnessJob.State.values
+    if state not in _TERMINAL_JOB_STATES
+)
 _SETTLED_EXECUTION_STATUSES = frozenset(
     {
         TestExecution.ExecutionStatus.COMPLETED,
@@ -831,7 +836,68 @@ def check_native_run_usage(
     return decision
 
 
-def check_harness_action(organization_id: str, action: str) -> dict:
+ORG_USAGE_ADMISSION_LOCK_PREFIX = "simulate.usage.org_admission:"
+
+
+def lock_org_usage_admission(organization_id: str) -> None:
+    """Acquire the shared per-org transaction advisory lock for simulation run starts."""
+    from simulate.services.harness_agent_versions import advisory_xact_lock
+
+    advisory_xact_lock(f"{ORG_USAGE_ADMISSION_LOCK_PREFIX}{organization_id}")
+
+
+def _per_call_amount(action: str) -> float:
+    """Return the configured per-call billing amount for *action* (default 1.0)."""
+    if is_oss():
+        return 1.0
+    try:
+        from ee.usage.config.billing_config import BillingConfig
+
+        cfg = BillingConfig.get().get_call_type(action)
+        if cfg.per_call is not None and float(cfg.per_call) > 0:
+            return float(cfg.per_call)
+    except (ImportError, KeyError, TypeError, ValueError):
+        return 1.0
+    return 1.0
+
+
+def _active_in_flight_runs_for_action(
+    organization_id: str,
+    action: str,
+    *,
+    exclude_job_id: Any = None,
+) -> int:
+    """Count non-terminal hosted harness call runs already admitted for *organization_id*
+    on the given call rail (``voice_call`` or ``text_call``) in one index-friendly query."""
+    from simulate.services.hosted_harness import _resolve_scenario_modality
+
+    qs = (
+        HostedHarnessJob.no_workspace_objects.filter(
+            organization_id=organization_id,
+            state__in=_ACTIVE_JOB_STATES,
+            environment_id__isnull=False,
+        )
+        .select_related("environment")
+        .only("id", "stage_outputs", "environment_id", "environment__stage_outputs")
+    )
+    if exclude_job_id is not None:
+        qs = qs.exclude(id=exclude_job_id)
+    count = 0
+    for active in qs:
+        target = active.environment if active.environment is not None else active
+        active_action = (
+            "voice_call"
+            if _resolve_scenario_modality(target, {}) == "voice"
+            else "text_call"
+        )
+        if active_action == action:
+            count += 1
+    return count
+
+
+def check_harness_action(
+    organization_id: str, action: str, *, amount: float = 0
+) -> dict:
     if action not in _ACTIONS:
         raise HostedHarnessError(
             "usage_action_invalid", "Unsupported hosted harness usage action."
@@ -840,11 +906,21 @@ def check_harness_action(organization_id: str, action: str) -> dict:
         return {"allowed": True}
     from ee.usage.services.metering import check_usage
 
+    if amount:
+        return check_usage(organization_id, action, amount=amount).model_dump(
+            mode="json"
+        )
     return check_usage(organization_id, action).model_dump(mode="json")
 
 
-def _require_harness_action(organization_id: str, action: str) -> None:
-    decision = check_harness_action(organization_id, action)
+def _require_harness_action(
+    organization_id: str, action: str, *, amount: float = 0
+) -> None:
+    decision = (
+        check_harness_action(organization_id, action, amount=amount)
+        if amount
+        else check_harness_action(organization_id, action)
+    )
     if decision["allowed"]:
         return
     from ee.usage.exceptions import UsageLimitExceeded
@@ -885,6 +961,40 @@ def require_harness_call_usage(job: HostedHarnessJob) -> None:
         "voice_call" if _resolve_scenario_modality(job, {}) == "voice" else "text_call"
     )
     _require_harness_action(str(job.organization_id), action)
+
+
+def admit_harness_call_run(
+    job: HostedHarnessJob,
+    *,
+    as_harness_error: bool = False,
+    exclude_job_id: Any = None,
+    lock_already_held: bool = False,
+) -> None:
+    """Serialize simulation call-run admission per organization and reserve
+    against in-flight runs so concurrent starts cannot overshoot the usage limit."""
+    from simulate.services.hosted_harness import _resolve_scenario_modality
+
+    org_id = str(job.organization_id)
+    if not lock_already_held:
+        lock_org_usage_admission(org_id)
+    action = (
+        "voice_call" if _resolve_scenario_modality(job, {}) == "voice" else "text_call"
+    )
+    in_flight = _active_in_flight_runs_for_action(
+        org_id, action, exclude_job_id=exclude_job_id
+    )
+    try:
+        if in_flight == 0:
+            require_harness_call_usage(job)
+        else:
+            reserved_amount = (in_flight + 1) * _per_call_amount(action)
+            _require_harness_action(org_id, action, amount=reserved_amount)
+    except Exception as exc:
+        if as_harness_error:
+            refusal = usage_limit_error(exc)
+            if refusal is not None:
+                raise refusal from exc
+        raise
 
 
 def require_harness_run_usage(organization_id: str, payload: dict) -> None:
@@ -992,11 +1102,24 @@ def is_billable_receipt(status: str, call: object, failure_domain: str | None) -
 
 
 def _expected_harness_call_action(job: HostedHarnessJob) -> str:
-    """Server-decided billing action for a hosted harness call."""
+    """Server-decided billing action for a hosted harness call.
+
+    The modality the job was submitted with (its stored request, the one its
+    usage admission checked) comes first, as at scenario provisioning; then
+    the modality its code was authored as; text otherwise.
+    """
     from simulate.services.hosted_harness import _resolve_scenario_modality
 
+    payload = job.payload if isinstance(job.payload, dict) else {}
+    metadata = payload.get("metadata") or {}
+    config = (payload.get("agent") or {}).get("config") or {}
+    declared = ""
+    if isinstance(metadata, dict) and isinstance(config, dict):
+        declared = str(metadata.get("modality") or config.get("modality") or "")
     return (
-        "voice_call" if _resolve_scenario_modality(job, {}) == "voice" else "text_call"
+        "voice_call"
+        if _resolve_scenario_modality(job, {"modality": declared.lower()}) == "voice"
+        else "text_call"
     )
 
 
@@ -1022,7 +1145,7 @@ def _server_measured_call_usage(
         return None
 
     if expected_action == "voice_call":
-        seconds = billable_voice_sim_seconds(call_execution)
+        seconds = billable_voice_sim_seconds(call_execution.duration_seconds)
         if seconds <= 0:
             return None
         return float(voice_sim_seconds_to_minutes(seconds)), "minutes"
@@ -1174,15 +1297,18 @@ def emit_harness_usage(
                 },
             )
             measured = _server_measured_call_usage(receipt, expected_call_action)
-            if measured is None:
+            if measured is not None:
+                amount, unit = measured
+                event_type = expected_call_action
+                extra_props = {
+                    "unit": unit,
+                    "measured_by": "server_fallback",
+                    "reported_action": item["action"],
+                }
+            elif not amount:
                 continue
-            amount, unit = measured
-            event_type = expected_call_action
-            extra_props = {
-                "unit": unit,
-                "measured_by": "server_fallback",
-                "reported_action": item["action"],
-            }
+            # With no server record of the call, the reported call is billed
+            # as reported: a guest's action label never suppresses a charge.
         emit(
             UsageEvent(
                 event_id=str(event_id),
@@ -2583,10 +2709,23 @@ def epoch_org_limits(organization_id: Any) -> EpochOrgLimits:
     )
 
 
+def _resolve_epoch_max_running(organization_id: Any) -> int:
+    """Resolve only the per-org ``epoch_max_running`` quota (single entitlement lookup)."""
+    fallback = int(settings.AGENT_FIX_MAX_RUNNING_PER_ORG)
+    if not is_cloud_billing_active():
+        return fallback
+    from ee.usage.services.entitlements import Entitlements
+
+    val = Entitlements.get_entitlement(str(organization_id), "epoch_max_running")
+    if isinstance(val, int) and not isinstance(val, bool):
+        return val
+    return fallback
+
+
 def effective_org_max_running(organization_id: Any) -> int:
     """Effective per-org concurrent running cap, clamped to the global platform ceiling."""
     platform_cap = max(0, int(settings.AGENT_FIX_MAX_RUNNING))
-    limit = epoch_org_limits(organization_id).max_running
+    limit = _resolve_epoch_max_running(organization_id)
     if limit < 0:
         return platform_cap
     return min(limit, platform_cap)

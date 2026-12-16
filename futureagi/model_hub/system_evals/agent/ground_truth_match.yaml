@@ -1,5 +1,6 @@
 eval_id: 123
 name: ground_truth_match
+display_name: "Ground Truth Match"
 description: Evaluates whether the model-generated output matches the provided ground-truth expected output.
 criteria: "You are evaluating whether the model's generated output matches the provided ground-truth expected output.\n\n\
   ## Criteria\n\n1. Value match: The generated value should match the expected value exactly or be functionally equivalent.\n\

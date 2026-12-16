@@ -458,8 +458,18 @@ class AcceptancePlanTests(unittest.TestCase):
                 command.assert_not_called()
                 self.assertFalse((out/'source-tag').exists())
                 self.assertFalse((out/'upgrade-source.json').exists())
-                self.assertEqual(json.loads((out/'failure.json').read_bytes()),{'status':'failed','reason':reason})
-                self.assertIn('upgrade source not resolved: '+reason,stderr.getvalue())
+                self.assertEqual(
+                    json.loads((out / 'failure.json').read_bytes()),
+                    {
+                        'status': 'failed',
+                        'code': 'upgrade_source_unresolved',
+                        'error_type': 'ValueError',
+                    },
+                )
+                self.assertIn(
+                    'upgrade source not resolved: upgrade_source_unresolved (ValueError)',
+                    stderr.getvalue(),
+                )
 
     def latest_release(self, minutes_ago, **fields):
         published=datetime.now(timezone.utc)-timedelta(minutes=minutes_ago)

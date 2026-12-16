@@ -3,6 +3,7 @@ from typing import TYPE_CHECKING
 
 from rest_framework.permissions import SAFE_METHODS, BasePermission, IsAuthenticated
 
+from agentcc.admin_token import insecure_admin_token_allowed, usable_admin_token
 from agentcc.services.gateway_client import (
     AGENTCC_ADMIN_TOKEN,
     AGENTCC_ADMIN_TOKEN_PREVIOUS,
@@ -50,13 +51,14 @@ class IsAdminToken(BasePermission):
     """Authenticate requests using the gateway admin token."""
 
     def has_permission(self, request, view):
+        allow_insecure = insecure_admin_token_allowed()
+        current = usable_admin_token(AGENTCC_ADMIN_TOKEN, allow_insecure)
+        previous = usable_admin_token(AGENTCC_ADMIN_TOKEN_PREVIOUS, allow_insecure)
         auth = request.headers.get("Authorization", "")
         token = auth[7:].encode() if auth.startswith("Bearer ") else b""
-        current_match = hmac.compare_digest(token, AGENTCC_ADMIN_TOKEN.encode())
-        previous_match = hmac.compare_digest(
-            token, AGENTCC_ADMIN_TOKEN_PREVIOUS.encode()
-        )
-        return bool(AGENTCC_ADMIN_TOKEN and token) and (current_match or previous_match)
+        current_match = hmac.compare_digest(token, current.encode())
+        previous_match = hmac.compare_digest(token, previous.encode())
+        return bool(current and token) and (current_match or previous_match)
 
 
 def _organization_level(request):
@@ -109,7 +111,9 @@ class IsOrganizationAdminOrAbove(BasePermission):
 # that use GatewaySettingsWritePermissionMixin. Reads stay open to every
 # signed-in member. IsOrganizationMemberOrAbove lets organization Members,
 # Admins and Owners make changes; to limit changes to organization Admins and
-# Owners, use IsOrganizationAdminOrAbove instead.
+# Owners, use IsOrganizationAdminOrAbove instead. The gateway's own
+# configuration (the gateway, org-config and provider credential writes) also
+# needs IsOrgGatewayAdmin, which those viewsets add in get_permissions.
 GATEWAY_SETTINGS_WRITE_PERMISSION = IsOrganizationMemberOrAbove
 
 

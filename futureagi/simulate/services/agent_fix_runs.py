@@ -102,6 +102,7 @@ from simulate.services.hosted_harness import (
     request_cancellation,
 )
 from simulate.services.hosted_harness_conversation import CHAT_CHECKPOINT_MAX_SCENARIOS
+from simulate.services.hosted_harness_gateway import HostedHarnessGateway
 from simulate.temporal.client import (
     cancel_agent_fix_workflow,
     cancel_hosted_harness_gateway_workflow,
@@ -495,6 +496,14 @@ def _is_verify_change(fix_run: AgentFixRun) -> bool:
     return bool((getattr(fix_run, "request", None) or {}).get("verify_change"))
 
 
+def _source_gone(source_run: HostedHarnessJob | None) -> bool:
+    # Deleting a run is a soft delete, so the link stays; the epoch read hides it the same way.
+    if source_run is None or bool(getattr(source_run, "deleted", False)):
+        return True
+    execution = getattr(source_run, "test_execution", None)
+    return execution is not None and bool(getattr(execution, "deleted", False))
+
+
 def retry_fix_run(failed: AgentFixRun, *, user: Any) -> AgentFixRun:
     """Start a failed fix again: a new fix with its request, linked to it, so the check runs
     it finished are reused instead of paid for twice. Retry on a retry that never started
@@ -504,7 +513,7 @@ def retry_fix_run(failed: AgentFixRun, *, user: Any) -> AgentFixRun:
         raise _retry_refused(failed)
     original = failed.retried_from or failed
     source_run = original.source_run
-    if source_run is None:
+    if source_run is None or _source_gone(source_run):
         raise HostedHarnessError(
             "fix_source_deleted",
             "the run this epoch started from was deleted",
@@ -650,7 +659,7 @@ def continue_fix_run(
                 status_code=400,
             )
     source_run = original.source_run
-    if source_run is None or source_run.deleted:
+    if source_run is None or _source_gone(source_run):
         raise HostedHarnessError(
             "fix_source_deleted",
             "the run this epoch started from was deleted",
@@ -1297,12 +1306,24 @@ def _promote_queued_after_close() -> None:
         logger.exception("agent_fix_close_promote_failed")
 
 
-def cancel_check_run_workflow(run_id: Any) -> None:
-    """Best-effort cancel signal for a check run's HostedHarnessGatewayWorkflow."""
+def cancel_check_run_workflow(run_id: Any, *, reason: str = "fix_ended") -> None:
+    """Cancel a check run's workflow, falling back to direct gateway cancellation."""
     try:
         cancel_hosted_harness_gateway_workflow(str(run_id))
-    except Exception:  # noqa: BLE001 - the run's own deadline still ends it
+    except Exception:  # noqa: BLE001 - fall back to direct gateway cancel below
         logger.exception("agent_fix_check_run_cancel_failed", run=str(run_id))
+        try:
+            job = (
+                HostedHarnessJob.no_workspace_objects.filter(id=run_id)
+                .exclude(state__in=FINISHED_RUN_STATES)
+                .first()
+            )
+            if job is not None:
+                HostedHarnessGateway().cancel(job, reason=reason)
+        except Exception:  # noqa: BLE001 - best-effort cleanup for remaining runs
+            logger.exception(
+                "agent_fix_check_run_gateway_cancel_failed", run=str(run_id)
+            )
 
 
 def _cancel_open_check_runs(fix_run: AgentFixRun) -> None:

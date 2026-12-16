@@ -384,7 +384,11 @@ def _materialize_dashboard_query_scope(
         scope_request = SimpleNamespace(
             organization=organization,
             workspace=workspace,
-            user=SimpleNamespace(organization=organization, workspace=workspace),
+            user=SimpleNamespace(
+                organization=organization,
+                workspace=workspace,
+                is_authenticated=True,
+            ),
         )
         try:
             requested_dataset_ids = [
@@ -7135,3 +7139,6 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
                 error_type=type(exc).__name__,
             )
             return self._gm.bad_request("Dashboard query could not be completed")
+
+
+DashboardViewSet.query._read_query_post = True  # type: ignore[attr-defined]

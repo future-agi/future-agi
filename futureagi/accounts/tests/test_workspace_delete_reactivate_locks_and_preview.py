@@ -232,7 +232,9 @@ def test_invite_users_tool_refuses_inviter_demoted_before_lock(organization, wor
         return lvl
 
     tool = InviteUsersTool()
-    ctx = ToolContext(inviter, organization, workspace)
+    # The inviter's own sign-in: member tools refuse a support session or an
+    # unknown one before any membership is read.
+    ctx = ToolContext(inviter, organization, workspace, support_session=False)
     with patch(
         "accounts.services.organization_access.membership_level",
         side_effect=demote_after_first_read,
@@ -246,7 +248,10 @@ def test_invite_users_tool_refuses_inviter_demoted_before_lock(organization, wor
             ctx,
         )
 
-    assert result.data["invited_count"] == 0
+    # The level re-read under the lock is the demoted one: the invite is
+    # refused as above the inviter's own role, and nothing is written.
+    assert result.is_error, result.content
+    assert result.error_code == "PERMISSION_DENIED"
     assert not OrganizationInvite.objects.filter(
         organization=organization, target_email__iexact=invite_email
     ).exists()
@@ -294,7 +299,14 @@ def test_single_dataset_eval_preview_passes_request_organization_to_every_worker
         recorded_orgs.append(kwargs.get("organization"))
         return {"output": 1.0, "reason": "ok", "status": "completed"}
 
-    client = _authed_client(owner, organization, workspace)
+    from accounts.services.token_service import issue_tokens
+
+    client = APIClient()
+    client.credentials(
+        HTTP_AUTHORIZATION=f"Bearer {issue_tokens(owner)['access']}",
+        HTTP_X_ORGANIZATION_ID=str(organization.id),
+        HTTP_X_WORKSPACE_ID=str(workspace.id),
+    )
     with patch(
         "model_hub.views.develop_dataset.process_eval_for_single_row",
         side_effect=fake_process_eval,

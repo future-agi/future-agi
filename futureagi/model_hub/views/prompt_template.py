@@ -31,6 +31,7 @@ import atexit
 import concurrent.futures
 
 from django.core.cache import cache
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import (
     DatabaseError,
     IntegrityError,
@@ -78,6 +79,7 @@ from analytics.utils import (
     get_mixpanel_properties,
     track_mixpanel_event,
 )
+from evaluations.api_call_log import record_eval_call_error
 from evaluations.constants import FUTUREAGI_EVAL_TYPES
 from evaluations.engine.refusals import (
     INPUT_TOO_LARGE_NOT_SENT,
@@ -172,6 +174,7 @@ from model_hub.utils.workspace_scope import (
     request_workspace_filter,
     scoped_column_queryset,
     scoped_dataset_queryset,
+    workspace_filter,
 )
 from model_hub.views.eval_runner import EvaluationRunner
 from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
@@ -181,6 +184,7 @@ from tfc.utils.api_contracts import validated_request
 from tfc.utils.base_viewset import (
     BaseModelViewSetMixin,
     BaseModelViewSetMixinWithUserOrg,
+    limit_to_readable_workspace,
     reads_no_workspace_rows,
 )
 from tfc.utils.db_deadlock import DEADLOCK_PARTIAL_RETRY_MESSAGE, is_deadlock
@@ -573,12 +577,14 @@ def replace_variables(
     return processed_messages
 
 
-def replace_ids_with_column_name(prompt: str) -> str:
+def replace_ids_with_column_name(prompt: str, request) -> str:
     """
     Replace column ID placeholders in the prompt with their corresponding column names.
 
     Args:
         prompt: A string containing placeholders in the format {{column_id}}
+        request: The caller's request; only columns of its organization and
+            workspace are resolved, other IDs are left as they are.
 
     Returns:
         The prompt string with column IDs replaced by their names
@@ -600,7 +606,9 @@ def replace_ids_with_column_name(prompt: str) -> str:
         # Fetch all columns in a single query
         columns = {
             str(col.id): col.name
-            for col in Column.objects.filter(id__in=filtered_placeholders)
+            for col in scoped_column_queryset(request).filter(
+                id__in=filtered_placeholders
+            )
         }
         for placeholder in filtered_placeholders:
             try:
@@ -616,7 +624,9 @@ def replace_ids_with_column_name(prompt: str) -> str:
         return prompt
 
 
-async def replace_ids_with_column_name_async(prompt: str) -> str:
+async def replace_ids_with_column_name_async(
+    prompt: str, workspace, organization_id
+) -> str:
     """
     Async version of replace_ids_with_column_name for use in async contexts (e.g., WebSocket consumers).
 
@@ -624,6 +634,9 @@ async def replace_ids_with_column_name_async(prompt: str) -> str:
 
     Args:
         prompt: A string containing placeholders in the format {{column_id}}
+        workspace: The caller's workspace.
+        organization_id: The caller's organization; only its columns, in the
+            workspace, are resolved, other IDs are left as they are.
 
     Returns:
         The prompt string with column IDs replaced by their names
@@ -649,7 +662,12 @@ async def replace_ids_with_column_name_async(prompt: str) -> str:
         def fetch_columns():
             return {
                 str(col.id): col.name
-                for col in Column.objects.filter(id__in=filtered_placeholders)
+                for col in Column.no_workspace_objects.filter(
+                    workspace_filter(workspace, field_name="dataset__workspace"),
+                    id__in=filtered_placeholders,
+                    dataset__organization_id=organization_id,
+                    dataset__deleted=False,
+                )
             }
 
         columns = await fetch_columns()
@@ -1021,7 +1039,11 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 else:
                     can_draft = False
                 if not can_draft:
-                    raise workspace_write_denied(request)
+                    denied = workspace_write_denied(request)
+                    raise PermissionDenied(
+                        detail=str(denied.detail),
+                        code="no_saved_version",
+                    )
                 dummy_data = {
                     "name": "",
                     "prompt_config": [
@@ -1196,6 +1218,8 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
 
             return Response(response_data)
 
+        except (Http404, APIException):
+            raise
         except Exception as e:
             logger.exception(f"Error retrieving prompt template: {str(e)}")
             return self._gm.bad_request(f"Failed to retrieve template: {str(e)}")
@@ -1471,6 +1495,10 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
         try:
             # Get UI data if provided
             prompt_config = request.data.get("prompt_config", [])
+            if not isinstance(prompt_config, list) or not prompt_config:
+                return self._gm.bad_request(
+                    "prompt_config is required and must be a non-empty list."
+                )
             prompt_name = request.data.get("name", "")
             is_draft = request.data.get("is_draft", True)
             variable_names = request.data.get("variable_names", {})
@@ -1482,8 +1510,15 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             if prompt_base_template:
                 try:
                     prompt_base_template = PromptBaseTemplate.no_workspace_objects.get(
-                        models.Q(workspace=self.request.workspace)
-                        | models.Q(is_sample=True),
+                        (
+                            models.Q(organization_id=_request_organization_id(request))
+                            & request_workspace_filter(request)
+                        )
+                        | models.Q(
+                            is_sample=True,
+                            organization__isnull=True,
+                            workspace__isnull=True,
+                        ),
                         id=prompt_base_template,
                         deleted=False,
                     )
@@ -2043,6 +2078,8 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                     "placeholders": all_placeholders,
                 }
             )
+        except (Http404, APIException):
+            raise
         except Exception as e:
             logger.exception(f"Error in running template: {str(e)}")
             return self._gm.bad_request(get_error_message("UNABLE_TO_RUN_TEMPLATE"))
@@ -2057,12 +2094,16 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
         Get the current status and results of a template run
         """
         try:
+            organization = getattr(request, "organization", None)
             template = get_object_or_404(
-                PromptTemplate.objects.filter(
-                    id=pk,
-                    organization=getattr(request, "organization", None)
-                    or request.user.organization,
-                    deleted=False,
+                limit_to_readable_workspace(
+                    PromptTemplate.objects.filter(
+                        id=pk,
+                        organization=organization,
+                        deleted=False,
+                    ),
+                    request,
+                    organization=organization,
                 )
             )
 
@@ -2075,10 +2116,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             executions = list(
                 PromptVersion.objects.filter(
                     original_template=parent_template,
-                    original_template__organization=getattr(
-                        request, "organization", None
-                    )
-                    or request.user.organization,
+                    original_template__organization=organization,
                     deleted=False,
                 ).order_by("-is_default", "-created_at")
             )
@@ -2191,6 +2229,8 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                     "executions_result": data,
                 }
             )
+        except (Http404, APIException):
+            raise
         except Exception as e:
             logger.exception(f"Error in getting run status: {str(e)}")
             return self._gm.bad_request(get_error_message("UNABLE_TO_GET_RUN_STATUS"))
@@ -3379,15 +3419,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             return value, response
 
         except Exception as e:
-            if api_call_log_row is not None:
-                try:
-                    api_call_log_row.status = APICallStatusChoices.ERROR.value
-                    config_dict = json.loads(api_call_log_row.config)
-                    config_dict.update({"output": {"output": None, "reason": str(e)}})
-                    api_call_log_row.config = json.dumps(config_dict)
-                    api_call_log_row.save()
-                except Exception:
-                    pass
+            record_eval_call_error(api_call_log_row, e)
             if input_too_large_refusal(e) is not None:
                 logger.warning(
                     "prompt_eval_input_too_large_not_sent",
@@ -3395,7 +3427,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 )
             else:
                 logger.exception(f"{e} error")
-            raise e
+            raise
 
     def _setup_eval_params(
         self,
@@ -3844,6 +3876,8 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 return self.paginator.get_paginated_response(serializer.data)
 
             return self._gm.success_response(serializer.data)
+        except (Http404, APIException):
+            raise
         except Exception as e:
             logger.exception(f"Error in versions method: {e}")
             return self._gm.internal_server_error_response(str(e))
@@ -3911,6 +3945,8 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             return self._gm.custom_error_response(
                 status.HTTP_409_CONFLICT, DEADLOCK_PARTIAL_RETRY_MESSAGE
             )
+        except (DjangoValidationError, ValueError):
+            return self._gm.bad_request("Invalid template ID.")
         except Exception as e:
             logger.exception(f"Error in bulk_delete method: {e}")
             return self._gm.internal_server_error_response(str(e))
@@ -3970,6 +4006,8 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             return self._gm.success_response(
                 f"Commit for {template.name} {version_obj.template_version} has been added"
             )
+        except (Http404, APIException):
+            raise
         except Exception as e:
             logger.exception(f"Error in commit method: {e}")
             return self._gm.internal_server_error_response(
@@ -4137,7 +4175,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 Response: A response with the improved prompt.
             """
             existing_prompt = request.data.get("existing_prompt")
-            existing_prompt = replace_ids_with_column_name(existing_prompt)
+            existing_prompt = replace_ids_with_column_name(existing_prompt, request)
             improvement_requirements = request.data.get("improvement_requirements", "")
 
             # Validate the input
@@ -4416,7 +4454,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 Response: A response with improvement suggestions.
             """
             prompt = request.data.get("prompt")
-            prompt = replace_ids_with_column_name(prompt)
+            prompt = replace_ids_with_column_name(prompt, request)
             explanation = request.data.get("explanation")
             example = request.data.get("example", {})
 
@@ -4526,14 +4564,15 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                     amount=variable_count,
                 )
                 if not usage_check.allowed:
-                    return Response(
+                    limited = self._gm.custom_error_response(
+                        status.HTTP_402_PAYMENT_REQUIRED,
                         {
-                            "status": False,
                             "message": usage_check.reason or "Usage limit exceeded",
                             "error_code": "USAGE_LIMIT_EXCEEDED",
                         },
-                        status=status.HTTP_402_PAYMENT_REQUIRED,
                     )
+                    limited.data["error_code"] = "USAGE_LIMIT_EXCEEDED"
+                    return limited
 
             prompt_instructions = request.data.get("prompt_instructions")
             token_text = f"{prompt_name} {' '.join(str(v) for v in variable_names)}"
@@ -4627,6 +4666,8 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
 
             return self._gm.success_response(PromptTemplateSerializer(template).data)
 
+        except (Http404, APIException):
+            raise
         except Exception as e:
             logger.exception(f"Error in saving template name: {str(e)}")
             return self._gm.bad_request(f"Failed to save template name: {str(e)}")
@@ -4655,6 +4696,8 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
 
             return self._gm.success_response(PromptTemplateSerializer(template).data)
 
+        except (Http404, APIException):
+            raise
         except Exception as e:
             logger.exception(f"Error in saving prompt folder: {str(e)}")
             return self._gm.bad_request(f"Failed to save prompt folder: {str(e)}")
@@ -4892,6 +4935,8 @@ class PromptExecutionViewSet(BaseModelViewSetMixin, viewsets.ReadOnlyModelViewSe
 
                 return self._gm.success_response(serialized_data)
 
+        except (Http404, APIException):
+            raise
         except Exception as e:
             logger.exception(f"Error in list view: {str(e)}")
             return self._gm.bad_request(f"Failed to retrieve templates: {str(e)}")
@@ -4999,10 +5044,9 @@ class PromptHistoryExecutionViewSet(
     _gm = GeneralMethods()
 
     def get_queryset(self):
-        organization = (
-            getattr(self.request, "organization", None)
-            or self.request.user.organization
-        )
+        organization = getattr(self.request, "organization", None)
+        if organization is None:
+            return PromptVersion.no_workspace_objects.none()
         queryset = (
             PromptVersion.no_workspace_objects.select_related(
                 "original_template",
@@ -5088,13 +5132,17 @@ class PromptHistoryExecutionViewSet(
             queryset = self.filter_queryset(self.get_queryset())
             template_id = request.query_params.get("template_id")
 
+            organization = getattr(request, "organization", None)
             if (
                 template_id
-                and not PromptTemplate.objects.filter(
-                    id=template_id,
-                    organization=getattr(request, "organization", None)
-                    or request.user.organization,
-                    deleted=False,
+                and not limit_to_readable_workspace(
+                    PromptTemplate.objects.filter(
+                        id=template_id,
+                        organization=organization,
+                        deleted=False,
+                    ),
+                    request,
+                    organization=organization,
                 ).exists()
             ):
                 return self._gm.bad_request(get_error_message("TEMPLATE_NOT_EXISTS"))

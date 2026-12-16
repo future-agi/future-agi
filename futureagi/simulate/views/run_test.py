@@ -17,8 +17,19 @@ from urllib.parse import urlencode
 
 import structlog
 from django.db import DatabaseError, OperationalError, connection, models, transaction
-from django.db.models import Avg, Count, Max, OuterRef, Prefetch, Q, Subquery, Sum
-from django.db.models.functions import Coalesce
+from django.db.models import (
+    Avg,
+    Count,
+    F,
+    Max,
+    OuterRef,
+    Prefetch,
+    Q,
+    Subquery,
+    Sum,
+    Window,
+)
+from django.db.models.functions import Coalesce, RowNumber
 from django.http import Http404, HttpResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -287,6 +298,7 @@ from tfc.utils.api_serializers import (
     ApiTextErrorResponseSerializer,
     EmptyRequestSerializer,
 )
+from tfc.utils.base_viewset import limit_to_readable_workspace
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.pagination import ExtendedPageNumberPagination
@@ -388,6 +400,18 @@ def _filter_run_test_list(
     if agent_type == AgentDefinition.AgentTypeChoices.TEXT:
         predicate |= Q(source_type=RunTest.SourceTypes.PROMPT)
     return queryset.filter(predicate)
+
+
+def _readable_run_tests(request, organization):
+    return limit_to_readable_workspace(
+        RunTest.objects.filter(
+            run_test_workspace_filter(request),
+            organization=organization,
+            deleted=False,
+        ),
+        request,
+        organization=organization,
+    )
 
 
 def _run_test_read_queryset(queryset):
@@ -752,7 +776,7 @@ class RunTestListView(APIView):
             query_data = request.validated_query_data
             summary = query_data.get("summary", False)
             run_tests = _filter_run_test_list(
-                RunTest.objects.filter(organization=user_organization, deleted=False),
+                _readable_run_tests(request, user_organization),
                 query_data,
             )
             run_tests = (
@@ -1024,10 +1048,10 @@ class RunTestDetailView(APIView):
             )
 
             run_test = get_object_or_404(
-                _run_test_read_queryset(RunTest.objects),
+                _run_test_read_queryset(
+                    _readable_run_tests(request, user_organization)
+                ),
                 id=run_test_id,
-                organization=user_organization,
-                deleted=False,
             )
 
             serializer = RunTestSerializer(run_test)
@@ -1655,7 +1679,8 @@ class TestExecutionStatusView(APIView):
 
             # Get the run test
             get_object_or_404(
-                RunTest, id=run_test_id, organization=user_organization, deleted=False
+                _readable_run_tests(request, user_organization),
+                id=run_test_id,
             )
             test_executor = TestExecutor(initialize_voice_service=False)
 
@@ -2021,7 +2046,7 @@ class RunTestAPIView(APIView):
             query_data = request.validated_query_data
             summary = query_data.get("summary", False)
             run_tests = _filter_run_test_list(
-                RunTest.objects.filter(organization=user_organization, deleted=False),
+                _readable_run_tests(request, user_organization),
                 query_data,
             )
             run_tests = (
@@ -2102,7 +2127,9 @@ class TestExecutionAPIView(APIView):
             search_query = request.validated_query_data["search"]
             status_filter = request.validated_query_data["status"]
 
-            # Filter test executions by organization and workspace
+            # Filter test executions by organization and workspace. Call metrics
+            # are counted for the listed page only, and nested calls are bounded
+            # per execution (no unbounded transcript prefetch).
             test_executions = (
                 user_executions()
                 .filter(
@@ -2115,14 +2142,6 @@ class TestExecutionAPIView(APIView):
                     "run_test__agent_definition",
                     "simulator_agent",
                     "agent_definition",
-                )
-                .prefetch_related(
-                    Prefetch(
-                        "calls",
-                        queryset=CallExecution.objects.select_related(
-                            "scenario"
-                        ).prefetch_related(visible_transcripts_prefetch()),
-                    )
                 )
             )
 
@@ -2144,6 +2163,65 @@ class TestExecutionAPIView(APIView):
             # Apply pagination
             paginator = ExtendedPageNumberPagination()
             result_page = paginator.paginate_queryset(test_executions, request)
+
+            # Fetch at most a bounded slice of calls per execution on this page,
+            # without loading transcripts, so both DB reads and error-localizer
+            # lookups stay bounded regardless of run size.
+            max_calls_per_execution = 25
+            page_exec_ids = [te.id for te in (result_page or ())]
+            calls_by_exec: dict[Any, list[CallExecution]] = {}
+            call_counts_by_exec: dict[Any, dict[str, Any]] = {}
+            if page_exec_ids:
+                # Exact per-execution counts over every visible call (the
+                # manager drops soft-deleted calls, as the serializer's own
+                # aggregate does), in one grouped query for the page.
+                call_counts_by_exec = {
+                    row["test_execution_id"]: row
+                    for row in CallExecution.objects.filter(
+                        test_execution_id__in=page_exec_ids
+                    )
+                    .order_by()
+                    .values("test_execution_id")
+                    .annotate(
+                        calls_total=Count("id"),
+                        calls_pending=Count(
+                            "id", filter=Q(status=CallExecution.CallStatus.PENDING)
+                        ),
+                        calls_queued=Count(
+                            "id",
+                            filter=Q(status=CallExecution.CallStatus.REGISTERED),
+                        ),
+                        calls_connected=Count("id", filter=Q(duration_seconds__gt=0)),
+                    )
+                }
+                ranked_calls = (
+                    CallExecution.objects.filter(test_execution_id__in=page_exec_ids)
+                    .select_related("scenario")
+                    .annotate(
+                        _row_num=Window(
+                            expression=RowNumber(),
+                            partition_by=[F("test_execution_id")],
+                            order_by=[F("created_at").desc(), F("id").desc()],
+                        )
+                    )
+                    .filter(_row_num__lte=max_calls_per_execution)
+                    .order_by("test_execution_id", "-created_at", "-id")
+                )
+                for call in ranked_calls:
+                    call.__dict__["visible_transcripts"] = []
+                    calls_by_exec.setdefault(call.test_execution_id, []).append(call)
+            for te in result_page or ():
+                counts = call_counts_by_exec.get(te.id, {})
+                te.__dict__.update(
+                    _calls_total=counts.get("calls_total", 0),
+                    _calls_pending=counts.get("calls_pending", 0),
+                    _calls_queued=counts.get("calls_queued", 0),
+                    _calls_connected=counts.get("calls_connected", 0),
+                )
+                te.__dict__["_prefetched_objects_cache"] = {
+                    **getattr(te, "_prefetched_objects_cache", {}),
+                    "calls": calls_by_exec.get(te.id, []),
+                }
 
             # Serialize the data. Whether each run keeps recordings is asked
             # for the page at once; the nested calls read the shared answer.
@@ -2254,8 +2332,9 @@ class CallExecutionAPIView(APIView):
                     test_execution_id=test_execution_id
                 )
 
-            # Order by updated date (newest/most recently rerun first)
-            call_executions = call_executions.order_by("-updated_at")
+            # Stable creation-time ordering so eval-only reruns that advance
+            # updated_at do not omit or duplicate calls across paginated reads.
+            call_executions = call_executions.order_by("-created_at", "-id")
 
             # Apply pagination
             paginator = ExtendedPageNumberPagination()
@@ -2699,7 +2778,8 @@ class RunTestCallExecutionsView(APIView):
 
             # Get the run test
             run_test = get_object_or_404(
-                RunTest, id=run_test_id, organization=user_organization, deleted=False
+                _readable_run_tests(request, user_organization),
+                id=run_test_id,
             )
 
             # Get query parameters for call executions
@@ -3374,8 +3454,9 @@ class TestExecutionDetailView(APIView):
                     status=status.HTTP_200_OK,
                 )
 
-            # Order by updated date (newest/most recently rerun first) - only for non-grouped results
-            call_executions = call_executions.order_by("-updated_at")
+            # Stable creation-time ordering so eval-only reruns that advance
+            # updated_at do not omit or duplicate calls across paginated reads.
+            call_executions = call_executions.order_by("-created_at", "-id")
 
             # Apply pagination to call executions
             paginator = ExtendedPageNumberPagination()
@@ -4007,7 +4088,8 @@ class RunTestAnalyticsView(APIView):
 
             # Get the run test
             run_test = get_object_or_404(
-                RunTest, id=run_test_id, organization=user_organization, deleted=False
+                _readable_run_tests(request, user_organization),
+                id=run_test_id,
             )
 
             # Get all test executions for this run test, ordered by creation time
@@ -5418,7 +5500,8 @@ class RunTestScenariosView(APIView):
 
             # Get the run test and verify it belongs to the user's organization
             run_test = get_object_or_404(
-                RunTest, id=run_test_id, organization=user_organization, deleted=False
+                _readable_run_tests(request, user_organization),
+                id=run_test_id,
             )
 
             # Get search query parameter
@@ -6697,11 +6780,8 @@ class CSVExportView(APIView):
             if export_type == "runtest":
                 # Export RunTest data
                 run_test = get_object_or_404(
-                    RunTest,
-                    run_test_workspace_filter(request),
+                    _readable_run_tests(request, user_organization),
                     id=item_id,
-                    organization=user_organization,
-                    deleted=False,
                 )
 
                 # Get all call executions for all test executions of this run test
@@ -6742,8 +6822,9 @@ class CSVExportView(APIView):
             if status_filter:
                 call_executions = call_executions.filter(status=status_filter)
 
-            # Order by updated date (newest/most recently rerun first)
-            call_executions = call_executions.order_by("-updated_at")
+            # Stable creation-time ordering so eval-only reruns that advance
+            # updated_at do not omit or duplicate calls across paginated reads.
+            call_executions = call_executions.order_by("-created_at", "-id")
 
             run_test_for_evals = (
                 run_test if export_type == "runtest" else test_execution.run_test

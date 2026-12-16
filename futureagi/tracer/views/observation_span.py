@@ -37,6 +37,7 @@ from django.db.models import (
     When,
 )
 from django.db.models.functions import JSONObject, Round
+from django.http.request import RawPostDataException
 from django.utils import timezone
 from drf_yasg import openapi
 from rest_framework import serializers, status
@@ -73,7 +74,7 @@ from model_hub.views.scores import (
     _auto_create_queue_items_for_default_queues,
 )
 from tfc.routers import primary_required
-from tfc.utils.api_contracts import validated_request
+from tfc.utils.api_contracts import read_only_post, validated_request
 from tfc.utils.api_serializers import ApiErrorResponseSerializer
 from tfc.utils.base_viewset import (
     BaseModelViewSetMixin,
@@ -356,6 +357,21 @@ _ATTEMPT_FAILURE_REASON: dict[str, _SpanListReason] = {
     "clickhouse_shape": "clickhouse_shape",
     "clickhouse_unavailable": "clickhouse_unavailable",
 }
+
+
+def _request_payload_bytes(request) -> int:
+    """Size of the request payload, for usage metering.
+
+    DRF has already read the stream by the time a span is stored, so the raw
+    body is gone; the declared length is what was parsed then.
+    """
+    try:
+        return len(request.body or b"")
+    except RawPostDataException:
+        try:
+            return max(0, int(request.META.get("CONTENT_LENGTH") or 0))
+        except (TypeError, ValueError):
+            return 0
 
 
 class _SpanListFailure(NamedTuple):
@@ -2307,6 +2323,8 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
     def perform_update(self, serializer):
         try:
             self._save_span(serializer)
+        except serializers.ValidationError:
+            raise
         except SpanIdCollisionError:
             raise serializers.ValidationError({"id": ID_REFUSAL}) from None
         except (OperationalError, InterfaceError):
@@ -2357,16 +2375,15 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 amount=max(1, span_count),
             )
             if usage_check is not NOT_BILLED and not usage_check.allowed:
-                from rest_framework.response import Response
-
-                return Response(
+                limited = self._gm.custom_error_response(
+                    status.HTTP_402_PAYMENT_REQUIRED,
                     {
-                        "status": False,
                         "message": usage_check.reason or "Usage limit exceeded",
                         "error_code": "USAGE_LIMIT_EXCEEDED",
                     },
-                    status=status.HTTP_402_PAYMENT_REQUIRED,
                 )
+                limited.data["error_code"] = "USAGE_LIMIT_EXCEEDED"
+                return limited
 
             # Redact the whole request before any span is stored, so a failure
             # here stores none of them. The fields conversion fills from the ids
@@ -2444,7 +2461,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     organization_id=organization_id,
                     num_traces=len(distinct_traces),
                     num_spans=len(created_span_ids),
-                    payload_bytes=len(request.body or b""),
+                    payload_bytes=_request_payload_bytes(request),
                     source="create_otel_span",
                 )
             if created_span_ids and request.headers.get("X-Api-Key") is not None:
@@ -4536,6 +4553,9 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
 
         return self._gm.success_response(response)
 
+    # The POST body carries graph filters only and the handler writes nothing,
+    # so workspace Viewers may call it.
+    @read_only_post
     @bounded_graph_action_request(resource="span_graph")
     @validated_request(
         query_serializer=ObserveGraphDataQuerySerializer,
@@ -6734,7 +6754,9 @@ def fetch_children(root_span: ObservationSpan):
         total_span_ids = [span["id"] for span in updated_rows]
 
         eval_counts = fetch_evals_count(total_span_ids)
-        annotation_counts = fetch_annotation_count(total_span_ids)
+        annotation_counts = fetch_annotation_count(
+            total_span_ids, project_id=root_span.project_id
+        )
 
         # Build span objects
         for span in updated_rows:
@@ -6782,23 +6804,26 @@ def fetch_children(root_span: ObservationSpan):
         close_old_connections()
 
 
-def fetch_annotation_count(span_ids: list[str]):
+def fetch_annotation_count(span_ids: list[str], *, project_id=None):
     """
-    Fetch annotation count for a list of span ids.
+    Fetch annotation count for a list of span ids scoped to project_id when provided.
 
     Args:
         span_ids (list[str]): List of span ids
+        project_id: Optional tracer project id to isolate collector-span scores
     Returns:
         dict: Dictionary mapping span id to annotation count
     """
-    annotation_results = (
-        Score.objects.filter(
-            observation_span_id__in=span_ids,
-            deleted=False,
-        )
-        .values("observation_span_id")
-        .annotate(count=Count("id"))
+    qs = Score.objects.filter(
+        observation_span_id__in=span_ids,
+        deleted=False,
     )
+    if project_id is not None:
+        qs = qs.filter(
+            Q(tracer_project_id=project_id)
+            | Q(tracer_project_id__isnull=True, observation_span__project_id=project_id)
+        )
+    annotation_results = qs.values("observation_span_id").annotate(count=Count("id"))
 
     return {row["observation_span_id"]: row["count"] for row in annotation_results}
 
@@ -7001,7 +7026,7 @@ def _get_evals_count(span_id):
 
 def _get_annotations_count(span):
     """
-    Get annotation count for a span.
+    Get annotation count for a span, keyed on both span id and tracer project id.
 
     Args:
         span (ObservationSpan): The observation span object
@@ -7009,5 +7034,11 @@ def _get_annotations_count(span):
     Returns:
         int: Number of annotations
     """
-    count = Score.objects.filter(observation_span=span, deleted=False).count()
+    qs = Score.objects.filter(observation_span=span, deleted=False)
+    project_id = getattr(span, "project_id", None)
+    if project_id is not None:
+        qs = qs.filter(
+            Q(tracer_project_id=project_id) | Q(tracer_project_id__isnull=True)
+        )
+    count = qs.count()
     return count if count is not None else 0

@@ -26,6 +26,25 @@ import (
 // project's name and the unique constraint on its agent, and omits foreign
 // keys to tables the statements do not read.
 const routingSchema = `
+CREATE TABLE accounts_user (
+	id uuid PRIMARY KEY,
+	email varchar(255) NOT NULL,
+	name varchar(255) NOT NULL,
+	is_active boolean NOT NULL,
+	organization_id uuid NULL,
+	created_at timestamptz NOT NULL
+);
+
+CREATE TABLE accounts_organization_membership (
+	id uuid PRIMARY KEY,
+	user_id uuid NOT NULL,
+	organization_id uuid NOT NULL,
+	role varchar(50) NOT NULL,
+	is_active boolean NOT NULL,
+	deleted boolean NOT NULL,
+	created_at timestamptz NOT NULL
+);
+
 CREATE TABLE accounts_workspace (
 	id uuid PRIMARY KEY,
 	name varchar(255) NOT NULL,
@@ -69,21 +88,6 @@ CREATE TABLE tracer_observability_provider (
 	updated_at timestamptz NOT NULL,
 	deleted boolean NOT NULL,
 	deleted_at timestamptz NULL
-);
-
-CREATE TABLE accounts_user (
-	id uuid PRIMARY KEY,
-	email varchar(255) NOT NULL,
-	organization_id uuid NULL,
-	is_active boolean NOT NULL
-);
-
-CREATE TABLE accounts_organization_membership (
-	id uuid PRIMARY KEY,
-	user_id uuid NOT NULL,
-	organization_id uuid NOT NULL,
-	is_active boolean NOT NULL,
-	deleted boolean NOT NULL
 );
 
 CREATE TABLE accounts_orgapikey (
@@ -202,10 +206,36 @@ func (f routingFixture) agent(org string, workspace *string, deleted bool) strin
 	return id
 }
 
+func (f routingFixture) ensureActiveUser(org string) string {
+	var uid string
+	err := f.pool.QueryRow(context.Background(),
+		`SELECT u.id FROM accounts_user u
+		 JOIN accounts_organization_membership m ON m.user_id = u.id AND m.organization_id = $1
+		 WHERE u.organization_id = $1 AND u.is_active = true AND m.is_active = true AND m.deleted = false
+		 ORDER BY u.created_at, u.id LIMIT 1`, org).Scan(&uid)
+	if err == nil && uid != "" {
+		return uid
+	}
+	uid = uuid.NewString()
+	f.exec(`INSERT INTO accounts_user (id, email, name, is_active, organization_id, created_at) VALUES ($1, $2, $3, true, $4, now())`,
+		uid, "u-"+uid[:8]+"@example.com", "User", org)
+	f.exec(`INSERT INTO accounts_organization_membership (id, user_id, organization_id, role, is_active, deleted, created_at) VALUES ($1, $2, $3, $4, true, false, now())`,
+		uuid.NewString(), uid, org, "member")
+	return uid
+}
+
 func (f routingFixture) key(keyType, org string, workspace, agent *string) (apiKey, secretKey string) {
 	apiKey, secretKey = uuid.NewString(), uuid.NewString()
-	f.exec(`INSERT INTO accounts_orgapikey VALUES ($1, 'k', $2, $3, $4, $5, true, NULL, $6, now(), now(), false, NULL, $7, NULL)`,
-		uuid.NewString(), apiKey, secretKey, org, keyType, workspace, agent)
+	var uid *string
+	switch keyType {
+	case "user":
+		u := f.ensureActiveUser(org)
+		uid = &u
+	case "system":
+		_ = f.ensureActiveUser(org)
+	}
+	f.exec(`INSERT INTO accounts_orgapikey VALUES ($1, 'k', $2, $3, $4, $5, true, $6, $7, now(), now(), false, NULL, $8, NULL)`,
+		uuid.NewString(), apiKey, secretKey, org, keyType, uid, workspace, agent)
 	return apiKey, secretKey
 }
 

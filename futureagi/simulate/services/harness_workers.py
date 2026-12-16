@@ -390,6 +390,18 @@ def attempt_reset(call_execution_id: UUID | str) -> datetime | None:
     )
 
 
+def reset_token(attempt: datetime | None) -> str:
+    """Serialize a call attempt's reset timestamp into a wire token ('' for first attempt)."""
+    if attempt is None:
+        return ""
+    return attempt.isoformat()
+
+
+def current_reset_token(call_execution_id: UUID | str) -> str:
+    """Return the wire reset token for the call execution's current attempt."""
+    return reset_token(attempt_reset(call_execution_id))
+
+
 def _epoch(at: datetime) -> float:
     return (at if at.tzinfo else at.replace(tzinfo=UTC)).timestamp()
 

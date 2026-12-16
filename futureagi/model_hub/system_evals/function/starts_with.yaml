@@ -1,5 +1,6 @@
 eval_id: 30
 name: starts_with
+display_name: "Starts With"
 description: Checks if text begins with specific substring
 eval_tags:
 - Output Validation

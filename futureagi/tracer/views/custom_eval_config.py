@@ -213,11 +213,18 @@ class CustomEvalConfigView(BaseModelViewSetMixin, ModelViewSet):
                 return self._gm.bad_request("eval_tags must be a list")
 
             # Project names are unique per type and workspace, not per org.
-            # Use the same set for both existence and conflict checks.
+            # In the default workspace, prefer the exact workspace match and
+            # fall back to a visible legacy no-workspace project only when none
+            # exists, so a legacy project cannot trigger a false eval conflict.
             projects = projects_for_config_request(request).filter(
                 name=project_name,
                 trace_type=project_type,
             )
+            workspace = getattr(request, "workspace", None)
+            if workspace is not None:
+                exact_workspace_projects = projects.filter(workspace=workspace)
+                if exact_workspace_projects.exists():
+                    projects = exact_workspace_projects
             if not projects.exists():
                 return self._gm.success_response(
                     {
