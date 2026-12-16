@@ -1,8 +1,8 @@
 {
   "schema": "connector-gateway-servers/v1",
   "bundle": {
-    "version": "2026.12.15.0",
-    "sha256": "88dc1bf1f09ee7909ad9ca4a6dd9388f4930cde38135daa36d2c76ff8c23354c"
+    "version": "2026.12.16.0",
+    "sha256": "a5bff1a23696bb4f2f3fa02460e62ca758687084aab35d322e5fd073202e9ab0"
   },
   "servers": [
     {
@@ -18954,7 +18954,7 @@
       }
     },
     {
-      "catalogRef": "gmail/futureagi-rest@1.1.0",
+      "catalogRef": "gmail/futureagi-rest@3.0.0",
       "app": "gmail",
       "provider": "futureagi-rest",
       "default": true,
@@ -18973,7 +18973,7 @@
       "server": {
         "url": "https://{connectorsHost}/gmail/mcp",
         "transport": "http",
-        "catalog_ref": "gmail/futureagi-rest@1.1.0"
+        "catalog_ref": "gmail/futureagi-rest@3.0.0"
       }
     },
     {
