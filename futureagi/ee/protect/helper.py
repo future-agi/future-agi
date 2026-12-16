@@ -60,10 +60,21 @@ _FLASH_OUTPUT_RE = re.compile(r".*:(.*)\n.*:(.*)\n.*:(.*)")
 # Field names of the three Flash output lines, in the order the parser reads.
 _FLASH_FIELDS = ("harmful request", "response refusal", "harmful response")
 
+# Longest rule name repeated back in an unsupported-rule message.
+_MAX_RULE_NAME_IN_ERROR = 64
+
 
 # ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------
+
+
+class UnsupportedProtectRule(ValueError):
+    """The requested rule has no Protect model (for example, tone).
+
+    A client error: the request names a rule Protect cannot evaluate, so
+    callers reject it instead of reporting an internal failure.
+    """
 
 
 class ProtectHelper:
@@ -95,12 +106,18 @@ class ProtectHelper:
     def resolve_metric(eval_name: str) -> str:
         """Map an eval name to a metric key.
 
-        Raises ValueError if the eval name is not a valid protect metric.
+        Raises UnsupportedProtectRule (a ValueError) if the eval name is not a
+        valid protect metric.
         """
         key = (eval_name or "").strip().lower()
         metric = _UI_TO_METRIC.get(key)
         if metric is None:
-            raise ValueError(
+            # eval_name can fall back to a rule prompt: keep the echo short.
+            rule = " ".join(key.split())
+            if len(rule) > _MAX_RULE_NAME_IN_ERROR:
+                rule = rule[:_MAX_RULE_NAME_IN_ERROR] + "..."
+            raise UnsupportedProtectRule(
+                f"Unsupported Protect rule: {rule or '(none)'}. "
                 "Protect model supports only toxicity, bias_detection, "
                 "pii, and prompt_injection evals."
             )
@@ -127,8 +144,10 @@ class ProtectHelper:
         *,
         is_flash: bool,
         max_tokens: int | None = None,
+        organization_id: object = None,
     ) -> list[dict[str, Any]]:
-        """Build the chat messages payload for a protect evaluation."""
+        """Build the chat messages payload for a protect evaluation. Audio in
+        the platform's own bucket is read for ``organization_id`` only."""
         inp = inputs[0] if inputs else ""
         itype = (input_types[0] or "text").strip().lower() if input_types else "text"
 
@@ -151,6 +170,7 @@ class ProtectHelper:
             input_type=itype,
             input_value=inp or "",
             suffix_style=suffix,
+            organization_id=organization_id,
         )
 
     # -- Response parsing ----------------------------------------------------
