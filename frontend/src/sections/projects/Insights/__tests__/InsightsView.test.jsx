@@ -957,6 +957,22 @@ describe("InsightsView", () => {
     ).toBeInTheDocument();
   });
 
+  // A reviewer reaches the first-run state of a project that has reports.
+  it("previews the first-run state in the hub with ?state=empty", async () => {
+    renderAt("?state=empty", { hub: true });
+    const main = await screen.findByRole("main");
+    expect(
+      within(main).getByRole("heading", { name: "No reports yet" }),
+    ).toBeInTheDocument();
+    // The latest report does not open over it, and the rail lists none.
+    expect(screen.getByTestId("location").textContent).toBe("?state=empty");
+    expect(screen.queryByText(sessionsConfig.name)).toBeNull();
+    fireEvent.click(within(main).getByRole("button", { name: "New report" }));
+    await waitFor(() =>
+      expect(screen.getByTestId("location").textContent).toBe("?new=1"),
+    );
+  });
+
   it("opens New report on the template picked from the rail", async () => {
     const base = mocks.readQuery.getMockImplementation();
     mocks.readQuery.mockImplementation((url, options) =>

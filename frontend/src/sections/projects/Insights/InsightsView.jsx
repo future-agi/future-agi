@@ -39,7 +39,16 @@ import RerunDialog from "./RerunDialog";
 //   ?report=<id>[&run=<id>]      a report, its latest run or the given one
 //     [&category=<id>]           the category explorer instead of the report
 //     [&example=<unit id>]       the example panel open over either
+//   ?state=empty                 in the hub: no reports yet (a preview)
 const LENS_PARAM = "lens";
+const PREVIEW_PARAM = "state";
+// The rail's list in the empty preview: no reports, nothing loading.
+const NO_REPORTS = Object.freeze({
+  data: [],
+  isLoading: false,
+  isError: false,
+  refetch: () => {},
+});
 const REPORT_PARAM = "report";
 const RUN_PARAM = "run";
 const CATEGORY_PARAM = "category";
@@ -82,7 +91,10 @@ export default function InsightsView() {
   const categoryId = searchParams.get(CATEGORY_PARAM);
   const exampleId = searchParams.get(EXAMPLE_PARAM);
   const seed = useMemo(() => readHandoff(seedKey), [seedKey]);
-  const configs = useInsightsConfigs(observeId);
+  // In the hub, ?state=empty previews a project with no reports yet.
+  const previewEmpty = inHub && searchParams.get(PREVIEW_PARAM) === "empty";
+  const fetchedConfigs = useInsightsConfigs(observeId);
+  const configs = previewEmpty ? NO_REPORTS : fetchedConfigs;
   const [rerunConfig, setRerunConfig] = useState(null);
   // Read on the first render, so a wide screen never flashes a closed rail.
   const railFits = useMediaQuery(

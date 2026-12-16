@@ -44,6 +44,8 @@ import { pillSx } from "./toolbarStyles";
 import { useTabStoreShallow } from "./tabStore";
 import CustomDateRangePicker from "src/components/custom-datepicker/DatePicker";
 import { observePresetDateFilter } from "../timeWindowPresets";
+import { HUB_TABS, hubPath } from "src/sections/insights-hub/insightsHubLinks";
+import { useTopicsTabEnabled } from "src/sections/topics/topicsTabFlag";
 import {
   apiFiltersToPanelRows,
   filterPanelSettings,
@@ -278,6 +280,13 @@ const ObserveToolbar = ({
   // the same way.
   const canAsk = ASK_MODES.has(mode) && !isGraphCompareActive && !isSimulator;
   const askUnit = mode === "traces" && isSpansView ? "spans" : mode;
+  // With the Insights hub and Topics on, Evaluate also leads to the
+  // project's Topics, which sorts every unit on its own (voice calls too).
+  const topicsOn = useTopicsTabEnabled();
+  const topicsHref =
+    topicsOn && observeId && ASK_MODES.has(mode)
+      ? hubPath(observeId, HUB_TABS.TOPICS)
+      : undefined;
   // Trace / Spans shows where Display's "Group traces by" switches this list
   // between traces and spans: a traces toolbar with a grouping handler that
   // offers both. Sessions and Users group by navigating to another view.
@@ -1046,6 +1055,7 @@ const ObserveToolbar = ({
               onAsk={canAsk ? onInstantEval : undefined}
               onFindPatterns={canAsk && !isSpansView ? onInsights : undefined}
               onAddEvaluators={onAddEvals}
+              topicsHref={topicsHref}
             />
           )}
 

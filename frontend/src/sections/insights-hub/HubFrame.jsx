@@ -39,7 +39,9 @@ import {
 } from "src/sections/falcon-ai/components/FalconAIFab";
 import HubAutoRefresh from "./HubAutoRefresh";
 import HubFirstVisitStrip from "./HubFirstVisitStrip";
+import HubFitCost from "./HubFitCost";
 import HubTopicsHow from "./HubTopicsHow";
+import useHubShortcuts from "./useHubShortcuts";
 import { InsightsHubContext } from "./hubContext";
 import {
   HUB_TABS,
@@ -489,6 +491,7 @@ function HubFit({ projectId, activeTab, tabs, denied, onPick, buttonRef }) {
             denied={denied}
             onPick={pick}
           />
+          {projectId && <HubFitCost projectId={projectId} tabs={tabs} />}
           {withHow && (
             <HubTopicsHow projectId={projectId} onClose={popover.onClose} />
           )}
@@ -652,6 +655,10 @@ function AssistantButton() {
 const TOPICS_DATE_LABEL = "Past 7D";
 const OWN_SCOPE_DATE_LABEL = "Date range";
 
+// The changes list (/reports/why) reads this week against last; an
+// explanation below it (/reports/why/<id>) reads the change it explains.
+const WHY_LIST_PATH = /\/reports\/why\/?$/;
+
 function InactiveScope({ tab, projectId }) {
   const { pathname } = useLocation();
   const explaining = pathname.includes("/reports/why");
@@ -661,7 +668,9 @@ function InactiveScope({ tab, projectId }) {
   const tip = !projectId
     ? "Pick a project first"
     : explaining
-      ? "Set by the change being explained"
+      ? WHY_LIST_PATH.test(pathname)
+        ? "This week against last"
+        : "Set by the change being explained"
       : tab === HUB_TABS.ASK
         ? "Set in the question’s scope"
         : tab === HUB_TABS.REPORTS
@@ -751,6 +760,7 @@ ChangeBadge.propTypes = { projectId: PropTypes.string.isRequired };
 
 export default function HubFrame({
   projectId,
+  projectSource,
   activeTab,
   tabs,
   trackView = true,
@@ -761,6 +771,8 @@ export default function HubFrame({
   const { pathname, search } = useLocation();
   const fitButtonRef = useRef(null);
   const scrollRef = useRef(null);
+  // 1, 2, 3, T and A, as on the Observe tab bar.
+  useHubShortcuts({ projectId, source: projectSource, tabs });
 
   // The frame stays mounted from page to page, and so would its scroll: a
   // topic opened from a scrolled list would open part-way down. A new page
@@ -1026,6 +1038,9 @@ export default function HubFrame({
 
 HubFrame.propTypes = {
   projectId: PropTypes.string,
+  // The project's source: a voice (simulator) project has no Sessions or
+  // Users for 2 and 3 to open.
+  projectSource: PropTypes.string,
   activeTab: PropTypes.oneOf(Object.values(HUB_TABS)).isRequired,
   tabs: PropTypes.arrayOf(PropTypes.oneOf(Object.values(HUB_TABS))).isRequired,
   trackView: PropTypes.bool,

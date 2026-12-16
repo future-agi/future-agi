@@ -89,6 +89,7 @@ export default function InsightsHubPage() {
   const frame = (activeTab, content, trackView = false) => (
     <HubFrame
       projectId={observeId}
+      projectSource={source}
       activeTab={activeTab}
       tabs={tabs}
       trackView={trackView}

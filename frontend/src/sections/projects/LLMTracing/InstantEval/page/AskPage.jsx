@@ -69,7 +69,9 @@ import {
 //   ?new=1&seed=<key>&unit=<unit>   a new question about rows handed over
 //   ?run=<task id>                  a run, live or past
 //   (none)                          the latest run, or how to start one
+//   ?state=empty                    in the hub: nothing asked yet (a preview)
 const RAIL_KEY = "ask-rail-collapsed";
+const PREVIEW_PARAM = "state";
 // Below this width the rail and the charts don't fit side by side.
 const RAIL_FITS_WIDTH = 1440;
 const UNIT_CHOICES = ["traces", "spans", "sessions", "users"];
@@ -335,11 +337,13 @@ export default function AskPage() {
     enabled: inHub && !collapsed,
   });
 
-  // With nothing chosen, open the most recent run.
+  // With nothing chosen, open the most recent run. In the hub, ?state=empty
+  // previews a project with nothing asked yet: no history, so no run opens.
+  const previewEmpty = inHub && searchParams.get(PREVIEW_PARAM) === "empty";
   const latest = useInstantEvalHistory(observeId, configsById, {
-    enabled: !runId && !isNew,
+    enabled: !runId && !isNew && !previewEmpty,
   });
-  const latestId = latest.runs[0]?.taskId;
+  const latestId = previewEmpty ? undefined : latest.runs[0]?.taskId;
   useEffect(() => {
     if (runId || isNew || !latestId) return;
     go(
@@ -593,9 +597,8 @@ export default function AskPage() {
     isNew ||
     (inHub &&
       !runId &&
-      !latest.isLoading &&
-      !latest.isError &&
-      !latest.runs.length);
+      (previewEmpty ||
+        (!latest.isLoading && !latest.isError && !latest.runs.length)));
   const composer = composing && (
     // Fills the pane, so the composer's action row sits at its bottom from
     // the start and the questions growing above it never move it.
@@ -733,6 +736,7 @@ export default function AskPage() {
           configsById={configsById}
           selectedId={isNew ? null : runId}
           selectedQuestion={questionParam}
+          empty={previewEmpty}
           liveRuns={inHub ? live.runs : undefined}
           openProgress={openProgress}
           collapsed={collapsed}

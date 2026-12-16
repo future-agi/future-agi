@@ -26,6 +26,7 @@ import {
   hubTabsFor,
   projectKindLabel,
 } from "./insightsHubLinks";
+import { useOrgHeadlines } from "./orgHeadlines";
 import RecentQuestions from "./RecentQuestions.jsx";
 import { useTopicsTabFlag } from "src/sections/topics/topicsTabFlag";
 
@@ -57,7 +58,7 @@ function lastActiveText(project) {
   return project.last_30_days_vol === null ? NO_COUNT : "No recent traces";
 }
 
-function ProjectCard({ project, tab, workspaceId }) {
+function ProjectCard({ project, tab, workspaceId, headline }) {
   const statsId = useId();
   const count = project.last_30_days_vol;
   // The project's kind where the list says it (Chat, Agent or Voice), as the
@@ -135,6 +136,25 @@ function ProjectCard({ project, tab, workspaceId }) {
               Traces · 30 days
             </Typography>
           </Box>
+          {/* The project's headline measure, as Topics measured it. */}
+          {headline && (
+            <Box sx={{ flexShrink: 0 }}>
+              <Typography
+                variant="l3"
+                component="span"
+                sx={{ display: "block", fontWeight: 600, ...NUMBER }}
+              >
+                {headline.text}
+              </Typography>
+              <Typography
+                variant="s1"
+                component="span"
+                sx={{ display: "block", color: "text.secondary" }}
+              >
+                {headline.label}
+              </Typography>
+            </Box>
+          )}
           <Box aria-hidden sx={{ flex: 1, minWidth: 0 }}>
             {project.daily_volume && (
               <VolumeBarChart dailyVolume={project.daily_volume} height={24} />
@@ -165,6 +185,11 @@ ProjectCard.propTypes = {
   }).isRequired,
   tab: PropTypes.oneOf(Object.values(HUB_TABS)).isRequired,
   workspaceId: PropTypes.string,
+  // {label, text}: "Resolution rate", "71%".
+  headline: PropTypes.shape({
+    label: PropTypes.string.isRequired,
+    text: PropTypes.string.isRequired,
+  }),
 };
 
 // What the ⓘ beside the heading says. All projects in the hub's project menu
@@ -180,7 +205,7 @@ const PICK_TIP = {
 // starts where the hub's title and tabs do.
 const PICK_MAX_WIDTH = 912;
 
-function ProjectCards({ projects, tab }) {
+function ProjectCards({ projects, tab, headlines }) {
   const { currentWorkspaceId } = useWorkspace();
   return (
     <Box sx={{ px: { xs: 1.5, sm: 3 }, py: 3 }}>
@@ -239,6 +264,7 @@ function ProjectCards({ projects, tab }) {
                 project={project}
                 tab={tab}
                 workspaceId={currentWorkspaceId}
+                headline={headlines?.get(String(project.id))}
               />
             </Box>
           ))}
@@ -252,6 +278,7 @@ function ProjectCards({ projects, tab }) {
 ProjectCards.propTypes = {
   projects: PropTypes.arrayOf(PropTypes.object).isRequired,
   tab: PropTypes.oneOf(Object.values(HUB_TABS)).isRequired,
+  headlines: PropTypes.instanceOf(Map),
 };
 
 // Which page this is: loading, error, empty, or "pick" once projects load.
@@ -273,7 +300,7 @@ function usePickState() {
   return { state, projects };
 }
 
-function Content({ state, projects, tab }) {
+function Content({ state, projects, tab, headlines }) {
   if (state === "loading") {
     return (
       <LoadingScreen
@@ -310,7 +337,9 @@ function Content({ state, projects, tab }) {
       />
     );
   }
-  return <ProjectCards projects={projects.data} tab={tab} />;
+  return (
+    <ProjectCards projects={projects.data} tab={tab} headlines={headlines} />
+  );
 }
 
 Content.propTypes = {
@@ -320,15 +349,23 @@ Content.propTypes = {
     refetch: PropTypes.func,
   }).isRequired,
   tab: PropTypes.oneOf(Object.values(HUB_TABS)).isRequired,
+  headlines: PropTypes.instanceOf(Map),
 };
 
 function PickFrame({ tab, topics }) {
   const { state, projects } = usePickState();
+  // Each card's headline measure is Topics', so it needs Topics on.
+  const headlines = useOrgHeadlines(topics && state === "pick");
   // No first-visit strip here: with no project its links could open
   // nothing. It waits for the first project screen, where they work.
   return (
     <HubFrame projectId={null} activeTab={tab} tabs={hubTabsFor(null, topics)}>
-      <Content state={state} projects={projects} tab={tab} />
+      <Content
+        state={state}
+        projects={projects}
+        tab={tab}
+        headlines={headlines.data}
+      />
     </HubFrame>
   );
 }

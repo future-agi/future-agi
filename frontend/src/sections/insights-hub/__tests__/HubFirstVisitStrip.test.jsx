@@ -67,6 +67,11 @@ vi.mock("src/components/loading-screen", () => ({
 vi.mock("src/auth/hooks", () => ({
   useAuthContext: () => state.auth,
 }));
+// The pick page's cards measure nothing here (PickProject.test covers it).
+vi.mock("../orgHeadlines", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useOrgHeadlines: () => ({ data: undefined }),
+}));
 
 import { Events, trackEvent } from "src/utils/Mixpanel";
 import InsightsHubPage from "../InsightsHubPage";
