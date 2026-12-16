@@ -263,8 +263,13 @@ def discover_delivery_columns() -> tuple[
     return _discover_field_columns(DELIVERY_COLUMNS, EncryptedDeliveryField)
 
 
+_DEFAULT_TOKEN_COLUMNS = TOKEN_COLUMNS
+
+
 def discover_token_columns() -> tuple[tuple[type[models.Model], tuple[str, ...]], ...]:
     """Return ``TOKEN_COLUMNS`` plus any installed EncryptedTokenField/SealedSecretKeyField columns."""
+    if TOKEN_COLUMNS != _DEFAULT_TOKEN_COLUMNS:
+        return TOKEN_COLUMNS
     return _discover_field_columns(
         TOKEN_COLUMNS, (EncryptedTokenField, SealedSecretKeyField)
     )
