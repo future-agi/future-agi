@@ -272,8 +272,9 @@ func TestSyncConditionalRouteChecksKeyAndRoleModelPermissions(t *testing.T) {
 }
 
 // Item 1c: Sync provider failover to a target with ModelOverride must check
-// both key and role model permissions, refusing an unpermitted override with
-// the direct 403 permission_denied error and zero calls to that target.
+// both key and role model permissions, skipping an unpermitted override with
+// zero calls to that target and preserving the prior permitted target's error
+// (matching TestOME1057FailoverJudgedTargetFails).
 func TestSyncFailoverModelOverrideChecksKeyAndRoleModelPermissions(t *testing.T) {
 	const overrideModel = "failover-secret"
 
@@ -305,7 +306,9 @@ func TestSyncFailoverModelOverrideChecksKeyAndRoleModelPermissions(t *testing.T)
 				srv, gateway, up := build([]string{"primary"})
 				withAuthEngine(srv)
 				status, body := probeRequest(t, gateway, "primary", fallbackAdmissionKey, stream)
-				assertDirectForbidden(t, status, body)
+				if status != http.StatusBadGateway || strings.Contains(body, overrideModel) {
+					t.Fatalf("status=%d body=%s, want primary 502 without leaking %q", status, body, overrideModel)
+				}
 				if got := up.served(); len(got) != 0 {
 					t.Fatalf("disallowed failover override reached upstream: %v", got)
 				}
@@ -315,7 +318,9 @@ func TestSyncFailoverModelOverrideChecksKeyAndRoleModelPermissions(t *testing.T)
 				srv, gateway, up := build(nil)
 				withRoleCheck(srv, "models:primary")
 				status, body := probeRequest(t, gateway, "primary", fallbackAdmissionKey, stream)
-				assertDirectForbidden(t, status, body)
+				if status != http.StatusBadGateway || strings.Contains(body, overrideModel) {
+					t.Fatalf("status=%d body=%s, want primary 502 without leaking %q", status, body, overrideModel)
+				}
 				if got := up.served(); len(got) != 0 {
 					t.Fatalf("role-denied failover override reached upstream: %v", got)
 				}
