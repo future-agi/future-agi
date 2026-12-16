@@ -563,3 +563,20 @@ def test_dataset_metadata_cannot_supply_prompt_evidence(native_world):  # noqa: 
     )
     item = start(native_world, run, link)
     assert item.metadata[_RUN_KEY] == {"claim_receipt": {"receipt_key": "attempt-1"}}
+
+
+def test_native_dispatch_refuses_a_missing_or_foreign_context(native_world):
+    from model_hub.views.experiment_runner import _native_dispatch
+
+    w = native_world
+    with pytest.raises(RunWriteError, match="context is missing"):
+        _native_dispatch(w["experiment"].pk, {})
+    run = bind(w)
+    context = {
+        "run_id": str(run.pk),
+        "execution_id": str(uuid.uuid4()),
+        "config_id": str(w["config"].pk),
+    }
+    # A context whose execution id is not the bound run's is never dispatched.
+    with pytest.raises(RunWriteError):
+        _native_dispatch(w["experiment"].pk, context, full_plan=True)
