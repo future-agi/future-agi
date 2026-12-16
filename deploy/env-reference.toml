@@ -2302,7 +2302,13 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     keys = ["FI_REQUIRE_ID_TOKEN_SECRET"]
     default = "`false`"
     setups = ["S", "D", "H"]
-    text = "`true` makes every backend process (API, workers, bootstrap jobs) refuse to start while `ID_TOKEN_SECRET` is empty. `false` or empty keeps starting on plain entity tokens with one warning."
+    text = "`true` makes every backend process (API, workers, bootstrap jobs) and the collector refuse to start while `ID_TOKEN_SECRET` is empty. `false` or empty keeps starting on plain entity tokens with one warning."
+
+    [[part.section.row]]
+    keys = ["FI_PII_SCRUB"]
+    default = "`enforce`"
+    setups = ["S", "D", "H"]
+    text = "Collector trace redaction mode (`enforce` or `off`). `enforce` (the default when unset) applies each authenticated project's redaction settings; `off` stores incoming spans without redaction. Any other value makes the collector refuse to start. When `FI_REQUIRE_ID_TOKEN_SECRET=true`, the collector also requires `ID_TOKEN_SECRET` at start-up."
 
     [[part.section.row]]
     keys = ["ENV_TYPE"]

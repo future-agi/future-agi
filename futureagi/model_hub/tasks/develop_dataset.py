@@ -219,9 +219,16 @@ def generate_new_rows(
             },
         }
 
-        logger.info(f"payload: {payload}")
-
+        started_at = time.monotonic()
         synthetic_df = agent.generate_and_validate(payload)
+        logger.info(
+            "synthetic_row_generation_completed",
+            dataset_id=str(dataset_id),
+            num_rows=validated_data["num_rows"],
+            gen_columns_count=len(gen_columns),
+            reference_rows_count=len(sampled_row_ids),
+            duration_ms=round((time.monotonic() - started_at) * 1000, 2),
+        )
 
         for col in total_columns:
             for i in range(validated_data["num_rows"]):
@@ -466,9 +473,11 @@ def create_synthetic_dataset(
         if kb_id:
             indexer = KBIndexer()
             doc_ids = indexer.get_subset_kb_id(
-                validated_data["dataset"]["description"], kb_id
+                validated_data["dataset"]["description"],
+                kb_id,
+                organization_id=str(organization.id),
             )
-            doc_ids = [str(u) for u in doc_ids]
+            doc_ids = [str(u) for u in doc_ids] if doc_ids else []
             if doc_ids:
                 payload.update(
                     {
