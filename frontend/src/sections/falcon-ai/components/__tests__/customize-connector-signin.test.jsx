@@ -725,3 +725,48 @@ describe("Customize panel — connector OAuth errors", () => {
     ).not.toBeInTheDocument();
   });
 });
+
+
+describe("Customize panel — connector advanced settings form", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.listSkills.mockResolvedValue({ results: [] });
+    mocks.fetchConnectors.mockResolvedValue({ results: [OAUTH_ROW] });
+    mocks.getConnector.mockResolvedValue(OAUTH_DETAIL);
+    mocks.createConnector.mockResolvedValue({ result: NEW_DETAIL });
+    mocks.updateConnector.mockResolvedValue({ result: OAUTH_DETAIL });
+  });
+
+  it("hides OAuth Client ID and Secret inputs on the Add connector form", async () => {
+    renderPanel();
+    fireEvent.click(await screen.findByText("Connectors"));
+    fireEvent.click(await screen.findByTitle("Add connector"));
+    fireEvent.click(await screen.findByText("Advanced settings"));
+
+    expect(
+      await screen.findByPlaceholderText("API Key / Bearer Token (optional)"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByPlaceholderText(/OAuth Client ID/i),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByPlaceholderText(/OAuth Client Secret/i),
+    ).not.toBeInTheDocument();
+  });
+
+  it("hides OAuth Client ID and Secret inputs on the Edit connector form", async () => {
+    await openOAuthConnector();
+    fireEvent.click(await screen.findByRole("button", { name: /^edit$/i }));
+    fireEvent.click(await screen.findByText("Advanced settings"));
+
+    expect(
+      await screen.findByPlaceholderText("API Key / Bearer Token (optional)"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByPlaceholderText(/OAuth Client ID/i),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByPlaceholderText(/OAuth Client Secret/i),
+    ).not.toBeInTheDocument();
+  });
+});
