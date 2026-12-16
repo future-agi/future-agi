@@ -182,11 +182,11 @@ def list_virtual_bundles(org) -> list[dict[str, Any]]:
     """List persisted multi-connector Virtual MCP bundles for ``org``."""
     config = _active_org_config(org)
     mcp = config.mcp if config and isinstance(config.mcp, Mapping) else {}
-    servers = mcp.get("servers") if isinstance(mcp.get("servers"), Mapping) else {}
-    vservers = (
-        mcp.get("virtual_servers")
-        if isinstance(mcp.get("virtual_servers"), Mapping)
-        else {}
+    raw_servers = mcp.get("servers")
+    servers: Mapping[str, Any] = raw_servers if isinstance(raw_servers, Mapping) else {}
+    raw_vservers = mcp.get("virtual_servers")
+    vservers: Mapping[str, Any] = (
+        raw_vservers if isinstance(raw_vservers, Mapping) else {}
     )
     bundles: list[dict[str, Any]] = []
     for slug in sorted(vservers):
@@ -198,7 +198,10 @@ def list_virtual_bundles(org) -> list[dict[str, Any]]:
         members = [m for m in (vs.get("members") or []) if isinstance(m, str) and m]
         if not members:
             continue
-        approval = vs.get("approval") if isinstance(vs.get("approval"), Mapping) else {}
+        raw_approval = vs.get("approval")
+        approval: Mapping[str, Any] = (
+            raw_approval if isinstance(raw_approval, Mapping) else {}
+        )
         req_write = approval.get("require") in ("write", "destructive")
         bundles.append(
             {
@@ -311,11 +314,11 @@ def save_virtual_bundle(
             previous_mcp = copy.deepcopy(new_config.mcp)
 
         mcp = previous_mcp if isinstance(previous_mcp, dict) else {}
-        servers = mcp.get("servers") if isinstance(mcp.get("servers"), dict) else {}
-        vservers = (
-            mcp.get("virtual_servers")
-            if isinstance(mcp.get("virtual_servers"), dict)
-            else {}
+        raw_servers = mcp.get("servers")
+        servers: dict[str, Any] = raw_servers if isinstance(raw_servers, dict) else {}
+        raw_vservers = mcp.get("virtual_servers")
+        vservers: dict[str, Any] = (
+            raw_vservers if isinstance(raw_vservers, dict) else {}
         )
         if clean_slug in servers:
             raise VirtualBundleConflictError(
