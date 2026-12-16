@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "xata-mcp"
-version: "1.0.0"
+version: "1.0.1"
 name: "Xata Postgres MCP"
 description: "Remote MCP server for Xata branching PostgreSQL instances, anonymized clones, and schema diffs."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://xata.io/docs/api-reference"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://xata.io/docs/api-reference"
