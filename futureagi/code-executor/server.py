@@ -576,10 +576,11 @@ def _execute_python_nsjail(code: str, input_data: dict, timeout: int) -> dict:
         return refusal
     script = _build_python_script(code, input_data)
 
-    script_path = _write_run_script(script, ".py")
     jail_script = f"{JAIL_SCRIPTS_DIR}/run.py"
+    script_path = None
 
     try:
+        script_path = _write_run_script(script, ".py")
         cmd = _nsjail_command(
             [
                 "--rlimit_as",
@@ -587,7 +588,9 @@ def _execute_python_nsjail(code: str, input_data: dict, timeout: int) -> dict:
                 "--rlimit_cpu",
                 str(timeout),  # CPU time limit
                 "--rlimit_fsize",
-                str(_output_limit_mb()),  # File writes: the limit, rounded up to whole MB
+                str(
+                    _output_limit_mb()
+                ),  # File writes: the limit, rounded up to whole MB
                 "--rlimit_nofile",
                 "64",  # Max open files (needs more for network)
                 "--rlimit_nproc",
@@ -610,8 +613,9 @@ def _execute_python_nsjail(code: str, input_data: dict, timeout: int) -> dict:
     except Exception as e:
         return {"status": "error", "data": f"Sandbox error: {e}"}
     finally:
-        with contextlib.suppress(OSError):
-            os.remove(script_path)
+        if script_path is not None:
+            with contextlib.suppress(OSError):
+                os.remove(script_path)
 
 
 NETWORKS = ("egress", "none")
@@ -1024,10 +1028,11 @@ def _execute_javascript(code: str, input_data: dict, timeout: int) -> dict:
     refusal = _prepare_network()
     if refusal is not None:
         return refusal
-    script_path = _write_run_script(script, ".js")
     jail_script = f"{JAIL_SCRIPTS_DIR}/run.js"
+    script_path = None
 
     try:
+        script_path = _write_run_script(script, ".js")
         cmd = _nsjail_command(
             [
                 "--rlimit_as",
@@ -1035,7 +1040,9 @@ def _execute_javascript(code: str, input_data: dict, timeout: int) -> dict:
                 "--rlimit_cpu",
                 str(timeout),
                 "--rlimit_fsize",
-                str(_output_limit_mb()),  # File writes: the limit, rounded up to whole MB
+                str(
+                    _output_limit_mb()
+                ),  # File writes: the limit, rounded up to whole MB
                 "--rlimit_nofile",
                 "64",
                 "--rlimit_nproc",
@@ -1058,8 +1065,9 @@ def _execute_javascript(code: str, input_data: dict, timeout: int) -> dict:
     except Exception as e:
         return {"status": "error", "data": f"Error: {e}"}
     finally:
-        with contextlib.suppress(OSError):
-            os.remove(script_path)
+        if script_path is not None:
+            with contextlib.suppress(OSError):
+                os.remove(script_path)
 
 
 def _build_python_script(code: str, input_data: dict) -> str:

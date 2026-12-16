@@ -120,14 +120,13 @@ class ReadyTests(ReadyTestCase):
         Path(server.UID_MAP_PATH).write_text("0 100000 65536\n")
         commands = []
 
-        def nsjail(argv, **kwargs):
+        def nsjail(argv, timeout, *, cwd=None, max_output_bytes=None):
             commands.append(argv)
-            kwargs["stderr"].write(NSJAIL_STDERR.encode())
-            return SimpleNamespace(returncode=255)
+            return ("", NSJAIL_STDERR, 255, False)
 
         with (
             mock.patch.object(server, "_write_run_script", return_value="/x/eval.py"),
-            mock.patch.object(server.subprocess, "run", side_effect=nsjail),
+            mock.patch.object(server, "_run_nsjail_bounded", side_effect=nsjail),
         ):
             server._run_self_test_when_due()
         status, body = self.ready()

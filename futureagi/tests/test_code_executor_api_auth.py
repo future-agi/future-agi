@@ -277,7 +277,15 @@ class EveryJailIsFilteredTests(unittest.TestCase):
 
     def jail_command(self, body):
         jail = FakeJail()
-        with mock.patch.object(self.server.subprocess, "run", jail):
+
+        def bounded(argv, timeout, *, cwd=None, max_output_bytes=None):
+            jail.argv = list(argv)
+            return ('{"status": "success", "data": true}\n', "", 0, False)
+
+        with (
+            mock.patch.object(self.server.subprocess, "run", jail),
+            mock.patch.object(self.server, "_run_nsjail_bounded", bounded),
+        ):
             resp = answer(
                 self.server.ExecuteResource(),
                 "on_post",
