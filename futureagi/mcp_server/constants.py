@@ -1,29 +1,71 @@
 """MCP Server constants."""
 
-TOOL_GROUPS = {
+from collections.abc import Iterable, Mapping
+from typing import Any
+
+TOOL_GROUP_ACCESS_LEVELS = ("read", "write", "destructive")
+
+TOOL_GROUPS: dict[str, dict[str, Any]] = {
     "context": {
         "name": "Context & Navigation",
         "description": "User profile, workspace management, schema discovery, search",
+        "access": "read",
+        "consent_disclosure": None,
     },
     "evaluations": {
         "name": "Evaluations",
-        "description": "Run, compare, and analyze LLM evaluations; manage eval templates and composite evals",
+        "description": (
+            "Run, compare, and analyze LLM evaluations; manage eval templates "
+            "and composite evals"
+        ),
+        "access": "write",
+        "consent_disclosure": (
+            "Can create and run evaluations, which may incur evaluation charges."
+        ),
     },
     "datasets": {
         "name": "Datasets & Knowledge Bases",
         "description": "Create, manage, query datasets; manage knowledge bases for RAG",
+        "access": "destructive",
+        "consent_disclosure": (
+            "Can create, modify, and delete datasets and knowledge bases; "
+            "running dataset evaluations or prompts may incur charges."
+        ),
     },
     "annotations": {
         "name": "Annotations",
         "description": "Human annotation tasks, labels, and review workflows",
+        "access": "write",
+        "consent_disclosure": "Can submit and complete human annotation items.",
     },
     "optimization": {
         "name": "Prompt Optimization",
-        "description": "Optimize prompts using algorithms (random search, bayesian, metaprompt, etc.)",
+        "description": (
+            "Optimize prompts using algorithms "
+            "(random search, bayesian, metaprompt, etc.)"
+        ),
+        "access": "write",
+        "consent_disclosure": (
+            "Can start prompt optimization runs, which may incur model charges."
+        ),
     },
     "observability": {
         "name": "Observability / Traces",
-        "description": "Search traces, projects, error analysis, alerts, and annotations",
+        "description": (
+            "Search traces, projects, error analysis, alerts, and annotations"
+        ),
+        "access": "read",
+        "consent_disclosure": None,
+    },
+    "observability_eval_writes": {
+        "name": "Online Evaluation Writes",
+        "description": "Online evaluation tasks and custom evaluation configs",
+        "access": "destructive",
+        "consent_disclosure": (
+            "Can create, pause, resume, update, and rerun online evaluation "
+            "tasks and configs; fresh reruns delete previous results and may "
+            "incur evaluation charges."
+        ),
     },
     "error_feed": {
         "name": "Error Feed",
@@ -32,42 +74,84 @@ TOOL_GROUPS = {
             "analyze project-wide traces to populate the feed, and submit "
             "findings/scores that feed into it."
         ),
+        "access": "read",
+        "consent_disclosure": None,
     },
     "experiments": {
         "name": "Experiments",
         "description": "Create and analyze A/B experiments with variant comparison",
+        "access": "write",
+        "consent_disclosure": (
+            "Can create and run experiments, which may incur evaluation charges."
+        ),
     },
     "agents": {
         "name": "Agents & Simulation",
         "description": "Browse agents and their runs (test executions)",
+        "access": "read",
+        "consent_disclosure": None,
     },
     "simulation": {
         "name": "Simulation",
-        "description": "Agents and their versions, environments, scenarios, runs, and call analysis",
+        "description": (
+            "Agents and their versions, environments, scenarios, runs, "
+            "and call analysis"
+        ),
+        "access": "destructive",
+        "consent_disclosure": (
+            "Can create, edit, run, archive, discard, and delete agents, "
+            "environments, scenarios, and actors; runs may incur model charges."
+        ),
     },
     "epoch": {
         "name": "Epoch",
-        "description": "Debug failures on a finished run, turn evidence into tests, and run, follow and ship an Epoch",
+        "description": (
+            "Debug failures on a finished run, turn evidence into tests, "
+            "and run, follow and ship an Epoch"
+        ),
+        "access": "destructive",
+        "consent_disclosure": (
+            "Can create, run, ship, and discard Epoch workflows and evidence; "
+            "runs may incur model charges."
+        ),
     },
     "prompts": {
         "name": "Prompt Workbench",
-        "description": "Manage prompt templates, versions, labels, folders, simulations, and evaluations",
+        "description": (
+            "Manage prompt templates, versions, labels, folders, simulations, "
+            "and evaluations"
+        ),
+        "access": "write",
+        "consent_disclosure": (
+            "Can create, update, and run prompt templates, which may incur "
+            "model charges."
+        ),
     },
     "skills": {
         "name": "Skills",
         "description": "Discover, publish, promote and read versioned agent skills",
+        "access": "write",
+        "consent_disclosure": "Can publish and promote versioned agent skills.",
     },
     "usage": {
         "name": "Usage & Costs",
         "description": "Cost analytics and billing information",
+        "access": "read",
+        "consent_disclosure": None,
     },
     "gateway": {
         "name": "AI Gateway",
         "description": "Gateway configuration, request logs, and analytics",
+        "access": "read",
+        "consent_disclosure": None,
     },
     "dashboards": {
         "name": "Dashboards",
         "description": "Dashboards, widgets, metric discovery, and chart data queries",
+        "access": "destructive",
+        "consent_disclosure": (
+            "Can create, update, and delete dashboards and dashboard widgets."
+        ),
     },
 }
 
@@ -78,6 +162,7 @@ DEFAULT_TOOL_GROUPS = [
     "annotations",
     "optimization",
     "observability",
+    "observability_eval_writes",
     "error_feed",
     "experiments",
     "agents",
@@ -89,6 +174,83 @@ DEFAULT_TOOL_GROUPS = [
     "gateway",
     "dashboards",
 ]
+
+
+def consent_group_description(meta: Mapping[str, Any]) -> str:
+    """Return the OAuth consent description for a tool group."""
+    description = str(meta["description"])
+    disclosure = meta.get("consent_disclosure")
+    if not disclosure:
+        return description
+    return f"{description.rstrip('.')}. {disclosure}"
+
+
+def build_oauth_consent_groups(
+    requested_scopes: Iterable[str],
+) -> list[dict[str, Any]]:
+    """Build ``available_groups`` entries for both OAuth consent endpoints."""
+    requested = {scope for scope in requested_scopes if scope}
+    return [
+        {
+            "slug": slug,
+            "name": meta["name"],
+            "description": consent_group_description(meta),
+            "checked": slug in requested if requested else True,
+        }
+        for slug, meta in TOOL_GROUPS.items()
+    ]
+
+
+def validate_tool_group_consent(
+    tools: Iterable[Mapping[str, Any]],
+    tool_groups: Mapping[str, Mapping[str, Any]] = TOOL_GROUPS,
+) -> list[str]:
+    """Verify every write/destructive tool group declares explicit consent metadata."""
+    errors: list[str] = []
+    for slug, meta in tool_groups.items():
+        access = meta.get("access")
+        if access not in TOOL_GROUP_ACCESS_LEVELS:
+            errors.append(
+                f"Tool group {slug!r} has invalid access declaration: {access!r}"
+            )
+            continue
+        disclosure = meta.get("consent_disclosure")
+        if access in {"write", "destructive"} and (
+            not isinstance(disclosure, str) or not disclosure.strip()
+        ):
+            errors.append(
+                f"Tool group {slug!r} ({access}) requires a non-empty "
+                "consent_disclosure"
+            )
+
+    for tool in tools:
+        name = str(tool.get("name", "<unknown>"))
+        group = tool.get("group")
+        if not isinstance(group, str) or group not in tool_groups:
+            errors.append(f"Tool {name!r} references unknown tool group {group!r}")
+            continue
+        meta = tool_groups[group]
+        access = meta.get("access")
+        disclosure = meta.get("consent_disclosure")
+        has_disclosure = isinstance(disclosure, str) and bool(disclosure.strip())
+        annotations = tool.get("annotations") or {}
+        read_only = annotations.get("readOnlyHint", True)
+        destructive = bool(annotations.get("destructiveHint", False))
+        if destructive:
+            if access != "destructive" or not has_disclosure:
+                errors.append(
+                    f"Destructive tool {name!r} in group {group!r} requires "
+                    "access='destructive' and explicit consent_disclosure"
+                )
+        elif read_only is False:
+            if access not in {"write", "destructive"} or not has_disclosure:
+                errors.append(
+                    f"Write tool {name!r} in group {group!r} requires "
+                    "access in ('write', 'destructive') and explicit "
+                    "consent_disclosure"
+                )
+    return errors
+
 
 RATE_LIMITS = {
     "free": {"per_minute": 200, "per_day": 5000, "concurrent_sessions": 5},

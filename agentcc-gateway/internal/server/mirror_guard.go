@@ -249,14 +249,12 @@ func (h *Handlers) dispatchRequestMirror(ctx context.Context, rc *models.Request
 		if p == nil || targetProvider == "" {
 			continue
 		}
-		if rc.Metadata["key_type"] != "internal" {
-			if allowedCSV, ok := rc.Metadata["auth_allowed_providers"]; ok && !slices.Contains(splitCSV(allowedCSV), targetProvider) {
-				slog.DebugContext(ctx, "traffic mirror refused",
-					"reason", "provider_acl", "request_id", rc.RequestID,
-					"target_provider", targetProvider, "target_model", targetModel,
-					"source_model", rc.Model)
-				continue
-			}
+		if allowedCSV, ok := rc.Metadata["auth_allowed_providers"]; ok && !slices.Contains(splitCSV(allowedCSV), targetProvider) {
+			slog.DebugContext(ctx, "traffic mirror refused",
+				"reason", "provider_acl", "request_id", rc.RequestID,
+				"target_provider", targetProvider, "target_model", targetModel,
+				"source_model", rc.Model)
+			continue
 		}
 		if err := h.hopPolicyRefusal(rc, targetProvider, judgeModel, targetModel); err != nil {
 			slog.DebugContext(ctx, "traffic mirror refused",

@@ -2,6 +2,7 @@ import binascii
 import hashlib
 import ipaddress
 import os
+import uuid
 from datetime import timedelta
 from functools import partial
 
@@ -948,6 +949,37 @@ def user_logout(request):
         return _gm.bad_request("Error in user logout.")
 
 
+ACTIVATION_ATTEMPTS_PER_WINDOW = 10
+ACTIVATION_WINDOW_SECONDS = 60
+
+
+def _admit_activation_attempt(rate_key) -> bool:
+    """Count one activation attempt under ``rate_key``; False once over the limit.
+
+    The add and the increment are each a single cache operation, so attempts
+    that arrive at the same time each get their own count and only the ones
+    within the limit are admitted. A refused attempt is given back, so the
+    count stays at the limit; an admitted one keeps the count for another
+    ``ACTIVATION_WINDOW_SECONDS``.
+    """
+    cache.add(rate_key, 0, ACTIVATION_WINDOW_SECONDS)
+    try:
+        attempts = cache.incr(rate_key)
+    except ValueError:
+        # The count expired between the two calls: start a new one.
+        cache.add(rate_key, 0, ACTIVATION_WINDOW_SECONDS)
+        attempts = cache.incr(rate_key)
+    if attempts > ACTIVATION_ATTEMPTS_PER_WINDOW:
+        try:
+            cache.decr(rate_key)
+        except ValueError:
+            # The count already expired; nothing to give back.
+            pass
+        return False
+    cache.touch(rate_key, ACTIVATION_WINDOW_SECONDS)
+    return True
+
+
 @api_view(["GET"])
 @permission_classes([AllowAny])
 def activate_account(request, uidb64, token):
@@ -958,12 +990,11 @@ def activate_account(request, uidb64, token):
     if not is_oss():
         ip = get_client_ip(request)[0]
         rate_key = f"activate_account_rate:{ip}"
-        attempts = cache.get(rate_key, 0)
-        if attempts >= 10:
+        # Admitted or refused before the account is looked up.
+        if not _admit_activation_attempt(rate_key):
             return _gm.too_many_requests(
                 "Too many activation attempts. Please try again later."
             )
-        cache.set(rate_key, attempts + 1, timeout=60)
 
     try:
         # Malformed base64, UTF-8 or UUID identifiers are an invalid link.
@@ -1793,17 +1824,61 @@ def accept_invitation_mail(request, uidb64, token):
             # UPDATE; re-read so the save below does not put the old config back.
             # An account that is already active (the signed-in invitee) keeps
             # its password; only a first activation sets it.
+            retired_refresh_ids: list = []
+            retired_access_ids: list = []
+            activated_password = False
             user.refresh_from_db()
             if not user.is_active:
+                invalidate_challenges(user)
                 user.password = make_password(new_password)
                 user.is_active = True
                 user.save()  # this consumes the token
+                activated_password = True
+
+                retired_refresh_ids = list(
+                    AuthToken.objects.filter(
+                        user=user,
+                        is_active=True,
+                        auth_type=AuthTokenType.REFRESH.value,
+                    ).values_list("id", flat=True)
+                )
+                AuthToken.objects.filter(id__in=retired_refresh_ids).update(
+                    is_active=False
+                )
+
+                retired_access_ids = list(
+                    AuthToken.objects.filter(
+                        user=user,
+                        is_active=True,
+                        auth_type=AuthTokenType.ACCESS.value,
+                    ).values_list("id", flat=True)
+                )
+                AuthToken.objects.filter(id__in=retired_access_ids).update(
+                    is_active=False
+                )
+
+                from sockets.membership import revalidate_user_sockets
+
+                revalidate_user_sockets(user.pk)
 
             user.update_config(
                 selected_organization_id=str(org.id),
                 currentOrganizationId=str(org.id),
             )
             tokens = issue_tokens(user, accept_invites=False)
+
+        if activated_password:
+            try:
+                for refresh_id in retired_refresh_ids:
+                    cache.delete(f"refresh_token_{refresh_id}")
+                for access_id in retired_access_ids:
+                    cache.delete(f"access_token_{access_id}")
+                invalidate_challenges(user)
+            except (OSError, RuntimeError):
+                logger.warning(
+                    "invite_password_set_cache_cleanup_failed",
+                    user_id=str(user.pk),
+                )
 
         # Determine if user has completed onboarding (role questionnaire).
         # Invited users who haven't set a role yet should be shown the
@@ -2067,24 +2142,43 @@ def _delete_organization_user(
 ) -> tuple[str | None, list[dict[str, str]]]:
     from accounts.services.gateway_key_refs import list_member_created_gateway_keys
 
-    rows = (
-        User.objects.select_for_update()
-        .filter(Q(pk=actor_id) | Q(pk=user_id, organization=organization))
-        .order_by("pk")
-    )
-    accounts = {str(row.pk): row for row in rows}
-    actor = accounts.get(actor_id)
+    try:
+        actor_uuid = uuid.UUID(str(actor_id))
+        target_uuid = uuid.UUID(str(user_id))
+    except (TypeError, ValueError):
+        return "User does not exist.", []
+    if actor_uuid == target_uuid:
+        return "Cannot delete your own account. Please try again.", []
+
+    # Acquire User row locks in ascending pk order so concurrent mutual deletes
+    # serialize without deadlocking: actor is only read (FOR NO KEY UPDATE),
+    # while target will be deleted (FOR UPDATE).
+    if actor_uuid < target_uuid:
+        actor = User.objects.select_for_update(no_key=True).filter(pk=actor_id).first()
+        target = (
+            User.objects.select_for_update()
+            .filter(pk=user_id, organization=organization)
+            .first()
+        )
+    else:
+        target = (
+            User.objects.select_for_update()
+            .filter(pk=user_id, organization=organization)
+            .first()
+        )
+        actor = User.objects.select_for_update(no_key=True).filter(pk=actor_id).first()
+
     if actor is None or not actor.is_active:
         return IsOrganizationAdmin.message, []
-    target = accounts.get(user_id)
     if target is None:
         return "User does not exist.", []
     error = _account_deletion_error(actor, target, organization)
     if error:
         return error, []
 
-    # Capture org-shared gateway keys created by this user before target.delete()
-    # clears AgentccAPIKey.user via SET_NULL.
+    # Gateway keys are organization-owned and intentionally survive member
+    # deletion with AgentccAPIKey.user cleared via SET_NULL (not revoked on
+    # commit). Capture them before target.delete() so the response reports them.
     created_gateway_keys = list_member_created_gateway_keys(organization, target.pk)
 
     # Account deletion includes keys in every workspace, whether held directly
