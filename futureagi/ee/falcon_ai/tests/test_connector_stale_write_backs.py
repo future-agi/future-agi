@@ -561,6 +561,14 @@ class TestFinishingSignIn:
         )
 
     def _callback(self, auth_client, connector):
+        from ee.falcon_ai.views_connectors import (
+            bind_oauth_browser,
+            oauth_browser_cookie_name,
+        )
+
+        auth_client.cookies[oauth_browser_cookie_name()] = bind_oauth_browser(
+            connector.id, STATE
+        )
         return auth_client.get(
             f"{LIST_URL}{connector.id}/oauth/callback/",
             {"code": "synthetic-code", "state": STATE},
@@ -1007,6 +1015,18 @@ class TestAdminSave:
         assert form_fields.isdisjoint(VERIFIED_POST)
         assert "last_discovery_at" not in form_fields
         assert {"name", "server_url", "transport"} <= form_fields
+
+    def test_the_change_page_carries_its_version(self, staff_client, user, workspace):
+        from ee.falcon_ai.admin import connector_page_version
+
+        connector = _verified_connector(user, workspace)
+
+        resp = staff_client.get(_change_url(connector))
+
+        # A browser posts back only what the page renders.
+        page = resp.content.decode()
+        assert 'name="page_version"' in page
+        assert connector_page_version(_row(connector)) in page
 
 
 @pytest.mark.django_db

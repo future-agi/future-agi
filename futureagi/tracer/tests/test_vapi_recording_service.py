@@ -358,7 +358,7 @@ class TestFetchCallLogsContentTiers:
             200, content=gz_bytes, headers={"content-type": "application/gzip"}
         )
         with patch(
-            "tracer.utils.vapi_recording.requests.get", return_value=response
+            "tracer.utils.vapi_recording.safe_fetch", return_value=response
         ) as mock_get:
             out = VapiRecordingService._fetch_call_logs_content(
                 call_id="cid",
@@ -376,7 +376,7 @@ class TestFetchCallLogsContentTiers:
         tier1 = _FakeHttpResponse(401)
         tier2 = _FakeHttpResponse(200, content=gz_bytes)
         with patch(
-            "tracer.utils.vapi_recording.requests.get", side_effect=[tier1, tier2]
+            "tracer.utils.vapi_recording.safe_fetch", side_effect=[tier1, tier2]
         ) as mock_get:
             out = VapiRecordingService._fetch_call_logs_content(
                 call_id="cid",
@@ -392,7 +392,7 @@ class TestFetchCallLogsContentTiers:
         gz_bytes = self._gzip()
         tier2 = _FakeHttpResponse(200, content=gz_bytes)
         with patch(
-            "tracer.utils.vapi_recording.requests.get",
+            "tracer.utils.vapi_recording.safe_fetch",
             side_effect=[RuntimeError("boom"), tier2],
         ) as mock_get:
             out = VapiRecordingService._fetch_call_logs_content(
@@ -408,7 +408,7 @@ class TestFetchCallLogsContentTiers:
     def test_no_tier2_when_legacy_url_missing(self):
         tier1 = _FakeHttpResponse(401)
         with patch(
-            "tracer.utils.vapi_recording.requests.get", return_value=tier1
+            "tracer.utils.vapi_recording.safe_fetch", return_value=tier1
         ) as mock_get:
             out = VapiRecordingService._fetch_call_logs_content(
                 call_id="cid",
@@ -424,7 +424,7 @@ class TestFetchCallLogsContentTiers:
         gz_bytes = self._gzip()
         tier2 = _FakeHttpResponse(200, content=gz_bytes)
         with patch(
-            "tracer.utils.vapi_recording.requests.get", return_value=tier2
+            "tracer.utils.vapi_recording.safe_fetch", return_value=tier2
         ) as mock_get:
             out = VapiRecordingService._fetch_call_logs_content(
                 call_id=None,
@@ -438,7 +438,7 @@ class TestFetchCallLogsContentTiers:
 
     def test_returns_none_when_both_tiers_fail(self):
         with patch(
-            "tracer.utils.vapi_recording.requests.get",
+            "tracer.utils.vapi_recording.safe_fetch",
             side_effect=[RuntimeError("t1"), RuntimeError("t2")],
         ):
             out = VapiRecordingService._fetch_call_logs_content(
@@ -462,7 +462,7 @@ class TestFetchAndParseCallLogs:
     def test_returns_parsed_entries_on_tier1_hit(self):
         gz = self._gzip([{"severity": "info", "body": "hi"}])
         response = _FakeHttpResponse(200, content=gz)
-        with patch("tracer.utils.vapi_recording.requests.get", return_value=response):
+        with patch("tracer.utils.vapi_recording.safe_fetch", return_value=response):
             entries = VapiRecordingService.fetch_and_parse_call_logs(
                 call_id="cid", api_key="key", legacy_url=None
             )
@@ -484,7 +484,7 @@ class TestFetchAndParseCallLogs:
 
         with (
             patch("tracer.utils.vapi_recording.logger.info", side_effect=capture),
-            patch("tracer.utils.vapi_recording.requests.get", return_value=response),
+            patch("tracer.utils.vapi_recording.safe_fetch", return_value=response),
         ):
             VapiRecordingService.fetch_and_parse_call_logs(
                 call_id=None, api_key=None, legacy_url=signed_url

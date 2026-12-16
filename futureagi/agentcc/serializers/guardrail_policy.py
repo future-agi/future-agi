@@ -8,11 +8,16 @@ from rest_framework import serializers
 
 from agentcc.guardrail_config_validation import (
     BUILTIN_CONFIG_NAMES,
+    bounded_go_pattern_error,
     builtin_config_error,
+    can_redact,
     colliding_check_names,
     duplicate_check_identity,
     guardrails_remediation_error,
+    is_pairs_list_config,
+    mask_policy_check_secrets,
     remediation_error,
+    restore_policy_check_secrets,
 )
 from agentcc.guardrail_settings import (
     DESTINATION_FINGERPRINT_KEY,
@@ -32,6 +37,43 @@ from agentcc.services.outbound_settings import (
 from integrations.services.credentials import CredentialManager
 
 logger = structlog.get_logger(__name__)
+
+# The actions a key policy check can take. Redact needs a check that can
+# rewrite the request (can_redact).
+_POLICY_ACTIONS = ("block", "redact", "warn", "log")
+
+
+def _nonblank_strings(value):
+    return isinstance(value, list) and all(
+        isinstance(item, str) and item.strip() for item in value
+    )
+
+
+def _blocklist_terms_error(config):
+    """Why a keyword-blocklist config's words/patterns cannot run, or None.
+
+    Mirrors the gateway: without ``patterns``, ``words`` is a nonempty array
+    of nonblank strings. With ``patterns`` (Go RE2 regexes), each of
+    ``patterns`` and any ``words`` is an array of nonblank strings, and
+    together they hold at least one entry. The raw pattern is never echoed.
+    """
+    words = config.get("words")
+    if "patterns" not in config:
+        if not _nonblank_strings(words) or not words:
+            return "words must be a non-empty array of non-blank strings"
+        return None
+    if "words" in config and not _nonblank_strings(words):
+        return "words must be an array of non-blank strings"
+    patterns = config["patterns"]
+    if not _nonblank_strings(patterns):
+        return "patterns must be an array of non-blank regex strings"
+    for index, pattern in enumerate(patterns):
+        if reason := bounded_go_pattern_error(pattern):
+            return f"patterns[{index}]: {reason}"
+    if not patterns and not words:
+        return "words or patterns must hold at least one entry"
+    return None
+
 
 # Identity token supplied only by the org-config view, never request data. The
 # exception also requires the original and effective row to remain global.
@@ -179,6 +221,8 @@ class AgentccGuardrailPolicySerializer(serializers.ModelSerializer):
         data["guardrail_remediation_error"] = guardrails_remediation_error(
             {"checks": data.get("checks")}, path="checks"
         )
+        if "checks" in data:
+            data["checks"] = mask_policy_check_secrets(data["checks"])
         return data
 
     def validate_name(self, value):
@@ -468,22 +512,15 @@ class AgentccGuardrailPolicySerializer(serializers.ModelSerializer):
             config = check.get("config")
             reason = None
             if not isinstance(config, dict):
-                reason = "config must be a JSON object with words"
+                reason = "config must be a JSON object with words or patterns"
             else:
-                words = config.get("words")
-                if (
-                    not isinstance(words, list)
-                    or not words
-                    or any(
-                        not isinstance(word, str) or not word.strip() for word in words
-                    )
-                ):
-                    reason = "words must be a non-empty array of non-blank strings"
-                elif "whole_word" in config and not isinstance(
-                    config["whole_word"], bool
+                reason = _blocklist_terms_error(config)
+                if reason is None and (
+                    "whole_word" in config
+                    and not isinstance(config["whole_word"], bool)
                 ):
                     reason = "whole_word must be a boolean"
-                elif "max_matches" in config:
+                elif reason is None and "max_matches" in config:
                     maximum = config["max_matches"]
                     # Gateway JSON numbers become float64 before conversion to
                     # a 64-bit int. Reject values that round beyond that range.
@@ -560,10 +597,29 @@ class AgentccGuardrailPolicySerializer(serializers.ModelSerializer):
                     f"Check at index {i} must have a non-empty name"
                 )
             if not strict:
+                if (
+                    "config" in check
+                    and check["config"] is not None
+                    and not isinstance(check["config"], dict)
+                ):
+                    raise serializers.ValidationError(
+                        f"Check at index {i} has invalid config"
+                    )
                 continue
-            if "action" in check and check["action"] not in ("block", "warn", "log"):
+            if "action" in check and check["action"] not in _POLICY_ACTIONS:
                 raise serializers.ValidationError(
                     f"Check at index {i} has invalid action"
+                )
+            if (
+                check.get("action") == "redact"
+                and check.get("enabled", True) is not False
+                and not can_redact(check["name"])
+            ):
+                # The gateway would run it as log and forward the raw text.
+                raise serializers.ValidationError(
+                    f"Check at index {i} ({check['name']}) cannot redact content; "
+                    "only pii-detection, secret-detection and keyword-blocklist "
+                    "can. Choose block, warn or log."
                 )
             for field in ("threshold", "confidence_threshold"):
                 if field in check and (
@@ -593,10 +649,9 @@ class AgentccGuardrailPolicySerializer(serializers.ModelSerializer):
                 scope == AgentccGuardrailPolicy.SCOPE_KEY
                 and check["name"] in BUILTIN_CONFIG_NAMES
             )
-            if (
-                not deferred_config
-                and "config" in check
-                and not isinstance(check["config"], dict)
+            if "config" in check and (
+                (not deferred_config and not isinstance(check["config"], dict))
+                or (deferred_config and is_pairs_list_config(check["config"]))
             ):
                 raise serializers.ValidationError(
                     f"Check at index {i} has invalid config"
@@ -633,6 +688,9 @@ class AgentccGuardrailPolicySerializer(serializers.ModelSerializer):
         checks = validated_data.get("checks")
         if checks is not None:
             existing_secrets = _decrypt_secrets(instance.encrypted_check_configs)
+            # A read masks a secret a legacy row still stores in plain text;
+            # sent back, the placeholder keeps that stored value.
+            restore_policy_check_secrets(checks, instance.checks)
 
             # Capture which sensitive keys the user *explicitly* sent as the
             # sentinel — those mean "keep existing encrypted value". Must do

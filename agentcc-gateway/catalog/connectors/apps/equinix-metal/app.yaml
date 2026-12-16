@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "equinix-metal"
-version: "1.0.0"
+version: "1.0.1"
 name: "Equinix Metal"
 description: "Provision Equinix Metal bare metal devices, Layer 2 VLANs, BGP sessions, and IP blocks."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://deploy.equinix.com/developers/api/metal/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://deploy.equinix.com/developers/api/metal/"

@@ -29,15 +29,22 @@ import {
   RefreshStatus,
 } from "./CellRenderers/cellRendererHelper";
 import { useRowHover } from "src/hooks/use-row-hover";
+import { useQueryClient } from "@tanstack/react-query";
 import { useIsCodeEvalColumn } from "./useIsCodeEvalColumn";
 import JsonCellRenderer from "./CellRenderers/JsonCellRenderer";
 import FileCellRenderer from "./CellRenderers/FileCellRenderer";
 import PersonaCellRenderer from "./CellRenderers/PersonaCellRenderer";
+import ConversationCellRenderer from "./CellRenderers/ConversationCellRenderer";
+import EnumCellRenderer from "./CellRenderers/EnumCellRenderer";
+import VideoCellRenderer from "./CellRenderers/VideoCellRenderer";
 import { ORIGIN_OF_COLUMNS } from "src/utils/constants";
 import EvaluationReasonFallback from "../EvaluationReasonFallback";
 import { ShowComponent } from "src/components/show";
+import MediaCellRenderer, {
+  mediaCellKind,
+} from "./CellRenderers/MediaCellRenderer";
 
-const CustomCellRender = (props) => {
+const BaseCellRender = (props) => {
   const hoverButtonVisible = props?.column?.colDef?.col?.isHoverButtonVisible;
   const dataType = props?.column?.colDef?.dataType;
   const originType = props?.column?.colDef?.originType;
@@ -62,6 +69,36 @@ const CustomCellRender = (props) => {
   const isCodeEvalColumn = useIsCodeEvalColumn(
     column?.sourceId || column?.source_id,
   );
+  const queryClient = useQueryClient();
+  const cachedEval = (() => {
+    const sourceId = column?.sourceId || column?.source_id;
+    if (!sourceId) return null;
+    const queries = queryClient.getQueriesData({
+      queryKey: ["develop", "user-eval-list"],
+    });
+    for (const [, raw] of queries) {
+      const evals =
+        raw?.data?.result?.evals || raw?.result?.evals || raw?.evals || [];
+      const match = evals.find(
+        (e) =>
+          e.id === sourceId ||
+          e.user_eval_id === sourceId ||
+          e.userEvalId === sourceId,
+      );
+      if (match) return match;
+    }
+    return null;
+  })();
+  const colHigherIsBetter =
+    column?.higher_is_better ?? column?.higherIsBetter;
+  const cachedHigherIsBetter =
+    cachedEval?.higher_is_better ?? cachedEval?.higherIsBetter;
+  const higherIsBetter =
+    typeof colHigherIsBetter === "boolean"
+      ? colHigherIsBetter
+      : typeof cachedHigherIsBetter === "boolean"
+        ? cachedHigherIsBetter
+        : true;
   const { setImageUrl } = useSingleImageViewContext();
   const rowId = props?.data?.row_id;
   const choicesMap = props?.column?.colDef?.col?.choices_map;
@@ -203,7 +240,7 @@ const CustomCellRender = (props) => {
                     Add feedback
                   </Button>
                 )}
-                {column?.metadata?.runPrompt && (
+                {(column?.metadata?.runPrompt ?? column?.metadata?.run_prompt) && (
                   <Button
                     variant="outlined"
                     sx={buttonSx}
@@ -295,6 +332,25 @@ const CustomCellRender = (props) => {
       />
     );
   }
+  // Media, call and persona values render through MediaValue
+  // (image strips, click-to-play waveforms, PDF / video / call / persona
+  // chips); everything else (and empty media cells) renders as before.
+  if (
+    originType !== OriginTypes.EVALUATION &&
+    originType !== OriginTypes.OPTIMISATION_EVALUATION &&
+    originType !== OriginTypes.ANNOTATION_LABEL &&
+    mediaCellKind(value, dataType)
+  )
+    return (
+      <MediaCellRenderer
+        value={value}
+        dataType={dataType}
+        dense={(props?.node?.rowHeight ?? 60) < 44}
+        editable={Boolean(props?.editable)}
+        onEditCell={() => props.colDef?.cellRendererParams?.onEditCell?.(props)}
+      />
+    );
+
   if (dataType === DataTypes.AUDIO) {
     const cacheKey = `wavesurfer-${rowId}-${column.id}-${value}`;
     return (
@@ -341,6 +397,7 @@ const CustomCellRender = (props) => {
         isFutureAgiEval={isFutureAgiEval}
         outputType={output}
         warnings={cellData?.value_infos?.warnings}
+        higherIsBetter={higherIsBetter}
       />
     );
   }
@@ -495,10 +552,34 @@ const CustomCellRender = (props) => {
       );
     case DataTypes.PERSONA:
       return <PersonaCellRenderer value={value} />;
+    // Round 2 types (R2-SPEC P5 / P6): L5b and L6 fill these renderers.
+    case DataTypes.CONVERSATION:
+    case DataTypes.ENUM:
+    case DataTypes.VIDEO: {
+      const Renderer = {
+        [DataTypes.CONVERSATION]: ConversationCellRenderer,
+        [DataTypes.ENUM]: EnumCellRenderer,
+        [DataTypes.VIDEO]: VideoCellRenderer,
+      }[dataType];
+      return (
+        <Box ref={cellRef} sx={{ height: "100%" }}>
+          <Renderer
+            isHover={isRowHovered}
+            value={value}
+            valueReason={valueReason}
+            formattedValueReason={formattedValueReason}
+            originType={originType}
+            metadata={cellData?.metadata}
+            valueInfos={valueInfos}
+            cellData={cellData}
+          />
+        </Box>
+      );
+    }
   }
 };
 
-CustomCellRender.propTypes = {
+BaseCellRender.propTypes = {
   column: PropTypes.object,
   value: PropTypes.any,
   data: PropTypes.object,
@@ -512,6 +593,20 @@ CustomCellRender.propTypes = {
     outputColumnIds: PropTypes.arrayOf(PropTypes.string),
   }),
   experimentStatus: PropTypes.string,
+};
+
+/**
+ * Data grid cell. On the versioned dataset grid (`versioned` via
+ * cellRendererParams) the cell sits in CellChrome: pending-edit markers,
+ * Compact / Wrap text with the ⤢ expander (area-datasets G4, G10).
+ * Scenario and experiment grids render the classic cell unchanged.
+ */
+const CustomCellRender = (props) => <BaseCellRender {...props} />;
+
+CustomCellRender.propTypes = {
+  ...BaseCellRender.propTypes,
+  versioned: PropTypes.bool,
+  datasetId: PropTypes.string,
 };
 
 export default React.memo(CustomCellRender);

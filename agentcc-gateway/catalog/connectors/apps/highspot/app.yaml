@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "highspot"
-version: "1.0.0"
+version: "1.0.1"
 name: "Highspot"
 description: "Sales enablement platform organizing sales spots, buyer pitches, and enablement playbooks."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developer.highspot.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.highspot.com/"

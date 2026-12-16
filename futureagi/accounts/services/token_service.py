@@ -9,6 +9,7 @@ from django.utils.crypto import constant_time_compare
 from accounts.authentication import generate_encrypted_message
 from accounts.models.auth_token import (
     AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES,
+    PASSWORD_RESET_ORIGIN,
     REFRESH_TOKEN_EXPIRATION_TIME_IN_SECONDS,
     SOS_ORIGIN,
     AuthToken,
@@ -17,6 +18,16 @@ from accounts.models.auth_token import (
 from accounts.models.user import User
 
 logger = structlog.get_logger(__name__)
+
+
+def retire_password_reset_links(user, *, using=None):
+    """Retire only reset links; the caller holds the account's write lock."""
+    AuthToken.objects.using(using).filter(
+        user_id=user.pk,
+        auth_type=AuthTokenType.ACCESS,
+        auth_origin=PASSWORD_RESET_ORIGIN,
+        is_active=True,
+    ).update(is_active=False)
 
 
 class CredentialStateChanged(ValueError):
@@ -63,6 +74,19 @@ def record_last_login(user, *, at=None):
     User.objects.filter(pk=user.pk).update(last_login=now)
     user.last_login = now
     return now
+
+
+def invalidate_password_reset_tokens(user):
+    """Deactivate all active password-reset tokens for ``user``.
+
+    Only rows tagged with ``PASSWORD_RESET_ORIGIN`` are touched so live
+    session access tokens remain active.
+    """
+    AuthToken.objects.filter(
+        user=user,
+        auth_origin=PASSWORD_RESET_ORIGIN,
+        is_active=True,
+    ).update(is_active=False)
 
 
 def _mint_with_row(
@@ -137,6 +161,7 @@ def issue_tokens(
     user = lock_current_user(user)
     if accept_invites:
         accept_pending_invites(user)
+    invalidate_password_reset_tokens(user)
     AuthToken.objects.filter(
         user=user, auth_type=AuthTokenType.REFRESH.value, is_active=True
     ).update(is_active=False)
