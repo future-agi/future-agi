@@ -5,7 +5,14 @@ import re
 from typing import Any
 from uuid import UUID
 
+import structlog
+from django.core.exceptions import ValidationError
+from django.db import DatabaseError
+from pydantic import ValidationError as PydanticValidationError
+
 from ee.agenthub.untrusted_content import neutralize
+
+logger = structlog.get_logger(__name__)
 
 PENDING_REFUSED_ACCESS_KEY = "pending_refused_access_changes"
 MAX_CHANGE_CHARS = 600
@@ -165,8 +172,10 @@ def _lookup_counterpart_identity(*, user_id: str, email: str) -> tuple[str, str]
             )
             if found_id is not None:
                 uid = _normalize_uuid_text(found_id)
-    except Exception:  # noqa: BLE001 - unit contexts without DB tables keep raw identity
-        pass
+    except (DatabaseError, ValidationError, TypeError, ValueError) as exc:
+        logger.debug(
+            "access_change_gate_identity_lookup_skipped", error=type(exc).__name__
+        )
     return uid, addr
 
 
@@ -362,10 +371,8 @@ def merge_effect_lists(
     existing: list[dict[str, str]], added: list[dict[str, str]]
 ) -> list[dict[str, str]]:
     """Return `existing` extended with any non-duplicate entries from `added`."""
-    merged = [dict(item) for item in existing if isinstance(item, dict)]
+    merged = [dict(item) for item in existing]
     for candidate in added:
-        if not isinstance(candidate, dict):
-            continue
         if not any(effects_match(item, candidate) for item in merged):
             merged.append(dict(candidate))
     return merged
@@ -428,8 +435,11 @@ def _requested_change_preview(tool: Any, arguments: Any) -> str:
             validated = tool.input_model.model_validate(given)
             filled = validated.model_dump(mode="json", exclude_none=True)
             given = {**given, **filled}
-        except Exception:  # noqa: BLE001 - preview generation must never fail
-            pass
+        except (PydanticValidationError, TypeError, ValueError) as exc:
+            logger.debug(
+                "access_change_gate_preview_validation_skipped",
+                error=type(exc).__name__,
+            )
     rendered = neutralize(
         json.dumps(given, ensure_ascii=False, sort_keys=True, default=str)
     )
