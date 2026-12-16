@@ -1,6 +1,6 @@
 import SelectionBar from "src/components/selection-bar";
 import { Box, Typography, Button, Link, useTheme } from "@mui/material";
-import { AgGridReact } from "ag-grid-react";
+import { AgGridReact } from "src/components/ag-grid/AgGridReact";
 import "src/utils/ag-grid-setup";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useAgThemeWith } from "src/hooks/use-ag-theme";
