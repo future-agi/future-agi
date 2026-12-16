@@ -190,9 +190,10 @@ def ensure_registration() -> tuple[bool, UUID | None]:
                 _release_registration_claim(state.instance_id)
                 return False, state.instance_id
 
-        # Registration is unsigned: it's the TOFU first contact that
-        # establishes the secret. The response carries the minted secret.
-        response = TelemetryClient().post("/telemetry/register/", payload)
+        # First contact establishes the secret; subsequent registrations use it.
+        response = TelemetryClient(secret=state.instance_secret).post(
+            "/telemetry/register/", payload
+        )
         if not response.ok:
             _release_registration_claim(state.instance_id, "request_failed")
             return False, state.instance_id
