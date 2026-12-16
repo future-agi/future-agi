@@ -54,6 +54,14 @@ class CodeEvalSetupError(ValueError):
     script returned, so callers may show it to users."""
 
 
+class CustomCodeEvalPausedError(CodeEvalSetupError):
+    """Raised before running custom code while the deployment pauses custom
+    code evaluations (CUSTOM_CODE_EVALS_PAUSED). Its message is the backend's
+    fixed sentence; nothing reaches the code executor."""
+
+    error_code = "CUSTOM_CODE_EVALS_PAUSED"
+
+
 CODE_EVAL_USER_SCRIPT_PUBLIC_MESSAGE = "Custom code evaluation failed in user script."
 CODE_EVAL_USER_SCRIPT_SKIP_PUBLIC_MESSAGE = "Custom code evaluation returned no result."
 CODE_EVAL_USER_SCRIPT_RETURN_PUBLIC_MESSAGE = (
