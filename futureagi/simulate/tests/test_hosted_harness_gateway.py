@@ -4186,6 +4186,11 @@ def test_offline_control_processes_scenario_registration(monkeypatch, probe, pen
     )
     attempt = SimpleNamespace(id="attempt-1", job_id="job-1", attempt_number=1)
     monkeypatch.setattr(
+        HostedHarnessJob.no_workspace_objects,
+        "get",
+        lambda id: SimpleNamespace(id=id),
+    )
+    monkeypatch.setattr(
         "simulate.services.hosted_harness.provision_scenarios",
         lambda actual_attempt, payload: {
             "result": {
