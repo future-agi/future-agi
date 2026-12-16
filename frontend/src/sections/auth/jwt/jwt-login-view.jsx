@@ -51,6 +51,7 @@ import { consumePasswordSuccessNotice } from "./password-success-notice";
 import { redirectHostForLog } from "./sso-redirect";
 import { isValidUtm } from "src/utils/utmUtils";
 import { safeInAppPath } from "src/utils/safeInAppPath";
+import { resolvePostLoginTarget } from "src/utils/postLoginTarget";
 import { SS_KEY_USER_ID } from "src/utils/sessionKeys";
 import {
   useDeploymentMode,
@@ -86,7 +87,23 @@ export default function JwtLoginView() {
   const router = useRouter();
   const [errorMsg, setErrorMsg] = useState("");
   const [searchParams] = useSearchParams();
-  const returnTo = safeInAppPath(searchParams.get("returnTo"));
+  // Only apply OSS treatment on a confirmed "oss" response; a failed
+  // deployment-info read falls back to the full login (social/SSO shown).
+  const {
+    isOSS,
+    isCloud,
+    accountExists,
+    publicSignupOpen,
+    oauthProviders = { google: true, github: true },
+    isSuccess: modeConfirmed,
+  } = useDeploymentMode();
+  const showSocial = !(modeConfirmed && isOSS);
+  const requireWorkEmail = modeConfirmed && isCloud;
+  const selfHostedSignupClosed =
+    modeConfirmed && isOSS && accountExists && !publicSignupOpen;
+  const returnTo = resolvePostLoginTarget(searchParams.get("returnTo"), {
+    isOSS,
+  });
   // Persist returnTo on a login action so it survives flows that drop the
   // URL param (OAuth round-trip, login → setup-org).
   const persistReturnTo = () => {
@@ -114,21 +131,6 @@ export default function JwtLoginView() {
     localStorage.removeItem("redirectUrl");
     navigateAfterSignIn(returnTo || postLoginPath);
   };
-
-  // Only apply OSS treatment on a confirmed "oss" response; a failed
-  // deployment-info read falls back to the full login (social/SSO shown).
-  const {
-    isOSS,
-    isCloud,
-    accountExists,
-    publicSignupOpen,
-    oauthProviders = { google: true, github: true },
-    isSuccess: modeConfirmed,
-  } = useDeploymentMode();
-  const showSocial = !(modeConfirmed && isOSS);
-  const requireWorkEmail = modeConfirmed && isCloud;
-  const selfHostedSignupClosed =
-    modeConfirmed && isOSS && accountExists && !publicSignupOpen;
 
   const [inviteFailed, setInviteFailed] = useState(false);
   // No reCAPTCHA token could be obtained for the last submit.

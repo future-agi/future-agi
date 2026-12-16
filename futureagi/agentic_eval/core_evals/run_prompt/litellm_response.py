@@ -91,6 +91,7 @@ from agentic_eval.core_evals.run_prompt.other_services.elevenlabs_response impor
 from model_hub.utils.utils import get_model_mode
 from agentic_eval.core_evals.run_prompt.error_handler import (
     ErrorContext,
+    auth_safe_cause,
     find_provider_auth_error,
     handle_api_error,
     litellm_try_except,
@@ -348,7 +349,7 @@ class RunPrompt:
                                 total_frames += frame.samples
                         duration_seconds = total_frames / float(audio_stream.rate)
                 container.close()
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             logger.warning(f"Unable to estimate audio duration: {str(e)}")
 
         s3_url = upload_audio_to_s3(audio_data_to_upload)
@@ -643,7 +644,7 @@ class RunPrompt:
                 # Upload provider URL to our S3 for consistency
                 try:
                     image_url = upload_image_to_s3(image_data.url)
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001
                     logger.warning(
                         f"Failed to upload image URL to S3, using original URL: {e}"
                     )
@@ -797,7 +798,9 @@ class RunPrompt:
             pass
 
         # Normalize audio input using shared utility
-        audio_bytes = audio_bytes_from_url_or_base64(audio_input)
+        audio_bytes = audio_bytes_from_url_or_base64(
+            audio_input, organization_id=getattr(self, "organization_id", None)
+        )
 
         try:
             logger.info(f"[STT] Normalized bytes length={len(audio_bytes)}")
@@ -1410,7 +1413,7 @@ class RunPrompt:
             except Exception as cache_error:
                 logger.error(f"Failed to cache error response: {str(cache_error)}")
 
-            raise Exception(concise_error)
+            raise Exception(concise_error) from auth_safe_cause(e)
 
         # Send any remaining buffered chunks
         if chunk_buffer:
@@ -2268,11 +2271,11 @@ class RunPrompt:
             except Exception as retry_error:
                 # If retry fails, use error handler on the retry error
                 concise_error = handle_api_error(retry_error, logger, context)
-                raise Exception(concise_error)
+                raise Exception(concise_error) from auth_safe_cause(retry_error)
 
             # Use error handler for concise message and verbose logging
             concise_error = handle_api_error(e, logger, context)
-            raise Exception(concise_error)
+            raise Exception(concise_error) from auth_safe_cause(e)
 
     async def _litellm_response_async_old(
         self,
@@ -2847,15 +2850,11 @@ class RunPrompt:
                         )
             except Exception as retry_error:
                 concise_error = handle_api_error(retry_error, logger, context)
-                if find_provider_auth_error(retry_error) is not None:
-                    raise Exception(concise_error) from None
-                raise Exception(concise_error)
+                raise Exception(concise_error) from auth_safe_cause(retry_error)
 
             # Use error handler for concise message and verbose logging
             concise_error = handle_api_error(e, logger, context)
-            if find_provider_auth_error(e) is not None:
-                raise Exception(concise_error) from None
-            raise Exception(concise_error)
+            raise Exception(concise_error) from auth_safe_cause(e)
 
     async def _streaming_response_async(
         self, payload, template_id, version, index, max_index, type
@@ -3146,9 +3145,7 @@ class RunPrompt:
             except Exception as cache_error:
                 logger.error(f"Failed to cache error response: {str(cache_error)}")
 
-            if find_provider_auth_error(e) is not None:
-                raise Exception(concise_error) from None
-            raise Exception(concise_error)
+            raise Exception(concise_error) from auth_safe_cause(e)
 
         if chunk_buffer:
             await ws_manager.send_running_message(
@@ -3343,9 +3340,7 @@ class RunPrompt:
                 # so say that instead of the provider's raw message.
                 record_auth_failure(key_entry, auth_error.__class__.__name__)
                 raise ProviderKeyRejectedError(provider) from None
-            if auth_error is not None:
-                raise Exception(concise_error) from None
-            raise Exception(concise_error) from e
+            raise Exception(concise_error) from auth_safe_cause(e)
 
     async def _litellm_response_async_new(
         self,
@@ -3463,9 +3458,7 @@ class RunPrompt:
                     key_entry, auth_error.__class__.__name__
                 )
                 raise ProviderKeyRejectedError(provider) from None
-            if auth_error is not None:
-                raise Exception(concise_error) from None
-            raise Exception(concise_error) from e
+            raise Exception(concise_error) from auth_safe_cause(e)
 
     # =========================================================================
     # PUBLIC API - WRAPPER METHODS THAT TOGGLE BETWEEN OLD AND NEW
