@@ -1242,16 +1242,16 @@ def test_late_chat_refusal_emits_one_turn_event(organization, workspace):
     conversation = _conversation(member, organization, workspace)
     turn_id = str(uuid.uuid4())
     answer = {"id": turn_id, "content": ANSWER, "input_tokens": 12}
-    update_tokens = consumer._update_conversation_tokens
+    emit_turn_usage = consumer._emit_turn_usage
 
-    async def after_billing(*args):
-        await update_tokens(*args)
+    async def after_billing(*args, **kwargs):
+        await emit_turn_usage(*args, **kwargs)
         await sync_to_async(_end_access)(
             "workspace_access_removed", member, organization, workspace
         )
         await consumer._ensure_workspace()
 
-    consumer._update_conversation_tokens = after_billing
+    consumer._emit_turn_usage = after_billing
     with (
         patch("ee.falcon_ai.consumers.emit") as emit,
         patch("ee.falcon_ai.consumers.BillingConfig.get") as config,
@@ -1923,3 +1923,167 @@ def test_saml_revocation_and_idp_update_wait_for_answer_save_lock(
     # and invalidates subsequent detached access checks.
     assert _saml_change_from_another_connection(saml_change, token) is True
     assert consumer._detached_access_allowed_now() is False
+
+
+def test_total_tokens_updated_under_save_locks_only_when_saved(organization, workspace):
+    """Conversation ``total_tokens`` is incremented atomically inside
+    ``_save_assistant_message`` under the answer-save locks, never via a
+    separate unlocked update after billing."""
+    member = _member(organization, [workspace])
+    conversation = _conversation(member, organization, workspace)
+    consumer = _open_socket(member)
+    unlocked_calls: list[tuple] = []
+
+    async def record_unlocked(*args, **kwargs):
+        unlocked_calls.append(args)
+
+    consumer._update_conversation_tokens = record_unlocked
+    answer = {
+        "id": str(uuid.uuid4()),
+        "content": ANSWER,
+        "input_tokens": 30,
+        "output_tokens": 12,
+    }
+    sent, _, statuses = _tool_turn(
+        consumer, conversation, tokens=(30, 12), answer=answer
+    )
+
+    assert "done" in sent
+    assert "cancelled" not in statuses
+    assert unlocked_calls == []
+    conversation.refresh_from_db()
+    assert conversation.total_tokens == 42
+
+    # When access ends before the locked save, neither the answer nor
+    # total_tokens is written.
+    conv_refused = _conversation(member, organization, workspace)
+    consumer_refused = _open_socket(member)
+    consumer_refused._update_conversation_tokens = record_unlocked
+
+    async def revoke_before_step():
+        await sync_to_async(_end_access)(
+            "workspace_access_removed", member, organization, workspace
+        )
+
+    _tool_turn(
+        consumer_refused,
+        conv_refused,
+        tokens=(20, 5),
+        answer={
+            "id": str(uuid.uuid4()),
+            "content": ANSWER,
+            "input_tokens": 20,
+            "output_tokens": 5,
+        },
+        before_step=revoke_before_step,
+    )
+    conv_refused.refresh_from_db()
+    assert _saved_answers(conv_refused) == []
+    assert conv_refused.total_tokens == 0
+    assert unlocked_calls == []
+
+
+@pytest.mark.parametrize("gateway_only", [True, False])
+def test_refused_chat_bills_spend_arriving_after_first_text(
+    gateway_only, organization, workspace
+):
+    """When usage or gateway cost arrives in a chunk after the first text
+    delta and access is revoked on that later chunk, the turn is cancelled
+    without saving the answer and bills the observed spend once."""
+    from ee.falcon_ai.llm_client import FalconLLMClient
+
+    member = _member(organization, [workspace])
+    consumer = _open_socket(member)
+    conversation = _conversation(member, organization, workspace)
+    model = "gpt-4o-mini"
+    text_frames = 0
+
+    async def stream(client, *args, **kwargs):
+        yield {
+            "model": model,
+            "choices": [{"delta": {"content": "first part"}, "finish_reason": None}],
+        }
+        if gateway_only:
+            client._gateway_cost = 0.25
+        yield {
+            "model": model,
+            "usage": {} if gateway_only else {"prompt_tokens": 100},
+            "choices": [
+                {"delta": {"content": " second part"}, "finish_reason": "stop"}
+            ],
+        }
+
+    async def end_run_after_second_text(frame):
+        nonlocal text_frames
+        if frame["type"] == "text_delta":
+            text_frames += 1
+            if text_frames == 2:
+                await sync_to_async(_end_access)(
+                    "workspace_access_removed", member, organization, workspace
+                )
+                await consumer._ensure_workspace()
+
+    def price(name, usage):
+        return {"total_cost": 0.1 if name == model else 0.01}
+
+    with (
+        patch.object(FalconLLMClient, "stream_with_retry", stream),
+        patch("ee.falcon_ai.consumers.emit") as emit,
+        patch("ee.falcon_ai.consumers.BillingConfig.get") as config,
+        patch(
+            "agentic_eval.core_evals.fi_utils.token_count_helper.calculate_total_cost",
+            side_effect=price,
+        ),
+    ):
+        config.return_value.calculate_ai_credits.side_effect = lambda cost: 100 * cost
+        _, statuses = _run_turn(
+            consumer, conversation, None, on_frame=end_run_after_second_text
+        )
+
+    assert text_frames == 2
+    assert statuses[-1] == "cancelled"
+    assert _saved_answers(conversation) == []
+    emit.assert_called_once()
+    event = emit.call_args.args[0]
+    assert event.properties["model_used"] == model
+    assert event.amount == (25 if gateway_only else 10)
+
+
+def test_reconnect_replay_rechecks_workspace_access_from_server(organization, workspace):
+    """Reconnect replay re-checks live workspace access against the server on
+    each replayed frame, stopping immediately when workspace membership is
+    revoked mid-replay even though no local refusal flag was pre-set."""
+    from ee.falcon_ai.consumers import StreamBuffer
+
+    member = _member(organization, [workspace])
+    conversation = _conversation(member, organization, workspace)
+    consumer = _open_socket(member)
+    delivered: list[dict] = []
+
+    async def send_and_revoke_after_first_replay(payload, close=False):
+        delivered.append(payload)
+        if payload.get("type") == "text_delta":
+            await sync_to_async(_end_access)(
+                "workspace_access_removed", member, organization, workspace
+            )
+
+    consumer.send_json = send_and_revoke_after_first_replay
+
+    buffered_events = [
+        {"type": "text_delta", "seq": 1, "data": {"delta": "first"}},
+        {"type": "text_delta", "seq": 2, "data": {"delta": "second"}},
+    ]
+
+    with (
+        patch.object(StreamBuffer, "get_status", return_value="done"),
+        patch.object(StreamBuffer, "get_all_events", return_value=buffered_events),
+    ):
+        asyncio.run(
+            consumer._handle_reconnect(
+                {"conversation_id": str(conversation.id), "last_seq": 0}
+            )
+        )
+
+    assert [e["type"] for e in delivered] == ["reconnect_status", "text_delta"]
+    assert delivered[1]["seq"] == 1
+    consumer.close.assert_called_once_with(code=WORKSPACE_ACCESS_CLOSE_CODE)

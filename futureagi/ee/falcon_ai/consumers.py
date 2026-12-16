@@ -1315,6 +1315,8 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
             self._last_delivered_seq.get(conv_key, 0), max_seq
         )
 
+        if await self._close_if_workspace_unavailable():
+            return
         await self.send_json(
             {
                 "type": "reconnect_status",
@@ -1323,8 +1325,11 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
         )
 
         # Replay every unseen event — the frontend handlers (text_delta, tool_call_start, etc.)
-        # work identically for replayed events
+        # work identically for replayed events. Re-check live workspace access
+        # from the server before each frame so a revocation mid-replay stops it.
         for event in events:
+            if await self._close_if_workspace_unavailable():
+                return
             if self._access_refused():
                 return
             await self.send_json(event)
@@ -1622,11 +1627,6 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                 await buffered_send(
                     {"type": "title_generated", "data": {"title": title}}
                 )
-
-            # Update conversation total_tokens for compaction tracking
-            turn_tokens = result.get("input_tokens", 0) + result.get("output_tokens", 0)
-            if turn_tokens > 0:
-                await self._update_conversation_tokens(conversation_id, turn_tokens)
 
             # Send "done" message via both channels
             done_event = {
@@ -2160,6 +2160,13 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                     pending_updates.pop("title", None)
                 if mode:
                     updates["mode"] = mode
+                turn_tokens = result.get("input_tokens", 0) + result.get(
+                    "output_tokens", 0
+                )
+                if turn_tokens > 0:
+                    from django.db.models import F
+
+                    updates["total_tokens"] = F("total_tokens") + turn_tokens
                 if updates:
                     for field, value in updates.items():
                         setattr(conversation, field, value)
