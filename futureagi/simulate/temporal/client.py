@@ -956,17 +956,26 @@ def start_agent_fix_workflow(fix_run_id: str, *, segment: int = 0) -> str:
 
 
 async def _start_agent_fix_workflow_async(fix_run_id: str, *, segment: int = 0) -> str:
+    from django.conf import settings
     from temporalio.common import WorkflowIDConflictPolicy, WorkflowIDReusePolicy
 
     from simulate.temporal.types.agent_fix import AgentFixInput
     from simulate.temporal.workflows.agent_fix_workflow import AgentFixWorkflow
     from tfc.temporal.common.client import get_client
 
+    launch_queue = (
+        getattr(settings, "SIMULATION_RUNNER_LAUNCH_TASK_QUEUE", QUEUE_RUNNER)
+        or QUEUE_RUNNER
+    )
     client = await get_client()
     workflow_id = agent_fix_workflow_id(fix_run_id, segment)
     await client.start_workflow(
         AgentFixWorkflow.run,
-        AgentFixInput(fix_run_id=fix_run_id, segment=segment),
+        AgentFixInput(
+            fix_run_id=fix_run_id,
+            segment=segment,
+            launch_task_queue=launch_queue,
+        ),
         id=workflow_id,
         task_queue=QUEUE_RUNNER,
         id_reuse_policy=WorkflowIDReusePolicy.ALLOW_DUPLICATE,
