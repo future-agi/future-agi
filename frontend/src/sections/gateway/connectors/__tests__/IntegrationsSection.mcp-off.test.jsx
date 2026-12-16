@@ -17,7 +17,7 @@ const CATALOG = "/agentcc/connectors/catalog/";
 const STATUS = "/agentcc/gateways/gw-1/mcp-status/";
 const OFF_TITLE = "Connectors are not available in this deployment.";
 const SETUP_GUIDE =
-  "https://github.com/future-agi/future-agi/blob/55cb111a056ddf520e89ffb5a576ce1a7ff449ce/docs/gateway/mcp.md#run-it-on-your-own-gateway";
+  "https://github.com/future-agi/future-agi/blob/main/docs/gateway/mcp.md#run-it-on-your-own-gateway";
 const PAGE_SUMMARY = "Connect the apps your agents call through the gateway.";
 
 const { api, org } = vi.hoisted(() => ({
