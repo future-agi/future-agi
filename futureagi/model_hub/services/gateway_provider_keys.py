@@ -683,10 +683,12 @@ def _recordable_model_ids(models: Any) -> list[str]:
             or model_id in seen
         ):
             continue
+        if len(ids) >= _MAX_RECORDED_MODELS:
+            # More ids than are kept: a cut-down list is not the catalog, and
+            # stored as one it would hide the ids past the cap.
+            return []
         seen.add(model_id)
         ids.append(model_id)
-        if len(ids) >= _MAX_RECORDED_MODELS:
-            break
     return ids
 
 

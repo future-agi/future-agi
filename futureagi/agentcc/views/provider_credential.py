@@ -1,4 +1,5 @@
 from http import HTTPStatus
+from typing import Any
 
 import requests as http_requests
 import structlog
@@ -211,6 +212,64 @@ def _keep_server_discovery(instance, data, moves):
     data = dict(data)
     data["extra_config"] = {**clear_discovery_result(base or {}), **kept}
     return data
+
+
+# How many pages of one provider model listing are read. A listing with
+# more pages than this is shown, but is never stored as the catalog.
+_MAX_LISTING_PAGES = 20
+
+
+class ModelListing(list):
+    """Sorted model ids from a provider listing. ``complete`` is False when
+    the provider said there were more pages than could be read."""
+
+    complete = True
+
+
+def _read_listing(http, url, headers, timeout, page_ids, next_page):
+    """Every page of a provider model listing. ``page_ids(body)`` gives one
+    page's ids; ``next_page(body)`` gives ``(more, query)``: whether the
+    provider has more, and the query that asks for the next page."""
+    ids: list = []
+    query: dict = {}
+    for _ in range(_MAX_LISTING_PAGES):
+        kwargs: dict[str, Any] = {"headers": headers, "timeout": timeout}
+        if query:
+            kwargs["params"] = query
+        resp = http.get(url, **kwargs)
+        resp.raise_for_status()
+        body = resp.json()
+        ids.extend(page_ids(body))
+        more, next_query = next_page(body)
+        if not more:
+            return ModelListing(sorted(set(ids)))
+        if not next_query or next_query == query:
+            break
+        query = next_query
+    listing = ModelListing(sorted(set(ids)))
+    listing.complete = False
+    return listing
+
+
+def _cursor_page(body, cursor_field, param):
+    # Anthropic and OpenAI-style lists: has_more plus the last id as cursor.
+    if not isinstance(body, dict) or body.get("has_more") is not True:
+        return False, {}
+    cursor = body.get(cursor_field)
+    return True, ({param: cursor} if isinstance(cursor, str) and cursor else {})
+
+
+def _token_page(body, token_field, param):
+    # Gemini and Cohere lists: a next-page token, absent on the last page.
+    token = body.get(token_field) if isinstance(body, dict) else None
+    if isinstance(token, str) and token:
+        return True, {param: token}
+    return False, {}
+
+
+def models_complete(models):
+    """Whether a listing read every page the provider has."""
+    return getattr(models, "complete", True) is True
 
 
 class AgentccProviderCredentialViewSet(
@@ -705,14 +764,16 @@ class AgentccProviderCredentialViewSet(
             # destination, is that credential's catalog: store it.
             # A key sent with the request lists for someone else's key or a
             # create in progress, and stores nothing.
-            if uses_saved_key and cred is not None:
+            # A partial listing (more pages than were read) is shown but not
+            # stored, so the bundled ids it would hide stay choosable.
+            if uses_saved_key and cred is not None and models_complete(models):
                 try:
                     record_discovery_result(cred, models)
                 except DataError as e:
                     logger.warning(
                         "provider_model_discovery_not_saved", **error_log_fields(e)
                     )
-            return self._gm.success_response({"models": models})
+            return self._gm.success_response({"models": list(models)})
         except (ValueError, ConnectionError) as e:
             # Only the URL checks' own messages are shown. Any other error's
             # text can carry the key (an invalid header repeats its value, and
@@ -848,17 +909,14 @@ class AgentccProviderCredentialViewSet(
                 _DEFAULT_API_PATH_PREFIX,
                 "/models",
             )
-            resp = http.get(
+            return _read_listing(
+                http,
                 url,
-                headers={
-                    "x-api-key": api_key,
-                    "anthropic-version": "2023-06-01",
-                },
-                timeout=timeout,
+                {"x-api-key": api_key, "anthropic-version": "2023-06-01"},
+                timeout,
+                lambda data: [m["id"] for m in data.get("data", [])],
+                lambda data: _cursor_page(data, "last_id", "after_id"),
             )
-            resp.raise_for_status()
-            data = resp.json()
-            return sorted(m["id"] for m in data.get("data", []))
 
         if name in ("google", "gemini", "google_gemini") or api_format in (
             "gemini",
@@ -877,22 +935,26 @@ class AgentccProviderCredentialViewSet(
                 "",
                 "/v1beta/models",
             )
-            resp = http.get(
+
+            def gemini_ids(data):
+                models = []
+                for m in data.get("models", []):
+                    mname = m.get("name", "")
+                    # Strip "models/" prefix
+                    if mname.startswith("models/"):
+                        mname = mname[len("models/") :]
+                    if mname:
+                        models.append(mname)
+                return models
+
+            return _read_listing(
+                http,
                 url,
-                headers={"x-goog-api-key": api_key},
-                timeout=timeout,
+                {"x-goog-api-key": api_key},
+                timeout,
+                gemini_ids,
+                lambda data: _token_page(data, "nextPageToken", "pageToken"),
             )
-            resp.raise_for_status()
-            data = resp.json()
-            models = []
-            for m in data.get("models", []):
-                mname = m.get("name", "")
-                # Strip "models/" prefix
-                if mname.startswith("models/"):
-                    mname = mname[len("models/") :]
-                if mname:
-                    models.append(mname)
-            return sorted(models)
 
         if name == "cohere":
             # Cohere native: /v1/models with Bearer auth. Stating "/v1" as the
@@ -904,17 +966,19 @@ class AgentccProviderCredentialViewSet(
                 _DEFAULT_API_PATH_PREFIX,
                 "/models",
             )
-            resp = http.get(
-                url,
-                headers={"Authorization": f"Bearer {api_key}"},
-                timeout=timeout,
-            )
-            resp.raise_for_status()
-            data = resp.json()
             # Cohere returns {"models": [{"name": "..."}]}; compat returns OpenAI shape.
-            if "data" in data:
-                return sorted(m["id"] for m in data["data"])
-            return sorted(m["name"] for m in data.get("models", []) if m.get("name"))
+            return _read_listing(
+                http,
+                url,
+                {"Authorization": f"Bearer {api_key}"},
+                timeout,
+                lambda data: (
+                    [m["id"] for m in data["data"]]
+                    if "data" in data
+                    else [m["name"] for m in data.get("models", []) if m.get("name")]
+                ),
+                lambda data: _token_page(data, "next_page_token", "page_token"),
+            )
 
         # Default: OpenAI-compatible (OpenAI, Groq, Together, Fireworks, Mistral,
         # custom/self-hosted). For the openai format the version segment is the
@@ -931,14 +995,14 @@ class AgentccProviderCredentialViewSet(
         url = _join_api_endpoint(
             base_url or "https://api.openai.com/v1", prefix, "/models"
         )
-        resp = http.get(
+        return _read_listing(
+            http,
             url,
-            headers={"Authorization": f"Bearer {api_key}"},
-            timeout=timeout,
+            {"Authorization": f"Bearer {api_key}"},
+            timeout,
+            lambda data: [m["id"] for m in data.get("data", [])],
+            lambda data: _cursor_page(data, "last_id", "after"),
         )
-        resp.raise_for_status()
-        data = resp.json()
-        return sorted(m["id"] for m in data.get("data", []))
 
     def _push_config_to_gateway(self, org):
         """Returns True if gateway was updated, False if push failed."""

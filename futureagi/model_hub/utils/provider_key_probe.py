@@ -265,16 +265,21 @@ def _listed_model_ids(auth_mode: str, body: Any) -> list[str]:
             model_id = item.get("id") if isinstance(item, dict) else None
             if isinstance(model_id, str):
                 ids.append(model_id)
+    return ids
+
+
+def _cleaned_model_ids(ids: list[str]) -> list[str]:
     cleaned: list[str] = []
     seen: set[str] = set()
     for model_id in ids:
         model_id = model_id.strip()
         if not model_id or len(model_id) > _MAX_MODEL_ID_LENGTH or model_id in seen:
             continue
+        if len(cleaned) >= _MAX_LISTED_MODELS:
+            # A cut-down list is not the catalog: never store one.
+            raise ProviderModelListingError("Provider model listing is too long.")
         seen.add(model_id)
         cleaned.append(model_id)
-        if len(cleaned) >= _MAX_LISTED_MODELS:
-            break
     return cleaned
 
 
@@ -309,6 +314,26 @@ def list_provider_models(provider: str | None, api_key: str | None) -> list[str]
         headers["x-goog-api-key"] = secret
         params["pageSize"] = "1000"
 
+    ids: list[str] = []
+    for _ in range(_MAX_LISTING_PAGES):
+        body = _listing_page(url, headers, params)
+        ids.extend(_listed_model_ids(auth_mode, body))
+        next_query = _next_page_query(auth_mode, body)
+        if next_query is None:
+            return _cleaned_model_ids(ids)
+        if not next_query:
+            break
+        params = {**params, **next_query}
+    # More pages than were read: a partial catalog is never stored, so the
+    # caller keeps what it had.
+    raise ProviderModelListingError("Provider model listing has more pages.")
+
+
+# How many pages of one model listing are read before it counts as partial.
+_MAX_LISTING_PAGES = 20
+
+
+def _listing_page(url: str, headers: dict[str, str], params: dict[str, str]) -> Any:
     try:
         response = requests.get(
             url,
@@ -327,9 +352,21 @@ def list_provider_models(provider: str | None, api_key: str | None) -> list[str]
             f"Provider model listing answered HTTP {status_code}."
         )
     try:
-        body = response.json()
+        return response.json()
     except ValueError:
         raise ProviderModelListingError(
             "Provider model listing was not valid JSON."
         ) from None
-    return _listed_model_ids(auth_mode, body)
+
+
+def _next_page_query(auth_mode: str, body: Any) -> dict[str, str] | None:
+    """None on the last page; the next page's query, or {} when the
+    provider says there is more but gives no way to ask for it."""
+    if auth_mode == "google":
+        token = body.get("nextPageToken")
+        return {"pageToken": token} if isinstance(token, str) and token else None
+    if body.get("has_more") is not True:
+        return None
+    cursor = body.get("last_id")
+    param = "after_id" if auth_mode == "anthropic" else "after"
+    return {param: cursor} if isinstance(cursor, str) and cursor else {}

@@ -1,5 +1,6 @@
 import base64
 import uuid
+from typing import Any
 
 from django.core.exceptions import ValidationError
 from django.db import models
@@ -143,11 +144,11 @@ class ApiKey(BaseModel):
     def actual_json(self):
         """The saved JSON credentials, without the server-written model
         discovery keys (``DISCOVERY_CONFIG_KEYS``), which are not credentials."""
-        if not isinstance(self._actual_json, dict):
-            return self._actual_json
-        return {
-            k: v for k, v in self._actual_json.items() if k not in DISCOVERY_CONFIG_KEYS
-        }
+        # decrypt_json can hand back a non-dict for a malformed row.
+        cfg: Any = self._actual_json
+        if not isinstance(cfg, dict):
+            return cfg
+        return {k: v for k, v in cfg.items() if k not in DISCOVERY_CONFIG_KEYS}
 
     @property
     def discovered_models(self):

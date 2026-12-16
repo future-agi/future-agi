@@ -12,7 +12,11 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from agentcc.services.config_push import _normalize_provider_extra_config
-from agentcc.views.provider_credential import _keep_server_discovery
+from agentcc.views.provider_credential import (
+    AgentccProviderCredentialViewSet,
+    _keep_server_discovery,
+    models_complete,
+)
 from agentic_eval.core_evals.run_prompt.litellm_models import LiteLLMModelManager
 from model_hub.models.api_key import ApiKey
 from model_hub.services import gateway_provider_keys
@@ -177,6 +181,118 @@ def test_config_push_leaves_discovery_keys_out_without_warning():
         )
     assert normalized == {}
     log.warning.assert_not_called()
+
+
+def _pages(*bodies):
+    return [_response(200, body) for body in bodies]
+
+
+@pytest.mark.parametrize(
+    "provider, api_format, bodies, expected_query",
+    [
+        (
+            "anthropic",
+            "anthropic",
+            (
+                {"data": [{"id": "claude-b"}], "has_more": True, "last_id": "claude-b"},
+                {"data": [{"id": "claude-a"}], "has_more": False},
+            ),
+            {"after_id": "claude-b"},
+        ),
+        (
+            "google",
+            "google",
+            (
+                {"models": [{"name": "models/gemini-b"}], "nextPageToken": "t2"},
+                {"models": [{"name": "models/gemini-a"}]},
+            ),
+            {"pageToken": "t2"},
+        ),
+        (
+            "openai",
+            "openai",
+            (
+                {"data": [{"id": "gpt-b"}], "has_more": True, "last_id": "gpt-b"},
+                {"data": [{"id": "gpt-a"}]},
+            ),
+            {"after": "gpt-b"},
+        ),
+    ],
+)
+def test_gateway_listing_reads_every_page(provider, api_format, bodies, expected_query):
+    """Ids past the first page are part of the catalog, not hidden."""
+    with patch("agentcc.views.provider_credential.http_requests.get") as get:
+        get.side_effect = _pages(*bodies)
+        models = AgentccProviderCredentialViewSet()._fetch_models_from_provider(
+            provider, "", "k-123", api_format
+        )
+    assert len(models) == 2 and models == sorted(models)
+    assert models_complete(models) is True
+    assert "params" not in get.call_args_list[0].kwargs
+    assert get.call_args_list[1].kwargs["params"] == expected_query
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        # More pages than are read.
+        {"data": [{"id": "claude-a"}], "has_more": True, "last_id": "claude-a"},
+        # More pages, with no cursor to ask for them.
+        {"data": [{"id": "claude-a"}], "has_more": True},
+    ],
+)
+def test_gateway_listing_with_unread_pages_is_partial(body):
+    with patch(
+        "agentcc.views.provider_credential.http_requests.get",
+        return_value=_response(200, body),
+    ):
+        models = AgentccProviderCredentialViewSet()._fetch_models_from_provider(
+            "anthropic", "", "k-123", "anthropic"
+        )
+    assert "claude-a" in models
+    assert models_complete(models) is False
+
+
+def test_native_listing_reads_every_page(listing_enabled):
+    bodies = _pages(
+        {"data": [{"id": "claude-b"}], "has_more": True, "last_id": "claude-b"},
+        {"data": [{"id": "claude-a"}, {"id": "claude-b"}], "has_more": False},
+    )
+    with patch.object(provider_key_probe.requests, "get", side_effect=bodies) as get:
+        ids = provider_key_probe.list_provider_models("anthropic", "k-123")
+    assert ids == ["claude-b", "claude-a"]
+    assert get.call_args_list[1].kwargs["params"] == {
+        "limit": "1000",
+        "after_id": "claude-b",
+    }
+
+
+def test_listing_past_the_id_cap_is_never_stored(listing_enabled, api_key_updates):
+    too_many = [f"gpt-{n}" for n in range(2001)]
+    cred = _FakeCredential("openai")
+    _FakeCredential._base_manager.updates.clear()
+    assert gateway_provider_keys.record_discovery_result(cred, too_many) is False
+    assert _FakeCredential._base_manager.updates == []
+    assert gateway_provider_keys.record_discovery_result(cred, too_many[:2000])
+
+    api_key = _native_key()
+    body = {"data": [{"id": model_id} for model_id in too_many]}
+    with patch.object(
+        provider_key_probe.requests, "get", return_value=_response(200, body)
+    ):
+        assert gateway_provider_keys.refresh_native_key_discovery(api_key) is False
+    assert api_key_updates.updates == []
+
+
+def test_partial_native_listing_stores_nothing(listing_enabled, api_key_updates):
+    api_key = _native_key(provider="anthropic")
+    endless = _response(
+        200, {"data": [{"id": "claude-a"}], "has_more": True, "last_id": "claude-a"}
+    )
+    with patch.object(provider_key_probe.requests, "get", return_value=endless):
+        assert gateway_provider_keys.refresh_native_key_discovery(api_key) is False
+    assert api_key_updates.updates == []
+    assert api_key.discovered_models == ([], False)
 
 
 # --- Model Hub native keys ---------------------------------------------------
