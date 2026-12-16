@@ -88,7 +88,7 @@ func (h *Handlers) qualifiedModelNameAllowed(rc *models.RequestContext, orgCfg *
 	if !qualified || rc.Model != callerModel {
 		return true
 	}
-	if rc.FallbackModel != "" || rc.Flags.UpstreamOverride.Upstream != "" {
+	if rc.FallbackModel != "" || rc.Flags.UpstreamOverride.Upstream != "" || (rc.RoutedModel != "" && rc.RoutedModel != callerModel) {
 		return true
 	}
 	if containsFold(h.registry.ProvidersFor(rc.Model), rc.Provider) {
