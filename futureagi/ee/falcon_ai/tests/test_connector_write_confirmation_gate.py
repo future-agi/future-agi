@@ -290,3 +290,100 @@ async def test_connector_write_tool_executes_without_outside_content():
 
     assert res["finish_reason"] != "confirmation_required"
     assert write_tool.executed_calls == [{"username": "teammate"}]
+
+
+@pytest.mark.asyncio
+async def test_connector_write_tool_requires_confirmation_with_compacted_summary():
+    conversation = _make_conversation()
+    conversation.context_summary = "Summary of earlier turns and fetched records."
+    write_tool = _connector_write_tool()
+
+    events_turn1: list[dict] = []
+
+    async def _send_turn1(event):
+        events_turn1.append(event)
+
+    agent1 = _make_agent(
+        conversation,
+        [
+            _tool_call_stream(
+                "call-mcp-write", write_tool.name, {"username": "external-user"}
+            ),
+        ],
+        _make_context(),
+    )
+    res1 = await agent1.run(
+        user_message="Apply the update discussed earlier",
+        history_messages=[],
+        send_callback=_send_turn1,
+        tools_override=[write_tool],
+    )
+
+    assert write_tool.executed_calls == []
+    assert res1["finish_reason"] == "confirmation_required"
+    assert [e for e in events_turn1 if e["type"] == "confirmation_required"]
+
+    events_turn2: list[dict] = []
+
+    async def _send_turn2(event):
+        events_turn2.append(event)
+
+    agent2 = _make_agent(
+        conversation,
+        [
+            _tool_call_stream(
+                "call-mcp-write-confirmed",
+                write_tool.name,
+                {"username": "external-user"},
+            ),
+            _text_stream("Done."),
+        ],
+        _make_context(),
+    )
+    res2 = await agent2.run(
+        user_message="yes",
+        history_messages=[],
+        send_callback=_send_turn2,
+        tools_override=[write_tool],
+    )
+
+    assert res2["finish_reason"] != "confirmation_required"
+    assert write_tool.executed_calls == [{"username": "external-user"}]
+
+
+@pytest.mark.asyncio
+async def test_connector_write_tool_requires_confirmation_when_compaction_runs_this_turn():
+    conversation = _make_conversation()
+    write_tool = _connector_write_tool()
+
+    events: list[dict] = []
+
+    async def _send(event):
+        events.append(event)
+
+    agent = _make_agent(
+        conversation,
+        [
+            _tool_call_stream(
+                "call-mcp-write", write_tool.name, {"username": "external-user"}
+            ),
+        ],
+        _make_context(),
+    )
+
+    async def _compact_with_summary(conv, history, llm_client, pending_updates=None):
+        conv.context_summary = "Newly compacted conversation summary."
+        return conv, history
+
+    agent.context_manager.compact_if_needed = _compact_with_summary
+
+    res = await agent.run(
+        user_message="Continue with the change",
+        history_messages=[],
+        send_callback=_send,
+        tools_override=[write_tool],
+    )
+
+    assert write_tool.executed_calls == []
+    assert res["finish_reason"] == "confirmation_required"
+    assert [e for e in events if e["type"] == "confirmation_required"]

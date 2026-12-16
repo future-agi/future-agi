@@ -417,7 +417,11 @@ class AgentLoop:
 
         # Evaluate any pending destructive-tool confirmation strictly from this
         # explicit user message (never from tool-role results appended mid-loop).
-        turn_has_outside_content = bool(file_images or precontent_blocks)
+        turn_has_outside_content = bool(
+            file_images
+            or precontent_blocks
+            or getattr(self.conversation, "context_summary", None)
+        )
         pending_confirmations = self._read_pending_destructive_confirmations()
         self._confirmed_destructive_calls = set()
         if pending_confirmations:
@@ -598,6 +602,8 @@ class AgentLoop:
             self.llm_client,
             pending_updates=pending_updates,
         )
+        if getattr(self.conversation, "context_summary", None):
+            turn_has_outside_content = True
         # Fold summary completion token usage into turn totals exactly once.
         summary_in = int(getattr(self.llm_client, "_simple_input_tokens", 0) or 0)
         summary_out = int(getattr(self.llm_client, "_simple_output_tokens", 0) or 0)
