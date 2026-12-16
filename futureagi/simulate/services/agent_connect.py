@@ -430,25 +430,14 @@ def _inspect_scan_source(organization, workspace, source: Mapping[str, Any]) -> 
     if archive is None:
         return
     from simulate.services.harness_source_inspection import (
-        blocker_error_message,
+        blocker_error,
         inspect_source,
     )
 
     inspection = inspect_source(archive, subfolder=source.get("subfolder"))
     blocker = inspection.first_blocker
     if blocker is not None:
-        raise HostedHarnessError(
-            blocker.reason_code or "source_folder_unusable",
-            blocker_error_message(blocker),
-            status_code=422,
-            details={
-                "attribution": blocker.attribution,
-                "reason_code": blocker.reason_code,
-                "evidence": [
-                    {"path": path, "line": line} for path, line in blocker.evidence
-                ],
-            },
-        )
+        raise blocker_error(blocker)
 
 
 def start_scan(

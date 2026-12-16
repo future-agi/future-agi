@@ -158,7 +158,10 @@ def test_split_runner_queues_register_isolated_workflows_and_activities_without_
         registry._activities_registered = saved_act_flag
 
     assert launch_workflows == set()
-    assert launch_activities == {"launch_hosted_harness_job"}
+    assert launch_activities == {
+        "launch_agent_fix_sandbox",
+        "launch_hosted_harness_job",
+    }
 
     assert poll_workflows == {"HostedHarnessGatewayWorkflow"}
     assert poll_activities == {
