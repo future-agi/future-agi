@@ -31,16 +31,20 @@ func mcpBillingRedisDo(client *Client, fn func(rdb redis.UniversalClient) error)
 // MCPPendingSettlementStore persists failed managed-MCP settle/void items in a
 // Redis hash so pending retries survive gateway restarts.
 type MCPPendingSettlementStore struct {
-	client *Client
-	key    string
+	client  *Client
+	key     string
+	deadKey string
 }
 
 // NewMCPPendingSettlementStore creates a Redis-backed durable pending queue
-// under <prefix>mcp:pending_settlements.
+// under <prefix>mcp:pending_settlements with a dead-letter hash under
+// <prefix>mcp:dead_settlements.
 func NewMCPPendingSettlementStore(client *Client, prefix string) *MCPPendingSettlementStore {
+	norm := normalizeMCPBillingPrefix(prefix)
 	return &MCPPendingSettlementStore{
-		client: client,
-		key:    normalizeMCPBillingPrefix(prefix) + "mcp:pending_settlements",
+		client:  client,
+		key:     norm + "mcp:pending_settlements",
+		deadKey: norm + "mcp:dead_settlements",
 	}
 }
 
@@ -95,6 +99,45 @@ func (s *MCPPendingSettlementStore) Delete(ctx context.Context, field string) er
 	return mcpBillingRedisDo(s.client, func(rdb redis.UniversalClient) error {
 		return rdb.HDel(ctx, s.key, field).Err()
 	})
+}
+
+// DeadLetter persists a bounded-retry or corrupt settlement record under
+// <prefix>mcp:dead_settlements without a TTL.
+func (s *MCPPendingSettlementStore) DeadLetter(ctx context.Context, field string, payload []byte) error {
+	if s == nil {
+		return ErrCircuitOpen
+	}
+	return mcpBillingRedisDo(s.client, func(rdb redis.UniversalClient) error {
+		return rdb.HSet(ctx, s.deadKey, field, string(payload)).Err()
+	})
+}
+
+// DeadLetterLen returns the number of entries stored in the dead-letter hash.
+func (s *MCPPendingSettlementStore) DeadLetterLen(ctx context.Context) (int64, error) {
+	if s == nil {
+		return 0, ErrCircuitOpen
+	}
+	var n int64
+	err := mcpBillingRedisDo(s.client, func(rdb redis.UniversalClient) error {
+		var err error
+		n, err = rdb.HLen(ctx, s.deadKey).Result()
+		return err
+	})
+	return n, err
+}
+
+// DeadLetters reads every field and payload from the dead-letter hash.
+func (s *MCPPendingSettlementStore) DeadLetters(ctx context.Context) (map[string]string, error) {
+	if s == nil {
+		return nil, ErrCircuitOpen
+	}
+	var entries map[string]string
+	err := mcpBillingRedisDo(s.client, func(rdb redis.UniversalClient) error {
+		var err error
+		entries, err = rdb.HGetAll(ctx, s.deadKey).Result()
+		return err
+	})
+	return entries, err
 }
 
 var mcpKeyInFlightReserveScript = redis.NewScript(`

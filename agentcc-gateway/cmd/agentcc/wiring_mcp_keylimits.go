@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net/http"
 	"sync"
@@ -45,10 +46,17 @@ func initMCPKeyLimits(d *wiringDeps, deps *mcp.Deps) error {
 	return nil
 }
 
+const mcpKeyInFlightErrorReleaseTimeout = 500 * time.Millisecond
+
+type mcpKeyInFlightStore interface {
+	Reserve(ctx context.Context, orgID, keyID, holdID string, micros, room int64, ttl time.Duration, now time.Time) (allowed bool, curInFlight int64, err error)
+	Release(ctx context.Context, orgID, keyID, holdID string) error
+}
+
 type mcpKeyLimitsHolder struct {
 	keys          *auth.KeyStore
 	spend         *ks.Spend
-	inFlightStore *redisstate.MCPKeyInFlightStore
+	inFlightStore mcpKeyInFlightStore
 	holdTTL       time.Duration
 
 	nonceOnce sync.Once
@@ -133,6 +141,11 @@ func (h *mcpKeyLimitsHolder) Hold(cc *mcp.CallContext, micros int64) (mcp.Budget
 
 			allowed, curInFlight, err := h.inFlightStore.Reserve(opCtx, orgID, key.ID, holdEntryID, micros, room, ttl, now)
 			if err != nil {
+				// Best-effort cleanup in case the Lua script ran before a timeout or
+				// transport error so the hold does not linger until TTL.
+				if !errors.Is(err, redisstate.ErrCircuitOpen) {
+					h.releaseInFlightWithTimeout(orgID, key.ID, inflightKey, holdEntryID, micros, mcpKeyInFlightErrorReleaseTimeout)
+				}
 				return nil, &mcp.Denial{
 					Type:       models.ErrTypeServer,
 					Code:       "managed_billing_unavailable",
@@ -201,11 +214,18 @@ func (h *mcpKeyLimitsHolder) Hold(cc *mcp.CallContext, micros int64) (mcp.Budget
 }
 
 func (h *mcpKeyLimitsHolder) releaseInFlight(orgID, keyID, inflightKey, holdEntryID string, micros int64) {
+	h.releaseInFlightWithTimeout(orgID, keyID, inflightKey, holdEntryID, micros, mcpCreditSettleTimeout)
+}
+
+func (h *mcpKeyLimitsHolder) releaseInFlightWithTimeout(orgID, keyID, inflightKey, holdEntryID string, micros int64, timeout time.Duration) {
 	if h == nil || micros <= 0 {
 		return
 	}
 	if h.inFlightStore != nil && holdEntryID != "" {
-		ctx, cancel := context.WithTimeout(context.Background(), mcpCreditSettleTimeout)
+		if timeout <= 0 {
+			timeout = mcpCreditSettleTimeout
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
 		_ = h.inFlightStore.Release(ctx, orgID, keyID, holdEntryID)
 		return

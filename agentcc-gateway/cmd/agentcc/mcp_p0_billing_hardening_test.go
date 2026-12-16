@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -254,13 +255,13 @@ func p0BuildWiredGateway(
 		keyStore:      keyStore,
 		keyScopeSpend: keySpend,
 		orgLedger:     orgLedger,
-		metrics:       metricsReg,
 		server:        srv,
-		ctx:           ctx,
 	}
 	if err := runMCPWiring(d, mcpWiringOrder); err != nil {
 		t.Fatalf("runMCPWiring: %v", err)
 	}
+	d.metrics = metricsReg
+	d.ctx = ctx
 	if err := d.startServerWiring(); err != nil {
 		t.Fatalf("startServerWiring: %v", err)
 	}
@@ -352,6 +353,19 @@ func p0CallTool(m *mcp.Server, rawKey, sessionID, toolName string, reqID int) *h
 	})
 }
 
+func p0ExaCallBilledMicros(t *testing.T) int64 {
+	t.Helper()
+	card, ok := mcp.DefaultManagedToolPriceTable().Lookup("fagi.exa", "search")
+	if !ok {
+		t.Fatal("DefaultManagedToolPriceTable missing fagi.exa/search card")
+	}
+	_, billed, _ := card.ComputeCosts(1)
+	if billed <= 0 {
+		t.Fatalf("expected positive billed micros for fagi.exa/search, got %d", billed)
+	}
+	return billed
+}
+
 // AC1, AC2, AC6: Real tools/call through method_tools.go:13 proving:
 // - Redis-backed restart-durable settle retry and startup replay
 // - Redis-backed restart-durable void retry and startup replay
@@ -367,8 +381,10 @@ func TestP0_ToolsCallRestartDurableSettleAndVoidWithPrometheus(t *testing.T) {
 		flaky := &p0FlakyLedger{Ledger: baseStore}
 		flaky.failSettle.Store(true)
 		orgLedger := creditsplugin.NewOrgLedger(flaky)
+		exaCost := p0ExaCallBilledMicros(t)
+		grantedMicros := max(int64(100_000), exaCost*20)
 		if _, err := orgLedger.Grant(context.Background(), "org-p0-settle", billing.GrantPush{
-			GrantedTotalMicros: 100_000,
+			GrantedTotalMicros: grantedMicros,
 			Version:            1,
 		}); err != nil {
 			t.Fatalf("Grant: %v", err)
@@ -406,8 +422,8 @@ func TestP0_ToolsCallRestartDurableSettleAndVoidWithPrometheus(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Account: %v", err)
 		}
-		if acct.SpentMicros != 5000 || acct.HeldMicros != 0 {
-			t.Fatalf("post-restart account = spent:%d held:%d, want spent:5000 held:0", acct.SpentMicros, acct.HeldMicros)
+		if acct.SpentMicros != exaCost || acct.HeldMicros != 0 {
+			t.Fatalf("post-restart account = spent:%d held:%d, want spent:%d held:0", acct.SpentMicros, acct.HeldMicros, exaCost)
 		}
 	})
 
@@ -464,21 +480,33 @@ func TestP0_ToolsCallRestartDurableSettleAndVoidWithPrometheus(t *testing.T) {
 
 	// 3. Clamped platform_loss_micros Prometheus metrics via real tools/call + alert YAML verification
 	t.Run("clamped_platform_loss_emits_metrics_and_matches_alerts", func(t *testing.T) {
+		exaCost := p0ExaCallBilledMicros(t)
+		room := (exaCost * 2) / 5
+		if room <= 0 || room >= exaCost {
+			room = exaCost - 1
+		}
+		if room <= 0 {
+			t.Fatalf("exaCost %d too small to test clamping", exaCost)
+		}
+		granted := exaCost * 2
+		floor := granted - room
+		wantLoss := exaCost - room
+
 		orgLedger := creditsplugin.NewOrgLedger(redisstate.NewManagedCreditStore(redisClient, prefix+"clamp:"))
 		if _, err := orgLedger.Grant(context.Background(), "org-p0-clamp", billing.GrantPush{
-			GrantedTotalMicros: 10_000,
+			GrantedTotalMicros: granted,
 			Version:            1,
 		}); err != nil {
 			t.Fatalf("Grant: %v", err)
 		}
 
-		// While the 5,000-micro tool call is in-flight, advance settled spend floor to 8,000,
-		// leaving only 2,000 micros room and forcing a 3,000-micro clamp at settle.
+		// While the tool call is in-flight, advance settled spend floor so only room
+		// micros remain, forcing a deterministic wantLoss clamp at settle.
 		up, _ := p0MockMCPUpstream(t, func() {
 			_, _ = orgLedger.Grant(context.Background(), "org-p0-clamp", billing.GrantPush{
-				GrantedTotalMicros:      10_000,
+				GrantedTotalMicros:      granted,
 				Version:                 2,
-				SettledSpendFloorMicros: 8_000,
+				SettledSpendFloorMicros: floor,
 			})
 		})
 
@@ -496,8 +524,9 @@ func TestP0_ToolsCallRestartDurableSettleAndVoidWithPrometheus(t *testing.T) {
 		if !strings.Contains(rendered, "agentcc_mcp_credit_clamped_total 1") {
 			t.Fatalf("missing clamped counter in metrics:\n%s", rendered)
 		}
-		if !strings.Contains(rendered, "agentcc_mcp_platform_loss_micros_total 3000") {
-			t.Fatalf("missing platform_loss_micros counter in metrics:\n%s", rendered)
+		wantLossLine := fmt.Sprintf("agentcc_mcp_platform_loss_micros_total %d", wantLoss)
+		if !strings.Contains(rendered, wantLossLine) {
+			t.Fatalf("missing %q in metrics:\n%s", wantLossLine, rendered)
 		}
 
 		// Verify alert rule file parses cleanly and references emitted metrics.
@@ -528,6 +557,8 @@ func TestP0_ToolsCallRestartDurableSettleAndVoidWithPrometheus(t *testing.T) {
 			`agentcc_mcp_credit_settlement_failures_total{op="settle"}`,
 			`agentcc_mcp_credit_settlement_failures_total{op="void"}`,
 			`agentcc_mcp_platform_loss_micros_total`,
+			`agentcc_mcp_credit_settlement_dead_letter_total`,
+			`agentcc_mcp_credit_settlement_corrupt_total`,
 		} {
 			if !strings.Contains(joined, want) {
 				t.Fatalf("alert rules missing %q:\n%s", want, joined)
@@ -542,22 +573,30 @@ func TestP0_ToolsCallMultiReplicaRedisKeyBudgetEnforcement(t *testing.T) {
 	redisClient, prefix := p0TestRedis(t)
 
 	orgLedger := creditsplugin.NewOrgLedger(redisstate.NewManagedCreditStore(redisClient, prefix))
+	exaCostGrant := max(int64(1_000_000), p0ExaCallBilledMicros(t)*20)
 	if _, err := orgLedger.Grant(context.Background(), "org-p0-kl", billing.GrantPush{
-		GrantedTotalMicros: 1_000_000,
+		GrantedTotalMicros: exaCostGrant,
 		Version:            1,
 	}); err != nil {
 		t.Fatalf("Grant: %v", err)
 	}
 
-	// Each fagi.exa search call costs 5,000 micros. A $0.008 (8,000 micros) key
-	// budget allows 1 call (5,000 <= 8,000) and must deny a 2nd concurrent or
-	// sequential call across replicas (5,000 + 5,000 > 8,000).
+	// Derive key budget dynamically from the active fagi.exa/search price card so
+	// it admits exactly 1 call (exaCost <= budgetMicros) and denies a 2nd
+	// concurrent or sequential call across replicas (2*exaCost > budgetMicros).
+	exaCost := p0ExaCallBilledMicros(t)
+	budgetMicros := exaCost + exaCost/2
+	if budgetMicros >= exaCost*2 {
+		budgetMicros = exaCost
+	}
+	budgetUSD := fmt.Sprintf("%.6f", float64(budgetMicros)/1_000_000.0)
+
 	const rawSecret = "fagi-p0-shared-key-budget-secret-123456"
 	keyStoreA := auth.NewKeyStore(config.DefaultConfig().Auth)
 	keyStoreB := auth.NewKeyStore(config.DefaultConfig().Auth)
 	meta := map[string]string{
 		"org_id":              "org-p0-kl",
-		ks.MetaBudgetLimitUSD: "0.008",
+		ks.MetaBudgetLimitUSD: budgetUSD,
 		ks.MetaBudgetPeriod:   ks.PeriodDaily,
 	}
 	sharedSynced := []auth.SyncedKey{{
@@ -620,7 +659,7 @@ func TestP0_ToolsCallMultiReplicaRedisKeyBudgetEnforcement(t *testing.T) {
 	// Sequential call on Replica B must also be denied (5,000 spent + 5,000 > 8,000).
 	wB2 := p0CallTool(repB.srv.MCP(), rawSecret, sidB, toolB, 22)
 	if !strings.Contains(wB2.Body.String(), "budget") {
-		t.Fatalf("Replica B sequential call should deny after Replica A settled 5000/8000, got %d: %s", wB2.Code, wB2.Body.String())
+		t.Fatalf("Replica B sequential call should deny after Replica A settled %d/%d, got %d: %s", exaCost, budgetMicros, wB2.Code, wB2.Body.String())
 	}
 	if got := upstreamCalls.Load(); got != 1 {
 		t.Fatalf("expected total upstream calls=1, got %d", got)
@@ -702,4 +741,729 @@ func TestP0_ToolsCallMultiReplicaRedisKeyBudgetEnforcement(t *testing.T) {
 	if err != nil || !ok3 || cur3 != 5000 {
 		t.Fatalf("post-expiry Reserve = ok:%v cur:%d err:%v, want true/5000/nil", ok3, cur3, err)
 	}
+}
+
+type p0FaultyPendingStore struct {
+	inner     *redisstate.MCPPendingSettlementStore
+	failReads atomic.Int32
+	failSaves atomic.Int32
+}
+
+func (s *p0FaultyPendingStore) Save(ctx context.Context, field string, payload []byte) error {
+	if rem := s.failSaves.Load(); rem > 0 && s.failSaves.CompareAndSwap(rem, rem-1) {
+		return errors.New("simulated pending Save failure")
+	}
+	return s.inner.Save(ctx, field, payload)
+}
+
+func (s *p0FaultyPendingStore) Len(ctx context.Context) (int64, error) {
+	if rem := s.failReads.Load(); rem > 0 {
+		return 0, errors.New("simulated pending HLEN failure")
+	}
+	return s.inner.Len(ctx)
+}
+
+func (s *p0FaultyPendingStore) All(ctx context.Context) (map[string]string, error) {
+	if rem := s.failReads.Load(); rem > 0 {
+		s.failReads.Add(-1)
+		return nil, errors.New("simulated pending HGETALL failure")
+	}
+	return s.inner.All(ctx)
+}
+
+func (s *p0FaultyPendingStore) Delete(ctx context.Context, field string) error {
+	return s.inner.Delete(ctx, field)
+}
+
+func (s *p0FaultyPendingStore) DeadLetter(ctx context.Context, field string, payload []byte) error {
+	return s.inner.DeadLetter(ctx, field, payload)
+}
+
+func p0WaitLoopsStopped(t *testing.T, holder *mcpOrgCreditsHolder) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		holder.pendingMu.Lock()
+		active := holder.retryActive || holder.sweepActive
+		holder.pendingMu.Unlock()
+		if !active {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatal("timed out waiting for retryLoop/sweepLoop to exit after ctx cancel")
+}
+
+func TestP0_DurablePendingSurvivesUnreadableStoreAndCrossReplicaSweep(t *testing.T) {
+	redisClient, prefix := p0TestRedis(t)
+
+	t.Run("unreadable_store_keeps_retry_loop_alive_and_replays", func(t *testing.T) {
+		baseStore := redisstate.NewManagedCreditStore(redisClient, prefix+"unread:")
+		orgLedger := creditsplugin.NewOrgLedger(baseStore)
+		if _, err := orgLedger.Grant(context.Background(), "org-unread", billing.GrantPush{
+			GrantedTotalMicros: 100_000,
+			Version:            1,
+		}); err != nil {
+			t.Fatalf("Grant: %v", err)
+		}
+		hold, denial := (&mcpOrgCreditsHolder{ledger: orgLedger, holdTTL: time.Minute}).Hold(&mcp.CallContext{
+			RequestID:  "req-unread-1",
+			ToolCallID: "hold-unread-1",
+			Principal:  mcp.Principal{OrgID: "org-unread", KeyID: "k1"},
+			Upstream:   mcp.UpstreamRef{ServerID: "fagi.exa", Managed: true},
+			Tool:       mcp.ToolRef{UpstreamName: "search"},
+		}, 4000)
+		if denial != nil || hold == nil {
+			t.Fatalf("Hold failed: %+v", denial)
+		}
+
+		// Persist durable pending entry into Redis directly (simulating prior replica crash).
+		realPending := redisstate.NewMCPPendingSettlementStore(redisClient, prefix+"unread:")
+		rec := billing.Settlement{
+			Kind:           billing.KindSpend,
+			RequestID:      "req-unread-1",
+			IdempotencyKey: "hold-unread-1",
+			OrgID:          "org-unread",
+			APIKeyID:       "k1",
+			BilledMicros:   4000,
+			UpstreamMicros: 4000,
+			HoldMicros:     4000,
+			Provider:       "fagi.exa",
+			Model:          "search",
+			CostSource:     "price_card",
+			ChargeState:    "priced",
+			Product:        "tool",
+			Dimension:      "mcp_managed_calls",
+			Quantity:       "1",
+			Unit:           "call",
+			TsMs:           time.Now().UnixMilli(),
+		}
+		raw, err := json.Marshal(durableMCPSettlement{
+			OrgID:         "org-unread",
+			HoldID:        "hold-unread-1",
+			Rec:           rec,
+			FirstSeenAtMs: time.Now().UnixMilli(),
+		})
+		if err != nil {
+			t.Fatalf("Marshal: %v", err)
+		}
+		if err := realPending.Save(context.Background(), pendingSettlementField("org-unread", "hold-unread-1"), raw); err != nil {
+			t.Fatalf("Save: %v", err)
+		}
+
+		// Store is unreadable for startup + first retry tick, then becomes readable.
+		faulty := &p0FaultyPendingStore{inner: realPending}
+		faulty.failReads.Store(2)
+
+		ctx, cancel := context.WithCancel(context.Background())
+		holder := &mcpOrgCreditsHolder{
+			ledger:        orgLedger,
+			holdTTL:       time.Minute,
+			pendingStore:  faulty,
+			retryInterval: 15 * time.Millisecond,
+			sweepInterval: time.Hour,
+		}
+		t.Cleanup(func() {
+			cancel()
+			p0WaitLoopsStopped(t, holder)
+		})
+
+		// While unreadable, PendingCount must report -1 (unknown), never 0.
+		if got := holder.PendingCount(); got != -1 {
+			t.Fatalf("PendingCount while store unreadable = %d, want -1", got)
+		}
+
+		// startPendingReplay must NOT return early on unreadable store; it keeps retryLoop alive.
+		holder.startPendingReplay(ctx)
+
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			if holder.PendingCount() == 0 {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		if got := holder.PendingCount(); got != 0 {
+			t.Fatalf("PendingCount after store recovered = %d, want 0", got)
+		}
+		acct, err := orgLedger.Account(context.Background(), "org-unread")
+		if err != nil {
+			t.Fatalf("Account: %v", err)
+		}
+		if acct.SpentMicros != 4000 || acct.HeldMicros != 0 {
+			t.Fatalf("account after recovery = spent:%d held:%d, want spent:4000 held:0", acct.SpentMicros, acct.HeldMicros)
+		}
+	})
+
+	t.Run("open_circuit_breaker_at_startup_does_not_strand_entries", func(t *testing.T) {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatalf("net.Listen: %v", err)
+		}
+		closedAddr := ln.Addr().String()
+		_ = ln.Close()
+
+		openClient, connected, err := redisstate.NewResilientClient(redisstate.Config{
+			Address: closedAddr,
+			Timeout: 50 * time.Millisecond,
+		})
+		if err != nil || connected {
+			t.Fatalf("expected resilient client with open breaker, connected=%v err=%v", connected, err)
+		}
+		t.Cleanup(func() { _ = openClient.Close() })
+
+		ctx, cancel := context.WithCancel(context.Background())
+		holder := &mcpOrgCreditsHolder{
+			ledger:        creditsplugin.NewOrgLedger(billing.NewMemoryLedger()),
+			pendingStore:  redisstate.NewMCPPendingSettlementStore(openClient, prefix+"openbreaker:"),
+			retryInterval: 20 * time.Millisecond,
+			sweepInterval: 20 * time.Millisecond,
+		}
+		t.Cleanup(func() {
+			cancel()
+			p0WaitLoopsStopped(t, holder)
+		})
+
+		if got := holder.PendingCount(); got != -1 {
+			t.Fatalf("PendingCount with open circuit breaker = %d, want -1", got)
+		}
+		holder.startPendingReplay(ctx)
+		holder.pendingMu.Lock()
+		retryStarted := holder.retryActive
+		sweepStarted := holder.sweepActive
+		holder.pendingMu.Unlock()
+		if !retryStarted || !sweepStarted {
+			t.Fatalf("expected retryActive && sweepActive on open breaker startup, got retry=%v sweep=%v", retryStarted, sweepStarted)
+		}
+	})
+
+	t.Run("cross_replica_periodic_sweep_replays_without_local_failure", func(t *testing.T) {
+		baseStore := redisstate.NewManagedCreditStore(redisClient, prefix+"sweep:")
+		orgLedger := creditsplugin.NewOrgLedger(baseStore)
+		if _, err := orgLedger.Grant(context.Background(), "org-sweep", billing.GrantPush{
+			GrantedTotalMicros: 100_000,
+			Version:            1,
+		}); err != nil {
+			t.Fatalf("Grant: %v", err)
+		}
+		hold, denial := (&mcpOrgCreditsHolder{ledger: orgLedger, holdTTL: time.Minute}).Hold(&mcp.CallContext{
+			RequestID:  "req-sweep-1",
+			ToolCallID: "hold-sweep-1",
+			Principal:  mcp.Principal{OrgID: "org-sweep", KeyID: "k1"},
+			Upstream:   mcp.UpstreamRef{ServerID: "fagi.exa", Managed: true},
+			Tool:       mcp.ToolRef{UpstreamName: "search"},
+		}, 6000)
+		if denial != nil || hold == nil {
+			t.Fatalf("Hold failed: %+v", denial)
+		}
+
+		// Replica B boots cleanly when Redis pending hash is empty (no local failures).
+		repBStore := redisstate.NewMCPPendingSettlementStore(redisClient, prefix+"sweep:")
+		ctx, cancel := context.WithCancel(context.Background())
+		repB := &mcpOrgCreditsHolder{
+			ledger:        orgLedger,
+			holdTTL:       time.Minute,
+			pendingStore:  repBStore,
+			retryInterval: 15 * time.Millisecond,
+			sweepInterval: 15 * time.Millisecond,
+		}
+		t.Cleanup(func() {
+			cancel()
+			p0WaitLoopsStopped(t, repB)
+		})
+		repB.startPendingReplay(ctx)
+
+		// Later, Replica A persists an entry directly to Redis and disappears without replaying.
+		raw, err := json.Marshal(durableMCPSettlement{
+			OrgID:  "org-sweep",
+			HoldID: "hold-sweep-1",
+			Rec: billing.Settlement{
+				Kind:           billing.KindSpend,
+				RequestID:      "req-sweep-1",
+				IdempotencyKey: "hold-sweep-1",
+				OrgID:          "org-sweep",
+				APIKeyID:       "k1",
+				BilledMicros:   6000,
+				UpstreamMicros: 6000,
+				HoldMicros:     6000,
+				Provider:       "fagi.exa",
+				Model:          "search",
+				CostSource:     "price_card",
+				ChargeState:    "priced",
+				Product:        "tool",
+				Dimension:      "mcp_managed_calls",
+				Quantity:       "1",
+				Unit:           "call",
+				TsMs:           time.Now().UnixMilli(),
+			},
+			FirstSeenAtMs: time.Now().UnixMilli(),
+		})
+		if err != nil {
+			t.Fatalf("Marshal: %v", err)
+		}
+		if err := repBStore.Save(context.Background(), pendingSettlementField("org-sweep", "hold-sweep-1"), raw); err != nil {
+			t.Fatalf("Save: %v", err)
+		}
+
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			if repB.PendingCount() == 0 {
+				acct, err := orgLedger.Account(context.Background(), "org-sweep")
+				if err == nil && acct.SpentMicros == 6000 && acct.HeldMicros == 0 {
+					return
+				}
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		acct, _ := orgLedger.Account(context.Background(), "org-sweep")
+		t.Fatalf("Replica B periodic sweep did not replay entry: pending=%d acct=%+v", repB.PendingCount(), acct)
+	})
+}
+
+type p0CountingLedger struct {
+	billing.Ledger
+	failSettle atomic.Bool
+	settleHits atomic.Int32
+}
+
+func (l *p0CountingLedger) Settle(ctx context.Context, org, holdID string, rec billing.Settlement) (billing.SettleResult, error) {
+	l.settleHits.Add(1)
+	if l.failSettle.Load() {
+		return billing.SettleResult{}, errors.New("permanent simulated ledger error")
+	}
+	return l.Ledger.Settle(ctx, org, holdID, rec)
+}
+
+func TestP0_BoundedRetriesBackoffAgeLimitAndDeadLetter(t *testing.T) {
+	redisClient, prefix := p0TestRedis(t)
+
+	t.Run("exponential_backoff_and_max_attempts_dead_letter", func(t *testing.T) {
+		counting := &p0CountingLedger{Ledger: redisstate.NewManagedCreditStore(redisClient, prefix+"dlq:")}
+		counting.failSettle.Store(true)
+		orgLedger := creditsplugin.NewOrgLedger(counting)
+		if _, err := orgLedger.Grant(context.Background(), "org-dlq", billing.GrantPush{
+			GrantedTotalMicros: 100_000,
+			Version:            1,
+		}); err != nil {
+			t.Fatalf("Grant: %v", err)
+		}
+
+		var mu sync.Mutex
+		now := time.Unix(1_700_000_000, 0)
+		nowFn := func() time.Time {
+			mu.Lock()
+			defer mu.Unlock()
+			return now
+		}
+		advance := func(d time.Duration) {
+			mu.Lock()
+			now = now.Add(d)
+			mu.Unlock()
+		}
+
+		pendingStore := redisstate.NewMCPPendingSettlementStore(redisClient, prefix+"dlq:")
+		metricsReg := metrics.NewRegistry()
+		ctx, cancel := context.WithCancel(context.Background())
+		holder := &mcpOrgCreditsHolder{
+			ledger:           orgLedger,
+			holdTTL:          time.Minute,
+			pendingStore:     pendingStore,
+			metrics:          metricsReg,
+			ctx:              ctx,
+			retryInterval:    time.Hour,
+			sweepInterval:    time.Hour,
+			retryBackoffBase: 100 * time.Millisecond,
+			retryBackoffMax:  500 * time.Millisecond,
+			maxRetryAttempts: 3,
+			nowFn:            nowFn,
+		}
+		t.Cleanup(func() {
+			cancel()
+			p0WaitLoopsStopped(t, holder)
+		})
+
+		hold, denial := holder.Hold(&mcp.CallContext{
+			RequestID:  "req-dlq-1",
+			ToolCallID: "hold-dlq-1",
+			Principal:  mcp.Principal{OrgID: "org-dlq", KeyID: "k1"},
+			Upstream:   mcp.UpstreamRef{ServerID: "fagi.exa", Managed: true},
+			Tool:       mcp.ToolRef{UpstreamName: "search"},
+		}, 5000)
+		if denial != nil || hold == nil {
+			t.Fatalf("Hold failed: %+v", denial)
+		}
+		hold.Settle(5000) // initial attempt fails (settleHits=1) -> queued in Redis with attempts=0
+
+		if got := counting.settleHits.Load(); got != 1 {
+			t.Fatalf("initial settleHits = %d, want 1", got)
+		}
+
+		// Retry attempt 1 (eligible immediately) -> fails -> next backoff 100ms.
+		if rem := holder.FlushPending(context.Background()); rem != 1 {
+			t.Fatalf("FlushPending #1 = %d, want 1", rem)
+		}
+		if got := counting.settleHits.Load(); got != 2 {
+			t.Fatalf("settleHits after retry #1 = %d, want 2", got)
+		}
+
+		// Inside 100ms backoff window: FlushPending must skip replay!
+		advance(50 * time.Millisecond)
+		if rem := holder.FlushPending(context.Background()); rem != 1 {
+			t.Fatalf("FlushPending inside backoff = %d, want 1", rem)
+		}
+		if got := counting.settleHits.Load(); got != 2 {
+			t.Fatalf("settleHits during backoff = %d, want 2 (must not replay early)", got)
+		}
+
+		// Past 100ms backoff: Retry attempt 2 -> fails -> next backoff 200ms.
+		advance(60 * time.Millisecond)
+		if rem := holder.FlushPending(context.Background()); rem != 1 {
+			t.Fatalf("FlushPending #2 = %d, want 1", rem)
+		}
+		if got := counting.settleHits.Load(); got != 3 {
+			t.Fatalf("settleHits after retry #2 = %d, want 3", got)
+		}
+
+		// Inside 200ms backoff window: skipped!
+		advance(100 * time.Millisecond)
+		if rem := holder.FlushPending(context.Background()); rem != 1 {
+			t.Fatalf("FlushPending inside 2nd backoff = %d, want 1", rem)
+		}
+		if got := counting.settleHits.Load(); got != 3 {
+			t.Fatalf("settleHits during 2nd backoff = %d, want 3", got)
+		}
+
+		// Past 200ms backoff: Retry attempt 3 hits maxRetryAttempts=3 -> moved to dead-letter!
+		advance(110 * time.Millisecond)
+		if rem := holder.FlushPending(context.Background()); rem != 0 {
+			t.Fatalf("FlushPending #3 after dead-letter = %d, want 0", rem)
+		}
+		if got := counting.settleHits.Load(); got != 4 {
+			t.Fatalf("settleHits after retry #3 = %d, want 4", got)
+		}
+
+		// Subsequent flushes never touch the ledger again.
+		advance(10 * time.Second)
+		if rem := holder.FlushPending(context.Background()); rem != 0 {
+			t.Fatalf("FlushPending after dead-letter = %d, want 0", rem)
+		}
+		if got := counting.settleHits.Load(); got != 4 {
+			t.Fatalf("settleHits after dead-letter = %d, want 4", got)
+		}
+
+		dls, err := pendingStore.DeadLetters(context.Background())
+		if err != nil || len(dls) != 1 {
+			t.Fatalf("DeadLetters = (%+v, %v), want 1 entry", dls, err)
+		}
+		var dl deadLetterMCPSettlement
+		if err := json.Unmarshal([]byte(dls[pendingSettlementField("org-dlq", "hold-dlq-1")]), &dl); err != nil {
+			t.Fatalf("unmarshal dead-letter: %v", err)
+		}
+		if dl.Reason != "max_attempts" || dl.Attempts != 3 || dl.OrgID != "org-dlq" || dl.HoldID != "hold-dlq-1" {
+			t.Fatalf("unexpected dead-letter payload: %+v", dl)
+		}
+		rendered := metricsReg.Render()
+		if !strings.Contains(rendered, `agentcc_mcp_credit_settlement_dead_letter_total{op="settle",reason="max_attempts"} 1`) {
+			t.Fatalf("missing dead_letter metric:\n%s", rendered)
+		}
+	})
+
+	t.Run("age_bound_strictly_below_settled_marker_ttl_prevents_double_charge", func(t *testing.T) {
+		if defaultMCPSettlementMaxAge >= billing.SettledMarkerTTL {
+			t.Fatalf("defaultMCPSettlementMaxAge (%v) must be strictly below billing.SettledMarkerTTL (%v)", defaultMCPSettlementMaxAge, billing.SettledMarkerTTL)
+		}
+		clampedHolder := &mcpOrgCreditsHolder{maxRetryAge: 30 * 24 * time.Hour}
+		if got := clampedHolder.effectiveMaxAge(); got >= billing.SettledMarkerTTL {
+			t.Fatalf("effectiveMaxAge (%v) must stay strictly below SettledMarkerTTL (%v)", got, billing.SettledMarkerTTL)
+		}
+
+		counting := &p0CountingLedger{Ledger: redisstate.NewManagedCreditStore(redisClient, prefix+"age:")}
+		orgLedger := creditsplugin.NewOrgLedger(counting)
+		if _, err := orgLedger.Grant(context.Background(), "org-age", billing.GrantPush{
+			GrantedTotalMicros: 100_000,
+			Version:            1,
+		}); err != nil {
+			t.Fatalf("Grant: %v", err)
+		}
+
+		// Persist an entry whose first_seen_at_ms is already past defaultMCPSettlementMaxAge
+		// (still well under the 7-day SettledMarkerTTL). FlushPending must move it to
+		// dead-letter WITHOUT invoking Settle on the ledger (preventing double-charge
+		// if an earlier lost-reply settle already ran).
+		t0 := time.Unix(1_700_000_000, 0)
+		now := t0.Add(defaultMCPSettlementMaxAge + time.Minute)
+		pendingStore := redisstate.NewMCPPendingSettlementStore(redisClient, prefix+"age:")
+		raw, err := json.Marshal(durableMCPSettlement{
+			OrgID:         "org-age",
+			HoldID:        "hold-age-1",
+			FirstSeenAtMs: t0.UnixMilli(),
+			Attempts:      1,
+			Rec: billing.Settlement{
+				Kind:           billing.KindSpend,
+				RequestID:      "req-age-1",
+				IdempotencyKey: "hold-age-1",
+				OrgID:          "org-age",
+				BilledMicros:   5000,
+				Provider:       "fagi.exa",
+				Model:          "search",
+				Product:        "tool",
+				TsMs:           t0.UnixMilli(),
+			},
+		})
+		if err != nil {
+			t.Fatalf("Marshal: %v", err)
+		}
+		if err := pendingStore.Save(context.Background(), pendingSettlementField("org-age", "hold-age-1"), raw); err != nil {
+			t.Fatalf("Save: %v", err)
+		}
+
+		metricsReg := metrics.NewRegistry()
+		holder := &mcpOrgCreditsHolder{
+			ledger:       orgLedger,
+			pendingStore: pendingStore,
+			metrics:      metricsReg,
+			nowFn:        func() time.Time { return now },
+		}
+		if rem := holder.FlushPending(context.Background()); rem != 0 {
+			t.Fatalf("FlushPending after maxAge = %d, want 0", rem)
+		}
+		if got := counting.settleHits.Load(); got != 0 {
+			t.Fatalf("expected 0 ledger Settle calls once maxAge exceeded, got %d", got)
+		}
+		dls, err := pendingStore.DeadLetters(context.Background())
+		if err != nil || len(dls) != 1 {
+			t.Fatalf("DeadLetters = (%+v, %v), want 1 entry", dls, err)
+		}
+		var dl deadLetterMCPSettlement
+		if err := json.Unmarshal([]byte(dls[pendingSettlementField("org-age", "hold-age-1")]), &dl); err != nil {
+			t.Fatalf("unmarshal dead-letter: %v", err)
+		}
+		if dl.Reason != "max_age" {
+			t.Fatalf("dead-letter reason = %q, want max_age", dl.Reason)
+		}
+		if !strings.Contains(metricsReg.Render(), `agentcc_mcp_credit_settlement_dead_letter_total{op="settle",reason="max_age"} 1`) {
+			t.Fatalf("missing max_age dead_letter metric:\n%s", metricsReg.Render())
+		}
+	})
+}
+
+type p0TimeoutAfterReserveStore struct {
+	inner     *redisstate.MCPKeyInFlightStore
+	calls     atomic.Int32
+	failFirst atomic.Bool
+}
+
+func (s *p0TimeoutAfterReserveStore) Reserve(
+	ctx context.Context,
+	orgID, keyID, holdID string,
+	micros, room int64,
+	ttl time.Duration,
+	now time.Time,
+) (bool, int64, error) {
+	s.calls.Add(1)
+	if s.failFirst.CompareAndSwap(true, false) {
+		// Simulate the Redis Lua script succeeding before the client hit a timeout.
+		_, _, _ = s.inner.Reserve(context.Background(), orgID, keyID, holdID, micros, room, ttl, now)
+		return false, 0, context.DeadlineExceeded
+	}
+	return s.inner.Reserve(ctx, orgID, keyID, holdID, micros, room, ttl, now)
+}
+
+func (s *p0TimeoutAfterReserveStore) Release(ctx context.Context, orgID, keyID, holdID string) error {
+	return s.inner.Release(ctx, orgID, keyID, holdID)
+}
+
+func TestP0_BillingHolderPolishFixes(t *testing.T) {
+	redisClient, prefix := p0TestRedis(t)
+
+	t.Run("prod_order_sets_holder_ctx_and_cancels_loops", func(t *testing.T) {
+		t.Setenv("AGENTCC_MCP_STATE_KEYS", mcpTestStateKey)
+		cfg := config.DefaultConfig()
+		cfg.MCP.Enabled = true
+		cfg.MCP.StateKeys = []string{mcpTestStateKey}
+		cfg.Managed.RequireRedis = false
+
+		orgLedger := creditsplugin.NewOrgLedger(billing.NewMemoryLedger())
+		keyStore := auth.NewKeyStore(cfg.Auth)
+		srv := newWiringServer(t, true)
+		metricsReg := metrics.NewRegistry()
+
+		// Exactly match main.go:501 (d.ctx == nil during runWiring) then main.go:696 (d.ctx set before startServerWiring).
+		d := &wiringDeps{
+			cfg:           cfg,
+			redis:         redisClient,
+			stateRedis:    redisClient,
+			keyStore:      keyStore,
+			keyScopeSpend: ks.NewSpend(redisstate.NewBudgetStore(redisClient, prefix+"ctxorder:")),
+			orgLedger:     orgLedger,
+			server:        srv,
+		}
+		if err := runMCPWiring(d, mcpWiringOrder); err != nil {
+			t.Fatalf("runMCPWiring: %v", err)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		d.metrics = metricsReg
+		d.ctx = ctx
+		if err := d.startServerWiring(); err != nil {
+			t.Fatalf("startServerWiring: %v", err)
+		}
+		holder, _ := srv.MCP().Deps().Credits.(*mcpOrgCreditsHolder)
+		if holder == nil {
+			t.Fatal("expected *mcpOrgCreditsHolder")
+		}
+		if gotCtx := holder.baseContext(); gotCtx != ctx {
+			t.Fatalf("holder ctx was not updated from d.ctx in afterServer")
+		}
+		holder.pendingMu.Lock()
+		sweepRunning := holder.sweepActive
+		holder.pendingMu.Unlock()
+		if !sweepRunning {
+			t.Fatalf("expected sweepActive == true after startPendingReplay")
+		}
+		cancel()
+		p0WaitLoopsStopped(t, holder)
+	})
+
+	t.Run("promote_in_memory_to_redis_counts_single_failure_per_tick", func(t *testing.T) {
+		flaky := &p0FlakyLedger{Ledger: redisstate.NewManagedCreditStore(redisClient, prefix+"promote:")}
+		flaky.failSettle.Store(true)
+		orgLedger := creditsplugin.NewOrgLedger(flaky)
+		if _, err := orgLedger.Grant(context.Background(), "org-promote", billing.GrantPush{
+			GrantedTotalMicros: 100_000,
+			Version:            1,
+		}); err != nil {
+			t.Fatalf("Grant: %v", err)
+		}
+
+		faulty := &p0FaultyPendingStore{inner: redisstate.NewMCPPendingSettlementStore(redisClient, prefix+"promote:")}
+		faulty.failSaves.Store(1) // initial enqueuePending falls back to in-memory
+
+		metricsReg := metrics.NewRegistry()
+		ctx, cancel := context.WithCancel(context.Background())
+		holder := &mcpOrgCreditsHolder{
+			ledger:        orgLedger,
+			holdTTL:       time.Minute,
+			pendingStore:  faulty,
+			metrics:       metricsReg,
+			ctx:           ctx,
+			retryInterval: time.Hour,
+			sweepInterval: time.Hour,
+		}
+		t.Cleanup(func() {
+			cancel()
+			p0WaitLoopsStopped(t, holder)
+		})
+
+		hold, denial := holder.Hold(&mcp.CallContext{
+			RequestID:  "req-promote-1",
+			ToolCallID: "hold-promote-1",
+			Principal:  mcp.Principal{OrgID: "org-promote", KeyID: "k1"},
+			Upstream:   mcp.UpstreamRef{ServerID: "fagi.exa", Managed: true},
+			Tool:       mcp.ToolRef{UpstreamName: "search"},
+		}, 5000)
+		if denial != nil || hold == nil {
+			t.Fatalf("Hold failed: %+v", denial)
+		}
+		hold.Settle(5000)
+
+		holder.pendingMu.Lock()
+		memLen := len(holder.pending)
+		holder.pendingMu.Unlock()
+		if memLen != 1 {
+			t.Fatalf("expected 1 item in in-memory fallback, got %d", memLen)
+		}
+
+		// Now Redis Save works while ledger still fails: FlushPending promotes to Redis
+		// and must record ONLY 1 retry failure for this tick (not 2).
+		if rem := holder.FlushPending(context.Background()); rem != 1 {
+			t.Fatalf("FlushPending = %d, want 1", rem)
+		}
+		rendered := metricsReg.Render()
+		if !strings.Contains(rendered, `agentcc_mcp_credit_settlement_failures_total{op="settle",phase="retry"} 1`) {
+			t.Fatalf("expected exactly 1 retry failure on promote, got:\n%s", rendered)
+		}
+		entries, err := faulty.inner.All(context.Background())
+		if err != nil || len(entries) != 1 {
+			t.Fatalf("promoted entries = (%+v, %v), want 1", entries, err)
+		}
+		var rec durableMCPSettlement
+		if err := json.Unmarshal([]byte(entries[pendingSettlementField("org-promote", "hold-promote-1")]), &rec); err != nil {
+			t.Fatalf("unmarshal promoted: %v", err)
+		}
+		if rec.Attempts != 1 {
+			t.Fatalf("promoted Attempts = %d, want 1", rec.Attempts)
+		}
+	})
+
+	t.Run("corrupt_durable_entry_emits_metric_and_quarantines", func(t *testing.T) {
+		store := redisstate.NewMCPPendingSettlementStore(redisClient, prefix+"corrupt:")
+		if err := store.Save(context.Background(), "org-corrupt\x00hold-bad", []byte("{not-json")); err != nil {
+			t.Fatalf("Save corrupt: %v", err)
+		}
+		metricsReg := metrics.NewRegistry()
+		holder := &mcpOrgCreditsHolder{
+			ledger:       creditsplugin.NewOrgLedger(billing.NewMemoryLedger()),
+			pendingStore: store,
+			metrics:      metricsReg,
+		}
+		if rem := holder.FlushPending(context.Background()); rem != 0 {
+			t.Fatalf("FlushPending after corrupt quarantine = %d, want 0", rem)
+		}
+		rendered := metricsReg.Render()
+		if !strings.Contains(rendered, "agentcc_mcp_credit_settlement_corrupt_total 1") {
+			t.Fatalf("missing corrupt metric:\n%s", rendered)
+		}
+		dls, err := store.DeadLetters(context.Background())
+		if err != nil || len(dls) != 1 || !strings.Contains(dls["org-corrupt\x00hold-bad"], "{not-json") {
+			t.Fatalf("expected raw corrupt entry quarantined in dead-letter, got (%+v, %v)", dls, err)
+		}
+	})
+
+	t.Run("key_limits_reserve_error_releases_hold_cleanly", func(t *testing.T) {
+		keyStore := auth.NewKeyStore(config.DefaultConfig().Auth)
+		const secret = "fagi-polish-kl-release-secret-123456"
+		synced := []auth.SyncedKey{{
+			ID:        "key-polish-rel",
+			Name:      "polish-rel",
+			Owner:     "user-1",
+			KeyHash:   auth.HashKey(secret),
+			KeyPrefix: "fagi-pol...",
+			Metadata: map[string]string{
+				"org_id":              "org-kl-rel",
+				ks.MetaBudgetLimitUSD: "0.008",
+				ks.MetaBudgetPeriod:   ks.PeriodDaily,
+			},
+		}}
+		if added := keyStore.LoadFromHashes(synced); added != 1 {
+			t.Fatalf("LoadFromHashes added %d", added)
+		}
+
+		realInFlight := redisstate.NewMCPKeyInFlightStore(redisClient, prefix+"klrel:")
+		flakyInFlight := &p0TimeoutAfterReserveStore{inner: realInFlight}
+		flakyInFlight.failFirst.Store(true)
+
+		holder := &mcpKeyLimitsHolder{
+			keys:          keyStore,
+			spend:         ks.NewSpend(redisstate.NewBudgetStore(redisClient, prefix+"klrel:budget:")),
+			inFlightStore: flakyInFlight,
+			holdTTL:       time.Minute,
+			inFlight:      make(map[string]int64),
+		}
+
+		cc := &mcp.CallContext{
+			RequestID:  "req-kl-rel-1",
+			ToolCallID: "tc-kl-rel-1",
+			Principal:  mcp.Principal{Kind: mcp.PrincipalKey, OrgID: "org-kl-rel", KeyID: "key-polish-rel"},
+		}
+		if _, d := holder.Hold(cc, 5000); d == nil || d.HTTPStatus != http.StatusServiceUnavailable {
+			t.Fatalf("expected 503 denial on Reserve error, got %+v", d)
+		}
+		// Because Reserve error called Release cleanly, the entire 8,000 budget is still free
+		// and a second 5,000 call succeeds immediately instead of waiting for TTL.
+		hold2, d2 := holder.Hold(cc, 5000)
+		if d2 != nil || hold2 == nil {
+			t.Fatalf("second Hold after Reserve-error Release failed (hold leaked!): %+v", d2)
+		}
+		hold2.Void()
+	})
 }
