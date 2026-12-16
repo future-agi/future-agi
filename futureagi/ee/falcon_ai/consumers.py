@@ -1629,6 +1629,7 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                 raise asyncio.CancelledError
 
             await bill_once(result)
+            await self._stop_run_unless_allowed()
             if title := pending_updates.get("title"):
                 await buffered_send(
                     {"type": "title_generated", "data": {"title": title}}

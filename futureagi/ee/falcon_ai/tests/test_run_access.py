@@ -1249,7 +1249,6 @@ def test_late_chat_refusal_emits_one_turn_event(organization, workspace):
         await sync_to_async(_end_access)(
             "workspace_access_removed", member, organization, workspace
         )
-        await consumer._ensure_workspace()
 
     consumer._emit_turn_usage = after_billing
     with (
