@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "site24x7"
-version: "1.0.0"
+version: "1.0.1"
 name: "Site24x7"
 description: "Manage Site24x7 infrastructure monitors, threshold profiles, maintenance windows, and IT automation."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://www.site24x7.com/help/api/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://www.site24x7.com/help/api/"
