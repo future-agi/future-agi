@@ -55,6 +55,7 @@ import TopicConversations from "./TopicConversations";
 import TopicFacts, { headerChips } from "./TopicFacts";
 import TopicMenu from "./TopicMenu";
 import { runTopicEdit, undoTopicChange } from "./topicEdits";
+import { checkQuestion } from "../topicHandoffs";
 
 const row = {
   direction: "row",
@@ -992,12 +993,18 @@ function ScopedTopic({ cohort, filters, start, end }) {
     href: path(topic.id),
     from: `From topic: ${topic.name}`,
   };
+  // Written from the topic's reported cause when Topics found one, as the
+  // topic's other hand-offs write it; else whether its requests resolved.
+  const cause = cohort ? "" : String(topic.root_cause?.text || "").trim();
   const askQuestions = [
     {
       answerType: "yes_no",
-      question: `Was the request for “${topic.name}” resolved?`,
+      question: cause
+        ? checkQuestion({ name: topic.name, insight: { root_cause: cause } })
+        : `Was the request for “${topic.name}” resolved?`,
     },
   ];
+  const writtenFrom = cause ? "root_cause" : "resolution";
   const handoff = async (ask) => {
     if (busy) return;
     setError(null);
@@ -1025,6 +1032,7 @@ function ScopedTopic({ cohort, filters, start, end }) {
             source: "Topics",
             back: backToTopic,
             questions: askQuestions,
+            writtenFrom,
           },
           { target: "hub" },
         ),
@@ -1073,7 +1081,7 @@ function ScopedTopic({ cohort, filters, start, end }) {
         ask
           ? askLink(
               projectId,
-              { ...base, questions: askQuestions },
+              { ...base, questions: askQuestions, writtenFrom },
               { target: "hub" },
             )
           : insightsReportLink(

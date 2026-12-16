@@ -623,6 +623,31 @@ describe("live topic page header", () => {
     });
     expect(seed).not.toHaveProperty("population");
     expect(seed).not.toHaveProperty("ids");
+    expect(seed.writtenFrom).toBe("resolution");
+  });
+
+  it("writes Ask's question from the topic's reported cause", async () => {
+    clockAt(JUST_AFTER);
+    h.detail.mockReturnValue({
+      data: detail({
+        topic: {
+          root_cause: { text: "The agent says a refund is done too early." },
+        },
+      }),
+    });
+    mount({ start: START_7D });
+    openMenu();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Ask about it" }));
+    await waitFor(() => expect(pathname()).toBe("/dashboard/insights/p1/ask"));
+    const seed = readHandoff(search().get("seed"));
+    expect(seed.writtenFrom).toBe("root_cause");
+    expect(seed.questions).toEqual([
+      {
+        answerType: "yes_no",
+        question:
+          "Does this session show the cause found for “Refund status”? The agent says a refund is done too early.",
+      },
+    ]);
   });
 
   // A 30-day range ending now goes as "30D". Any other range goes as its

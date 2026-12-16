@@ -743,6 +743,20 @@ describe("a hub Ask handed over from a topic", () => {
     expect(screen.getByText("From topic: Refund status")).toBeInTheDocument();
     const link = screen.getByRole("link", { name: "Back to topic" });
     expect(link).toHaveAttribute("href", TOPIC_PAGE);
+    expect(screen.queryByLabelText("How the question was written")).toBeNull();
+  });
+
+  it("says in its ⓘ that the question was written from the root cause", async () => {
+    render(
+      wrapper()(composer({ seed: { ...seed, writtenFrom: "root_cause" } })),
+    );
+    await askButton();
+    fireEvent.mouseOver(
+      screen.getByLabelText("How the question was written"),
+    );
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "The question was written from this topic’s root cause. Edit it freely.",
+    );
   });
 
   it("offers no way back that leaves the app", async () => {
@@ -988,6 +1002,52 @@ describe("the hub composer's size choices", () => {
     expect(every).toHaveAccessibleName(/^All 20,000/);
     expect(screen.queryByTestId("choice-cost")).toBeNull();
   });
+
+  it("asks to read every row past the cap in a drawer, offering 1,000", async () => {
+    fakes.estimate.mockResolvedValue(BIG);
+    const onAsk = vi.fn();
+    render(wrapper()(composer({ initialQuestions: WRITTEN, onAsk })));
+    const [every] = await radios();
+    fireEvent.click(every);
+    fireEvent.click(await askButton());
+    const drawer = await screen.findByRole("dialog", {
+      name: "Read all 20,000 sessions?",
+    });
+    expect(
+      within(drawer).getByText("Above the 5,000-row cap for one question"),
+    ).toBeInTheDocument();
+    expect(
+      within(drawer).getByText(/^Reads every one of the 20,000/),
+    ).toHaveTextContent("That is about 1,200 credits");
+    expect(
+      within(drawer).getByText(/keep coming in the background if you leave/),
+    ).toHaveTextContent("A random sample of 1,000 gives the same shares");
+    expect(onAsk).not.toHaveBeenCalled();
+    fireEvent.click(
+      within(drawer).getByRole("button", { name: "Read a sample of 1,000" }),
+    );
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: /Read all/ })).toBeNull(),
+    );
+    const [, sample] = await radios();
+    expect(sample).toHaveAttribute("aria-checked", "true");
+    expect(fakes.snackbar).toHaveBeenCalledWith(
+      "Switched to a random sample of 1,000.",
+      expect.anything(),
+    );
+
+    fireEvent.click((await radios())[0]);
+    fireEvent.click(await askButton());
+    const again = await screen.findByRole("dialog", {
+      name: "Read all 20,000 sessions?",
+    });
+    fireEvent.click(
+      within(again).getByRole("button", { name: "Read all 20,000" }),
+    );
+    expect(onAsk).toHaveBeenCalledWith(
+      expect.objectContaining({ confirm: true, sampleSize: null }),
+    );
+  });
 });
 
 describe("a hub Ask on a topic", () => {
@@ -1070,6 +1130,28 @@ describe("a hub Ask on a topic", () => {
         label: "Refund status",
       }),
     );
+  });
+
+  it("counts each date range in the date menu while it is open", async () => {
+    const counts = { Today: 120, Yesterday: 340, "7D": 1820, "30D": 7400 };
+    fakes.estimate.mockImplementation(async ({ datePreset }) => ({
+      ...ESTIMATE,
+      population: counts[datePreset],
+    }));
+    render(wrapper()(composer()));
+    await screen.findByText(/1,820 sessions in the Sessions view/);
+    const before = fakes.estimate.mock.calls.length;
+    fireEvent.click(screen.getByRole("button", { name: "Past 7D" }));
+    expect(
+      await screen.findByRole("menuitem", { name: "Past 30D, 7,400" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("menuitem", { name: "Today, 120" }),
+    ).toBeInTheDocument();
+    const asked = fakes.estimate.mock.calls
+      .slice(before)
+      .map(([args]) => args.datePreset);
+    expect(asked).toEqual(expect.arrayContaining(["Today", "7D", "30D"]));
   });
 
   // A topic is read by its date range alone, so nothing it says points to a

@@ -50,6 +50,9 @@ describe("the topic hand-off seeds", () => {
     expect(seed.population.map((row) => row.id)).toEqual(["u1", "u2"]);
     expect(seed).not.toHaveProperty("filters");
     expect(seed).not.toHaveProperty("window");
+    // The composer's ⓘ says the question came from the root cause.
+    expect(seed.writtenFrom).toBe("root_cause");
+    expect(checkEverySeed(TOPIC, ROWS)).not.toHaveProperty("writtenFrom");
   });
 
   it("asks whether a session is about the topic when it has no root cause", () => {
