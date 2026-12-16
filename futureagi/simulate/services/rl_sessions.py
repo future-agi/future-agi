@@ -3773,6 +3773,7 @@ def require_rl_usage(
 _VOICE_RL_REFUSAL = (
     "RL sessions run chat environments only; this environment is a voice environment."
 )
+_UNLOCKED_RL_REFUSAL = "This environment has no active lock; lock it to train on it."
 
 
 _LOCK_REFUSAL_CACHE = "rl_access:lock_refusal:"
@@ -3814,8 +3815,8 @@ def rl_availability(
 ) -> tuple[bool, str | None]:
     """Whether trainer sessions can run on ``environment``, and a plain reason when not.
 
-    Checks voice modality, CUA refusal, and (for active built locks, matching
-    ``_built_locks`` / ``_built_playable``) cached non-retryable
+    Checks voice modality, CUA refusal, active lock presence, and (for active
+    built locks, matching ``_built_locks`` / ``_built_playable``) cached
     ``rl_built.refusal(lock)`` (not built or compose-unsupported). Transient
     storage errors are skipped here; ``_built_playable`` stays the real gate at
     session open. Does not predict runtime ``create_session`` refusals (not
@@ -3827,7 +3828,9 @@ def rl_availability(
         return False, _VOICE_RL_REFUSAL
     if cua_refusal is not None:
         return False, cua_refusal.message
-    if lock is not None and rl_built.is_built(lock):
+    if lock is None:
+        return False, _UNLOCKED_RL_REFUSAL
+    if rl_built.is_built(lock):
         if (reason := _cached_built_refusal(lock)) is not None:
             return False, reason
     return True, None

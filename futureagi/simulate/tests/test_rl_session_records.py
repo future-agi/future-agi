@@ -756,15 +756,15 @@ class TestRlAccessScreen:
         assert read()["rl_available"] is True
         monkeypatch.undo()
 
-        # No lock on a supported chat environment -> rl_available=True, reason=None.
+        # No active lock on a supported chat environment -> rl_available=False.
         HarnessLockedVersion.no_workspace_objects.filter(id=lock.id).update(
             unlocked_at=timezone.now()
         )
         no_lock = read()
         assert no_lock["locked"] is False
         assert no_lock["lock"] is None
-        assert no_lock["rl_available"] is True
-        assert no_lock["reason"] is None
+        assert no_lock["rl_available"] is False
+        assert no_lock["reason"] == rl_sessions._UNLOCKED_RL_REFUSAL
 
         # Nullable serializer contracts accept null values.
         unlocked = RlAccessResponseSerializer(
