@@ -227,6 +227,29 @@ def filter_available_source_ids_for_annotation(
     return available_ids, unavailable_count, message, previews_by_id
 
 
+def _organization_pk(value):
+    if value is None:
+        return None
+    return getattr(value, "pk", None) or getattr(value, "id", None) or value
+
+
+def _object_organization(obj):
+    if obj is None:
+        return None
+    org_id = getattr(obj, "organization_id", None)
+    if org_id is not None:
+        return org_id
+    return getattr(obj, "organization", None)
+
+
+def _matches_organization(actual_org, expected_org) -> bool:
+    actual_id = _organization_pk(actual_org)
+    expected_id = _organization_pk(expected_org)
+    if actual_id is None or expected_id is None:
+        return False
+    return str(actual_id) == str(expected_id)
+
+
 def source_project(source_obj, organization=None):
     """Return the PG ``Project`` for *source_obj*, or ``None``.
 
@@ -239,6 +262,10 @@ def source_project(source_obj, organization=None):
     """
     project = getattr(source_obj, "project", None)
     if project is not None:
+        if organization is not None:
+            project_org = _object_organization(project)
+            if not _matches_organization(project_org, organization):
+                return None
         return project
     project_id = getattr(source_obj, "project_id", None)
     if not project_id or organization is None:
@@ -255,6 +282,21 @@ _TRACER_SOURCE_TYPES = frozenset(
         QueueItemSourceType.TRACE_SESSION.value,
     }
 )
+
+
+def resolve_source_organization_and_workspace(
+    source_type, source_obj, organization=None
+):
+    """Return ``(organization, workspace)`` for a PG or CH source object."""
+    source_org = _get_source_organization(source_obj)
+    source_workspace = _get_source_workspace(source_obj)
+    if source_org is None and source_type in _TRACER_SOURCE_TYPES:
+        project = source_project(source_obj, organization)
+        if project is not None:
+            source_org = getattr(project, "organization", None)
+            if source_workspace is None:
+                source_workspace = getattr(project, "workspace", None)
+    return source_org, source_workspace
 
 
 def tracer_project_id_for_source(source_type, source_obj):
@@ -416,13 +458,25 @@ def _resolve_default_queue_scope(source_type, source_obj, organization=None):
         dataset = getattr(source_obj, "dataset", None)
         if not dataset:
             return None, None
+        if organization is not None:
+            dataset_org = _object_organization(dataset)
+            if not _matches_organization(dataset_org, organization):
+                return None, None
         return {"dataset": dataset}, getattr(dataset, "name", None) or str(dataset)
     if source_type == QueueItemSourceType.CALL_EXECUTION.value:
+        if organization is not None:
+            source_org = _get_source_organization(source_obj)
+            if not _matches_organization(source_org, organization):
+                return None, None
         agent_def = getattr(
             getattr(source_obj, "test_execution", None), "agent_definition", None
         )
         if not agent_def:
             return None, None
+        if organization is not None:
+            agent_org = _object_organization(agent_def)
+            if not _matches_organization(agent_org, organization):
+                return None, None
         scope_name = (
             getattr(agent_def, "name", None)
             or getattr(agent_def, "agent_name", None)
@@ -449,6 +503,21 @@ def resolve_default_queue_for_source(source_type, source_obj, organization, user
         AnnotationQueue,
         AnnotationQueueStatusChoices,
     )
+
+    if organization is None:
+        return None
+
+    source_org, source_workspace = resolve_source_organization_and_workspace(
+        source_type, source_obj, organization=organization
+    )
+    if not _matches_organization(source_org, organization):
+        logger.warning(
+            "default_queue_source_org_mismatch",
+            source_type=source_type,
+            expected_org=str(_organization_pk(organization)),
+            actual_org=str(_organization_pk(source_org)) if source_org else None,
+        )
+        return None
 
     lookup, scope_name = _resolve_default_queue_scope(
         source_type, source_obj, organization=organization
@@ -483,9 +552,16 @@ def resolve_default_queue_for_source(source_type, source_obj, organization, user
         _ensure_default_queue_member_can_manage(archived, user)
         return archived
 
-    workspace = None
     scope_obj = next(iter(lookup.values()))
     workspace = getattr(scope_obj, "workspace", None)
+    if workspace is not None:
+        ws_org = _object_organization(workspace)
+        if not _matches_organization(ws_org, organization):
+            workspace = None
+    if workspace is None and source_workspace is not None:
+        ws_org = _object_organization(source_workspace)
+        if _matches_organization(ws_org, organization):
+            workspace = source_workspace
 
     queue = AnnotationQueue.objects.create(
         is_default=True,
@@ -570,6 +646,21 @@ def resolve_default_queue_item_for_source(source_type, source_obj, organization,
     """
     from model_hub.models.annotation_queues import QueueItem
     from model_hub.models.choices import QueueItemStatus
+
+    if organization is None:
+        return None
+
+    source_org, _ = resolve_source_organization_and_workspace(
+        source_type, source_obj, organization=organization
+    )
+    if not _matches_organization(source_org, organization):
+        logger.warning(
+            "default_queue_item_source_org_mismatch",
+            source_type=source_type,
+            expected_org=str(_organization_pk(organization)),
+            actual_org=str(_organization_pk(source_org)) if source_org else None,
+        )
+        return None
 
     queue = resolve_default_queue_for_source(
         source_type, source_obj, organization, user
@@ -1715,6 +1806,50 @@ class CollectorSourceCache:
         return self._sessions.get(str(session_id)) if session_id else None
 
 
+def dataset_row_matches_item_scope(item, row) -> bool:
+    """Whether *row*'s dataset belongs to *item*'s organization and workspace."""
+    try:
+        dataset = getattr(row, "dataset", None)
+    except ObjectDoesNotExist:
+        return False
+    if dataset is None:
+        return False
+
+    item_org_id = getattr(item, "organization_id", None)
+    dataset_org_id = getattr(dataset, "organization_id", None)
+    if dataset_org_id is None:
+        dataset_org = getattr(dataset, "organization", None)
+        dataset_org_id = getattr(dataset_org, "pk", None)
+    if (
+        item_org_id is None
+        or dataset_org_id is None
+        or str(dataset_org_id) != str(item_org_id)
+    ):
+        return False
+
+    item_ws_id = getattr(item, "workspace_id", None)
+    item_ws = None
+    if item_ws_id is None and getattr(item, "queue_id", None) is not None:
+        queue = getattr(item, "queue", None)
+        if queue is not None:
+            item_ws_id = getattr(queue, "workspace_id", None)
+            if item_ws_id is not None:
+                item_ws = getattr(queue, "workspace", None)
+    if item_ws_id is None:
+        return True
+
+    dataset_ws_id = getattr(dataset, "workspace_id", None)
+    if dataset_ws_id is None:
+        dataset_ws = getattr(dataset, "workspace", None)
+        dataset_ws_id = getattr(dataset_ws, "pk", None)
+    if dataset_ws_id is not None:
+        return str(dataset_ws_id) == str(item_ws_id)
+
+    if item_ws is None:
+        item_ws = getattr(item, "workspace", None)
+    return bool(getattr(item_ws, "is_default", False))
+
+
 def dataset_cells_by_row(items):
     """Batch the dataset-row cell read for a render/export page: ``{row_id(str): [Cell]}``.
 
@@ -2260,7 +2395,7 @@ def resolve_source_preview(item, *, ch_cache=None):
     try:
         if item.source_type == QueueItemSourceType.DATASET_ROW.value:
             row = item.dataset_row
-            if not row:
+            if not row or not dataset_row_matches_item_scope(item, row):
                 return {"type": "dataset_row", "deleted": True}
             return {
                 "type": "dataset_row",
@@ -3101,7 +3236,7 @@ def resolve_source_content(
     try:
         if item.source_type == QueueItemSourceType.DATASET_ROW.value:
             row = item.dataset_row
-            if not row:
+            if not row or not dataset_row_matches_item_scope(item, row):
                 return {"type": "dataset_row", "deleted": True}
             data = {
                 "type": "dataset_row",
@@ -4349,11 +4484,24 @@ def _filter_dataset_cells(cells, filter_type, filter_op, filter_value, column_ty
 def _resolve_dataset_rule_ids(rule, filters, dataset_id, cap):
     from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 
-    dataset = Dataset.objects.get(
-        id=dataset_id,
-        organization=rule.organization,
-        deleted=False,
-    )
+    queue = getattr(rule, "queue", None)
+    workspace_id = getattr(queue, "workspace_id", None)
+    if queue is not None and workspace_id:
+        workspace_q = Q(workspace=queue.workspace)
+        if getattr(queue.workspace, "is_default", False):
+            workspace_q |= Q(workspace__isnull=True)
+        dataset = Dataset.objects.get(
+            workspace_q,
+            id=dataset_id,
+            organization=rule.organization,
+            deleted=False,
+        )
+    else:
+        dataset = Dataset.objects.get(
+            id=dataset_id,
+            organization=rule.organization,
+            deleted=False,
+        )
     rows = Row.objects.filter(dataset=dataset, deleted=False)
     columns = {
         str(col.id): col
@@ -4815,7 +4963,10 @@ def _source_organization_q(source_type, model, organization):
     same owner the per-item check and the filtered selection use.
     """
     if source_type == QueueItemSourceType.CALL_EXECUTION.value:
-        return Q(test_execution__run_test__organization=organization)
+        return Q(
+            test_execution__run_test__organization=organization,
+            test_execution__run_test__deleted=False,
+        )
     if hasattr(model, "organization"):
         return Q(organization=organization)
     if hasattr(model, "project"):
@@ -4855,6 +5006,18 @@ def filter_call_executions_to_workspace(qs, workspace):
     if getattr(workspace, "is_default", False):
         workspace_q |= Q(_source_workspace_id__isnull=True)
     return qs.filter(workspace_q)
+
+
+def filter_dataset_rows_to_workspace(qs, workspace):
+    """Keep the dataset rows the per-item add would accept for ``workspace``.
+
+    A row's workspace is its dataset's workspace. It must equal ``workspace``;
+    a dataset with no workspace is kept only when ``workspace`` is the default one.
+    """
+    workspace_q = Q(dataset__workspace=workspace)
+    if getattr(workspace, "is_default", False):
+        workspace_q |= Q(dataset__workspace__isnull=True)
+    return qs.filter(workspace_q, dataset__deleted=False)
 
 
 def _evaluate_rule_inner(rule, dry_run, user, cap):
@@ -4904,6 +5067,8 @@ def _evaluate_rule_inner(rule, dry_run, user, cap):
             )
     if queue.workspace_id and rule.source_type == "call_execution":
         qs = filter_call_executions_to_workspace(qs, queue.workspace)
+    if queue.workspace_id and rule.source_type == "dataset_row":
+        qs = filter_dataset_rows_to_workspace(qs, queue.workspace)
 
     # High-water mark for scheduled rules: each tick rescans only rows newer
     # than the last run, with one interval of overlap to absorb clock skew +

@@ -34,6 +34,7 @@ from temporalio import activity
 
 from agentic_eval.core_evals.fi_utils.exceptions import EvalConfigError
 from model_hub.utils.eval_input_validation import MissingEvalInputError
+from simulate.models.eval_config import resolve_eval_config_kb_id
 from simulate.models.test_execution import CallExecution, CallTranscript
 from simulate.selectors.call_transcripts import with_speakers
 from simulate.services.agent_definition import resolve_api_key_for_version
@@ -214,15 +215,17 @@ async def run_simulate_evaluations(
             )
 
         except Exception as e:
-            activity.logger.error(
-                f"Error running simulate evaluations for call execution {input.call_execution_id}: {str(e)}"
-            )
-            activity.logger.exception(
-                f"Error running simulate evaluations for call execution {input.call_execution_id}: {str(e)}"
+            from model_hub.views.utils.evals import failed_evaluation_reason
+
+            logger.error(
+                "simulate_evaluations_activity_failed",
+                call_execution_id=str(input.call_execution_id),
+                error_type=type(e).__name__,
+                exception_traceback=sanitized_exception_traceback(e),
             )
             return RunSimulateEvaluationsOutput(
                 success=False,
-                error=str(e),
+                error=failed_evaluation_reason(e),
             )
 
         finally:
@@ -1142,7 +1145,7 @@ def _run_single_evaluation(eval_config, call_execution, transcript_data):
             template=eval_template,
             org=organization,
             model=eval_config.model,
-            kb_id=eval_config.kb_id,
+            kb_id=resolve_eval_config_kb_id(eval_config),
             error_localizer=eval_config.error_localizer and not check_run,
             workspace=call_execution.test_execution.run_test.workspace,
             source=source,
@@ -1497,8 +1500,12 @@ def _run_evaluations_standalone(
             )
         except Exception:
             pass
-        logger.error(f"Error in _run_evaluations_standalone: {str(e)}")
-        traceback.print_exc()
+        logger.error(
+            "simulate_evaluations_standalone_failed",
+            call_execution_id=str(call_execution.id),
+            error_type=type(e).__name__,
+            exception_traceback=sanitized_exception_traceback(e),
+        )
 
 
 # ============================================================================
@@ -1612,15 +1619,17 @@ async def run_tool_call_evaluation(
             )
 
         except Exception as e:
-            activity.logger.error(
-                f"Error running tool call evaluation for call execution {input.call_execution_id}: {str(e)}"
-            )
-            activity.logger.exception(
-                f"Error running tool call evaluation for call execution {input.call_execution_id}: {str(e)}"
+            from model_hub.views.utils.evals import failed_evaluation_reason
+
+            logger.error(
+                "simulate_tool_call_evaluation_activity_failed",
+                call_execution_id=str(input.call_execution_id),
+                error_type=type(e).__name__,
+                exception_traceback=sanitized_exception_traceback(e),
             )
             return RunToolCallEvaluationOutput(
                 success=False,
-                error=str(e),
+                error=failed_evaluation_reason(e),
             )
 
         finally:
@@ -1687,11 +1696,34 @@ async def _inject_client_tool_calls(call: CallExecution, client_raw_data: dict) 
             )
 
     if transcript_records:
-        await CallTranscript.objects.abulk_create(transcript_records)
-        activity.logger.info(
-            f"Injected {len(transcript_records)} tool call transcript(s) "
-            f"for call_id={call.id}"
+        tool_roles = (
+            CallTranscript.SpeakerRole.TOOL_CALLS,
+            CallTranscript.SpeakerRole.TOOL_CALL_RESULT,
         )
+
+        def persist_tool_calls() -> bool:
+            with transaction.atomic():
+                # Take the same CallExecution row lock as VapiService persist()
+                # so enrichment retries replace tool-call rows once.
+                locked = list(
+                    CallExecution.objects.select_for_update()
+                    .filter(pk=call.pk)
+                    .values_list("pk", flat=True)
+                )
+                if not locked:
+                    return False
+                CallTranscript.objects.filter(
+                    call_execution_id=call.pk,
+                    speaker_role__in=tool_roles,
+                ).delete()
+                CallTranscript.objects.bulk_create(transcript_records)
+                return True
+
+        if await sync_to_async(persist_tool_calls)():
+            activity.logger.info(
+                f"Injected {len(transcript_records)} tool call transcript(s) "
+                f"for call_id={call.id}"
+            )
 
 
 def _run_tool_evaluation_standalone(call_execution, test_execution):
@@ -1926,9 +1958,12 @@ def _run_tool_evaluation_standalone(call_execution, test_execution):
 
             except Exception as e:
                 logger.error(
-                    f"Error initializing tool call #{idx + 1} for call {call_execution.id}: {str(e)}"
+                    "simulate_tool_call_init_failed",
+                    call_execution_id=str(call_execution.id),
+                    tool_call_index=idx + 1,
+                    error_type=type(e).__name__,
+                    exception_traceback=sanitized_exception_traceback(e),
                 )
-                traceback.print_exc()
 
         if new_tool_columns:
             append_tool_columns_to_execution_metadata(test_execution, new_tool_columns)
@@ -1971,7 +2006,7 @@ def _run_tool_evaluation_standalone(call_execution, test_execution):
 
                 usage_check = check_usage(str(organization.id), api_call_type)
                 if not usage_check.allowed:
-                    raise ValueError(usage_check.reason or "Usage limit exceeded")
+                    raise EvalConfigError(usage_check.reason or "Usage limit exceeded")
 
                 api_call_log_row = log_and_deduct_cost_for_api_request(
                     organization=organization,
