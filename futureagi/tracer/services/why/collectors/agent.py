@@ -39,6 +39,14 @@ def _words(text) -> str:
     return " ".join(str(text or "").split()).casefold()
 
 
+def _notes(metadata) -> dict:
+    """A marker's text values, as its release shows them; {} for anything
+    else."""
+    if not isinstance(metadata, dict):
+        return {}
+    return {str(k): v for k, v in metadata.items() if isinstance(v, str)}
+
+
 def _span_releases(project, start, end, run) -> tuple[bool, list[tuple]]:
     """Whether any span names a release, and ``(name, first hour, ramp)``
     for each release new in the window. A read that cannot answer is no
@@ -79,23 +87,29 @@ def collect(project, start, end, run) -> tuple[str, list[dict]]:
         rows = list(
             markers.filter(at__gte=start, at__lt=end)
             .order_by("at", "id")
-            .values("id", "name", "at")[: lanes.MAX_NEW_KEYS + 1]
+            .values("id", "name", "at", "metadata")[: lanes.MAX_NEW_KEYS + 1]
         )
     if len(rows) > lanes.MAX_NEW_KEYS:
         raise lanes.TooManyKeys(f"more than {lanes.MAX_NEW_KEYS} release markers")
     named, found = _span_releases(project, start, end, run)
     if not has_markers and not named:
         return "", []
+    # Each release keeps what CI sent with its marker (at most ten short text
+    # values, checked when it was recorded): its notes, link and tool lists,
+    # which the page shows on the release's row and chip.
     events = [
-        lanes.event(
-            "agent",
-            f"{row['name']}:{str(row['id'])[:8]}",
-            row["at"],
-            row["name"],
-            FROM_MARKERS,
-            ref=str(row["id"]),
-            ramp=None,
-        )
+        {
+            **lanes.event(
+                "agent",
+                f"{row['name']}:{str(row['id'])[:8]}",
+                row["at"],
+                row["name"],
+                FROM_MARKERS,
+                ref=str(row["id"]),
+                ramp=None,
+            ),
+            "metadata": _notes(row.get("metadata")),
+        }
         for row in rows
     ]
     added = False

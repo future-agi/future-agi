@@ -972,7 +972,12 @@ def test_only_markers_inside_the_window_are_events(
     start, end = _window()
     _marker(observe_project, name="before", at=start - timedelta(seconds=1))
     later = _marker(observe_project, name="v2", at=start + timedelta(hours=5))
-    first = _marker(observe_project, name="v1", at=start)
+    first = _marker(
+        observe_project,
+        name="v1",
+        at=start,
+        metadata={"url": "https://ci.example.com/v1", "commit": "abc123"},
+    )
     _marker(observe_project, name="at-end", at=end)
     _marker(observe_project, name="removed", at=start + timedelta(hours=2)).delete()
     other = _project_in(organization, workspace, "Another project")
@@ -991,7 +996,11 @@ def test_only_markers_inside_the_window_are_events(
         "origin": agent.FROM_MARKERS,
         "ref": str(first.id),
         "diff": None,
+        # What CI sent with the marker, for the release's notes and link.
+        "metadata": {"url": "https://ci.example.com/v1", "commit": "abc123"},
     }
+    # A marker sent with nothing more carries no notes.
+    assert found[1]["metadata"] == {}
 
     result = events.collect(observe_project, start, end, run=lambda *_: [])
     states = {row["source"]: row for row in result["sources"]}
