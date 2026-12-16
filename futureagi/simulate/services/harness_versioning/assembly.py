@@ -913,10 +913,23 @@ def _same_provider_agent(job: HostedHarnessJob, environment: HostedHarnessJob) -
     return reached[0] == reached[1]
 
 
+# The connectors whose agent a provider hosts: only their bundles record a provider target.
+_PROVIDER_CONNECTORS = ("vapi", "retell", "retell_chat")
+# How many earlier bundles of an environment are read for a provider record its own copies lost.
+_PROVIDER_SOURCE_BUNDLES = 5
+
+
+def _provider_agent_run(job: HostedHarnessJob) -> bool:
+    connector = ((job.payload or {}).get("agent") or {}).get("connector")
+    return str(connector or "").strip().lower() in _PROVIDER_CONNECTORS
+
+
 def _provider_manifest(job: HostedHarnessJob) -> bytes | None:
     """The sealed manifest the run's environment keeps, when it records how a provider agent is reached and the
     run is of that agent (`_same_provider_agent`): from the sealed bundle the environment's edits carry, else from
-    its default pair's archive.
+    its default pair's archive, else (for a provider agent) from the latest bundle cached for an earlier version
+    of the environment, which still holds what a certify before the records were carried over left out of the
+    environment's own copies.
 
     A certify seals a new bundle from the pair's own files, and those records are made by a build and kept only
     in a sealed manifest: every certify is given this one to carry them over. Read from storage each time, so a
@@ -928,12 +941,28 @@ def _provider_manifest(job: HostedHarnessJob) -> bytes | None:
     if environment is None or not _same_provider_agent(job, environment):
         return None
     metadata = (environment.payload or {}).get("metadata") or {}
-    for key in (
+    keys = [
         archives.own_sealed_key(job, metadata),
         archives.own_key(
             job, metadata.get("authoring_object_key"), archives.AUTHORING_KEY_ROOTS
         ),
-    ):
+    ]
+    if _provider_agent_run(job):
+        keys += (
+            HarnessAssembledBundle._base_manager.filter(
+                job_id=environment.id,
+                state=HarnessAssembledBundle.State.READY,
+                object_key__isnull=False,
+                agent_version_id__in=[
+                    job.agent_version_id,
+                    environment.agent_version_id,
+                ],
+            )
+            .exclude(id=job.assembled_bundle_id)
+            .order_by("-updated_at")
+            .values_list("object_key", flat=True)[:_PROVIDER_SOURCE_BUNDLES]
+        )
+    for key in dict.fromkeys(keys):
         if not key:
             continue
         try:
@@ -956,7 +985,7 @@ def _provider_manifest(job: HostedHarnessJob) -> bytes | None:
 # On a row's certificate: when it was last certified again for the provider records it lost, and that a hit found
 # none lost.
 _PROVIDER_HEAL_TRIED = "provider_heal_tried"
-_PROVIDER_CHECKED = "provider_checked"
+_PROVIDER_CHECKED = "provider_checked_2"
 # The records whose loss leaves a call without its provider target.
 _PROVIDER_TARGET_KEYS = ("provider_import", "provider_lifecycle")
 # A certify that could not restore them (an older harness) is tried again only after this long.
@@ -989,7 +1018,13 @@ def _check_provider_records(
         for name in _PROVIDER_TARGET_KEYS
     )
     if not lost:
-        bundle.certificate = {**certificate, _PROVIDER_CHECKED: True}
+        # A provider agent's row with no record kept anywhere is not called whole: it is looked at again later.
+        found = (
+            {_PROVIDER_HEAL_TRIED: timezone.now().isoformat()}
+            if not kept and _provider_agent_run(job)
+            else {_PROVIDER_CHECKED: True}
+        )
+        bundle.certificate = {**certificate, **found}
         HarnessAssembledBundle._base_manager.filter(
             id=bundle.id, object_key=bundle.object_key
         ).update(certificate=bundle.certificate, updated_at=timezone.now())

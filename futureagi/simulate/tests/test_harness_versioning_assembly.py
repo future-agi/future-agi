@@ -1239,7 +1239,7 @@ class TestLostProviderRecords:
         self._tried_long_ago(environment)
 
         assert assembly.prepare_launch(_run(environment, key="r2")).hit
-        assert _row(environment).certificate["provider_checked"] is True
+        assert _row(environment).certificate["provider_checked_2"] is True
 
     def test_a_bundle_that_lacks_only_its_connect_only_record_is_replayed(
         self, user, workspace, storage, settings
@@ -1255,6 +1255,60 @@ class TestLostProviderRecords:
         )
 
         assert assembly.prepare_launch(_run(environment, key="r1")).hit
+
+    def _provider_launch(self, environment, key):
+        """The launch of a run of a provider-hosted agent."""
+        run = _run(environment, key=key)
+        run.payload = {
+            **run.payload,
+            "agent": {**run.payload["agent"], "connector": "vapi"},
+        }
+        run.save(update_fields=["payload"])
+        return assembly.prepare_launch(run), run
+
+    def test_records_only_an_earlier_version_s_bundle_still_holds_are_restored(
+        self, user, workspace, storage, settings
+    ):
+        # The environment's own copies and its latest bundle were all sealed without them.
+        environment = self._environment(
+            user, workspace, storage, settings, "asm-records-earlier", {}, {}
+        )
+        latest = _row(environment)
+        # A hit before earlier bundles were read marked it whole.
+        latest.certificate = {**(latest.certificate or {}), "provider_checked": True}
+        latest.save(update_fields=["certificate"])
+        files = _files(storage.objects[latest.object_key])
+        files[self.PATH] = json.dumps(
+            {**json.loads(files[self.PATH]), "metadata": self.RECORDS}
+        ).encode()
+        earlier = _row(environment)
+        earlier.pk = earlier.id = uuid.uuid4()
+        earlier._state.adding = True
+        earlier.assembly_key = "sha256:" + "e" * 64
+        earlier.object_key = f"{latest.object_key}.earlier"
+        earlier.save()
+        storage.objects[earlier.object_key] = archives.pack_archive(files)
+
+        plan, run = self._provider_launch(environment, "r1")
+
+        assert plan.outcome == "miss"
+        assembled = _files(
+            storage.objects[run.payload["metadata"]["authoring_object_key"]]
+        )
+        assert json.loads(assembled[self.PATH])["metadata"] == self.RECORDS
+
+    def test_a_provider_agent_s_bundle_with_no_record_kept_anywhere_is_not_marked_whole(
+        self, user, workspace, storage, settings
+    ):
+        environment = self._environment(
+            user, workspace, storage, settings, "asm-records-nowhere", {}, {}
+        )
+
+        plan, _ = self._provider_launch(environment, "r1")
+
+        # Replayed, there being nothing to certify it with, and looked at again later.
+        assert plan.hit
+        assert "provider_checked_2" not in _row(environment).certificate
 
     def test_a_launch_racing_the_one_that_certifies_it_again_waits_for_the_new_seal(
         self, user, workspace, storage, settings, monkeypatch
