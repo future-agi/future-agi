@@ -8,7 +8,7 @@ import {
   Tab,
 } from "@mui/material";
 import { useQuery } from "@tanstack/react-query";
-import { AgGridReact } from "ag-grid-react";
+import { AgGridReact } from "src/components/ag-grid/AgGridReact";
 import "src/utils/ag-grid-setup";
 import axios, { endpoints } from "src/utils/axios";
 import SvgColor from "src/components/svg-color";

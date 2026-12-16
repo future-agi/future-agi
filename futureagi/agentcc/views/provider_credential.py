@@ -1,4 +1,6 @@
+import re
 from http import HTTPStatus
+from typing import Any
 
 import requests as http_requests
 import structlog
@@ -57,6 +59,11 @@ from agentcc.services.url_safety import (
 )
 from agentcc.views.gateway import _providers_in_scope
 from integrations.services.credentials import CredentialManager
+from model_hub.services.gateway_provider_keys import (
+    DISCOVERY_EXTRA_CONFIG_KEYS,
+    clear_discovery_result,
+    record_discovery_result,
+)
 from tfc.utils.base_viewset import BaseModelViewSetMixinWithUserOrg
 from tfc.utils.general_methods import GeneralMethods
 
@@ -77,11 +84,31 @@ _BLOCKED_CONNECTION_ERROR = "Connection to private address blocked"
 
 _RAW_KEY_NEEDS_BASE_URL = "base_url is required to fetch models with an api_key."
 
-# The listing errors whose text is shown: the URL checks' fixed messages,
-# which carry no part of the URL or key.
+_INVALID_CREDENTIAL_FORMAT_ERROR = "Invalid credential format."
+_HEADER_CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+
+# The listing errors whose text is shown: fixed messages that carry no part of
+# the URL or credential value.
 _LISTING_URL_ERRORS = frozenset(
-    {PROVIDER_URL_ERROR, PROVIDER_PRIVATE_URL_ERROR, _BLOCKED_CONNECTION_ERROR}
+    {
+        PROVIDER_URL_ERROR,
+        PROVIDER_PRIVATE_URL_ERROR,
+        _BLOCKED_CONNECTION_ERROR,
+        _INVALID_CREDENTIAL_FORMAT_ERROR,
+    }
 )
+
+
+def _validate_header_api_key(api_key: object) -> None:
+    """Reject keys unsafe to send in an HTTP header before any network call."""
+    if (
+        not isinstance(api_key, str)
+        or not api_key
+        or api_key != api_key.strip()
+        or _HEADER_CONTROL_CHARS_RE.search(api_key) is not None
+    ):
+        raise ValueError(_INVALID_CREDENTIAL_FORMAT_ERROR)
+
 
 # Google answers an invalid key with 400 and the reason API_KEY_INVALID, not
 # with 401 or 403.
@@ -187,6 +214,83 @@ def _resolve_saved_secrets(instance, data, moves):
         # the push reads from extra_config stays there (see above).
         return data, None
     return data, {**decrypted, **migrated}
+
+
+def _keep_server_discovery(instance, data, moves):
+    """``data`` with the server's model-discovery keys in ``extra_config``:
+    what the client sent under those names is dropped, the stored listing is
+    kept, and a credential moved to a new destination loses it, since its
+    old catalog no longer describes it."""
+    if "extra_config" not in data and not moves:
+        return data
+    stored = instance.extra_config if isinstance(instance.extra_config, dict) else {}
+    kept = (
+        {}
+        if moves
+        else {k: v for k, v in stored.items() if k in DISCOVERY_EXTRA_CONFIG_KEYS}
+    )
+    base = data["extra_config"] if "extra_config" in data else stored
+    data = dict(data)
+    data["extra_config"] = {**clear_discovery_result(base or {}), **kept}
+    return data
+
+
+# How many pages of one provider model listing are read. A listing with
+# more pages than this is shown, but is never stored as the catalog.
+_MAX_LISTING_PAGES = 20
+
+
+class ModelListing(list):
+    """Sorted model ids from a provider listing. ``complete`` is False when
+    the provider said there were more pages than could be read."""
+
+    complete = True
+
+
+def _read_listing(http, url, headers, timeout, page_ids, next_page):
+    """Every page of a provider model listing. ``page_ids(body)`` gives one
+    page's ids; ``next_page(body)`` gives ``(more, query)``: whether the
+    provider has more, and the query that asks for the next page."""
+    ids: list = []
+    query: dict = {}
+    for _ in range(_MAX_LISTING_PAGES):
+        kwargs: dict[str, Any] = {"headers": headers, "timeout": timeout}
+        if query:
+            kwargs["params"] = query
+        resp = http.get(url, **kwargs)
+        resp.raise_for_status()
+        body = resp.json()
+        ids.extend(page_ids(body))
+        more, next_query = next_page(body)
+        if not more:
+            return ModelListing(sorted(set(ids)))
+        if not next_query or next_query == query:
+            break
+        query = next_query
+    listing = ModelListing(sorted(set(ids)))
+    listing.complete = False
+    return listing
+
+
+def _cursor_page(body, cursor_field, param):
+    # Anthropic and OpenAI-style lists: has_more plus the last id as cursor.
+    if not isinstance(body, dict) or body.get("has_more") is not True:
+        return False, {}
+    cursor = body.get(cursor_field)
+    return True, ({param: cursor} if isinstance(cursor, str) and cursor else {})
+
+
+def _token_page(body, token_field, param):
+    # Gemini and Cohere lists: a next-page token, absent on the last page.
+    token = body.get(token_field) if isinstance(body, dict) else None
+    if isinstance(token, str) and token:
+        return True, {param: token}
+    return False, {}
+
+
+def models_complete(models):
+    """Whether a listing read every page the provider has."""
+    return getattr(models, "complete", True) is True
 
 
 class AgentccProviderCredentialViewSet(
@@ -319,7 +423,8 @@ class AgentccProviderCredentialViewSet(
                     default_timeout_seconds=data.get("default_timeout_seconds", 60),
                     max_concurrent=data.get("max_concurrent", 100),
                     conn_pool_size=data.get("conn_pool_size", 100),
-                    extra_config=data.get("extra_config", {}),
+                    # The model-discovery keys are written by the server only.
+                    extra_config=clear_discovery_result(data.get("extra_config", {})),
                 )
                 # Measured as the gateway would receive it: a row it would
                 # leave out, or one that takes the organization over its
@@ -412,6 +517,7 @@ class AgentccProviderCredentialViewSet(
                 data, migrated_credentials = _resolve_saved_secrets(
                     instance, data, moves
                 )
+                data = _keep_server_discovery(instance, data, moves)
                 before = measure_org_payload(instance.organization_id)
 
                 safe_fields = {
@@ -675,7 +781,20 @@ class AgentccProviderCredentialViewSet(
             models = self._fetch_models_from_provider(
                 provider_name, base_url, api_key, api_format, api_path_prefix
             )
-            return self._gm.success_response({"models": models})
+            # A listing made with the saved credential, at its saved
+            # destination, is that credential's catalog: store it.
+            # A key sent with the request lists for someone else's key or a
+            # create in progress, and stores nothing.
+            # A partial listing (more pages than were read) is shown but not
+            # stored, so the bundled ids it would hide stay choosable.
+            if uses_saved_key and cred is not None and models_complete(models):
+                try:
+                    record_discovery_result(cred, models)
+                except DataError as e:
+                    logger.warning(
+                        "provider_model_discovery_not_saved", **error_log_fields(e)
+                    )
+            return self._gm.success_response({"models": list(models)})
         except (ValueError, ConnectionError) as e:
             # Only the URL checks' own messages are shown. Any other error's
             # text can carry the key (an invalid header repeats its value, and
@@ -754,6 +873,8 @@ class AgentccProviderCredentialViewSet(
         if api_format == "azure":
             return []
 
+        _validate_header_api_key(api_key)
+
         timeout = (3.05, 15)  # Connect, then read (seconds).
 
         # Validate user-supplied base_url and use safe session to prevent SSRF
@@ -811,17 +932,14 @@ class AgentccProviderCredentialViewSet(
                 _DEFAULT_API_PATH_PREFIX,
                 "/models",
             )
-            resp = http.get(
+            return _read_listing(
+                http,
                 url,
-                headers={
-                    "x-api-key": api_key,
-                    "anthropic-version": "2023-06-01",
-                },
-                timeout=timeout,
+                {"x-api-key": api_key, "anthropic-version": "2023-06-01"},
+                timeout,
+                lambda data: [m["id"] for m in data.get("data", [])],
+                lambda data: _cursor_page(data, "last_id", "after_id"),
             )
-            resp.raise_for_status()
-            data = resp.json()
-            return sorted(m["id"] for m in data.get("data", []))
 
         if name in ("google", "gemini", "google_gemini") or api_format in (
             "gemini",
@@ -840,22 +958,26 @@ class AgentccProviderCredentialViewSet(
                 "",
                 "/v1beta/models",
             )
-            resp = http.get(
+
+            def gemini_ids(data):
+                models = []
+                for m in data.get("models", []):
+                    mname = m.get("name", "")
+                    # Strip "models/" prefix
+                    if mname.startswith("models/"):
+                        mname = mname[len("models/") :]
+                    if mname:
+                        models.append(mname)
+                return models
+
+            return _read_listing(
+                http,
                 url,
-                headers={"x-goog-api-key": api_key},
-                timeout=timeout,
+                {"x-goog-api-key": api_key},
+                timeout,
+                gemini_ids,
+                lambda data: _token_page(data, "nextPageToken", "pageToken"),
             )
-            resp.raise_for_status()
-            data = resp.json()
-            models = []
-            for m in data.get("models", []):
-                mname = m.get("name", "")
-                # Strip "models/" prefix
-                if mname.startswith("models/"):
-                    mname = mname[len("models/") :]
-                if mname:
-                    models.append(mname)
-            return sorted(models)
 
         if name == "cohere":
             # Cohere native: /v1/models with Bearer auth. Stating "/v1" as the
@@ -867,17 +989,19 @@ class AgentccProviderCredentialViewSet(
                 _DEFAULT_API_PATH_PREFIX,
                 "/models",
             )
-            resp = http.get(
-                url,
-                headers={"Authorization": f"Bearer {api_key}"},
-                timeout=timeout,
-            )
-            resp.raise_for_status()
-            data = resp.json()
             # Cohere returns {"models": [{"name": "..."}]}; compat returns OpenAI shape.
-            if "data" in data:
-                return sorted(m["id"] for m in data["data"])
-            return sorted(m["name"] for m in data.get("models", []) if m.get("name"))
+            return _read_listing(
+                http,
+                url,
+                {"Authorization": f"Bearer {api_key}"},
+                timeout,
+                lambda data: (
+                    [m["id"] for m in data["data"]]
+                    if "data" in data
+                    else [m["name"] for m in data.get("models", []) if m.get("name")]
+                ),
+                lambda data: _token_page(data, "next_page_token", "page_token"),
+            )
 
         # Default: OpenAI-compatible (OpenAI, Groq, Together, Fireworks, Mistral,
         # custom/self-hosted). For the openai format the version segment is the
@@ -894,14 +1018,14 @@ class AgentccProviderCredentialViewSet(
         url = _join_api_endpoint(
             base_url or "https://api.openai.com/v1", prefix, "/models"
         )
-        resp = http.get(
+        return _read_listing(
+            http,
             url,
-            headers={"Authorization": f"Bearer {api_key}"},
-            timeout=timeout,
+            {"Authorization": f"Bearer {api_key}"},
+            timeout,
+            lambda data: [m["id"] for m in data.get("data", [])],
+            lambda data: _cursor_page(data, "last_id", "after"),
         )
-        resp.raise_for_status()
-        data = resp.json()
-        return sorted(m["id"] for m in data.get("data", []))
 
     def _push_config_to_gateway(self, org):
         """Returns True if gateway was updated, False if push failed."""
