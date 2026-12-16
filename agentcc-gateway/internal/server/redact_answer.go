@@ -18,28 +18,21 @@ var answerErrorKeys = map[string]bool{"error": true, "last_error": true}
 
 // redactAnswerErrors is body, a JSON answer served as the upstream sent it (a
 // stored or non-stream response, an Assistants run or run step, a vector
-// store file, or a list of them), with credentials removed from its error and
-// last_error values, at any depth.
+// store file, or a list of them), with every URL credential removed from its
+// error and last_error values, at any depth.
 //
 // Such a failure's message can echo back the URL the upstream was called
-// with, key and all. Only those values change: each JSON string in them is
-// redacted as the text it decodes to and written back in place, so the
-// status, ids, the error's type and code and every other byte stay as they
-// were, and the answer's own content (the model's output) is not touched. An
-// answer with no credential comes back unchanged. A body whose error values
-// cannot be found (one that is not JSON, say) is redacted whole: as failure
-// text when it mentions an error, otherwise with its URL credentials removed
-// (streaming.RedactEvent).
+// with, key and all. Only those values change, with streaming.RedactEvent:
+// each JSON string in them is redacted as the text it decodes to and written
+// back in place, so the status, ids, the error's type and code and every other
+// byte stay as they were, and the answer's own content (the model's output)
+// is not touched. An answer with no credential comes back unchanged. A body
+// that is not JSON is redacted whole, by the same rule.
 //
 // This runs when the answer is served, so a response stored before it was
 // redacted is redacted when it is read.
-//
-// The error values are redacted as an upstream's error event is
-// (streaming.RedactErrorEvent): secrets, the request's own provider
-// credentials, and every registered value are removed from them exactly, as
-// well as the credential patterns.
-func redactAnswerErrors(body []byte, secrets ...string) []byte {
-	return redactAnswerErrorKeys(body, isAnswerErrorKey, secrets...)
+func redactAnswerErrors(body []byte) []byte {
+	return redactAnswerErrorKeys(body, isAnswerErrorKey)
 }
 
 // isAnswerErrorKey reports whether key is one of answerErrorKeys.
@@ -57,9 +50,8 @@ func isAnswerErrorKeyFold(key string) bool {
 }
 
 // redactAnswerErrorKeys is redactAnswerErrors with the values of the keys
-// isErrorKey accepts taken as the answer's failure text, and secrets, the
-// request's own provider credentials, removed from that text exactly.
-func redactAnswerErrorKeys(body []byte, isErrorKey func(string) bool, secrets ...string) []byte {
+// isErrorKey accepts taken as the answer's failure text.
+func redactAnswerErrorKeys(body []byte, isErrorKey func(string) bool) []byte {
 	hasURL := mayHoldURLCredential(body)
 	hasError := containsASCIIFold(body, "error")
 	if !hasURL && !hasError {
@@ -67,10 +59,7 @@ func redactAnswerErrorKeys(body []byte, isErrorKey func(string) bool, secrets ..
 	}
 	spans, ok := answerErrorSpans(body, isErrorKey)
 	if !ok {
-		if hasError {
-			return streaming.RedactErrorEvent(streaming.Event{Raw: body}, secrets...).Raw
-		}
-		return streaming.RedactEvent(streaming.Event{Raw: body}).Raw
+		return streaming.RedactErrorEvent(streaming.Event{Raw: body}).Raw
 	}
 	var out []byte
 	copied := 0
@@ -79,7 +68,7 @@ func redactAnswerErrorKeys(body []byte, isErrorKey func(string) bool, secrets ..
 		if bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
 			continue
 		}
-		redacted := streaming.RedactErrorEvent(streaming.Event{Raw: value}, secrets...).Raw
+		redacted := streaming.RedactErrorEvent(streaming.Event{Raw: value}).Raw
 		if bytes.Equal(redacted, value) {
 			continue
 		}

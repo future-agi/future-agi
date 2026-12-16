@@ -21,17 +21,15 @@ export const ENFORCED_SECTION_LABELS = Object.freeze({
 export function sectionEnforcement(gatewayConfigQuery, section) {
   if (gatewayConfigQuery?.isLoading) return null;
   if (notEnforcedReason(gatewayConfigQuery, section)) return "not_enforced";
-  const reported = gatewayConfigQuery?.data?.org_sections_enforced;
-  if (Array.isArray(reported)) {
-    return reported.includes(section) ? "enforced" : "not_enforced";
-  }
   if (
     section === "cache" &&
     gatewayConfigQuery?.data?.cache?.enabled === false
   ) {
     return "not_enforced";
   }
-  return "unknown";
+  const reported = gatewayConfigQuery?.data?.org_sections_enforced;
+  if (!Array.isArray(reported)) return "unknown";
+  return reported.includes(section) ? "enforced" : "not_enforced";
 }
 
 // Why enforcement is unknown: "read_failed" when the config read failed and

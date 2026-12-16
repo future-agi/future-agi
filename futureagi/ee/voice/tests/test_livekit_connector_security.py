@@ -1,19 +1,22 @@
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
-import aiohttp
 import pytest
 
-from ee.voice.services.livekit.bridge.livekit_connector import (
-    _FIXED_LIVEKIT_CONNECT_ERROR,
-    LiveKitBridgeConnector,
-    _no_redirect_session,
+from ee.voice.services.livekit.bridge.connector import ConnectorConfig
+from ee.voice.services.livekit.bridge.livekit_connector import LiveKitBridgeConnector
+from simulate.services import livekit_url_policy
+from simulate.services.livekit_url_policy import (
+    LiveKitUrlRefused,
+    create_livekit_aiohttp_session,
 )
 from tfc.utils.ssrf_guard import SsrfBlocked
 
+_CONNECTOR = "ee.voice.services.livekit.bridge.livekit_connector"
+
 
 def _make_config(url: str = "wss://livekit.example.com"):
-    return SimpleNamespace(
+    return ConnectorConfig(
         api_key="lk-key",
         livekit_api_secret="lk-secret",
         assistant_id="my-agent",
@@ -24,23 +27,20 @@ def _make_config(url: str = "wss://livekit.example.com"):
 
 
 @pytest.mark.asyncio
-async def test_connect_blocks_private_host_with_fixed_message():
+async def test_connect_blocks_private_host_without_leaking_it(monkeypatch):
+    monkeypatch.delenv("AGENTCC_ALLOW_PRIVATE_PROVIDER_URLS", raising=False)
     connector = LiveKitBridgeConnector(_make_config("wss://169.254.169.254/livekit"))
-    with patch(
-        "ee.voice.services.livekit.bridge.livekit_connector.assert_url_host_public",
-        side_effect=SsrfBlocked("private ip"),
-    ):
-        with pytest.raises(RuntimeError) as exc_info:
+    with patch(f"{_CONNECTOR}.LiveKitAPI") as livekit_api:
+        with pytest.raises(LiveKitUrlRefused) as exc_info:
             await connector.connect()
 
-    msg = str(exc_info.value)
-    assert msg == _FIXED_LIVEKIT_CONNECT_ERROR
-    assert "169.254.169.254" not in msg
-    assert "private ip" not in msg
+    assert isinstance(exc_info.value, SsrfBlocked)
+    assert "169.254.169.254" not in str(exc_info.value)
+    livekit_api.assert_not_called()
 
 
 @pytest.mark.asyncio
-async def test_dispatch_failure_returns_fixed_message_without_url_or_raw_error():
+async def test_dispatch_failure_message_has_no_url_or_raw_error():
     connector = LiveKitBridgeConnector(_make_config("wss://secret.internal.example"))
     fake_api = MagicMock()
     fake_api.room.create_room = AsyncMock(return_value=None)
@@ -48,42 +48,36 @@ async def test_dispatch_failure_returns_fixed_message_without_url_or_raw_error()
         side_effect=RuntimeError("twirp 500 internal details xyz")
     )
     fake_api.aclose = AsyncMock(return_value=None)
+    fake_session = MagicMock()
+    fake_session.close = AsyncMock(return_value=None)
+    target = SimpleNamespace(http_base="https://secret.internal.example", plain=False)
 
     with (
+        patch(f"{_CONNECTOR}.validate_livekit_call_url", return_value=target),
         patch(
-            "ee.voice.services.livekit.bridge.livekit_connector.assert_url_host_public"
+            f"{_CONNECTOR}.create_livekit_aiohttp_session", return_value=fake_session
         ),
-        patch(
-            "ee.voice.services.livekit.bridge.livekit_connector._no_redirect_session",
-            return_value=MagicMock(),
-        ),
-        patch(
-            "ee.voice.services.livekit.bridge.livekit_connector.LiveKitAPI",
-            return_value=fake_api,
-        ),
+        patch(f"{_CONNECTOR}.LiveKitAPI", return_value=fake_api),
     ):
         with pytest.raises(RuntimeError) as exc_info:
             await connector.connect()
 
     msg = str(exc_info.value)
-    assert msg == _FIXED_LIVEKIT_CONNECT_ERROR
     assert "secret.internal.example" not in msg
     assert "twirp 500" not in msg
+    assert exc_info.value.__cause__ is None
 
 
 @pytest.mark.asyncio
-async def test_no_redirect_session_forces_allow_redirects_false():
-    captured = {}
-
-    async def fake_request(self, method, url, *args, **kwargs):
-        captured.update(kwargs)
-        return MagicMock(status=302)
-
-    session = _no_redirect_session()
+async def test_livekit_session_refuses_redirects():
+    session = create_livekit_aiohttp_session(allow_private=False, plain=False)
     try:
-        with patch.object(aiohttp.ClientSession, "_request", new=fake_request):
-            await session._request("GET", "https://example.com", allow_redirects=True)
+        hooks = [
+            hook
+            for trace in session.trace_configs
+            for hook in trace.on_request_redirect
+        ]
     finally:
         await session.close()
 
-    assert captured.get("allow_redirects") is False
+    assert livekit_url_policy._refuse_redirect in hooks

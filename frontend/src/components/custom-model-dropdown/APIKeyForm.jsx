@@ -1,11 +1,12 @@
-import React, { useMemo, useState } from "react";
-import { Box, IconButton, InputAdornment, Typography, useTheme } from "@mui/material";
-import Iconify from "src/components/iconify";
+import React, { useMemo } from "react";
+import { Box, Typography, useTheme } from "@mui/material";
 import { FormCodeEditor } from "../form-code-editor";
 import { ShowComponent } from "../show";
 import { editorOptions } from "./KeysHelper";
 import PropTypes from "prop-types";
 import FormTextFieldV2 from "../FormTextField/FormTextFieldV2";
+import { replayBlockProps } from "src/utils/replay-block";
+import { AUTH_REPLAY_MASK_CLASS } from "src/utils/sessionReplayPolicy";
 import "react-json-view-lite/dist/index.css";
 import "./ApiKeyForm.css";
 
@@ -27,7 +28,6 @@ const APIKeyForm = ({
   ...restProps
 }) => {
   const theme = useTheme();
-  const [showKey, setShowKey] = useState(false);
 
   const formWrapperStyles = useMemo(
     () => ({
@@ -40,14 +40,13 @@ const APIKeyForm = ({
   );
 
   return (
-    <Box>
+    <Box {...replayBlockProps(AUTH_REPLAY_MASK_CLASS)}>
       <Box sx={formWrapperStyles}>
         <ShowComponent condition={showJsonField && !isJsonKey}>
           <FormTextFieldV2
             control={control}
             fieldName={fieldName}
             fieldType={fieldType}
-            type={showKey ? "text" : "password"}
             autoComplete="off"
             label={label}
             placeholder={placeholder}
@@ -61,24 +60,6 @@ const APIKeyForm = ({
             defaultValue=""
             onBlur={() => {}}
             disabled={disabled}
-            InputProps={{
-              ...(restProps.InputProps || {}),
-              endAdornment: (
-                <InputAdornment position="end">
-                  <IconButton
-                    size="small"
-                    aria-label={showKey ? "Hide API key" : "Show API key"}
-                    onClick={() => setShowKey((prev) => !prev)}
-                    edge="end"
-                  >
-                    <Iconify
-                      icon={showKey ? "solar:eye-closed-linear" : "solar:eye-linear"}
-                      width={16}
-                    />
-                  </IconButton>
-                </InputAdornment>
-              ),
-            }}
             {...restProps}
           />
         </ShowComponent>

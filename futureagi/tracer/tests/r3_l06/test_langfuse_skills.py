@@ -220,3 +220,90 @@ def test_read_with_native_availability_is_marked_unverified_never_a_skill_load()
         "fi.external.skill_read.name": "refund-policy",
         "fi.external.skill_read.tool": "Read",
     }
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf")])
+def test_nonfinite_double_in_skill_keys_is_stored_as_null(bad):
+    metadata = '{"available_skills": [{"score": 1e400}]}'
+    result = normalize_langfuse_skills(
+        {
+            "langfuse.trace.id": "trace-a",
+            "langfuse.project.id": bad,
+            "langfuse.skill.score": bad,
+            "langfuse.skills.scores": {"a": bad, "b": 1.5},
+            "langfuse.skill.label": "NaN",
+            "langfuse.observation.metadata": metadata,
+            "langfuse.observation.skills_available": bad,
+        }
+    )
+
+    assert result["fi.external.langfuse.skills_status"] == "retained"
+    retained = result["fi.external.langfuse.skills"]
+    assert retained == {
+        "langfuse.trace.id": "trace-a",
+        "langfuse.project.id": None,
+        "langfuse.skill.score": None,
+        "langfuse.skills.scores": {"a": None, "b": 1.5},
+        "langfuse.skill.label": "NaN",
+        "available_skills": [{"score": None}],
+        "langfuse.observation.skills_available": None,
+    }
+
+
+def _nested_list_json(depth):
+    return "[" * depth + "]" * depth
+
+
+def test_deeply_nested_metadata_string_never_raises():
+    source = {
+        "langfuse.trace.id": "trace-a",
+        "langfuse.observation.metadata": '{"skills": ' + _nested_list_json(600) + "}",
+    }
+
+    result = normalize_langfuse_skills(source)
+
+    assert result["fi.external.langfuse.skills_status"] in {"retained", "invalid"}
+
+
+def _nested_list(depth):
+    value: list = []
+    for _ in range(depth):
+        value = [value]
+    return value
+
+
+def test_nesting_past_the_recursion_limit_is_invalid_not_raised():
+    result = normalize_langfuse_skills(
+        {"langfuse.trace.id": "trace-a", "langfuse.skill.tree": _nested_list(5000)}
+    )
+
+    assert result == {"fi.external.langfuse.skills_status": "invalid"}
+
+
+def test_native_availability_past_the_recursion_limit_is_dropped_as_invalid():
+    result = normalize_langfuse_skills(
+        {
+            "langfuse.trace.id": "trace-a",
+            "langfuse.observation.skills_available": _nested_list(5000),
+        }
+    )
+
+    assert result["fi.external.langfuse.skills_status"] == "invalid"
+    assert result["fi.external.langfuse.skills"] == {"langfuse.trace.id": "trace-a"}
+
+
+def test_non_string_attribute_keys_are_ignored():
+    meta = {float("nan"): "ignored", "skills": ["a"]}
+    result = normalize_langfuse_skills(
+        {
+            float("nan"): "ignored",
+            "langfuse.trace.id": "trace-a",
+            "langfuse.observation.metadata": meta,
+        }
+    )
+
+    assert result["fi.external.langfuse.skills_status"] == "retained"
+    assert result["fi.external.langfuse.skills"] == {
+        "langfuse.trace.id": "trace-a",
+        "skills": ["a"],
+    }

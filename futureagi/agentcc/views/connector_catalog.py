@@ -40,11 +40,13 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.status import HTTP_201_CREATED
 from rest_framework.views import APIView
 
+from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.permissions import IsOrgGatewayAdmin
 from agentcc.serializers.contracts import AgentccErrorResponseSerializer
 from agentcc.services import connector_catalog as catalog
 from agentcc.services import connector_tool_router as tool_router
 from agentcc.services.config_push import OrgConfigRejected
+from agentcc.services.connector_catalog_filter import resolve_app_alias
 from agentcc.services.mcp_credentials import MAX_SECRET_CHARS
 from agentcc.services.org_config_writer import GATEWAY_SYNC_FAILED_MESSAGE
 from agentcc.services.routing_key_rules import with_rejection_param
@@ -1081,10 +1083,15 @@ def _load_catalog_bundle() -> dict[str, Any]:
     return bundle
 
 
-def _connected_app_ids(organization) -> set[str]:
-    from agentcc.models.org_config import AgentccOrgConfig
+def _connected_app_ids(
+    organization, apps_by_id: dict[str, dict[str, Any]] | None = None
+) -> set[str]:
+    """Return app IDs connected in the organization's active MCP config.
 
-    """Return app IDs connected in the organization's active MCP config."""
+    With ``apps_by_id``, a connection made under a retired app id (a sunset
+    twin such as ``grafana-mcp``) also marks the app that replaced it
+    (``grafana``) as connected, so the product's card shows the connection.
+    """
     try:
         config_row = (
             AgentccOrgConfig.objects.filter(
@@ -1093,13 +1100,11 @@ def _connected_app_ids(organization) -> set[str]:
             .order_by("-version")
             .first()
         )
-    except Exception:  # noqa: BLE001 - boundary exception handling
+    except Exception:  # noqa: BLE001 - best-effort org config lookup; catalog falls back to unconnected
         return set()
-    if config_row is None or not isinstance(config_row.config_json, dict):  # type: ignore[attr-defined]
+    if config_row is None or not isinstance(config_row.mcp, dict):
         return set()
-    mcp_cfg = config_row.config_json.get("mcp")  # type: ignore[attr-defined]
-    if not isinstance(mcp_cfg, dict):
-        return set()
+    mcp_cfg = config_row.mcp
     servers = mcp_cfg.get("servers")
     if not isinstance(servers, dict):
         return set()
@@ -1113,6 +1118,12 @@ def _connected_app_ids(organization) -> set[str]:
                 app_ref = catalog_ref.get("app") or catalog_ref.get("app_id")
                 if isinstance(app_ref, str) and app_ref:
                     connected.add(app_ref)
+    if apps_by_id:
+        for app_id in list(connected):
+            resolved, chain = resolve_app_alias(app_id, apps_by_id)
+            if chain and resolved is not None:
+                connected.add(str(resolved.get("id") or ""))
+        connected.discard("")
     return connected
 
 
@@ -1155,7 +1166,8 @@ def _env_catalog_list_response(request, org):
     from agentcc.services.connector_catalog_filter import search_and_paginate_catalog
 
     bundle = _load_env_catalog_bundle()
-    connected_ids = _connected_app_ids(org)
+    apps_by_id = {app["id"]: app for app in bundle["apps"]}
+    connected_ids = _connected_app_ids(org, apps_by_id)
     apps = [{**app, "connected": app["id"] in connected_ids} for app in bundle["apps"]]
     query = request.validated_query_data
     kind_filter = query.get("kind")
@@ -1219,8 +1231,17 @@ def _env_catalog_list_response(request, org):
 
 def _env_catalog_app_response(gm, org, app_id):
     bundle = _load_env_catalog_bundle()
-    connected_ids = _connected_app_ids(org)
-    for app in bundle["apps"]:
-        if app.get("id") == app_id:
-            return gm.success_response({**app, "connected": app_id in connected_ids})
-    return gm.custom_error_response(404, f"Connector app '{app_id}' not found")
+    apps_by_id = {app["id"]: app for app in bundle["apps"]}
+    # A retired twin id (for example grafana-mcp) resolves to the app that
+    # replaced it, so old links and connections open the product's card.
+    app, chain = resolve_app_alias(app_id, apps_by_id)
+    if app is None:
+        return gm.not_found(f"Connector app '{app_id}' not found.")
+    connected_ids = _connected_app_ids(org, apps_by_id)
+    result = {
+        **app,
+        "connected": app["id"] in connected_ids,
+    }
+    if chain:
+        result["resolved_from"] = app_id
+    return gm.success_response(result)

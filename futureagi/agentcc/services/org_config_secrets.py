@@ -53,7 +53,9 @@ _EXTRA_SECRET_NAMES = frozenset(
 
 # Field names that hold an address: a URL, or a host and port. Compared with
 # separators and case dropped; any name ending in "url" is one too.
-_ADDRESS_NAMES = frozenset({"address", "addresses", "endpoint"})
+_ADDRESS_NAMES = frozenset(
+    {"address", "addresses", "endpoint", "apibase", "uri", "uris", "target"}
+)
 
 # A query or fragment parameter whose name, lowercased, contains one of these
 # holds a credential.
@@ -260,7 +262,7 @@ def _is_address_name(key):
     if not isinstance(key, str):
         return False
     name = _compact(key)
-    return name.endswith(("url", "urls")) or name in _ADDRESS_NAMES
+    return name.endswith(("url", "urls", "uri", "uris")) or name in _ADDRESS_NAMES
 
 
 # ---------------------------------------------------------------------------

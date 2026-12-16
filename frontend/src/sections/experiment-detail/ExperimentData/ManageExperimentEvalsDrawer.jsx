@@ -180,13 +180,24 @@ const ManageExperimentEvalsDrawer = ({
 
     const templateConfig =
       evalConfig.config || evalConfig.evalTemplate?.config || {};
+    const codeParams =
+      evalConfig.params && Object.keys(evalConfig.params).length > 0
+        ? evalConfig.params
+        : templateConfig.params && Object.keys(templateConfig.params).length > 0
+          ? templateConfig.params
+          : undefined;
 
     const builtEval = {
       templateId: evalConfig.templateId,
       evalTemplateName: evalConfig.name,
       model: evalConfig.model,
       mapping: translatedMapping,
-      config: { ...templateConfig, mapping: translatedMapping },
+      config: {
+        ...templateConfig,
+        mapping: translatedMapping,
+        ...(codeParams ? { params: codeParams } : {}),
+      },
+      ...(codeParams ? { params: codeParams } : {}),
       templateType: evalConfig.templateType,
       ...(evalConfig.templateType === "composite" &&
       evalConfig.compositeWeightOverrides
@@ -273,20 +284,23 @@ const ManageExperimentEvalsDrawer = ({
   return (
     <>
       <SideDrawer
+        size="sm"
         open={open}
-        size="md"
         onClose={onClose}
         PaperProps={{
-          sx: {
+          sx: (t) => ({
             height: "100vh",
             position: "fixed",
             zIndex: 10,
-          },
+            boxShadow: t.customShadows?.drawer,
+            borderRadius: "0px !important",
+          }),
         }}
         ModalProps={{
           BackdropProps: {
             style: {
               backgroundColor: "transparent",
+              borderRadius: "0px !important",
             },
           },
         }}

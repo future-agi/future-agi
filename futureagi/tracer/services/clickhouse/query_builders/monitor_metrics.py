@@ -15,7 +15,6 @@ Supports all metric types defined in ``MonitorMetricTypeChoices``:
 - TOKEN_USAGE
 - DAILY_TOKENS_SPENT
 - MONTHLY_TOKENS_SPENT
-- DAILY_COST
 - EVALUATION_METRICS
 
 Three query modes:
@@ -324,17 +323,6 @@ class MonitorMetricsQueryBuilder(BaseQueryBuilder):
                 SELECT
                     CASE WHEN countIf(total_tokens != 0) = 0 THEN NULL
                          ELSE sum(total_tokens)
-                    END AS value
-                FROM {SPANS_TABLE}
-                {base_where}
-                  {time_win}
-            """
-
-        elif metric_type == MonitorMetricTypeChoices.DAILY_COST:
-            query = f"""
-                SELECT
-                    CASE WHEN countIf(cost != 0) = 0 THEN NULL
-                         ELSE sum(toFloat64(cost))
                     END AS value
                 FROM {SPANS_TABLE}
                 {base_where}
@@ -766,18 +754,6 @@ class MonitorMetricsQueryBuilder(BaseQueryBuilder):
                       AND provider != ''
                     GROUP BY timestamp, provider
                 )
-                GROUP BY timestamp
-                ORDER BY timestamp
-            """
-
-        elif metric_type == MonitorMetricTypeChoices.DAILY_COST:
-            query = f"""
-                SELECT
-                    {bucket_expr} AS timestamp,
-                    sum(toFloat64(cost)) AS value
-                FROM {SPANS_TABLE}
-                {base_where}
-                  {time_filter}
                 GROUP BY timestamp
                 ORDER BY timestamp
             """

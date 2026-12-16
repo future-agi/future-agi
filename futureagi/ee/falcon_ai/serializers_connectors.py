@@ -1,10 +1,19 @@
 from drf_yasg.utils import swagger_serializer_method
 from rest_framework import serializers
 
+from agentcc.services.org_config_secrets import mask_url
 from ee.falcon_ai.models import MCPConnector
 
 
-class MCPConnectorListSerializer(serializers.ModelSerializer):
+class _MCPConnectorSerializerBase(serializers.ModelSerializer):
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if "server_url" in data:
+            data["server_url"] = mask_url(data["server_url"])
+        return data
+
+
+class MCPConnectorListSerializer(_MCPConnectorSerializerBase):
     tool_count = serializers.SerializerMethodField()
 
     class Meta:
@@ -27,7 +36,7 @@ class MCPConnectorListSerializer(serializers.ModelSerializer):
         return len(obj.enabled_tool_names or [])
 
 
-class MCPConnectorDetailSerializer(serializers.ModelSerializer):
+class MCPConnectorDetailSerializer(_MCPConnectorSerializerBase):
     # The client ID is a public identifier. The secret is never returned, only
     # whether one is saved.
     has_oauth_client_secret = serializers.SerializerMethodField()
@@ -91,13 +100,6 @@ class MCPConnectorCreateSerializer(serializers.Serializer):
                 {"oauth_client_secret": "Enter the OAuth client ID for this secret."}
             )
         return attrs
-
-    def validate_auth_header_name(self, value):
-        from ee.falcon_ai.outbound import HEADER_NOT_ALLOWED, header_name_allowed
-
-        if value and not header_name_allowed(value):
-            raise serializers.ValidationError(HEADER_NOT_ALLOWED)
-        return value
 
 
 class MCPConnectorToolsSerializer(serializers.Serializer):

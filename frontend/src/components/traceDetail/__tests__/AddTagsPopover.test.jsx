@@ -1,41 +1,68 @@
 import React from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, userEvent, waitFor } from "src/utils/test-utils";
 import axios from "src/utils/axios";
 import { apiPath } from "src/api/contracts/api-surface";
 import AddTagsPopover from "../AddTagsPopover";
+import { TAG_COLORS, hashColor } from "../tagUtils";
 
-// The Observe grids hand the popover their selection as
-// bulkItems and never pass a traceId or spanId. A one-row selection must be
-// edited as that row (start from its tags, save to its id), not as a trace
-// with no id.
-
-const snackbar = vi.hoisted(() => ({ calls: [] }));
-
-vi.mock("notistack", async (importOriginal) => ({
-  ...(await importOriginal()),
-  enqueueSnackbar: (...args) => snackbar.calls.push(args),
+const mocks = vi.hoisted(() => ({
+  snackbarCalls: [],
+  filterValueArgs: [],
+  // The project's tag vocabulary, as the tag value read returns it.
+  projectTags: [],
+  loading: false,
 }));
 
-vi.mock("src/utils/axios", async (importOriginal) => ({
-  ...(await importOriginal()),
-  default: {
-    patch: vi.fn(() => Promise.resolve({ data: {} })),
-    post: vi.fn(() => Promise.resolve({ data: {} })),
+// The value read searches by substring, like the backend.
+vi.mock("src/hooks/useDashboards", () => ({
+  useDashboardFilterValues: (args) => {
+    mocks.filterValueArgs.push(args);
+    if (mocks.loading) {
+      return { data: undefined, isFetching: true };
+    }
+    const needle = String(args.search || "").toLowerCase();
+    const matching = mocks.projectTags.filter((value) =>
+      value.toLowerCase().includes(needle),
+    );
+    return { data: args.enabled ? matching : [], isFetching: false };
   },
 }));
 
-const traceTagsUrl = (id) => apiPath("/tracer/trace/{id}/tags/", { id });
+vi.mock("src/hooks/use-debounce", () => ({ useDebounce: (value) => value }));
 
-const renderPopover = (props) => {
+vi.mock("notistack", async (importOriginal) => ({
+  ...(await importOriginal()),
+  enqueueSnackbar: (...args) => mocks.snackbarCalls.push(args),
+}));
+
+vi.mock("src/components/iconify", () => ({
+  default: ({ icon, ...props }) => (
+    <span data-testid="iconify" data-icon={icon} {...props} />
+  ),
+}));
+
+vi.mock("../TagChip", () => ({
+  default: ({ name }) => <span data-testid="tag-chip">{name}</span>,
+}));
+
+const PROJECT_TAGS = ["Production", "Project Beta", "billing", "billing-eu"];
+const CURRENT_TAGS = ["billing"];
+const traceTagsUrl = (id) => apiPath("/tracer/trace/{id}/tags/", { id });
+const TRACE_TAGS_URL = traceTagsUrl("trace-1");
+const tag = (name) => ({ name, color: hashColor(name) });
+
+const renderPopover = (props = {}) => {
+  const anchor = document.createElement("button");
+  document.body.appendChild(anchor);
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
   return render(
     <QueryClientProvider client={queryClient}>
       <AddTagsPopover
-        anchorEl={document.body}
+        anchorEl={anchor}
         open
         onClose={vi.fn()}
         {...props}
@@ -49,13 +76,26 @@ const addTag = async (name) => {
   await user.type(screen.getByPlaceholderText("Add tag..."), `${name}{Enter}`);
 };
 
-const tagNames = (body) => body.tags.map((tag) => tag.name);
+const tagNames = (body) => body.tags.map((item) => item.name);
 
+// The Observe grids hand the popover their selection as
+// bulkItems and never pass a traceId or spanId. A one-row selection must be
+// edited as that row (start from its tags, save to its id), not as a trace
+// with no id.
 describe("AddTagsPopover with a one-row selection", () => {
+  let patch;
+  let post;
+
   beforeEach(() => {
-    snackbar.calls = [];
-    axios.patch.mockClear();
-    axios.post.mockClear();
+    mocks.snackbarCalls = [];
+    mocks.filterValueArgs.length = 0;
+    mocks.projectTags = [];
+    patch = vi.spyOn(axios, "patch").mockResolvedValue({ data: {} });
+    post = vi.spyOn(axios, "post").mockResolvedValue({ data: {} });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
   });
 
   it("shows the selected trace's tags and saves them with the new one", async () => {
@@ -69,11 +109,11 @@ describe("AddTagsPopover with a one-row selection", () => {
     expect(screen.getByText("billing")).toBeInTheDocument();
     await addTag("escalate");
 
-    await waitFor(() => expect(axios.patch).toHaveBeenCalledTimes(1));
-    const [url, body] = axios.patch.mock.calls[0];
+    await waitFor(() => expect(patch).toHaveBeenCalledTimes(1));
+    const [url, body] = patch.mock.calls[0];
     expect(url).toBe(traceTagsUrl("trace-1"));
     expect(tagNames(body)).toEqual(["vip", "billing", "escalate"]);
-    expect(snackbar.calls).not.toContainEqual([
+    expect(mocks.snackbarCalls).not.toContainEqual([
       "Failed to update tags",
       { variant: "error" },
     ]);
@@ -92,12 +132,12 @@ describe("AddTagsPopover with a one-row selection", () => {
 
     await addTag("retry");
 
-    await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(1));
-    const [url, body] = axios.post.mock.calls[0];
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+    const [url, body] = post.mock.calls[0];
     expect(url).toBe(apiPath("/tracer/observation-span/update-tags/"));
     expect(body.span_id).toBe("span-1");
     expect(tagNames(body)).toEqual(["slow", "retry"]);
-    expect(axios.patch).not.toHaveBeenCalled();
+    expect(patch).not.toHaveBeenCalled();
   });
 
   it("still adds to each row's own tags when several rows are selected", async () => {
@@ -110,13 +150,187 @@ describe("AddTagsPopover with a one-row selection", () => {
 
     await addTag("reviewed");
 
-    await waitFor(() => expect(axios.patch).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(patch).toHaveBeenCalledTimes(2));
     const sent = Object.fromEntries(
-      axios.patch.mock.calls.map(([url, body]) => [url, tagNames(body)]),
+      patch.mock.calls.map(([url, body]) => [url, tagNames(body)]),
     );
     expect(sent).toEqual({
       [traceTagsUrl("trace-1")]: ["vip", "reviewed"],
       [traceTagsUrl("trace-2")]: ["reviewed"],
     });
+  });
+});
+
+describe("AddTagsPopover project tag suggestions", () => {
+  let patch;
+
+  const renderSuggestionPopover = () =>
+    renderPopover({
+      traceId: "trace-1",
+      projectId: "project-1",
+      currentTags: CURRENT_TAGS,
+    });
+
+  beforeEach(() => {
+    mocks.snackbarCalls = [];
+    mocks.filterValueArgs.length = 0;
+    mocks.projectTags = PROJECT_TAGS;
+    patch = vi.spyOn(axios, "patch").mockResolvedValue({ data: {} });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("suggests the project's existing tags matching the typed text", async () => {
+    const user = userEvent.setup();
+    renderSuggestionPopover();
+
+    await user.type(screen.getByPlaceholderText("Add tag..."), "pro");
+
+    expect(
+      screen.getByRole("option", { name: "Production" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("option", { name: "Project Beta" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: "billing-eu" })).toBeNull();
+    expect(mocks.filterValueArgs.at(-1)).toMatchObject({
+      metricName: "tag",
+      metricType: "system_metric",
+      projectIds: ["project-1"],
+      source: "traces",
+      search: "pro",
+      enabled: true,
+    });
+  });
+
+  it("saves a suggestion picked with the mouse through the trace tags update", async () => {
+    const user = userEvent.setup();
+    renderSuggestionPopover();
+
+    await user.type(screen.getByPlaceholderText("Add tag..."), "prod");
+    await user.click(screen.getByRole("option", { name: "Production" }));
+
+    await waitFor(() => expect(patch).toHaveBeenCalledTimes(1));
+    expect(patch).toHaveBeenCalledWith(TRACE_TAGS_URL, {
+      tags: [tag("billing"), tag("Production")],
+    });
+    expect(
+      screen.getAllByTestId("tag-chip").map((chip) => chip.textContent),
+    ).toEqual(["billing", "Production"]);
+  });
+
+  it("saves the suggestion picked with the arrow keys and Enter", async () => {
+    const user = userEvent.setup();
+    renderSuggestionPopover();
+
+    await user.type(screen.getByPlaceholderText("Add tag..."), "pro");
+    await user.keyboard("{ArrowDown}{ArrowDown}{Enter}");
+
+    await waitFor(() => expect(patch).toHaveBeenCalledTimes(1));
+    expect(patch).toHaveBeenCalledWith(TRACE_TAGS_URL, {
+      tags: [tag("billing"), tag("Project Beta")],
+    });
+    expect(
+      screen.getAllByTestId("tag-chip").map((chip) => chip.textContent),
+    ).toEqual(["billing", "Project Beta"]);
+  });
+
+  it("offers a stored tag object by its name and saves it with its colour", async () => {
+    const user = userEvent.setup();
+    const storedColor = TAG_COLORS.find((c) => c !== hashColor("Release"));
+    mocks.projectTags = [
+      ...PROJECT_TAGS,
+      JSON.stringify({ name: "Release", color: storedColor }),
+    ];
+    renderSuggestionPopover();
+
+    await user.type(screen.getByPlaceholderText("Add tag..."), "rel");
+    await user.click(screen.getByRole("option", { name: "Release" }));
+
+    await waitFor(() => expect(patch).toHaveBeenCalledTimes(1));
+    expect(patch).toHaveBeenCalledWith(TRACE_TAGS_URL, {
+      tags: [tag("billing"), { name: "Release", color: storedColor }],
+    });
+  });
+
+  it("never offers or saves a tag the trace already has", async () => {
+    const user = userEvent.setup();
+    renderSuggestionPopover();
+
+    const input = screen.getByPlaceholderText("Add tag...");
+    await user.type(input, "bill");
+
+    // "billing" is already on the trace; only the other match is offered.
+    expect(
+      screen.getByRole("option", { name: "billing-eu" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: "billing" })).toBeNull();
+
+    await user.keyboard("{ArrowDown}{Enter}");
+    await waitFor(() => expect(patch).toHaveBeenCalledTimes(1));
+    expect(patch).toHaveBeenLastCalledWith(TRACE_TAGS_URL, {
+      tags: [tag("billing"), tag("billing-eu")],
+    });
+
+    // Both matches are now applied, so nothing is offered, and typing an
+    // applied name saves nothing new.
+    await waitFor(() => expect(input).not.toBeDisabled());
+    await user.type(input, "bill");
+    expect(screen.queryByRole("listbox")).toBeNull();
+    await user.keyboard("ing{Enter}");
+    expect(input).toHaveValue("");
+    expect(patch).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("ProjectTagInput project switch", () => {
+  afterEach(() => {
+    mocks.loading = false;
+  });
+
+  it("clears cached suggestions immediately when switching to a different project while loading", async () => {
+    const { default: ProjectTagInput } = await import("../ProjectTagInput");
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const user = userEvent.setup();
+    mocks.projectTags = ["prod-only-tag"];
+    mocks.loading = false;
+
+    const { rerender } = render(
+      <QueryClientProvider client={qc}>
+        <ProjectTagInput
+          projectId="proj-a"
+          existingTags={[]}
+          onAdd={() => {}}
+          onCancel={() => {}}
+        />
+      </QueryClientProvider>,
+    );
+
+    const input = screen.getByRole("combobox");
+    await user.type(input, "pro");
+    expect(
+      screen.getByRole("option", { name: "prod-only-tag" }),
+    ).toBeInTheDocument();
+
+    // Switch to proj-b while its vocabulary query is still loading (data: undefined)
+    mocks.loading = true;
+    rerender(
+      <QueryClientProvider client={qc}>
+        <ProjectTagInput
+          projectId="proj-b"
+          existingTags={[]}
+          onAdd={() => {}}
+          onCancel={() => {}}
+        />
+      </QueryClientProvider>,
+    );
+
+    expect(
+      screen.queryByRole("option", { name: "prod-only-tag" }),
+    ).not.toBeInTheDocument();
   });
 });

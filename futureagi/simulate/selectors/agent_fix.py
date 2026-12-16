@@ -42,6 +42,7 @@ from django.db.models.fields.json import KT, KeyTransform
 from django.db.models.functions import Cast, Coalesce, Greatest, Now
 from django.db.models.lookups import Exact, GreaterThan, IsNull
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 
 from simulate.constants.harness_environment import AGENT_TYPE_VOICE
 from simulate.models import (
@@ -487,6 +488,9 @@ def variations_minutes(fix_run: AgentFixRun) -> int:
     )
 
 
+_MAX_CAPACITY_WAIT_PAUSE_SECONDS = 6 * 60 * 60
+
+
 def queue_deadline(fix_run: AgentFixRun) -> datetime | None:
     """When a fix still waiting for room fails, or None when queue waits have no cap.
 
@@ -507,8 +511,15 @@ def queue_deadline(fix_run: AgentFixRun) -> datetime | None:
         settings.AGENT_FIX_MAX_QUEUED_SECONDS,
         minutes * 60 + settings.AGENT_FIX_TOKEN_GRACE_SECONDS,
     )
+    capacity_pause = float(notes.get("capacity_wait_seconds") or 0.0)
+    started_raw = notes.get("capacity_wait_started_at")
+    if isinstance(started_raw, str) and started_raw:
+        started_at = parse_datetime(started_raw)
+        if started_at is not None:
+            capacity_pause += max(0.0, (timezone.now() - started_at).total_seconds())
+    capacity_pause = min(max(0.0, capacity_pause), _MAX_CAPACITY_WAIT_PAUSE_SECONDS)
     anchor = parse_note_datetime(notes, "queued_at") or fix_run.created_at
-    return anchor + timedelta(seconds=wait)
+    return anchor + timedelta(seconds=wait + capacity_pause)
 
 
 def recent_lost_models(engine_notes: dict[str, Any] | None) -> dict[str, str]:
@@ -745,16 +756,14 @@ def ran_at(run: HostedHarnessJob, trials: int | None = None) -> int:
 
 # A plan's limit, met mid-run, is the user's to lift even though the platform reports it.
 _USER_FAILURE_CODES = frozenset({"usage_exhausted"})
-# Certification reports every failure as the environment's. A chat that timed out waiting
-# for the agent's reply, or an agent slower to come up than the wait (infrastructure on any
-# other run), says nothing about the agent. A reply that failed, or a connection the
-# agent's own process refused or never accepted, stays the user's.
+# Certification reports every failure as the environment's. Ownership is decided
+# strictly from the closed failure.cause stored at exit 78 rather than from the
+# free-text message (which may include guest log output).
 _CERTIFY_FAILED = "authoring_runtime_validation_failed"
-_CERTIFY_TIMED_OUT = re.compile(
-    r"chat_target_failed: (?!Connect|[^;\n]*\bConnection timed out\b)"
-    r"(?:\w*Timeout\w*|\w+: [^;\n]*\btimed out\b)"
-    r"|depends_on/depends_on_timeout"
+_CERTIFY_PLATFORM_CAUSES = frozenset(
+    {"dependency_not_ready_in_time", "chat_target_timeout"}
 )
+_CERTIFY_USER_CAUSES = frozenset({"chat_target_refused"})
 
 
 def check_failure(failure: Mapping[str, Any] | None) -> CheckFailure | None:
@@ -765,8 +774,12 @@ def check_failure(failure: Mapping[str, Any] | None) -> CheckFailure | None:
     code = str(failure.get("code") or "unknown")
     message = str(failure.get("message") or "")
     user = failure.get("domain") == "environment" or code in _USER_FAILURE_CODES
-    if code == _CERTIFY_FAILED and _CERTIFY_TIMED_OUT.search(message):
-        user = False
+    if code == _CERTIFY_FAILED:
+        cause = str(failure.get("cause") or "")
+        if cause in _CERTIFY_PLATFORM_CAUSES:
+            user = False
+        elif cause in _CERTIFY_USER_CAUSES or cause.startswith("agent_"):
+            user = True
     return CheckFailure(
         owner=FailureOwner.USER if user else FailureOwner.OURS,
         code=code,
@@ -4183,6 +4196,8 @@ _SHIP_BEFORE_LAUNCH = {
     "fix_github_not_connected": "This agent version isn't connected through the Future"
     " AGI GitHub App. To get pull requests, connect GitHub, update the agent from its"
     " repository, and run Epoch on the new version.",
+    "github_installation_not_connected": "GitHub isn't connected in Settings >"
+    " Integrations. Reconnect GitHub to open pull requests.",
     "fix_github_commit_unknown": "The commit this run checked out isn't known, so a"
     " pull request can't be opened from it.",
     "github_repository_invalid": "The agent's repository name can't be read, so a pull"
@@ -4197,11 +4212,21 @@ def _agent_runtime(agent_version_id: Any) -> HarnessAgentVersionRuntime | None:
 
 
 def github_ship_source(
-    agent_version_id: Any, run: HostedHarnessJob | None
+    agent_version_id: Any,
+    run: HostedHarnessJob | None,
+    *,
+    organization_id: UUID | None = None,
+    workspace_id: UUID | None = None,
 ) -> tuple[str, str, str, str]:
     """The installation, repository, ref and commit a pull request for this GitHub agent
     version opens from ``run``'s checkout, or the refusal."""
-    return _pull_request_source(_agent_runtime(agent_version_id), run, before_run=False)
+    return _pull_request_source(
+        _agent_runtime(agent_version_id),
+        run,
+        before_run=False,
+        organization_id=organization_id,
+        workspace_id=workspace_id,
+    )
 
 
 def _pull_request_source(
@@ -4209,6 +4234,8 @@ def _pull_request_source(
     run: HostedHarnessJob | None,
     *,
     before_run: bool,
+    organization_id: UUID | None = None,
+    workspace_id: UUID | None = None,
 ) -> tuple[str, str, str, str]:
     """``github_ship_source`` from the version's runtime, read once. ``before_run``, before
     the run a fix starts from exists, reads no commit and gives it back empty."""
@@ -4224,6 +4251,27 @@ def _pull_request_source(
             "fix_github_not_connected",
             "A pull request needs the agent's repository connected through the Future AGI"
             " GitHub App; download the patch instead",
+            status_code=422,
+        )
+    from integrations.services.github_app import installation_connected
+
+    org_id = organization_id
+    if org_id is None:
+        org_id = run.organization_id if run is not None else runtime.organization_id
+    ws_id = workspace_id
+    if ws_id is None and run is not None:
+        ws_id = run.workspace_id
+    if ws_id is None:
+        ws_id = runtime.workspace_id
+    if not installation_connected(
+        organization_id=org_id,
+        workspace_id=ws_id,
+        installation_id=installation_id,
+    ):
+        raise HostedHarnessError(
+            "github_installation_not_connected",
+            "Connect GitHub in Settings > Integrations before opening a pull"
+            " request; download the patch instead",
             status_code=422,
         )
     source = runtime.source or {}

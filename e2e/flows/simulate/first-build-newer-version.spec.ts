@@ -17,10 +17,10 @@ import { seedStoppedFirstBuild } from './first-build-newer-version.seed';
 const UI_READY = 60_000;
 
 // The way to the environment, pinned as flows/simulate/run-eval-input-missing.spec.ts pins it:
-// frontend/src/layouts/dashboard/config-navigation.jsx (the sidebar's "Environment" link);
+// frontend/src/layouts/dashboard/config-navigation.jsx (the sidebar's "Environments" link);
 // sections/simulate/environments/components/EnvironmentFilters.jsx (the list's search box).
-const NAV_ENVIRONMENT = 'Environment';
-const ENV_SEARCH = 'Search by name, agent or status';
+const NAV_ENVIRONMENT = 'Environments';
+const ENV_SEARCH = 'Search by environment name, repository or exact ID';
 // workspace/overview/overview.constants.js AGENT_SUMMARY_COPY.more and .manage: the agent's ⋯ menu and its
 // "Manage versions" item, which opens the agent versions drawer (workspace/agents/AgentVersionsPanel.jsx).
 const MORE_AGENT_ACTIONS = 'More agent actions';
@@ -58,7 +58,7 @@ test(
         'seed a built environment with a saved agent version (lib/environment-seed.ts, agentVersion), then make it a stopped first build pinned to v1 and save v2 with its check passed (first-build-newer-version.seed.ts)',
         'read the job row from Postgres',
         'sign in through the sign-in page',
-        'reach the environment by clicks: Environment in the sidebar and a search for the seeded name',
+        'reach the environment by clicks: Environments in the sidebar and a search for the seeded name',
         'open More agent actions, then Manage versions',
         'press Make default on v2 and confirm',
       ],

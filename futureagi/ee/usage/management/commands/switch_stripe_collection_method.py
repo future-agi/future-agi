@@ -39,6 +39,7 @@ class Command(BaseCommand):
         from ee.usage.models.usage import OrganizationSubscription
 
         configure_stripe_module()
+
         qs = (
             OrganizationSubscription.objects.filter(deleted=False)
             .exclude(stripe_subscription_id__isnull=True)

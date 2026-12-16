@@ -664,6 +664,48 @@ async def test_pre_admission_signal_waiting_history_replays_cleanly(
 
 
 @pytest.mark.asyncio
+async def test_agent_fix_capacity_wait_uses_short_pause_not_ten_minute_fallback(
+    temporal_test_server_options,
+):
+    from temporalio.api.enums.v1 import EventType
+
+    activities = FakeActivities(
+        launches=[
+            AgentFixLaunch(observation=Observation.WAITING, capacity_wait=True),
+            _started(),
+        ],
+        watches=[Observation.ENDED],
+    )
+    async with await WorkflowEnvironment.start_time_skipping(
+        **temporal_test_server_options
+    ) as env:
+        async with Worker(
+            env.client,
+            task_queue=QUEUE_RUNNER,
+            workflows=[AgentFixWorkflow],
+            activities=activities.all(),
+            workflow_runner=UnsandboxedWorkflowRunner(),
+        ):
+            handle = await env.client.start_workflow(
+                AgentFixWorkflow.run,
+                AgentFixInput(fix_run_id="fix-cap-wait"),
+                id=f"agent-fix-cap-wait-{uuid.uuid4()}",
+                task_queue=QUEUE_RUNNER,
+            )
+            result = await asyncio.wait_for(handle.result(), timeout=30)
+            history = await handle.fetch_history()
+
+    assert result.observation == Observation.ENDED
+    assert activities.launch_calls == 2
+    timers = [
+        event.timer_started_event_attributes.start_to_fire_timeout.seconds
+        for event in history.events
+        if event.event_type == EventType.EVENT_TYPE_TIMER_STARTED
+    ]
+    assert timers == [15]
+
+
+@pytest.mark.asyncio
 async def test_ended_signal_wakes_watch_immediately_without_extra_watch_activity(
     temporal_test_server_options,
 ):

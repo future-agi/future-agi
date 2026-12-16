@@ -15,7 +15,9 @@ import { DEFAULT_PAGE_SIZE } from "./myEnvironments.constants";
 import PersonasTab from "./PersonasTab";
 import BuildEnvironmentDrawer from "./buildDrawer/BuildEnvironmentDrawer";
 import {
+  BUILD_AGENT_TYPE_PARAM,
   BUILD_PARAM,
+  REPLACES_PARAM,
   buildDraftKey,
   clearBuildDrafts,
 } from "./buildDrawer/buildDraft";
@@ -88,6 +90,13 @@ MyEnvironmentsLabel.propTypes = {
   isSuccess: PropTypes.bool,
 };
 
+// A New build link's params belong to the way it opened, so they go when it does.
+const dropNewBuildParams = (q) => {
+  q.delete(REPLACES_PARAM);
+  q.delete(BUILD_AGENT_TYPE_PARAM);
+  return q;
+};
+
 export default function EnvironmentsHome() {
   const { tab, setTab, opensBuild } = useEnvironmentsTab();
   const { canEdit } = useSimulationAccess();
@@ -132,6 +141,9 @@ export default function EnvironmentsHome() {
       setParams(
         (current) => {
           const q = new URLSearchParams(current);
+          const way = q.get(BUILD_PARAM);
+          // The drawer passes through "" while it opens, so only a switch between two ways counts.
+          if (next && way && next !== way) dropNewBuildParams(q);
           if (next === null) q.delete(BUILD_PARAM);
           else q.set(BUILD_PARAM, next);
           return q;
@@ -145,7 +157,7 @@ export default function EnvironmentsHome() {
     () =>
       setParams(
         (current) => {
-          const q = new URLSearchParams(current);
+          const q = dropNewBuildParams(new URLSearchParams(current));
           q.delete(BUILD_PARAM);
           q.set("view", CATALOGUE_VIEW_VALUE);
           q.set("from", "build");
@@ -173,7 +185,7 @@ export default function EnvironmentsHome() {
     () =>
       setParams(
         (current) => {
-          const next = exitCatalogueParams(current);
+          const next = dropNewBuildParams(exitCatalogueParams(current));
           next.delete(BUILD_PARAM);
           return next;
         },

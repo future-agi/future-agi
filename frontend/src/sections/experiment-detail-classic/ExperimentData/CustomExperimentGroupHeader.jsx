@@ -123,7 +123,7 @@ const CustomExperimentGroupHeader = ({
           ref={refButton}
           onClick={onMenuClicked}
         >
-          <Iconify icon="solar:menu-dots-vertical-linear" />
+          <Iconify icon="mdi:dots-vertical" />
         </IconButton>
       )}
     </Box>

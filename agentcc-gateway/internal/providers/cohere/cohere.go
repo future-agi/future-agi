@@ -125,7 +125,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 		if common.TimedOut(ctx, err) {
 			return nil, models.ErrGatewayTimeout("cohere: request timed out")
 		}
-		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("cohere: request failed: %v", err))
+		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("cohere: request failed: %s", common.TransportCause(err)))
 	}
 	defer resp.Body.Close()
 
@@ -135,7 +135,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, parseCohereError(resp.StatusCode, respBody, p.apiKey)
+		return nil, parseCohereError(resp.StatusCode, respBody)
 	}
 
 	var cr2 cohereResponse
@@ -197,7 +197,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 				errs <- models.ErrGatewayTimeout("cohere: request timed out")
 				return
 			}
-			errs <- models.ErrUpstreamProvider(0, fmt.Sprintf("cohere: request failed: %v", err))
+			errs <- models.ErrUpstreamProvider(0, fmt.Sprintf("cohere: request failed: %s", common.TransportCause(err)))
 			return
 		}
 		defer resp.Body.Close()
@@ -209,7 +209,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 					fmt.Sprintf("cohere: error (HTTP %d), failed to read body: %v", resp.StatusCode, readErr))
 				return
 			}
-			errs <- parseCohereError(resp.StatusCode, respBody, p.apiKey)
+			errs <- parseCohereError(resp.StatusCode, respBody)
 			return
 		}
 
@@ -234,7 +234,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			chunk, done, err := state.parseStreamData(data)
 			if err != nil {
 				slog.Warn("cohere: error parsing stream event",
-					"error", err,
+					models.ErrorTypeAttr(err),
 					"provider", p.id,
 				)
 				continue
@@ -296,7 +296,7 @@ func (p *Provider) CreateEmbedding(ctx context.Context, req *models.EmbeddingReq
 		if common.TimedOut(ctx, err) {
 			return nil, models.ErrGatewayTimeout("cohere: embed request timed out")
 		}
-		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("cohere: embed request failed: %v", err))
+		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("cohere: embed request failed: %s", common.TransportCause(err)))
 	}
 	defer resp.Body.Close()
 
@@ -306,7 +306,7 @@ func (p *Provider) CreateEmbedding(ctx context.Context, req *models.EmbeddingReq
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, parseCohereError(resp.StatusCode, respBody, p.apiKey)
+		return nil, parseCohereError(resp.StatusCode, respBody)
 	}
 
 	var cr2 cohereEmbedResponse
@@ -347,7 +347,7 @@ func (p *Provider) Rerank(ctx context.Context, req *models.RerankRequest) (*mode
 		if common.TimedOut(ctx, err) {
 			return nil, models.ErrGatewayTimeout("cohere: rerank request timed out")
 		}
-		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("cohere: rerank request failed: %v", err))
+		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("cohere: rerank request failed: %s", common.TransportCause(err)))
 	}
 	defer resp.Body.Close()
 
@@ -357,7 +357,7 @@ func (p *Provider) Rerank(ctx context.Context, req *models.RerankRequest) (*mode
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, parseCohereError(resp.StatusCode, respBody, p.apiKey)
+		return nil, parseCohereError(resp.StatusCode, respBody)
 	}
 
 	var cr2 cohereRerankResponse

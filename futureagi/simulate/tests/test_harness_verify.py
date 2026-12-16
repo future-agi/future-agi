@@ -2222,3 +2222,47 @@ class TestPerCaseReadsOfAVerifyRun:
         read = _as(api_client, keys.user, "get", f"{JOBS}/{environment.id}/scenarios/")
 
         assert read.status_code == 200, read.content
+
+    def test_job_metadata_read_omits_held_back_keys(self, environment):
+        from simulate.services.harness_provider import serialize_job
+
+        chosen = ensure_held_back(environment)
+        environment.refresh_from_db()
+        assert "verify_held_back" in (environment.payload.get("metadata") or {})
+
+        serialized = serialize_job(environment)
+        metadata = serialized["job"]["metadata"]
+
+        assert "verify_held_back" not in metadata
+        metadata_json = json.dumps(metadata)
+        for key in chosen.scenario_keys:
+            assert key not in metadata_json
+
+    def test_coding_agent_job_detail_omits_held_back_keys(
+        self, api_client, environment, keys
+    ):
+        chosen = ensure_held_back(environment)
+        shown = [
+            key for key in _suite_keys(environment) if key not in chosen.scenario_keys
+        ]
+        created = _as(
+            api_client,
+            keys.coder,
+            "post",
+            f"{BASE}/{environment.id}/run/",
+            {"scenario_ids": shown, "trials": 1},
+            HTTP_IDEMPOTENCY_KEY="coder-meta-check",
+        )
+        assert created.status_code == 202, created.content
+        run_id = created.json()["job_id"]
+
+        run_read = _as(api_client, keys.coder, "get", f"{JOBS}/{run_id}/")
+        assert run_read.status_code == 200, run_read.content
+        body = run_read.json()
+        assert "verify_held_back" not in (body.get("job", {}).get("metadata") or {})
+        body_json = json.dumps(body)
+        for key in chosen.scenario_keys:
+            assert key not in body_json
+
+        env_job_read = _as(api_client, keys.coder, "get", f"{JOBS}/{environment.id}/")
+        assert env_job_read.status_code == 404, env_job_read.content

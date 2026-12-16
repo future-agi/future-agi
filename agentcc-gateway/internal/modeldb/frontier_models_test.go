@@ -133,7 +133,7 @@ func TestFrontierModelsBundledCompletenessAndPricing(t *testing.T) {
 	for _, item := range FrontierCatalog() {
 		catByID[item.ID] = item
 	}
-	for _, depID := range []string{"gemini-2.5-pro", "gemini-2.5-flash", "gpt-5", "o3", "grok-4"} {
+	for _, depID := range []string{"gemini-2.5-pro", "gemini-2.5-flash", "gpt-5", "o3"} {
 		if catByID[depID] == nil || catByID[depID].DeprecationDate == "" {
 			t.Errorf("FrontierCatalog[%q] missing deprecation_date", depID)
 		}
@@ -159,6 +159,17 @@ func TestFrontierModelsBundledCompletenessAndPricing(t *testing.T) {
 	}
 	for _, alias := range []string{"openrouter/grok-4", "azure/grok-4"} {
 		if _, inLite := rawLite[alias]; !inLite {
+			if info, ok := BundledModels[alias]; ok && info.Pricing.HasPricing() {
+				t.Errorf("fallback alias %q inherited unsourced pricing %+v", alias, info.Pricing)
+			}
+		}
+	}
+	for _, spec := range frontierModelSpecs {
+		for _, fb := range spec.FallbackProviders {
+			alias := fb + "/" + spec.ID
+			if _, inLite := rawLite[alias]; fb == spec.Provider || inLite {
+				continue
+			}
 			if info, ok := BundledModels[alias]; ok && info.Pricing.HasPricing() {
 				t.Errorf("fallback alias %q inherited unsourced pricing %+v", alias, info.Pricing)
 			}

@@ -1,5 +1,5 @@
 /* eslint-disable react-refresh/only-export-components */
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import IconButton from "@mui/material/IconButton";
@@ -55,10 +55,27 @@ CommandLine.propTypes = { line: PropTypes.string.isRequired };
 // hover text where the label names the value the button sits beside.
 export function CopyButton({ text, label, tooltip, size = 14, testId, sx }) {
   const [copied, setCopied] = useState(false);
+  const mountedRef = useRef(true);
+  const timerRef = useRef(null);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (timerRef.current) {
+        clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+    };
+  }, []);
   const onCopy = async () => {
     if (await copyText(text)) {
+      if (!mountedRef.current) return;
       setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
+      if (timerRef.current) clearTimeout(timerRef.current);
+      timerRef.current = setTimeout(() => {
+        timerRef.current = null;
+        if (mountedRef.current) setCopied(false);
+      }, 1500);
     }
   };
   return (

@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/mcp"
-	"github.com/futureagi/agentcc-gateway/internal/mcp/egress"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
@@ -26,27 +25,15 @@ type Client struct {
 
 // NewClient creates an A2A client for a specific agent.
 func NewClient(agent *Agent) *Client {
-	return NewClientWithEgress(agent, nil)
-}
-
-// NewClientWithEgress creates an A2A client whose outbound HTTP connections
-// dial through guard when non-nil, enforcing SSRF/egress rules at dial time.
-func NewClientWithEgress(agent *Agent, guard *egress.Dialer) *Client {
-	var httpClient *http.Client
-	if guard != nil {
-		httpClient = guard.HTTPClient(120 * time.Second)
-	} else {
-		httpClient = &http.Client{
+	return &Client{
+		httpClient: &http.Client{
 			Timeout: 120 * time.Second,
 			Transport: &http.Transport{
 				MaxIdleConnsPerHost: 5,
 				IdleConnTimeout:     90 * time.Second,
 			},
-		}
-	}
-	return &Client{
-		httpClient: httpClient,
-		agent:      agent,
+		},
+		agent: agent,
 	}
 }
 

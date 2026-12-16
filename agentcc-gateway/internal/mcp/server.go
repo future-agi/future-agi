@@ -11,6 +11,10 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/redisstate"
 )
 
+// upstreamFailureDetail is all a caller is told when an upstream MCP server
+// fails; the upstream's own text is only logged, after redaction.
+const upstreamFailureDetail = "upstream server error"
+
 // ToolCallGuard validates MCP tool calls before and after execution.
 type ToolCallGuard interface {
 	// CheckPre validates a tool call before forwarding to upstream.

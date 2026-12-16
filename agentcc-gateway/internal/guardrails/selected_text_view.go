@@ -53,7 +53,7 @@ func selectedTextJoinFor(g Guardrail) selectedTextJoin {
 }
 
 func checkInput(rc *models.RequestContext, withResponse bool) *CheckInput {
-	input := &CheckInput{Request: rc.Request, Metadata: checkMetadata(rc)}
+	input := &CheckInput{Request: rc.Request, Metadata: checkMetadata(rc), CallerMetadataKeys: rc.CustomMetadataKeys}
 	if input.Request == nil {
 		input.Request = rc.GuardrailRequest
 	}

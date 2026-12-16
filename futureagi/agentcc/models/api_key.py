@@ -115,6 +115,12 @@ class AgentccAPIKey(BaseModel):
             models.Index(fields=["gateway_key_id"]),
             models.Index(fields=["key_hash"]),
             models.Index(fields=["status"]),
+            models.Index(
+                fields=["id"],
+                include=["expires_at", "key_hash"],
+                condition=models.Q(status="active", deleted=False),
+                name="agentcc_apikey_live_id_idx",
+            ),
         ]
 
     def assert_ownership_unchanged(self, using=None, fields=None):

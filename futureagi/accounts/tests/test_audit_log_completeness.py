@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 from django.contrib.auth.models import AnonymousUser
+from django.utils import timezone
 from rest_framework.test import APIRequestFactory, force_authenticate
 
 from accounts.models.audit_log import AuditAction, AuditScope
@@ -169,6 +170,7 @@ def test_organization_invite_accept_emits_invite_accepted_audit():
     invite.level = 3
     invite.workspace_access = []
     invite.target_email = invitee.email
+    invite.created_at = timezone.now()
     invite._state = SimpleNamespace(db="default", adding=False)
 
     org = invitee.organization
@@ -178,7 +180,7 @@ def test_organization_invite_accept_emits_invite_accepted_audit():
     mock_atomic.__enter__.return_value = None
     mock_atomic.__exit__.return_value = None
 
-    mock_org_membership = MagicMock()
+    mock_org_membership = MagicMock(deleted=False, is_active=True)
 
     with (
         patch.object(OrganizationInvite, "organization", org, create=True),
@@ -591,7 +593,11 @@ def test_workspace_member_add_and_reactivate_emit_audit_logs():
 
     # Reactivate soft-deleted membership
     deleted_mem = SimpleNamespace(
-        deleted=True, is_active=False, role="member", invited_by=None, save=MagicMock()
+        deleted=True,
+        is_active=False,
+        role="workspace_member",
+        invited_by=None,
+        save=MagicMock(),
     )
     with (
         patch(
@@ -604,7 +610,7 @@ def test_workspace_member_add_and_reactivate_emit_audit_logs():
     ):
         mock_active.return_value.first.return_value = None
         mock_deleted.return_value.first.return_value = deleted_mem
-        view._add_user_to_workspace(target, ws, "member", owner)
+        view._add_user_to_workspace(target, ws, "workspace_member", owner)
 
     assert mock_log.call_args.kwargs["action"] == AuditAction.WS_MEMBER_REACTIVATED
     assert mock_log.call_args.kwargs["target_id"] == target.id
@@ -622,7 +628,7 @@ def test_workspace_member_add_and_reactivate_emit_audit_logs():
     ):
         mock_active.return_value.first.return_value = None
         mock_deleted.return_value.first.return_value = None
-        view._add_user_to_workspace(target, ws, "member", owner)
+        view._add_user_to_workspace(target, ws, "workspace_member", owner)
 
     assert mock_log.call_args.kwargs["action"] == AuditAction.WS_MEMBER_ADDED
     assert mock_log.call_args.kwargs["target_id"] == target.id

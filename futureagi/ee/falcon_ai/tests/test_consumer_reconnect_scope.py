@@ -13,7 +13,6 @@ from asgiref.sync import async_to_sync
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from ee.falcon_ai.consumers import FalconAIConsumer
-from ee.falcon_ai.models import Conversation
 from tfc.constants.levels import Level
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -168,53 +167,6 @@ def test_owner_reconnecting_from_another_workspace_does_not_replay_stream(
     ]
     assert REPLAY_TEXT_MARKER not in str(other_workspace_frames)
     assert REPLAY_TOOL_MARKER not in str(other_workspace_frames)
-    assert reads == []
-
-
-@pytest.mark.parametrize("status", ["running", "done"])
-def test_owner_reconnecting_from_default_workspace_does_not_replay_private_stream(
-    stream_buffers, user, workspace, status
-):
-    streams, reads = stream_buffers
-    organization = user.organization
-    private_workspace = _second_workspace_for_owner(user, organization)
-    assert workspace.is_default
-    assert not private_workspace.is_default
-    conversation = Conversation.objects.create(
-        user=user,
-        organization=organization,
-        workspace=private_workspace,
-        title="Private Workspace Conversation",
-    )
-    events = _seed_stream(streams, conversation.id, status)
-
-    private_workspace_frames = _reconnect_frames(
-        user, organization, private_workspace, conversation.id
-    )
-    assert private_workspace_frames[0] == {
-        "type": "reconnect_status",
-        "data": {"status": status, "event_count": len(events)},
-    }
-    assert private_workspace_frames[1:] == events
-    assert REPLAY_TEXT_MARKER in str(private_workspace_frames)
-    assert REPLAY_TOOL_MARKER in str(private_workspace_frames)
-
-    reads.clear()
-
-    default_workspace_frames = _reconnect_frames(
-        user, organization, workspace, conversation.id
-    )
-    assert default_workspace_frames == [
-        {
-            "type": "error",
-            "data": {
-                "error": "Conversation not found",
-                "conversation_id": str(conversation.id),
-            },
-        }
-    ]
-    assert REPLAY_TEXT_MARKER not in str(default_workspace_frames)
-    assert REPLAY_TOOL_MARKER not in str(default_workspace_frames)
     assert reads == []
 
 

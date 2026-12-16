@@ -733,26 +733,26 @@ const ResultDrawer = ({
     {
       id: "copy-id",
       label: "Copy ID",
-      icon: "solar:copy-linear",
+      icon: "mdi:content-copy",
       run: copyRowId,
     },
     {
       id: "dataset",
       label: "Open in dataset",
-      icon: "solar:arrow-right-up-linear",
+      icon: "mdi:arrow-top-right",
       run: openInDataset,
     },
     {
       id: "link",
       label: "Copy link to this row",
-      icon: "solar:link-linear",
+      icon: "mdi:link-variant",
       shortcut: "copyLink",
       run: copyLink,
     },
     {
       id: "keys",
       label: "Keyboard shortcuts",
-      icon: "solar:keyboard-linear",
+      icon: "mdi:keyboard-outline",
       shortcut: "help",
       run: () => setHelp(true),
     },
@@ -765,14 +765,14 @@ const ResultDrawer = ({
             id: "drawer.openInDataset",
             label: "Open in dataset",
             keywords: ["row", "dataset", "edit row"],
-            icon: "solar:arrow-right-up-linear",
+            icon: "mdi:arrow-top-right",
             run: openInDataset,
           },
           {
             id: "drawer.copyLink",
             label: "Copy link to this row",
             keywords: ["share", "url"],
-            icon: "solar:link-linear",
+            icon: "mdi:link-variant",
             shortcut: "copyLink",
             run: copyLink,
           },
@@ -827,7 +827,7 @@ const ResultDrawer = ({
               size="small"
               variant="outlined"
               onClick={openSideBySide}
-              startIcon={<Iconify icon="solar:transfer-horizontal-linear" width={16} />}
+              startIcon={<Iconify icon="mdi:compare-horizontal" width={16} />}
               sx={{ typography: "s2", whiteSpace: "nowrap", mr: 0.5 }}
               data-testid="drawer-side-by-side"
             >
@@ -846,7 +846,7 @@ const ResultDrawer = ({
             sx={{ p: 0.5, color: "text.secondary" }}
             data-testid="drawer-more"
           >
-            <Iconify icon="solar:menu-dots-linear" width={18} />
+            <Iconify icon="mdi:dots-horizontal" width={18} />
           </IconButton>
         </KeyHintTooltip>
         <ContextMenu {...moreMenu.menuProps} />
@@ -855,7 +855,7 @@ const ResultDrawer = ({
           hintTitle={full ? "Back to the side panel" : "Expand to full width"}
           action="full"
           label={full ? "Restore" : "Expand"}
-          icon={full ? "solar:minimize-square-linear" : "solar:maximize-square-linear"}
+          icon={full ? "mdi:arrow-collapse" : "mdi:arrow-expand"}
           onClick={toggleFull}
         />
       </Stack>
@@ -872,7 +872,7 @@ const ResultDrawer = ({
           sx={{ minWidth: 0, flexBasis: "100%" }}
         >
           <Iconify
-            icon="solar:eye-closed-linear"
+            icon="mdi:eye-off-outline"
             width={18}
             sx={{ color: "text.secondary" }}
           />
@@ -904,10 +904,10 @@ const ResultDrawer = ({
               <Iconify
                 icon={
                   why.tone === "pass"
-                    ? "solar:check-circle-linear"
+                    ? "mdi:check-circle"
                     : why.tone === "flaky"
-                      ? "solar:circle-linear"
-                      : "solar:close-circle-linear"
+                      ? "mdi:circle-half-full"
+                      : "mdi:close-circle"
                 }
                 width={18}
                 sx={{

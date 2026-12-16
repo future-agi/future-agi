@@ -3,9 +3,12 @@ Guardrail Sync Service — merges guardrail policies into the org config
 and pushes the result to the gateway.
 """
 
+import hashlib
+
 import structlog
 from django.db import DatabaseError, transaction
 
+from agentcc.guardrail_collision_merge import merge_policy_checks_within_policy
 from agentcc.models import AgentccOrgConfig
 from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
 
@@ -36,8 +39,26 @@ def org_config_versions(org):
     ).filter(organization=org, deleted=False)
 
 
+def lock_org_config_writer(org) -> None:
+    """Serialize org-config writes per organization within a transaction."""
+    conn = transaction.get_connection()
+    if conn.vendor != "postgresql":
+        return
+    org_id = getattr(org, "pk", None)
+    if org_id is None:
+        org_id = getattr(org, "id", org)
+    lock_id = int.from_bytes(
+        hashlib.sha256(f"agentcc-org-config:{org_id}".encode()).digest()[:8],
+        "big",
+        signed=True,
+    )
+    with conn.cursor() as cursor:
+        cursor.execute("SELECT pg_advisory_xact_lock(%s)", [lock_id])
+
+
 def lock_active_org_config(org):
     """Lock the organization's active config in the caller's transaction."""
+    lock_org_config_writer(org)
     candidates = org_config_versions(org).filter(is_active=True)
     # At READ COMMITTED a lock wait can skip the now-inactive row
     # without seeing its replacement until the next statement.
@@ -123,10 +144,12 @@ def sync_guardrail_policies(org, user=None, *, push=True):
         ).order_by("priority", "name")
     )
 
-    # Merge checks — last policy wins per check name
+    # Merge checks — last policy wins per check name; within a single policy
+    # that already stores duplicate or aliased entries for the same check,
+    # collapse them field by field before merging across policies.
     merged_checks = {}
     for policy in policies:
-        for check in policy.checks:
+        for check in merge_policy_checks_within_policy(policy.checks):
             name = check.get("name")
             if name:
                 merged_checks[name] = {

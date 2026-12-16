@@ -96,6 +96,14 @@ async def run_bridge(input: RunBridgeInput) -> RunBridgeOutput:
         raise RuntimeError(f"Unsupported connection_type: {input.connection_type}")
 
     config = await _connector_config(input)
+    if input.connection_type == "web_livekit_bridge":
+        from simulate.services.livekit_url_policy import validate_livekit_call_url
+
+        await asyncio.to_thread(
+            validate_livekit_call_url,
+            config.livekit_url,
+        )
+
     connector = connector_cls(config)
 
     # --- Join our LiveKit room as SIP-kind participant ---
@@ -205,7 +213,13 @@ async def run_bridge(input: RunBridgeInput) -> RunBridgeOutput:
         input.call_id,
         input.connection_type,
     )
-    await connector.connect()
+    connector_connected = False
+    try:
+        await connector.connect()
+        connector_connected = True
+    finally:
+        if not connector_connected:
+            await room.disconnect()
     activity.logger.info("bridge.connector_connected call_id=%s", input.call_id)
 
     # --- Shared state ---

@@ -1,5 +1,6 @@
 eval_id: 105
 name: text_to_sql
+display_name: "Text To SQL"
 description: Evaluates if the model correctly converts natural language text into valid and accurate SQL queries.
 criteria: "You are evaluating whether a generated SQL query correctly translates the user's natural language request.\n\n\
   ## Criteria\n\n1. Syntax validity: The SQL must parse correctly with proper keywords, clauses, joins, and operators.\n \
