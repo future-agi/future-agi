@@ -858,13 +858,20 @@ def test_rca_search_equals_inline(ch, monkeypatch, query):
     seen = {}
     for project, state in _each(ch):
         with pinned_read_state(state):
-            spans = cluster_rca_spans.search_spans_in_traces(
+            spans, span_counts = cluster_rca_spans.search_spans_in_traces(
                 project, trace_ids, query, limit=50
             )
-            traces = cluster_rca_spans.search_trace_ids(project, trace_ids, query)
+            traces, trace_count = cluster_rca_spans.search_trace_ids(
+                project, trace_ids, query
+            )
+            sessions, session_counts = cluster_rca_spans.search_sessions_in_traces(
+                project, trace_ids, query, limit=50
+            )
         seen[project] = (
             sorted((s["span_id"], s["input"], s["output"]) for s in spans),
             sorted(traces),
+            sorted(sessions),
+            (span_counts, trace_count, session_counts),
         )
     assert seen[COMPACT] == seen[INLINE]
     expected_hit = query in (
@@ -1164,7 +1171,7 @@ def test_flag_off_surfaces_execute_without_040(pre040, monkeypatch):
 
     run = pre040.analytics.execute_ch_query
 
-    def raising(query, params):
+    def raising(query, params, **_kwargs):
         result = run(query, params)
         return [tuple(row[c] for c in result.columns) for row in result.data]
 

@@ -1605,13 +1605,13 @@ def test_rca_reads_project_created_at_with_pointers_and_strip_it(monkeypatch):
     monkeypatch.setattr(
         cluster_rca_spans,
         "_execute_read",
-        lambda q, _p: sent.append(q) or [],
+        lambda q, _p, **_kw: sent.append(q) or [],
     )
     # In a compacted scope the search runs on the raising executor.
     monkeypatch.setattr(
         cluster_rca_spans,
         "_execute_read_raising",
-        lambda q, _p: sent.append(q) or [],
+        lambda q, _p, **_kw: sent.append(q) or [],
     )
     with trajectory_hydration.pinned_read_state(READY):
         cluster_rca_spans.list_spans_in_traces(PROJECT_ID, [TRACE_ID])

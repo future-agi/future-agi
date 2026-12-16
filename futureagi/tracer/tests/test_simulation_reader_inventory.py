@@ -1173,6 +1173,8 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         ),
     },
     "tracer.services.clickhouse.cluster_rca_spans": {
+        "_RCA_DEV_SEARCH_SCOPE": _ROOT_CAUSE_AGENT_READ,
+        "_rca_text_search": _ROOT_CAUSE_AGENT_READ,
         "aggregate_span_field": _ROOT_CAUSE_AGENT_READ,
         "aggregate_trace_field": _ROOT_CAUSE_AGENT_READ,
         "distinct_sessions": _ROOT_CAUSE_AGENT_READ,

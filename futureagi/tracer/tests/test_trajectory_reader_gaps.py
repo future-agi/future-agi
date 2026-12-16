@@ -908,7 +908,7 @@ def test_rca_dev_text_search_is_guarded_while_pointers_are_projected(monkeypatch
 
     seen: list[str] = []
 
-    def capture(query, params):
+    def capture(query, params, **_kwargs):
         seen.append(query)
         return []
 
@@ -940,7 +940,7 @@ def test_rca_dev_text_search_on_an_items_v1_row_is_a_typed_error(monkeypatch):
     class _Marker(Exception):
         code = trajectory_sql.THROW_IF_ERROR_CODE
 
-    def compacted_row(query, params):
+    def compacted_row(query, params, **_kwargs):
         # What ClickHouse answers when the guard meets an items_v1 row.
         raise _Marker(
             "Code: 395. DB::Exception: "
@@ -960,8 +960,9 @@ def test_rca_dev_text_search_on_an_items_v1_row_is_a_typed_error(monkeypatch):
                 search(PROJECT_ID, [TRACE_ID], "needle")
             assert caught.value.code == "logical_content_unavailable"
 
-    # Any other failure keeps the dev read's behaviour: logged, no matches.
-    def unreachable(query, params):
+    # Any other failure keeps the dev read's behaviour: logged, and the page
+    # reads as unread (None), not as no matches.
+    def unreachable(query, params, **_kwargs):
         raise RuntimeError("Code: 210. Connection refused")
 
     monkeypatch.setattr(cluster_rca_spans, "_execute_read_raising", unreachable)
@@ -969,7 +970,10 @@ def test_rca_dev_text_search_on_an_items_v1_row_is_a_typed_error(monkeypatch):
         pinned_read_state(TrajectoryReadState.READY),
         trajectory_sql.pinned_compacted_scope(False),
     ):
-        assert cluster_rca_spans.search_trace_ids(PROJECT_ID, [TRACE_ID], "x") == []
+        assert cluster_rca_spans.search_trace_ids(PROJECT_ID, [TRACE_ID], "x") == (
+            None,
+            None,
+        )
 
 
 # --------------------------------------------------------------------------- #

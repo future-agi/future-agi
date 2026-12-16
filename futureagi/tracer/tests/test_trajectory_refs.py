@@ -703,7 +703,7 @@ def test_rca_search_keeps_the_dev_sql_outside_a_compacted_scope(monkeypatch):
 
     seen: list[str] = []
 
-    def capture(query, params):
+    def capture(query, params, **_kwargs):
         seen.append(query)
         return []
 
@@ -736,7 +736,7 @@ def test_rca_search_marker_failure_is_a_typed_error_not_no_matches(monkeypatch):
     class _Marker(Exception):
         code = trajectory_sql.THROW_IF_ERROR_CODE
 
-    def fail(query, params):
+    def fail(query, params, **_kwargs):
         raise _Marker(
             "Code: 395. DB::Exception: "
             f"{trajectory_sql.LOGICAL_CONTENT_UNAVAILABLE}: while executing"
@@ -774,7 +774,7 @@ def test_scoped_relation_keeps_the_unscoped_sql_byte_identical():
 def test_rca_logical_search_failure_is_unavailable_not_no_matches(monkeypatch):
     from tracer.services.clickhouse import cluster_rca_spans
 
-    def fail(query, params):
+    def fail(query, params, **_kwargs):
         raise RuntimeError("Code: 159. Timeout exceeded")
 
     monkeypatch.setattr(cluster_rca_spans, "_execute_read_raising", fail)
