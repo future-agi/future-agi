@@ -134,11 +134,11 @@ def application_postgres_reads(
                         check()
                         raw_cursor = context["cursor"].cursor
                         _apply_characteristics(raw_cursor)
-                        prior = _read_prior_timeout(raw_cursor)
                         _apply_timeout(raw_cursor)
-                        result = execute(sql, params, many, context)
-                        _restore_timeout(raw_cursor, prior)
-                        return result
+                        # Nothing may run on this cursor after the statement:
+                        # the caller still has to fetch its rows. The setting
+                        # is transaction-local, so the commit restores it.
+                        return execute(sql, params, many, context)
                 finally:
                     opening = False
 

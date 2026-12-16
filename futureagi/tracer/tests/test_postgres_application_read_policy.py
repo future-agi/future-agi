@@ -338,6 +338,11 @@ def test_release_after_statement_closes_transaction_before_external_io():
     assert pg.timeout == "750ms" and not pg.in_atomic_block and not pg.wrappers
     commits = [ev for ev, _ in pg.events if ev == "commit"]
     assert len(commits) == 2
+    # The caller fetches the statement's rows from the same cursor, so no
+    # control statement may run on it between the statement and the commit.
+    for query in ("SELECT scope_check", "SELECT overlay_lookup"):
+        at = pg.events.index((query, ()))
+        assert pg.events[at + 1] == ("commit", None)
 
 
 def test_bounded_list_postgres_reads_does_not_hold_transaction_across_clickhouse(
