@@ -300,6 +300,35 @@ def test_org_bound_without_workspace_scopes_objects_and_all_objects():
     assert Dashboard.objects.filter(pk=dash_b.pk).exists()
 
 
+def test_org_bound_without_workspace_supports_nested_in_subqueries():
+    """Org-scoped querysets must work as rhs of outer __in subqueries."""
+    org_a = Organization.objects.create(name="Nested Subquery Org A")
+    org_b = Organization.objects.create(name="Nested Subquery Org B")
+    admin_a = _create_org_admin(org_a, "nested-a")
+    admin_b = _create_org_admin(org_b, "nested-b")
+    ws_a = _create_workspace(org_a, admin_a, "nested-ws-a", is_default=True)
+    ws_b = _create_workspace(org_b, admin_b, "nested-ws-b", is_default=True)
+
+    sim_a = _create_simulator(org_a, ws_a, "Nested Sim A")
+    sim_b = _create_simulator(org_b, ws_b, "Nested Sim B")
+    run_a, _ = _create_agent_and_run_test(org_a, ws_a, sim_a)
+    run_b, _ = _create_agent_and_run_test(org_b, ws_b, sim_b)
+
+    set_workspace_context(
+        workspace=None,
+        organization=org_a,
+        no_workspace_access=False,
+    )
+
+    visible_run_ids = set(
+        RunTest.objects.filter(
+            agent_definition__in=AgentDefinition.objects.all()
+        ).values_list("pk", flat=True)
+    )
+    assert run_a.pk in visible_run_ids
+    assert run_b.pk not in visible_run_ids
+
+
 def test_alk_start_test_execution_rejects_foreign_simulator_for_no_ws_admin():
     """An org Admin with no default workspace authenticating via Bearer token
     cannot bind another organization's SimulatorAgent to a test execution."""

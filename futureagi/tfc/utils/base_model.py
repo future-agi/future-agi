@@ -46,8 +46,9 @@ def organization_scope_q(model, organization) -> models.Q:
     workspace (for example, an organization Admin or Owner with no default
     workspace): every workspace of that organization is visible, plus legacy
     rows with ``workspace IS NULL`` that belong to that organization. Uses a
-    workspace-id subquery rather than an outer join so ``select_for_update()``
-    keeps working on PostgreSQL.
+    materialized workspace-id list rather than an outer join or nested subquery
+    so ``select_for_update()`` and outer ``__in`` subqueries both keep working
+    on PostgreSQL and Django 5.2.
     """
     org_id = getattr(organization, "pk", None)
     if org_id is None:
@@ -58,10 +59,12 @@ def organization_scope_q(model, organization) -> models.Q:
     workspace_model = workspace_field.related_model
     if workspace_model is None:
         return models.Q(pk__isnull=True)
-    org_workspaces = workspace_model._base_manager.filter(
-        organization_id=org_id
-    ).values("pk")
-    q = models.Q(**{f"{workspace_field.attname}__in": org_workspaces})
+    org_workspace_ids = list(
+        workspace_model._base_manager.filter(organization_id=org_id).values_list(
+            "pk", flat=True
+        )
+    )
+    q = models.Q(**{f"{workspace_field.attname}__in": org_workspace_ids})
     if _has_db_field(model, "organization_id"):
         q |= models.Q(
             **{
