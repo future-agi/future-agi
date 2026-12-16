@@ -424,22 +424,50 @@ describe("Share", () => {
   const LINK = "https://app.example/dashboard/insights/p1/reports/why/e1";
   const SESSION = "SESSION-TEXT refund for order 4411";
 
-  it("copies three lines: the question, the headline with how sure, the link", () => {
+  const SENTENCE =
+    "Prompt v2.4 caused almost all of the drop: it landed Nov 24, 22:10 UTC.";
+
+  it("copies three lines: the question, the verdict sentence with how sure, the link", () => {
     expect(shareLines(explanation(), LINK)).toEqual([
       "Why did Task completion drop from 92% to 61%?",
-      "Prompt v2.4 · 30.2 of 31 points · Likely",
+      `${SENTENCE} Likely.`,
       LINK,
     ]);
     expect(shareText(explanation(), LINK).split("\n")).toHaveLength(3);
   });
 
-  it("keeps session text out, wherever the snapshot holds it", () => {
+  it("says what restoring the version before the cause should bring it to", () => {
+    const plan = {
+      template_id: "9a0b1c2d-0000-4000-8000-000000000007",
+      cause: { id: "3f1c9a52-0000-4000-8000-000000000024", version: "v2.4" },
+      restore: { id: "r1", version: "v2.3", is_default: false },
+    };
+    expect(
+      shareLines(explanation({ prompt_restore: plan }), LINK)[1],
+    ).toBe(`${SENTENCE} Restoring v2.3 should bring it near 91%. Likely.`);
+    // Once restored, there is nothing left to bring back.
+    const done = { ...plan, restore: { ...plan.restore, is_default: true } };
+    expect(shareLines(explanation({ prompt_restore: done }), LINK)[1]).toBe(
+      `${SENTENCE} Likely.`,
+    );
+  });
+
+  it("keeps the headline with how sure when the snapshot has no sentence", () => {
     const base = explanation().result;
+    const lines = shareLines(
+      explanation({
+        result: { verdict: { ...base.verdict, sentence: "" } },
+      }),
+      LINK,
+    );
+    expect(lines[1]).toBe("Prompt v2.4 · 30.2 of 31 points · Likely");
+  });
+
+  it("keeps session text out, wherever the snapshot holds it", () => {
     const text = shareText(
       explanation({
         error: SESSION,
         result: {
-          verdict: { ...base.verdict, sentence: SESSION },
           checks: [{ id: "timing", state: "pass", text: SESSION }],
           behaviour: {
             summary: {
@@ -462,6 +490,8 @@ describe("Share", () => {
       LINK,
     );
     expect(text).not.toContain("SESSION-TEXT");
+    // The verdict is the server's templated sentence.
+    expect(text).toContain(SENTENCE);
     expect(text.split("\n")).toHaveLength(3);
   });
 
@@ -472,7 +502,7 @@ describe("Share", () => {
       }),
       LINK,
     );
-    expect(lines[1]).toBe("Prompt v2.4 · 30.2 of 31 points · Likely");
+    expect(lines[1]).toBe(`${SENTENCE} Likely.`);
   });
 
   it("does not repeat how sure when the headline says it", () => {

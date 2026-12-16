@@ -1,9 +1,11 @@
 import React, { useEffect, useRef, useState } from "react";
 import PropTypes from "prop-types";
+import { useNavigate } from "react-router-dom";
 import { Box, Button, Tooltip } from "@mui/material";
 import { useQueryClient } from "@tanstack/react-query";
 import Iconify from "src/components/iconify";
-import { enqueueSnackbar } from "src/components/snackbar";
+import { closeSnackbar, enqueueSnackbar } from "src/components/snackbar";
+import { paths } from "src/routes/paths";
 import { Events, trackEvent } from "src/utils/Mixpanel";
 import { actionErrorMessage } from "src/sections/projects/requestErrors";
 import { useCanStartRuns } from "src/sections/projects/runPermission";
@@ -17,7 +19,8 @@ import { whyListKeys } from "./whyList";
 
 // Save: keeps a completed explanation in What changed this week, past the
 // newest ones, with a Saved mark on its card. Clicking "Saved" stops
-// keeping it there. Saving changes nothing in the explanation itself.
+// keeping it there. Saving changes nothing in the explanation itself. The
+// toast after a save has "Open", which goes to that list.
 
 export const SAVE_TIP = "Keep in What changed this week";
 // Once saved, the tooltip says what a click does now.
@@ -38,6 +41,7 @@ export default function SaveExplanationButton({
   onChanged,
 }) {
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
   const canSave = useCanStartRuns();
   const [busy, setBusy] = useState(false);
   // What this page last made it, until the read says so too.
@@ -79,10 +83,35 @@ export default function SaveExplanationButton({
       }
       onChanged?.();
       setSavedHere(!saved);
-      const said = saved
-        ? "Removed from What changed this week."
-        : savedToast(explanation);
-      enqueueSnackbar(said, { variant: "success" });
+      if (saved) {
+        enqueueSnackbar("Removed from What changed this week.", {
+          variant: "success",
+        });
+        return;
+      }
+      const list = projectId
+        ? paths.dashboard.insightsHub.whyList(projectId)
+        : null;
+      enqueueSnackbar(savedToast(explanation), {
+        variant: "success",
+        // "Open" goes to where it was kept.
+        ...(list
+          ? {
+              action: (key) => (
+                <Button
+                  size="small"
+                  color="inherit"
+                  onClick={() => {
+                    closeSnackbar(key);
+                    navigate(list);
+                  }}
+                >
+                  Open
+                </Button>
+              ),
+            }
+          : {}),
+      });
     } catch (err) {
       if (!mountedRef.current) return;
       enqueueSnackbar(

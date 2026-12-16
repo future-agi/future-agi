@@ -16,11 +16,13 @@ import ForkChart from "./ForkChart";
 import NumberTiles from "./NumberTiles";
 import {
   causeHeadline,
+  checkedFooter,
   confidenceLine,
   costFactorsModel,
   headlineOf,
+  howChecks,
   oddsTiles,
-  shownChecks,
+  verdictSentence,
   waterfallModel,
 } from "./whyApi";
 
@@ -30,13 +32,42 @@ import {
 // split when changes that landed together moved cost. No line above the
 // headline names the kind of change: the list's cards carry that. How sure
 // we are, in a word and why, the cause's points, the verdict's sentence and
-// the checks behind it sit in the headline's ⓘ, not on the page. The
-// cause's points are written as the waterfall's bar and the cause row write
-// them, so all three read the same string.
+// the checks behind it (a tick, a cross or an empty circle each), then how
+// much the run read, sit in the headline's ⓘ, not on the page. The cause's
+// points are written as the waterfall's bar and the cause row write them,
+// so all three read the same string.
 
-const CHECK_MARK = { pass: "Passed", fail: "Failed" };
+const CHECK_MARK = {
+  pass: { word: "Passed", icon: "solar:check-circle-linear" },
+  fail: { word: "Failed", icon: "solar:close-circle-linear" },
+  not_run: { word: "Not run yet", icon: "solar:circle-linear" },
+};
 
-function HowWeKnow({ verdict, sure, points, checks }) {
+// A check's mark: a tick, a cross, or an empty circle for one not run yet.
+// Its word is its name for a screen reader.
+function CheckMark({ state }) {
+  const mark = CHECK_MARK[state] ?? CHECK_MARK.not_run;
+  return (
+    <Box
+      component="span"
+      role="img"
+      aria-label={mark.word}
+      data-state={state}
+      sx={{
+        display: "inline-flex",
+        flexShrink: 0,
+        mt: "1px",
+        color: state === "not_run" ? "text.disabled" : "text.secondary",
+      }}
+    >
+      <Iconify icon={mark.icon} width={14} aria-hidden />
+    </Box>
+  );
+}
+
+CheckMark.propTypes = { state: PropTypes.string.isRequired };
+
+function HowWeKnow({ sentence, sure, points, checks, footer }) {
   return (
     <Stack gap={0.75} sx={{ maxWidth: 340 }} data-testid="why-how-we-know">
       {sure && (
@@ -49,25 +80,47 @@ function HowWeKnow({ verdict, sure, points, checks }) {
           {points}
         </Typography>
       )}
-      {verdict?.sentence && (
-        <Typography variant="s1">{verdict.sentence}</Typography>
+      {sentence && <Typography variant="s1">{sentence}</Typography>}
+      {checks.length > 0 && (
+        <Stack gap={0.5} data-testid="why-check-rows">
+          {checks.map((check) => (
+            <Stack
+              key={check.id ?? check.label}
+              direction="row"
+              alignItems="flex-start"
+              gap={0.75}
+              data-testid="why-check-row"
+            >
+              <CheckMark state={check.state} />
+              <Typography variant="s3">
+                <Box component="span" sx={{ fontWeight: 500 }}>
+                  {check.label}
+                </Box>
+                {check.text ? ` · ${check.text}` : ""}
+              </Typography>
+            </Stack>
+          ))}
+        </Stack>
       )}
-      {checks.map((check) => (
-        <Typography key={check.id ?? check.label} variant="s3">
-          {[check.label, CHECK_MARK[check.state], check.text]
-            .filter(Boolean)
-            .join(" · ")}
+      {footer && (
+        <Typography
+          variant="s3"
+          data-testid="why-checked-footer"
+          sx={{ color: "text.secondary" }}
+        >
+          {footer}
         </Typography>
-      ))}
+      )}
     </Stack>
   );
 }
 
 HowWeKnow.propTypes = {
-  verdict: PropTypes.object,
+  sentence: PropTypes.string,
   sure: PropTypes.string,
   points: PropTypes.string,
   checks: PropTypes.array.isRequired,
+  footer: PropTypes.string,
 };
 
 export default function Hero({
@@ -87,11 +140,14 @@ export default function Hero({
   const result = saved ?? {};
   const verdict = result.verdict ?? null;
   const sure = confidenceLine(result, sources);
-  const checks = shownChecks(result);
+  const checks = howChecks(result);
   const factors = costFactorsModel(explanation);
   // The same model the waterfall draws, so the cause's points match it.
   const model = useMemo(() => waterfallModel(saved), [saved]);
-  const headline = headlineOf(result);
+  const headline = headlineOf(
+    result,
+    explanation?.request?.window?.bucket ?? null,
+  );
   const journey = result?.change_journey?.transitions ?? [];
   const annotated =
     journey.length > 0 && journey.some((s) => s.changes?.length > 0);
@@ -144,10 +200,11 @@ export default function Hero({
             <Tooltip
               title={
                 <HowWeKnow
-                  verdict={verdict}
+                  sentence={verdictSentence(explanation)}
                   sure={sure}
                   points={points}
                   checks={checks}
+                  footer={checkedFooter(explanation)}
                 />
               }
               describeChild

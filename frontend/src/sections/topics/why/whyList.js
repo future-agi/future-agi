@@ -13,6 +13,7 @@ import {
   shownConfidence,
   snapshotNotes,
   timeOf,
+  verdictSentence,
 } from "./whyApi";
 
 // A project's saved change explanations: the list read, the start of a new
@@ -346,21 +347,35 @@ const hasSnapshot = (result) =>
   Object.keys(result).length > 0;
 
 /**
- * The three lines Share copies: the question, the headline with how sure,
- * and the link. Only the question, the templated headline and the
- * confidence go in: no verdict sentence, example, behaviour or other text
- * that can quote a session.
+ * The three lines Share copies: the question, the verdict with how sure,
+ * and the link. The verdict is the server's templated sentence (changes,
+ * times and the measure, never session text), then what restoring the
+ * version before the cause should bring it to, then how sure: "Prompt v2.4
+ * caused almost all of the drop: … Restoring v2.3 should bring it near
+ * 91%. Likely." Without a sentence it is the templated headline with how
+ * sure. No example, behaviour, check or other text that can quote a
+ * session goes in.
  */
 export function shareLines(explanation, link) {
   const result = explanation?.result;
-  // With the snapshot at hand, what the page shows: its headline, and its
-  // own cap on how sure it says it is. Else the list row's summary.
+  // With the snapshot at hand, what the page shows: its sentence or
+  // headline, and its own cap on how sure it says it is. Else the list
+  // row's summary.
   const snapshot = hasSnapshot(result);
   const headline = snapshot ? result.verdict?.headline : explanation?.headline;
   const confidence = snapshot
     ? shownConfidence(result)
     : explanation?.confidence;
   const word = CONFIDENCE_WORD[confidence] ?? "";
+  const sentence = snapshot ? verdictSentence(explanation) : "";
+  if (sentence) {
+    const sure = word && !saysAlready(sentence, word) ? ` ${word}.` : "";
+    return [
+      questionOf(explanation),
+      `${oneLine(sentence)}${sure}`,
+      String(link ?? ""),
+    ];
+  }
   const verdict = [
     isText(headline) ? oneLine(headline) : "No verdict",
     // "Can't separate yet: 2 changes landed together" says it already.

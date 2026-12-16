@@ -31,7 +31,9 @@ import {
   formatValue,
   forwardedState,
   groupSources,
+  checkedFooter,
   headlineOf,
+  howChecks,
   isCurrentMeasure,
   isFinalError,
   leadEventId,
@@ -70,6 +72,7 @@ import {
   PROMPT_WATERFALL,
   RELEASE_COMPARE,
   comparedExplanation,
+  costOverlapExplanation,
   explanation,
 } from "./whyFixtures";
 
@@ -438,7 +441,8 @@ describe("Restore", () => {
     ).toEqual({
       id: ACTION.RESTORE_PROMPT,
       label: "Restore v2.3",
-      tip: "Makes v2.3 the default in Prompts",
+      // Where it should land: the level sessions without the change held.
+      tip: "Restore v2.3 · back near 91% · Makes v2.3 the default in Prompts",
       plan: RESTORE_PLAN,
       done: false,
     });
@@ -874,6 +878,79 @@ describe("shownChecks", () => {
       }).map((check) => check.id),
     ).toEqual(["b"]);
     expect(shownChecks({ checks: "timing" })).toEqual([]);
+  });
+});
+
+describe("howChecks", () => {
+  it("names each check for the ⓘ, with a pass, a fail or not run", () => {
+    expect(howChecks(explanation().result)).toEqual([
+      {
+        id: "timing",
+        label: "Timing fits",
+        state: "pass",
+        text: "Prompt v2.4 landed just before it moved.",
+      },
+      {
+        id: "same_days",
+        label: "Same-day check",
+        state: "pass",
+        text: "With it 55 vs without 91, same days.",
+      },
+    ]);
+    expect(
+      howChecks({
+        verdict: { kind: "eval_changed" },
+        checks: [
+          { id: "same_days", label: "Re-scored old sessions", state: "not_run" },
+        ],
+      }),
+    ).toEqual([
+      {
+        id: "same_days",
+        label: "Re-scored old sessions",
+        state: "not_run",
+        text: "",
+      },
+    ]);
+  });
+
+  it("lists no timing row for normal ups and downs", () => {
+    expect(
+      howChecks({
+        verdict: { kind: "noise" },
+        checks: [
+          {
+            id: "timing",
+            label: "Outside the normal range",
+            state: "fail",
+            text: "It stays within its normal range.",
+          },
+          { id: "same_days", label: "Same days", state: "not_applicable" },
+        ],
+      }),
+    ).toEqual([]);
+  });
+});
+
+describe("checkedFooter", () => {
+  it("counts the lanes read, the changes in the window and those near the start", () => {
+    expect(checkedFooter(explanation())).toMatch(
+      /^\d+ sources? checked · 2 changes in 14 days · 1 near when it started\.$/,
+    );
+  });
+
+  it("leaves out the start for normal ups and downs, and says nothing without lanes", () => {
+    const base = explanation();
+    const noise = {
+      ...base,
+      result: {
+        ...base.result,
+        verdict: { kind: "noise", headline: "Not a real change" },
+        change: { ...base.result.change, is_noise: true },
+      },
+    };
+    expect(checkedFooter(noise)).toMatch(/· 2 changes in 14 days\.$/);
+    expect(checkedFooter({ result: {} })).toBe("");
   });
 });
 
@@ -1406,9 +1483,93 @@ describe("the headline", () => {
     ).toBe("Prompt v2.4 · explains 100%");
   });
 
+  it("words normal ups and downs as the design does", () => {
+    expect(headlineOf(verdict("noise", "Not a real change"))).toEqual({
+      text: "Inside the normal range",
+      points: null,
+    });
+    // A last point outside the range keeps the server's words.
+    expect(headlineOf(verdict("noise", "Not a lasting change")).text).toBe(
+      "Not a lasting change",
+    );
+  });
+
+  it("counts the changes that fit by timing when it is not sure yet", () => {
+    const base = explanation().result;
+    const unsure = (events, bucket = null) =>
+      headlineOf(
+        {
+          ...base,
+          events,
+          verdict: { kind: "unknown", headline: "Not sure yet" },
+        },
+        bucket,
+      ).text;
+    // The prompt landed ten minutes after the onset's hour began; the model
+    // a day and a half later.
+    expect(unsure(base.events)).toBe("Not sure yet · 1 change fits by timing");
+    const early = { ...base.events[1], id: "m0", at: "2026-11-22T09:00:00Z" };
+    expect(unsure([...base.events, early])).toBe(
+      "Not sure yet · 2 changes fit by timing",
+    );
+    // Over three days before it started does not fit.
+    const old = { ...early, id: "m1", at: "2026-11-21T21:00:00Z" };
+    expect(unsure([old])).toBe("Not sure yet");
+    // A daily run reads the onset's whole day.
+    const sameDay = { ...early, id: "m2", at: "2026-11-24T23:30:00Z" };
+    expect(unsure([sameDay])).toBe("Not sure yet");
+    expect(unsure([sameDay], "day")).toBe(
+      "Not sure yet · 1 change fits by timing",
+    );
+  });
+
+  it("names changes that landed together with the change they made together", () => {
+    const cost = costOverlapExplanation({
+      result: {
+        waterfall: [
+          { kind: "anchor", label: "Before", value: 0.05 },
+          {
+            kind: "joint",
+            label: "Prompt coder-v16 + Long-run routing",
+            d: 0.011,
+          },
+          { kind: "rest", label: "Not explained", d: 0 },
+          { kind: "anchor", label: "After", value: 0.061 },
+        ],
+      },
+    }).result;
+    expect(headlineOf(cost)).toEqual({
+      text: "Prompt coder-v16 + Long-run routing · +22% together",
+      points: null,
+    });
+    // A rate moves in points.
+    const rate = {
+      ...explanation().result,
+      verdict: { kind: "overlap", headline: "Can't separate yet: 2 changes" },
+      waterfall: [{ kind: "joint", label: "Prompt v2.4 + gpt-5", d: -31 }],
+    };
+    expect(headlineOf(rate).text).toBe(
+      "Prompt v2.4 + gpt-5 · −31 points together",
+    );
+  });
+
+  it("starts a cause in the kinds of requests with New request", () => {
+    expect(
+      headlineOf({
+        family: "users",
+        verdict: {
+          kind: "cause",
+          headline: "Cancel subscription · 2.5 of 4.4 points",
+        },
+      }),
+    ).toEqual({
+      text: "New request: Cancel subscription · explains 57%",
+      points: "2.5 of 4.4 points",
+    });
+  });
+
   it("keeps every other headline as the server wrote it", () => {
     for (const [kind, text] of [
-      ["noise", "Not a real change"],
       ["overlap", "Can't separate yet: 2 changes landed together"],
       ["unknown", "Not sure yet"],
       // Nothing to divide by.
@@ -1573,6 +1734,24 @@ describe("oddsTiles", () => {
       ["1 in 2", "Chance of noise"],
       ["900 ms–1,300 ms", "Normal range"],
     ]);
+  });
+
+  it("names the method behind each tile", () => {
+    const [pair, range] = oddsTiles(explanation().result);
+    expect(pair.tooltip).toMatch(/^Pair test: /);
+    expect(range.tooltip).toMatch(/^From both groups' 95% ranges/);
+    const [wobble, normal] = oddsTiles({
+      series: { unit: "ms" },
+      change: { normal_band: { method: "same_weekday_4w" } },
+      odds: { p: 0.4, bucket: "1 in 2", lo: 900, hi: 1300, inside: true },
+    });
+    expect(wobble.tooltip).toMatch(/^Day-to-day wobble: how far the last/);
+    expect(normal.tooltip).toBe(
+      "Day-to-day wobble: the same weekday and hour over the 4 weeks before, ± 2 standard deviations.",
+    );
+    // Changes that landed together: only the step's own p.
+    const [step] = oddsTiles({ odds: { p: 0.0004, bucket: "1 in 1,000" } });
+    expect(step.tooltip).toMatch(/^Step test: /);
   });
 
   it.each([null, undefined, "1 in 20", {}])("shows nothing for %j", (odds) => {

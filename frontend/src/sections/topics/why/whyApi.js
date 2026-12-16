@@ -352,6 +352,75 @@ export function shownChecks(result) {
   );
 }
 
+// The check the server names when it re-scores old sessions instead.
+const RESCORED_CHECK = "Re-scored old sessions";
+
+// A check's name in the ⓘ, which no first-time reader can take for a
+// control: "Timing fits", "Same-day check", "Re-scored old sessions",
+// "Replay agrees" or "Replay not run".
+function checkName(check) {
+  if (check.id === "timing") return "Timing fits";
+  if (check.id === "same_days") {
+    return check.label === RESCORED_CHECK ? RESCORED_CHECK : "Same-day check";
+  }
+  if (check.id === "replay") {
+    if (check.state === "pass") return "Replay agrees";
+    if (check.state === "fail") return "Replay disagrees";
+    return "Replay not run";
+  }
+  return isText(check.label) ? check.label : "";
+}
+
+/**
+ * The check rows the headline's ⓘ lists, each with its mark: `[{ id,
+ * label, state, text }]`, `state` "pass", "fail" or "not_run" (an empty
+ * circle). Checks that could not apply or are not available are left out,
+ * and so is the timing row for normal ups and downs, which have no start.
+ */
+export function howChecks(result) {
+  const kind = result?.verdict?.kind;
+  return shownChecks(result)
+    .filter((check) => !(kind === "noise" && check.id === "timing"))
+    .map((check) => ({
+      id: check.id,
+      label: checkName(check),
+      state: ["pass", "fail"].includes(check.state) ? check.state : "not_run",
+      text: isText(check.text) ? check.text : "",
+    }));
+}
+
+/**
+ * The ⓘ's last line: how much the run read. "7 sources checked · 11
+ * changes in 14 days · 3 near when it started." Sources are the lanes that
+ * were connected; the changes are the snapshot's, over the request's
+ * window; those near the start fit by timing. Normal ups and downs have no
+ * start, so they leave that out. "" when the snapshot has no lanes.
+ */
+export function checkedFooter(explanation) {
+  const result = explanation?.result;
+  if (!Array.isArray(result?.sources) || !result.sources.length) return "";
+  const read = stripSources(result).filter(
+    (source) => source.state !== STATE.NOT_CONNECTED,
+  ).length;
+  const events = Array.isArray(result?.events) ? result.events.length : 0;
+  const window = explanation?.request?.window ?? {};
+  const start = timeOf(window.start);
+  const end = timeOf(window.end);
+  const days =
+    start !== null && end !== null && end > start
+      ? Math.round((end - start) / (24 * HOUR_MS))
+      : null;
+  const parts = [
+    `${read} source${read === 1 ? "" : "s"} checked`,
+    `${events} change${events === 1 ? "" : "s"}${days ? ` in ${days} day${days === 1 ? "" : "s"}` : ""}`,
+  ];
+  if (result?.verdict?.kind !== "noise" && changeOf(result)) {
+    const near = timingFits(result, window.bucket).length;
+    parts.push(`${near} near when it started`);
+  }
+  return `${parts.join(" · ")}.`;
+}
+
 /** The change that leads: the cause, or else the largest measured part. */
 export function leadEventId(result) {
   if (isText(result?.cause_event_id)) return result.cause_event_id;
@@ -1111,17 +1180,88 @@ const POINTS_TAIL = /^(.+?) · ([\d.,]+) of ([\d.,]+) points$/;
 const SHARE_VERDICTS = new Set(["cause", "partial"]);
 const toNumber = (text) => Number(String(text).replace(/,/g, ""));
 
+// The server's headline for normal ups and downs, which the page words as
+// the design does.
+const NOISE_HEADLINE = "Not a real change";
+const INSIDE_RANGE = "Inside the normal range";
+const NOT_SURE = "Not sure yet";
+// A change new kinds of requests caused, as the headline names it.
+const NEW_REQUEST = "New request: ";
+
+// A change fits by timing when it lands at most this long before the onset
+// (the backend's FIT_BEFORE), or inside the onset's own bucket.
+const FIT_BEFORE_MS = 3 * 24 * HOUR_MS;
+
+/**
+ * The changes in the snapshot that fit by timing: those that landed at most
+ * three days before the onset, or inside the onset's own hour (or day, for
+ * a daily `bucket`), as the run reads them.
+ */
+export function timingFits(result, bucket = null) {
+  const onset = timeOf(result?.change?.onset?.t);
+  if (onset === null) return [];
+  const step = bucket === "day" ? 24 * HOUR_MS : HOUR_MS;
+  const end = Math.floor(onset / step) * step + step;
+  const events = Array.isArray(result?.events) ? result.events : [];
+  return events.filter((event) => {
+    const at = timeOf(event?.at);
+    return at !== null && at >= onset - FIT_BEFORE_MS && at < end;
+  });
+}
+
+// The whole change for changes that landed together: "−31 points" for a
+// rate, else as a share of the level before ("+22%").
+function togetherAmount(result) {
+  const change = changeOf(result);
+  if (!change) return "";
+  const unit = unitOf(result);
+  if (unit === "%") {
+    const sign = change.delta < 0 ? "−" : "+";
+    return `${sign}${formatAmount(change.delta, unit)}`;
+  }
+  if (!isNumber(change.before) || change.before === 0) return "";
+  return formatPercentChange(change.delta / Math.abs(change.before));
+}
+
+// The headline of a verdict that names no single cause, as the design
+// words it, or null to keep the server's.
+function designHeadline(result, text, bucket) {
+  const kind = result?.verdict?.kind;
+  if (kind === "noise" && text === NOISE_HEADLINE) return INSIDE_RANGE;
+  if ((kind === "unknown" || kind === "timing") && text === NOT_SURE) {
+    const n = timingFits(result, bucket).length;
+    if (!n) return null;
+    return `${NOT_SURE} · ${n} change${n === 1 ? " fits" : "s fit"} by timing`;
+  }
+  if (kind === "overlap") {
+    const steps = Array.isArray(result?.waterfall) ? result.waterfall : [];
+    const joint = steps.find((step) => step?.kind === "joint");
+    const amount = togetherAmount(result);
+    if (!isText(joint?.label) || !amount) return null;
+    return `${joint.label.trim()} · ${amount} together`;
+  }
+  return null;
+}
+
 /**
  * The headline as the page shows it: `{ text, points }`. A cause or part
  * causes read as their share of the change, "Prompt v2.4 · explains 97%",
- * and their points ("30 of 31 points") move to the ⓘ. Any other headline
- * shows as the server wrote it, and a missing one as "No verdict" (a
- * completed snapshot is final, so it is not "yet").
+ * and their points ("30 of 31 points") move to the ⓘ; one new kinds of
+ * requests caused starts "New request: ". Normal ups and downs read
+ * "Inside the normal range"; "Not sure yet" counts the changes that fit by
+ * timing ("Not sure yet · 2 changes fit by timing"); changes that landed
+ * together are named with the change they made together ("Prompt v5.1 +
+ * Long-run routing · +22% together"). Any other headline shows as the
+ * server wrote it, and a missing one as "No verdict" (a completed snapshot
+ * is final, so it is not "yet"). `bucket` is the request's ("hour" or
+ * "day"), for which changes fit by timing.
  */
-export function headlineOf(result) {
+export function headlineOf(result, bucket = null) {
   const verdict = result?.verdict;
   if (!isText(verdict?.headline)) return { text: "No verdict", points: null };
   const text = verdict.headline.trim();
+  const worded = designHeadline(result, text, bucket);
+  if (worded) return { text: worded, points: null };
   const match = SHARE_VERDICTS.has(verdict.kind)
     ? POINTS_TAIL.exec(text)
     : null;
@@ -1132,8 +1272,9 @@ export function headlineOf(result) {
     return { text, points: null };
   }
   const share = Math.min(100, Math.round((part / whole) * 100));
+  const prefix = result?.family === "users" ? NEW_REQUEST : "";
   return {
-    text: `${match[1]} · explains ${share}%`,
+    text: `${prefix}${match[1]} · explains ${share}%`,
     points: `${match[2]} of ${match[3]} points`,
   };
 }
@@ -1183,27 +1324,51 @@ export function snapshotNotes(explanation) {
   return notes;
 }
 
-const NOISE_TIP =
-  "How often normal ups and downs alone would make a gap this big.";
-const RANGE_TIP = "Where the real gap most likely sits, 95 times in 100.";
-const BAND_TIP = "Where this number sits on ordinary days.";
+// Each tile's ⓘ names the method the run used, then what the number means.
+// The same-days pair test: the gap between sessions with and without the
+// change on the same days, against both groups' 95% ranges.
+const PAIR_TIP =
+  "Pair test: sessions with and without the change on the same days. How often chance alone would make a gap this big.";
+const PAIR_RANGE_TIP =
+  "From both groups' 95% ranges: where the real gap most likely sits, 95 times in 100.";
+// Normal ups and downs: the last point against the normal range.
+const BAND_ODDS_TIP =
+  "Day-to-day wobble: how far the last point sits from the middle of its normal range, and how often ordinary days land that far.";
+const BAND_TIP = {
+  same_weekday_4w:
+    "Day-to-day wobble: the same weekday and hour over the 4 weeks before, ± 2 standard deviations.",
+  before_change:
+    "Day-to-day wobble: every point before it, ± 2 standard deviations.",
+};
+const BAND_TIP_ANY = "Where this number sits on ordinary days.";
+// Changes that landed together have no groups to pair, so the move itself
+// is tested against the ups and downs before it.
+const STEP_TIP =
+  "Step test: the move against the day-to-day wobble before it. How often normal ups and downs alone would make a step this big.";
 
 /**
  * The two "how sure" tiles from `result.odds`: the chance of noise, and the
- * likely range of the gap (or, with no change, the normal range). No odds,
- * no tiles: nothing is shown that the run did not measure.
+ * likely range of the gap (or, with no change, the normal range). Each
+ * tile's tooltip names the method behind it: the pair test on the same
+ * days, the step test against the wobble before, or the normal range. No
+ * odds, no tiles: nothing is shown that the run did not measure.
  */
 export function oddsTiles(result) {
   const odds = result?.odds;
   if (!odds || typeof odds !== "object") return [];
   const unit = unitOf(result);
+  const band = isNumber(odds.lo) && isNumber(odds.hi);
+  const paired = isNumber(odds.range) || Boolean(odds.half_widths);
   const tiles = [];
   if (isText(odds.bucket)) {
+    let tooltip = STEP_TIP;
+    if (band) tooltip = BAND_ODDS_TIP;
+    else if (paired) tooltip = PAIR_TIP;
     tiles.push({
       key: "noise",
       value: odds.bucket,
       label: "Chance of noise",
-      tooltip: NOISE_TIP,
+      tooltip,
     });
   }
   if (isNumber(odds.range)) {
@@ -1211,14 +1376,15 @@ export function oddsTiles(result) {
       key: "range",
       value: `±${formatAmount(odds.range, unit)}`,
       label: "Likely range",
-      tooltip: RANGE_TIP,
+      tooltip: PAIR_RANGE_TIP,
     });
-  } else if (isNumber(odds.lo) && isNumber(odds.hi)) {
+  } else if (band) {
+    const method = result?.change?.normal_band?.method;
     tiles.push({
       key: "range",
       value: `${formatValue(odds.lo, unit)}–${formatValue(odds.hi, unit)}`,
       label: "Normal range",
-      tooltip: BAND_TIP,
+      tooltip: BAND_TIP[method] ?? BAND_TIP_ANY,
     });
   }
   return tiles;
@@ -3227,10 +3393,10 @@ export function topicExplanationRequest(
 
 /**
  * What a start from this page passes on to the page it opens: where this
- * page was opened from (`from`, with Observe's `sourceProjectId`) and the
- * filters on there, so its first crumb and "Unfiltered" stay the same; and
- * what the new page is about (`subject`, `{ topic, name, lens }`), which
- * its crumb names while it loads.
+ * page was opened from (`from`, with Observe's `sourceProjectId` or the Ask
+ * page's `back`) and the filters on there, so its first crumb and
+ * "Unfiltered" stay the same; and what the new page is about (`subject`,
+ * `{ topic, name, lens }`), which its crumb names while it loads.
  */
 export function forwardedState(locationState, subject = null) {
   const state = {};
@@ -3238,6 +3404,7 @@ export function forwardedState(locationState, subject = null) {
   if (isText(locationState?.sourceProjectId)) {
     state.sourceProjectId = locationState.sourceProjectId;
   }
+  if (isText(locationState?.back)) state.back = locationState.back;
   if (Array.isArray(locationState?.filters)) {
     state.filters = locationState.filters;
   }
@@ -3336,13 +3503,57 @@ export function restorePromptAction(result, plan) {
   ) {
     return null;
   }
+  // Where it should land: the level the sessions without the change held
+  // on the same days.
+  const back = restoredLevel(result);
   return {
     id: ACTION.RESTORE_PROMPT,
     label: `Restore ${version}`,
-    tip: `Makes ${version} the default in Prompts`,
+    tip: [
+      `Restore ${version}`,
+      back ? `back near ${back}` : "",
+      `Makes ${version} the default in Prompts`,
+    ]
+      .filter(Boolean)
+      .join(" · "),
     plan,
     done: plan.restore.is_default === true,
   };
+}
+
+// The level the sessions without the cause held on the same days, in the
+// number's unit ("91%"), or "" when the snapshot has none.
+function restoredLevel(result) {
+  const without = comparisonFor(result, result?.cause_event_id)?.withoutValue;
+  return isNumber(without) ? formatValue(without, unitOf(result)) : "";
+}
+
+/**
+ * What restoring the version before the cause should bring the number to,
+ * as the design's verdict sentence ends: "Restoring v2.3 should bring it
+ * near 91%." Only for a change for the worse whose cause the server's live
+ * plan can restore (restorePromptAction), not yet restored, and with the
+ * level the sessions without the change held; "" otherwise.
+ */
+export function restoreLine(explanation) {
+  const result = explanation?.result;
+  if (actionWorse(explanation?.request, changeOf(result)?.delta) !== true) {
+    return "";
+  }
+  const action = restorePromptAction(result, explanation?.prompt_restore);
+  const back = restoredLevel(result);
+  if (!action || action.done || !back) return "";
+  return `Restoring ${action.plan.restore.version} should bring it near ${back}.`;
+}
+
+/**
+ * The verdict as one sentence a PM can paste: the server's templated
+ * sentence, then restoreLine(). "" with no sentence.
+ */
+export function verdictSentence(explanation) {
+  const sentence = explanation?.result?.verdict?.sentence;
+  if (!isText(sentence)) return "";
+  return [sentence.trim(), restoreLine(explanation)].filter(Boolean).join(" ");
 }
 
 /**

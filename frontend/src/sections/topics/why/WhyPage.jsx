@@ -131,9 +131,12 @@ const isTopic = (explanation) =>
 const FROM_CHANGES = "weekly-changes";
 
 // The first crumb: the screen that opened the page, and the way back to it.
-// With no known origin it is the hub itself, whose home is Topics. It never
-// depends on the explanation, so it does not change once that is read.
-function rootCrumb(from, observeId) {
+// With no known origin it is Reports, the tab the page sits under. Opened
+// from Ask, it goes back to the Ask page that opened it when the link names
+// one of this project's (location.state.back), else to the Ask tab. It
+// never depends on the explanation, so it does not change once that is
+// read.
+function rootCrumb(from, observeId, back = null) {
   if (from === FROM_CHANGES) {
     return {
       key: "changes",
@@ -157,16 +160,15 @@ function rootCrumb(from, observeId) {
     };
   }
   if (from === "ask") {
-    return {
-      key: "ask",
-      label: "Ask",
-      to: paths.dashboard.insightsHub.tab(observeId, "ask"),
-    };
+    const askTab = paths.dashboard.insightsHub.tab(observeId, "ask");
+    const ownAsk =
+      isText(back) && (back === askTab || back.startsWith(`${askTab}/`));
+    return { key: "ask", label: "Ask", to: ownAsk ? back : askTab };
   }
   return {
-    key: "insights",
-    label: "Insights",
-    to: paths.dashboard.insightsHub.overview(observeId),
+    key: "reports",
+    label: "Reports",
+    to: paths.dashboard.insightsHub.tab(observeId, "reports"),
   };
 }
 
@@ -367,6 +369,7 @@ LensCrumbs.propTypes = {
 function Frame({
   observeId,
   from,
+  back = null,
   explanation = null,
   subject = null,
   title,
@@ -375,7 +378,7 @@ function Frame({
   loading = false,
   children,
 }) {
-  const root = rootCrumb(from, observeId);
+  const root = rootCrumb(from, observeId, back);
   const projectId = explanation?.project_id ?? observeId;
   // Under Topics, a topic's crumb follows its lens's, as on its own page.
   const lensId = loading
@@ -449,6 +452,11 @@ Frame.propTypes = {
    * hub.
    */
   from: PropTypes.string,
+  /**
+   * location.state.back: the Ask page that opened it, which its "Ask"
+   * crumb goes back to when it is one of this project's.
+   */
+  back: PropTypes.string,
   /** The explanation on the page, for the crumbs after the first. */
   explanation: PropTypes.object,
   /**
@@ -1161,6 +1169,11 @@ export default function WhyPage() {
     <Frame
       observeId={observeId}
       from={typeof from === "string" ? from : undefined}
+      back={
+        typeof location.state?.back === "string"
+          ? location.state.back
+          : undefined
+      }
       explanation={refused ? null : explanation}
       subject={subjectOf(location.state)}
       title={shortQuestionOf(refused ? null : explanation)}
