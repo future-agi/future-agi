@@ -90,11 +90,11 @@ class TestEvalListAndExperimentTableVisibility:
         )
         org_b, ws_b, _ = _make_org_and_user("list-b")
 
-        dataset = Dataset.objects.create(
+        dataset = Dataset.no_workspace_objects.create(
             name="EvalListVis Dataset",
             organization=org_a,
             workspace=ws_a1,
-            created_by=user_a,
+            user=user_a,
         )
 
         own_tpl = EvalTemplate.no_workspace_objects.create(
@@ -151,12 +151,13 @@ class TestEvalListAndExperimentTableVisibility:
             ("deleted-metric", deleted_tpl),
             ("system-metric", system_tpl),
         ]:
-            UserEvalMetric.objects.create(
+            UserEvalMetric.no_workspace_objects.create(
                 name=label,
                 dataset=dataset,
                 template=tpl,
                 organization=org_a,
                 workspace=ws_a1,
+                user=user_a,
                 show_in_sidebar=True,
                 config={"mapping": {"input": "col_1"}},
             )
@@ -184,18 +185,23 @@ class TestEvalListAndExperimentTableVisibility:
         )
         org_b, ws_b, _ = _make_org_and_user("explist-b")
 
-        dataset = Dataset.objects.create(
+        dataset = Dataset.no_workspace_objects.create(
             name="EvalListVis Exp Dataset",
             organization=org_a,
             workspace=ws_a1,
-            created_by=user_a,
+            user=user_a,
         )
-        experiment = ExperimentsTable.objects.create(
+        base_col = Column.no_workspace_objects.create(
+            name="input",
+            dataset=dataset,
+            data_type=DataTypeChoices.TEXT.value,
+            source=SourceChoices.OTHERS.value,
+        )
+        experiment = ExperimentsTable.no_workspace_objects.create(
             name="EvalListVis Experiment",
             dataset=dataset,
-            organization=org_a,
-            workspace=ws_a1,
-            created_by=user_a,
+            column=base_col,
+            user=user_a,
         )
 
         own_tpl = EvalTemplate.no_workspace_objects.create(
@@ -223,28 +229,31 @@ class TestEvalListAndExperimentTableVisibility:
             config={"output": "score"},
         )
 
-        own_m = UserEvalMetric.objects.create(
+        own_m = UserEvalMetric.no_workspace_objects.create(
             name="exp-own",
             dataset=dataset,
             template=own_tpl,
             organization=org_a,
             workspace=ws_a1,
+            user=user_a,
             show_in_sidebar=True,
         )
-        sib_m = UserEvalMetric.objects.create(
+        sib_m = UserEvalMetric.no_workspace_objects.create(
             name="exp-sibling",
             dataset=dataset,
             template=sibling_tpl,
             organization=org_a,
             workspace=ws_a1,
+            user=user_a,
             show_in_sidebar=True,
         )
-        for_m = UserEvalMetric.objects.create(
+        for_m = UserEvalMetric.no_workspace_objects.create(
             name="exp-foreign",
             dataset=dataset,
             template=foreign_tpl,
             organization=org_a,
             workspace=ws_a1,
+            user=user_a,
             show_in_sidebar=True,
         )
         experiment.user_eval_template_ids.add(own_m, sib_m, for_m)
@@ -270,18 +279,23 @@ class TestEvalListAndExperimentTableVisibility:
         )
         org_b, ws_b, _ = _make_org_and_user("table-b")
 
-        dataset = Dataset.objects.create(
+        dataset = Dataset.no_workspace_objects.create(
             name="EvalTableVis Dataset",
             organization=org_a,
             workspace=ws_a1,
-            created_by=user_a,
+            user=user_a,
         )
-        experiment = ExperimentsTable.objects.create(
+        base_col = Column.no_workspace_objects.create(
+            name="input",
+            dataset=dataset,
+            data_type=DataTypeChoices.TEXT.value,
+            source=SourceChoices.OTHERS.value,
+        )
+        experiment = ExperimentsTable.no_workspace_objects.create(
             name="EvalTableVis Experiment",
             dataset=dataset,
-            organization=org_a,
-            workspace=ws_a1,
-            created_by=user_a,
+            column=base_col,
+            user=user_a,
         )
 
         own_tpl = EvalTemplate.no_workspace_objects.create(
@@ -315,26 +329,29 @@ class TestEvalListAndExperimentTableVisibility:
             },
         )
 
-        own_m = UserEvalMetric.objects.create(
+        own_m = UserEvalMetric.no_workspace_objects.create(
             name="tbl-own-eval",
             dataset=dataset,
             template=own_tpl,
             organization=org_a,
             workspace=ws_a1,
+            user=user_a,
         )
-        sib_m = UserEvalMetric.objects.create(
+        sib_m = UserEvalMetric.no_workspace_objects.create(
             name="tbl-sibling-eval",
             dataset=dataset,
             template=sibling_tpl,
             organization=org_a,
             workspace=ws_a1,
+            user=user_a,
         )
-        for_m = UserEvalMetric.objects.create(
+        for_m = UserEvalMetric.no_workspace_objects.create(
             name="tbl-foreign-eval",
             dataset=dataset,
             template=foreign_tpl,
             organization=org_a,
             workspace=ws_a1,
+            user=user_a,
         )
         experiment.user_eval_template_ids.add(own_m, sib_m, for_m)
 
@@ -346,15 +363,13 @@ class TestEvalListAndExperimentTableVisibility:
             ],
             start=1,
         ):
-            Column.objects.create(
+            Column.no_workspace_objects.create(
                 name=col_name,
                 dataset=dataset,
                 data_type=DataTypeChoices.TEXT.value,
                 source=SourceChoices.EVALUATION.value,
                 source_id=str(metric.id),
                 order=order_idx,
-                organization=org_a,
-                workspace=ws_a1,
             )
 
         url = reverse("experiments-list", kwargs={"experiment_id": experiment.id})
