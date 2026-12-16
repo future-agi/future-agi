@@ -303,8 +303,9 @@ func (f *Failover) ExecuteObserved(ctx context.Context, model string, call Failo
 func (f *Failover) executeObserved(ctx context.Context, model string, call FailoverCallFunc, onExclude func(models.Attempt), transfer bool) (*FailoverResult, *ProbeLease, error) {
 	excluded := make(map[string]bool)
 	res := &FailoverResult{}
-	var lastErr error // the run's error: the latest provider failure
-	var prevErr error // what triggered the next attempt, for its reason
+	var lastErr error     // the run's error: the latest provider failure
+	var prevErr error     // what triggered the next attempt, for its reason
+	var excludedErr error // first admission exclusion error if no target ran
 
 	preferred := PreferredProviderFromContext(ctx)
 	attempt, tried := 0, 0
@@ -329,6 +330,9 @@ func (f *Failover) executeObserved(ctx context.Context, model string, call Failo
 		if err != nil {
 			if lastErr != nil {
 				return nil, nil, lastErr
+			}
+			if excludedErr != nil {
+				return nil, nil, excludedErr
 			}
 			var refusal *models.APIError
 			if errors.As(err, &refusal) {
@@ -358,7 +362,10 @@ func (f *Failover) executeObserved(ctx context.Context, model string, call Failo
 		if f.admit != nil {
 			lease, admitErr := f.admit(ctx, target.ProviderID, target.ModelOverride)
 			if admitErr != nil {
-				if exclusionOf(admitErr) != nil || IsCircuitOpen(admitErr) {
+				if ex := exclusionOf(admitErr); ex != nil || IsCircuitOpen(admitErr) {
+					if ex != nil && excludedErr == nil && ex.exhausted != nil {
+						excludedErr = ex.exhausted
+					}
 					a := res.record(ctx, kind, AttemptReason(prevErr), target.ProviderID, targetModel, time.Now(), ErrCircuitOpen)
 					if onExclude != nil {
 						onExclude(a)

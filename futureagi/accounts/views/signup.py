@@ -93,7 +93,9 @@ from accounts.utils import (
     build_password_reset_link,
     first_signup,
     invite_resend_skip_event,
+    mark_invite_acceptance_reporting_pending,
     refresh_pending_invite_expiration,
+    schedule_invite_acceptance_reporting,
 )
 from accounts.views.workspace_management import (
     clear_user_redis_cache,
@@ -1694,6 +1696,7 @@ def accept_invitation_mail(request, uidb64, token):
             # accept of this link, since the checks above is seen here. Every
             # refusal comes before anything is written.
             user = User.objects.select_for_update(no_key=True).get(pk=user.pk)
+            is_new_invitee = not user.is_active and bool(user.invited_by_id)
             if user.is_deactivated or (user.is_active and not is_invitee):
                 return _gm.bad_request("Invitation link is invalid or has expired.")
 
@@ -1735,6 +1738,8 @@ def accept_invitation_mail(request, uidb64, token):
             user.refresh_from_db()
             if not user.is_active:
                 invalidate_challenges(user)
+                if is_new_invitee:
+                    mark_invite_acceptance_reporting_pending(user)
                 user.password = make_password(new_password)
                 user.is_active = True
                 user.save()  # this consumes the token
@@ -1771,6 +1776,15 @@ def accept_invitation_mail(request, uidb64, token):
                 currentOrganizationId=str(org.id),
             )
             tokens = issue_tokens(user, accept_invites=False)
+
+        if is_new_invitee:
+            try:
+                schedule_invite_acceptance_reporting(user)
+            except Exception:
+                logger.exception(
+                    "invite_signup_reporting_schedule_failed",
+                    user_id=str(user.id),
+                )
 
         if activated_password:
             try:

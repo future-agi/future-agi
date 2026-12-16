@@ -132,16 +132,35 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 	h.applyOrgAuditOverrides(orgCfg, rc)
 	h.applyOrgModelDatabaseOverrides(orgCfg, rc)
 	h.applyOrgModelMapOverrides(orgCfg, rc)
+	bodyModel := req.Model
 	if apiErr := h.enforceKeyModelACL(ctx, rc); apiErr != nil {
 		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
 		return
 	}
 	req.Model = rc.Model
 
+	callerModel := rc.Model
+	if !h.enforceAccessGroups(w, r, rc) {
+		return
+	}
+	if rc.Model != bodyModel {
+		req.Model = rc.Model
+		if body, err = rewriteRequestModel(body, rc.Model); err != nil {
+			models.WriteError(w, models.ErrBadRequest("invalid_json", "Invalid JSON in request body: "+err.Error()))
+			return
+		}
+		if rc.GuardrailRequest != nil {
+			rc.GuardrailRequest.Model = rc.Model
+		}
+		if rc.SelectedGuardrailRequest != nil {
+			rc.SelectedGuardrailRequest.Model = rc.Model
+		}
+	}
 	if refusal := h.bindNativeEntry(r, rc, orgCfg, models.NativeResponses); refusal != nil {
 		models.WriteError(w, refusal)
 		return
 	}
+
 	// Resolve provider.
 	var provider providers.Provider
 	var orgModelResolved bool
@@ -206,6 +225,10 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
 		return
 	}
+	if !h.enforceQualifiedModelAccess(w, ctx, rc, orgCfg, callerModel) {
+		return
+	}
+
 	// Type-assert to ResponsesProvider.
 	rp, ok := provider.(providers.ResponsesProvider)
 	if !ok {

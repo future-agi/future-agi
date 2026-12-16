@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "campaign-monitor"
-version: "1.0.0"
+version: "1.0.1"
 name: "Campaign Monitor"
 description: "Email marketing platform for designer newsletters, dynamic audience segments, and journeys."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://www.campaignmonitor.com/api/v3-3/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://www.campaignmonitor.com/api/v3-3/"
