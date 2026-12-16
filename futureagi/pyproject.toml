@@ -230,7 +230,7 @@ dependencies = [
 #              CLI. ee/evals/localizer/claude_harness.py, the default
 #              ERROR_LOCALIZER_BACKEND=claude_agent_sdk; Standalone's compose
 #              file selects `legacy`, which does not need it.
-# ee/requirements.txt exports every extra except `dev` (see backend-ci.yml).
+# ee/requirements.txt exports every extra except `dev` and `vectordb-chroma` (see backend-ci.yml).
 sandbox = [
     "daytona==0.207.0",
     "e2b==2.67.1",
@@ -295,10 +295,14 @@ prompt-opt = [
     "gepa==0.1.1",
 ]
 vectordb = [
-    "chromadb",
     "qdrant-client",
     "weaviate-client",
     "pinecone==5.4.2",
+]
+# chromadb is isolated from `vectordb` so ee/requirements.txt keeps pinecone,
+# qdrant-client, and weaviate-client while excluding chromadb from default EE installs.
+vectordb-chroma = [
+    "chromadb",
 ]
 dev = [
     "grpcio",

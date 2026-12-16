@@ -6,7 +6,7 @@ from openai import OpenAI
 from agentic_eval.core.embeddings.embeddings_v2 import get_embedding_model
 from agentic_eval.core.llm.provider_keys import required_provider_key
 
-# NOTE: chromadb is lazy-loaded via the optional vectordb extra so EE installs
+# NOTE: chromadb is lazy-loaded via the optional vectordb-chroma extra so EE installs
 # without chromadb/onnxruntime can still import this module cleanly.
 
 
@@ -18,12 +18,12 @@ def _load_chromadb():
             import chromadb
         except ImportError as exc:
             raise ImportError(
-                "`chromadb` is part of the optional `vectordb` dependency group, "
-                "which is not installed in this build. Install the `vectordb` extra "
-                "(`uv sync --extra vectordb` or `pip install '.[vectordb]'`) to use Tags."
+                "`chromadb` is part of the optional `vectordb-chroma` dependency group, "
+                "which is not installed in this build. Install the `vectordb-chroma` extra "
+                "(`uv sync --extra vectordb-chroma` or `pip install '.[vectordb-chroma]'`) to use Tags."
             ) from exc
         return chromadb
-    return load_extra("chromadb", "vectordb")
+    return load_extra("chromadb", "vectordb-chroma")
 
 
 # class EmbeddingModel:

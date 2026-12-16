@@ -1560,10 +1560,12 @@ sandbox = [
     { name = "httpx-ws" },
 ]
 vectordb = [
-    { name = "chromadb" },
     { name = "pinecone" },
     { name = "qdrant-client" },
     { name = "weaviate-client" },
+]
+vectordb-chroma = [
+    { name = "chromadb" },
 ]
 voice = [
     { name = "livekit" },
@@ -1597,7 +1599,7 @@ requires-dist = [
     { name = "channels-rabbitmq", marker = "extra == 'rabbitmq'" },
     { name = "channels-redis", specifier = ">=4.3.0" },
     { name = "chevron" },
-    { name = "chromadb", marker = "extra == 'vectordb'" },
+    { name = "chromadb", marker = "extra == 'vectordb-chroma'" },
     { name = "claude-agent-sdk", marker = "extra == 'localizer'", specifier = "==0.2.139" },
     { name = "clickhouse-cityhash", specifier = "==1.0.2.5" },
     { name = "clickhouse-connect" },
@@ -1755,7 +1757,7 @@ requires-dist = [
     { name = "whitenoise" },
     { name = "xmlsec" },
 ]
-provides-extras = ["sandbox", "billing", "ops", "gcp", "langchain", "localizer", "audio", "ml", "voice", "pii", "rabbitmq", "prompt-opt", "vectordb", "dev"]
+provides-extras = ["sandbox", "billing", "ops", "gcp", "langchain", "localizer", "audio", "ml", "voice", "pii", "rabbitmq", "prompt-opt", "vectordb", "vectordb-chroma", "dev"]
 
 [package.metadata.requires-dev]
 dev = [

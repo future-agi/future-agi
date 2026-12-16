@@ -1746,9 +1746,9 @@ jobs:
       - name: Requirements exports match uv.lock (drift check)
         id: export-check
         # requirements.txt = the base dependencies the OSS image installs;
-        # ee/requirements.txt = every extra except `dev` and `vectordb` (what
-        # the EE and cloud images install; `vectordb` pulls unfixed chromadb
-        # advisories and is lazy-loaded), so a new extra lands there without editing this
+        # ee/requirements.txt = every extra except `dev` and `vectordb-chroma` (what
+        # the EE and cloud images install; `vectordb-chroma` isolates chromadb
+        # out of default installs while keeping pinecone/qdrant/weaviate in `vectordb`), so a new extra lands there without editing this
         # step. The generated header lines record the exact command and are
         # not compared.
         run: |
@@ -1756,7 +1756,7 @@ jobs:
           uv export --frozen --no-dev --no-hashes --no-emit-project \
             -o "$RUNNER_TEMP/requirements.txt" >/dev/null
           uv export --frozen --no-dev --no-hashes --no-emit-project \
-            --all-extras --no-extra dev --no-extra vectordb \
+            --all-extras --no-extra dev --no-extra vectordb-chroma \
             -o "$RUNNER_TEMP/ee-requirements.txt" >/dev/null
           drift=0
           for pair in "requirements.txt:$RUNNER_TEMP/requirements.txt" \
@@ -1777,7 +1777,7 @@ jobs:
           if [ "$drift" -ne 0 ]; then
             echo "Regenerate from futureagi/:"
             echo "  uv export --frozen --no-dev --no-hashes --no-emit-project -o requirements.txt"
-            echo "  uv export --frozen --no-dev --no-hashes --no-emit-project --all-extras --no-extra dev --no-extra vectordb -o ee/requirements.txt"
+            echo "  uv export --frozen --no-dev --no-hashes --no-emit-project --all-extras --no-extra dev --no-extra vectordb-chroma -o ee/requirements.txt"
           fi
           exit "$drift"
 
@@ -1793,7 +1793,7 @@ jobs:
           set -euo pipefail
           uv lock
           uv export --frozen --no-dev --no-hashes --no-emit-project -o requirements.txt >/dev/null
-          uv export --frozen --no-dev --no-hashes --no-emit-project --all-extras --no-extra dev --no-extra vectordb -o ee/requirements.txt >/dev/null
+          uv export --frozen --no-dev --no-hashes --no-emit-project --all-extras --no-extra dev --no-extra vectordb-chroma -o ee/requirements.txt >/dev/null
           files=(uv.lock requirements.txt ee/requirements.txt)
           changed=$(git diff --name-only -- "${files[@]}")
           if [ -z "$changed" ]; then
