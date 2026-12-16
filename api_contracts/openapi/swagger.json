@@ -2716,6 +2716,63 @@
             },
             "parameters": []
         },
+        "/accounts/organization/2fa-policy/affected-keys/": {
+            "get": {
+                "operationId": "accounts_organization_2fa-policy_affected-keys_list",
+                "summary": "GET /accounts/organization/2fa-policy/affected-keys/ - Keys the policy stops.",
+                "description": "Lists the organization's usable personal API keys whose user has no second\nfactor (no confirmed authenticator app and no passkey), with that user.\nOnce the grace period ends these keys get ``2fa_required`` on the REST API\nand over Langfuse Basic auth; machine keys are never listed. Keys are listed\nwhether or not the policy is on, so admins can preview it. Organization\nadmins and owners only, from an organization-wide caller: a workspace-bound\nkey and a support session cannot read it.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/OrgTwoFactorAffectedKeysResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "accounts"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
         "/accounts/organization/invite/": {
             "post": {
                 "operationId": "accounts_organization_invite_create",
@@ -133294,6 +133351,116 @@
                 }
             }
         },
+        "OrgTwoFactorAffectedKey": {
+            "required": [
+                "id",
+                "name",
+                "type",
+                "api_key",
+                "workspace_id",
+                "workspace_name",
+                "created_at",
+                "expires_at",
+                "user_id",
+                "user_name",
+                "user_email"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string"
+                },
+                "type": {
+                    "title": "Type",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "api_key": {
+                    "title": "Api key",
+                    "description": "The key's public part, masked.",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "workspace_id": {
+                    "title": "Workspace id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "workspace_name": {
+                    "title": "Workspace name",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "expires_at": {
+                    "title": "Expires at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "user_id": {
+                    "title": "User id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "user_name": {
+                    "title": "User name",
+                    "type": "string"
+                },
+                "user_email": {
+                    "title": "User email",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "OrgTwoFactorAffectedKeysResponse": {
+            "required": [
+                "require_2fa",
+                "status",
+                "grace_ends_at",
+                "keys"
+            ],
+            "type": "object",
+            "properties": {
+                "require_2fa": {
+                    "title": "Require 2fa",
+                    "type": "boolean"
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "enum": [
+                        "off",
+                        "grace",
+                        "enforced"
+                    ]
+                },
+                "grace_ends_at": {
+                    "title": "Grace ends at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "keys": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/OrgTwoFactorAffectedKey"
+                    }
+                }
+            }
+        },
         "WorkspaceAccessInput": {
             "description": "List of {\"workspace_id\": \"<uuid>\", \"level\": <int>}.",
             "required": [
@@ -143519,6 +143686,23 @@
             },
             "x-nullable": true
         },
+        "OAuthProviders": {
+            "required": [
+                "google",
+                "github"
+            ],
+            "type": "object",
+            "properties": {
+                "google": {
+                    "title": "Google",
+                    "type": "boolean"
+                },
+                "github": {
+                    "title": "Github",
+                    "type": "boolean"
+                }
+            }
+        },
         "DeploymentInfoResult": {
             "required": [
                 "mode",
@@ -143562,6 +143746,9 @@
                     "title": "Account exists",
                     "type": "boolean",
                     "x-nullable": true
+                },
+                "oauth_providers": {
+                    "$ref": "#/definitions/OAuthProviders"
                 }
             }
         },
@@ -168663,6 +168850,12 @@
                         "additionalProperties": false
                     },
                     "default": []
+                },
+                "search": {
+                    "title": "Search",
+                    "type": "object",
+                    "default": {},
+                    "additionalProperties": true
                 },
                 "sort": {
                     "type": "array",

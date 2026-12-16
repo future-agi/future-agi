@@ -1401,6 +1401,38 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/accounts/organization/2fa-policy/affected-keys/": {
+      get: {
+        operationId: "accounts_organization_2fa-policy_affected-keys_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/OrgTwoFactorAffectedKeysResponse",
+          },
+          400: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/accounts/organization/invite/": {
       post: {
         operationId: "accounts_organization_invite_create",
@@ -90015,6 +90047,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
           default: [],
         },
+        search: {
+          title: "Search",
+          type: "object",
+          default: {},
+          additionalProperties: true,
+        },
         sort: {
           type: "array",
           items: {
@@ -115489,6 +115527,33 @@ export const OPENAPI_CONTRACT = Object.freeze({
           items: {
             type: "string",
             minLength: 1,
+          },
+        },
+      },
+    },
+    OrgTwoFactorAffectedKeysResponse: {
+      required: ["require_2fa", "status", "grace_ends_at", "keys"],
+      type: "object",
+      properties: {
+        require_2fa: {
+          title: "Require 2fa",
+          type: "boolean",
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          enum: ["off", "grace", "enforced"],
+        },
+        grace_ends_at: {
+          title: "Grace ends at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        keys: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/OrgTwoFactorAffectedKey",
           },
         },
       },
@@ -150279,6 +150344,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "boolean",
           "x-nullable": true,
         },
+        oauth_providers: {
+          $ref: "#/definitions/OAuthProviders",
+        },
       },
     },
     TelemetryUser: {
@@ -171805,6 +171873,80 @@ export const OPENAPI_CONTRACT = Object.freeze({
         model_map: {
           title: "Model map",
           type: "object",
+        },
+      },
+    },
+    OrgTwoFactorAffectedKey: {
+      required: [
+        "id",
+        "name",
+        "type",
+        "api_key",
+        "workspace_id",
+        "workspace_name",
+        "created_at",
+        "expires_at",
+        "user_id",
+        "user_name",
+        "user_email",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+        },
+        type: {
+          title: "Type",
+          type: "string",
+          minLength: 1,
+        },
+        api_key: {
+          title: "Api key",
+          description: "The key's public part, masked.",
+          type: "string",
+          minLength: 1,
+        },
+        workspace_id: {
+          title: "Workspace id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        workspace_name: {
+          title: "Workspace name",
+          type: "string",
+          "x-nullable": true,
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          format: "date-time",
+        },
+        expires_at: {
+          title: "Expires at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        user_id: {
+          title: "User id",
+          type: "string",
+          format: "uuid",
+        },
+        user_name: {
+          title: "User name",
+          type: "string",
+        },
+        user_email: {
+          title: "User email",
+          type: "string",
+          minLength: 1,
         },
       },
     },
@@ -196802,6 +196944,20 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Description",
           type: "string",
           minLength: 1,
+        },
+      },
+    },
+    OAuthProviders: {
+      required: ["google", "github"],
+      type: "object",
+      properties: {
+        google: {
+          title: "Google",
+          type: "boolean",
+        },
+        github: {
+          title: "Github",
+          type: "boolean",
         },
       },
     },
