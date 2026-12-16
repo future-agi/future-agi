@@ -607,7 +607,7 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 			rc.AddError(apiErr)
 		}
 		finalize(ctx.Err() != nil)
-		endFailedGenAIStream(w, flusher, held, rc, holder, apiErr)
+		endFailedGenAIStream(w, flusher, held, rc, holder, rc.RedactAPIErrorForCaller(apiErr))
 	}
 
 	// Relay the stream one event at a time, each as it arrived, so a failure
@@ -1047,9 +1047,9 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 	if gemini, ok := translator.(*geminitrans.Translator); ok {
 		// The accumulator needs the provider outcome before it flushes
 		// pending tool arguments. Keep forwarded errors on the provider path.
-		eventCh, errCh = gemini.StreamEventsFromCanonicalWithProviderErrors(ctx, chunkCh, errCh)
+		eventCh, errCh = gemini.StreamEventsFromCanonicalWithProviderErrors(ctx, rc, chunkCh, errCh)
 	} else {
-		eventCh, translatorErrCh = translator.StreamEventsFromCanonical(ctx, chunkCh)
+		eventCh, translatorErrCh = translator.StreamEventsFromCanonical(ctx, rc, chunkCh)
 	}
 
 	if held != nil {
@@ -1085,7 +1085,7 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 			rc.AddError(apiErr)
 		}
 		finalize(detach)
-		endFailedGenAIStream(w, flusher, held, rc, holder, apiErr)
+		endFailedGenAIStream(w, flusher, held, rc, holder, rc.RedactAPIErrorForCaller(apiErr))
 	}
 
 	// The error chunk the translator sent in the stream, as it came.
