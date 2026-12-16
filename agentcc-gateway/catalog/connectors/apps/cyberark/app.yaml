@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "cyberark"
-version: "1.0.0"
+version: "1.0.1"
 name: "CyberArk PAM"
 description: "Privileged access management platform for vaulting credentials and isolating admin sessions."
 vendor:
@@ -20,7 +20,8 @@ tags:
 docsUrl: "https://docs.cyberark.com/privilege-cloud-standard/latest/en/content/webservices/implementing%20privileged%20account%20security%20web%20services%20.htm"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.cyberark.com/privilege-cloud-standard/latest/en/content/webservices/implementing%20privileged%20account%20security%20web%20services%20.htm"

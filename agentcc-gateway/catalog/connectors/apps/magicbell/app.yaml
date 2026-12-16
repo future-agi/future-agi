@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "magicbell"
-version: "1.0.0"
+version: "1.0.1"
 name: "MagicBell"
 description: "Embeddable multi-channel notification inbox coordinating in-app, push, email, and Slack alerts."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://www.magicbell.com/docs/rest-api/overview"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://www.magicbell.com/docs/rest-api/overview"

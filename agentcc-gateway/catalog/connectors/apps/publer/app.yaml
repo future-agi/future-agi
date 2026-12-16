@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "publer"
-version: "1.0.0"
+version: "1.0.1"
 name: "Publer"
 description: "Multi-channel social media scheduler supporting bulk queues, watermarks, and auto-recycling."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://publer.io/docs"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://publer.io/docs"
