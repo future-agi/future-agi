@@ -81,7 +81,7 @@ local slot_id = ARGV[4]
 local key_ttl_ms = tonumber(ARGV[5])
 redis.call("ZREMRANGEBYSCORE", key, "-inf", now)
 if redis.call("ZSCORE", key, slot_id) then
-    redis.call("ZADD", key, expires_at, slot_id)
+    redis.call("ZADD", key, "GT", expires_at, slot_id)
     grow_key_ttl(key, key_ttl_ms)
     return {1, redis.call("ZCARD", key), 0}
 end
@@ -235,7 +235,8 @@ class _PlatformSandboxSlotStore:
                         pass
                 with self._local_lock:
                     client.zremrangebyscore(self._key, "-inf", now)
-                    already_held = client.zscore(self._key, slot_id) is not None
+                    existing_score = client.zscore(self._key, slot_id)
+                    already_held = existing_score is not None
                     if not already_held:
                         active = int(client.zcard(self._key))
                         if active >= cap:
@@ -243,7 +244,8 @@ class _PlatformSandboxSlotStore:
                                 f"E2B platform concurrency cap reached ({cap})",
                                 status_code=429,
                             )
-                    client.zadd(self._key, {slot_id: expires_at})
+                    if existing_score is None or float(existing_score) < expires_at:
+                        client.zadd(self._key, {slot_id: expires_at})
                     self._grow_key_ttl(client, key_ttl_ms)
                     return True, not already_held
             except SandboxProviderRetryableError:
@@ -256,13 +258,18 @@ class _PlatformSandboxSlotStore:
 
         with self._local_lock:
             self._prune_local_locked(now)
-            already_held = slot_id in self._local_slots
+            existing_expiry = self._local_slots.get(slot_id)
+            already_held = existing_expiry is not None
             if not already_held and len(self._local_slots) >= cap:
                 raise SandboxCapacityError(
                     f"E2B platform concurrency cap reached ({cap})",
                     status_code=429,
                 )
-            self._local_slots[slot_id] = expires_at
+            self._local_slots[slot_id] = (
+                max(existing_expiry, expires_at)
+                if existing_expiry is not None
+                else expires_at
+            )
         return True, not already_held
 
     def acquire(
@@ -1228,6 +1235,36 @@ class E2BSandboxRuntimeProvider(SandboxRuntimeProvider):
             raise
         return E2BSandbox(sandbox, spec.os_user)
 
+    def _is_sandbox_running(
+        self,
+        sandbox_id: str,
+        *,
+        request_timeout: int | None = None,
+        fail_fast_429: bool = False,
+    ) -> bool:
+        from e2b import Sandbox
+
+        get_info_fn = getattr(Sandbox, "get_info", None)
+        if not callable(get_info_fn):
+            return False
+        info_kwargs: dict[str, Any] = {}
+        if _supports_kwarg(get_info_fn, "api_key"):
+            info_kwargs["api_key"] = self.api_key
+        if request_timeout is not None and _supports_kwarg(
+            get_info_fn, "request_timeout"
+        ):
+            info_kwargs["request_timeout"] = request_timeout
+        info = _call_sandbox(
+            sandbox_id,
+            get_info_fn,
+            sandbox_id,
+            retry_capacity=not fail_fast_429,
+            **info_kwargs,
+        )
+        state = getattr(info, "state", None)
+        state_value = str(getattr(state, "value", state) or "").strip().lower()
+        return state_value == "running"
+
     def _connect_with_slot(
         self,
         sandbox_id: str,
@@ -1237,6 +1274,7 @@ class E2BSandboxRuntimeProvider(SandboxRuntimeProvider):
         request_timeout: int | None = None,
         fail_fast_429: bool = False,
         validate_resources: bool = False,
+        allow_unslotted_running: bool = False,
     ) -> E2BSandbox:
         from e2b import Sandbox
 
@@ -1247,12 +1285,21 @@ class E2BSandboxRuntimeProvider(SandboxRuntimeProvider):
             _MIN_SLOT_LEASE_SECONDS,
         )
         # Sandbox.connect auto-resumes paused sandboxes, so both get() and
-        # resume() must hold a slot before calling it. Running sandboxes
-        # already own their slot (newly_acquired=False), so transient connect
-        # errors preserve that slot while not-found errors release it.
-        reserved, newly_acquired = _reserve_platform_slot_with_status(
-            sandbox_id, lease_ttl_seconds=lease_ttl
-        )
+        # resume() must hold a slot before resuming a paused sandbox. Running
+        # sandboxes already own their longer lease (preserved via GT/max), and
+        # unslotted running sandboxes may still be polled/deleted at cap.
+        try:
+            reserved, newly_acquired = _reserve_platform_slot_with_status(
+                sandbox_id, lease_ttl_seconds=lease_ttl
+            )
+        except SandboxCapacityError:
+            if not allow_unslotted_running or not self._is_sandbox_running(
+                sandbox_id,
+                request_timeout=request_timeout,
+                fail_fast_429=fail_fast_429,
+            ):
+                raise
+            reserved, newly_acquired = False, False
         connect_kwargs: dict[str, Any] = {
             "api_key": self.api_key,
             "request_timeout": request_timeout,
@@ -1293,6 +1340,7 @@ class E2BSandboxRuntimeProvider(SandboxRuntimeProvider):
             sandbox_id,
             request_timeout=request_timeout,
             fail_fast_429=fail_fast_429,
+            allow_unslotted_running=True,
         )
 
     def delete(self, sandbox: E2BSandbox, *, timeout: int, wait: bool) -> bool:
@@ -1467,8 +1515,11 @@ class E2BSandboxRuntimeProvider(SandboxRuntimeProvider):
                 "sandbox or sandbox_id is required to scope snapshot listing"
             )
         kwargs: dict[str, Any] = {}
+        # e2b.Sandbox.list_snapshots uses @class_method_variant("_cls_list_snapshots"),
+        # so inspect.signature(Sandbox.list_snapshots) reports the instance signature
+        # without sandbox_id even though Sandbox.list_snapshots(sandbox_id=...) supports it.
         list_fn = getattr(Sandbox, "list_snapshots", None)
-        if callable(list_fn) and _has_explicit_param(list_fn, "sandbox_id"):
+        if callable(list_fn):
             call_fn = list_fn
             kwargs["sandbox_id"] = target_sandbox_id
         elif sandbox is not None and callable(
