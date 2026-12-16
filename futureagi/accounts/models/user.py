@@ -356,15 +356,20 @@ class User(AbstractBaseUser, PermissionsMixin):
         the other one's invite link is refused too.
         ``ever_activated_q`` is the same check as a filter.
         """
-        if self.activated_at is not None:
+        if self.activated_at is not None or self.last_login is not None:
             return True
         if self.invited_by_id is None and self.organization_id is not None:
             return True
-        from accounts.models.auth_token import AuthToken, AuthTokenType
+        from accounts.models.auth_token import AuthToken, AuthTokenOrigin, AuthTokenType
         from accounts.models.organization_invite import InviteStatus, OrganizationInvite
 
         if AuthToken._base_manager.filter(
-            user_id=self.pk, auth_type=AuthTokenType.REFRESH.value
+            models.Q(auth_type=AuthTokenType.REFRESH.value)
+            | models.Q(
+                auth_type=AuthTokenType.ACCESS.value,
+                auth_origin=AuthTokenOrigin.SAML.value,
+            ),
+            user_id=self.pk,
         ).exists():
             return True
         accepted_invites = OrganizationInvite._base_manager.filter(
@@ -381,11 +386,16 @@ class User(AbstractBaseUser, PermissionsMixin):
     @classmethod
     def ever_activated_q(cls):
         """``ever_activated`` as a filter on User rows."""
-        from accounts.models.auth_token import AuthToken, AuthTokenType
+        from accounts.models.auth_token import AuthToken, AuthTokenOrigin, AuthTokenType
         from accounts.models.organization_invite import InviteStatus, OrganizationInvite
 
-        refresh_tokens = AuthToken._base_manager.filter(
-            user_id=models.OuterRef("pk"), auth_type=AuthTokenType.REFRESH.value
+        sign_in_tokens = AuthToken._base_manager.filter(
+            models.Q(auth_type=AuthTokenType.REFRESH.value)
+            | models.Q(
+                auth_type=AuthTokenType.ACCESS.value,
+                auth_origin=AuthTokenOrigin.SAML.value,
+            ),
+            user_id=models.OuterRef("pk"),
         )
         accepted_invites = OrganizationInvite._base_manager.filter(
             status=InviteStatus.ACCEPTED
@@ -399,8 +409,9 @@ class User(AbstractBaseUser, PermissionsMixin):
         ).values("pk")
         return (
             models.Q(activated_at__isnull=False)
+            | models.Q(last_login__isnull=False)
             | models.Q(invited_by__isnull=True, organization__isnull=False)
-            | models.Q(models.Exists(refresh_tokens))
+            | models.Q(models.Exists(sign_in_tokens))
             | models.Q(models.Exists(own_accepted_invites))
             | (
                 models.Q(created_at__lt=ACTIVATED_AT_INTRODUCED)
