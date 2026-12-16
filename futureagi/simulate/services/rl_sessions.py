@@ -88,10 +88,16 @@ from simulate.services.hosted_sandbox import (
     SandboxNotFoundError,
     SandboxPreview,
 )
-from simulate.services.rl_runs import (
+from simulate.services.rl_reward_definitions import (
     KNOWN_WEIGHTED_REWARDS,
 )
-from simulate.services.rl_runs import (
+from simulate.services.rl_reward_definitions import (
+    WEIGHTED_REWARD_HEADER as WEIGHTED_REWARD_HEADER,
+)
+from simulate.services.rl_reward_definitions import (
+    WEIGHTED_REWARD_KEY as WEIGHTED_REWARD_KEY,
+)
+from simulate.services.rl_reward_definitions import (
     WEIGHTED_REWARD_V1 as WEIGHTED_REWARD_V1,
 )
 from simulate.services.sandbox_relay import (
@@ -183,8 +189,6 @@ CAPACITY_RETRY_SECONDS = 30
 # The reward a lock pins. Every session records it at open, so a cancelled one still says
 # which reward it would have been scored by.
 REWARD_VERSION = "futureagi.reward.v2"
-WEIGHTED_REWARD_HEADER = "X-FI-Weighted-Reward"
-WEIGHTED_REWARD_KEY = "weighted_reward"
 # A move's output kept on the session record is cut to this, and a session keeps at most this
 # many moves: enough to read the conversation back, bounded however long a trainer plays.
 _MOVE_TEXT_CHARS = 2000

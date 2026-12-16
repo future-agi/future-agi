@@ -2315,3 +2315,27 @@ def test_policy_only_blind_eval_trial_never_relays_or_stores_weighted_reward(
     assert trial.session is not None
     assert trial.session.weighted_reward == ""
     assert "weighted_reward" not in (trial.session.grading or {})
+
+
+@pytest.mark.parametrize(
+    "module_name",
+    ["simulate.services.rl_runs", "simulate.services.rl_evaluations"],
+)
+def test_rl_services_import_cleanly_in_fresh_subprocesses(module_name):
+    """Importing rl_runs or rl_evaluations first in a fresh process must not hit circular imports."""
+    import os
+    import subprocess
+    import sys
+
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            f"import django; django.setup(); import {module_name}",
+        ],
+        env=os.environ.copy(),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr

@@ -46,23 +46,24 @@ from simulate.services.harness_versioning.locked_versions import locked_version_
 from simulate.services.hosted_harness import TERMINAL_JOB_STATES, HostedHarnessError
 from simulate.services.hosted_harness_gateway import contract_modality
 from simulate.services.hosted_harness_ingress import public_base_url
+from simulate.services.rl_reward_definitions import (
+    KNOWN_REWARD_DEFINITIONS as KNOWN_REWARD_DEFINITIONS,
+)
+from simulate.services.rl_reward_definitions import (
+    KNOWN_WEIGHTED_REWARDS as KNOWN_WEIGHTED_REWARDS,
+)
+from simulate.services.rl_reward_definitions import (
+    REWARD_DEFINITION as REWARD_DEFINITION,
+)
+from simulate.services.rl_reward_definitions import (
+    WEIGHTED_REWARD_V1 as WEIGHTED_REWARD_V1,
+)
 
 logger = structlog.get_logger(__name__)
 
 # The alias the trainer's key has in ``secrets.json``; ALK reads it by its purpose.
 POLICY_SECRET_ALIAS = "FI_POLICY_API_KEY"
 POLICY_SECRET_PURPOSE = "policy_endpoint"
-# As agent-learning-kit ``fi/alk/harness/terminal_verdict.py`` defines them (the web backend does
-# not ship that package): ``reward_for`` gives 1 to passed, 0 to failed and None to anything else,
-# and every reward names the definition that scored it.
-REWARD_DEFINITION = "futureagi.reward.v2"
-# The definitions whose verdicts this mapping turns into rewards. v2 (TH-12811) changed only which
-# off-script trials are graded, not what a verdict earns, so a receipt ALK stamped v1 keeps its reward.
-KNOWN_REWARD_DEFINITIONS = frozenset({"futureagi.reward.v1", REWARD_DEFINITION})
-# The optional weighted reward a session may ask for, by definition id, as agent-learning-kit
-# ``fi/alk/harness/reward_weighting.py`` defines it (the web backend does not ship that package).
-WEIGHTED_REWARD_V1 = "futureagi.reward.weighted_subgoals.v1"
-KNOWN_WEIGHTED_REWARDS = frozenset({WEIGHTED_REWARD_V1})
 REWARDS = {"passed": 1.0, "failed": 0.0}
 POLICY_NOT_CALLED = "policy_not_called"
 POLICY_NOT_ROUTED = "policy_not_routed"
