@@ -1420,7 +1420,9 @@ describe("Ask about this change", () => {
 
   it("does nothing on Enter with nothing typed and nothing to suggest", () => {
     // Nothing moved and nothing leads: no suggestion to ask.
-    const quiet = explanation({ result: { change: null, cause_event_id: null } });
+    const quiet = explanation({
+      result: { change: null, cause_event_id: null },
+    });
     render(
       <ThemeProvider theme={theme}>
         <MemoryRouter initialEntries={["/"]}>
@@ -1479,7 +1481,11 @@ describe("Ask about this change", () => {
     expect(path).toBe("/dashboard/insights/p1/ask");
     expect(seed).toMatchObject({
       unit: "sessions",
-      topic: { lens: "want", topicId: "refund-status", name: "Refund status" },
+      topic: {
+        lens: "want",
+        topicId: "refund-status",
+        name: "Refund status",
+      },
       label: "Refund status · Nov 18 – Dec 1",
       questions: [{ question: "Was it resolved?" }],
       back: {

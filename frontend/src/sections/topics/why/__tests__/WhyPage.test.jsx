@@ -1188,7 +1188,16 @@ describe("Guard next version", () => {
       screen.queryByRole("menuitem", { name: "Guard next version" }),
     ).toBeNull();
     cleanup();
-    state.query = loaded(explanation());
+    const base = explanation();
+    state.query = loaded(
+      explanation({
+        result: {
+          events: base.result.events.map((event) =>
+            event.id === PROMPT_EVENT ? { ...event, ramp: null } : event,
+          ),
+        },
+      }),
+    );
     renderPage();
     fireEvent.click(screen.getByRole("button", { name: "More actions" }));
     expect(

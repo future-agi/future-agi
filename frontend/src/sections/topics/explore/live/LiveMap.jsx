@@ -132,6 +132,9 @@ export default function LiveMap({
         shown={shown}
         onOpenTopic={(topic) => (topic.emerging ? onReview() : onOpen(topic))}
         onOpenExample={onExample}
+        // The project's recorded releases in the map's days, on its
+        // scrubber.
+        releasesOf={{ projectId: project_id, start, end }}
       />
     </Stack>
   );

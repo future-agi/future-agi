@@ -455,9 +455,7 @@ describe("The release marker drawer", () => {
     });
     renderDrawer("Viewer");
     await screen.findByTestId("why-recorded-changes");
-    expect(
-      screen.queryByRole("button", { name: "Remove v1.4.2" }),
-    ).toBeNull();
+    expect(screen.queryByRole("button", { name: "Remove v1.4.2" })).toBeNull();
   });
 
   it("shows a viewer the CI call with the form disabled, and why", () => {

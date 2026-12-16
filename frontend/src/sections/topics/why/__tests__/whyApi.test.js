@@ -109,12 +109,20 @@ describe("Guard next version", () => {
 
   it("is not offered where the server saves no runs", () => {
     // No ramp: the runs cannot be split by the version.
-    expect(guardOffer(explanation())).toBeNull();
+    const base = explanation();
+    const unramped = explanation({
+      result: {
+        events: base.result.events.map((event) =>
+          event.id === PROMPT_EVENT ? { ...event, ramp: null } : event,
+        ),
+      },
+    });
+    expect(guardOffer(unramped)).toBeNull();
     // Inside filters, or one topic.
-    const base = rampedExplanation();
+    const ramped = rampedExplanation();
     const filtered = rampedExplanation({
       request: {
-        ...base.request,
+        ...ramped.request,
         scope: { filters: [{ key: "service_name", op: "eq", value: "x" }] },
       },
     });

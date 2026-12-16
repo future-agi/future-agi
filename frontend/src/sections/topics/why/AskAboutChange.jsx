@@ -207,7 +207,9 @@ AskRow.propTypes = {
 function TopicAskRow({ explanation, projectId }) {
   const config = useTopicsConfig(projectId);
   const unit = config.data?.unit === "traces" ? "traces" : "sessions";
-  return <AskRow explanation={explanation} projectId={projectId} unit={unit} />;
+  return (
+    <AskRow explanation={explanation} projectId={projectId} unit={unit} />
+  );
 }
 
 TopicAskRow.propTypes = {

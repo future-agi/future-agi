@@ -1439,6 +1439,9 @@ export default function WhyPage() {
       setGuarding(false);
     }
   };
+  const guardMenu = guardItem
+    ? { ...guardItem, busy: guarding, onPick: runGuard }
+    : null;
   // The page offers the mark, and the chart notes a saved one, only for a
   // change in the eval itself or a change for the better.
   const markable = canMarkExpected(result, worse);
@@ -1486,9 +1489,7 @@ export default function WhyPage() {
               }
             : null
         }
-        guard={
-          guardItem && { ...guardItem, busy: guarding, onPick: runGuard }
-        }
+        guard={guardMenu}
       />
     </Stack>
   );

@@ -180,18 +180,14 @@ export function useChangesSummary(projectId) {
   });
   const data = enabled && query.status === "success" ? query.data : null;
   const changes = Number(data?.changes);
-  return {
-    summary:
-      data && Number.isFinite(changes)
-        ? {
-            changes,
-            moved: Number.isFinite(Number(data.moved))
-              ? Number(data.moved)
-              : null,
-            tooltip: isText(data.tooltip) ? data.tooltip.trim() : "",
-          }
-        : null,
+  if (!data || !Number.isFinite(changes)) return { summary: null };
+  const moved = Number(data.moved);
+  const summary = {
+    changes,
+    moved: Number.isFinite(moved) ? moved : null,
+    tooltip: isText(data.tooltip) ? data.tooltip.trim() : "",
   };
+  return { summary };
 }
 
 /** The pill's words: "4 changes", or "" with none. */

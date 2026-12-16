@@ -447,6 +447,11 @@ const scrollToRow = (row) =>
 // any other says what it is in a toast.
 function ChangeRow({ change, onOpen = null }) {
   const lane = LANE_WORD[change.kind];
+  const toast = () =>
+    enqueueSnackbar(
+      changeDetails({ ...change, laneLabel: LANE_LABEL[change.kind] }),
+      { variant: "info" },
+    );
   const found = change.state === STATE_WORD.cause;
   // Spans throughout, so the row can sit inside a button.
   const body = (
@@ -513,14 +518,7 @@ function ChangeRow({ change, onOpen = null }) {
   return (
     <Box component="li" sx={{ listStyle: "none" }}>
       <ButtonBase
-        onClick={
-          onOpen ??
-          (() =>
-            enqueueSnackbar(
-              changeDetails({ ...change, laneLabel: LANE_LABEL[change.kind] }),
-              { variant: "info" },
-            ))
-        }
+        onClick={onOpen ?? toast}
         data-testid="why-all-changes-row"
         data-goes={onOpen ? "row" : "toast"}
         sx={{

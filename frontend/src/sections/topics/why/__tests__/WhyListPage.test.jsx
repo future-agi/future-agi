@@ -719,9 +719,7 @@ describe("The list of change explanations", () => {
     fireEvent.click(
       within(menu).getByRole("menuitem", { name: "Mark a change" }),
     );
-    const drawer = await screen.findByRole("dialog", {
-      name: "Mark a change",
-    });
+    const drawer = await screen.findByRole("dialog", { name: "Mark a change" });
     fireEvent.click(within(drawer).getByRole("button", { name: "Close" }));
     await waitFor(() =>
       expect(screen.queryByRole("dialog", { name: "Mark a change" })).toBeNull(),
@@ -1235,12 +1233,17 @@ describe("What changed this week", () => {
       await screen.findByRole("heading", { name: "No explanations saved yet" }),
     ).toBeInTheDocument();
     // The week's changes are in All changes, with nothing measured; the
-    // empty state's own button starts an explanation, so ⋯ has no other.
+    // empty state's own button starts an explanation, so ⋯ offers no
+    // other, only Mark a change.
     const menu = await openMore();
     expect(
       await within(menu).findByRole("menuitem", { name: "All changes (4)" }),
     ).toBeInTheDocument();
-    expect(within(menu).getAllByRole("menuitem")).toHaveLength(1);
+    expect(
+      within(menu)
+        .getAllByRole("menuitem")
+        .map((item) => item.textContent),
+    ).toEqual(["All changes (4)", "Mark a change"]);
     expect(screen.queryByText(UNEXPLAINED)).toBeNull();
     expect(screen.queryByText("No changes found this week")).toBeNull();
   });
