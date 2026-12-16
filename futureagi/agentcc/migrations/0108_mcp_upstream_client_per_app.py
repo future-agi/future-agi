@@ -30,7 +30,6 @@ UPDATE_SAFETY = {
     "reviewer": "<actual-github-login>",
     "review": "<actual-PR-review-discussion-permalink>",
     "large_volume_rehearsal": False,
-    "rehearsal_reference": "pending staging rehearsal",
 }
 
 # Django creates app_organization's foreign key with no ON DELETE in the
