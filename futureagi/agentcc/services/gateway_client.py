@@ -1,6 +1,7 @@
 import json
 import os
 from datetime import datetime
+from urllib.parse import quote
 
 import httpx
 import structlog
@@ -74,6 +75,14 @@ class GatewayClientError(Exception):
         super().__init__(message)
         self.status_code = status_code
         self.error_code = error_code or "gateway_error"
+
+    @property
+    def code(self):
+        return self.error_code
+
+    @property
+    def public_message(self):
+        return "The gateway service is temporarily unavailable."
 
 
 class GatewayClient:
@@ -398,6 +407,13 @@ class GatewayClient:
 
     def get_metrics(self):
         return self._request("GET", "/-/metrics")
+
+    def get_catalog(self):
+        return self._request("GET", "/-/catalog")
+
+    def get_org_credits(self, org_id):
+        encoded_org = quote(str(org_id), safe="")
+        return self._request("GET", f"/-/orgs/{encoded_org}/credits")
 
 
 def get_gateway_client():
