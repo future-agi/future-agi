@@ -215,7 +215,8 @@ describe("a sample of a resolution question, against Topics", () => {
       url.includes("topics/rate"),
     );
     expect(asked[1].params).toMatchObject({
-      measure: "resolution_rate",
+      // A handover the user asked for counts as resolved, as Ask's Yes does.
+      measure: "ask_resolution",
       start: "2026-11-25T00:00:00Z",
       end: "2026-12-02T00:00:00Z",
     });

@@ -68,7 +68,9 @@ export function useTopicsResolution({
       const response = await axios.get(apiPath("/tracer/topics/rate/"), {
         params: {
           project_id: projectId,
-          measure: "resolution_rate",
+          // Resolved, or handed to a person the user asked for: what Ask's
+          // own Yes to "did it resolve?" counts.
+          measure: "ask_resolution",
           start: window[0],
           end: window[1],
           ...(topic?.topic_id

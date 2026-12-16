@@ -10,6 +10,7 @@ The runs themselves (estimate, start, summary, rows, export, control) are in
 ``tracer.views.instant_eval_scale``.
 """
 
+import hashlib
 import json
 from collections import Counter
 from datetime import UTC
@@ -70,6 +71,8 @@ HISTORY_SCAN = 500
 INSTANT_TASK_PREFIX = "Instant eval"
 # A live ("Keep answering") task in these states answers new rows, or will.
 LIVE_TASK_STATUSES = ("pending", "running")
+# How long a page of live tasks' answer counts is kept.
+LIVE_TALLY_TTL = 60
 # A finished run's history line is a few hundred bytes and its key moves with
 # the run's answers version and update time, so this only bounds the cache.
 # Long, because a page whose lines all expired counts up to 50 runs at once.
@@ -342,12 +345,40 @@ class InstantEvalRunsView(InstantEvalLicenseRequired, APIView):
         ]
         start = params["page_number"] * params["page_size"]
         page = runs[start : start + params["page_size"]]
-        return self._gm.success_response(
-            {
-                "runs": _history_rows(page, _billed()),
-                "has_more": start + params["page_size"] < len(runs),
-            }
-        )
+        # A live task never finishes, so its tally is never kept for good:
+        # it is kept briefly instead, so the rails that read it every 30 s
+        # count each task's answers once a minute at most.
+        key = _live_key(project, page) if params.get("live") else None
+        kept = _cache_read(key) if key else None
+        if kept is not None:
+            return self._gm.success_response(kept)
+        body = {
+            "runs": _history_rows(page, _billed()),
+            "has_more": start + params["page_size"] < len(runs),
+        }
+        if key:
+            _cache_write(key, body, LIVE_TALLY_TTL)
+        return self._gm.success_response(body)
+
+
+def _live_key(project, page: list[tuple]) -> str:
+    """The cache key of a page of live tasks: the project and its tasks."""
+    tasks = ",".join(str(task.id) for task, _, _ in page)
+    return f"ie-live:v1:{project.id}:{hashlib.sha1(tasks.encode()).hexdigest()}"
+
+
+def _cache_read(key: str):
+    try:
+        return cache.get(key)
+    except Exception:  # noqa: BLE001 - a cache outage only costs a count
+        return None
+
+
+def _cache_write(key: str, value, ttl: int) -> None:
+    try:
+        cache.set(key, value, ttl)
+    except Exception:  # noqa: BLE001 - a cache outage only costs a count
+        return
 
 
 def _billed() -> bool:

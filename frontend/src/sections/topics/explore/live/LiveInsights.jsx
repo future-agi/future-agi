@@ -1069,10 +1069,12 @@ const fixChips = (item) =>
   (item.chips ?? []).filter((id) => id !== "got_worse").slice(0, 2);
 
 // One Fix first row: the topic, what it lost and the running share. A topic
-// failing with no error raised (a silent failure) can be asked about
-// directly, beside its row.
+// failing with no error raised (a silent failure, whose action the server
+// names "ask") can be asked about directly, beside its row.
 function FixRow({ item, peak, worse, open, ask }) {
-  const silent = (item.chips ?? []).includes("no_errors") || item.silent;
+  const silent =
+    item.action?.id === "ask" ||
+    (item.chips ?? []).includes("silent_failure");
   return (
     <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
       <ButtonBase

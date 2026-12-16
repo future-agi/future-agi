@@ -284,6 +284,50 @@ def test_live_lists_only_the_questions_still_answered_live(
     assert [r["task_id"] for r in history] == [str(session_task.id)]
 
 
+@pytest.mark.django_db
+def test_live_counts_are_kept_briefly(
+    auth_client, observe_project, question, monkeypatch
+):
+    """A rail reads the live tasks every 30 s: their answers are counted
+    once, then kept for a minute."""
+    kept = {}
+
+    class Cache:
+        def get(self, key):
+            return kept.get(key)
+
+        def set(self, key, value, timeout):
+            kept[key] = value
+            assert timeout == instant_eval.LIVE_TALLY_TTL
+
+    monkeypatch.setattr(instant_eval, "cache", Cache())
+    task = EvalTask.objects.create(
+        project=observe_project,
+        name="Instant eval (live) · q",
+        filters={"project_id": str(observe_project.id)},
+        sampling_rate=100,
+        spans_limit=10,
+        run_type=RunType.CONTINUOUS,
+        status=EvalTaskStatus.RUNNING,
+        row_type=RowType.SESSIONS,
+    )
+    task.evals.add(question)
+    counted = []
+    real = instant_eval._history_rows
+
+    def rows(page, billed, tallied=None):
+        counted.append(len(page))
+        return real(page, billed, tallied)
+
+    monkeypatch.setattr(instant_eval, "_history_rows", rows)
+    params = {"project_id": str(observe_project.id), "live": "true"}
+    first = auth_client.get(RUNS, params).json()["result"]
+    again = auth_client.get(RUNS, params).json()["result"]
+    assert first == again
+    assert [r["task_id"] for r in first["runs"]] == [str(task.id)]
+    assert counted == [1]
+
+
 class _FakeCursor:
     """Every run on the page stored three rows."""
 
