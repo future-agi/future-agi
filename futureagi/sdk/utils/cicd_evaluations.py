@@ -1,16 +1,21 @@
+import math
+import sys
+
 import structlog
 from django.db import transaction
 from django.db.models import Avg, Case, Count, Q, When
 from django.db.models.functions import JSONObject, NullIf
 
 from accounts.models import Organization, User
-from tfc.middleware.workspace_context import get_current_organization
-
-logger = structlog.get_logger(__name__)
 from model_hub.models.evals_metric import EvalTemplate
 from model_hub.models.evaluation import Evaluation, StatusChoices
 from sdk.utils.async_evaluations import _handle_async_eval
+from sdk.utils.cicd_verdict import build_gate_config
+from tfc.middleware.workspace_context import get_current_organization
 from tracer.models.eval_ci_cd import EvaluationResult, EvaluationRun
+from tracer.models.project import Project
+
+logger = structlog.get_logger(__name__)
 
 
 def create_evaluations(evaluation_run_id, organization_id, user_id, eval_data_list):
@@ -84,6 +89,7 @@ def create_evaluation_run(validated_data, user):
         project=project,
         version=version,
         organization=_org,
+        eval_data=build_gate_config(validated_data),
     )
 
     eval_data_for_task = [
@@ -105,6 +111,44 @@ def create_evaluation_run(validated_data, user):
     )
 
     return evaluation_run
+
+
+def find_evaluation_runs(project_name, versions, organization, workspace=None):
+    """
+    The organization's runs of ``project_name`` for ``versions``, and the
+    requested versions it has no run for, sorted. Runs of another
+    organization's project or of a soft-deleted project are never returned,
+    so they count as missing.
+    """
+    project_filters = {
+        "name": project_name,
+        "organization": organization,
+        "trace_type": "observe",
+    }
+    run_filters = {
+        "version__in": versions,
+        "organization": organization,
+    }
+    if workspace is not None:
+        project_filters["workspace"] = workspace
+        run_filters["workspace"] = workspace
+    projects = Project.objects.filter(**project_filters)
+    evaluation_runs = list(
+        EvaluationRun.objects.filter(
+            project__in=projects,
+            **run_filters,
+        ).select_related("project")
+    )
+    found_versions = {run.version for run in evaluation_runs}
+    missing_versions = sorted(set(versions) - found_versions)
+    return evaluation_runs, missing_versions
+
+
+def baseline_run_exists(project, baseline_version):
+    """Whether ``project`` (already scoped to the caller) has a run for the version."""
+    return EvaluationRun.objects.filter(
+        project=project, version=baseline_version
+    ).exists()
 
 
 def is_evaluation_run_processing(evaluation_run):
@@ -293,6 +337,10 @@ def get_evaluation_runs_summaries(evaluation_runs):
             template_name = template.name
             value = getattr(evaluation_run, f"template_{template.id}", None)
 
+            # A NaN or infinite score makes the average non-finite; it has no
+            # JSON form and cannot be gated, so it is left out like no value.
+            if isinstance(value, float) and not math.isfinite(value):
+                continue
             if value is not None:
                 summary[template_name] = value
 
@@ -300,3 +348,58 @@ def get_evaluation_runs_summaries(evaluation_runs):
         summaries.setdefault(run.id, {})
 
     return summaries
+
+
+def get_evaluation_status_counts(evaluation_runs):
+    """
+    Count finished evaluations per run version, eval template and status, so a
+    verdict can see evaluations that errored as well as those that completed.
+
+    A completed evaluation can still hold no usable result, for example a score
+    eval whose value was not a number. ``with_pass_fail`` and ``with_score``
+    count the completed evaluations that hold a Pass/Fail result and a finite
+    score, so the verdict can refuse a value averaged over only some of them.
+
+    Returns {version: {template_name: {"completed": n, "failed": n,
+    "with_pass_fail": n, "with_score": n}}}.
+    """
+    if not evaluation_runs:
+        return {}
+
+    rows = (
+        Evaluation.objects.filter(
+            ci_cd_result__evaluation_run__in=[run.id for run in evaluation_runs],
+            status__in=[StatusChoices.COMPLETED, StatusChoices.FAILED],
+        )
+        .values(
+            "ci_cd_result__evaluation_run__version", "eval_template__name", "status"
+        )
+        .annotate(
+            count=Count("id"),
+            with_pass_fail=Count("id", filter=Q(output_bool__isnull=False)),
+            # Finite bounds: Postgres sorts NaN above every number, so these
+            # also leave out NaN and both infinities.
+            with_score=Count(
+                "id",
+                filter=Q(
+                    output_float__gte=-sys.float_info.max,
+                    output_float__lte=sys.float_info.max,
+                ),
+            ),
+        )
+        .order_by()
+    )
+
+    counts: dict[str, dict[str, dict[str, int]]] = {}
+    for row in rows:
+        template_counts = counts.setdefault(
+            row["ci_cd_result__evaluation_run__version"], {}
+        ).setdefault(
+            row["eval_template__name"],
+            {"completed": 0, "failed": 0, "with_pass_fail": 0, "with_score": 0},
+        )
+        template_counts[row["status"]] += row["count"]
+        if row["status"] == StatusChoices.COMPLETED:
+            template_counts["with_pass_fail"] += row["with_pass_fail"]
+            template_counts["with_score"] += row["with_score"]
+    return counts

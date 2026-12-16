@@ -77,7 +77,10 @@ from accounts.services.auth_security_rate import (
     login_attempt_keys,
 )
 from accounts.services.invite_grants import InviteGrantRefused
-from accounts.services.token_service import issue_tokens
+from accounts.services.token_service import (
+    invalidate_password_reset_tokens,
+    issue_tokens,
+)
 from accounts.services.two_factor_challenge import (
     clear_account_limits,
     invalidate_challenges,
@@ -1243,11 +1246,7 @@ def initiate_password_reset(request):
 
                 # Revoke any prior active password-reset tokens for this account
                 # so repeated requests do not accumulate live reset tokens.
-                AuthToken.objects.filter(
-                    user=user,
-                    auth_origin=PASSWORD_RESET_ORIGIN,
-                    is_active=True,
-                ).update(is_active=False)
+                invalidate_password_reset_tokens(user)
 
                 # Send reset password email
                 # Generate a token
