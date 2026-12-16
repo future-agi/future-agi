@@ -830,7 +830,7 @@ class AgentccProviderCredentialViewSet(
             )
             resp = http.get(
                 url,
-                params={"key": api_key},
+                headers={"x-goog-api-key": api_key},
                 timeout=timeout,
             )
             resp.raise_for_status()
