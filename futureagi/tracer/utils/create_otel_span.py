@@ -148,8 +148,8 @@ def _scrub_adapter_value(
         for prefix in _ADAPTER_METADATA_KEY_PREFIXES:
             dotted = f"{prefix}."
             if lower.startswith(dotted):
-                suffix = path[len(dotted) :]
-                if is_metadata_link_id(suffix, value):
+                meta_suffix = path[len(dotted) :]
+                if is_metadata_link_id(meta_suffix, value):
                     return value
                 break
         return scrub_pii_in_value(value, strict=True, cache=cache)
