@@ -18,7 +18,7 @@ from accounts.services.aws_marketplace import (
     AWSMarketplaceNotConfigured,
     AWSMarketplaceService,
 )
-from accounts.utils import generate_password, process_post_registration
+from accounts.utils import process_post_registration
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tfc.middleware.workspace_context import restored_workspace_context
@@ -247,18 +247,20 @@ def check_if_user_exists(email):
 
 def _create_user_account(email, full_name, aws_customer):
     """
-    Create a user account
+    Create a user account. It has no usable password until the owner sets
+    one through the link in the welcome email.
     """
     email = _normalize_email(email)
-    generated_password = generate_password()
 
     user = User.objects.create_user(
         email=email,
         name=full_name,
-        password=generated_password,
+        password=None,
         organization=aws_customer.organization,
         organization_role=OrganizationRoles.OWNER,
     )
+    user.set_unusable_password()
+    user.save(update_fields=["password"])
 
     from accounts.models.organization_membership import OrganizationMembership
 
@@ -271,7 +273,7 @@ def _create_user_account(email, full_name, aws_customer):
             "is_active": True,
         },
     )
-    return user, generated_password
+    return user
 
 
 def process_aws_signup(email, full_name, customer_identifier):
@@ -290,9 +292,9 @@ def process_aws_signup(email, full_name, customer_identifier):
     ):
         raise AWSMarketplaceUserError(CUSTOMER_HAS_ACCOUNT)
 
-    user, generated_password = _create_user_account(email, full_name, aws_customer)
+    user = _create_user_account(email, full_name, aws_customer)
 
-    process_post_registration(user.id, generated_password)
+    process_post_registration(user.id)
 
     return aws_customer, user.email
 
