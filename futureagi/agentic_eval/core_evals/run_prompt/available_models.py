@@ -5465,17 +5465,6 @@ OSS_AVAILABLE_MODELS = [
         "notes": "OpenAI GPT-4o Mini via OpenRouter.",
     },
     {
-        "model_name": "openrouter/openai/o3",
-        "providers": "openrouter",
-        "api_key_name": "OPENROUTER_API_KEY",
-        "mode": "chat",
-        "best_for": ["deep reasoning", "math", "complex coding"],
-        "use_case": ["prompt engineering", "evaluations", "chatbots"],
-        "cutoff": "2025-04",
-        "pricing": {"input_per_1M_tokens": 2.0, "output_per_1M_tokens": 8.0},
-        "notes": "OpenAI o3 reasoning model via OpenRouter.",
-    },
-    {
         "model_name": "openrouter/anthropic/claude-opus-5.5",
         "providers": "openrouter",
         "api_key_name": "OPENROUTER_API_KEY",
