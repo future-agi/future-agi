@@ -242,7 +242,7 @@ class Planner:
         expired_orgs: set[str] = set()
         for project in projects:
             org = orgs.get(project) if project is not None else None
-            if org is None:
+            if project is None or org is None:
                 self.stats.unknown_projects.add(str(project))
                 keep = True
                 continue

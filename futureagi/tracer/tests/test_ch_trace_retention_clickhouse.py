@@ -153,7 +153,7 @@ def test_delete_with_more_project_ids_than_the_default_query_size(ch):
         "INSERT INTO traces (id, project_id, created_at) VALUES",
         [(uuid.uuid4(), p, datetime(2026, 1, 5)) for p in [*expired, kept]],
     )
-    orgs = {p: "short" for p in expired} | {kept: "long"}
+    orgs = dict.fromkeys(expired, "short") | {kept: "long"}
     summary = run(
         apply=True,
         client=ch,

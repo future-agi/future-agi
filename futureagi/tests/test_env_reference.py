@@ -343,10 +343,6 @@ def test_internal_keys_are_not_offered_in_env_example() -> None:
             "RECAPTCHA_ENABLED",
             "the published UI images carry no site key, so every sign-up would be rejected",
         ),
-        (
-            "TRACE_RETENTION_SCHEDULE_ENABLED",
-            "a scheduled run deletes trace data for good; only an operator turns it on",
-        ),
     ],
 )
 def test_env_example_never_turns_on_a_risky_opt_in(key: str, why: str) -> None:

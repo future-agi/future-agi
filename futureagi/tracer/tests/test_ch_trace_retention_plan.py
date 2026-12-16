@@ -382,7 +382,7 @@ def test_low_disk_on_any_replica_refuses():
 
 def test_delete_runs_in_partition_and_waits_for_every_replica():
     ch = FakeCH(pending=((0, 0), (2, 0), (1, 0), (0, 0)))
-    sleeps = []
+    sleeps: list[float] = []
     execute(ch, _delete(), cluster="prod", sleep=sleeps.append)
     ((query, params, _),) = ch.alters
     assert query.startswith("ALTER TABLE traces DELETE IN PARTITION ID %(pid)s WHERE ")
