@@ -58,8 +58,9 @@ def sdk_protect_env(api_client, organization, user, workspace, monkeypatch):
 
     cost_calls: list[dict] = []
 
-    def fake_cost_log(org, api_call_type, **_kwargs):
-        cost_calls.append({"org": org, "api_call_type": api_call_type})
+    def fake_cost_log(organization=None, api_call_type=None, **_kwargs):
+        entry = {"organization": organization, "api_call_type": api_call_type}
+        cost_calls.append(entry)
         return SimpleNamespace(
             id=uuid.uuid4(),
             config=json.dumps({}),
@@ -76,6 +77,7 @@ def sdk_protect_env(api_client, organization, user, workspace, monkeypatch):
         organization=organization,
         user=user,
         defaults={
+            "workspace": workspace,
             "api_key": f"synthetic_protect_key_{uuid.uuid4().hex[:8]}",
             "secret_key": f"synthetic_protect_secret_{uuid.uuid4().hex[:8]}",
             "name": "Synthetic Protect Key",
@@ -135,6 +137,11 @@ def _make_agent_template(name: str, eval_id: int) -> EvalTemplate:
             "visible_ui": True,
         },
     )
+    EvalTemplate.no_workspace_objects.filter(pk=template.pk).update(
+        organization=None,
+        workspace=None,
+    )
+    template.refresh_from_db()
     return template
 
 
