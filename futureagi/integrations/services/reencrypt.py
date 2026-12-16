@@ -22,6 +22,8 @@ Covers every store sharing this key set across installed apps:
   - ``falcon_ai.MCPConnector.auth_header_value``, ``oauth_client_secret``,
     ``oauth_access_token``, and ``oauth_refresh_token`` (when ``ee.falcon_ai``
     is installed)
+- Auto-decrypting ``enc::`` ``SealedSecretKeyField`` columns:
+  - ``accounts.OrgApiKey.secret_key``
 - ``enc:v1:``-prefixed ``EncryptedDeliveryField`` columns:
   - ``tracer.UserAlertMonitor.slack_webhook_url`` and ``webhook_url``
 - ``enc:v1:``-prefixed secrets stored inside ``JSONField`` columns:
@@ -46,6 +48,7 @@ from django.apps import apps
 from django.db import connections, models, router, transaction
 from psycopg import sql
 
+from accounts.models.user import OrgApiKey
 from agentcc.models.account_pool import (
     AgentccAccountPoolOAuthConfig,
     AgentccAccountPoolRecord,
@@ -114,6 +117,12 @@ OPTIONAL_MODEL_COLUMNS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
 # whether a row is still encrypted under a retired key.
 DELIVERY_COLUMNS: tuple[tuple[type[models.Model], tuple[str, ...]], ...] = (
     (UserAlertMonitor, ("slack_webhook_url", "webhook_url")),
+)
+
+# Auto-decrypting SealedSecretKeyField columns (``enc::`` Fernet tokens) read
+# and updated at the SQL level for the same reason.
+SEALED_TEXT_COLUMNS: tuple[tuple[type[models.Model], tuple[str, ...]], ...] = (
+    (OrgApiKey, ("secret_key",)),
 )
 
 # JSONField columns storing ``enc:v1:`` Fernet tokens under specific secret keys.
@@ -310,7 +319,11 @@ def _count_delivery_columns(
     *,
     using: str | None = None,
 ) -> None:
-    for model, cols in discover_delivery_columns():
+    targets = [
+        (model, cols, ENC_V1_PREFIX, "enc_v1_text")
+        for model, cols in discover_delivery_columns()
+    ] + [(model, cols, ENC_PREFIX, "enc_text") for model, cols in SEALED_TEXT_COLUMNS]
+    for model, cols, prefix, kind_name in targets:
         alias = using or router.db_for_read(model)
         conn = connections[alias]
         tbl_ident = sql.Identifier(model._meta.db_table)
@@ -326,9 +339,7 @@ def _count_delivery_columns(
                     )
                 )
                 for (value,) in cursor.fetchall():
-                    kind, raw = _inspect_prefixed_text(
-                        value, ENC_V1_PREFIX, "enc_v1_text"
-                    )
+                    kind, raw = _inspect_prefixed_text(value, prefix, kind_name)
                     if kind == "skip":
                         continue
                     if kind == "undecryptable" or raw is None:
@@ -349,7 +360,11 @@ def _rotate_delivery_columns(
 ) -> tuple[int, int]:
     migrated = 0
     skipped = 0
-    for model, cols in discover_delivery_columns():
+    targets = [
+        (model, cols, ENC_V1_PREFIX, "enc_v1_text")
+        for model, cols in discover_delivery_columns()
+    ] + [(model, cols, ENC_PREFIX, "enc_text") for model, cols in SEALED_TEXT_COLUMNS]
+    for model, cols, prefix, kind_name in targets:
         alias = using or router.db_for_write(model)
         conn = connections[alias]
         tbl_ident = sql.Identifier(model._meta.db_table)
@@ -364,9 +379,7 @@ def _rotate_delivery_columns(
                     pk = row[0]
                     updates: dict[str, str] = {}
                     for col, value in zip(cols, row[1:], strict=True):
-                        kind, raw = _inspect_prefixed_text(
-                            value, ENC_V1_PREFIX, "enc_v1_text"
-                        )
+                        kind, raw = _inspect_prefixed_text(value, prefix, kind_name)
                         if kind == "skip":
                             skipped += 1
                             continue
@@ -379,7 +392,7 @@ def _rotate_delivery_columns(
                             rotated = CredentialManager.rotate_credentials(raw)
                         except UnreadableCredentials:
                             continue
-                        updates[col] = ENC_V1_PREFIX + rotated.decode("utf-8")
+                        updates[col] = prefix + rotated.decode("utf-8")
                     if updates:
                         assignment_parts: list[sql.Composable] = [
                             sql.SQL("{col} = %s").format(

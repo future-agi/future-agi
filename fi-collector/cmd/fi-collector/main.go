@@ -492,6 +492,15 @@ func applyEnvOverrides(log *slog.Logger, c *rootConfig) error {
 		}
 		c.Auth.MaxProjectVersionKeys = n // 0 or below means the default
 	}
+	if v, ok := os.LookupEnv("FI_API_SECRET_PEPPER"); ok {
+		c.Auth.APISecretPepper = v
+	}
+	if v, ok := os.LookupEnv("FI_API_SECRET_PEPPERS_RETIRED"); ok {
+		c.Auth.APISecretPeppersRetired = v
+	}
+	if err := c.Auth.ValidateAPISecretPeppers(); err != nil {
+		return err
+	}
 	if (c.Catalog.Mode != "" && c.Catalog.Mode != "disabled") || (c.PropertyCatalog.Mode != "" && c.PropertyCatalog.Mode != "disabled") {
 		return fmt.Errorf("legacy catalog YAML mode is obsolete; configure observed_catalog")
 	}

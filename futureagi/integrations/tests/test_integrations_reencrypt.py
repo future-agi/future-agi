@@ -1061,3 +1061,41 @@ def test_real_db_reencrypt_rotates_monitor_delivery_and_external_eval_credential
     decrypted = ext_cfg.get_decrypted_credentials()
     assert decrypted["langfuse_secret_key"] == "sk-rotate-secret-1"
     assert decrypted["langfuse_public_key"] == "pk-rotate-1"
+
+
+@pytest.mark.django_db
+def test_real_db_reencrypt_rotates_org_api_key_secret_key(settings):
+    """End-to-end PG rotation for accounts.OrgApiKey.secret_key (enc::) with old key retired."""
+    from accounts.models.organization import Organization
+    from accounts.models.user import OrgApiKey
+    from accounts.services.org_api_key_secret import ENCRYPTED_SECRET_PREFIX
+
+    key_a = Fernet.generate_key().decode()
+    key_b = Fernet.generate_key().decode()
+
+    org = Organization.objects.create(name=f"ReencryptOrgKey-{uuid.uuid4().hex[:8]}")
+
+    _configure_keys(settings, "keys_list", key_a)
+    settings.INTEGRATION_ENCRYPTION_KEY_EPHEMERAL = False
+    api_key = OrgApiKey.no_workspace_objects.create(
+        name="rotate-org-api-key",
+        organization=org,
+        type="system",
+    )
+    plaintext = api_key.secret_key
+    assert plaintext and not plaintext.startswith(ENCRYPTED_SECRET_PREFIX)
+
+    # Rotate with [key_b, key_a]
+    _configure_keys(settings, "keys_list", key_b, key_a)
+    dry = reencrypt.run(dry_run=True)
+    assert dry["remaining_by_column"]["accounts_orgapikey.secret_key"] >= 1
+
+    res = reencrypt.run()
+    assert res["migrated"] >= 1
+    assert res["remaining"] == 0
+    assert res["undecryptable"] == 0
+
+    # Retire key_a completely: secret_key must decrypt cleanly under key_b alone
+    _configure_keys(settings, "keys_list", key_b)
+    api_key.refresh_from_db()
+    assert api_key.secret_key == plaintext

@@ -50,6 +50,8 @@ services:
       DEBUG: ${DEBUG:-false}
       EE_LICENSE_KEY: ${EE_LICENSE_KEY:-}
       INTEGRATION_ENCRYPTION_KEY: ${INTEGRATION_ENCRYPTION_KEY:-}
+      FI_API_SECRET_PEPPER: ${FI_API_SECRET_PEPPER:-local-dev-only-api-secret-pepper-replace-me}
+      FI_API_SECRET_PEPPERS_RETIRED: ${FI_API_SECRET_PEPPERS_RETIRED:-}
       DJANGO_SETTINGS_MODULE: tfc.settings.settings
       # Only the bootstrap process (deploy/standalone/bin/bootstrap.py) changes
       # schema; the API and `docker compose exec` sessions never do.

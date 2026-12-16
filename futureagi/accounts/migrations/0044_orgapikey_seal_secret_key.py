@@ -30,6 +30,13 @@ class Migration(migrations.Migration):
                 blank=True, editable=False, max_length=128, null=True
             ),
         ),
+        migrations.AddField(
+            model_name="orgapikey",
+            name="secret_key_hint",
+            field=models.CharField(
+                blank=True, editable=False, max_length=64, null=True
+            ),
+        ),
         migrations.AlterField(
             model_name="orgapikey",
             name="secret_key",

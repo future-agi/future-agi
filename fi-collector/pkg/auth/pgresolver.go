@@ -3,11 +3,8 @@ package auth
 import (
 	"context"
 	"crypto/sha256"
-	"crypto/subtle"
-	"encoding/hex"
 	"errors"
 	"fmt"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -417,11 +414,16 @@ type PGResolver struct {
 	// hashRetryAtUnixNano rate-limits probes for accounts_orgapikey.secret_key_hash
 	// before migration 0044 has been applied.
 	hashRetryAtUnixNano atomic.Int64
+	matcher             *secretMatcher
 }
 
 // NewPGResolver opens read and write connection pools.
 func NewPGResolver(ctx context.Context, cfg Config) (*PGResolver, error) {
 	cfg.defaults()
+	matcher, err := newSecretMatcher(cfg.APISecretPepper, cfg.APISecretPeppersRetired)
+	if err != nil {
+		return nil, err
+	}
 
 	readCfg, err := pgxpool.ParseConfig(cfg.PGRead)
 	if err != nil {
@@ -451,7 +453,7 @@ func NewPGResolver(ctx context.Context, cfg Config) (*PGResolver, error) {
 		}
 	}
 
-	return &PGResolver{read: readPool, write: writePool}, nil
+	return &PGResolver{read: readPool, write: writePool, matcher: matcher}, nil
 }
 
 // ReadPool returns the read connection pool.
@@ -465,10 +467,7 @@ func (r *PGResolver) Close() {
 	r.read.Close()
 }
 
-const (
-	encryptedSecretPrefix = "enc::"
-	secretHashDomain      = "futureagi:orgapikey:v1:"
-)
+const encryptedSecretPrefix = "enc::"
 
 func isLowerHex(s string, expectedLen int) bool {
 	if len(s) != expectedLen {
@@ -483,30 +482,11 @@ func isLowerHex(s string, expectedLen int) bool {
 	return true
 }
 
-// verifyOrgApiSecret validates presented against either a salted SHA-256 hash
-// (s256$<salt>$<hex>) or, for legacy plaintext rows before sealing, the raw
-// secret_key column. Unhashed enc:: ciphertext rows always fail closed.
-func verifyOrgApiSecret(rowSecret, rowSecretHash, presented string) bool {
-	if presented == "" {
-		return false
+func (r *PGResolver) secretMatcher() *secretMatcher {
+	if r != nil && r.matcher != nil {
+		return r.matcher
 	}
-	if rowSecretHash != "" {
-		parts := strings.Split(rowSecretHash, "$")
-		if len(parts) != 3 || parts[0] != "s256" {
-			return false
-		}
-		salt, expected := parts[1], parts[2]
-		if !isLowerHex(salt, 32) || !isLowerHex(expected, 64) {
-			return false
-		}
-		sum := sha256.Sum256([]byte(secretHashDomain + salt + ":" + presented))
-		candidate := hex.EncodeToString(sum[:])
-		return subtle.ConstantTimeCompare([]byte(candidate), []byte(expected)) == 1
-	}
-	if rowSecret == "" || strings.HasPrefix(rowSecret, encryptedSecretPrefix) {
-		return false
-	}
-	return subtle.ConstantTimeCompare([]byte(rowSecret), []byte(presented)) == 1
+	return &secretMatcher{}
 }
 
 const ownerMemberActiveSQL = `COALESCE(
@@ -697,11 +677,12 @@ func (r *PGResolver) validateKey(ctx context.Context, apiKey, secretKey string, 
 	}
 	if err != nil {
 		if err == pgx.ErrNoRows {
+			r.secretMatcher().dummyVerify(secretKey)
 			return nil, nil // invalid key
 		}
 		return nil, fmt.Errorf("validate key: %w", err)
 	}
-	if withHash && !verifyOrgApiSecret(rowSecret, rowSecretHash, secretKey) {
+	if withHash && !r.secretMatcher().verify(rowSecret, rowSecretHash, secretKey) {
 		return nil, nil
 	}
 	// A coding agent's or RL trainer's key reads as an invalid key here, whichever

@@ -2440,6 +2440,9 @@ if (
         _secrets.token_bytes(32)
     ).decode()
     INTEGRATION_ENCRYPTION_KEY_EPHEMERAL = True
+# HMAC-SHA256 pepper(s) shared with fi-collector for verifying OrgApiKey secrets.
+API_SECRET_PEPPER = os.getenv("FI_API_SECRET_PEPPER", "")
+API_SECRET_PEPPERS_RETIRED = os.getenv("FI_API_SECRET_PEPPERS_RETIRED", "")
 ENABLE_INTEGRATIONS = os.getenv("ENABLE_INTEGRATIONS", "false").lower() == "true"
 PROVIDER_KEY_AUTH_EMAIL_ENABLED = (
     os.getenv("PROVIDER_KEY_AUTH_EMAIL_ENABLED", "false").lower() == "true"

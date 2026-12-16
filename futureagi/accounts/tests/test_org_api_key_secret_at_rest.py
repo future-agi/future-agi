@@ -1,17 +1,24 @@
-"""Tests for sealing OrgApiKey.secret_key at rest with rolling-deploy compatibility."""
+"""Tests for sealing, hashing, rotation, backfill, fail-closed reads, and revocation of OrgApiKey.secret_key."""
 
 from __future__ import annotations
 
 import base64
 import hashlib
+import json
+from io import StringIO
 from unittest.mock import patch
 
 import pytest
 from cryptography.fernet import Fernet
+from django.core.management import call_command
+from django.core.management.base import CommandError
 from django.db import connection
+from django.db.models import Value
+from django.test import override_settings
 from rest_framework.exceptions import AuthenticationFailed
 from rest_framework.test import APIClient, APIRequestFactory
 
+from accounts import api_secrets
 from accounts.authentication import APIKeyAuthentication, LangfuseBasicAuthentication
 from accounts.models.user import OrgApiKey
 from accounts.services.org_api_key_secret import (
@@ -22,35 +29,61 @@ from accounts.services.org_api_key_secret import (
     hash_org_api_secret,
     verify_org_api_secret_hash,
 )
+from agentcc.services.config_push import _inject_fi_credentials
+from integrations.services.credentials import EncryptionKeyNotConfigured
 from mcp_server import mcp_app
+from tfc.management.commands.reconcile_oss_upgrade_data import reconcile_all
+from tracer.services.collector_ingest import (
+    get_or_create_export_credentials,
+    resolve_system_emit_credentials,
+    resolve_workspace_emit_credentials,
+)
 
 pytestmark = pytest.mark.django_db
+
+GOLDEN_PEPPER = "golden-test-pepper-0123456789abcdef0123456789"
+GOLDEN_RETIRED_PEPPER = "local-dev-only-api-secret-pepper-replace-me"
+GOLDEN_SECRET = "my-user-secret-value-1234"
+GOLDEN_CURRENT_HASH = "hmac-sha256$4bf18b81$9a0d3abb1ab165cf8c6c6f9d826d961ab181898faa4326a51403fdb3a1f83236"
+GOLDEN_RETIRED_HASH = "hmac-sha256$8a8a999f$a79ed790c6c390d05e2d61d99a474b94c8123764fbb72cadf3651eab447c91ee"
 
 
 def _raw_secret_row(key_id):
     with connection.cursor() as cursor:
         cursor.execute(
-            "SELECT secret_key, secret_key_hash FROM accounts_orgapikey WHERE id = %s",
+            "SELECT secret_key, secret_key_hash, secret_key_hint FROM accounts_orgapikey WHERE id = %s",
             [key_id],
         )
         return cursor.fetchone()
 
 
-def _write_legacy_row(key_id, value):
+def _write_legacy_row(key_id, value, *, secret_hash=None, secret_hint=None):
     with connection.cursor() as cursor:
         cursor.execute(
-            "UPDATE accounts_orgapikey SET secret_key = %s, secret_key_hash = NULL WHERE id = %s",
-            [value, key_id],
+            "UPDATE accounts_orgapikey SET secret_key = %s, secret_key_hash = %s, secret_key_hint = %s WHERE id = %s",
+            [value, secret_hash, secret_hint, key_id],
         )
 
 
+def _collected_revocations(conn):
+    published = [tuple(c.args) for c in conn.publish.call_args_list]
+    published.extend(
+        tuple(c.args) for c in conn.pipeline.return_value.publish.call_args_list
+    )
+    set_calls = list(conn.set.call_args_list) + list(
+        conn.pipeline.return_value.set.call_args_list
+    )
+    return published, set_calls
+
+
 def _assert_row_sealed(key_id, plaintext: str):
-    raw_secret, raw_hash = _raw_secret_row(key_id)
+    raw_secret, raw_hash, raw_hint = _raw_secret_row(key_id)
     assert raw_secret.startswith(ENCRYPTED_SECRET_PREFIX)
     assert raw_secret != plaintext and plaintext not in raw_secret
     assert raw_hash and raw_hash.startswith(SECRET_HASH_PREFIX)
+    assert raw_hint == api_secrets.secret_hint(plaintext)
     assert verify_org_api_secret_hash(raw_hash, plaintext)
-    return raw_secret, raw_hash
+    return raw_secret, raw_hash, raw_hint
 
 
 def _assert_rest_auth_works(api_key: str, secret_key: str, expected_user_id):
@@ -76,28 +109,59 @@ def _assert_rest_auth_fails(api_key: str, secret_key: str):
 
 
 class TestOrgApiKeySealedAtRest:
-    def test_encrypt_decrypt_roundtrip_and_idempotency(self):
+    def test_encrypt_decrypt_roundtrip_and_no_ciphertext_oracle(self):
         plain = "sk-seal-roundtrip-secret-987654"
         sealed = encrypt_secret_key(plain)
         assert sealed != plain and plain not in sealed
         assert sealed.startswith(ENCRYPTED_SECRET_PREFIX)
-        assert encrypt_secret_key(sealed) == sealed
         assert decrypt_secret_key(sealed) == plain
         assert decrypt_secret_key(plain) == plain
         assert decrypt_secret_key("") == ""
         assert decrypt_secret_key(None) is None
 
-    def test_hash_and_verify_contract(self):
-        secret = "user-secret-key-sample-0001"
-        digest_a, digest_b = hash_org_api_secret(secret), hash_org_api_secret(secret)
-        assert digest_a.startswith(SECRET_HASH_PREFIX) and digest_a != digest_b
-        assert verify_org_api_secret_hash(digest_a, secret)
-        assert verify_org_api_secret_hash(digest_b, secret)
-        assert not verify_org_api_secret_hash(digest_a, secret + "x")
-        assert not verify_org_api_secret_hash(digest_a, "")
-        assert not verify_org_api_secret_hash("sha256$bad$hash", secret)
-        assert not verify_org_api_secret_hash(f"s256${'a' * 31}${'b' * 64}", secret)
-        assert not verify_org_api_secret_hash(f"s256${'a' * 32}${'B' * 64}", secret)
+        # Client/caller enc:: strings are wrapped as literal plaintext, never pasted as ciphertext.
+        foreign = ENCRYPTED_SECRET_PREFIX + Fernet(Fernet.generate_key()).encrypt(
+            b'{"v":"stolen"}'
+        ).decode("utf-8")
+        wrapped = encrypt_secret_key(foreign)
+        assert wrapped != foreign
+        assert decrypt_secret_key(wrapped) == foreign
+
+    def test_golden_hmac_hash_and_retired_pepper_parity(self):
+        with override_settings(
+            API_SECRET_PEPPER=GOLDEN_PEPPER,
+            API_SECRET_PEPPERS_RETIRED=GOLDEN_RETIRED_PEPPER,
+            ENV_TYPE="production",
+        ):
+            digest = hash_org_api_secret(GOLDEN_SECRET)
+            assert digest == GOLDEN_CURRENT_HASH
+            assert verify_org_api_secret_hash(GOLDEN_CURRENT_HASH, GOLDEN_SECRET)
+            assert verify_org_api_secret_hash(GOLDEN_RETIRED_HASH, GOLDEN_SECRET)
+            assert not verify_org_api_secret_hash(digest, GOLDEN_SECRET + "x")
+            assert not verify_org_api_secret_hash(digest, "")
+            assert not verify_org_api_secret_hash(
+                f"s256${'a' * 32}${'b' * 64}", GOLDEN_SECRET
+            )
+            assert not verify_org_api_secret_hash(
+                f"hmac-sha256$short${'a' * 64}", GOLDEN_SECRET
+            )
+            assert not verify_org_api_secret_hash(
+                f"hmac-sha256$4bf18b81${'A' * 64}", GOLDEN_SECRET
+            )
+
+        with override_settings(
+            API_SECRET_PEPPER=GOLDEN_PEPPER,
+            API_SECRET_PEPPERS_RETIRED="",
+            ENV_TYPE="production",
+        ):
+            assert not verify_org_api_secret_hash(GOLDEN_RETIRED_HASH, GOLDEN_SECRET)
+
+        with override_settings(
+            API_SECRET_PEPPER="too-short",
+            ENV_TYPE="production",
+        ):
+            with pytest.raises(api_secrets.ApiSecretConfigError):
+                hash_org_api_secret(GOLDEN_SECRET)
 
     def test_create_stores_sealed_secret_and_reads_plaintext_roundtrip(
         self, user, organization, workspace
@@ -124,6 +188,35 @@ class TestOrgApiKeySealedAtRest:
         ctx = mcp_app._authenticate_and_set_context(key.api_key, plaintext)
         assert ctx is not None and ctx.user.id == user.id
 
+    def test_caller_supplied_enc_string_is_sealed_not_oracle(
+        self, user, organization, workspace
+    ):
+        other = OrgApiKey.no_workspace_objects.create(
+            name="victim-key",
+            organization=organization,
+            workspace=workspace,
+            user=user,
+            type="system",
+        )
+        victim_cipher, _, _ = _assert_row_sealed(other.id, other.secret_key)
+
+        copy_key = OrgApiKey.no_workspace_objects.create(
+            name="oracle-attempt",
+            organization=organization,
+            workspace=workspace,
+            user=user,
+            type="user",
+            secret_key=victim_cipher,
+        )
+        raw_secret, _, _ = _assert_row_sealed(copy_key.id, victim_cipher)
+        assert raw_secret != victim_cipher
+        assert (
+            OrgApiKey.no_workspace_objects.get(id=copy_key.id).secret_key
+            == victim_cipher
+        )
+        _assert_rest_auth_works(copy_key.api_key, victim_cipher, user.id)
+        _assert_rest_auth_fails(copy_key.api_key, other.secret_key)
+
     def test_generated_user_key_endpoint_seals_in_db_and_authenticates(
         self, auth_client, user
     ):
@@ -135,14 +228,14 @@ class TestOrgApiKeySealedAtRest:
         assert resp.status_code == 200
         result = resp.json()["result"]
         raw_returned_secret = result["secret_key"]
-        raw_secret, _ = _assert_row_sealed(result["key_id"], raw_returned_secret)
+        raw_secret, _, _ = _assert_row_sealed(result["key_id"], raw_returned_secret)
 
         listed = auth_client.get(
             "/accounts/key/get_secret_keys/?search=Generated%20Sealed%20Key"
         )
         assert listed.status_code == 200
         row = listed.json()["result"]["table"][0]
-        assert row["secret_key"] != raw_returned_secret and "*" in row["secret_key"]
+        assert row["secret_key"] == api_secrets.secret_hint(raw_returned_secret)
 
         _assert_rest_auth_works(result["api_key"], raw_returned_secret, user.id)
         client = APIClient()
@@ -192,6 +285,14 @@ class TestOrgApiKeySealedAtRest:
         _assert_rest_auth_works(first.api_key, "queryset-updated-secret-1", user.id)
         _assert_rest_auth_fails(first.api_key, "bulk-updated-secret-1")
 
+        # Stale-hash / expression guards on QuerySet.update.
+        with pytest.raises(ValueError, match="SQL expression"):
+            OrgApiKey.no_workspace_objects.filter(pk=first.pk).update(
+                secret_key=Value("expr-secret")
+            )
+        with pytest.raises(ValueError, match="non-empty plaintext"):
+            OrgApiKey.no_workspace_objects.filter(pk=first.pk).update(secret_key="")
+
     def test_partial_save_without_secret_key_preserves_seal_and_revocation(
         self, user, organization, workspace, django_capture_on_commit_callbacks
     ):
@@ -202,21 +303,104 @@ class TestOrgApiKeySealedAtRest:
             user=user,
             type="user",
         )
-        raw_before, hash_before = _raw_secret_row(key.id)
+        raw_before, hash_before, hint_before = _raw_secret_row(key.id)
         digest = hashlib.sha256(f"{key.api_key}:{key.secret_key}".encode()).hexdigest()
+        api_key_token = api_secrets.revocation_payloads(key.api_key)[0]
 
         with patch("redis.Redis.from_url") as factory:
             with django_capture_on_commit_callbacks(execute=True):
                 key.expires_at = None
                 key.save(update_fields=["expires_at"])
-            factory.return_value.__enter__.return_value.publish.assert_called_once_with(
-                "fi:auth:revoke", digest
+            published, _ = _collected_revocations(
+                factory.return_value.__enter__.return_value
             )
+            assert set(published) == {
+                ("fi:auth:revoke", api_key_token),
+                ("fi:auth:revoke", digest),
+            }
 
-        assert _raw_secret_row(key.id) == (raw_before, hash_before)
+        assert _raw_secret_row(key.id) == (raw_before, hash_before, hint_before)
 
 
-class TestOrgApiKeyRollingDeployCompatibility:
+class TestOrgApiKeyEphemeralAndMissingKeySafety:
+    def test_ephemeral_local_key_never_seals_and_survives_restart(
+        self, user, organization, workspace
+    ):
+        with override_settings(
+            ENV_TYPE="local",
+            INTEGRATION_ENCRYPTION_KEY_EPHEMERAL=True,
+            API_SECRET_PEPPER=GOLDEN_PEPPER,
+        ):
+            key = OrgApiKey.no_workspace_objects.create(
+                name="ephemeral-no-seal",
+                organization=organization,
+                workspace=workspace,
+                user=user,
+                type="user",
+            )
+            plaintext = key.secret_key
+            raw_secret, raw_hash, raw_hint = _raw_secret_row(key.id)
+            assert raw_secret == plaintext
+            assert not raw_secret.startswith(ENCRYPTED_SECRET_PREFIX)
+            assert raw_hash and verify_org_api_secret_hash(raw_hash, plaintext)
+            assert raw_hint == api_secrets.secret_hint(plaintext)
+
+            with pytest.raises(EncryptionKeyNotConfigured):
+                encrypt_secret_key("abc", strict=True)
+            with pytest.raises(EncryptionKeyNotConfigured):
+                encrypt_secret_key("enc::attacker")
+            with pytest.raises(CommandError):
+                call_command("seal_org_api_keys")
+
+        # Simulate process restart with another ephemeral throwaway key: key remains readable and authenticable.
+        with override_settings(
+            ENV_TYPE="local",
+            INTEGRATION_ENCRYPTION_KEY=Fernet.generate_key().decode(),
+            INTEGRATION_ENCRYPTION_KEY_EPHEMERAL=True,
+            API_SECRET_PEPPER=GOLDEN_PEPPER,
+        ):
+            reloaded = OrgApiKey.no_workspace_objects.get(id=key.id)
+            assert reloaded.secret_key == plaintext
+            _assert_rest_auth_works(key.api_key, plaintext, user.id)
+
+    def test_missing_encryption_key_in_production_leaves_legacy_readable(
+        self, user, organization, workspace
+    ):
+        with override_settings(
+            ENV_TYPE="production",
+            INTEGRATION_ENCRYPTION_KEY="",
+            INTEGRATION_ENCRYPTION_KEYS="",
+            INTEGRATION_ENCRYPTION_PREVIOUS_KEYS="",
+            INTEGRATION_ENCRYPTION_KEY_EPHEMERAL=False,
+            API_SECRET_PEPPER="",
+        ):
+            key = OrgApiKey.no_workspace_objects.create(
+                name="prod-unconfigured",
+                organization=organization,
+                workspace=workspace,
+                user=user,
+                type="user",
+            )
+            plaintext = key.secret_key
+            raw_secret, raw_hash, raw_hint = _raw_secret_row(key.id)
+            assert raw_secret == plaintext
+            assert raw_hash is None
+            assert raw_hint == api_secrets.secret_hint(plaintext)
+            _assert_rest_auth_works(key.api_key, plaintext, user.id)
+
+            with pytest.raises(CommandError):
+                call_command("seal_org_api_keys")
+
+        with override_settings(
+            INTEGRATION_ENCRYPTION_KEY="not-a-valid-fernet-key",
+            INTEGRATION_ENCRYPTION_KEYS="",
+            INTEGRATION_ENCRYPTION_KEY_EPHEMERAL=False,
+        ):
+            with pytest.raises(EncryptionKeyNotConfigured):
+                encrypt_secret_key("plain-secret")
+
+
+class TestOrgApiKeyFailClosedAndRevocation:
     def test_legacy_plaintext_row_reads_and_authenticates_and_seals_on_save(
         self, user, organization, workspace
     ):
@@ -239,7 +423,7 @@ class TestOrgApiKeyRollingDeployCompatibility:
         for enabled in (False, True):
             loaded.enabled = enabled
             loaded.save(update_fields=["enabled"])
-        assert _raw_secret_row(key.id) == (legacy_secret, None)
+        assert _raw_secret_row(key.id) == (legacy_secret, None, None)
         _assert_rest_auth_works(loaded.api_key, legacy_secret, user.id)
 
         loaded.save()
@@ -247,10 +431,51 @@ class TestOrgApiKeyRollingDeployCompatibility:
         assert OrgApiKey.no_workspace_objects.get(id=key.id).secret_key == legacy_secret
         _assert_rest_auth_works(loaded.api_key, legacy_secret, user.id)
 
-    def test_undecryptable_ciphertext_without_hash_fails_closed(
+    def test_unhashed_encrypted_row_fails_closed_matching_go(
+        self, user, organization, workspace
+    ):
+        # Row encrypted under active key but missing secret_key_hash must fail closed (matching fi-collector).
+        key = OrgApiKey.no_workspace_objects.create(
+            name="enc-without-hash",
+            organization=organization,
+            workspace=workspace,
+            user=user,
+            type="user",
+        )
+        plain = key.secret_key
+        raw_enc, _, raw_hint = _raw_secret_row(key.id)
+        _write_legacy_row(key.id, raw_enc, secret_hash=None, secret_hint=raw_hint)
+
+        _assert_rest_auth_fails(key.api_key, plain)
+        assert mcp_app._authenticate_and_set_context(key.api_key, plain) is None
+
+    def test_undecryptable_ciphertext_fails_closed_for_all_readers_and_preserves_metadata_save(
         self, user, organization, workspace, auth_client
     ):
-        key = OrgApiKey.no_workspace_objects.create(
+        from model_hub import utils as model_hub_utils
+
+        sys_key = OrgApiKey.no_workspace_objects.create(
+            name="system_org_key",
+            organization=organization,
+            user=None,
+            type="system",
+        )
+        ingest_key = OrgApiKey.no_workspace_objects.create(
+            name="ingest-corrupted",
+            organization=organization,
+            workspace=workspace,
+            user=None,
+            simulation_agent_id=user.id,
+            type="ingest",
+        )
+        ws_emit_key = OrgApiKey.no_workspace_objects.create(
+            name="platform_emit_key",
+            organization=organization,
+            workspace=workspace,
+            user=None,
+            type="platform_emit",
+        )
+        user_key = OrgApiKey.no_workspace_objects.create(
             name="foreign-cipher-key",
             organization=organization,
             workspace=workspace,
@@ -258,18 +483,223 @@ class TestOrgApiKeyRollingDeployCompatibility:
             type="user",
         )
         foreign = ENCRYPTED_SECRET_PREFIX + Fernet(Fernet.generate_key()).encrypt(
-            b'{"v":"stolen"}'
+            b'{"v":"stolen-secret-value"}'
         ).decode("utf-8")
-        _write_legacy_row(key.id, foreign)
+        expected_hint = "user****hint"
 
-        assert OrgApiKey.no_workspace_objects.get(id=key.id).secret_key == foreign
-        for candidate in (foreign, "stolen"):
-            _assert_rest_auth_fails(key.api_key, candidate)
-        assert mcp_app._authenticate_and_set_context(key.api_key, foreign) is None
+        for k in (sys_key, ingest_key, ws_emit_key, user_key):
+            _write_legacy_row(
+                k.id,
+                foreign,
+                secret_hash=GOLDEN_CURRENT_HASH,
+                secret_hint=expected_hint,
+            )
 
+        reloaded = OrgApiKey.no_workspace_objects.get(id=user_key.id)
+        assert reloaded.secret_key is None
+        assert decrypt_secret_key(foreign) is None
+
+        # Metadata save on an unreadable row preserves ciphertext/hash/hint and does not generate a new secret.
+        reloaded.name = "renamed-unreadable"
+        reloaded.save()
+        assert _raw_secret_row(user_key.id) == (
+            foreign,
+            GOLDEN_CURRENT_HASH,
+            expected_hint,
+        )
+
+        # Auth still refuses the raw ciphertext.
+        _assert_rest_auth_fails(user_key.api_key, foreign)
+        assert mcp_app._authenticate_and_set_context(user_key.api_key, foreign) is None
+
+        # Listed keys surface the hint and never raw ciphertext or None.
         listed = auth_client.get(
-            "/accounts/key/get_secret_keys/?search=foreign-cipher-key"
+            "/accounts/key/get_secret_keys/?search=renamed-unreadable"
         )
         assert listed.status_code == 200
         row = listed.json()["result"]["table"][0]
-        assert row["secret_key"] != foreign and "stolen" not in row["secret_key"]
+        assert row["secret_key"] == expected_hint
+
+        # GetKeysView fails closed (500) rather than returning ciphertext or null.
+        from django.urls import reverse
+
+        get_sys = auth_client.get(reverse("user-api-keys"))
+        assert get_sys.status_code == 500
+        assert foreign not in get_sys.content.decode()
+
+        # config_push does not inject unreadable credentials.
+        checks = {"futureagi-eval": {"enabled": True, "config": {}}}
+        with override_settings(BASE_URL="http://localhost:8000"):
+            _inject_fi_credentials(checks, str(organization.id))
+        assert "secret_key" not in checks["futureagi-eval"]["config"]
+
+        # collector_ingest readers return None when secret cannot be decrypted.
+        assert (
+            resolve_system_emit_credentials(str(organization.id), str(workspace.id))
+            is None
+        )
+        assert (
+            resolve_workspace_emit_credentials(str(organization.id), str(workspace.id))
+            is None
+        )
+        assert (
+            get_or_create_export_credentials(
+                organization_id=str(organization.id),
+                workspace_id=str(workspace.id),
+                agent_definition_id=user.id,
+            )
+            is None
+        )
+
+        # Websocket relay returns error without sending ciphertext in X-Secret-Key.
+        with patch("model_hub.utils.requests.post") as mock_post:
+            res = model_hub_utils.call_websocket(
+                organization_id=organization.id, message="hi", send_to_uuid=False
+            )
+        assert res["status"] == "error"
+        mock_post.assert_not_called()
+
+    def test_corrupted_ciphertext_key_revokes_via_api_key_token(
+        self,
+        auth_client,
+        user,
+        organization,
+        workspace,
+        django_capture_on_commit_callbacks,
+    ):
+        key = OrgApiKey.no_workspace_objects.create(
+            name="corrupted-revoke-target",
+            organization=organization,
+            workspace=workspace,
+            user=user,
+            type="user",
+        )
+        foreign = ENCRYPTED_SECRET_PREFIX + Fernet(Fernet.generate_key()).encrypt(
+            b'{"v":"unreadable"}'
+        ).decode("utf-8")
+        _write_legacy_row(
+            key.id, foreign, secret_hash=GOLDEN_CURRENT_HASH, secret_hint="unre****able"
+        )
+        expected_token = api_secrets.revocation_payloads(key.api_key)[0]
+
+        with patch("redis.Redis.from_url") as factory:
+            with django_capture_on_commit_callbacks(execute=True):
+                resp = auth_client.post(
+                    "/accounts/key/disable_key/",
+                    {"key_id": str(key.id)},
+                    format="json",
+                )
+            assert resp.status_code == 200
+            published, _ = _collected_revocations(
+                factory.return_value.__enter__.return_value
+            )
+            assert ("fi:auth:revoke", expected_token) in published
+            assert all(foreign not in payload for _, payload in published)
+
+
+class TestOrgApiKeyBackfillAndRollbackCommand:
+    def test_seal_command_status_backfill_rehash_and_reverse_unseal(
+        self, user, organization, workspace
+    ):
+        legacy_key = OrgApiKey.no_workspace_objects.create(
+            name="cmd-legacy",
+            organization=organization,
+            workspace=workspace,
+            user=user,
+            type="user",
+        )
+        legacy_secret = "cmd-legacy-secret-value-01"
+        _write_legacy_row(legacy_key.id, legacy_secret)
+
+        retired_key = OrgApiKey.no_workspace_objects.create(
+            name="cmd-retired",
+            organization=organization,
+            workspace=workspace,
+            user=user,
+            type="user",
+            secret_key=GOLDEN_SECRET,
+        )
+        raw_retired_enc, _, _ = _raw_secret_row(retired_key.id)
+        _write_legacy_row(
+            retired_key.id,
+            raw_retired_enc,
+            secret_hash=GOLDEN_RETIRED_HASH,
+            secret_hint=None,
+        )
+
+        with override_settings(
+            API_SECRET_PEPPER=GOLDEN_PEPPER,
+            API_SECRET_PEPPERS_RETIRED=GOLDEN_RETIRED_PEPPER,
+            ENV_TYPE="production",
+        ):
+            status_out = StringIO()
+            call_command("seal_org_api_keys", "--status", stdout=status_out)
+            counts = json.loads(status_out.getvalue())
+            assert counts["legacy_plaintext"] == 1
+            assert counts["rehash_needed"] >= 1
+            assert counts["missing_hint"] >= 1
+
+            run_out = StringIO()
+            call_command("seal_org_api_keys", "--batch-size", "1", stdout=run_out)
+            run_summary = json.loads(run_out.getvalue())
+            assert run_summary["sealed"] == 1
+            assert run_summary["undecryptable"] == 0
+
+            _assert_row_sealed(legacy_key.id, legacy_secret)
+            _, updated_retired_hash, updated_retired_hint = _raw_secret_row(
+                retired_key.id
+            )
+            assert updated_retired_hash == GOLDEN_CURRENT_HASH
+            assert updated_retired_hint == api_secrets.secret_hint(GOLDEN_SECRET)
+
+            # Second run is strictly idempotent.
+            second_out = StringIO()
+            call_command("seal_org_api_keys", stdout=second_out)
+            second_summary = json.loads(second_out.getvalue())
+            assert second_summary["status"] == "clean"
+            assert second_summary["updated"] == 0
+
+            # Reverse restores readable plaintext before downgrade of migration 0044.
+            reverse_out = StringIO()
+            call_command(
+                "seal_org_api_keys",
+                "--reverse",
+                "--batch-size",
+                "1",
+                stdout=reverse_out,
+            )
+            rev_summary = json.loads(reverse_out.getvalue())
+            assert rev_summary["status"] == "unsealed"
+            assert rev_summary["unsealed"] >= 2
+
+            raw_legacy_after, _, _ = _raw_secret_row(legacy_key.id)
+            raw_retired_after, _, _ = _raw_secret_row(retired_key.id)
+            assert raw_legacy_after == legacy_secret
+            assert raw_retired_after == GOLDEN_SECRET
+            _assert_rest_auth_works(legacy_key.api_key, legacy_secret, user.id)
+            _assert_rest_auth_works(retired_key.api_key, GOLDEN_SECRET, user.id)
+
+    def test_reconcile_org_api_keys_skips_ephemeral_and_seals_when_persistent(
+        self, user, organization, workspace
+    ):
+        key = OrgApiKey.no_workspace_objects.create(
+            name="reconcile-legacy",
+            organization=organization,
+            workspace=workspace,
+            user=user,
+            type="user",
+        )
+        legacy_secret = "reconcile-secret-value-01"
+        _write_legacy_row(key.id, legacy_secret)
+
+        with override_settings(
+            ENV_TYPE="local",
+            INTEGRATION_ENCRYPTION_KEY_EPHEMERAL=True,
+        ):
+            skipped = reconcile_all(phase="post-rollout")
+            assert skipped["org_api_keys"]["status"] == "skipped_ephemeral_key"
+            assert _raw_secret_row(key.id)[0] == legacy_secret
+
+        sealed = reconcile_all(phase="post-rollout")
+        assert sealed["org_api_keys"]["status"] == "sealed"
+        _assert_row_sealed(key.id, legacy_secret)

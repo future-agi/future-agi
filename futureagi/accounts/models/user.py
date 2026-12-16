@@ -15,13 +15,15 @@ from django.db import models, router, transaction
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 
+from accounts import api_secrets
 from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.workspace import Workspace
 from accounts.services.org_api_key_secret import (
     SealedSecretKeyField,
-    compute_secret_hash_for_value,
-    sync_secret_key_hash,
+    has_api_secret_pepper,
+    hash_org_api_secret,
+    sync_secret_key_hash_and_hint,
 )
 from tfc.constants.roles import OrganizationRoles, RoleMapping
 from tfc.utils.base_model import (
@@ -791,16 +793,29 @@ class User(AbstractBaseUser, PermissionsMixin):
         return has_totp or has_passkey
 
 
+_ORG_API_KEY_BULK_UPDATE: ContextVar[bool] = ContextVar(
+    "_ORG_API_KEY_BULK_UPDATE", default=False
+)
+
+
 class _OrgApiKeyQuerySet(models.QuerySet):
     def update(self, **kwargs):
-        if "secret_key" in kwargs and "secret_key_hash" not in kwargs:
+        if "secret_key" in kwargs and not _ORG_API_KEY_BULK_UPDATE.get():
             raw_secret = kwargs["secret_key"]
-            if raw_secret is None or raw_secret == "":
-                kwargs["secret_key_hash"] = None
-            elif isinstance(raw_secret, str):
-                secret_hash = compute_secret_hash_for_value(raw_secret)
-                if secret_hash is not None:
-                    kwargs["secret_key_hash"] = secret_hash
+            if hasattr(raw_secret, "resolve_expression"):
+                raise ValueError(
+                    "Updating OrgApiKey.secret_key with a SQL expression is not supported."
+                )
+            if not isinstance(raw_secret, str) or not raw_secret:
+                raise ValueError(
+                    "Updating OrgApiKey.secret_key requires a non-empty plaintext string."
+                )
+            if "secret_key_hint" not in kwargs:
+                kwargs["secret_key_hint"] = api_secrets.secret_hint(raw_secret)
+            if "secret_key_hash" not in kwargs:
+                kwargs["secret_key_hash"] = (
+                    hash_org_api_secret(raw_secret) if has_api_secret_pepper() else None
+                )
         return super().update(**kwargs)
 
     def bulk_create(self, objs, *args, **kwargs):
@@ -808,19 +823,30 @@ class _OrgApiKeyQuerySet(models.QuerySet):
         for obj in obj_list:
             if not obj.api_key:
                 obj.api_key = obj.generate_api_key()
-            if not obj.secret_key:
+            if obj.secret_key is None or obj.secret_key == "":
                 obj.secret_key = obj.generate_secret_key()
-            sync_secret_key_hash(obj)
+            sync_secret_key_hash_and_hint(obj)
         return super().bulk_create(obj_list, *args, **kwargs)
 
     def bulk_update(self, objs, fields, *args, **kwargs):
         obj_list = list(objs)
         field_list = list(fields)
-        if "secret_key" in field_list and "secret_key_hash" not in field_list:
+        if "secret_key" in field_list:
             for obj in obj_list:
-                sync_secret_key_hash(obj)
-            field_list.append("secret_key_hash")
-        return super().bulk_update(obj_list, field_list, *args, **kwargs)
+                if obj.secret_key is None or obj.secret_key == "":
+                    raise ValueError(
+                        "Cannot bulk_update empty or unreadable OrgApiKey.secret_key."
+                    )
+                sync_secret_key_hash_and_hint(obj)
+            if "secret_key_hash" not in field_list:
+                field_list.append("secret_key_hash")
+            if "secret_key_hint" not in field_list:
+                field_list.append("secret_key_hint")
+        token = _ORG_API_KEY_BULK_UPDATE.set(True)
+        try:
+            return super().bulk_update(obj_list, field_list, *args, **kwargs)
+        finally:
+            _ORG_API_KEY_BULK_UPDATE.reset(token)
 
 
 class _OrgApiKeyObjectsManager(BaseModelManager):
@@ -854,6 +880,9 @@ class OrgApiKey(BaseModel):
     secret_key = SealedSecretKeyField(max_length=255)
     secret_key_hash = models.CharField(
         max_length=128, null=True, blank=True, editable=False
+    )
+    secret_key_hint = models.CharField(
+        max_length=64, null=True, blank=True, editable=False
     )
     organization = models.ForeignKey(
         Organization, on_delete=models.CASCADE, related_name="api_keys"
@@ -970,29 +999,61 @@ class OrgApiKey(BaseModel):
         return self.expires_at is not None and self.expires_at <= timezone.now()
 
     def save(self, *args, **kwargs):
-        if not self.api_key:
-            self.api_key = self.generate_api_key()
-        if not self.secret_key:
-            self.secret_key = self.generate_secret_key()
-        # Do not compare with a previous timestamp: concurrent full saves can
-        # restore an old value, and every persisted expiry must evict snapshots.
-        # Respect partial/deferred saves that do not write expires_at at all.
         update_fields = kwargs.get("update_fields", args[3] if len(args) > 3 else None)
         if update_fields is not None:
             # Django accepts any iterable, including a single-use generator.
             update_fields = frozenset(update_fields)
-        syncs_secret_hash = (
-            update_fields is None and "secret_key" not in self.get_deferred_fields()
+        force_update = bool(
+            kwargs.get("force_update", args[1] if len(args) > 1 else False)
+        )
+        is_insert = self._state.adding and not force_update
+        deferred = self.get_deferred_fields()
+
+        if not self.api_key and (
+            is_insert or update_fields is None or "api_key" in update_fields
+        ):
+            self.api_key = self.generate_api_key()
+
+        if self.secret_key is None:
+            if is_insert:
+                self.secret_key = self.generate_secret_key()
+            elif update_fields is not None and "secret_key" in update_fields:
+                raise ValueError(
+                    "Cannot overwrite unreadable OrgApiKey.secret_key with None."
+                )
+            elif update_fields is None and "secret_key" not in deferred:
+                # Preserve existing unreadable ciphertext/hash/hint on metadata saves.
+                update_fields = frozenset(
+                    field.name
+                    for field in self._meta.concrete_fields
+                    if not field.primary_key
+                    and field.name not in deferred
+                    and field.name
+                    not in {"secret_key", "secret_key_hash", "secret_key_hint"}
+                )
+        elif not self.secret_key and is_insert:
+            self.secret_key = self.generate_secret_key()
+
+        # Do not compare with a previous timestamp: concurrent full saves can
+        # restore an old value, and every persisted expiry must evict snapshots.
+        # Respect partial/deferred saves that do not write expires_at at all.
+        syncs_secret_meta = (
+            update_fields is None and "secret_key" not in deferred
         ) or (update_fields is not None and "secret_key" in update_fields)
-        if syncs_secret_hash and "secret_key_hash" not in self.get_deferred_fields():
-            sync_secret_key_hash(self)
-            if update_fields is not None and "secret_key_hash" not in update_fields:
-                update_fields = update_fields | frozenset({"secret_key_hash"})
+        if syncs_secret_meta and self.secret_key is not None:
+            sync_secret_key_hash_and_hint(self)
+            if update_fields is not None:
+                extra_fields = set()
+                if "secret_key_hash" not in deferred:
+                    extra_fields.add("secret_key_hash")
+                if "secret_key_hint" not in deferred:
+                    extra_fields.add("secret_key_hint")
+                update_fields = update_fields | frozenset(extra_fields)
         if update_fields is not None:
-            if "update_fields" in kwargs:
-                kwargs["update_fields"] = update_fields
-            elif len(args) > 3:
+            if len(args) > 3:
                 args = (*args[:3], update_fields, *args[4:])
+            else:
+                kwargs["update_fields"] = update_fields
         writes_expiry = (
             "expires_at" not in self.get_deferred_fields()
             if update_fields is None
@@ -1007,6 +1068,7 @@ class OrgApiKey(BaseModel):
 
             # A partial save may leave generated or edited credentials only in
             # memory. Evict the pair actually stored with the persisted expiry.
+            secret_key: str | None
             if update_fields is not None:
                 api_key, secret_key = (
                     type(self)

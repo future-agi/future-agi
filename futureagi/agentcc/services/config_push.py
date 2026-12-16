@@ -819,11 +819,16 @@ def _inject_fi_credentials(checks, org_id):
             enabled=True,
             deleted=False,
         ).first()
-        if org_key:
+        if org_key and org_key.secret_key:
             cfg["api_key"] = org_key.api_key
             cfg["secret_key"] = org_key.secret_key
             logger.info(
                 "fi_credentials_injected",
+                org_id=str(org_id),
+            )
+        elif org_key:
+            logger.warning(
+                "fi_credentials_unreadable",
                 org_id=str(org_id),
             )
         else:

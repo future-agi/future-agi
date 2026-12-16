@@ -1859,7 +1859,7 @@ class MemberRemoveAPIView(APIView):
                         user_id=target_account.id,
                         organization=organization,
                     ).values_list("api_key", "secret_key"):
-                        if api_key and secret_key:
+                        if api_key:
                             transaction.on_commit(
                                 partial(publish_key_revocation, api_key, secret_key)
                             )
@@ -1947,7 +1947,7 @@ class MemberRemoveAPIView(APIView):
                             user_id=target_membership.user_id,
                             organization=organization,
                         ).values_list("api_key", "secret_key"):
-                            if api_key and secret_key:
+                            if api_key:
                                 transaction.on_commit(
                                     partial(publish_key_revocation, api_key, secret_key)
                                 )

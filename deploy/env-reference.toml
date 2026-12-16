@@ -2287,6 +2287,18 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     text = "`true` makes every backend process (API, workers, bootstrap jobs) and the collector refuse to start while `ID_TOKEN_SECRET` is empty. `false` or empty keeps starting on plain entity tokens with one warning."
 
     [[part.section.row]]
+    keys = ["FI_API_SECRET_PEPPER"]
+    default = { "S D" = "`local-dev-only-api-secret-pepper-replace-me`", H = "empty" }
+    setups = ["S", "D", "H"]
+    text = "Server-side pepper (at least 32 characters) used to compute and verify HMAC-SHA256 digests (`hmac-sha256$<pepper_id>$<hex>`) of sealed `OrgApiKey` secrets in both Django and `fi-collector`. `deploy/docker-compose.production.yml` overrides the local default to empty. Set the same value on the backend and `fi-collector`; leaving it empty in production refuses `manage.py seal_org_api_keys` and leaves newly created keys unsealed until configured."
+
+    [[part.section.row]]
+    keys = ["FI_API_SECRET_PEPPERS_RETIRED"]
+    default = "empty"
+    setups = ["S", "D", "H"]
+    text = "Comma-separated retired `FI_API_SECRET_PEPPER` values still accepted when verifying existing `OrgApiKey` secret hashes during pepper rotation. Set on both Django and `fi-collector` before rotating `FI_API_SECRET_PEPPER`."
+
+    [[part.section.row]]
     keys = ["FI_PII_SCRUB"]
     default = "`enforce`"
     setups = ["S", "D", "H"]

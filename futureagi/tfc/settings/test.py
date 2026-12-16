@@ -198,6 +198,14 @@ INTEGRATION_ENCRYPTION_KEY = os.environ.get(
 # fixed test key, so the mark no longer applies; tests of the ephemeral-key
 # refusal set it themselves.
 INTEGRATION_ENCRYPTION_KEY_EPHEMERAL = False
+API_SECRET_PEPPER = os.environ.get(
+    "FI_API_SECRET_PEPPER",
+    "test-only-api-secret-pepper-for-ci-0123456789abcdef",
+)
+API_SECRET_PEPPERS_RETIRED = os.environ.get(
+    "FI_API_SECRET_PEPPERS_RETIRED",
+    "",
+)
 
 # Security settings for tests
 SECURE_SSL_REDIRECT = False
