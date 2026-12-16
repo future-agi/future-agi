@@ -175,7 +175,9 @@ def _send_email_alerts(org, logs):
     The cooldown starts here, when the alert fires: a conditional update claims
     it, so two ingests cannot both send, and a provider that keeps failing is
     not retried on every batch. The send runs as a background activity, so
-    ingestion never waits on a mail provider.
+    ingestion never waits on a mail provider. If that activity cannot be
+    started (no Temporal), the claim is handed back so the cooldown is not
+    spent on an email that was never sent.
 
     The events that need a threshold (error.rate_spike, latency.spike,
     cost.threshold) are not sent: an alert has no threshold to compare with.
@@ -236,6 +238,11 @@ def _send_email_alerts(org, logs):
                 alert_id=str(alert.id),
                 event_type=event_type,
             )
+            # Only while the claim is still ours: a later ingest that claimed
+            # the alert again keeps its own timestamp.
+            AgentccEmailAlert.no_workspace_objects.filter(
+                id=alert.id, last_triggered_at=now
+            ).update(last_triggered_at=alert.last_triggered_at)
 
 
 MAX_BODY_SIZE = 65536  # 64KB

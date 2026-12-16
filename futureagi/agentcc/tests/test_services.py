@@ -1166,6 +1166,55 @@ class TestLogIngestion:
         ingest_request_logs([{**failed, "request_id": "email-failed-4"}])
         assert mock_start.call_count == 2
 
+    @patch("agentcc.services.email_sender.send_alert_email_activity.apply_async")
+    @patch("agentcc.services.webhook_delivery.deliver_webhook_events")
+    def test_email_alert_keeps_its_cooldown_when_the_send_cannot_start(
+        self, mock_deliver_webhook_events, mock_start, organization
+    ):
+        """TH-15427: with no Temporal the dispatch raises, and the alert must
+        not lose its cooldown to a send that never started."""
+        AgentccAPIKey.objects.create(
+            gateway_key_id="test-key-for-email-dispatch",
+            name="email-dispatch-key",
+            organization=organization,
+        )
+        previous = timezone.now() - timedelta(minutes=30)
+        alert = AgentccEmailAlert.objects.create(
+            organization=organization,
+            name="errors-dispatch",
+            recipients=["ops@example.com"],
+            events=["error.occurred"],
+            provider="sendgrid",
+            cooldown_minutes=5,
+            last_triggered_at=previous,
+        )
+        failed = {
+            "model": "gpt-5.5",
+            "auth_key_id": "test-key-for-email-dispatch",
+            "metadata": {"org_id": str(organization.id)},
+            "status_code": 500,
+            "error_message": "upstream failed",
+        }
+
+        mock_start.side_effect = RuntimeError("temporal unavailable")
+        ingest_request_logs([{**failed, "request_id": "dispatch-down"}])
+        assert mock_start.call_count == 1
+        alert.refresh_from_db()
+        assert alert.last_triggered_at == previous
+
+        # The next event, still inside what would have been the cooldown,
+        # sends once dispatch works again.
+        mock_start.side_effect = None
+        ingest_request_logs([{**failed, "request_id": "dispatch-up"}])
+        assert mock_start.call_count == 2
+        assert mock_start.call_args.kwargs["args"][2]["request_id"] == "dispatch-up"
+        alert.refresh_from_db()
+        assert alert.last_triggered_at > previous
+
+        # A successful send starts the cooldown as before.
+        ingest_request_logs([{**failed, "request_id": "dispatch-cooling"}])
+        assert mock_start.call_count == 2
+
     @patch(
         "agentcc.services.email_sender._send_via_sendgrid",
         return_value={"success": True},
