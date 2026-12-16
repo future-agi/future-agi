@@ -8,8 +8,11 @@
 
   `channels` says which agents a way can bring ("voice", "chat"), so connecting
   an agent for a voice or chat world lists only the ways that fit. Code ways
-  are untagged: the code says what it is.
+  are untagged: the code says what it is. `notFor` gives, per channel, the one
+  line saying why a way is missing there.
 */
+
+import { SHOW_UI_ONLY_FLOWS } from "../uiOnlyFeatures";
 
 export const CATALOG_TABS = [
   { id: "code", label: "Code" },
@@ -245,15 +248,19 @@ const ALL_CATALOG_ITEMS = [
     keywords: "upload folder files local code",
     setup: { panel: "upload", title: "Upload a folder or ZIP", flush: true },
   },
-  hosted(
-    "vapi",
-    "Vapi",
-    ["voice"],
-    { logo: "vapi" },
-    "Add your Vapi API key, then pick the assistant · Voice",
-    "voice phone assistant",
-    { panel: "hosted", flush: true, preset: { voice: "vapi", chat: null } },
-  ),
+  // The hosted build has no Vapi chat connector, so Vapi brings voice agents only.
+  {
+    ...hosted(
+      "vapi",
+      "Vapi",
+      ["voice"],
+      { logo: "vapi" },
+      "Add your Vapi API key, then pick the assistant · Voice",
+      "voice phone assistant",
+      { panel: "hosted", flush: true, preset: { voice: "vapi", chat: null } },
+    ),
+    notFor: { chat: "Vapi chat agents can't be connected yet." },
+  },
   hosted(
     "retell",
     "Retell AI",
@@ -347,7 +354,7 @@ const ALL_CATALOG_ITEMS = [
     id: "phone",
     tab: "other",
     name: "Phone number",
-    next: "Enter its number. We call it, or it calls our test number",
+    next: "Enter your agent's number so we can call it",
     icon: "solar:phone-calling-rounded-linear",
     keywords: "call telephone pstn voice",
     channels: ["voice"],
@@ -421,7 +428,6 @@ const ALL_CATALOG_ITEMS = [
 // The SDK rows on their own, for pages that list them without the drawer.
 export const FRAMEWORK_ITEMS = FRAMEWORKS;
 
-// chat_endpoint stays out until a backend run path for it is on this branch.
 const LIVE_IN_PROD = new Set([
   "github",
   "upload",
@@ -429,12 +435,14 @@ const LIVE_IN_PROD = new Set([
   "retell",
   "livekit",
   "phone",
+  "chat_endpoint",
   "cua_endpoint",
   "url_to_gym",
 ]);
 
-export const CATALOG_ITEMS = ALL_CATALOG_ITEMS.filter((it) =>
-  LIVE_IN_PROD.has(it.id),
+export const CATALOG_ITEMS = ALL_CATALOG_ITEMS.filter(
+  (it) =>
+    LIVE_IN_PROD.has(it.id) && (SHOW_UI_ONLY_FLOWS || !it.setup?.uiOnly),
 );
 
 /** The items whose name or keywords contain `query`; all of them for a blank one. */
@@ -459,4 +467,12 @@ export function connectItemsFor(modality, items = CATALOG_ITEMS) {
       (!it.channels || it.channels.includes(channel)) &&
       it.setup?.preset?.[channel] !== null,
   );
+}
+
+/** Why ways are missing for an agent of `modality`, as one line; null for none. */
+export function connectNoteFor(modality, items = CATALOG_ITEMS) {
+  if (!modality) return null;
+  const channel = modality === "voice" ? "voice" : "chat";
+  const notes = items.map((it) => it.notFor?.[channel]).filter(Boolean);
+  return notes.length ? notes.join(" ") : null;
 }

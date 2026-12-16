@@ -6,6 +6,7 @@ type FileObject struct {
 	Object    string `json:"object"` // always "file"
 	Bytes     int    `json:"bytes"`
 	CreatedAt int64  `json:"created_at"`
+	ExpiresAt *int64 `json:"expires_at,omitempty"`
 	Filename  string `json:"filename"`
 	Purpose   string `json:"purpose"`
 	Status    string `json:"status,omitempty"` // "uploaded", "processed", "error"

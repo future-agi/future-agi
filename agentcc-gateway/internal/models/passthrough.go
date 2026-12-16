@@ -1,6 +1,7 @@
 package models
 
 import (
+	"bytes"
 	"encoding/json"
 	"reflect"
 	"slices"
@@ -71,6 +72,17 @@ func captureExtra(data []byte, t reflect.Type, keepEmpty ...string) (map[string]
 // mergeExtra writes the captured keys back beside the ones the struct names.
 // A key the struct now names wins: the struct is the gateway's own answer, and
 // a stale captured copy of it would undo whatever the gateway normalized.
+//
+// An upstream can answer 200 and still carry its failure in a field the
+// struct does not name (OpenRouter's "error" beside the choices, or "Error",
+// "errors", "error_message", "details", "metadata", ... under whatever name
+// and case it likes), and that text can echo the URL it was called with,
+// credential and all. Extra never holds the model's answer (that lives in the
+// fields the struct names, choices above all), so every captured value, under
+// every key, passes through with its URL credentials removed: each JSON
+// string in it is redacted as the text it decodes to (RedactCredentials), and
+// so is the key itself. A value or key holding no credential is written byte
+// for byte as it came.
 func mergeExtra(data []byte, extra map[string]json.RawMessage) ([]byte, error) {
 	if len(extra) == 0 {
 		return data, nil
@@ -83,7 +95,72 @@ func mergeExtra(data []byte, extra map[string]json.RawMessage) ([]byte, error) {
 		if _, taken := obj[k]; taken {
 			continue
 		}
-		obj[k] = v
+		if rk := RedactCredentials(k); rk != k {
+			k = rk
+			if _, taken := obj[k]; taken {
+				continue
+			}
+		}
+		obj[k] = redactExtraValue(v)
 	}
 	return json.Marshal(obj)
+}
+
+// redactExtraValue is the raw JSON value v with the URL credentials removed
+// from each string in it (RedactCredentials on the text the string decodes
+// to). Only a string holding a credential changes; every other byte of v,
+// and v itself when it has none, is kept.
+func redactExtraValue(v json.RawMessage) json.RawMessage {
+	var out []byte
+	text := 0 // start of the bytes not yet copied to out
+	for i := 0; i < len(v); {
+		if v[i] != '"' {
+			i++
+			continue
+		}
+		end := i + 1
+		for end < len(v) && v[end] != '"' {
+			if v[end] == '\\' {
+				end++
+			}
+			end++
+		}
+		if end >= len(v) {
+			break // unterminated: not valid JSON, leave the rest as it is
+		}
+		end++
+		if redacted, ok := redactExtraString(v[i:end]); ok {
+			out = append(out, v[text:i]...)
+			out = append(out, redacted...)
+			text = end
+		}
+		i = end
+	}
+	if out == nil {
+		return v
+	}
+	return append(out, v[text:]...)
+}
+
+// redactExtraString is the JSON string literal with its URL credentials
+// removed, and whether it changed.
+func redactExtraString(literal []byte) ([]byte, bool) {
+	if !bytes.ContainsAny(literal, `:\`) {
+		return nil, false
+	}
+	var s string
+	if err := json.Unmarshal(literal, &s); err != nil {
+		return nil, false
+	}
+	redacted := RedactCredentials(s)
+	if redacted == s {
+		return nil, false
+	}
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(redacted); err != nil {
+		return nil, false
+	}
+	return bytes.TrimSuffix(buf.Bytes(), []byte("\n")), true
 }

@@ -1,0 +1,133 @@
+"""Tests for TOTP valid-window code reuse prevention and password reset mail bounds."""
+
+from datetime import UTC, datetime, timedelta
+from unittest.mock import patch
+
+import pyotp
+import pytest
+from django.conf import settings
+from django.core.cache import cache
+from django.test import override_settings
+from django.utils import timezone
+from rest_framework import status
+
+from accounts.models.totp_device import UserTOTPDevice
+from accounts.services.totp_service import (
+    confirm_totp_device,
+    create_totp_device,
+    verify_totp_code,
+)
+
+
+@pytest.mark.django_db
+class TestTotpValidWindowReuse:
+    def test_code_cannot_be_reused_inside_valid_window_after_30s(self, user):
+        cache.clear()
+        _, _, secret = create_totp_device(user)
+        totp = pyotp.TOTP(secret)
+        base_time = timezone.now().replace(microsecond=0)
+        # Align to the start of a 30s period so base_time + 35s is strictly in T+1
+        # while base_time's code is still valid as T-1 under valid_window=1.
+        aligned_epoch = int(base_time.timestamp()) - (int(base_time.timestamp()) % 30)
+        t0 = datetime.fromtimestamp(aligned_epoch, tz=UTC)
+        t1 = t0 + timedelta(seconds=35)
+
+        assert confirm_totp_device(user, totp.at(t0)) is True
+        code_t0 = totp.at(t0)
+
+        with patch("accounts.services.totp_service.timezone.now", return_value=t0):
+            assert verify_totp_code(user, code_t0) is True
+
+        # 35s later, last_used_at is >30s old and code_t0 still matches valid_window=1
+        # as the previous step (T-1); it must still be rejected.
+        with patch("accounts.services.totp_service.timezone.now", return_value=t1):
+            assert verify_totp_code(user, code_t0) is False
+            # A genuinely new code for the next step (T+1) is accepted.
+            assert verify_totp_code(user, totp.at(t1)) is True
+
+    def test_future_window_code_cannot_be_reused_when_clock_catches_up(self, user):
+        cache.clear()
+        _, _, secret = create_totp_device(user)
+        totp = pyotp.TOTP(secret)
+        base_time = timezone.now().replace(microsecond=0)
+        aligned_epoch = int(base_time.timestamp()) - (int(base_time.timestamp()) % 30)
+        t0 = datetime.fromtimestamp(aligned_epoch, tz=UTC)
+        t1 = t0 + timedelta(seconds=35)
+
+        assert confirm_totp_device(user, totp.at(t0)) is True
+        code_t1 = totp.at(t1)
+
+        # Accepted early via valid_window=1 (T+1).
+        with patch("accounts.services.totp_service.timezone.now", return_value=t0):
+            assert verify_totp_code(user, code_t1) is True
+
+        # Clear last_used_at > 30s by advancing to t1: the same code_t1 and the
+        # older code_t0 must both be rejected because step T+1 was already used.
+        with patch("accounts.services.totp_service.timezone.now", return_value=t1):
+            assert verify_totp_code(user, code_t1) is False
+            assert verify_totp_code(user, totp.at(t0)) is False
+
+        device = UserTOTPDevice.objects.get(user=user, confirmed=True)
+        assert device.last_used_at == t0
+
+    def test_non_ascii_code_returns_false_without_raising(self, user):
+        cache.clear()
+        _, _, secret = create_totp_device(user)
+        totp = pyotp.TOTP(secret)
+        assert confirm_totp_device(user, totp.now()) is True
+        assert verify_totp_code(user, "\u200b123456") is False
+        assert verify_totp_code(user, "１２３４５６") is False
+
+
+@pytest.mark.django_db
+class TestPasswordResetMailBounds:
+    def test_email_timeout_setting_is_bounded(self):
+        timeout = getattr(settings, "EMAIL_TIMEOUT", None)
+        assert isinstance(timeout, int)
+        assert 1 <= timeout <= 30
+
+    def test_initiate_password_reset_returns_uniform_response_on_mail_error(
+        self, api_client, user
+    ):
+        with (
+            override_settings(DEBUG=False),
+            patch("accounts.views.signup.is_oss", return_value=False),
+            patch(
+                "accounts.views.signup.oss_reset_link_in_response",
+                return_value=False,
+            ),
+            patch("accounts.views.signup.track_mixpanel_event"),
+            patch(
+                "accounts.views.signup.email_helper",
+                side_effect=TimeoutError("smtp timed out"),
+            ),
+            patch("accounts.views.signup.logger") as mock_logger,
+        ):
+            known_response = api_client.post(
+                "/accounts/password-reset-initiate/",
+                {"email": user.email},
+                format="json",
+            )
+            unknown_response = api_client.post(
+                "/accounts/password-reset-initiate/",
+                {"email": "no-such-account@example.com"},
+                format="json",
+            )
+
+        assert known_response.status_code == status.HTTP_200_OK
+        assert unknown_response.status_code == status.HTTP_200_OK
+        known_msg = known_response.data["result"]["message"]
+        unknown_msg = unknown_response.data["result"]["message"]
+        assert "you will receive an email" in known_msg
+        assert "you will receive an email" in unknown_msg
+
+        warnings = [
+            call
+            for call in mock_logger.warning.call_args_list
+            if call.args and call.args[0] == "password_reset_email_send_failed"
+        ]
+        assert len(warnings) == 1
+        assert set(warnings[0].kwargs) == {"user_id", "reset_token_id", "error_type"}
+        assert warnings[0].kwargs["user_id"] == str(user.id)
+        assert warnings[0].kwargs["error_type"] == "TimeoutError"
+        assert user.email not in str(warnings[0])

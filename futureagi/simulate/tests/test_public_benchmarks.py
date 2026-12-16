@@ -1090,8 +1090,9 @@ class TestE2BJobFailureAndReconciliation:
                 "message": "provider sandbox disappeared before terminal delivery",
             },
         )
+        p_job.state = HostedHarnessJob.State.RUNNING
         p_job.current_attempt_number = 1
-        p_job.save(update_fields=["current_attempt_number"])
+        p_job.save(update_fields=["state", "current_attempt_number"])
 
         record_cleanup(
             attempt.id,
@@ -1725,7 +1726,8 @@ class TestBenchmarkVerdictIngestionAndOfficialScores:
         assert score["ungraded_trials"] == 1
         assert score["grading_status"] == "partial"
         assert "—" not in score["note"]
-        assert "not directly comparable" in score["note"]
+        assert "Not comparable to official leaderboard scores." in score["note"]
+        assert "user simulator" not in score["note"]
 
         # When any task has fewer than k graded trials, withhold score instead of inflating
         partial_rows = rows[:2]  # only retail-1 has 2 graded trials; retail-2 has 0

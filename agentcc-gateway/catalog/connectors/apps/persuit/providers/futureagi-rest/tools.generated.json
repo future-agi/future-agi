@@ -1,0 +1,735 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://persuit.com/",
+    "sha256": "04b008038033590f194359665c10e381ac091bf051e97f93eec53ed4683fe78d"
+  },
+  "tools": [
+    {
+      "name": "list_prs_requests",
+      "title": "List PERSUIT Legal RFP prs requests",
+      "description": "Retrieve a paginated list of prs requests from PERSUIT Legal RFP.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/requests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "DRAFT/OPEN/EVALUATING/AWARDED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum prs requests per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.persuit.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_prs_request",
+      "title": "Get PERSUIT Legal RFP prs request",
+      "description": "Fetch full details for one PERSUIT Legal RFP prs request by prs_request_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/requests/{prs_request_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "DRAFT/OPEN/EVALUATING/AWARDED"
+          },
+          "prs_request_id": {
+            "type": "string",
+            "description": "PERSUIT Legal RFP prs request identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.persuit.com",
+        "required": [
+          "prs_request_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_prs_requests",
+      "title": "Search PERSUIT Legal RFP prs requests",
+      "description": "Search and filter PERSUIT Legal RFP prs requests by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/requests/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "DRAFT/OPEN/EVALUATING/AWARDED"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for prs requests"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.persuit.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_prs_request",
+      "title": "Create PERSUIT Legal RFP prs request",
+      "description": "Create a new prs request record in PERSUIT Legal RFP.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/requests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "DRAFT/OPEN/EVALUATING/AWARDED"
+          },
+          "title": {
+            "type": "string",
+            "description": "Legal matter RFP title"
+          },
+          "practice_area": {
+            "type": "string",
+            "description": "Litigation/M&A/IP/Privacy"
+          },
+          "owner_email": {
+            "type": "string",
+            "description": "In-house lead email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.persuit.com",
+        "required": [
+          "title",
+          "practice_area",
+          "owner_email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_prs_request",
+      "title": "Update PERSUIT Legal RFP prs request",
+      "description": "Update fields on an existing PERSUIT Legal RFP prs request.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/requests/{prs_request_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "DRAFT/OPEN/EVALUATING/AWARDED"
+          },
+          "prs_request_id": {
+            "type": "string",
+            "description": "PERSUIT Legal RFP prs request identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Legal matter RFP title"
+          },
+          "practice_area": {
+            "type": "string",
+            "description": "Litigation/M&A/IP/Privacy"
+          },
+          "owner_email": {
+            "type": "string",
+            "description": "In-house lead email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.persuit.com",
+        "required": [
+          "prs_request_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_prs_proposals",
+      "title": "List PERSUIT Legal RFP prs proposals",
+      "description": "Retrieve a paginated list of prs proposals from PERSUIT Legal RFP.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/proposals"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "SUBMITTED/SHORTLISTED/AWARDED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum prs proposals per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.persuit.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_prs_proposal",
+      "title": "Get PERSUIT Legal RFP prs proposal",
+      "description": "Fetch full details for one PERSUIT Legal RFP prs proposal by prs_proposal_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/proposals/{prs_proposal_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "SUBMITTED/SHORTLISTED/AWARDED"
+          },
+          "prs_proposal_id": {
+            "type": "string",
+            "description": "PERSUIT Legal RFP prs proposal identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.persuit.com",
+        "required": [
+          "prs_proposal_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_prs_proposal",
+      "title": "Create PERSUIT Legal RFP prs proposal",
+      "description": "Create a new prs proposal record in PERSUIT Legal RFP.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/proposals"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "SUBMITTED/SHORTLISTED/AWARDED"
+          },
+          "request_id": {
+            "type": "string",
+            "description": "RFP request UUID"
+          },
+          "firm_id": {
+            "type": "string",
+            "description": "Invited law firm UUID"
+          },
+          "fee_structure": {
+            "type": "string",
+            "description": "Fixed/Capped/Blended"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.persuit.com",
+        "required": [
+          "request_id",
+          "firm_id",
+          "fee_structure"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_prs_proposal",
+      "title": "Update PERSUIT Legal RFP prs proposal",
+      "description": "Update fields on an existing PERSUIT Legal RFP prs proposal.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/proposals/{prs_proposal_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "SUBMITTED/SHORTLISTED/AWARDED"
+          },
+          "prs_proposal_id": {
+            "type": "string",
+            "description": "PERSUIT Legal RFP prs proposal identifier"
+          },
+          "request_id": {
+            "type": "string",
+            "description": "RFP request UUID"
+          },
+          "firm_id": {
+            "type": "string",
+            "description": "Invited law firm UUID"
+          },
+          "fee_structure": {
+            "type": "string",
+            "description": "Fixed/Capped/Blended"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.persuit.com",
+        "required": [
+          "prs_proposal_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_prs_panel_firms",
+      "title": "List PERSUIT Legal RFP prs panel firms",
+      "description": "Retrieve a paginated list of prs panel firms from PERSUIT Legal RFP.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/firms"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "preferred": {
+            "type": "boolean",
+            "description": "Filter preferred panel"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum prs panel firms per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.persuit.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_prs_panel_firm",
+      "title": "Get PERSUIT Legal RFP prs panel firm",
+      "description": "Fetch full details for one PERSUIT Legal RFP prs panel firm by prs_panel_firm_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/firms/{prs_panel_firm_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "preferred": {
+            "type": "boolean",
+            "description": "Filter preferred panel"
+          },
+          "prs_panel_firm_id": {
+            "type": "string",
+            "description": "PERSUIT Legal RFP prs panel firm identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.persuit.com",
+        "required": [
+          "prs_panel_firm_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_prs_panel_firm",
+      "title": "Create PERSUIT Legal RFP prs panel firm",
+      "description": "Create a new prs panel firm record in PERSUIT Legal RFP.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/firms"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "preferred": {
+            "type": "boolean",
+            "description": "Filter preferred panel"
+          },
+          "name": {
+            "type": "string",
+            "description": "Panel law firm name"
+          },
+          "jurisdictions": {
+            "type": "array",
+            "description": "Practicing regions",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.persuit.com",
+        "required": [
+          "name",
+          "jurisdictions"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_prs_panel_firm",
+      "title": "Update PERSUIT Legal RFP prs panel firm",
+      "description": "Update fields on an existing PERSUIT Legal RFP prs panel firm.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/firms/{prs_panel_firm_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "preferred": {
+            "type": "boolean",
+            "description": "Filter preferred panel"
+          },
+          "prs_panel_firm_id": {
+            "type": "string",
+            "description": "PERSUIT Legal RFP prs panel firm identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Panel law firm name"
+          },
+          "jurisdictions": {
+            "type": "array",
+            "description": "Practicing regions",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.persuit.com",
+        "required": [
+          "prs_panel_firm_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_prs_rate_cards",
+      "title": "List PERSUIT Legal RFP prs rate cards",
+      "description": "Retrieve a paginated list of prs rate cards from PERSUIT Legal RFP.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/rate-cards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "year": {
+            "type": "integer",
+            "description": "Rate effective year"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum prs rate cards per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.persuit.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_prs_rate_card",
+      "title": "Get PERSUIT Legal RFP prs rate card",
+      "description": "Fetch full details for one PERSUIT Legal RFP prs rate card by prs_rate_card_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/rate-cards/{prs_rate_card_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "year": {
+            "type": "integer",
+            "description": "Rate effective year"
+          },
+          "prs_rate_card_id": {
+            "type": "string",
+            "description": "PERSUIT Legal RFP prs rate card identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.persuit.com",
+        "required": [
+          "prs_rate_card_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_prs_rate_cards",
+      "title": "Search PERSUIT Legal RFP prs rate cards",
+      "description": "Search and filter PERSUIT Legal RFP prs rate cards by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/rate-cards/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "year": {
+            "type": "integer",
+            "description": "Rate effective year"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for prs rate cards"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.persuit.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "award_prs_proposal",
+      "title": "Award PERSUIT Legal Proposal",
+      "description": "Select the winning outside counsel bid and lock AFA fee scope.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/proposals/{proposal_id}/award"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "proposal_id": {
+            "type": "string",
+            "description": "Proposal UUID"
+          },
+          "notes": {
+            "type": "string",
+            "description": "Selection justification"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.persuit.com",
+        "required": [
+          "proposal_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "cancel_prs_request",
+      "title": "Cancel PERSUIT Legal RFP",
+      "description": "Withdraw an open outside counsel RFP and notify invited firms.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/requests/{request_id}/cancel"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "description": "RFP request UUID"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Withdrawal rationale"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.persuit.com",
+        "required": [
+          "request_id",
+          "reason"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}
