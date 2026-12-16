@@ -516,7 +516,18 @@ class AgentccOrgConfigViewSet(
                 return self._gm.bad_request(exc.detail)
 
             with transaction.atomic():
-                lock_active_org_config(org)
+                active = lock_active_org_config(org)
+                # Compare with what runs now. The version is pushed as stored,
+                # so a selection that only works once rewritten is refused.
+                previous = active.guardrails if active else {}
+                selected = instance.guardrails or {}
+                prepare_guardrail_eval_ids(
+                    futureagi_checks(previous),
+                    futureagi_checks(selected),
+                    rewrite=False,
+                )
+                prepare_inline_policy_eval_ids(previous, selected, rewrite=False)
+
                 # Deactivate current active config
                 org_config_versions(org).filter(is_active=True).update(is_active=False)
 
@@ -534,6 +545,8 @@ class AgentccOrgConfigViewSet(
             return self._gm.success_response(data)
         except Http404:
             return self._gm.not_found("Org config not found")
+        except MissingEvalId as e:
+            return self._gm.bad_request(e.detail)
         except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
             return self._failed("org_config_activate_error", e)
 
