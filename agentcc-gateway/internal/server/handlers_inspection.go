@@ -27,15 +27,23 @@ func inspectionErrorFromCanonical(w http.ResponseWriter, translator translation.
 // retains the dispatch declaration and principal. Neither caller extras nor
 // EndpointType can create a receipt, and authentication alone binds identity.
 func (h *Handlers) processTextInspection(ctx context.Context, rc *models.RequestContext, operation string, call pipeline.ProviderFunc) error {
+	return h.processCommittedTextInspection(ctx, rc, operation, call, nil)
+}
+
+// processCommittedTextInspection is processTextInspection for a handler that
+// stores the response it serves. commit runs once the response-side checks
+// have accepted the response, before it is cached or exported to observers;
+// see pipeline.Engine.ProcessWithResponseCommit.
+func (h *Handlers) processCommittedTextInspection(ctx context.Context, rc *models.RequestContext, operation string, call pipeline.ProviderFunc, commit pipeline.ResponseCommit) error {
 	contract := models.InspectionContract{Operation: operation, Input: models.InspectionSupported, Output: models.InspectionSupported}
-	return h.processInspection(ctx, rc, contract, call)
+	return h.processInspection(ctx, rc, contract, call, commit)
 }
 
 func (h *Handlers) processInputInspection(ctx context.Context, rc *models.RequestContext, operation string, call pipeline.ProviderFunc) error {
-	return h.processInspection(ctx, rc, models.InspectionContract{Operation: operation, Input: models.InspectionSupported}, call)
+	return h.processInspection(ctx, rc, models.InspectionContract{Operation: operation, Input: models.InspectionSupported}, call, nil)
 }
 
-func (h *Handlers) processInspection(ctx context.Context, rc *models.RequestContext, contract models.InspectionContract, call pipeline.ProviderFunc) error {
+func (h *Handlers) processInspection(ctx context.Context, rc *models.RequestContext, contract models.InspectionContract, call pipeline.ProviderFunc, commit pipeline.ResponseCommit) error {
 	if rc.Inspection == nil {
 		rc.Inspection = models.InspectionFromContext(ctx)
 	}
@@ -52,7 +60,7 @@ func (h *Handlers) processInspection(ctx context.Context, rc *models.RequestCont
 	if rc.GuardrailInputUnsupported == "" && completeTextRequest(request) {
 		rc.Inspection.Complete(models.InspectionInput, request)
 	}
-	return h.engine.Process(ctx, rc, func(ctx context.Context, rc *models.RequestContext) error {
+	inspected := func(ctx context.Context, rc *models.RequestContext) error {
 		if err := call(ctx, rc); err != nil {
 			return err
 		}
@@ -67,7 +75,11 @@ func (h *Handlers) processInspection(ctx context.Context, rc *models.RequestCont
 			rc.Inspection.Complete(models.InspectionOutput, response)
 		}
 		return nil
-	})
+	}
+	if commit != nil {
+		return h.engine.ProcessWithResponseCommit(ctx, rc, inspected, commit)
+	}
+	return h.engine.Process(ctx, rc, inspected)
 }
 
 // reAdmitChangedInspection runs at chat retry/fallback attempt boundaries.

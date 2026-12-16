@@ -186,7 +186,7 @@ def _rows_for_keys(project_id, keys: list[tuple]) -> list[dict]:
         f"toJSONString({name})" if name in _JSON_COLUMNS else name
         for name in CH_INSERT_COLUMNS
     )
-    return (
+    return list(
         V2AnalyticsQueryService()
         .execute_ch_query(
             f"""
@@ -206,6 +206,7 @@ def _rows_for_keys(project_id, keys: list[tuple]) -> list[dict]:
             settings={"max_threads": 1},
         )
         .data
+        or []
     )
 
 

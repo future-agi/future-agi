@@ -177,7 +177,9 @@ def no_evals():
 @pytest.fixture
 def simulator(monkeypatch):
     monkeypatch.setattr(
-        agent_reading_sandbox, "_platform_simulator_material", lambda: dict(MATERIAL)
+        agent_reading_sandbox,
+        "_platform_simulator_material",
+        lambda *_args, **_kwargs: dict(MATERIAL),
     )
     monkeypatch.setattr(
         agent_reading_sandbox,
@@ -618,7 +620,7 @@ class TestReadingSandbox:
         monkeypatch.setattr(
             agent_reading_sandbox,
             "_platform_simulator_material",
-            lambda: {**gateway, **withheld},
+            lambda *_args, **_kwargs: {**gateway, **withheld},
         )
         provider = _Provider()
         monkeypatch.setattr(agent_reading_sandbox, "_provider", lambda: provider)
@@ -644,7 +646,7 @@ class TestReadingSandbox:
         monkeypatch.setattr(
             agent_reading_sandbox,
             "_platform_simulator_material",
-            lambda: {**MATERIAL, "ALK_HANDLER_ISOLATION": "process"},
+            lambda *_args, **_kwargs: {**MATERIAL, "ALK_HANDLER_ISOLATION": "process"},
         )
         provider = _Provider()
         provider.name = "e2b"
@@ -1122,6 +1124,7 @@ class TestDocumentOnlyReading:
     def test_a_credentials_change_on_the_same_code_takes_its_parents_document(
         self, agent, monkeypatch
     ):
+        from simulate.services import agent_version_steps
         from simulate.tasks.harness_agent_versions import (
             read_harness_agent_version_document,
         )
@@ -1138,6 +1141,23 @@ class TestDocumentOnlyReading:
         )
         assert child.id != parent.id
         monkeypatch.setattr(agent_reading_sandbox, "run_reading", _never)
+        monkeypatch.setattr(
+            agent_version_steps,
+            "stored_read_contract",
+            lambda version_id: (
+                {
+                    "agent": {"name": "support"},
+                    "reading_inputs": {"commit_sha": "a" * 40},
+                }
+                if str(version_id) == str(parent.id)
+                else None
+            ),
+        )
+        monkeypatch.setattr(
+            agent_version_steps,
+            "store_version_contract",
+            lambda **kwargs: True,
+        )
         monkeypatch.setattr(
             "simulate.tasks.harness_agent_versions.close_old_connections", lambda: None
         )

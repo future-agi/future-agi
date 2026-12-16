@@ -138,6 +138,7 @@ def _tokenize(text: str) -> list[tuple[str, Any, int]]:
                 f"Unexpected character {text[position]!r} at position {position}."
             )
         kind = match.lastgroup
+        assert kind is not None
         raw = match.group(kind)
         if kind == "punct":
             tokens.append((raw, raw, position))

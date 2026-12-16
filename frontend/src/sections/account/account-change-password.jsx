@@ -1,9 +1,10 @@
-import React from "react";
+import React, { useContext } from "react";
 import PropTypes from "prop-types";
 import * as Yup from "yup";
 import { useForm } from "react-hook-form";
 import { yupResolver } from "@hookform/resolvers/yup";
 
+import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Card from "@mui/material/Card";
 import Stack from "@mui/material/Stack";
@@ -12,7 +13,8 @@ import LoadingButton from "@mui/lab/LoadingButton";
 import InputAdornment from "@mui/material/InputAdornment";
 
 import { useBoolean } from "src/hooks/use-boolean";
-import { setRefreshToken, setSession } from "src/auth/context/jwt/utils";
+import { AuthContext } from "src/auth/context/jwt/auth-context";
+import { adoptRefreshCookie, setSession } from "src/auth/context/jwt/utils";
 
 import Iconify from "src/components/iconify";
 import { useSnackbar } from "src/components/snackbar";
@@ -27,6 +29,8 @@ export default function AccountChangePassword({
   onSuccess,
   embedded = false,
 } = {}) {
+  const auth = useContext(AuthContext);
+  const isSsoUser = Boolean(auth?.user?.signs_in_with_sso);
   const { enqueueSnackbar } = useSnackbar();
 
   const password = useBoolean();
@@ -71,6 +75,7 @@ export default function AccountChangePassword({
   } = methods;
 
   const onSubmit = handleSubmit(async (data) => {
+    if (isSsoUser) return;
     try {
       const response = await axios.post(endpoints.auth.changePassword, {
         current_password: data.oldPassword,
@@ -80,9 +85,9 @@ export default function AccountChangePassword({
       const result = response?.data?.result || {};
       if (result.access) {
         setSession(result.access);
-      }
-      if (result.refresh) {
-        setRefreshToken(result.refresh);
+        if (!result.refresh) {
+          adoptRefreshCookie();
+        }
       }
       reset();
       enqueueSnackbar(result.message || "Password changed successfully.", {
@@ -108,11 +113,19 @@ export default function AccountChangePassword({
   return (
     <FormProvider methods={methods} onSubmit={onSubmit}>
       <Stack {...containerProps}>
+        {isSsoUser && (
+          <Alert severity="info">
+            Your account signs in with single sign-on. Manage your password
+            through your identity provider.
+          </Alert>
+        )}
+
         <RHFTextField
           name="oldPassword"
           type={password.value ? "text" : "password"}
           label="Current Password"
           placeholder="Enter current password"
+          disabled={isSsoUser}
           InputProps={{
             endAdornment: (
               <InputAdornment position="end">
@@ -123,9 +136,7 @@ export default function AccountChangePassword({
                 >
                   <Iconify
                     icon={
-                      password.value
-                        ? "solar:eye-bold"
-                        : "solar:eye-closed-bold"
+                      password.value ? "solar:eye-bold" : "solar:eye-closed-bold"
                     }
                   />
                 </IconButton>
@@ -138,6 +149,7 @@ export default function AccountChangePassword({
           name="newPassword"
           label="New Password"
           placeholder="New password"
+          disabled={isSsoUser}
           type={password.value ? "text" : "password"}
           InputProps={{
             endAdornment: (
@@ -149,9 +161,7 @@ export default function AccountChangePassword({
                 >
                   <Iconify
                     icon={
-                      password.value
-                        ? "solar:eye-bold"
-                        : "solar:eye-closed-bold"
+                      password.value ? "solar:eye-bold" : "solar:eye-closed-bold"
                     }
                   />
                 </IconButton>
@@ -161,7 +171,7 @@ export default function AccountChangePassword({
           helperText={
             <Stack component="span" direction="row" alignItems="center">
               <Iconify
-                icon="solar:info-circle-linear"
+                icon="eva:info-fill"
                 width={16}
                 sx={{ mr: 0.5 }}
               />{" "}
@@ -175,6 +185,7 @@ export default function AccountChangePassword({
           type={confirmNewPasswordVisibility.value ? "text" : "password"}
           label="Confirm New Password"
           placeholder="Confirm new password"
+          disabled={isSsoUser}
           InputProps={{
             endAdornment: (
               <InputAdornment position="end">
@@ -200,6 +211,7 @@ export default function AccountChangePassword({
           type="submit"
           variant="contained"
           loading={isSubmitting}
+          disabled={isSsoUser}
           sx={{ ml: "auto" }}
         >
           Change Password

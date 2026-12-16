@@ -165,7 +165,8 @@ export default function PlatformConnectFlow({
       : AGENT_TYPES.VOICE);
   const isChatEndpoint = platform === "chat_endpoint";
   const chat =
-    isChatEndpoint || (resolvedType === AGENT_TYPES.CHAT && platform === "retell");
+    isChatEndpoint ||
+    (resolvedType === AGENT_TYPES.CHAT && platform === "retell");
   const spec =
     chat && platform === "retell"
       ? {

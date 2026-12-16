@@ -46,7 +46,8 @@ from .host_facts import (EnrolledFacts, HostInstallation as Installation, bindin
                          check_status_deployment, daemon_space_available, installation_binding,
                          overlay_discovery, production_status_overlay, registered_status_overlay,
                          safe_path, selected_store, valid_docker_context)
-from .orchestrator import GuardRefused, fingerprints, prepare_update, registered_installation, require
+from .orchestrator import (GuardRefused, StageConfigurationChanged, fingerprints, prepare_update,
+                           registered_installation, require)
 from .processes import ProcessError, ProcessSupervisor
 from .public_status import PublicationConflict, PublicStatusPublisher, build_status, retry_busy as _retry_busy, stamp
 from .receipt import StateBusy
@@ -1016,6 +1017,19 @@ def _manual_discovery(fetched, verification, settings):
     return DiscoveryResult(release, checked_at=_now())
 
 
+def _stage_configuration_hint(installation, command_options):
+    rollback = install_command(installation, 'rollback --yes')
+    message = ('configuration changed since this update was staged. Rolling back abandons the stage '
+               f'so it can be staged again: run `{rollback}`. To re-upgrade after rollback, '
+               "restore the target release's deployment files, ")
+    if installation.production:
+        return (message + 'reconcile the selected production env file, then run '
+                f"`{install_command(installation, 'apply --stage', command_options)}` and follow the initialization "
+                'and finish instructions.')
+    return (message + f'run `{cd_prefix(installation)}./bin/install --no-up -y` to add missing env keys, '
+            f"then run `{install_command(installation, 'apply', command_options)}`.")
+
+
 def _manual_stage_binding(installation, fetched, settings):
     from .manifest import manifest_hash
     from .trust import Verifier as TrustPolicy
@@ -1260,6 +1274,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         _Publication.warning(exc)
         result_code = 2
         return result_code
+    except StageConfigurationChanged:
+        return fail(_stage_configuration_hint(installation, command_options), 3)
     except (StoreError, ProcessError) as exc:
         return fail(exc.reason_code.value, 2)
     except (Blocked, InterruptedRun, UpdateError) as exc:

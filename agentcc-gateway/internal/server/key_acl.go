@@ -36,12 +36,10 @@ func recordKeyACL(rc *models.RequestContext, key authpkg.KeyPeek) {
 // called, a key whose allowed_providers does not name rc.Provider is
 // refused with 403. A restricted key is refused when no provider was
 // recorded at all: every resolution records one today, and a path that
-// stops doing so must not let the key through. Internal service keys are
-// exempt, as on chat (resolveRoute).
+// stops doing so must not let the key through. Operator internal keys with
+// an explicit provider list are held to the same rule; internal keys with
+// no provider list remain unrestricted.
 func (h *Handlers) keyProviderACL(rc *models.RequestContext) *models.APIError {
-	if rc.Metadata["key_type"] == "internal" {
-		return nil
-	}
 	allowed, ok := rc.Metadata[metaKeyAllowedProviders]
 	switch {
 	case !ok:
@@ -127,10 +125,9 @@ func (h *Handlers) errModelNotInAccessGroups(model string, groups []string) *mod
 // key with no model list and no access groups, pass. Internal keys are held
 // to their model list, as on chat.
 //
-// Scope: a run that names no model runs on its assistant's stored model,
-// which the gateway does not look up, so no ACL is checked on it. An
-// assistant created or updated through the gateway had its model checked
-// then; one created another way, or by another key of the org, was not.
+// A run that names no model, and tool outputs that continue a run, run on
+// the model stored on the assistant or the run: storedModelACL reads it and
+// checks it here for a key held to some models.
 func (h *Handlers) keyModelACL(rc *models.RequestContext) *models.APIError {
 	if rc.Model == "" {
 		return nil

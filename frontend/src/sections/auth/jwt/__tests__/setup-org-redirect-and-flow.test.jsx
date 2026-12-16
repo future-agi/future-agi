@@ -109,6 +109,68 @@ describe("OME-1777 bare /setup-org redirect and unfinished org-name flow", () =>
     });
   });
 
+  it("routes an owner with a pre-filled default email-domain org_name and is_new=true on bare /auth/jwt/setup-org to step 2 with name pre-filled", async () => {
+    mocks.get.mockImplementation((url) => {
+      if (url === endpoints.auth.user_onboarding_info) {
+        return Promise.resolve({
+          data: {
+            result: {
+              role: "Backend / Platform Engineer / DevOps",
+              goals: ["Monitor LLMs and Agents"],
+              completed: true,
+            },
+          },
+        });
+      }
+      if (url === endpoints.auth.create_org) {
+        return Promise.resolve({
+          data: {
+            result: {
+              org_name: "acme-domain",
+              is_new: true,
+              results: [],
+            },
+          },
+        });
+      }
+      throw new Error(`Unexpected GET ${url}`);
+    });
+
+    const user = userEvent.setup();
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={qc}>
+        <SetupOrganization />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => {
+      expect(window.location.search).toContain("step=2");
+    });
+
+    const orgInput = await screen.findByPlaceholderText(
+      /organization|company/i,
+    );
+    await waitFor(() => expect(orgInput).toHaveValue("acme-domain"));
+    await user.clear(orgInput);
+    await user.type(orgInput, "Renamed Launch Org");
+
+    const submitBtn = screen.getByRole("button", {
+      name: /continue|finish|get started|create/i,
+    });
+    await waitFor(() => expect(submitBtn).toBeEnabled());
+    await user.click(submitBtn);
+
+    await waitFor(() => {
+      expect(mocks.post).toHaveBeenCalledWith(
+        endpoints.settings.teams.inviteMember,
+        expect.objectContaining({ org_name: "Renamed Launch Org" }),
+      );
+    });
+  });
+
   it("registers bare /setup-org redirect to /auth/jwt/setup-org in root router", async () => {
     const fs = await import("node:fs");
     const path = await import("node:path");

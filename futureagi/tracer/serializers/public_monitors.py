@@ -101,12 +101,12 @@ class _PageFields(serializers.Serializer):
 
 
 class PublicMonitorListResponseSerializer(_PageFields):
-    data = PublicMonitorSerializer(many=True)
+    data = PublicMonitorSerializer(many=True)  # type: ignore[assignment]  # shadows Serializer.data
 
 
 class PublicMonitorResponseSerializer(serializers.Serializer):
-    data = PublicMonitorSerializer()
+    data = PublicMonitorSerializer()  # type: ignore[assignment]  # shadows Serializer.data
 
 
 class PublicMonitorDetailResponseSerializer(serializers.Serializer):
-    data = PublicMonitorDetailSerializer()
+    data = PublicMonitorDetailSerializer()  # type: ignore[assignment]  # shadows Serializer.data

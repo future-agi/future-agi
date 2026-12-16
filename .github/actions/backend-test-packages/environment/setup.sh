@@ -8,7 +8,7 @@ case "$PROFILE" in
   tuned) sync_flags=(--no-compile-bytecode --link-mode hardlink) ;;
   *) echo 'Unknown backend setup profile' >&2; exit 2 ;;
 esac
-if [[ ${INCLUDE_TORCH:-false} != true && -f uv.lock ]]; then
+if [[ ${INCLUDE_TORCH:-true} != true && -f uv.lock ]]; then
   lock_wheels="$(dirname "${BASH_SOURCE[0]}")/../../../../futureagi/.ci/lock_wheels.py"
   torch_pkgs=$(python3 -I "$lock_wheels" skip-torch-cuda uv.lock)
   while IFS= read -r pkg; do

@@ -24,6 +24,9 @@ import tomllib
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
+import yaml
+
+from simulate.credential_validation import is_reserved_environment_name
 from simulate.services.hosted_harness_gateway import (
     _SCRIPT_SUFFIXES,
     _code_only,
@@ -141,6 +144,22 @@ _INSPECTION_EXTRA_SUFFIXES: tuple[str, ...] = (
     ".md",
 )
 _INSPECTION_EXTRA_NAMES: frozenset[str] = frozenset()
+
+# Supplied by the harness to the agent's world; mirrors ALK credentials.py
+# ``_HARNESS_PROVIDED``.
+_HARNESS_PROVIDED_ENV_VARS: frozenset[str] = frozenset(
+    {
+        "DATABASE_URL",
+        "POSTGRES_HOST",
+        "POSTGRES_PORT",
+        "POSTGRES_DB",
+        "POSTGRES_USER",
+        "POSTGRES_PASSWORD",
+        "REDIS_URL",
+        "TOOLS_API_URL",
+        "MCP_URL",
+    }
+)
 
 # Lockfiles are auto-generated dependency graphs; skipping them for secret scanning
 # preserves the <1.5 s budget and avoids noise on integrity hashes.
@@ -265,6 +284,7 @@ class SourceInspection:
     python_extras: tuple[str, ...]
     elapsed_ms: int
     subfolder_candidates: tuple[str, ...] = ()
+    files_read: int = 0
 
     @property
     def has_blocker(self) -> bool:
@@ -554,6 +574,81 @@ def entry_finding(
     )
 
 
+MANIFEST_CHECK_ID = "source.lifecycle_manifest"
+_MANIFEST_MAX_BYTES = 64 * 1024
+_PROVIDER_NAMES = {"vapi": "Vapi", "retell": "Retell"}
+
+
+def _manifest_text(archive: bytes, path: str) -> str | None:
+    """The repo-root-relative file at ``path``, or None when absent, too big or
+    unreadable."""
+    try:
+        with tarfile.open(fileobj=io.BytesIO(archive), mode="r:*") as tar:
+            for member in tar:
+                if not member.isfile() or _relative_source_path(member.name) != path:
+                    continue
+                if member.size > _MANIFEST_MAX_BYTES:
+                    return None
+                handle = tar.extractfile(member)
+                return handle.read().decode("utf-8", "ignore") if handle else None
+    except (tarfile.TarError, OSError, EOFError):
+        return None
+    return None
+
+
+def manifest_finding(
+    archive: bytes, manifest: object, connector: str
+) -> SourceFinding | None:
+    """Whether the lifecycle manifest declares the provider this build is for; None
+    when it can't be read or declares no provider."""
+    raw = str(manifest or "alk.yaml").strip()
+    parts = [part for part in raw.split("/") if part and part != "."]
+    built = "retell" if connector == "retell_chat" else connector.lower()
+    if (
+        raw.startswith("/")
+        or ".." in parts
+        or not parts
+        or built not in _PROVIDER_NAMES
+    ):
+        return None
+    path = "/".join(parts)
+    text = _manifest_text(archive, path)
+    try:
+        data = yaml.safe_load(text) if text is not None else None
+    except yaml.YAMLError:
+        return None
+    provider = data.get("provider") if isinstance(data, dict) else None
+    declared = (
+        str(provider.get("type") or "").strip().lower()
+        if isinstance(provider, dict)
+        else ""
+    )
+    if not declared:
+        return None
+    matches = declared == built
+    return SourceFinding(
+        id=MANIFEST_CHECK_ID,
+        status="pass" if matches else "block",
+        reason_code=None if matches else "lifecycle_connector_mismatch",
+        attribution=None if matches else "user_actionable",
+        evidence=((path, 1),),
+        fields={"path": path, "declared": declared, "connector": built},
+    )
+
+
+def _manifest_detail(finding: SourceFinding) -> str:
+    path = str(finding.fields.get("path") or "alk.yaml")
+    declared = str(finding.fields.get("declared") or "")
+    built = str(finding.fields.get("connector") or "")
+    declared_name = _PROVIDER_NAMES.get(declared, declared)
+    built_name = _PROVIDER_NAMES.get(built, built)
+    if finding.status == "pass":
+        return f"{path} declares a {built_name} agent."
+    return (
+        f"{path} declares a {declared_name} agent, but this build is for {built_name}."
+    )
+
+
 def inspect_source(
     archive: bytes, *, subfolder: str | None = None, entry: object = None
 ) -> SourceInspection:
@@ -603,6 +698,7 @@ def inspect_source(
     folder_extras: set[str] = set()
     ancestor_extras: set[str] = set()
     archive_corrupt = False
+    files_read = 0
 
     def observe_member(rel_path: str, _size: int) -> None:
         nonlocal total_files, folder_files, has_container_manifest, has_compose_manifest
@@ -687,6 +783,7 @@ def inspect_source(
             max_elapsed_seconds=DEFAULT_TIME_BUDGET_SECONDS,
             truncated_out=truncated_flags,
         ):
+            files_read += 1
             basename_lower = rel_path.rsplit("/", 1)[-1].lower()
             in_target_folder = _in_folder(rel_path, folder)
 
@@ -876,6 +973,8 @@ def inspect_source(
         name: locs
         for name, locs in sorted(env_reads_map.items())
         if name not in _IGNORED_WARNING_ENV_VARS
+        and name not in _HARNESS_PROVIDED_ENV_VARS
+        and not is_reserved_environment_name(name)
     }
     if non_ignored_env:
         env_evidence: list[tuple[str, int]] = []
@@ -965,6 +1064,7 @@ def inspect_source(
         python_extras=python_extras,
         elapsed_ms=elapsed_ms,
         subfolder_candidates=subfolder_candidates,
+        files_read=files_read,
     )
 
 
@@ -1038,12 +1138,20 @@ def finding_to_preflight_check(finding: SourceFinding) -> dict[str, Any]:
         "source.secret_in_repo": "No committed secrets",
         "source.env_reads": "Environment variables read by code",
         "source.entrypoints": "Agent entrypoint",
+        MANIFEST_CHECK_ID: "Lifecycle manifest",
     }
     label = labels.get(finding.id, finding.id)
     fix: str | None = None
     if finding.id == ENTRY_CHECK_ID and "entry" in finding.fields:
         detail = _entry_detail(finding)
         fix = _ENTRY_FIXES.get(finding.reason_code or "")
+    elif finding.id == MANIFEST_CHECK_ID:
+        detail = _manifest_detail(finding)
+        if finding.status == "block":
+            fix = (
+                "Build for the platform the manifest declares, or change its "
+                "provider.type."
+            )
     elif finding.status == "block":
         detail = blocker_error_message(finding)
         if finding.reason_code == "secret_in_repo":
@@ -1115,6 +1223,7 @@ __all__ = [
     "SourceInspection",
     "blocker_error_message",
     "entry_finding",
+    "manifest_finding",
     "finding_to_preflight_check",
     "inspect_source",
 ]

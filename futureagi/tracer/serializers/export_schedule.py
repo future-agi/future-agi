@@ -382,7 +382,7 @@ class ExportDestinationReadSerializer(serializers.Serializer):
     role = serializers.CharField(required=False)
 
     def get_type(self, destination) -> str:
-        return destination_type(destination)
+        return str(destination_type(destination))
 
 
 class ExportConnectionTestSerializer(StrictInputSerializer):

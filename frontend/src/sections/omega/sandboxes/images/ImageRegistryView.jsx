@@ -35,7 +35,11 @@ function sdkSnippetFor(image) {
  * Custom Images & Templates Registry backed by the real workspace sandboxes API.
  * Never fabricates images, digests, build progress, or warm pool slots locally.
  */
-export default function ImageRegistryView({ caps = null, onLaunchWithImage }) {
+export default function ImageRegistryView({
+  caps = null,
+  onLaunchWithImage,
+  pythonSdkReleased = false,
+}) {
   const api = useSandboxesApi();
   const imagesRouteEnabled = isSandboxRouteEnabled(caps, "images");
   const [routeRefused, setRouteRefused] = useState(false);
@@ -512,14 +516,16 @@ export default function ImageRegistryView({ caps = null, onLaunchWithImage }) {
               >
                 Dockerfile
               </Button>
-              <Button
-                size="small"
-                variant={specTab === "sdk" ? "contained" : "outlined"}
-                color={specTab === "sdk" ? "primary" : "inherit"}
-                onClick={() => setSpecTab("sdk")}
-              >
-                SDK snippet
-              </Button>
+              {pythonSdkReleased && (
+                <Button
+                  size="small"
+                  variant={specTab === "sdk" ? "contained" : "outlined"}
+                  color={specTab === "sdk" ? "primary" : "inherit"}
+                  onClick={() => setSpecTab("sdk")}
+                >
+                  SDK snippet
+                </Button>
+              )}
             </Box>
 
             <Box
@@ -537,7 +543,7 @@ export default function ImageRegistryView({ caps = null, onLaunchWithImage }) {
                 overflowX: "auto",
               }}
             >
-              {specTab === "dockerfile"
+              {!pythonSdkReleased || specTab === "dockerfile"
                 ? selected.dockerfile || "No Dockerfile recorded by the server."
                 : sdkSnippetFor(selected)}
             </Box>
@@ -551,4 +557,5 @@ export default function ImageRegistryView({ caps = null, onLaunchWithImage }) {
 ImageRegistryView.propTypes = {
   caps: PropTypes.object,
   onLaunchWithImage: PropTypes.func,
+  pythonSdkReleased: PropTypes.bool,
 };

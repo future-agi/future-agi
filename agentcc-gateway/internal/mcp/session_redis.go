@@ -12,7 +12,10 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/redisstate"
 )
 
-const defaultRedisOpTimeout = 5 * time.Second
+const (
+	defaultRedisOpTimeout            = 5 * time.Second
+	maxExpiredSessionIndexPruneBatch = 64
+)
 
 // redisSessionBackend stores MCP sessions in Redis with sliding idle TTL so
 // any gateway replica accepts follow-up requests for a session initialized on
@@ -91,7 +94,29 @@ if ttl > 0 then
 end
 return 1
 `)
+	mcpIndexAddAndPruneScript = redis.NewScript(`
+redis.call('ZADD', KEYS[1], tonumber(ARGV[1]), ARGV[2])
+local expired = redis.call('ZRANGEBYSCORE', KEYS[1], '-inf', ARGV[3], 'LIMIT', 0, tonumber(ARGV[4]))
+if #expired > 0 then
+  redis.call('ZREM', KEYS[1], unpack(expired))
+end
+return 1
+`)
 )
+
+func (b *redisSessionBackend) indexAddAndPrune(ctx context.Context, op, id string, ttl time.Duration) {
+	now := time.Now()
+	expiresAtMs := now.Add(ttl).UnixMilli()
+	_ = b.do(op, func(rdb redis.UniversalClient) error {
+		return mcpIndexAddAndPruneScript.Run(ctx, rdb,
+			[]string{b.indexKey()},
+			strconv.FormatInt(expiresAtMs, 10),
+			id,
+			strconv.FormatInt(now.UnixMilli(), 10),
+			maxExpiredSessionIndexPruneBatch,
+		).Err()
+	})
+}
 
 func (b *redisSessionBackend) create(s *Session) error {
 	payload, err := json.Marshal(redisStoredSession{
@@ -114,10 +139,7 @@ func (b *redisSessionBackend) create(s *Session) error {
 		return err
 	}
 
-	expiresAtMs := float64(time.Now().Add(b.ttl).UnixMilli())
-	_ = b.do("create_index", func(rdb redis.UniversalClient) error {
-		return rdb.ZAdd(ctx, b.indexKey(), redis.Z{Score: expiresAtMs, Member: s.ID}).Err()
-	})
+	b.indexAddAndPrune(ctx, "create_index", s.ID, b.ttl)
 	return nil
 }
 
@@ -153,10 +175,7 @@ func (b *redisSessionBackend) get(id string) (*Session, error) {
 	}
 	s.Touch()
 
-	expiresAtMs := float64(time.Now().Add(b.ttl).UnixMilli())
-	_ = b.do("get_index", func(rdb redis.UniversalClient) error {
-		return rdb.ZAdd(ctx, b.indexKey(), redis.Z{Score: expiresAtMs, Member: id}).Err()
-	})
+	b.indexAddAndPrune(ctx, "get_index", id, b.ttl)
 	return s, nil
 }
 
@@ -176,10 +195,7 @@ func (b *redisSessionBackend) touch(id string) error {
 		return err
 	}
 	if alive {
-		expiresAtMs := float64(time.Now().Add(b.ttl).UnixMilli())
-		_ = b.do("touch_index", func(rdb redis.UniversalClient) error {
-			return rdb.ZAdd(ctx, b.indexKey(), redis.Z{Score: expiresAtMs, Member: id}).Err()
-		})
+		b.indexAddAndPrune(ctx, "touch_index", id, b.ttl)
 	}
 	return nil
 }
@@ -237,10 +253,7 @@ func (b *redisSessionBackend) Save(ctx context.Context, id string, data []byte, 
 	}); err != nil {
 		return err
 	}
-	expiresAtMs := float64(time.Now().Add(ttl).UnixMilli())
-	_ = b.do("save_index", func(rdb redis.UniversalClient) error {
-		return rdb.ZAdd(opCtx, b.indexKey(), redis.Z{Score: expiresAtMs, Member: id}).Err()
-	})
+	b.indexAddAndPrune(opCtx, "save_index", id, ttl)
 	return nil
 }
 

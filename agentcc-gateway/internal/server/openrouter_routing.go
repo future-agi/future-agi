@@ -134,37 +134,43 @@ func callerFallbackEligible(err error) bool {
 	return errors.Is(err, context.DeadlineExceeded)
 }
 
+type asyncJobContextKey struct{}
+
+func withAsyncJobContext(ctx context.Context) context.Context {
+	return context.WithValue(ctx, asyncJobContextKey{}, true)
+}
+
+func isAsyncJobContext(ctx context.Context) bool {
+	v, _ := ctx.Value(asyncJobContextKey{}).(bool)
+	return v
+}
+
 // resolveModelTimeoutFor returns the per-model timeout configured for model
 // (org routing model_timeouts > config.yaml model_timeouts), clamped to
-// h.maxTimeout, along with whether a model-specific timeout was configured.
-func (h *Handlers) modelTimeoutFor(orgCfg *tenant.OrgConfig, model string) (time.Duration, bool) {
+// maxCeiling (when > 0), along with whether a model-specific timeout was configured.
+func (h *Handlers) resolveModelTimeoutFor(orgCfg *tenant.OrgConfig, model string, maxCeiling time.Duration) (time.Duration, bool) {
 	if model == "" {
 		return 0, false
 	}
 	if orgCfg != nil && orgCfg.Routing != nil && len(orgCfg.Routing.ModelTimeouts) > 0 {
 		if raw, ok := orgCfg.Routing.ModelTimeouts[model]; ok && raw != "" {
 			if d, err := time.ParseDuration(raw); err == nil && d > 0 {
+				if maxCeiling > 0 && d > maxCeiling {
+					d = maxCeiling
+				}
 				return d, true
 			}
 		}
 	}
 	if mt := h.modelTimeouts.Load(); mt != nil {
 		if d, ok := (*mt)[model]; ok && d > 0 {
+			if maxCeiling > 0 && d > maxCeiling {
+				d = maxCeiling
+			}
 			return d, true
 		}
 	}
 	return 0, false
-}
-
-func (h *Handlers) resolveModelTimeoutFor(orgCfg *tenant.OrgConfig, model string) (time.Duration, bool) {
-	d, ok := h.modelTimeoutFor(orgCfg, model)
-	if !ok {
-		return 0, false
-	}
-	if h.maxTimeout > 0 && d > h.maxTimeout {
-		d = h.maxTimeout
-	}
-	return d, true
 }
 
 // resolveOuterRequestTimeout returns the deadline for the overall request
@@ -190,14 +196,20 @@ func (h *Handlers) resolveOuterRequestTimeout(rc *models.RequestContext, r *http
 // withModelAttemptTimeout derives a per-attempt context bounded by model's
 // configured model_timeouts entry (if any). Explicit caller timeout headers
 // take precedence over per-model timeouts and are already enforced on
-// parentCtx, so they are never tightened here.
+// parentCtx, so they are never tightened here. Async jobs run past
+// server.max_request_timeout up to async.max_job_timeout (already enforced on
+// parentCtx), so their per-model timeout is not clamped to h.maxTimeout.
 func (h *Handlers) withModelAttemptTimeout(parentCtx context.Context, rc *models.RequestContext, orgCfg *tenant.OrgConfig, model string) (context.Context, context.CancelFunc, bool) {
 	if rc != nil && len(rc.RequestHeaders) > 0 {
 		if _, hasHeader := middleware.RequestTimeoutHeader(&http.Request{Header: rc.RequestHeaders}); hasHeader {
 			return parentCtx, func() {}, false
 		}
 	}
-	d, ok := h.modelTimeoutFor(orgCfg, model)
+	ceiling := h.maxTimeout
+	if isAsyncJobContext(parentCtx) {
+		ceiling = 0
+	}
+	d, ok := h.resolveModelTimeoutFor(orgCfg, model, ceiling)
 	if !ok || d <= 0 {
 		return parentCtx, func() {}, false
 	}

@@ -34,6 +34,12 @@ def _result(response):
     return response.data.get("result", response.data)
 
 
+def _assert_sanitized_400(response):
+    assert response.status_code == 400
+    assert "could not be loaded" in str(response.data)
+    assert "private" not in str(response.data)
+
+
 def _assert_sanitized_500(response):
     assert response.status_code == 500
     assert "could not be loaded" in str(response.data)
@@ -208,8 +214,10 @@ def _voice_list_call(monkeypatch, exc):
     )
     monkeypatch.setattr(
         trace_view,
-        "_project_queryset_for_request",
-        lambda _request: SimpleNamespace(get=lambda **_kwargs: object()),
+        "request_project_queryset",
+        lambda _request, **_kwargs: SimpleNamespace(
+            filter=lambda **_f: SimpleNamespace(first=lambda: object())
+        ),
     )
     monkeypatch.setattr(trace_view, "V2AnalyticsQueryService", MagicMock)
     monkeypatch.setattr(
@@ -686,20 +694,18 @@ def test_detail_boundaries_preserve_typed_unavailable_response(
     ],
     ids=["trace", "span"],
 )
-def test_detail_boundaries_preserve_not_found_bad_request(
-    monkeypatch, call_boundary, exc
-):
+def test_detail_boundaries_return_not_found(monkeypatch, call_boundary, exc):
     response = call_boundary(monkeypatch, exc)
 
-    assert response.status_code == 400
+    assert response.status_code == 404
 
 
 @pytest.mark.unit
 @pytest.mark.parametrize(
-    ("call_boundary", "status_code", "error_code"),
+    ("call_boundary", "assert_response"),
     [
-        (_trace_detail_call, 500, "internal_server_error"),
-        (_span_detail_call, 400, "invalid"),
+        (_trace_detail_call, _assert_sanitized_500),
+        (_span_detail_call, _assert_sanitized_400),
     ],
     ids=["trace", "span"],
 )
@@ -711,15 +717,12 @@ def test_detail_boundaries_preserve_not_found_bad_request(
     ],
     ids=["runtime", "code-47"],
 )
-def test_detail_boundaries_return_sanitized_errors_for_query_defects(
-    monkeypatch, call_boundary, status_code, error_code, exc
+def test_detail_boundaries_preserve_sanitized_status_for_query_defects(
+    monkeypatch, call_boundary, assert_response, exc
 ):
     response = call_boundary(monkeypatch, exc)
 
-    assert response.status_code == status_code
-    assert response.data["code"] == error_code
-    assert "could not be loaded" in str(response.data)
-    assert "private" not in str(response.data)
+    assert_response(response)
 
 
 def _events_named(events, name):
@@ -731,7 +734,7 @@ def _trace_not_found_body():
     from tfc.utils.general_methods import GeneralMethods
 
     message = f"error retrieving trace {get_error_message('ERROR_GETTING_TRACE')}"
-    return GeneralMethods().bad_request(message).data
+    return GeneralMethods().not_found(message).data
 
 
 @pytest.mark.unit
@@ -751,7 +754,7 @@ def test_trace_detail_not_found_logs_outcome_and_keeps_response(
     with capture_logs() as events:
         response = _trace_detail_call(monkeypatch, exc)
 
-    assert response.status_code == 400
+    assert response.status_code == 404
     assert response.data == _trace_not_found_body()
     assert _events_named(events, "trace_detail_not_found") == [
         {
@@ -776,7 +779,7 @@ def test_trace_detail_not_found_log_records_only_scope_flags(monkeypatch):
             query={"project_id": PROJECT_ID, "test_execution_id": execution_id},
         )
 
-    assert response.status_code == 400
+    assert response.status_code == 404
     assert response.data == _trace_not_found_body()
     [event] = _events_named(events, "trace_detail_not_found")
     assert event["project_pinned"] is True

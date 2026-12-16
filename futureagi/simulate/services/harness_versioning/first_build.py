@@ -185,7 +185,9 @@ def decide_reuse(
     )
 
     review = stored_review(environment)
-    reviewed = review is not None and review_applies(_side_row(new.id))
+    reviewed = review is not None and review_applies(
+        _side_row(new.id), environment.payload
+    )
     if review is not None and review.get("status") == READING_FAILED:
         return _start_over("reading_failed", redesign=reviewed)
     if reviewed:
@@ -537,7 +539,7 @@ def rebase_on(
     redesign = (
         runtime is not None
         and stored_review(locked) is not None
-        and review_applies(runtime)
+        and review_applies(runtime, locked.payload)
     )
     if redesign:
         refuse_unready_pin(locked)
@@ -581,7 +583,7 @@ def _plain_reuse(
     from simulate.services.harness_agent_versions import _side_row
     from simulate.services.harness_design_review import review_applies, stored_review
 
-    redesign = review_applies(_side_row(pinned.id))
+    redesign = review_applies(_side_row(pinned.id), locked.payload)
     if start_over:
         return _start_over(
             "asked", redesign=redesign and stored_review(locked) is not None

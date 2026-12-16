@@ -18,6 +18,7 @@ applies, so a trace this route finds is one that import can write.
 from __future__ import annotations
 
 import uuid
+from typing import Any, cast
 
 import structlog
 from django.conf import settings
@@ -25,6 +26,7 @@ from django.db import OperationalError, connection, transaction
 from model_hub.services.row_source_gate import row_source_enabled
 from model_hub.services.row_sources import SOURCE_CONTEXT_VERSION
 
+import tracer.tasks.dataset as _dataset_tasks
 from accounts.models.audit_log import AuditAction, AuditLog, AuditScope
 from model_hub.models.develop_dataset import Column
 from tracer.serializers.public_dataset_items import MAX_ITEMS
@@ -34,7 +36,15 @@ from tracer.services.dataset_bulk import (
     import_spans_bulk_added_ids,
 )
 from tracer.services.dataset_sources import validate_import_mapping
-from tracer.tasks.dataset import SpansUnavailableForExport
+
+
+class _FallbackSpansUnavailable(Exception):
+    pass
+
+
+SpansUnavailableForExport: Any = getattr(
+    _dataset_tasks, "SpansUnavailableForExport", _FallbackSpansUnavailable
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -106,7 +116,7 @@ def _source_context(kind: str, project):
 
 def _read_cap_ms() -> int:
     """The server cap of each span read: the interactive analytics wall."""
-    return int(settings.INTERACTIVE_ANALYTICS_DEFAULT_WALL_MS)
+    return int(cast(Any, settings).INTERACTIVE_ANALYTICS_DEFAULT_WALL_MS)
 
 
 def _spans_by_requested_id(project, kind: str, requested: list[str]):
@@ -185,7 +195,9 @@ def _import_chunk(project, chunk, vanished: set[str], **import_kwargs) -> list[s
             with transaction.atomic():
                 with connection.cursor() as cursor:
                     cursor.execute(SET_LOCK_TIMEOUT)
-                return import_spans_bulk_added_ids(span_ids=chunk, **import_kwargs)
+                return list(
+                    import_spans_bulk_added_ids(span_ids=chunk, **import_kwargs)
+                )
         except ValueError as exc:
             if attempt or exc.args != (SPANS_UNAVAILABLE,):
                 raise
@@ -202,13 +214,14 @@ def _import_chunk(project, chunk, vanished: set[str], **import_kwargs) -> list[s
 
 def _validation_error(exc: Exception) -> bool:
     """A refusal the route answers with a 400 and its message, as the view does."""
-    from tracer.views.dataset import _BULK_VALIDATION_MESSAGES
+    import tracer.views.dataset as _dataset_views
 
+    bulk_validation_messages = getattr(_dataset_views, "_BULK_VALIDATION_MESSAGES", ())
     if not isinstance(exc, ValueError) or len(exc.args) != 1:
         return False
     message = exc.args[0]
     return isinstance(message, str) and (
-        message in _BULK_VALIDATION_MESSAGES or message in PUBLIC_MESSAGES
+        message in bulk_validation_messages or message in PUBLIC_MESSAGES
     )
 
 
@@ -330,7 +343,12 @@ def add_dataset_items(
 
 
 def _outcome(requested, spans_by_id, added_spans, failed_spans, vanished) -> dict:
-    outcome = {"added": [], "unchanged": [], "not_found": [], "failed": []}
+    outcome: dict[str, list[str]] = {
+        "added": [],
+        "unchanged": [],
+        "not_found": [],
+        "failed": [],
+    }
     for raw in requested:
         spans = [span for span in spans_by_id.get(raw, ()) if span not in vanished]
         if not spans:

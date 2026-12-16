@@ -1,6 +1,7 @@
 """Callers of get_file_from_s3 scope knowledge base lookups to the caller's org."""
 
 import uuid
+from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -20,6 +21,7 @@ from model_hub.models.choices import OwnerChoices
 from model_hub.models.develop_dataset import KnowledgeBaseFile
 from model_hub.models.evals_metric import EvalTemplate
 from tfc.middleware.workspace_context import clear_workspace_context
+from tfc.settings.settings import UPLOAD_BUCKET_NAME
 
 pytestmark = pytest.mark.django_db
 
@@ -96,7 +98,7 @@ def test_deterministic_agent_blocks_foreign_org_kb_in_config_and_inputs(org_kbs)
     foreign_client = _storage_client_for(org_kbs.kb_b.id)
     with (
         patch("tfc.utils.storage.get_storage_client", return_value=foreign_client),
-        patch("tfc.utils.storage.get_object_url", return_value=foreign_url),
+        patch("tfc.utils.storage.get_presigned_object_url", return_value=foreign_url),
     ):
         agent = DeterministicAgent(
             model_name="turing_large",
@@ -119,7 +121,7 @@ def test_deterministic_agent_blocks_foreign_org_kb_in_config_and_inputs(org_kbs)
     own_client = _storage_client_for(org_kbs.kb_a.id)
     with (
         patch("tfc.utils.storage.get_storage_client", return_value=own_client),
-        patch("tfc.utils.storage.get_object_url", return_value=own_url),
+        patch("tfc.utils.storage.get_presigned_object_url", return_value=own_url),
     ):
         unscoped = DeterministicAgent(
             model_name="turing_large",
@@ -139,6 +141,55 @@ def test_deterministic_agent_blocks_foreign_org_kb_in_config_and_inputs(org_kbs)
     assert len(blocks) == 1
     assert blocks[0]["file"]["file_id"] == own_url
     own_client.list_objects.assert_called_once()
+
+
+def test_deterministic_agent_hands_models_signed_kb_urls_once_per_file(org_kbs):
+    kb_id = str(org_kbs.kb_a.id)
+    key = f"knowledge-base/{kb_id}/notes.txt"
+    client = Mock()
+    client.bucket_exists.return_value = True
+    client.list_objects.return_value = [SimpleNamespace(object_name=key)]
+
+    # Every signing returns a different URL that carries no file extension, so
+    # the block's identity and format can only come from the object key.
+    signed_urls = []
+
+    def sign(bucket_name, object_key, *, expires):
+        url = f"https://storage.test/signed/{len(signed_urls)}?X-Amz-Signature=s"
+        signed_urls.append(url)
+        return url
+
+    with (
+        patch("tfc.utils.storage.get_storage_client", return_value=client),
+        patch(
+            "tfc.utils.storage.get_presigned_object_url", side_effect=sign
+        ) as presign,
+        patch("tfc.utils.storage.get_object_url") as plain_url,
+    ):
+        agent = DeterministicAgent(
+            model_name="turing_large",
+            knowledge_base_id=kb_id,
+            organization_id=str(org_kbs.org_a.id),
+            workspace_id=str(org_kbs.ws_a.id),
+        )
+        # The same KB is both a variable and the evaluator-level KB, so its
+        # file is listed twice.
+        content, _ = agent._get_prompt(
+            {
+                "inputs": [kb_id],
+                "input_type": ["knowledge_base"],
+                "rule_prompt": "Check {{variable_1}}",
+            }
+        )
+
+    assert client.list_objects.call_count == 2
+    presign.assert_any_call(UPLOAD_BUCKET_NAME, key, expires=timedelta(hours=1))
+    plain_url.assert_not_called()
+
+    file_blocks = [block for block in content if block.get("type") == "file"]
+    assert len(file_blocks) == 1
+    assert file_blocks[0]["file"]["file_id"] in signed_urls
+    assert file_blocks[0]["file"]["format"] == "text/plain"
 
 
 def test_deterministic_evaluator_propagates_org_scope_from_engine(org_kbs):
@@ -171,7 +222,7 @@ def test_deterministic_evaluator_propagates_org_scope_from_engine(org_kbs):
             patch.object(LLM, "_init_client"),
             patch.object(DeterministicAgent, "_call_llm", fake_call_llm),
             patch("tfc.utils.storage.get_storage_client", return_value=client),
-            patch("tfc.utils.storage.get_object_url", return_value=url),
+            patch("tfc.utils.storage.get_presigned_object_url", return_value=url),
         ):
             evaluator, _ = create_eval_instance(
                 DeterministicEvaluator,

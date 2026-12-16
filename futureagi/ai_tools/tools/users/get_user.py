@@ -59,7 +59,14 @@ class GetUserTool(BaseTool):
         if (
             inviter is None
             and user.organization_id == org.id
+            and user.invited_by_id is not None
             and org.created_at <= user.created_at
+            and not OrganizationMembership.all_objects.filter(
+                user=user,
+                invited_by_id=user.invited_by_id,
+            )
+            .exclude(organization=org)
+            .exists()
         ):
             inviter = user.invited_by
         if (
@@ -89,31 +96,34 @@ class GetUserTool(BaseTool):
 
         content = section("User Profile", info)
 
-        # Workspace memberships. A workspace row counts only for a member of the
-        # organization, as in User.get_membership_level.
+        # Workspace memberships, read only from the caller's organization. A
+        # workspace row counts only for a member of the organization, as in
+        # User.get_membership_level.
         ws_memberships = WorkspaceMembership.no_workspace_objects.filter(
-            user=user, is_active=True, user_id__in=org_member_ids
+            user=user,
+            is_active=True,
+            workspace__organization=context.organization,
+            user_id__in=org_member_ids,
         ).select_related("workspace")
 
         ws_rows = []
         ws_data = []
         for wm in ws_memberships:
-            if wm.workspace.organization == context.organization:
-                ws_rows.append(
-                    [
-                        f"`{str(wm.workspace.id)}`",
-                        wm.workspace.name,
-                        wm.role or "—",
-                        format_datetime(wm.created_at),
-                    ]
-                )
-                ws_data.append(
-                    {
-                        "workspace_id": str(wm.workspace.id),
-                        "workspace_name": wm.workspace.name,
-                        "role": wm.role,
-                    }
-                )
+            ws_rows.append(
+                [
+                    f"`{str(wm.workspace.id)}`",
+                    wm.workspace.name,
+                    wm.role or "—",
+                    format_datetime(wm.created_at),
+                ]
+            )
+            ws_data.append(
+                {
+                    "workspace_id": str(wm.workspace.id),
+                    "workspace_name": wm.workspace.name,
+                    "role": wm.role,
+                }
+            )
 
         if ws_rows:
             ws_table = markdown_table(["ID", "Workspace", "Role", "Joined"], ws_rows)

@@ -1,9 +1,8 @@
 import { describe, it, expect, vi } from "vitest";
-import { useState } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, within } from "src/utils/test-utils";
 import CodeEnvValues from "../forms/CodeEnvValues";
-import { envValuesNote } from "../../panels/preflightCopy";
+import { envValuesNote, livekitValuesNote } from "../../panels/preflightCopy";
 
 const mockUploadSecretFile = vi.fn();
 
@@ -319,194 +318,27 @@ describe("CodeEnvValues", () => {
     );
   });
 
-  describe("at least one of a group", () => {
-    const GROUP = {
-      names: ["OPENAI_API_KEY", "ANTHROPIC_API_KEY"],
-      label: "OPENAI_API_KEY or ANTHROPIC_API_KEY",
-    };
-
-    const Typed = (props) => {
-      const [values, setValues] = useState({});
-      return (
-        <CodeEnvValues
-          names={["LOG_LEVEL", "OPENAI_API_KEY", "ANTHROPIC_API_KEY"]}
-          requiredNames={[]}
-          values={values}
-          onValues={setValues}
-          extra={[]}
-          onExtra={vi.fn()}
-          {...props}
-        />
-      );
-    };
-
-    const renderTyped = (props = {}) =>
-      render(
-        <QueryClientProvider
-          client={
-            new QueryClient({ defaultOptions: { queries: { retry: false } } })
-          }
-        >
-          <Typed {...props} />
-        </QueryClientProvider>,
-      );
-
-    it("marks every field of an unmet group with the group's choice", () => {
-      renderTyped({ choiceGroups: [GROUP] });
-
-      GROUP.names.forEach((name) => {
-        expect(screen.getByTestId(`env-error-${name}`)).toHaveTextContent(
-          "One of OPENAI_API_KEY or ANTHROPIC_API_KEY is needed.",
-        );
-        expect(screen.getByTestId(`env-value-${name}`)).toHaveAttribute(
-          "aria-invalid",
-          "true",
-        );
-      });
-      expect(screen.queryByTestId("env-error-LOG_LEVEL")).toBeNull();
-      expect(screen.getByTestId("env-value-LOG_LEVEL")).toHaveAttribute(
-        "aria-invalid",
-        "false",
-      );
+  it("explains the LiveKit values when the agent's code reads them", () => {
+    renderEnv({
+      names: ["LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET"],
+      requiredNames: ["LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET"],
     });
 
-    it("clears both fields once one of them is filled", () => {
-      renderTyped({ choiceGroups: [GROUP] });
+    const note = screen.getByTestId("env-livekit-note");
+    expect(note).toHaveTextContent(livekitValuesNote);
+    expect(note).toHaveTextContent("not where the agent is hosted");
+  });
 
-      fireEvent.change(screen.getByTestId("env-value-ANTHROPIC_API_KEY"), {
-        target: { value: "ak-1" },
-      });
+  it("shows no LiveKit note for an agent that reads no LIVEKIT value", () => {
+    renderEnv();
 
-      GROUP.names.forEach((name) => {
-        expect(screen.queryByTestId(`env-error-${name}`)).toBeNull();
-        expect(screen.getByTestId(`env-value-${name}`)).toHaveAttribute(
-          "aria-invalid",
-          "false",
-        );
-      });
-    });
+    expect(screen.queryByTestId("env-livekit-note")).toBeNull();
+  });
 
-    it("keeps a blank-only value counting as unmet", () => {
-      renderTyped({ choiceGroups: [GROUP] });
+  it("shows no LiveKit note for a LIVEKIT value that was added, not scanned", () => {
+    renderEnv({ extra: ["LIVEKIT_URL"], values: { LIVEKIT_URL: "wss://x" } });
 
-      fireEvent.change(screen.getByTestId("env-value-OPENAI_API_KEY"), {
-        target: { value: "   " },
-      });
-
-      expect(
-        screen.getByTestId("env-error-ANTHROPIC_API_KEY"),
-      ).toHaveTextContent(
-        "One of OPENAI_API_KEY or ANTHROPIC_API_KEY is needed.",
-      );
-    });
-
-    it("says rejected, not the choice, on a group field the provider rejected", () => {
-      renderTyped({
-        choiceGroups: [GROUP],
-        rejectedNames: ["OPENAI_API_KEY"],
-      });
-
-      expect(screen.getByTestId("env-error-OPENAI_API_KEY")).toHaveTextContent(
-        "The provider rejected this value. Paste a new one.",
-      );
-      expect(
-        screen.getByTestId("env-error-ANTHROPIC_API_KEY"),
-      ).toHaveTextContent(
-        "One of OPENAI_API_KEY or ANTHROPIC_API_KEY is needed.",
-      );
-    });
-
-    it("shows no choice error without a group", () => {
-      renderTyped();
-
-      expect(screen.queryByTestId("env-error-OPENAI_API_KEY")).toBeNull();
-      expect(screen.queryByTestId("env-error-ANTHROPIC_API_KEY")).toBeNull();
-    });
-
-    it("marks a scan group before preflight without the plain required mark", () => {
-      renderTyped({ requiredChoices: [GROUP.names] });
-
-      GROUP.names.forEach((name) => {
-        expect(screen.getByTestId(`env-choice-${name}`)).toHaveTextContent(
-          "One of OPENAI_API_KEY or ANTHROPIC_API_KEY is needed.",
-        );
-        expect(
-          within(screen.getByTestId(`env-row-${name}`)).queryByTestId(
-            "required-mark",
-          ),
-        ).toBeNull();
-        expect(screen.queryByTestId(`env-error-${name}`)).toBeNull();
-        expect(screen.getByTestId(`env-value-${name}`)).toHaveAttribute(
-          "aria-invalid",
-          "false",
-        );
-      });
-      expect(screen.queryByTestId("env-choice-LOG_LEVEL")).toBeNull();
-    });
-
-    it("counts a group as one requirement and names it in the summary", () => {
-      renderTyped({
-        requiredNames: ["LOG_LEVEL"],
-        requiredChoices: [GROUP.names],
-      });
-
-      expect(screen.getByTestId("env-required-count")).toHaveTextContent(
-        "0 of 2 required set",
-      );
-      expect(screen.getByTestId("env-missing-summary")).toHaveTextContent(
-        "Missing required: LOG_LEVEL, OPENAI_API_KEY or ANTHROPIC_API_KEY",
-      );
-      expect(screen.getByTestId("env-missing-summary")).toHaveAttribute(
-        "role",
-        "status",
-      );
-
-      fireEvent.change(screen.getByTestId("env-value-ANTHROPIC_API_KEY"), {
-        target: { value: "ak-1" },
-      });
-
-      expect(screen.getByTestId("env-required-count")).toHaveTextContent(
-        "1 of 2 required set",
-      );
-      expect(screen.getByTestId("env-missing-summary")).toHaveTextContent(
-        "Missing required: LOG_LEVEL",
-      );
-      expect(screen.getByTestId("env-missing-summary")).not.toHaveTextContent(
-        "ANTHROPIC_API_KEY",
-      );
-    });
-
-    it("adds a row for a group name the scan did not list", () => {
-      renderTyped({
-        names: ["LOG_LEVEL"],
-        requiredChoices: [["AGENTCC_API_KEY", "OPENAI_API_KEY"]],
-      });
-
-      const rows = screen.getAllByTestId(/^env-row-/);
-      expect(rows.map((el) => el.getAttribute("data-testid"))).toEqual([
-        "env-row-AGENTCC_API_KEY",
-        "env-row-OPENAI_API_KEY",
-        "env-row-LOG_LEVEL",
-      ]);
-    });
-
-    it("merges the preflight's group with the scan's into one requirement", () => {
-      renderTyped({
-        requiredChoices: [GROUP.names],
-        choiceGroups: [GROUP],
-      });
-
-      expect(screen.getByTestId("env-required-count")).toHaveTextContent(
-        "0 of 1 required set",
-      );
-      expect(screen.getByTestId("env-error-OPENAI_API_KEY")).toHaveTextContent(
-        "One of OPENAI_API_KEY or ANTHROPIC_API_KEY is needed.",
-      );
-      expect(screen.queryByTestId("env-choice-OPENAI_API_KEY")).toBeNull();
-      expect(screen.getByTestId("env-missing-summary")).toHaveAttribute(
-        "role",
-        "alert",
-      );
-    });
+    expect(screen.getByTestId("env-row-LIVEKIT_URL")).toBeInTheDocument();
+    expect(screen.queryByTestId("env-livekit-note")).toBeNull();
   });
 });

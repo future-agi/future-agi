@@ -30,7 +30,7 @@ export function headerMenuItems(layout, columnId, opts = {}) {
       {
         id: "sortAsc",
         label: "Sort ascending",
-        icon: "mdi:sort-ascending",
+        icon: "solar:sort-from-top-to-bottom-linear",
         checked: mine && !sort.desc,
         disabled: !sortable,
         reason: why,
@@ -39,7 +39,7 @@ export function headerMenuItems(layout, columnId, opts = {}) {
       {
         id: "sortDesc",
         label: "Sort descending",
-        icon: "mdi:sort-descending",
+        icon: "solar:sort-vertical-linear",
         checked: mine && Boolean(sort.desc),
         disabled: !sortable,
         reason: why,
@@ -48,7 +48,7 @@ export function headerMenuItems(layout, columnId, opts = {}) {
       {
         id: "clearSort",
         label: "Clear sort",
-        icon: "mdi:sort-variant-remove",
+        icon: "solar:sort-vertical-linear",
         disabled: !mine,
         reason: mine ? undefined : "Not sorted by this column",
         run: () => onSort(null),
@@ -63,13 +63,13 @@ export function headerMenuItems(layout, columnId, opts = {}) {
         ? {
             id: "stopGroup",
             label: "Stop grouping",
-            icon: "mdi:format-list-bulleted",
+            icon: "solar:list-linear",
             run: () => onGroup(null),
           }
         : {
             id: "groupBy",
             label: `Group by ${col.label}`,
-            icon: "mdi:format-list-group",
+            icon: "solar:checklist-linear",
             run: () => onGroup(columnId),
           },
       { divider: true },
@@ -82,7 +82,7 @@ export function headerMenuItems(layout, columnId, opts = {}) {
     {
       id: "freeze",
       label: pinned ? "Unfreeze column" : "Freeze column",
-      icon: pinned ? "mdi:pin-off-outline" : "mdi:pin-outline",
+      icon: pinned ? "solar:pin-linear" : "solar:pin-linear",
       disabled: !col.pinnable,
       reason: col.pinnable ? undefined : `${col.label} can't be frozen`,
       run: () => layout.pin(columnId, pinned ? null : "left"),
@@ -93,7 +93,7 @@ export function headerMenuItems(layout, columnId, opts = {}) {
           {
             id: "freezeThrough",
             label: "Freeze up to here",
-            icon: "mdi:table-column-plus-before",
+            icon: "solar:columns-2-linear",
             run: () => layout.pinThrough(columnId),
           },
         ]
@@ -101,7 +101,7 @@ export function headerMenuItems(layout, columnId, opts = {}) {
     {
       id: "moveLeft",
       label: "Move left",
-      icon: "mdi:arrow-left",
+      icon: "solar:arrow-left-linear",
       disabled: !left.ok,
       reason: left.reason,
       run: () => layout.moveBy(columnId, -1),
@@ -109,7 +109,7 @@ export function headerMenuItems(layout, columnId, opts = {}) {
     {
       id: "moveRight",
       label: "Move right",
-      icon: "mdi:arrow-right",
+      icon: "solar:arrow-right-linear",
       disabled: !right.ok,
       reason: right.reason,
       run: () => layout.moveBy(columnId, 1),
@@ -118,7 +118,7 @@ export function headerMenuItems(layout, columnId, opts = {}) {
     {
       id: "hide",
       label: "Hide column",
-      icon: "mdi:eye-off-outline",
+      icon: "solar:eye-closed-linear",
       disabled: col.locked,
       reason: col.locked ? `${col.label} is always shown` : undefined,
       run: () => layout.hide(columnId),
@@ -127,14 +127,14 @@ export function headerMenuItems(layout, columnId, opts = {}) {
     {
       id: "columns",
       label: "Columns…",
-      icon: "mdi:view-column-outline",
+      icon: "solar:columns-3-linear",
       shortcut: "columns",
       run: () => (onColumns ? onColumns() : layout.openMenu?.()),
     },
     {
       id: "resetColumns",
       label: "Reset columns",
-      icon: "mdi:restore",
+      icon: "solar:restart-linear",
       disabled: layout.isDefault,
       reason: layout.isDefault ? "Columns are already the default" : undefined,
       run: () => layout.reset(),

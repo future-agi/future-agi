@@ -95,7 +95,7 @@ def _purge_media_of_a_redacting_project(sender, instance, **kwargs):
 
         try:
             purge_observe_media.delay(project_id)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - best-effort async purge enqueue on commit; never fail model save
             logger.warning(
                 "media_purge_enqueue_failed",
                 project_id=project_id,

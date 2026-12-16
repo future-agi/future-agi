@@ -23,8 +23,30 @@ type Caller struct {
 	principal  context.Context
 	remoteAddr string
 	forwarded  http.Header
+	kind       string
 }
 type callerKey struct{}
+
+// How a batch's caller submitted it, as Meta.CallerKind records it. A batch
+// whose record has no kind was stored by an older gateway and is never run.
+const (
+	callerKindAPIKey    = "api_key"
+	callerKindDelegated = "delegated"
+	callerKindInternal  = "internal"
+)
+
+// storedKind is the CallerKind a batch submitted by c is recorded with:
+// internal for a batch with no principal (an internal job, which runs with
+// none), and delegated for any principal not built by CallerForAPIKey.
+func (c Caller) storedKind() string {
+	if c.principal == nil {
+		return callerKindInternal
+	}
+	if c.kind == "" {
+		return callerKindDelegated
+	}
+	return c.kind
+}
 
 func withCaller(ctx context.Context, c Caller) context.Context {
 	if c.principal != nil {
@@ -56,7 +78,7 @@ func (p *Processor) CallerFor(r *http.Request) (Caller, *models.APIError) {
 		err.Code = "service_envelope_rejected"
 		return Caller{}, err
 	}
-	c := Caller{KeyID: key.ID, OrgID: claims.Org, principal: auth.WithDelegationFrom(context.Background(), r.Context()), remoteAddr: r.RemoteAddr}
+	c := Caller{KeyID: key.ID, OrgID: claims.Org, principal: auth.WithDelegationFrom(context.Background(), r.Context()), remoteAddr: r.RemoteAddr, kind: callerKindDelegated}
 	for _, h := range forwardedHeaders {
 		if v := r.Header.Values(h); len(v) > 0 {
 			if c.forwarded == nil {
@@ -77,6 +99,7 @@ func CallerForAPIKey(r *http.Request, keyID, orgID string) Caller {
 		OrgID:      orgID,
 		principal:  auth.WithBatchKeyPrincipal(context.Background(), keyID, orgID),
 		remoteAddr: r.RemoteAddr,
+		kind:       callerKindAPIKey,
 	}
 	for _, h := range forwardedHeaders {
 		if v := r.Header.Values(h); len(v) > 0 {

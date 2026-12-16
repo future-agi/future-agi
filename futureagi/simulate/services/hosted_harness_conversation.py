@@ -314,9 +314,17 @@ def _past_give_up(
 ) -> bool:
     """Whether the oldest command has waited too long. A chat process that polled after
     it was queued was still working on it, so the wait counts from its last poll."""
+    from simulate.models import SandboxSlot
     from simulate.services.harness_versioning.rebuild import waiting_since
+    from simulate.services.sandbox_admission import has_fresh_waiting_slot
 
     since = waiting_since(conversation, oldest)
+    if now - since > timedelta(seconds=RUNTIME_GIVE_UP_CAP_SECONDS):
+        return True
+    if has_fresh_waiting_slot(
+        SandboxSlot.Kind.CHAT, owner_id=str(conversation.id), now=now
+    ):
+        return False
     # Only the process's own polls make a lease active; a start sets it to starting.
     last_poll = (
         lease.heartbeat_at
@@ -325,9 +333,7 @@ def _past_give_up(
         and lease.heartbeat_at is not None
         else since
     )
-    return now - since > timedelta(seconds=RUNTIME_GIVE_UP_CAP_SECONDS) or (
-        now - max(since, last_poll) > timedelta(seconds=RUNTIME_GIVE_UP_SECONDS)
-    )
+    return now - max(since, last_poll) > timedelta(seconds=RUNTIME_GIVE_UP_SECONDS)
 
 
 def recover_stalled_conversations(
@@ -2878,6 +2884,7 @@ def start_conversation_run(
     from simulate.services.harness_usage import require_harness_call_usage
     from simulate.services.harness_versioning.rebuild import turn_command
     from simulate.services.hosted_harness import create_selected_harness_run
+    from simulate.services.hosted_harness_ingress import public_base_url
     from simulate.temporal.client import start_hosted_harness_gateway_workflow
 
     refuse_run(turn_command(conversation))
@@ -2900,6 +2907,7 @@ def start_conversation_run(
             status_code=400,
         )
     require_harness_call_usage(environment)
+    endpoint_base_url = public_base_url()
     child, created = create_selected_harness_run(
         environment,
         scenario_keys=[rows[number] for number in wanted],
@@ -2913,7 +2921,7 @@ def start_conversation_run(
         retry = child.payload["retry"]
         start_hosted_harness_gateway_workflow(
             str(child.id),
-            str(getattr(settings, "HARNESS_PUBLIC_BASE_URL", "") or "").rstrip("/"),
+            endpoint_base_url,
             retry["max_infrastructure_attempts"],
             retry["initial_backoff_seconds"],
             retry["max_backoff_seconds"],

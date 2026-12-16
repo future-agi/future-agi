@@ -30,10 +30,17 @@ def _get_setting(name: str, default: str = "") -> str:
 
 
 def _deployment_mode() -> str:
-    if _get_setting("AGENTCC_INTERNAL_API_KEY"):
-        return "cloud"
+    try:
+        from ee.usage.deployment import DeploymentMode
+
+        if DeploymentMode.is_cloud():
+            return "cloud"
+    except Exception:  # noqa: BLE001 - Django settings may be unconfigured in standalone probes
+        logger.warning("deployment_mode_check_failed", exc_info=True)
     if _get_setting("EE_LICENSE_KEY"):
         return "ee"
+    if _get_setting("AGENTCC_INTERNAL_API_KEY"):
+        return "cloud"
     return "oss"
 
 
@@ -194,7 +201,7 @@ def get_gateway_client(force_new: bool = False):
         return None
 
     try:
-        from openai import DefaultHttpxClient, OpenAI
+        from openai import OpenAI
 
         # Cloud keeps its internal key and SDK default HTTP options; a
         # self-hosted client re-checks the license key before every SDK
@@ -208,6 +215,8 @@ def get_gateway_client(force_new: bool = False):
                 "http_client": _license_bound_http_client(is_async=False),
             }
         elif mark_hook is not None:
+            from openai import DefaultHttpxClient
+
             license_bound = {
                 "api_key": api_key,
                 "http_client": DefaultHttpxClient(event_hooks={"request": [mark_hook]}),
@@ -338,14 +347,9 @@ def _call_litellm(
     **kwargs,
 ) -> str | None:
     try:
-        try:
-            from model_hub.utils.model_endpoints import guarded_completion
-        except ImportError:
-            import litellm
+        import litellm
 
-            guarded_completion = litellm.completion
-
-        response = guarded_completion(
+        response = litellm.completion(
             model=model,
             messages=messages,
             temperature=temperature,
@@ -356,16 +360,6 @@ def _call_litellm(
         )
         return response.choices[0].message.content
     except Exception as exc:
-        try:
-            from model_hub.utils.model_endpoints import (
-                ModelConfigurationRefused,
-                is_endpoint_error,
-            )
-
-            if is_endpoint_error(exc) or isinstance(exc, ModelConfigurationRefused):
-                raise
-        except ImportError:
-            pass
         logger.exception("litellm_fallback_failed", model=model, error=str(exc))
         return None
 
@@ -468,14 +462,9 @@ async def acall_llm(
             logger.warning("async_gateway_call_failed", model=model, error=str(exc))
 
     try:
-        try:
-            from model_hub.utils.model_endpoints import guarded_acompletion
-        except ImportError:
-            import litellm
+        import litellm
 
-            guarded_acompletion = litellm.acompletion
-
-        response = await guarded_acompletion(
+        response = await litellm.acompletion(
             model=model,
             messages=messages,
             temperature=temperature,
@@ -486,16 +475,6 @@ async def acall_llm(
         )
         return response.choices[0].message.content
     except Exception as exc:
-        try:
-            from model_hub.utils.model_endpoints import (
-                ModelConfigurationRefused,
-                is_endpoint_error,
-            )
-
-            if is_endpoint_error(exc) or isinstance(exc, ModelConfigurationRefused):
-                raise
-        except ImportError:
-            pass
         logger.exception("litellm_async_fallback_failed", model=model, error=str(exc))
         return None
 
