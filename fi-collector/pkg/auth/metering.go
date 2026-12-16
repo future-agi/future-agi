@@ -31,10 +31,11 @@ var checkQuota = redis.NewScript(checkQuotaLua)
 var freeTierAllowances = map[string]int64{
 	"tracing_events": 50_000,
 	"storage":        50 * 1024 * 1024 * 1024,
-	// Developer 1 GB/month Observe ingest cap, in bytes. The counter is
-	// usage:{org}:observe_ingest_bytes:{period}, kept apart from the GB-valued
-	// usage:{org}:observe_ingest_gb:{period} key the billing consumer writes.
-	"observe_ingest_bytes": 1_000_000_000,
+	// Developer 1 GB/month Observe ingest cap, in bytes. Its counter is
+	// ObserveIngestKey, kept apart from the GB-valued
+	// usage:{org}:observe_ingest_gb:{period} key the billing consumer writes;
+	// pause flags stay on the billed observe_ingest_gb dimension.
+	"observe_ingest_gb": 1_000_000_000,
 }
 
 var hardCapPlans = map[string]bool{
@@ -45,7 +46,7 @@ var hardCapPlans = map[string]bool{
 var eventTypeToDimension = map[string]string{
 	"tracing_event":        "tracing_events",
 	"observe_add":          "storage",
-	"observe_ingest_bytes": "observe_ingest_bytes",
+	"observe_ingest_bytes": "observe_ingest_gb",
 	"observe_ingest_gb":    "observe_ingest_gb",
 }
 
@@ -121,8 +122,11 @@ func (m *Metering) CheckUsage(ctx context.Context, orgID, eventType string, amou
 	if hardCapPlans[plan] {
 		allowance, hasAllowance := freeTierAllowances[dimension]
 		if hasAllowance && allowance >= 0 {
-			period := time.Now().UTC().Format("2006-01")
-			usageKey := fmt.Sprintf("usage:%s:%s:%s", orgID, dimension, period)
+			now := time.Now().UTC()
+			usageKey := fmt.Sprintf("usage:%s:%s:%s", orgID, dimension, now.Format("2006-01"))
+			if dimension == "observe_ingest_gb" {
+				usageKey = ObserveIngestKey(orgID, now)
+			}
 
 			quotaCtx, cancel := context.WithTimeout(ctx, redisRequestTimeout)
 			result, err := checkQuota.Run(quotaCtx, m.rdb, []string{usageKey},
@@ -216,11 +220,11 @@ func (m *Metering) CheckIngestPayload(ctx context.Context, orgID string, tracing
 }
 
 // CheckIngestBytes enforces the Developer 1 GB/month byte-based admission cap
-// against usage:{org}:observe_ingest_bytes:{period} (and total_spend / dimension
-// budget pause flags) for both storage and events tracing modes.
+// against the ObserveIngestKey byte counter (and the observe_ingest_gb and
+// total_spend budget pause flags) for both storage and events tracing modes.
 func (m *Metering) CheckIngestBytes(ctx context.Context, orgID string, payloadBytes int64) CheckResult {
 	if payloadBytes <= 0 {
-		return CheckResult{Allowed: true, Dimension: "observe_ingest_bytes"}
+		return CheckResult{Allowed: true, Dimension: "observe_ingest_gb"}
 	}
 	return m.CheckUsage(ctx, orgID, "observe_ingest_bytes", payloadBytes)
 }

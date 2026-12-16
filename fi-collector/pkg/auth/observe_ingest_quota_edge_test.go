@@ -74,7 +74,7 @@ func TestCheckIngestBytesMixedBatchSizesCrossAllowanceExactly(t *testing.T) {
 	}
 	for _, n := range []int64{1, 512, 1 << 20} {
 		res := m.CheckIngestBytes(ctx, orgID, n)
-		if res.Allowed || res.ErrorCode != "FREE_TIER_LIMIT" || res.Dimension != "observe_ingest_bytes" {
+		if res.Allowed || res.ErrorCode != "FREE_TIER_LIMIT" || res.Dimension != "observe_ingest_gb" {
 			t.Fatalf("batch of %d bytes at the allowance must be refused, got %+v", n, res)
 		}
 	}
@@ -114,21 +114,21 @@ func TestCheckUsageExplicitZeroAllowanceRefusesAndUnsetDoesNotCap(t *testing.T) 
 	_, _, m := newEdgeMetering(t, orgID, "free")
 	ctx := context.Background()
 
-	orig := freeTierAllowances["observe_ingest_bytes"]
-	t.Cleanup(func() { freeTierAllowances["observe_ingest_bytes"] = orig })
+	orig := freeTierAllowances["observe_ingest_gb"]
+	t.Cleanup(func() { freeTierAllowances["observe_ingest_gb"] = orig })
 
-	freeTierAllowances["observe_ingest_bytes"] = 0
+	freeTierAllowances["observe_ingest_gb"] = 0
 	res := m.CheckIngestBytes(ctx, orgID, 1)
 	if res.Allowed || res.ErrorCode != "FREE_TIER_LIMIT" {
 		t.Fatalf("explicit 0 allowance must refuse, got %+v", res)
 	}
 
-	delete(freeTierAllowances, "observe_ingest_bytes")
+	delete(freeTierAllowances, "observe_ingest_gb")
 	if res := m.CheckIngestBytes(ctx, orgID, 1<<40); !res.Allowed {
 		t.Fatalf("an unset allowance must not cap, got %+v", res)
 	}
 
-	freeTierAllowances["observe_ingest_bytes"] = -1
+	freeTierAllowances["observe_ingest_gb"] = -1
 	if res := m.CheckIngestBytes(ctx, orgID, 1<<40); !res.Allowed {
 		t.Fatalf("a negative (unlimited) allowance must not cap, got %+v", res)
 	}

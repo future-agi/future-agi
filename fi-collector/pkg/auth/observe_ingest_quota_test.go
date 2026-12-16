@@ -42,7 +42,7 @@ func TestDeveloperObserveIngestByteCapAndCounterAcrossModes(t *testing.T) {
 
 			// 1 byte over 1 GB (999,999,500 + 501) is refused with FREE_TIER_LIMIT.
 			res := m.CheckIngestBytes(ctx, orgID, 501)
-			if res.Allowed || res.ErrorCode != "FREE_TIER_LIMIT" || res.Dimension != "observe_ingest_bytes" {
+			if res.Allowed || res.ErrorCode != "FREE_TIER_LIMIT" || res.Dimension != "observe_ingest_gb" {
 				t.Fatalf("plan=%s over 1GB must be refused with FREE_TIER_LIMIT, got %+v", plan, res)
 			}
 
@@ -184,5 +184,10 @@ func TestObserveIngestByteCounterIsSeparateFromBilledGBKey(t *testing.T) {
 	}
 	if res := m.CheckIngestBytes(context.Background(), orgID, 1024); !res.Allowed {
 		t.Fatalf("byte check under the cap must be allowed, got %+v", res)
+	}
+	// A pause budget on the billed dimension still stops ingest.
+	_ = mr.Set("pause:"+orgID+":observe_ingest_gb", "1")
+	if res := m.CheckIngestBytes(context.Background(), orgID, 1024); res.Allowed || res.ErrorCode != "BUDGET_PAUSED" {
+		t.Fatalf("observe_ingest_gb pause must refuse, got %+v", res)
 	}
 }
