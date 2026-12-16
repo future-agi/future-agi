@@ -76,7 +76,8 @@ describe("a citation chip in the hub", () => {
   it("names the cited session by its ID on hover", () => {
     renderCited();
     fireEvent.focus(screen.getByRole("button", { name: "Open example 1" }));
-    const card = screen.getByRole("tooltip");
+    // The popper and the card inside it are both tooltips.
+    const [card] = screen.getAllByRole("tooltip");
     expect(within(card).getByText("sess-001")).toBeInTheDocument();
     expect(
       within(card).getByText("Quote number 1", { exact: false }),
@@ -89,7 +90,7 @@ describe("a citation chip in the hub", () => {
   it("keeps the Observe card as it was", () => {
     renderCited({ hub: false });
     fireEvent.focus(screen.getByRole("button", { name: "Open example 1" }));
-    const card = screen.getByRole("tooltip");
+    const [card] = screen.getAllByRole("tooltip");
     expect(within(card).queryByText("sess-001")).toBeNull();
     expect(
       within(card).getByText("Click to open the example"),
