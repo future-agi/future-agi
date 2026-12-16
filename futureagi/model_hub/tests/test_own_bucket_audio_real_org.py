@@ -119,6 +119,8 @@ def real_org_audio_env(monkeypatch):
     monkeypatch.delenv("S3_ENDPOINT", raising=False)
     monkeypatch.setenv("S3_ENDPOINT_URL", STORAGE_BASE)
     monkeypatch.setenv("MINIO_URL", "http://localhost:9005")
+    monkeypatch.setenv("FALCON_MULTIMODAL_PROVIDER", "openai")
+    monkeypatch.setenv("FALCON_MULTIMODAL_MODEL", "gpt-4o")
     monkeypatch.setattr("tfc.settings.settings.MINIO_URL", "http://localhost:9005")
     monkeypatch.setattr("tfc.ee_gating.check_ee_feature", lambda *a, **k: None)
     monkeypatch.setattr("tfc.capabilities.service.is_configured", lambda: False)
@@ -272,7 +274,7 @@ def real_org_audio_env(monkeypatch):
 
     resource_logs = []
 
-    def fake_resource_log(organization, resource_type, count=1, workspace=None):
+    def fake_resource_log(organization, *_args, workspace=None, **_kwargs):
         resource_logs.append({"org": organization, "workspace": workspace})
         return SimpleNamespace(
             id=uuid.uuid4(),
@@ -282,14 +284,7 @@ def real_org_audio_env(monkeypatch):
 
     api_logs = []
 
-    def fake_api_log(
-        organization,
-        api_call_type,
-        config=None,
-        source=None,
-        source_id=None,
-        workspace=None,
-    ):
+    def fake_api_log(organization, *_args, workspace=None, **_kwargs):
         api_logs.append({"org": organization, "workspace": workspace})
         return SimpleNamespace(
             id=uuid.uuid4(),
