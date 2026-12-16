@@ -2519,9 +2519,7 @@ export const endpoints = {
     mcpToolCalls: apiPath("/agentcc/mcp/tool-calls/"),
     mcpToolCallsExport: apiPath("/agentcc/mcp/tool-calls/export/"),
     siemDestinations: apiPath("/agentcc/siem/destinations/"),
-    siemTestConnection: apiPath(
-      "/agentcc/siem/destinations/test-connection/",
-    ),
+    siemTestConnection: apiPath("/agentcc/siem/destinations/test-connection/"),
     siemDestination: (id) =>
       apiPath("/agentcc/siem/destinations/{id}/", { id }),
     siemDeliveries: apiPath("/agentcc/siem/deliveries/"),
@@ -2551,9 +2549,7 @@ export const endpoints = {
         entry_id: entryId,
       }),
     connectorCatalog: apiPath("/agentcc/connectors/catalog/"),
-    connectorOAuthClients: apiPath(
-      "/agentcc/connectors/oauth-clients/",
-    ),
+    connectorOAuthClients: apiPath("/agentcc/connectors/oauth-clients/"),
     connectorOAuthClient: (credentialId) =>
       apiPath("/agentcc/connectors/oauth-clients/{credential_id}/", {
         credential_id: credentialId,
