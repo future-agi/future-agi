@@ -53,3 +53,13 @@ description = "Synthetic ABA-invalid test wire fixture (000000001 / 000000000001
 regexes = [
     '''(?i)Routing:\s*000000001[\s\S]{0,80}Account:\s*000000000001''',
 ]
+
+# Extends the default generic-api-key rule with one path-scoped allowlist.
+[[rules]]
+id = "generic-api-key"
+
+[[rules.allowlists]]
+description = "Fixed test credentials for the fake S3 storage in the e2e stack"
+paths = [
+    '''^e2e/stack/docker-compose\.e2e\.yml$''',
+]
