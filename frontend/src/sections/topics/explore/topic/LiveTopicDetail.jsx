@@ -1318,7 +1318,8 @@ function ScopedTopic({ cohort, filters, start, end }) {
         silent={data.story === "silent"}
       />
     ),
-    map: (
+    // The map reads through the query client, as the page's other reads.
+    map: client && (
       <TopicMap
         projectId={projectId}
         lens={lens}
