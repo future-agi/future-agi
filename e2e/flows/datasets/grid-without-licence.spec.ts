@@ -34,10 +34,10 @@ const AG_GRID_MESSAGE = /AG Grid|ag-grid\.com|License Key|For Trial Use Only/i;
 const WATERMARK_WINDOW_MS = 6_000;
 const WATERMARK_SAMPLE_MS = 250;
 
-test('DATA-E2E-006: a dataset grid on a keyless install shows no AG Grid trial watermark or licence messages', {
+test('DATA-E2E-007: a dataset grid on a keyless install shows no AG Grid trial watermark or licence messages', {
   tag: ['@flow'],
   annotation: flowAnnotation({
-    id: 'DATA-E2E-006', area: 'datasets',
+    id: 'DATA-E2E-007', area: 'datasets',
     userGoal: 'A self-hosted customer without an AG Grid licence opens a dataset and works in its table without a trial watermark or licence errors',
     steps: ['sign in through the sign-in page',
       'click Dataset in the sidebar, then Add dataset and Upload a file (JSON, CSV)',
