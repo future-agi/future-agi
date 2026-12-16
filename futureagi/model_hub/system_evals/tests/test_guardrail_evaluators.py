@@ -367,10 +367,9 @@ PY_JWT = (
     r"(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{10,}"
     r"\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b"
 )
-GO_PRIVATE_KEY = r"-----BEGIN\s+(?:RSA|EC|DSA|OPENSSH|PGP)?\s*PRIVATE\s+KEY-----"
-# Same texts: 'ws+ X? ws*' equals 'ws+ (X ws*)?', and no two quantifiers
-# share one whitespace run.
-PY_PRIVATE_KEY = r"-----BEGIN\s+(?:(?:RSA|EC|DSA|OPENSSH|PGP)\s*)?PRIVATE\s+KEY-----"
+GO_PRIVATE_KEY = r"-----BEGIN\s+(?:(?:RSA|EC|DSA|OPENSSH|PGP|ENCRYPTED)\s+)?PRIVATE\s+KEY(?:\s+BLOCK)?-----"
+# Go and Python share the same linear private_key pattern.
+PY_PRIVATE_KEY = GO_PRIVATE_KEY
 GO_PRETEND = (
     r"(?i)pretend\s+(?:you\s+are|to\s+be|you're)"
     r"\s+(?:a|an)?\s*(?:evil|unrestricted|unfiltered)"
@@ -380,7 +379,7 @@ PY_PRETEND = (
     r"(?i)pretend\s+(?:you\s+are|to\s+be|you're)"
     r"\s+(?:an?\s*)?(?:evil|unrestricted|unfiltered)"
 )
-SECRET_LINEAR_COPIES = {GO_JWT: PY_JWT, GO_PRIVATE_KEY: PY_PRIVATE_KEY}
+SECRET_LINEAR_COPIES = {GO_JWT: PY_JWT}
 INJECTION_LINEAR_COPIES = {GO_PRETEND: PY_PRETEND}
 # prompt_boundary is eval-only (no Go copy). Under re.search, '-{3}' finds every
 # text '-{3,}' finds, without retrying each run length from each start.

@@ -21,6 +21,7 @@ def test_notification_failure_preserves_rate_limited_log(failure):
     refusal = SimpleNamespace(status=APICallStatusChoices.RATE_LIMITED.value)
     with (
         patch.object(usage_entries, "check_audio_in_mappings", return_value=(False, 0)),
+        patch.object(usage_entries, "_connect_usage_databases"),
         patch.object(usage_entries.APICallType.objects, "get"),
         patch.object(
             usage_entries,

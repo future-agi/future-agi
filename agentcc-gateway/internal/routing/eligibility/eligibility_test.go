@@ -118,9 +118,14 @@ func checkCases() []checkCase {
 			in.Key.AllowedProviders = "anthropic"
 			return in
 		}(), wantCode: CodeKeyProviderDenied},
-		{name: "internal key is exempt from allowed_providers", in: func() Input {
+		{name: "internal key with allowed_providers excludes the provider", in: func() Input {
 			in := byokIn(nil)
 			in.Key.AllowedProviders, in.Key.Internal = "anthropic", true
+			return in
+		}(), wantCode: CodeKeyProviderDenied},
+		{name: "internal key without allowed_providers is allowed", in: func() Input {
+			in := byokIn(nil)
+			in.Key.Internal = true
 			return in
 		}()},
 		{name: "access groups refuse the model", in: func() Input {

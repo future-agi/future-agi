@@ -10,6 +10,7 @@ def test_cloud_only_error_message() -> None:
 
     assert isinstance(error, CommandError)
     assert str(error) == (
-        "analyze_billing_liability is a Cloud-only billing command and requires "
-        "the ee.cloud package from Future AGI Cloud."
+        "analyze_billing_liability is a cloud-only billing command and requires "
+        "the ee.cloud package from Future AGI Cloud (ee-billing-v2 mounted at "
+        "futureagi/ee/cloud), which is not installed in this build."
     )
