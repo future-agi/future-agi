@@ -7,6 +7,7 @@ import structlog
 
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
 from agentic_eval.core_evals.fi_utils.exceptions import UpstreamUnavailableError
+from agentic_eval.core_evals.fi_utils.token_count_helper import known_total_cost
 from evaluations.engine.refusals import (
     INPUT_TOO_LARGE_NOT_SENT,
     input_too_large_refusal,
@@ -640,7 +641,7 @@ def _run_eval(
         if billing_config is not None and should_charge:
             eval_cost = result.cost or {}
             token_usage = result.token_usage or {}
-            llm_cost = eval_cost.get("total_cost", 0)
+            llm_cost = known_total_cost(eval_cost, model=model)
             per_run_fee = billing_config.get_eval_per_run_fee()
             actual_cost = llm_cost + per_run_fee
             credits = billing_config.calculate_ai_credits(actual_cost)
@@ -1154,7 +1155,7 @@ def _run_protect(
                     except ImportError:
                         protect_model = f"protect_{eval_template.name}"
                 cost_info = calculate_total_cost(protect_model, token_usage)
-                llm_cost = cost_info.get("total_cost", 0)
+                llm_cost = cost_info.get("total_cost") or 0
                 per_run_fee = billing_config.get_eval_per_run_fee()
                 actual_cost = llm_cost + per_run_fee
                 credits = billing_config.calculate_ai_credits(actual_cost)

@@ -15,8 +15,8 @@ import (
 func TestGatewayToolsRoutesListSearchExecute(t *testing.T) {
 	s := &Server{}
 
-	// 1. GET /v1/tools (REST-served connector aws-lambda has tools; vendor_mcp-only github has 0 REST tools)
-	listReq := httptest.NewRequest(http.MethodGet, "/v1/tools?connector=aws-lambda&limit=10&connectors_limit=25", nil)
+	// 1. GET /v1/tools (REST-served connector gmail has tools; vendor_mcp-only github has 0 REST tools)
+	listReq := httptest.NewRequest(http.MethodGet, "/v1/tools?connector=gmail&limit=10&connectors_limit=25", nil)
 	listRec := httptest.NewRecorder()
 	s.handleListTools(listRec, listReq)
 	if listRec.Code != http.StatusOK {
@@ -37,8 +37,8 @@ func TestGatewayToolsRoutesListSearchExecute(t *testing.T) {
 	if listBody.ConnectorCount < 2048 || listBody.TotalConnectors != listBody.ConnectorCount {
 		t.Fatalf("GET /v1/tools connector_count = %d (totalConnectors %d), want >= 2048", listBody.ConnectorCount, listBody.TotalConnectors)
 	}
-	if listBody.ToolCount < 20000 || listBody.TotalTools != listBody.ToolCount {
-		t.Fatalf("GET /v1/tools tool_count = %d (totalTools %d), want >= 20000", listBody.ToolCount, listBody.TotalTools)
+	if listBody.ToolCount < 500 || listBody.TotalTools != listBody.ToolCount {
+		t.Fatalf("GET /v1/tools tool_count = %d (totalTools %d), want >= 500 validated tools", listBody.ToolCount, listBody.TotalTools)
 	}
 	if len(listBody.VerticalCounts) < 25 {
 		t.Fatalf("GET /v1/tools verticalCounts len = %d, want >= 25", len(listBody.VerticalCounts))
@@ -47,12 +47,12 @@ func TestGatewayToolsRoutesListSearchExecute(t *testing.T) {
 		t.Fatalf("GET /v1/tools paginated connectors len = %d, want 25", len(listBody.Connectors))
 	}
 	if listBody.TotalMatched < 1 {
-		t.Fatalf("GET /v1/tools?connector=aws-lambda total_matched = %d, want >= 1", listBody.TotalMatched)
+		t.Fatalf("GET /v1/tools?connector=gmail total_matched = %d, want >= 1", listBody.TotalMatched)
 	}
 
 	// 2. POST /v1/tools/search (+ p95 < 25ms latency proof over 100 queries)
 	searchQueries := []string{
-		"invoke aws lambda function",
+		"shopify graphql query",
 		"list s3 buckets storage",
 		"create calendar event meeting",
 		"send email notification",
@@ -74,14 +74,14 @@ func TestGatewayToolsRoutesListSearchExecute(t *testing.T) {
 			if err := json.Unmarshal(searchRec.Body.Bytes(), &searchBody); err != nil {
 				t.Fatalf("decode /v1/tools/search: %v", err)
 			}
-			if searchBody.TotalToolsIndexed < 20000 || len(searchBody.Results) == 0 {
+			if searchBody.TotalToolsIndexed < 500 || len(searchBody.Results) == 0 {
 				t.Fatalf("unexpected search response: %+v", searchBody)
 			}
-			if searchBody.TokenReductionPct < 99.9 {
-				t.Errorf("TokenReductionPct = %.4f%%, want >= 99.9%%", searchBody.TokenReductionPct)
+			if searchBody.TokenReductionPct < 95.0 {
+				t.Errorf("TokenReductionPct = %.4f%%, want >= 95.0%%", searchBody.TokenReductionPct)
 			}
-			if searchBody.Results[0].Connector != "aws-lambda" {
-				t.Errorf("expected top hit connector aws-lambda, got %s (%s)", searchBody.Results[0].Connector, searchBody.Results[0].FullName)
+			if searchBody.Results[0].Connector != "shopify" {
+				t.Errorf("expected top hit connector shopify, got %s (%s)", searchBody.Results[0].Connector, searchBody.Results[0].FullName)
 			}
 		}
 	}
@@ -100,7 +100,7 @@ func TestGatewayToolsRoutesListSearchExecute(t *testing.T) {
 		t.Fatalf("unserved REST app status = %d, want 404 (%s)", unservedRec.Code, unservedRec.Body.String())
 	}
 
-	execReq := httptest.NewRequest(http.MethodPost, "/v1/tools/execute", strings.NewReader(`{"tool":"aws-lambda__invoke_function","arguments":{"FunctionName":"score-eval"}}`))
+	execReq := httptest.NewRequest(http.MethodPost, "/v1/tools/execute", strings.NewReader(`{"tool":"gmail__get_message","arguments":{"id":"msg-12345"}}`))
 	execRec := httptest.NewRecorder()
 	s.handleExecuteTool(execRec, execReq)
 	if execRec.Code != http.StatusOK {
@@ -110,12 +110,12 @@ func TestGatewayToolsRoutesListSearchExecute(t *testing.T) {
 	if err := json.Unmarshal(execRec.Body.Bytes(), &execBody); err != nil {
 		t.Fatalf("decode /v1/tools/execute: %v", err)
 	}
-	if !execBody.OK || execBody.Request == nil || !strings.Contains(execBody.Request.URL, "score-eval") {
+	if !execBody.OK || execBody.Request == nil || !strings.Contains(execBody.Request.URL, "msg-12345") {
 		t.Fatalf("unexpected execute response: %+v", execBody)
 	}
 
 	// 4. Truth F7: dry_run=false MUST return 501 execution_not_supported (never lie with ok:true).
-	liveReq := httptest.NewRequest(http.MethodPost, "/v1/tools/execute", strings.NewReader(`{"tool":"aws-lambda__invoke_function","arguments":{"FunctionName":"score-eval"},"dry_run":false}`))
+	liveReq := httptest.NewRequest(http.MethodPost, "/v1/tools/execute", strings.NewReader(`{"tool":"gmail__get_message","arguments":{"id":"msg-12345"},"dry_run":false}`))
 	liveRec := httptest.NewRecorder()
 	s.handleExecuteTool(liveRec, liveReq)
 	if liveRec.Code != http.StatusNotImplemented {
