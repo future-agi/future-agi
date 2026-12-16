@@ -12,7 +12,11 @@ from rest_framework.permissions import SAFE_METHODS, IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
 
 from accounts.permissions import RefusesSupportSession
-from agentcc.guardrail_config_validation import guardrails_remediation_error
+from agentcc.guardrail_config_validation import (
+    GuardrailSecretNotKept,
+    guardrails_remediation_error,
+    restore_guardrail_config_secrets,
+)
 from agentcc.guardrail_settings import without_client_policy_refs
 from agentcc.mcp_settings import (
     MCPCredentialNotKept,
@@ -55,7 +59,6 @@ from agentcc.services.guardrail_sync import (
 from agentcc.services.org_config_secrets import (
     MASKED_SECTIONS,
     credentials_changed,
-    mask_guardrail_secrets,
     mask_mcp_diff_pair,
     mask_org_config_secrets,
     refuse_control_characters,
@@ -297,6 +300,16 @@ class AgentccOrgConfigViewSet(
                 versions = org_config_versions(org)
                 active = lock_active_org_config(org)
                 previous = active.guardrails if active else {}
+                # A read shows each guardrail secret as the placeholder; one
+                # sent back keeps the active version's value. The section the
+                # policy below saves restores from the policy's encrypted blob.
+                routed = (
+                    "checks" if checks_map else "rules" if policy is not None else None
+                )
+                if unresolved := restore_guardrail_config_secrets(
+                    guardrails, previous, routed_section=routed
+                ):
+                    raise GuardrailSecretNotKept(unresolved)
                 # A read shows each saved MCP server credential as the
                 # placeholder; one sent back keeps the active version's value.
                 # URL credentials and header values are put back first: the
@@ -428,7 +441,7 @@ class AgentccOrgConfigViewSet(
             raise
         except MissingEvalId as e:
             return self._gm.bad_request(e.detail)
-        except (MCPCredentialNotKept, MCPTextRefused) as e:
+        except (MCPCredentialNotKept, MCPTextRefused, GuardrailSecretNotKept) as e:
             return self._gm.bad_request(str(e))
         except ActiveVersionConflictError:
             return self._gm.custom_error_response(
@@ -561,12 +574,16 @@ class AgentccOrgConfigViewSet(
             if not other:
                 return self._gm.not_found("Comparison config not found")
 
+            from agentcc.guardrail_config_validation import (
+                mask_guardrail_config_secrets,
+            )
+
             diff = {
                 "from_version": other.version,
                 "to_version": instance.version,
                 "guardrails": _json_diff(
-                    mask_guardrail_secrets(other.guardrails),
-                    mask_guardrail_secrets(instance.guardrails),
+                    mask_guardrail_config_secrets(other.guardrails),
+                    mask_guardrail_config_secrets(instance.guardrails),
                 ),
                 "routing": _json_diff(other.routing, instance.routing),
                 "rate_limiting": _json_diff(
