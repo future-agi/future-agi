@@ -143,35 +143,28 @@ func responsesUntypedErrorFrame(ev streaming.Event) bool {
 // failure text in it; failure is responsesStreamEvent's verdict on it.
 //
 // An error event, response.failed and an untyped error frame are redacted
-// whole as failure text: secrets, the request's own provider credentials,
-// every registered value and the shared credential patterns are removed
-// (streaming.RedactErrorEvent). Anything else that is not a Responses API
-// event carrying model output (responsesAPIEvent: a known output event type,
-// under its own event: name or none, with no upstream text beside its
-// output) has its URL credentials removed when it may hold one
-// (streaming.RedactEvent): bytes that are not SSE (a proxy's error page, a
-// JSON error body), a data-only frame with no type (plain text, {"message"},
-// {"detail"}), a typeless frame under a response.* name, a made-up
-// response.* type, or a typed frame under another event: name. A Responses
-// API event carries the model's output, which is relayed as generated: only
-// its error and last_error values (a failed MCP call's item, say) and any
-// line in it that is not SSE are redacted. Every other byte, the framing
-// included, stays as the upstream sent it, and an event with no credential
-// comes back unchanged.
-func redactResponsesStreamEvent(ev streaming.Event, failure bool, secrets ...string) streaming.Event {
-	if failure || responsesUntypedErrorFrame(ev) {
-		return streaming.RedactErrorEvent(ev, secrets...)
+// whole. So is anything that is not a Responses API event carrying model
+// output (responsesAPIEvent: a known output event type, under its own event:
+// name or none, with no upstream text beside its output): bytes that are not
+// SSE (a proxy's error page, a JSON error body), a data-only frame with no
+// type (plain text, {"message"}, {"detail"}), a typeless frame under a
+// response.* name, a made-up response.* type, or a typed frame under another
+// event: name. A Responses API event carries the model's output, which is relayed
+// as generated: only its error and last_error values (a failed MCP call's
+// item, say) and any line in it that is not SSE are redacted. Every other
+// byte, the framing included, stays as the upstream sent it, and an event
+// with no credential comes back unchanged.
+func redactResponsesStreamEvent(ev streaming.Event, failure bool) streaming.Event {
+	if failure || responsesUntypedErrorFrame(ev) || !responsesAPIEvent(ev) {
+		return streaming.RedactErrorEvent(ev)
 	}
 	if !mayHoldURLCredential(ev.Raw) {
-		if containsASCIIFold(ev.Raw, "error") && responsesAPIEvent(ev) {
-			return redactResponsesEventErrors(ev, secrets...)
+		if containsASCIIFold(ev.Raw, "error") {
+			return redactResponsesEventErrors(ev)
 		}
 		return ev
 	}
-	if !responsesAPIEvent(ev) {
-		return streaming.RedactEvent(ev)
-	}
-	return redactResponsesEventErrors(redactAnthropicNonSSELines(ev), secrets...)
+	return redactResponsesEventErrors(redactAnthropicNonSSELines(ev))
 }
 
 // mayHoldURLCredential reports whether raw can hold a URL credential: one
@@ -269,9 +262,8 @@ var responsesOutputEventTypes = func() map[string]bool {
 // credentials removed from the error and last_error values in its data, at
 // any depth (redactAnswerErrors). A single data line is redacted in place; an
 // event whose data is split over several lines is redacted whole when its
-// error values carry a credential. secrets, the request's own provider
-// credentials, are removed from those values too.
-func redactResponsesEventErrors(ev streaming.Event, secrets ...string) streaming.Event {
+// error values carry a credential.
+func redactResponsesEventErrors(ev streaming.Event) streaming.Event {
 	dataLines := 0
 	var start, end int // the value of the one data line
 	for i := 0; i < len(ev.Raw); {
@@ -296,7 +288,7 @@ func redactResponsesEventErrors(ev streaming.Event, secrets ...string) streaming
 		return ev
 	case 1:
 		value := ev.Raw[start:end]
-		redacted := redactAnswerErrors(value, secrets...)
+		redacted := redactAnswerErrors(value)
 		if bytes.Equal(redacted, value) {
 			return ev
 		}
@@ -307,12 +299,12 @@ func redactResponsesEventErrors(ev streaming.Event, secrets ...string) streaming
 		return ev
 	}
 	if data := ev.Data(); len(data) > 0 {
-		if redacted := redactAnswerErrors(data, secrets...); !bytes.Equal(redacted, data) {
+		if redacted := redactAnswerErrors(data); !bytes.Equal(redacted, data) {
 			if raw, ok := replaceEventData(ev.Raw, redacted); ok {
 				ev.Raw = raw
 				return ev
 			}
-			return streaming.RedactErrorEvent(ev, secrets...)
+			return streaming.RedactErrorEvent(ev)
 		}
 	}
 	return ev
@@ -320,34 +312,34 @@ func redactResponsesEventErrors(ev streaming.Event, secrets ...string) streaming
 
 // redactResponsesBody is body, a non-stream or stored /v1/responses answer as
 // the upstream sent it, with credentials removed from its error values
-// (redactAnswerErrors), so its output is served as generated. An upstream's
-// {"object":"error"} answered with 200 is redacted whole as failure text:
-// secrets, the request's own provider credentials, every registered value
-// and the shared credential patterns are removed (streaming.RedactErrorEvent);
-// a stored response read back with no request credentials still loses the
-// registered values. Any other body that is not a response (a {"detail"}
-// answered with 200, say) has its URL credentials removed when it may hold
-// one (streaming.RedactEvent).
-func redactResponsesBody(body []byte, secrets ...string) []byte {
-	hasURL := mayHoldURLCredential(body)
-	if !hasURL && !containsASCIIFold(body, "error") {
-		return body
-	}
+// (redactAnswerErrors), so its output is served as generated; a body that is
+// not a response (an upstream's {"object":"error"} or {"detail"} answered with
+// 200) is redacted whole.
+func redactResponsesBody(body []byte) []byte {
+	return redactResponsesBodyWithSecrets(body)
+}
+
+func redactResponsesBodyWithSecrets(body []byte, secrets ...string) []byte {
 	var head struct {
 		Object string `json:"object"`
 	}
-	if json.Unmarshal(body, &head) == nil {
-		if head.Object == "response" {
-			return redactAnswerErrors(body, secrets...)
+	if json.Unmarshal(body, &head) == nil && head.Object == "response" {
+		out := redactAnswerErrors(body)
+		if len(secrets) > 0 && containsAnySecret(out, secrets) {
+			out = streaming.RedactErrorEventWithSecrets(streaming.Event{Raw: out}, secrets...).Raw
 		}
-		if head.Object == "error" {
-			return streaming.RedactErrorEvent(streaming.Event{Raw: body}, secrets...).Raw
+		return out
+	}
+	return streaming.RedactErrorEventWithSecrets(streaming.Event{Raw: body}, secrets...).Raw
+}
+
+func containsAnySecret(body []byte, secrets []string) bool {
+	for _, s := range secrets {
+		if models.ContainsSecretValue(body, s) {
+			return true
 		}
 	}
-	if !hasURL {
-		return body
-	}
-	return streaming.RedactEvent(streaming.Event{Raw: body}).Raw
+	return false
 }
 
 // responsesStreamMetadata is what x-agentcc-include-metadata adds to a

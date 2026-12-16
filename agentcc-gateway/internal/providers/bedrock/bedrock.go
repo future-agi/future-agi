@@ -31,17 +31,6 @@ type Provider struct {
 	headers     map[string]string
 }
 
-func (p *Provider) errorSecrets() []string {
-	if p == nil || p.credentials == nil {
-		return nil
-	}
-	return []string{
-		p.credentials.AccessKeyID,
-		p.credentials.SecretAccessKey,
-		p.credentials.SessionToken,
-	}
-}
-
 // New creates a new Bedrock provider.
 func New(id string, cfg config.ProviderConfig) (*Provider, error) {
 	creds, err := loadCredentials(cfg)
@@ -130,7 +119,7 @@ func prepareToolPolicy(req *models.ChatCompletionRequest) (*models.ChatCompletio
 	}
 	if mode == "required" || mode == "function" {
 		for _, tool := range prepared.Tools {
-			if tool.Type == "function" && tool.Function.Name != "" && (mode == "required" || name == tool.Function.Name) {
+			if tool.IsFunction() && (mode == "required" || name == tool.Function.Name) {
 				return prepared, nil
 			}
 		}
@@ -183,7 +172,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 		if common.TimedOut(ctx, err) {
 			return nil, models.ErrGatewayTimeout("bedrock: request timed out")
 		}
-		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("bedrock: request failed: %v", err))
+		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("bedrock: request failed: %s", common.TransportCause(err)))
 	}
 	defer resp.Body.Close()
 
@@ -193,7 +182,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, parseBedrockError(resp.StatusCode, respBody, p.errorSecrets()...)
+		return nil, parseBedrockError(resp.StatusCode, respBody)
 	}
 
 	var br2 bedrockResponse
@@ -294,7 +283,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 				errs <- models.ErrGatewayTimeout("bedrock: request timed out")
 				return
 			}
-			errs <- models.ErrUpstreamProvider(0, fmt.Sprintf("bedrock: request failed: %v", err))
+			errs <- models.ErrUpstreamProvider(0, fmt.Sprintf("bedrock: request failed: %s", common.TransportCause(err)))
 			return
 		}
 		defer resp.Body.Close()
@@ -306,11 +295,11 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 					fmt.Sprintf("bedrock: error (HTTP %d), failed to read body: %v", resp.StatusCode, readErr))
 				return
 			}
-			errs <- parseBedrockError(resp.StatusCode, respBody, p.errorSecrets()...)
+			errs <- parseBedrockError(resp.StatusCode, respBody)
 			return
 		}
 
-		state := newBedrockStreamState(modelID, p.errorSecrets()...)
+		state := newBedrockStreamState(modelID)
 
 		for {
 			select {
@@ -333,7 +322,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			chunk, done, err := state.parseStreamPayload(msg)
 			if err != nil {
 				slog.Warn("bedrock: error parsing stream event",
-					"error", models.RedactSecrets(err.Error(), p.errorSecrets()...),
+					"error", models.RedactSecrets(err.Error()),
 					"provider", p.id,
 				)
 				// Bedrock exceptions are fatal.

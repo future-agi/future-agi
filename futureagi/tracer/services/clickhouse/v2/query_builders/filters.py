@@ -45,6 +45,53 @@ from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
 )
 from tracer.services.clickhouse.v2.query_builders import columns as cols
 
+# ─── Environment and release ─────────────────────────────────────────────────
+# What the 039 DEFAULT expressions compute from the span and resource OTEL
+# attributes (the first non-blank value wins, trimmed, span keys first). 039
+# spells each resource read getSubcolumn(resource_attrs, 'key.:`Type`') so an
+# INSERT that omits resource_attrs still works; reads use the equivalent
+# resource_attrs.`key`.:Type subcolumn. Otherwise they must stay token-identical
+# to 039 (test_observe_filter_fixes pins this).
+ENVIRONMENT_FROM_ATTRS_SQL = (
+    "multiIf("
+    "mapContains(attrs_string, 'langfuse.environment') AND (trimBoth(attrs_string['langfuse.environment']) != ''), trimBoth(attrs_string['langfuse.environment']), "
+    "mapContains(attrs_string, 'deployment.environment.name') AND (trimBoth(attrs_string['deployment.environment.name']) != ''), trimBoth(attrs_string['deployment.environment.name']), "
+    "mapContains(attrs_string, 'deployment.environment') AND (trimBoth(attrs_string['deployment.environment']) != ''), trimBoth(attrs_string['deployment.environment']), "
+    "mapContains(attrs_string, 'environment') AND (trimBoth(attrs_string['environment']) != ''), trimBoth(attrs_string['environment']), "
+    "trimBoth(ifNull(resource_attrs.`langfuse.environment`.:String, '')) != '', trimBoth(ifNull(resource_attrs.`langfuse.environment`.:String, '')), "
+    "ifNull(toString(resource_attrs.`langfuse.environment`.:Date), '') != '', ifNull(toString(resource_attrs.`langfuse.environment`.:Date), ''), "
+    "trimBoth(ifNull(resource_attrs.`deployment.environment.name`.:String, '')) != '', trimBoth(ifNull(resource_attrs.`deployment.environment.name`.:String, '')), "
+    "ifNull(toString(resource_attrs.`deployment.environment.name`.:Date), '') != '', ifNull(toString(resource_attrs.`deployment.environment.name`.:Date), ''), "
+    "trimBoth(ifNull(resource_attrs.`deployment.environment`.:String, '')) != '', trimBoth(ifNull(resource_attrs.`deployment.environment`.:String, '')), "
+    "ifNull(toString(resource_attrs.`deployment.environment`.:Date), '') != '', ifNull(toString(resource_attrs.`deployment.environment`.:Date), ''), "
+    "trimBoth(ifNull(resource_attrs.environment.:String, '')) != '', trimBoth(ifNull(resource_attrs.environment.:String, '')), "
+    "ifNull(toString(resource_attrs.environment.:Date), '') != '', ifNull(toString(resource_attrs.environment.:Date), ''), "
+    "'default')"
+)
+RELEASE_FROM_ATTRS_SQL = (
+    "multiIf("
+    "mapContains(attrs_string, 'langfuse.release') AND (trimBoth(attrs_string['langfuse.release']) != ''), trimBoth(attrs_string['langfuse.release']), "
+    "mapContains(attrs_string, 'release') AND (trimBoth(attrs_string['release']) != ''), trimBoth(attrs_string['release']), "
+    "mapContains(attrs_string, 'service.version') AND (trimBoth(attrs_string['service.version']) != ''), trimBoth(attrs_string['service.version']), "
+    "trimBoth(ifNull(resource_attrs.`langfuse.release`.:String, '')) != '', trimBoth(ifNull(resource_attrs.`langfuse.release`.:String, '')), "
+    "ifNull(toString(resource_attrs.`langfuse.release`.:Date), '') != '', ifNull(toString(resource_attrs.`langfuse.release`.:Date), ''), "
+    "trimBoth(ifNull(resource_attrs.release.:String, '')) != '', trimBoth(ifNull(resource_attrs.release.:String, '')), "
+    "ifNull(toString(resource_attrs.release.:Date), '') != '', ifNull(toString(resource_attrs.release.:Date), ''), "
+    "trimBoth(ifNull(resource_attrs.`service.version`.:String, '')) != '', trimBoth(ifNull(resource_attrs.`service.version`.:String, '')), "
+    "ifNull(toString(resource_attrs.`service.version`.:Date), '') != '', ifNull(toString(resource_attrs.`service.version`.:Date), ''), "
+    "'')"
+)
+# The read expressions. A row stored before 039 (or written by a pod or
+# collector that still sent the 028 constants) holds 'default' / '' in the
+# column even when its attributes name a value: parts merged under 028 keep
+# the constant, and 039 changes only the DEFAULT. Those rows fall back to the
+# attributes, so every reader sees the same value 039 computes for new rows.
+ENVIRONMENT_READ_SQL = (
+    "if(environment NOT IN ('', 'default'), toString(environment), "
+    f"{ENVIRONMENT_FROM_ATTRS_SQL})"
+)
+RELEASE_READ_SQL = f"if(release != '', toString(release), {RELEASE_FROM_ATTRS_SQL})"
+
 # ─── Simple column-name renames ───────────────────────────────────────────────
 # These are tokens; word-boundary regex substitutes them safely.
 _COL_RENAMES: dict[str, str] = {
@@ -418,36 +465,16 @@ class ClickHouseFilterBuilderV2(ClickHouseFilterBuilder):
     _TRACE_TAGS_VERSION = "_version"
     _TRACE_TAGS_DELETED = "is_deleted"
 
-    @staticmethod
-    def _environment_expr() -> str:
-        return (
-            "multiIf("
-            "environment != '' AND environment != 'default', toString(environment), "
-            "mapContains(attrs_string, 'langfuse.environment') AND attrs_string['langfuse.environment'] != '', attrs_string['langfuse.environment'], "
-            "mapContains(attrs_string, 'deployment.environment.name') AND attrs_string['deployment.environment.name'] != '', attrs_string['deployment.environment.name'], "
-            "mapContains(attrs_string, 'deployment.environment') AND attrs_string['deployment.environment'] != '', attrs_string['deployment.environment'], "
-            "mapContains(attrs_string, 'environment') AND attrs_string['environment'] != '', attrs_string['environment'], "
-            "ifNull(resource_attrs.`langfuse.environment`.:String, '') != '', toString(resource_attrs.`langfuse.environment`.:String), "
-            "ifNull(resource_attrs.`deployment.environment.name`.:String, '') != '', toString(resource_attrs.`deployment.environment.name`.:String), "
-            "ifNull(resource_attrs.`deployment.environment`.:String, '') != '', toString(resource_attrs.`deployment.environment`.:String), "
-            "'default'"
-            ")"
-        )
+    # Environment and release read the stored column when it holds a value and
+    # otherwise the OTEL attributes (ENVIRONMENT_READ_SQL / RELEASE_READ_SQL):
+    # rows stored with the 028 constants keep matching after 039.
+    @classmethod
+    def _environment_expr(cls) -> str:
+        return ENVIRONMENT_READ_SQL
 
-    @staticmethod
-    def _release_expr() -> str:
-        return (
-            "multiIf("
-            "release != '', toString(release), "
-            "mapContains(attrs_string, 'langfuse.release') AND attrs_string['langfuse.release'] != '', attrs_string['langfuse.release'], "
-            "mapContains(attrs_string, 'release') AND attrs_string['release'] != '', attrs_string['release'], "
-            "mapContains(attrs_string, 'service.version') AND attrs_string['service.version'] != '', attrs_string['service.version'], "
-            "ifNull(resource_attrs.`langfuse.release`.:String, '') != '', toString(resource_attrs.`langfuse.release`.:String), "
-            "ifNull(resource_attrs.`release`.:String, '') != '', toString(resource_attrs.`release`.:String), "
-            "ifNull(resource_attrs.`service.version`.:String, '') != '', toString(resource_attrs.`service.version`.:String), "
-            "''"
-            ")"
-        )
+    @classmethod
+    def _release_expr(cls) -> str:
+        return RELEASE_READ_SQL
 
     def _build_system_metric_condition(
         self,
@@ -492,18 +519,18 @@ class ClickHouseFilterBuilderV2(ClickHouseFilterBuilder):
                 else "project_id = %(project_id)s"
             )
             candidate_filter = self._candidate_trace_filter()
-            version_filter = (
-                " AND project_version_id = %(project_version_id)s"
-                if self.span_version_scope
-                else ""
-            )
+            if self.span_version_scope:
+                return self._version_scoped_latest_span_subquery(
+                    project_pred,
+                    candidate_filter,
+                    inner,
+                )
             return (
                 f"trace_id IN ("
                 f"SELECT trace_id FROM {self.table} "
                 f"WHERE {project_pred} AND _peerdb_is_deleted = 0"
                 f"{self._span_membership_date_filter()}"
-                f"{version_filter} "
-                f"{candidate_filter} "
+                f" {candidate_filter} "
                 f"AND {inner})"
             )
         return super()._build_system_metric_condition(

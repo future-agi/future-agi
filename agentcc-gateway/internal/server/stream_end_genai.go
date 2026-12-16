@@ -88,10 +88,8 @@ func genaiPendingStreamError(errCh <-chan error) error {
 // nil. A GenAI stream has no error event: a failing upstream, or the
 // translator, sends an error object in place of a chunk. The client gets the
 // chunk as it was sent; this is what records the request as the failure it
-// was rather than as a success. The error's message has secrets, the
-// request's own provider credentials, removed exactly before the credential
-// patterns run: a held stream's settling can send this error to the client.
-func genaiUpstreamStreamError(raw []byte, secrets ...string) *models.APIError {
+// was rather than as a success.
+func genaiUpstreamStreamError(raw []byte) *models.APIError {
 	if !bytes.Contains(raw, []byte(`"error"`)) {
 		return nil
 	}
@@ -107,8 +105,7 @@ func genaiUpstreamStreamError(raw []byte, secrets ...string) *models.APIError {
 	}
 	_ = json.Unmarshal(data, &payload)
 	if payload.Error.Message != "" {
-		message := models.RemoveNamedSecrets(payload.Error.Message, secrets...)
-		return models.ErrUpstreamProvider(0, privacy.RedactCredentials(message, common.ProviderRedacted))
+		return models.ErrUpstreamProvider(0, privacy.RedactCredentials(payload.Error.Message, common.ProviderRedacted))
 	}
 	return models.ErrUpstreamProvider(0, "upstream reported an error in the stream")
 }
@@ -121,26 +118,20 @@ func genaiUpstreamStreamError(raw []byte, secrets ...string) *models.APIError {
 // text, function call arguments, inline data) keep every byte; every other
 // string of the data, and every other line of the event (comments, id:,
 // retry:, a raw JSON error body or plain text in the stream), has its
-// credentials removed (redactEventOutsideOutput). An event with no data whose
-// text carries an error object is redacted whole as an error chunk is: it
-// loses secrets, the request's own provider credentials, every registered
-// value and the shared credential patterns (streaming.RedactErrorEvent). Any
-// other event that is not one line of JSON (no data at all, data that is not
-// JSON) is upstream or proxy text and has its URL credentials removed
-// (streaming.RedactEvent). An event with no credential comes back unchanged.
-func redactGenAIRelayedEvent(ev streaming.Event, secrets ...string) streaming.Event {
+// credentials removed (redactEventOutsideOutput). Any other event (an error
+// object, data that is not one line of JSON, no data at all) is upstream or
+// proxy text, not the model's output, and is redacted whole as an error chunk
+// is. An event with no credential comes back unchanged.
+func redactGenAIRelayedEvent(ev streaming.Event) streaming.Event {
 	data := bytes.TrimSpace(ev.Data())
 	if len(data) == 0 {
-		if genaiCarriesError(bytes.TrimSpace(ev.Raw)) {
-			return streaming.RedactErrorEvent(ev, secrets...)
-		}
-		return streaming.RedactEvent(ev)
+		return streaming.RedactErrorEvent(ev)
 	}
 	if !json.Valid(data) {
-		return streaming.RedactEvent(ev)
+		return streaming.RedactErrorEvent(ev)
 	}
 	if genaiCarriesError(data) {
-		return streaming.RedactErrorEvent(ev, secrets...)
+		return streaming.RedactErrorEvent(ev)
 	}
 	return redactEventOutsideOutput(ev, genaiChunkOutput)
 }

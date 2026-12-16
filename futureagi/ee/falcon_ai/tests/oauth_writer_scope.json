@@ -425,7 +425,6 @@
     "futureagi/ai_tools/tools/users/_membership.py",
     "futureagi/ai_tools/tools/users/_pending_invites.py",
     "futureagi/ai_tools/tools/users/add_workspace_member.py",
-    "futureagi/ai_tools/tools/users/create_api_key.py",
     "futureagi/ai_tools/tools/users/create_workspace.py",
     "futureagi/ai_tools/tools/users/deactivate_user.py",
     "futureagi/ai_tools/tools/users/get_organization.py",

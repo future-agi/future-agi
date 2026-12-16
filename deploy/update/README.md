@@ -93,18 +93,13 @@ cannot be proved: verify and repair the installation manually using a Compose
 release that records it. There is no adoption flag, automatic deletion, or
 ownership bypass.
 
-An install with empty version keys is pinned to the release's version tags by
-its first update. On a Distributed install, empty version keys follow `:latest`
-(and pinning includes `FI_COLLECTOR_VERSION`, so `./bin/install` pulls the
-published fi-collector instead of building it from the checkout). On a
-Standalone install, empty version keys use the checkout's pinned release tag
-(not floating `:latest`, or a local build when `--from-source` is passed).
-From then on `./bin/install` keeps starting the pinned versions, even after
-`git pull`: keep upgrading with `bin/update`, or set the keys yourself (on
-Distributed, empty them to follow `:latest` again; on Standalone, empty them
-to return to the checkout's pinned release tag) before re-running
-`./bin/install`. After upgrading, confirm the active images with
-`docker compose images`.
+An install that followed `:latest` (empty version keys) is pinned to the
+release's version tags by its first update. On a Distributed install that
+includes `FI_COLLECTOR_VERSION`: `./bin/install` then pulls the published
+fi-collector instead of building it from the checkout. From then on `./bin/install` keeps
+starting the pinned versions, even after `git pull`: keep upgrading with
+`bin/update`, or set the keys yourself (or empty them to follow `:latest`
+again) before re-running `./bin/install`.
 
 ## Update a Standalone or Distributed install
 
@@ -140,10 +135,9 @@ when you staged.
 
 `check` changes nothing. It prints the next command to run, or why the update
 is blocked: each reason names what fixes it. Step 3 reads `.env` as Compose
-does, `export`, indentation and spaces around `=` included, but one line at a
-time. If yours has `KEY: value` lines, a definition after a closing quote, or
-a quoted value that spans lines, `check` names the missing keys and you copy
-them from `.env.example` by hand.
+does, `export`, indentation, spaces around `=`, `KEY: value` lines,
+definitions after a closing quote and quoted values that span lines included,
+so `./bin/install --no-up -y` adds exactly the keys `check` names as missing.
 
 ## Update a production install
 

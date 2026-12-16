@@ -20,9 +20,8 @@ import (
 // else the HTTP mapping of its RPC status, else 502), as the OpenAI adapter's
 // stream error carries one: with neither status set, the server would word
 // the failure as a provider that "could not be reached", and this one
-// answered. secrets (the provider's own key) are redacted from the message
-// too.
-func parseStreamError(data string, secrets ...string) *models.APIError {
+// answered.
+func parseStreamError(data string) *models.APIError {
 	if !strings.Contains(data, `"error"`) {
 		return nil
 	}
@@ -34,7 +33,7 @@ func parseStreamError(data string, secrets ...string) *models.APIError {
 	}
 	var errResp geminiErrorResponse
 	if json.Unmarshal([]byte(data), &errResp) == nil && errResp.Error.Message != "" {
-		e := parseGeminiError(http.StatusBadGateway, []byte(data), secrets...)
+		e := parseGeminiError(http.StatusBadGateway, []byte(data))
 		e.ProviderStatus = 0
 		e.UpstreamStatus = streamErrorStatus(errResp.Error)
 		e.ProviderRejected = true
@@ -42,7 +41,7 @@ func parseStreamError(data string, secrets ...string) *models.APIError {
 	}
 	// Redact before the cut: a cut inside a URL or token can leave part of a
 	// credential that no longer reads as one.
-	msg := privacy.RedactCredentials(models.RemoveNamedSecrets(data, secrets...), common.ProviderRedacted)
+	msg := privacy.RedactCredentials(data, common.ProviderRedacted)
 	if len(msg) > 500 {
 		msg = msg[:500] + "..."
 	}

@@ -6,6 +6,7 @@ from typing import Any
 import structlog
 
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
+from agentic_eval.core_evals.fi_utils.exceptions import UpstreamUnavailableError
 from evaluations.engine.refusals import (
     INPUT_TOO_LARGE_NOT_SENT,
     input_too_large_refusal,
@@ -304,10 +305,11 @@ def _run_composite_eval(
     except (EvaluationDenied, StandaloneEvalRequestError):
         raise
     except Exception as e:
-        logger.exception(
+        logger.error(
             "standalone_composite_eval_failed",
             user_id=str(user.id),
-            error=str(e),
+            error_type=type(e).__name__,
+            exception_traceback=sanitized_exception_traceback(e),
         )
         raise StandaloneEvaluationError(e) from e
 
@@ -350,6 +352,31 @@ def _run_composite_eval(
     }
 
 
+def _claim_standalone_eval_charge(evaluation_id: str | None) -> bool:
+    """Atomically claim the per-evaluation charge marker; return False if already charged."""
+    if not evaluation_id:
+        return True
+    from django.db import transaction
+
+    from model_hub.models.evaluation import Evaluation
+
+    with transaction.atomic():
+        row = (
+            Evaluation.no_workspace_objects.select_for_update()
+            .filter(id=evaluation_id)
+            .first()
+        )
+        if row is None:
+            return True
+        meta = dict(row.metadata) if isinstance(row.metadata, dict) else {}
+        if meta.get("_charged") is True:
+            return False
+        meta["_charged"] = True
+        row.metadata = meta
+        row.save(update_fields=["metadata"])
+        return True
+
+
 def _run_eval(
     eval_template,
     inputs,
@@ -359,6 +386,7 @@ def _run_eval(
     eval_config=None,
     *,
     organization=None,
+    evaluation_id: str | None = None,
 ):
     logger.info(
         f"Standalone Eval | Start: user: {user.id}, template: {eval_template.name}"
@@ -424,6 +452,27 @@ def _run_eval(
     else:
         _engine_runtime_config = eval_config
 
+    from model_hub.services.knowledge_base_scope import (
+        KnowledgeBaseUnavailable,
+        validate_scoped_knowledge_bases,
+    )
+
+    try:
+        validate_scoped_knowledge_bases(
+            _engine_runtime_config,
+            organization_id=organization,
+            workspace_id=workspace,
+            kb_id=kb_id,
+            inputs=inputs,
+            detect_uuid_inputs=eval_type_id == "DeterministicEvaluator",
+        )
+    except KnowledgeBaseUnavailable as exc:
+        raise StandaloneEvalRequestError(
+            400,
+            "knowledge_base_not_found",
+            str(exc),
+        ) from exc
+
     futureagi_eval = eval_type_id in FUTUREAGI_EVAL_TYPES
 
     # --- Shared empty-input validation (must happen before cost
@@ -442,7 +491,9 @@ def _run_eval(
     except ValueError as exc:
         # Validation runs before metering/engine execution; expose the same
         # typed 400 as other invalid standalone inputs, not a retryable 500.
-        raise StandaloneEvaluationError(str(exc)) from exc
+        # Keep the exception instance as the first argument so both sync and
+        # async callers pass it through failed_evaluation_reason consistently.
+        raise StandaloneEvaluationError(exc) from exc
 
     gt_inputs = dict(inputs) if inputs else {}
     from model_hub.services.ground_truth_service import GroundTruthService
@@ -455,16 +506,21 @@ def _run_eval(
     )
 
     # --- Cost tracking (caller-side, before engine call) ---
-    api_call_log_row = _log_and_deduct_cost_for_standalone_eval(
-        user,
-        eval_template,
-        futureagi_eval,
-        gt_inputs,
-        model=model,
-        kb_id=kb_id,
-        workspace=workspace,
-        runtime_config=_engine_runtime_config,
-        organization=organization,
+    should_charge = _claim_standalone_eval_charge(evaluation_id)
+    api_call_log_row = (
+        _log_and_deduct_cost_for_standalone_eval(
+            user,
+            eval_template,
+            futureagi_eval,
+            gt_inputs,
+            model=model,
+            kb_id=kb_id,
+            workspace=workspace,
+            runtime_config=_engine_runtime_config,
+            organization=organization,
+        )
+        if should_charge
+        else None
     )
 
     # --- Run eval via unified engine ---
@@ -478,7 +534,6 @@ def _run_eval(
                 runtime_config=_engine_runtime_config,
                 organization_id=str(organization.id),
                 workspace_id=str(workspace.id) if workspace else None,
-                user_id=str(user.id),
             )
         )
     except Exception as e:  # noqa: BLE001 - re-raised as StandaloneEvaluationError; class only
@@ -546,10 +601,11 @@ def _run_eval(
             api_call_log_row.status = APICallStatusChoices.SUCCESS.value
             api_call_log_row.save()
     except Exception as e:
-        logger.exception(
+        logger.error(
             "standalone_eval_result_record_failed",
             user_id=str(user.id),
-            error=str(e),
+            error_type=type(e).__name__,
+            exception_traceback=sanitized_exception_traceback(e),
         )
         _mark_log_row_error(
             api_call_log_row, "The evaluation result could not be recorded."
@@ -581,7 +637,7 @@ def _run_eval(
         billing_config = None
         if BillingConfig is not None:
             billing_config = BillingConfig.get()
-        if billing_config is not None:
+        if billing_config is not None and should_charge:
             eval_cost = result.cost or {}
             token_usage = result.token_usage or {}
             llm_cost = eval_cost.get("total_cost", 0)
@@ -627,25 +683,26 @@ def _run_eval(
                     model=model,
                     model_used=getattr(result, "model_used", None),
                 )
-                emit(
-                    UsageEvent(
-                        org_id=str(organization.id),
-                        event_type=event_type,
-                        amount=1,
-                        properties={
-                            "source": "standalone_v2",
-                            "source_id": str(eval_template.id),
-                            "unit": "check" if is_code_check else "run",
-                            "count_is_runs": True,
-                            "legacy_credits": str(credits),
-                            "raw_cost_usd": str(actual_cost),
-                            "log_id": str(api_call_log_row.log_id)
-                            if api_call_log_row
-                            else None,
-                            **token_usage_properties(token_usage),
-                        },
-                    )
-                )
+                usage_event_kwargs: dict[str, Any] = {
+                    "org_id": str(organization.id),
+                    "event_type": event_type,
+                    "amount": 1,
+                    "properties": {
+                        "source": "standalone_v2",
+                        "source_id": str(eval_template.id),
+                        "unit": "check" if is_code_check else "run",
+                        "count_is_runs": True,
+                        "legacy_credits": str(credits),
+                        "raw_cost_usd": str(actual_cost),
+                        "log_id": str(api_call_log_row.log_id)
+                        if api_call_log_row
+                        else None,
+                        **token_usage_properties(token_usage),
+                    },
+                }
+                if evaluation_id:
+                    usage_event_kwargs["event_id"] = f"standalone-eval:{evaluation_id}"
+                emit(UsageEvent(**usage_event_kwargs))
 
     except Exception:
         pass  # Metering failure must not break the action
@@ -699,6 +756,7 @@ def _create_evaluation(
     *,
     workspace=None,
     on_created=None,
+    workspace_unpinned: bool = False,
 ):
     """
     Create an evaluation object in the database to store the result of the evaluation.
@@ -712,6 +770,11 @@ def _create_evaluation(
     status = (
         StatusChoices.COMPLETED if not result.get("failure") else StatusChoices.FAILED
     )
+    trace_data: dict[str, Any] | None = None
+    if trace_eval:
+        trace_data = {"span_id": span_id, "custom_eval_name": custom_eval_name}
+        if workspace_unpinned:
+            trace_data["workspace_unpinned"] = True
 
     # The request's organization and workspace, as the async path stores: the
     # span check, result lookup and inline eval all use them.
@@ -732,11 +795,7 @@ def _create_evaluation(
         value=result.get("value"),
         status=status,
         error_localizer_enabled=error_localizer_enabled,
-        trace_data=(
-            {"span_id": span_id, "custom_eval_name": custom_eval_name}
-            if trace_eval
-            else None
-        ),
+        trace_data=trace_data,
     )
     if on_created is not None:
         on_created(evaluation)
@@ -777,6 +836,7 @@ def _run_standalone_eval(
     on_charged=None,
     *,
     organization=None,
+    workspace_unpinned: bool = False,
 ):
     result = _run_eval(
         eval_template,
@@ -806,6 +866,7 @@ def _run_standalone_eval(
             span_id,
             workspace=workspace,
             on_created=on_evaluation_created,
+            workspace_unpinned=workspace_unpinned,
         )
     except Exception:
         logger.exception(
@@ -875,6 +936,7 @@ def _run_batched_standalone_eval(
     on_charged=None,
     *,
     organization=None,
+    workspace_unpinned: bool = False,
 ):
     results: list[Any] = []
     if not inputs or not isinstance(list(inputs.values())[0], list):
@@ -884,7 +946,7 @@ def _run_batched_standalone_eval(
     num_items = len(inputs[keys[0]])
     # Only passed when set, so callers without an Idempotency-Key see the
     # same call as before.
-    hook = {
+    hook: dict[str, Any] = {
         name: callback
         for name, callback in (
             ("on_evaluation_created", on_evaluation_created),
@@ -892,6 +954,8 @@ def _run_batched_standalone_eval(
         )
         if callback is not None
     }
+    if workspace_unpinned:
+        hook["workspace_unpinned"] = True
 
     for i in range(num_items):
         try:
@@ -984,19 +1048,26 @@ def _run_protect(
                     protect_runtime=True,
                     organization_id=str(organization.id),
                     workspace_id=str(workspace.id) if workspace else None,
-                    user_id=str(user.id),
                 )
             )
         except Exception as e:  # noqa: BLE001 - re-raised as StandaloneEvaluationError; class only
             from model_hub.views.utils.evals import failed_evaluation_reason
 
-            # The judge's text can quote a provider's reply: log the class only.
-            logger.error(
-                "Protect Eval | Failed",
-                user_id=str(user.id),
-                error_type=type(e).__name__,
-                exception_traceback=sanitized_exception_traceback(e),
-            )
+            if isinstance(e, UpstreamUnavailableError):
+                # A gateway transport outage: not a server bug, so no
+                # error-level log (and no error alert) for it. Auth/4xx and
+                # a missing gateway client stay on the error path below.
+                logger.warning(
+                    "protect_eval_upstream_unavailable", user_id=str(user.id)
+                )
+            else:
+                # The judge's text can quote a provider's reply: log the class only.
+                logger.error(
+                    "Protect Eval | Failed",
+                    user_id=str(user.id),
+                    error_type=type(e).__name__,
+                    exception_traceback=sanitized_exception_traceback(e),
+                )
 
             if api_call_log_row is not None:
                 api_call_log_row.status = APICallStatusChoices.ERROR.value
@@ -1012,6 +1083,9 @@ def _run_protect(
                 api_call_log_row.config = json.dumps(config_dict)
                 api_call_log_row.save()
 
+            if isinstance(e, UpstreamUnavailableError):
+                # Kept as is: the view answers 503, not a server error.
+                raise
             raise StandaloneEvaluationError(e)  # noqa: B904
 
         formatted = {
@@ -1112,7 +1186,7 @@ def _run_protect(
 
         logger.info(f"Protect Eval | Completed: user: {user.id}")
         return formatted
-    except EvaluationDenied:
+    except (EvaluationDenied, UpstreamUnavailableError):
         raise
     except Exception as e:
         logger.error(

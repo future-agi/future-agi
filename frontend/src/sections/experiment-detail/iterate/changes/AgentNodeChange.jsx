@@ -87,7 +87,7 @@ const AgentNodeChange = ({ dock }) => {
                 size="small"
                 label={c.label}
                 disabled={!canEdit}
-                icon={<Iconify icon="solar:stars-minimalistic-linear" width={14} />}
+                icon={<Iconify icon="mdi:creation-outline" width={14} />}
                 onClick={() => setPrompt(c.text)}
                 variant="outlined"
                 sx={(theme) => ({
@@ -146,7 +146,7 @@ const AgentNodeChange = ({ dock }) => {
           data-testid="agent-save-as"
         >
           <Iconify
-            icon="solar:diskette-linear"
+            icon="mdi:content-save-outline"
             width={14}
             sx={{ color: "text.disabled" }}
           />

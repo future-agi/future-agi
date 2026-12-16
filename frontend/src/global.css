@@ -27,7 +27,7 @@
 
   --text-primary: #201e25;
   --text-secondary: #605c70;
-  --text-muted: #938fa3;
+  --text-muted: #52525b;
   --text-disabled: #c8c4d4;
 
   --border-default: #e1dfec;
@@ -64,12 +64,12 @@
   --slider-bullet: #121212;
   --slider-bullet-inactive: #12121233;
 
-  /* JSON syntax highlighting (WCAG AA >= 4.5:1 on light surfaces) */
-  --syntax-key: #8f2d8c;
-  --syntax-value-green: #1f7a1f;
-  --syntax-value-blue: #1d5fb8;
-  --syntax-label-orange: #a84700;
-  --syntax-punctuation: #595959;
+  /* JSON syntax highlighting */
+  --syntax-key: #b64db3;
+  --syntax-value-green: #51a150;
+  --syntax-value-blue: #2e7cd6;
+  --syntax-label-orange: #cf5e0b;
+  --syntax-punctuation: #808080;
   --syntax-string: #b5520a;
   --syntax-number: #1750eb;
   --syntax-boolean: #9333ea;

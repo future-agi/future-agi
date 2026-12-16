@@ -78,18 +78,7 @@ export function cellTraceChipProps(result, trial = 1, { sourceKind } = {}) {
   const summary = (result?.trace_summary ?? [])[t - 1] ?? null;
   const status = summary?.status ?? "none";
 
-  const hasExplicitMissingTraceId =
-    Array.isArray(result?.trace_ids) &&
-    result.trace_ids.length >= t &&
-    !result.trace_ids[t - 1];
-  const isTerminalWithoutTrace =
-    hasExplicitMissingTraceId &&
-    status !== "running" &&
-    status !== "error" &&
-    status !== "infra" &&
-    status !== "carried";
-
-  if (!summary || status === "none" || isTerminalWithoutTrace)
+  if (!summary || status === "none")
     return {
       state: "none",
       label: "No trace",

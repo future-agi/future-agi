@@ -1,11 +1,5 @@
 /* eslint-disable react/prop-types */
-import {
-  Box,
-  Button,
-  IconButton,
-  Typography,
-  useTheme,
-} from "@mui/material";
+import { Box, Button, IconButton, Typography, useTheme } from "@mui/material";
 import PropTypes from "prop-types";
 import React, { useCallback, useEffect, useState } from "react";
 import { ErrorBoundary } from "react-error-boundary";
@@ -367,20 +361,34 @@ const EvalPickerDrawer = ({
   defaultContextOptions = null,
 }) => {
   const [currentStep, setCurrentStep] = useState("list");
+  const drawerSize =
+    currentStep === "config" || currentStep === "create"
+      ? "lg"
+      : typeof width === "number" && width <= 480
+        ? "sm"
+        : typeof width === "number" && width >= 900
+          ? "lg"
+          : "md";
 
   return (
     <SideDrawer
+      size={drawerSize}
       open={open}
       variant={drawerType}
-      size={currentStep === "config" || currentStep === "create" ? "lg" : "sm"}
       onClose={onClose}
       PaperProps={{
-        sx: {
+        sx: (theme) => ({
+          // The config and create steps need more room than the DS "lg" width.
+          ...(currentStep === "config" || currentStep === "create"
+            ? { width: "min(1120px, 90vw)", maxWidth: "min(1120px, 95vw)" }
+            : {}),
           height: "100vh",
           position: "fixed",
           zIndex: 10,
+          boxShadow: theme.customShadows?.drawer || theme.shadows[16],
+          borderRadius: "0px !important",
           ...paperSx,
-        },
+        }),
       }}
       ModalProps={{
         BackdropProps: {

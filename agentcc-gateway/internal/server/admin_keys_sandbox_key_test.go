@@ -17,23 +17,20 @@ import (
 const pythonISOFormat = "2006-01-02T15:04:05.000000-07:00"
 
 // sandboxKeyCreateBody is the create request Simulate sends for one sandbox
-// run (futureagi/simulate/services/sandbox_ephemeral_key.py): a models-scoped,
-// spend-capped key with an expiry, and no org_id or user_id. It returns the
-// body and the expiry it carries.
+// run (futureagi/simulate/services/sandbox_ephemeral_key.py): a models-scoped
+// key with an expiry and its spend cap in metadata, and no org_id or user_id.
+// It returns the body and the expiry it carries.
 func sandboxKeyCreateBody(t *testing.T) (string, time.Time) {
 	t.Helper()
 	expiry := time.Now().Add(time.Hour).UTC().Truncate(time.Microsecond)
 	expiresAt := expiry.Format(pythonISOFormat)
 	metadata := map[string]string{
-		"scopes":           "models",
-		"budget_limit_usd": "25.00",
-		"budget_period":    "grant",
-		"scope":            "simulate_sandbox",
-		"run_id":           "attempt-synthetic-1",
-		"ephemeral":        "true",
-		"expires_at":       expiresAt,
-		"ttl_seconds":      "3600",
-		"max_spend_usd":    "25.00",
+		"scope":         "simulate_sandbox",
+		"run_id":        "attempt-synthetic-1",
+		"ephemeral":     "true",
+		"expires_at":    expiresAt,
+		"ttl_seconds":   "3600",
+		"max_spend_usd": "25.00",
 	}
 	body, err := json.Marshal(map[string]any{
 		"name":       "sandbox-attempt-synthetic-1",

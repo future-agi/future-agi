@@ -244,6 +244,8 @@ UsageGauge.propTypes = {
 
 function DimensionCard({ dim, periodCaption, periodMonthCount }) {
   const theme = useTheme();
+  // Open "How this was billed" by default when the meter actually billed
+  // something, so users can see which tier they are in without a click.
   const hasBillableBreakdown =
     Array.isArray(dim.tier_breakdown) &&
     dim.tier_breakdown.length > 0 &&
@@ -729,7 +731,7 @@ export default function UsageSummaryV2() {
 
   // Derived values
   const planLabel = useMemo(() => {
-    if (!overview) return "—";
+    if (!overview || !overview.plan) return "—";
     if (overview.plan === "free") return "Free";
     if (overview.plan === "payg") return "Pay-as-you-go";
     if (
@@ -890,7 +892,9 @@ export default function UsageSummaryV2() {
               color: "text.primary",
             }}
           >
-            {fCurrency(overview?.total_with_platform || 0)}
+            {overview?.total_with_platform == null
+              ? "—"
+              : fCurrency(overview.total_with_platform)}
           </Typography>
           {typeof overview?.projected_total_usd === "number" &&
             Number.isFinite(overview.projected_total_usd) && (

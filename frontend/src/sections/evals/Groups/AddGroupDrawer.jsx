@@ -144,9 +144,9 @@ const AddGroupDrawer = ({
 
   return (
     <SideDrawer
+      size="sm"
       open={open}
       onClose={handleClose}
-      size="sm"
       PaperProps={{
         sx: {
           p: 2.5,

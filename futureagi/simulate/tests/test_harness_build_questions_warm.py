@@ -68,7 +68,9 @@ class _FakeSandbox:
             if REQUEST_PATH in self.files:
                 return SimpleNamespace(exit_code=0, result=self.files[REQUEST_PATH])
             return SimpleNamespace(exit_code=44, result="")
-        return SimpleNamespace(exit_code=1, result="")
+        from simulate.tests.sandbox_reads import reading_exec
+
+        return reading_exec(self.files)(command, timeout=timeout)
 
 
 class _FakeClient:

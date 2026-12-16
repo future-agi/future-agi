@@ -18,11 +18,9 @@ from tfc.utils.evaluation_denials import (
     raise_if_evaluation_denied,
 )
 
-from .direct_evaluator import (
-    ExecutionModelCallFailed,
-    run_member,
-    scope_agent_evaluator,
-)
+from tfc.utils.optimiser_errors import error_log_fields, neutral_provider_error_reason
+
+from .direct_evaluator import ExecutionModelCallFailed
 
 # Type for the per-trial callback: (trial_data, trial_number, stepper_state, is_baseline) -> None
 OnTrialCallback = Callable[[dict, int, Dict[str, Any], bool], None]
@@ -127,7 +125,6 @@ class SimulationEvaluator(Evaluator):
         workspace: Optional[Any] = None,
         eval_source: str = "fix_your_agent",
         use_temporal_evaluation: bool = False,
-        member: Any | None = None,
     ):
         self.user_eval_configs = user_eval_configs or []
         self.issues = issues or []
@@ -139,8 +136,6 @@ class SimulationEvaluator(Evaluator):
         self.use_evals = use_evals
         self.organization = organization
         self.workspace = workspace
-        # The run's own member; agent evaluators' tools act as them.
-        self.member = run_member(member, organization)
         self.eval_source = eval_source
         self._eval_template_cache: Dict[str, Any] = {}
         # Track initial prompt to decide when to use existing transcripts
@@ -194,10 +189,8 @@ class SimulationEvaluator(Evaluator):
             resolved = EvalTemplate.objects.get(id=template_id_str)
             self._eval_template_cache[template_id_str] = resolved
             return resolved
-        except Exception as e:
-            logger.debug(
-                f"[RUN_EVAL] Could not resolve EvalTemplate id={template_id_str} from DB: {e}"
-            )
+        except Exception as e:  # noqa: BLE001 - best-effort DB cache
+            logger.debug("Could not resolve eval template", **error_log_fields(e))
             self._eval_template_cache[template_id_str] = None
             return None
 
@@ -489,7 +482,7 @@ class SimulationEvaluator(Evaluator):
 
             except EvaluationDenied:
                 raise
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - per-scenario provider boundary
                 refused = input_too_large_refusal(e)
                 if refused:
                     results.append(
@@ -498,10 +491,9 @@ class SimulationEvaluator(Evaluator):
                         )
                     )
                     continue
-                logger.error(f"Evaluation failed for input {i + 1}: {e}", exc_info=True)
-                results.append(
-                    EvaluationResult(score=0.0, reason=f"Evaluation failed: {str(e)}")
-                )
+                logger.error("Scenario evaluation failed", **error_log_fields(e))
+                reason = neutral_provider_error_reason(e, default="evaluation failed")
+                results.append(EvaluationResult(score=0.0, reason=reason))
 
         return results
 
@@ -564,7 +556,6 @@ class SimulationEvaluator(Evaluator):
             organization=self.organization,
             workspace=self.workspace,
             eval_source=self.eval_source,
-            member=getattr(self, "member", None),
         )
 
         # Serialize scenarios
@@ -657,8 +648,11 @@ class SimulationEvaluator(Evaluator):
                 refused = input_too_large_refusal(e)
                 if refused:
                     return idx, None, f"Not measured: {refused}", refused
-                logger.error(f"[BATCH] Eval {idx + 1} failed: {e}")
-                return idx, 0.5, f"Eval failed: {str(e)}", None
+                logger.error(
+                    "Batch evaluation failed", index=idx, **error_log_fields(e)
+                )
+                reason = neutral_provider_error_reason(e, default="evaluation failed")
+                return idx, 0.5, reason, None
 
         with ThreadPoolExecutor(max_workers=self.max_parallel_evals) as executor:
             futures = {
@@ -834,7 +828,9 @@ class SimulationEvaluator(Evaluator):
                         model = getattr(eval_config, "model", None) or getattr(
                             eval_template_for_runner, "model", None
                         )
-                    kb_id = getattr(eval_config, "kb_id", None)
+                    from simulate.models.eval_config import resolve_eval_config_kb_id
+
+                    kb_id = resolve_eval_config_kb_id(eval_config)
                     error_localizer = bool(
                         getattr(eval_config, "error_localizer", False)
                     )
@@ -849,7 +845,6 @@ class SimulationEvaluator(Evaluator):
                         error_localizer=error_localizer,
                         workspace=self.workspace,
                         source=self.eval_source,
-                        user=getattr(self, "member", None),
                         **run_kwargs,
                     )
 
@@ -868,7 +863,7 @@ class SimulationEvaluator(Evaluator):
 
                     # run_eval_func sometimes returns an error string
                     if isinstance(eval_result, str):
-                        return 0.0, eval_result
+                        return 0.0, "evaluation failed"
 
                     return 0.0, "Unknown eval result format"
                 except EvaluationDenied:
@@ -878,7 +873,8 @@ class SimulationEvaluator(Evaluator):
                     if input_too_large_refusal(e):
                         raise
                     logger.warning(
-                        f"[RUN_EVAL] EvalRunner path failed, falling back to direct eval: {e}"
+                        "EvalRunner failed, falling back to direct evaluation",
+                        **error_log_fields(e),
                     )
 
             # try creating a manual instance of evaluation if invalid workspace org object
@@ -928,21 +924,13 @@ class SimulationEvaluator(Evaluator):
             # A stored config never sets who an agent evaluator's tools run as.
             for identity_key in ("user_id", "organization_id", "workspace_id"):
                 config.pop(identity_key, None)
-            if eval_type_id == "AgentEvaluator":
-                scope_agent_evaluator(
-                    config,
-                    eval_template,
-                    getattr(self, "member", None),
-                    getattr(self, "organization", None),
-                    getattr(self, "workspace", None),
-                )
 
             # Some evals expect specific config keys
             try:
                 eval_instance = eval_class(**config)
             except TypeError as te:
                 logger.debug(
-                    f"[RUN_EVAL] TypeError creating instance with config: {te}"
+                    "Eval config initialization failed", **error_log_fields(te)
                 )
                 # Fallback for classes that don't take **config
                 eval_instance = eval_class()
@@ -965,8 +953,8 @@ class SimulationEvaluator(Evaluator):
         except Exception as e:
             if input_too_large_refusal(e):
                 raise
-            logger.error(f"Evaluation with config failed: {e}", exc_info=True)
-            return 0.0, f"Evaluation error: {str(e)}"
+            logger.error("Evaluation with config failed", **error_log_fields(e))
+            return 0.0, neutral_provider_error_reason(e, default="evaluation failed")
 
     def _evaluate_against_issues_batch(
         self, agent_prompt: str, transcript: str
@@ -1044,7 +1032,7 @@ Return ONLY a number between 0.0 and 1.0."""
                 score = float(score_str) if score_str else 0.5
                 return max(0.0, min(1.0, score))
             except Exception as e:
-                logger.warning(f"Issue evaluation failed: {e}")
+                logger.warning("Issue evaluation failed", **error_log_fields(e))
                 return 0.5
 
         # Build weighted issues (high priority = more weight)
@@ -1067,7 +1055,7 @@ Return ONLY a number between 0.0 and 1.0."""
                     scores.append(score)
                     weights.append(weight)
                 except Exception as e:
-                    logger.error(f"Issue eval failed: {e}")
+                    logger.error("Issue evaluation failed", **error_log_fields(e))
                     scores.append(0.5)
                     weights.append(1.0)
 
@@ -1199,7 +1187,8 @@ class FixYourAgent:
         use_direct_evaluation: bool = False,
         execution_model: str = "gpt-4o",
         api_key_provider: str | None = None,
-        member: Any | None = None,
+        execution_api_key: str | dict | None = None,
+        execution_api_key_provider: str | None = None,
     ) -> OptimizationResult:
         """
         Optimize an agent definition prompt.
@@ -1217,9 +1206,6 @@ class FixYourAgent:
             organization: Organization instance for evaluation context
             workspace: Workspace instance for evaluation context
             eval_source: Usage logging source string (used when organization is set)
-            member: The member recorded on the run; agent evaluators' tools act
-                as them while an active member of the organization, and as no
-                one otherwise
 
         Returns:
             OptimizationResult with the best prompt and optimization history
@@ -1311,6 +1297,23 @@ class FixYourAgent:
 
             template_vars = extract_template_variables(initial_agent_prompt)
 
+            resolved_exec_api_key = execution_api_key
+            resolved_exec_provider = execution_api_key_provider
+            if resolved_exec_api_key is None:
+                if organization is not None:
+                    from simulate.utils.llm import get_credentials_for_model
+
+                    resolved_exec_api_key, resolved_exec_provider = (
+                        get_credentials_for_model(
+                            model_name=execution_model,
+                            organization_id=organization.id,
+                            workspace_id=workspace.id if workspace else None,
+                        )
+                    )
+                elif execution_model == optimization_model:
+                    resolved_exec_api_key = api_key
+                    resolved_exec_provider = api_key_provider
+
             evaluator = DirectEvaluator(
                 user_eval_configs=eval_configs,
                 execution_model=execution_model,
@@ -1320,7 +1323,8 @@ class FixYourAgent:
                 eval_source=eval_source,
                 template_variables=template_vars if template_vars else None,
                 max_parallel_evals=sample_size,
-                member=member,
+                api_key=resolved_exec_api_key,
+                api_key_provider=resolved_exec_provider,
             )
         else:
             # Use SimulationEvaluator for multi-turn conversation simulation
@@ -1337,7 +1341,6 @@ class FixYourAgent:
                 workspace=workspace,
                 eval_source=eval_source,
                 use_temporal_evaluation=use_temporal_evaluation,
-                member=member,
             )
 
         # 3. Create the data mapper
@@ -1469,10 +1472,13 @@ class FixYourAgent:
                 logger.warning("baseline_model_calls_failed", code=failed.code)
                 raise
             except Exception as e:
-                logger.error(f"Baseline evaluation failed: {e}", exc_info=True)
+                reason = neutral_provider_error_reason(
+                    e, default="baseline evaluation failed"
+                )
+                logger.error("Baseline evaluation failed", **error_log_fields(e))
                 # Step 2: Failed
                 update_agent_optimiser_run_step(
-                    agent_optimiser_run_steps, 2, status="failed", error=str(e)
+                    agent_optimiser_run_steps, 2, status="failed", error=reason
                 )
                 # Create a dummy baseline if it fails
                 baseline_history = IterationHistory(
@@ -1565,17 +1571,20 @@ class FixYourAgent:
             )
             logger.warning("optimization_evaluation_denied", code=denial.code)
             raise
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - top-level run boundary
+            reason = neutral_provider_error_reason(exc, default="optimization failed")
             logger.error(
-                f"Optimization failed for {optimizer_type}: {exc}", exc_info=True
+                "Optimization failed",
+                optimizer_type=optimizer_type,
+                **error_log_fields(exc),
             )
             # Step 3: Failed
             update_agent_optimiser_run_step(
-                agent_optimiser_run_steps, 3, status="failed", error=str(exc)
+                agent_optimiser_run_steps, 3, status="failed", error=reason
             )
             raise RuntimeError(
-                f"[FixYourAgent] Optimization failed for {optimizer_type}: {exc}"
-            )
+                f"[FixYourAgent] Optimization failed for {optimizer_type}: {reason}"
+            ) from None
 
         # logger.info(f"Best score: {result.final_score:.4f}")
         # logger.info(
@@ -1653,7 +1662,8 @@ class FixYourAgent:
         use_direct_evaluation: bool = False,
         execution_model: str = "gpt-4o",
         api_key_provider: str | None = None,
-        member: Any | None = None,
+        execution_api_key: str | dict | None = None,
+        execution_api_key_provider: str | None = None,
     ) -> OptimizationResult:
         """
         Optimize an agent based on a previous test execution.
@@ -1751,7 +1761,9 @@ class FixYourAgent:
                     )
                     eval_configs.append(config)
                 except Exception as e:
-                    logger.warning(f"Failed to reconstruct eval config: {e}")
+                    logger.warning(
+                        "Failed to reconstruct eval config", **error_log_fields(e)
+                    )
 
         for call in call_executions:
             # Extract customer system prompt and build full transcript
@@ -1822,5 +1834,6 @@ class FixYourAgent:
             use_direct_evaluation=use_direct_evaluation,
             execution_model=execution_model,
             api_key_provider=api_key_provider,
-            member=member,
+            execution_api_key=execution_api_key,
+            execution_api_key_provider=execution_api_key_provider,
         )

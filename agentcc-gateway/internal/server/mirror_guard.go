@@ -249,14 +249,12 @@ func (h *Handlers) dispatchRequestMirror(ctx context.Context, rc *models.Request
 		if p == nil || targetProvider == "" {
 			continue
 		}
-		if rc.Metadata["key_type"] != "internal" {
-			if allowedCSV, ok := rc.Metadata["auth_allowed_providers"]; ok && !slices.Contains(splitCSV(allowedCSV), targetProvider) {
-				slog.DebugContext(ctx, "traffic mirror refused",
-					"reason", "provider_acl", "request_id", rc.RequestID,
-					"target_provider", targetProvider, "target_model", targetModel,
-					"source_model", rc.Model)
-				continue
-			}
+		if allowedCSV, ok := rc.Metadata["auth_allowed_providers"]; ok && !slices.Contains(splitCSV(allowedCSV), targetProvider) {
+			slog.DebugContext(ctx, "traffic mirror refused",
+				"reason", "provider_acl", "request_id", rc.RequestID,
+				"target_provider", targetProvider, "target_model", targetModel,
+				"source_model", rc.Model)
+			continue
 		}
 		if err := h.hopPolicyRefusal(rc, targetProvider, judgeModel, targetModel); err != nil {
 			slog.DebugContext(ctx, "traffic mirror refused",
@@ -406,6 +404,9 @@ func mirrorProductionInfo(store *routing.ShadowStore, rc *models.RequestContext)
 	}
 	return &routing.ProductionInfo{
 		RequestID:  rc.RequestID,
+		AuthKeyID:  rc.Metadata["auth_key_id"],
+		OrgID:      rc.Metadata["org_id"],
+		KeyOrgID:   rc.Metadata["key_org_id"],
 		Model:      rc.Model,
 		Response:   prodResponse,
 		LatencyMs:  time.Since(rc.StartTime).Milliseconds(),

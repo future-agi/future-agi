@@ -1,12 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import {
+  Alert,
   alpha,
   Box,
   Button,
   Typography,
   useTheme,
-  Alert,
   Autocomplete,
   TextField,
   Chip,
@@ -21,7 +21,13 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { LoadingButton } from "@mui/lab";
 import axios, { endpoints } from "src/utils/axios";
-import { orgRoleOptions, wsRoleOptions, LEVELS } from "./constant";
+import {
+  orgRoleOptions,
+  wsRoleOptions,
+  LEVELS,
+  orgLevelToString,
+  wsLevelToString,
+} from "./constant";
 import { useDeploymentMode } from "src/hooks/useDeploymentMode";
 import { InviteLinksResult, normalizeInvites } from "./invite-links";
 import { ShowComponent } from "src/components/show";
@@ -66,7 +72,7 @@ const inviteFormSchema = (existingEmails) =>
               };
             },
           ),
-        orgLevel: z.number({ required_error: "Organization role is required" }),
+        orgLevel: z.number({ error: "Organization role is required" }),
         wsLevel: z.number().optional().nullable(),
         workspaceIds: z.array(z.string()).optional(),
       })
@@ -706,8 +712,22 @@ const AllActionForm = ({
   // Watch org level to auto-disable ws fields and keep default workspace role
   // aligned (selecting Org Viewer defaults workspace role to Workspace Viewer).
   const watchedOrgLevel = inviteForm.watch("orgLevel");
+  const watchedWsLevel = inviteForm.watch("wsLevel");
   const isOrgAdminOrAbove =
     watchedOrgLevel != null && watchedOrgLevel >= LEVELS.ADMIN;
+  const effectiveInviteLevel = isOrgAdminOrAbove
+    ? watchedOrgLevel
+    : Math.max(watchedOrgLevel ?? 0, watchedWsLevel ?? 0);
+  const effectiveInviteLabel = isOrgAdminOrAbove
+    ? orgLevelToString[watchedOrgLevel] || "Admin"
+    : wsLevelToString[effectiveInviteLevel] ||
+      orgLevelToString[effectiveInviteLevel] ||
+      "Viewer";
+  const hasElevatedWorkspaceRole =
+    !isOrgAdminOrAbove &&
+    watchedOrgLevel != null &&
+    watchedWsLevel != null &&
+    watchedWsLevel > watchedOrgLevel;
 
   useEffect(() => {
     if (watchedOrgLevel === LEVELS.VIEWER) {
@@ -815,41 +835,15 @@ const AllActionForm = ({
 
               {/* WS Role dropdown — disabled when org role is Admin+ */}
               {!isOrgAdminOrAbove && (
-                <>
-                  <FormSearchSelectFieldControl
-                    control={inviteForm.control}
-                    fieldName={"wsLevel"}
-                    label="Workspace role"
-                    options={wsRoleOptions}
-                    showClear={false}
-                    size="small"
-                    fullWidth
-                  />
-                  {(() => {
-                    const effectiveWsLevel =
-                      inviteForm.watch("wsLevel") ??
-                      defaultWorkspaceLevel(watchedInviteOrgLevel);
-                    const isViewerWithWsAdmin =
-                      watchedInviteOrgLevel === LEVELS.VIEWER &&
-                      effectiveWsLevel === LEVELS.WORKSPACE_ADMIN;
-                    const accessSummary =
-                      effectiveWsLevel === LEVELS.WORKSPACE_ADMIN
-                        ? isViewerWithWsAdmin
-                          ? "Organization Viewer is read-only at the organization level, while Workspace Admin grants full view, edit, and administrative access inside the selected workspaces."
-                          : "Effective access in selected workspaces: view, edit, and administer workspace resources and members."
-                        : effectiveWsLevel === LEVELS.WORKSPACE_MEMBER
-                          ? "Effective access in selected workspaces: view and edit resources (cannot administer workspace settings or members)."
-                          : "Effective access in selected workspaces: view only (read-only; cannot edit or administer).";
-                    return (
-                      <Alert
-                        severity={isViewerWithWsAdmin ? "warning" : "info"}
-                        data-testid="invite-effective-access-preview"
-                      >
-                        {accessSummary}
-                      </Alert>
-                    );
-                  })()}
-                </>
+                <FormSearchSelectFieldControl
+                  control={inviteForm.control}
+                  fieldName={"wsLevel"}
+                  label="Workspace role"
+                  options={wsRoleOptions}
+                  showClear={false}
+                  size="small"
+                  fullWidth
+                />
               )}
 
               {/* Workspace multi-select — hidden for Admin+ */}
@@ -906,6 +900,42 @@ const AllActionForm = ({
                 <Typography variant="body2" color="text.secondary">
                   Owner and Admin roles have automatic access to all workspaces.
                 </Typography>
+              )}
+              {!isOrgAdminOrAbove && watchedOrgLevel != null && (
+                <Box
+                  data-testid="invite-effective-access-preview"
+                  sx={{
+                    p: 1.25,
+                    borderRadius: 1,
+                    bgcolor: "action.hover",
+                    border: "1px solid",
+                    borderColor: "divider",
+                  }}
+                >
+                  <Typography variant="caption" color="text.secondary">
+                    Effective access preview
+                  </Typography>
+                  <Typography variant="body2" color="text.primary">
+                    Organization:{" "}
+                    <strong>
+                      {orgLevelToString[watchedOrgLevel] || "Member"}
+                    </strong>{" "}
+                    · Selected workspaces:{" "}
+                    <strong>{effectiveInviteLabel}</strong>
+                  </Typography>
+                </Box>
+              )}
+              {hasElevatedWorkspaceRole && (
+                <Alert
+                  severity="warning"
+                  data-testid="invite-role-elevation-warning"
+                >
+                  Effective permissions use the higher of the organization and
+                  workspace roles. Inviting a{" "}
+                  {orgLevelToString[watchedOrgLevel] || "Viewer"} as{" "}
+                  {wsLevelToString[watchedWsLevel] || "Workspace Admin"} grants{" "}
+                  {effectiveInviteLabel} permissions in the selected workspaces.
+                </Alert>
               )}
             </Box>
           }

@@ -24,10 +24,7 @@ const timeoutErrorType = "timeout_error"
 
 // WriteError writes an error response in Anthropic format.
 // Redacted like the other dialect writers: an upstream message can carry a
-// credential in a URL, or a value registered with models.AddConfigSecrets
-// (models.RedactForCaller), and this is a boundary a response leaves through.
-// The error type is redacted the same way: a caller can pass on an upstream's
-// own type.
+// credential in a URL, and this is a boundary a response leaves through.
 func WriteError(w http.ResponseWriter, statusCode int, errorType string, message string) {
 	code := ""
 	if gate, ok := w.(interface {
@@ -38,7 +35,7 @@ func WriteError(w http.ResponseWriter, statusCode int, errorType string, message
 			statusCode, errorType, message, code = safe.Status, ErrorType(safe), safe.Message, safe.Code
 		}
 	}
-	message = models.RedactForCaller(message)
+	message = models.RedactCredentials(message)
 	resp := struct {
 		Type  string `json:"type"`
 		Error struct {
@@ -49,7 +46,7 @@ func WriteError(w http.ResponseWriter, statusCode int, errorType string, message
 	}{
 		Type: "error",
 	}
-	resp.Error.Type = models.RedactForCaller(errorType)
+	resp.Error.Type = errorType
 	resp.Error.Message = message
 	resp.Error.Code = code
 
@@ -120,9 +117,9 @@ func WriteAPIError(w http.ResponseWriter, apiErr *models.APIError) {
 				Metadata any    `json:"metadata"`
 			} `json:"error"`
 		}{Type: "error"}
-		resp.Error.Type, resp.Error.Message = errType, models.RedactForCaller(apiErr.Message)
+		resp.Error.Type, resp.Error.Message = errType, models.RedactCredentials(apiErr.Message)
 		// The provider's code and type are its own text, as its message is.
-		resp.Error.Code = models.RedactForCaller(apiErr.Code)
+		resp.Error.Code = models.RedactCredentials(apiErr.Code)
 		resp.Error.Metadata = models.RedactErrorMetadata(apiErr.Metadata)
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(apiErr.Status)
@@ -147,7 +144,7 @@ type errorResponse struct {
 func apiErrorResponse(apiErr *models.APIError) errorResponse {
 	resp := errorResponse{Type: "error"}
 	resp.Error.Type = ErrorType(apiErr)
-	resp.Error.Message = models.RedactForCaller(apiErr.Message)
+	resp.Error.Message = models.RedactCredentials(apiErr.Message)
 	// Every error except a guardrail's carries its code, left out when it
 	// has none; only admission-cap refusals add metadata. A guardrail's
 	// refusal (content_blocked, guardrail_unavailable) carries its code too;
@@ -155,10 +152,8 @@ func apiErrorResponse(apiErr *models.APIError) errorResponse {
 	// nested-media, run-budget and timeout codes. The code can be the
 	// upstream's own text (provider_ + its error type or status), so it is
 	// redacted as the attributed branch of WriteAPIError redacts it; a code
-	// with no credential in it, the gateway's own included, is unchanged. A
-	// registered value goes from the message and the code
-	// (models.RedactForCaller).
-	code := models.RedactForCaller(apiErr.Code)
+	// with no credential in it, the gateway's own included, is unchanged.
+	code := models.RedactCredentials(apiErr.Code)
 	if metadata, ok := apiErr.Metadata.(contract.AdmissionCapRefusalMetadata); ok {
 		resp.Error.Code, resp.Error.Metadata = code, metadata
 	} else if !isGuardrailError(apiErr) || isGuardrailRefusal(apiErr) || apiErr.Code == CodeToolResultMediaUnsupported || apiErr.Code == CodeRunBudgetUnenforceable || resp.Error.Type == timeoutErrorType {

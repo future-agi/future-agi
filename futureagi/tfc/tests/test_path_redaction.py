@@ -1,9 +1,9 @@
 """Link tokens in request paths are logged as "[token]".
 
 Activation, password-reset and invitation links carry a one-time token in the
-URL path, as do public shared trace links, hosted harness ingress and Falcon
-file downloads. Every request logger the application controls, and the request
-span, records that segment as "[token]"; other paths are logged unchanged.
+URL path, as do public shared trace links and hosted harness ingress. Every
+request logger the application controls, and the request span, records that
+segment as "[token]"; other paths are logged unchanged.
 """
 
 import importlib
@@ -41,8 +41,6 @@ RESET_TOKEN = TOKENS["password-reset-confirm"]
 SHARE_TOKEN = "q7Vb2kXo9TzR4mWn8sLc1yHd6pEa3uJf0gKi5tNw"
 INGRESS_TOKEN = "hx_3fK9aQ2mZ7rT1vB8nL4cW6yE0pD5sG"
 TRACE_ID = "6f1c2a9e-4b7d-4e2f-9a1b-0c3d5e7f9a1b"
-# Synthetic signed-object download token ("<payload>:<timestamp>:<signature>").
-DOWNLOAD_TOKEN = "eyJmaWxlX2lkIjoiMSJ9:1tQx2a:Zk3pR8vN1sW4yB7cE0hJ5mT9uX2aD6g"
 # Each capability route and its logged form; the segments after the token stay.
 CAPABILITY_PATHS = [
     (f"/tracer/shared/{SHARE_TOKEN}/", "/tracer/shared/[token]/"),
@@ -58,10 +56,6 @@ CAPABILITY_PATHS = [
     (
         f"/simulate/api/harness/ingress/{INGRESS_TOKEN}/v1/chat/completions",
         "/simulate/api/harness/ingress/[token]/v1/chat/completions",
-    ),
-    (
-        f"/falcon-ai/files/download/{DOWNLOAD_TOKEN}/",
-        "/falcon-ai/files/download/[token]/",
     ),
 ]
 
@@ -131,8 +125,6 @@ def test_capability_link_redaction_inside_a_url_or_request_line():
         "/simulate/api/harness/github/webhook/",
         "/simulate/api/harness/conversations/",
         f"/simulate/api/harness-environments/{TRACE_ID}/sources/",
-        "/falcon-ai/files/download/",
-        "/falcon-ai/files/upload/",
     ],
 )
 def test_ordinary_paths_are_unchanged(path):

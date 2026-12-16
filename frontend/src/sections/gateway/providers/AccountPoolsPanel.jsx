@@ -19,27 +19,13 @@ const errorInfo = (err, fallback) => ({
   message: err?.error?.message || err?.message || fallback,
 });
 
-const normalizeScopeValue = (scope) =>
-  scope === "workspace" || scope === "workspace_pool" ? "workspace_pool" : "personal";
-
 const formatLimits = (acc) => {
   const parts = [];
-  const quota = acc?.quota || {};
   if (Number(acc.daily_token_cap) > 0) {
-    const used = Number(quota.daily_tokens_used);
-    if (Number.isFinite(used) && quota.daily_tokens_used !== undefined) {
-      parts.push(`${used.toLocaleString()} / ${Number(acc.daily_token_cap).toLocaleString()} tokens/day`);
-    } else {
-      parts.push(`${Number(acc.daily_token_cap).toLocaleString()} tokens/day`);
-    }
+    parts.push(`${Number(acc.daily_token_cap).toLocaleString()} tokens/day`);
   }
   if (Number(acc.monthly_usd_cap) > 0) {
-    const used = Number(quota.monthly_usd_used);
-    if (Number.isFinite(used) && quota.monthly_usd_used !== undefined) {
-      parts.push(`$${used.toFixed(2)} / $${Number(acc.monthly_usd_cap).toLocaleString()}/month`);
-    } else {
-      parts.push(`$${Number(acc.monthly_usd_cap).toLocaleString()}/month`);
-    }
+    parts.push(`$${Number(acc.monthly_usd_cap).toLocaleString()}/month`);
   }
   return parts.length ? parts.join(" · ") : "No limits";
 };
@@ -191,7 +177,7 @@ export default function AccountPoolsPanel({ onInspectLogs }) {
               <TextField size="small" label="Label" value={label} onChange={(e) => setLabel(e.target.value)} placeholder="e.g. Team Codex Subscription" fullWidth />
               <TextField select size="small" label="Scope" value={scope} onChange={(e) => setScope(e.target.value)} fullWidth>
                 <MenuItem value="personal">Personal</MenuItem>
-                <MenuItem value="workspace_pool">Workspace</MenuItem>
+                <MenuItem value="workspace">Workspace</MenuItem>
               </TextField>
             </Stack>
             {needsClient && (
@@ -263,12 +249,12 @@ export default function AccountPoolsPanel({ onInspectLogs }) {
                     <TextField
                       select
                       size="small"
-                      value={normalizeScopeValue(acc.scope)}
+                      value={acc.scope || "personal"}
                       onChange={(e) => run(() => updateAccount(acc.id, { scope: e.target.value }), "Failed to change scope.")}
                       inputProps={{ "aria-label": `Scope for ${accountDisplayLabel(acc)}` }}
                     >
                       <MenuItem value="personal">Personal</MenuItem>
-                      <MenuItem value="workspace_pool">Workspace</MenuItem>
+                      <MenuItem value="workspace">Workspace</MenuItem>
                     </TextField>
                   </TableCell>
                   <TableCell>
@@ -276,7 +262,7 @@ export default function AccountPoolsPanel({ onInspectLogs }) {
                   </TableCell>
                   <TableCell>
                     <Stack direction="row" spacing={0.5} alignItems="center" flexWrap="wrap">
-                      {acc.needs_reconnect || acc.reauth_required || acc.status === "reauth_required" ? (
+                      {acc.needs_reconnect ? (
                         <Chip size="small" color="error" label="Reconnect needed" />
                       ) : (
                         <Chip size="small" color={acc.paused ? "warning" : "success"} label={acc.paused ? "Paused" : "Active"} />
@@ -295,7 +281,7 @@ export default function AccountPoolsPanel({ onInspectLogs }) {
                   <TableCell align="right">
                     <Stack direction="row" spacing={1} justifyContent="flex-end">
                       {onInspectLogs && <Button size="small" onClick={() => onInspectLogs(acc.id)}>Logs</Button>}
-                      {acc.needs_reconnect || acc.reauth_required || acc.status === "reauth_required" ? (
+                      {acc.needs_reconnect ? (
                         <Button size="small" onClick={() => connect(acc.provider, acc.label || "", acc.scope || "personal")}>Reconnect</Button>
                       ) : (
                         <Button size="small" onClick={() => run(() => refreshOAuth(acc.id), "Failed to refresh the account.")}>Refresh</Button>

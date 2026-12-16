@@ -1036,6 +1036,84 @@ describe("WidgetChart — bounded dashboard read state", () => {
     );
     expect(screen.queryByText(PREPARING_MESSAGE)).not.toBeInTheDocument();
   });
+
+  it("keeps the last exact chart on a relative-range manual refresh when the refresh read is not exact", async () => {
+    const exactResponse = queryResult([
+      { timestamp: "2026-07-09T00:00:00Z", value: 42 },
+    ]);
+    const sampledResponse = {
+      data: {
+        result: {
+          metrics: [
+            {
+              name: "Latency",
+              aggregation: "avg",
+              query_complete: false,
+              query_status: "sampled",
+              series: [
+                {
+                  name: "total",
+                  data: [{ timestamp: "2026-07-09T00:00:00Z", value: 999 }],
+                },
+              ],
+            },
+          ],
+        },
+      },
+    };
+    let response = exactResponse;
+    h.query.data = exactResponse;
+    h.query.mutate.mockImplementation((_request, options) => {
+      options?.onSuccess?.(response);
+    });
+
+    const initialRange = {
+      start: "2026-07-02T10:00:00.000Z",
+      end: "2026-07-09T10:00:00.000Z",
+    };
+    const refreshedRange = {
+      start: "2026-07-02T10:05:00.000Z",
+      end: "2026-07-09T10:05:00.000Z",
+    };
+    const switchedRange = {
+      start: "2026-06-09T10:05:00.000Z",
+      end: "2026-07-09T10:05:00.000Z",
+    };
+
+    const { rerender } = render(
+      <WidgetChart
+        widget={baseWidget}
+        globalDateRange={initialRange}
+        refreshRequestId={0}
+      />,
+    );
+    expect(h.apex.mock.calls.at(-1)[0].series[0].data[0].y).toBe(42);
+
+    // Manual refresh moves the relative preset window forward and increments refreshRequestId.
+    response = sampledResponse;
+    rerender(
+      <WidgetChart
+        widget={baseWidget}
+        globalDateRange={refreshedRange}
+        refreshRequestId={1}
+      />,
+    );
+
+    await waitFor(() => expect(h.query.mutate).toHaveBeenCalledTimes(2));
+    expect(screen.getByTestId("apex-line")).toBeInTheDocument();
+    expect(h.apex.mock.calls.at(-1)[0].series[0].data[0].y).toBe(42);
+
+    // Switching to a different range without a manual refresh must NOT keep the old chart.
+    rerender(
+      <WidgetChart
+        widget={baseWidget}
+        globalDateRange={switchedRange}
+        refreshRequestId={1}
+      />,
+    );
+    await waitFor(() => expect(h.query.mutate).toHaveBeenCalledTimes(3));
+    expect(screen.queryByTestId("apex-line")).toBeNull();
+  });
 });
 
 // A pie must never combine unrelated metrics into one donut. With a breakdown
@@ -2192,5 +2270,85 @@ describe("WidgetChart — eval score distribution", () => {
     expect(screen.queryByText(NO_DATA_MESSAGE)).toBeNull();
     expect(screen.queryByText("No numeric scores in this period.")).toBeNull();
     expect(h.apex).not.toHaveBeenCalled();
+  });
+});
+
+describe("WidgetChart — bar vs stacked_bar horizontal rendering", () => {
+  const multiBreakdownResult = {
+    data: {
+      result: {
+        query_complete: true,
+        query_status: "complete",
+        query_sampled: false,
+        query_completed_at: "2026-08-03T02:00:00Z",
+        metrics: [
+          {
+            name: "Requests",
+            aggregation: "sum",
+            query_complete: true,
+            query_status: "complete",
+            query_sampled: false,
+            series: [
+              { name: "prod", data: [{ x: 1, y: 60 }] },
+              { name: "staging", data: [{ x: 1, y: 40 }] },
+            ],
+          },
+          {
+            name: "Errors",
+            aggregation: "sum",
+            query_complete: true,
+            query_status: "complete",
+            query_sampled: false,
+            series: [
+              { name: "prod", data: [{ x: 1, y: 10 }] },
+              { name: "staging", data: [{ x: 1, y: 5 }] },
+            ],
+          },
+        ],
+      },
+    },
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    h.query.isPending = false;
+    h.query.isError = false;
+    h.query.data = multiBreakdownResult;
+  });
+
+  it("renders one row per series for bar and segmented per-metric rows for stacked_bar", () => {
+    const barWidget = {
+      id: "w-bar",
+      query_config: {
+        metrics: [
+          { name: "Requests", aggregation: "sum" },
+          { name: "Errors", aggregation: "sum" },
+        ],
+      },
+      chart_config: { chart_type: "bar" },
+    };
+    const { unmount } = render(
+      <WidgetChart widget={barWidget} globalDateRange={null} />,
+    );
+    expect(screen.getByTestId("horizontal-bar-chart")).toHaveAttribute(
+      "data-stacked",
+      "false",
+    );
+    expect(screen.getAllByTestId("horizontal-bar-row")).toHaveLength(4);
+    expect(screen.getAllByTestId("horizontal-bar-segment")).toHaveLength(4);
+    unmount();
+
+    const stackedWidget = {
+      ...barWidget,
+      id: "w-stacked-bar",
+      chart_config: { chart_type: "stacked_bar" },
+    };
+    render(<WidgetChart widget={stackedWidget} globalDateRange={null} />);
+    expect(screen.getByTestId("horizontal-bar-chart")).toHaveAttribute(
+      "data-stacked",
+      "true",
+    );
+    expect(screen.getAllByTestId("horizontal-bar-row")).toHaveLength(2);
+    expect(screen.getAllByTestId("horizontal-bar-segment")).toHaveLength(4);
   });
 });

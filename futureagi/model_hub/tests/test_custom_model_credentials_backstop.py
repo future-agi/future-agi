@@ -1260,7 +1260,7 @@ def test_run_prompt_handler_sign_in_failure_shows_the_fixed_message(
             model=VERTEX_MODEL,
             messages=[{"role": "user", "content": "Hello"}],
             organization_id="synthetic-org",
-            api_key={"config_json": dict(SIGNS_IN_ELSEWHERE)},
+            api_key={"config_json": dict(SERVICE_ACCOUNT)},
             provider="vertex_ai",
             ws_manager=ws_manager,
             template_id="template-id",
@@ -1291,7 +1291,7 @@ def test_run_prompt_handler_sign_in_failure_shows_the_fixed_message(
 def test_validation_signs_in_at_googles_address(completion):
     result = validate_model_working(
         f"vertex_ai/{VERTEX_MODEL}",
-        {"config_json": dict(SIGNS_IN_ELSEWHERE)},
+        {"config_json": dict(SERVICE_ACCOUNT)},
         "vertex_ai",
     )
 
@@ -1305,7 +1305,7 @@ def test_validation_sign_in_failure_shows_the_fixed_message(completion):
 
     result = validate_model_working(
         f"vertex_ai/{VERTEX_MODEL}",
-        {"config_json": dict(SIGNS_IN_ELSEWHERE)},
+        {"config_json": dict(SERVICE_ACCOUNT)},
         "vertex_ai",
     )
 
@@ -1321,7 +1321,7 @@ def test_create_vertex_sign_in_failure_returns_the_fixed_message(
 
     response = auth_client.post(
         CREATE_URL,
-        _create_body("vertex_ai", dict(SIGNS_IN_ELSEWHERE), VERTEX_MODEL),
+        _create_body("vertex_ai", dict(SERVICE_ACCOUNT), VERTEX_MODEL),
         format="json",
     )
 

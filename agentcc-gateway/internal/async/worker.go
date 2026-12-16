@@ -7,6 +7,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -62,6 +63,27 @@ func (c WorkerConfig) withDefaults() WorkerConfig {
 		c.MaxJobTimeout = DefaultMaxJobTimeout
 	}
 	return c
+}
+
+type callerMetadataKeysContextKey struct{}
+
+// WithCallerMetadataKeys attaches the caller-supplied metadata key names from a
+// queued job to ctx so a ProviderFunc can restore RequestContext.CustomMetadataKeys.
+func WithCallerMetadataKeys(ctx context.Context, keys []string) context.Context {
+	if len(keys) == 0 {
+		return ctx
+	}
+	return context.WithValue(ctx, callerMetadataKeysContextKey{}, slices.Clone(keys))
+}
+
+// CallerMetadataKeysFromContext returns a fresh copy of the caller-supplied
+// metadata key names carried on ctx, or nil if none were attached.
+func CallerMetadataKeysFromContext(ctx context.Context) []string {
+	if ctx == nil {
+		return nil
+	}
+	keys, _ := ctx.Value(callerMetadataKeysContextKey{}).([]string)
+	return slices.Clone(keys)
 }
 
 // Worker processes async jobs from a queue. It runs each job with the
@@ -481,7 +503,8 @@ func (w *Worker) processJob(jobID string) {
 	if exec == nil {
 		err = models.ErrInternal("async job has no executor")
 	} else {
-		result, err = exec(ctx)
+		providerCtx := WithCallerMetadataKeys(ctx, snap.CallerMetadataKeys)
+		result, err = exec(providerCtx)
 	}
 	if err == nil && (result == nil || result.Response == nil) {
 		err = models.ErrInternal("no response from provider")
@@ -572,23 +595,17 @@ func GenerateJobID() string {
 }
 
 // redactedJobError is apiErr as GET /v1/async/{id} may return it: its message
-// with credentials removed, and its type and code with credentials and values
-// registered with models.AddConfigSecrets removed. The result is encoded as it
-// is, not through models.WriteError, and an APIError a provider builds from an
-// upstream body (not through a redacting constructor) can carry the URL it
-// called, key included, and a type or code the upstream wrote. The caller's
-// error is not modified.
+// with credentials removed. The result is encoded as it is, not through
+// models.WriteError, and an APIError a provider builds from an upstream body
+// (not through a redacting constructor) can carry the URL it called, key
+// included. The caller's error is not modified.
 func redactedJobError(apiErr *models.APIError) *models.APIError {
 	message := models.RedactSecrets(apiErr.Message)
-	errType := models.RedactForCaller(apiErr.Type)
-	code := models.RedactForCaller(apiErr.Code)
-	if message == apiErr.Message && errType == apiErr.Type && code == apiErr.Code {
+	if message == apiErr.Message {
 		return apiErr
 	}
 	redacted := *apiErr
 	redacted.Message = message
-	redacted.Type = errType
-	redacted.Code = code
 	return &redacted
 }
 

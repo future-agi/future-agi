@@ -8,6 +8,8 @@ import {
   Button,
   Collapse,
   Link,
+  MenuItem,
+  Select,
   Stack,
   Typography,
 } from "@mui/material";
@@ -175,6 +177,14 @@ export const RunEpochButton = (props) => (
 // agent field), in the same place, so it keeps its focus as the form appears;
 // ``idle`` ({ body, action }) stands in for the form while there is no run to
 // set up. ``navigateState`` goes with every move this setup makes.
+// Sized like the launch form's other selects (LaunchLimits).
+const PROPOSER_SELECT_SX = {
+  height: 34,
+  width: 280,
+  typography: "s2",
+  "& .MuiSelect-select": { typography: "s2", py: 0.75 },
+};
+
 export function LaunchFixSetup({
   open,
   onClose,
@@ -207,6 +217,7 @@ export function LaunchFixSetup({
   const [budget, setBudget] = useState(0);
   const [minutes, setMinutes] = useState(0);
   const [models, setModels] = useState([]);
+  const [proposerModel, setProposerModel] = useState("");
   const [latencyMargin, setLatencyMargin] = useState(0);
   const [costMargin, setCostMargin] = useState(0);
   const [costLimit, setCostLimit] = useState("");
@@ -235,6 +246,7 @@ export function LaunchFixSetup({
       setBudget(options.defaults.budget_credits);
       setMinutes(options.defaults.max_minutes);
       setModels(initialAllowedModels(options));
+      setProposerModel("");
       // `?? 0` (No increase) only covers a backend older than dev, which leaves the
       // margin defaults out; remove once every environment runs current dev.
       setLatencyMargin(options.defaults.reply_latency_margin_pct ?? 0);
@@ -447,6 +459,7 @@ export function LaunchFixSetup({
         max_minutes: minutes,
         // A form that saw no model leaves the default to the platform.
         ...(lockable ? { allowed_models: models } : {}),
+        ...(proposerModel ? { proposer_model: proposerModel } : {}),
         reply_latency_margin_pct: latencyMargin,
         cost_margin_pct: costMargin,
         cost_limit_usd: costLimitOf(costLimit),
@@ -691,6 +704,28 @@ export function LaunchFixSetup({
             </Row>
           ) : null}
           {ship && !ship.blocked ? shipsAs : null}
+          {Array.isArray(options.engine_models) &&
+          options.engine_models.length > 0 ? (
+            <Row k="Proposer model" center>
+              <Select
+                size="small"
+                value={proposerModel}
+                displayEmpty
+                onChange={(e) => setProposerModel(e.target.value)}
+                sx={PROPOSER_SELECT_SX}
+                inputProps={{ "aria-label": "Proposer model" }}
+              >
+                <MenuItem value="" sx={{ typography: "s2" }}>
+                  Automatic
+                </MenuItem>
+                {options.engine_models.map((name) => (
+                  <MenuItem key={name} value={name} sx={{ typography: "s2" }}>
+                    {name}
+                  </MenuItem>
+                ))}
+              </Select>
+            </Row>
+          ) : null}
           <Row k="Locked files" center>
             <ChipsInput
               values={locked}

@@ -36,6 +36,7 @@ MAX_FILTER_VALUE_CHARS = 200
 _PROMPT_VERSION = {"prompt_ids", "exclude_prompt_ids"}
 _PROMPT_LABEL = _PROMPT_VERSION | {"label_names", "actions"}
 _RUN = {"deployment_ids", "environments", "trigger_kinds"}
+_EPOCH = {"environment_ids"}
 FILTER_KEYS = {
     "prompt.version.created": _PROMPT_VERSION,
     "prompt.label.changed": _PROMPT_LABEL,
@@ -43,6 +44,10 @@ FILTER_KEYS = {
     "deployment.run.completed": _RUN,
     "deployment.run.failed": _RUN | {"statuses"},
     "deployment.run.*": _RUN | {"statuses"},
+    "epoch.completed": _EPOCH,
+    "epoch.ready_for_review": _EPOCH,
+    "epoch.failed": _EPOCH,
+    "epoch.*": _EPOCH,
 }
 FILTER_ENUMS = {
     "actions": ("assigned", "moved", "removed"),

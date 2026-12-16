@@ -5,7 +5,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
-import { isContractedApiPath } from "src/api/contracts/api-surface";
+import { apiPath, isContractedApiPath } from "src/api/contracts/api-surface";
 import { listHarnessEnvironments } from "src/api/simulate-environments/harnessEnvironments";
 import { envStatusFor } from "src/sections/simulate/environments/helpers/harnessJobToRow";
 
@@ -90,9 +90,13 @@ export const toVersion = (v) => ({
         files: v.check_failure.files ?? [],
         calls: v.check_failure.calls ?? null,
         limit: v.check_failure.limit ?? null,
+        providerFailure: v.check_failure.provider_failure ?? null,
       }
     : null,
   environmentsCount: v.environments_count ?? 0,
+  noCodeChangesFrom: Number.isInteger(v.no_code_changes_from)
+    ? v.no_code_changes_from
+    : null,
   readingEnvironment: v.reading_environment
     ? { id: v.reading_environment.id, name: v.reading_environment.name }
     : null,
@@ -568,6 +572,58 @@ export function useLinkObserveProject(agentId, { errorHandled = false } = {}) {
   });
 }
 
+// Scoped observability & Observe project link for an environment's own agent.
+export function useEnvironmentObservability(
+  environmentId,
+  agentId,
+  { errorHandled = false } = {},
+) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    ...(errorHandled ? { meta: { errorHandled: true } } : {}),
+    mutationFn: (
+      /** @type {{ enabled?: boolean, projectId?: string | null, projectName?: string, reserveProject?: boolean, confirmMove?: boolean }} */ input,
+    ) => {
+      const body = {};
+      if (typeof input.enabled === "boolean") {
+        body.observability_enabled = input.enabled;
+      }
+      if (input.reserveProject) {
+        body.reserve_project = true;
+        if (input.projectName?.trim()) {
+          body.production_project_name = input.projectName.trim();
+        }
+      } else if ("projectId" in input) {
+        body.production_project_id = input.projectId ?? null;
+        if (input.confirmMove) body.confirm_move = true;
+      }
+      return axios.put(
+        apiPath("/simulate/api/harness-environments/{id}/observability/", {
+          id: environmentId,
+        }),
+        body,
+      );
+    },
+    onSuccess: () =>
+      Promise.all(
+        [
+          agentId
+            ? queryClient.invalidateQueries({
+                queryKey: agentDetailQueryKey(agentId),
+              })
+            : null,
+          agentId
+            ? queryClient.invalidateQueries({
+                queryKey: ["agents", "build-preflight", agentId],
+              })
+            : null,
+          queryClient.invalidateQueries({ queryKey: ["agents", "connected"] }),
+          queryClient.invalidateQueries({ queryKey: ["project-list-observe"] }),
+        ].filter(Boolean),
+      ),
+  });
+}
+
 const TRACING_PR_TEMPLATE =
   "/simulate/agent-definitions/{agent_id}/tracing-pr/";
 
@@ -686,7 +742,13 @@ export function useRetryVersion(agentId) {
         endpoints.agentDefinitions.retryVersion(agentId, versionId),
         {},
       ),
-    onSuccess: () => invalidateVersions(queryClient, agentId),
+    onSuccess: () =>
+      Promise.all([
+        invalidateVersions(queryClient, agentId),
+        queryClient.invalidateQueries({
+          queryKey: ["sandbox-logs", "agent-version", agentId],
+        }),
+      ]),
   });
 }
 
