@@ -7,7 +7,7 @@ from striprtf.striprtf import rtf_to_text
 
 MAX_DOCUMENT_BYTES = 25 * 1024 * 1024
 MAX_DOCUMENT_TEXT_CHARS = 10 * 1024 * 1024
-SUPPORTED_DOCUMENT_SUFFIXES = frozenset({".pdf", ".docx", ".rtf", ".txt"})
+SUPPORTED_DOCUMENT_SUFFIXES = frozenset({".pdf", ".docx", ".rtf", ".txt", ".md"})
 
 
 class DocumentTextError(ValueError):

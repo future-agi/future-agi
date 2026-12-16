@@ -47,6 +47,7 @@ from simulate.services.run_results_v3 import (
     CALL_ROW_SCENARIO_FIELDS,
     OUTCOME_LABELS,
 )
+from simulate.services.run_results_v3_expressions import _json_text
 from simulate.services.run_results_v3_queries import (
     EVALUATED_OUTCOMES,
     GROUP_FIELDS,
@@ -86,6 +87,7 @@ CALL_VALUE_FIELDS = (
     "ai_interruption_count",
     "result_goal",
     *dict.fromkeys(GROUP_FIELDS.values()),
+    "result_failure_domain",
     "result_environment_error",
     "result_persona_name",
     "result_scenario_name",
@@ -99,7 +101,7 @@ CALL_VALUE_FIELDS = (
     "result_has_step_trajectory",
 )
 # What the cached rows hold; a change to CALL_VALUE_FIELDS bumps it.
-ROWS_SHAPE = "calls:v11"
+ROWS_SHAPE = "calls:v12"
 GRADING_RULES_VERSION = "v5"
 RUN_SUMMARY_SHAPE = f"run-summary:{GRADING_RULES_VERSION}"
 RUN_VERDICTS_SHAPE = f"run-verdicts:v2:{GRADING_RULES_VERSION}"
@@ -154,6 +156,9 @@ def _call_values(
     fields = [field for field in CALL_VALUE_FIELDS if field != "id"]
     queryset = queryset.annotate(
         **scores,
+        result_failure_domain=_json_text(
+            "call_metadata", "hosted_harness_receipt", "failure", "domain"
+        ),
         result_environment_error=F("result_environment_error"),
         # Twin: the same fields in run_results_v3_scan; change both.
         result_scenario_ref=scenario_ref(),
@@ -653,6 +658,50 @@ def _has_subset(query: dict[str, Any]) -> bool:
     )
 
 
+def _paginate_grouped_rows(
+    rows: list[dict[str, Any]],
+    group_by: str,
+    page: int,
+    page_size: int,
+) -> tuple[list[str], int]:
+    """Pack whole groups into pages so a single group's calls are never split.
+
+    Groups are ordered to match ``group_call_values`` (largest first, then
+    label case-insensitively). A group larger than ``page_size`` stays intact
+    on its own page rather than continuing onto the next page.
+    """
+    if not rows:
+        return [], 1
+    field = GROUP_FIELDS[group_by]
+    ids_by_key: dict[str, list[str]] = {}
+    for row in rows:
+        for key in _group_keys(group_by, row[field]):
+            ids_by_key.setdefault(key, []).append(row["id"])
+    ordered_groups = sorted(
+        ids_by_key.items(),
+        key=lambda item: (
+            -len(item[1]),
+            group_label(group_by, item[0]).lower(),
+            item[0],
+        ),
+    )
+    pages: list[list[str]] = []
+    current: list[str] = []
+    for _key, group_ids in ordered_groups:
+        if current and len(current) + len(group_ids) > page_size:
+            pages.append(current)
+            current = []
+        current.extend(group_ids)
+        if len(current) >= page_size:
+            pages.append(current)
+            current = []
+    if current:
+        pages.append(current)
+    total_pages = max(1, len(pages))
+    page_ids = pages[page - 1] if 1 <= page <= len(pages) else []
+    return page_ids, total_pages
+
+
 def run_calls_page(
     execution: TestExecution,
     query: dict[str, Any],
@@ -714,13 +763,26 @@ def run_calls_page(
             if _has_subset(status_query)
             else execution_rows
         )
-    start = (query["page"] - 1) * query["page_size"]
+    group_by = query.get("group_by")
+    if (
+        group_by in GROUP_FIELDS
+        and group_by not in LIST_AXES
+        and query.get("group_key") is None
+    ):
+        page_ids, total_pages = _paginate_grouped_rows(
+            rows, group_by, query["page"], query["page_size"]
+        )
+    else:
+        start = (query["page"] - 1) * query["page_size"]
+        page_ids = [row["id"] for row in rows[start : start + query["page_size"]]]
+        total_pages = max(1, (len(rows) + query["page_size"] - 1) // query["page_size"])
     return {
         "rows": rows,
         "execution_rows": execution_rows,
         # Read in this request rather than served from the page cache.
         "execution_rows_fresh": execution_rows_fresh,
-        "page_ids": [row["id"] for row in rows[start : start + query["page_size"]]],
+        "page_ids": page_ids,
+        "total_pages": total_pages,
         "summary": summarize_call_values(rows),
         "execution_summary": summarize_call_values(execution_rows),
         "status_counts": summarize_call_values(status_rows)["outcomes"],
