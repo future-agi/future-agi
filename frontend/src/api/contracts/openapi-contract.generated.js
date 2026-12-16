@@ -90015,6 +90015,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
           default: [],
         },
+        search: {
+          title: "Search",
+          type: "object",
+          default: {},
+          additionalProperties: true,
+        },
         sort: {
           type: "array",
           items: {
@@ -150285,6 +150291,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "boolean",
           "x-nullable": true,
         },
+        oauth_providers: {
+          $ref: "#/definitions/OAuthProviders",
+        },
       },
     },
     TelemetryUser: {
@@ -196817,6 +196826,20 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Description",
           type: "string",
           minLength: 1,
+        },
+      },
+    },
+    OAuthProviders: {
+      required: ["google", "github"],
+      type: "object",
+      properties: {
+        google: {
+          title: "Google",
+          type: "boolean",
+        },
+        github: {
+          title: "Github",
+          type: "boolean",
         },
       },
     },
