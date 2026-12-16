@@ -1137,6 +1137,18 @@ describe("What changed this week", () => {
     ]);
   });
 
+  it("marks only a card whose cause a replay confirmed as Replayed", async () => {
+    server.details = {
+      ...DETAILS,
+      a: snapshot(ROWS[0], { ...DETAILS.a.result, replay_confirmed: true }),
+    };
+    renderPage();
+    expect(await screen.findByTestId("why-row-replayed")).toHaveTextContent(
+      "Replayed",
+    );
+    expect(screen.getAllByTestId("why-row-replayed")).toHaveLength(1);
+  });
+
   it("files a change every explanation ruled out under No effect found", async () => {
     // "a" checked the knowledge base change too, and ruled it out.
     server.details = {

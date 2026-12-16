@@ -288,10 +288,11 @@ Frame.propTypes = {
   children: PropTypes.node,
 };
 
-// How sure, as a chip, then the run's state, or whether the change has
-// held and when the numbers are from, as small text. The row is a link, so
+// How sure, as a chip, "Replayed" once a replay of the same conversations
+// confirmed the cause, then the run's state, or whether the change has held
+// and when the numbers are from, as small text. The row is a link, so
 // nothing here has a tooltip of its own: the visible text is its name.
-function RowEnd({ row }) {
+function RowEnd({ row, replayed = false }) {
   const chip = rowChip(row);
   const badge = runBadge(row);
   const truth = badge ? null : truthNote(row);
@@ -314,6 +315,14 @@ function RowEnd({ row }) {
           dot={false}
           label={chip}
           data-testid="why-row-confidence"
+        />
+      )}
+      {replayed && (
+        <StatusBadge
+          status="resolved"
+          label="Replayed"
+          size="sm"
+          data-testid="why-row-replayed"
         />
       )}
       {badge && (
@@ -351,7 +360,11 @@ function RowEnd({ row }) {
   );
 }
 
-RowEnd.propTypes = { row: PropTypes.object.isRequired };
+RowEnd.propTypes = {
+  row: PropTypes.object.isRequired,
+  /** A replay confirmed the cause (the snapshot's `replay_confirmed`). */
+  replayed: PropTypes.bool,
+};
 
 // A run still working, or failed: a row, with its state at the end.
 function ExplanationRow({ row, observeId }) {
@@ -727,7 +740,10 @@ const ExplanationCard = React.memo(function ExplanationCard({
               />
             </Stack>
           )}
-          <RowEnd row={row} />
+          <RowEnd
+            row={row}
+            replayed={snapshot?.result?.replay_confirmed === true}
+          />
         </Stack>
       </Box>
     </Box>
