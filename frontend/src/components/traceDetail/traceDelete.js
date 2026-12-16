@@ -1,0 +1,47 @@
+import { useSafeAuthContext } from "src/auth/hooks/use-auth-context";
+import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
+
+// Deleting traces is open to the roles the API allows
+// (futureagi/tracer/services/trace_delete.py can_delete_traces): an
+// organization Owner, Admin or Member, or a Workspace Admin or Member.
+// Viewers see the action disabled, with this notice.
+export const TRACE_DELETE_NOTICE =
+  "Viewers can't delete traces. A Member or Admin of this workspace, or an organization Owner or Admin, can.";
+
+// The API refuses more than this many trace ids in one request.
+export const MAX_TRACES_PER_DELETE = 1000;
+
+export function canDeleteTraces(role) {
+  return RolePermission.OBSERVABILITY[PERMISSIONS.DELETE_TRACES][role] === true;
+}
+
+export function useCanDeleteTraces() {
+  const { role } = useSafeAuthContext();
+  return canDeleteTraces(role);
+}
+
+export function deleteTracesLabel(count) {
+  return `Delete ${count.toLocaleString()} ${count === 1 ? "trace" : "traces"}`;
+}
+
+/**
+ * The trace list's bulk action. `count` is the number of trace ids the
+ * delete would send. A select-all selection is refused: its grid state
+ * lists the rows left out, not the rows to delete.
+ */
+export function deleteTracesAction({ count, canDelete, allSelected = false }) {
+  let disabledReason = null;
+  if (!canDelete) disabledReason = TRACE_DELETE_NOTICE;
+  else if (allSelected)
+    disabledReason =
+      "Deselect 'all' and pick the traces to delete, up to 1,000 at a time.";
+  else if (count > MAX_TRACES_PER_DELETE)
+    disabledReason = "Delete at most 1,000 traces at a time.";
+  return {
+    id: "delete",
+    label: deleteTracesLabel(count),
+    icon: "solar:trash-bin-trash-linear",
+    disabled: disabledReason !== null,
+    disabledReason,
+  };
+}

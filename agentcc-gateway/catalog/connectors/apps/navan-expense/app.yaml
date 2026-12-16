@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "navan-expense"
+version: "1.0.0"
+name: "Navan Expense"
+description: "Integrated travel and expense management platform with real-time card policy controls and GL coding."
+vendor:
+  name: "Navan"
+  domains:
+    - "navan.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "expense-mgmt"
+  - "corporate-cards"
+  - "travel"
+tags:
+  - "navan"
+  - "tripactions"
+  - "policy-controls"
+  - "gl-coding"
+docsUrl: "https://developer.navan.com/docs"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.navan.com/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

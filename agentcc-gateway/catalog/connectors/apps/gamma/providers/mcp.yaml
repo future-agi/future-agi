@@ -1,0 +1,74 @@
+# Gamma's hosted MCP server (streamable HTTP). Pages cited, each saved 2026-11-21:
+#   https://developers.gamma.app/docs/gamma-mcp-server
+#   sha256 2eab78d236bdf53ec71d383a7e09605e7f4cc2529a4d8b8e0274169458167590  (2026-11-21)
+#   https://mcp.gamma.app/.well-known/oauth-protected-resource
+#   sha256 688d1a4168acdb88117e5d92c93a7dc1f34fe90b6e08681ab136e7aa38e35fe6  (2026-11-21)
+#   https://auth.gamma.app/.well-known/oauth-authorization-server
+#   sha256 90d5b44087cf7c2dddeeb0a23f2651a4faa90faad2e58da6dce903b018f3f3d0  (2026-11-21)
+# The docs say clients register through Dynamic Client Registration (no static
+# client IDs) and sign in with OAuth 2.0 and PKCE; the server metadata lists
+# S256, two scopes and a registration endpoint. EE reads a pre-registered
+# client from its environment and cannot register one, so it gets none.
+schema: "connector-manifest/v1#provider"
+app: gamma
+id: mcp
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://mcp.gamma.app/mcp
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent, user]
+auth:
+  kind: oauth2
+  oauth2:
+    authorizeUrl: https://auth.gamma.app/oauth/authorize
+    tokenUrl: https://auth.gamma.app/oauth/token
+    scopes: [generate, "gamma:read"]
+    pkce: true
+    tokenBody: form
+    clientAuth: body
+    registration: [dcr]
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://developers.gamma.app/docs/gamma-mcp-server
+    fetchedAt: 2026-11-21
+  - fact: auth.kind
+    url: https://developers.gamma.app/docs/gamma-mcp-server
+    fetchedAt: 2026-11-21
+  - fact: auth.kind
+    url: https://auth.gamma.app/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-21
+  - fact: auth.oauth2.authorizeUrl
+    url: https://auth.gamma.app/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-21
+  - fact: auth.oauth2.tokenUrl
+    url: https://auth.gamma.app/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-21
+  - fact: auth.oauth2.pkce
+    url: https://auth.gamma.app/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-21
+  - fact: auth.oauth2.clientAuth
+    url: https://auth.gamma.app/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-21
+  - fact: auth.oauth2.registration
+    url: https://auth.gamma.app/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-21
+  - fact: auth.oauth2.registration
+    url: https://developers.gamma.app/docs/gamma-mcp-server
+    fetchedAt: 2026-11-21
+  - fact: auth.oauth2.scopes
+    url: https://auth.gamma.app/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-21
+  - fact: auth.oauth2.scopes
+    url: https://mcp.gamma.app/.well-known/oauth-protected-resource
+    fetchedAt: 2026-11-21
+x-omega: { ee: exclude }

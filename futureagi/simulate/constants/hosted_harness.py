@@ -1,5 +1,9 @@
 """Keys and codes the hosted harness's ingestion and the worker record share."""
 
+# When the runner's case-started ping moved a voice call to ONGOING; bounds the internal runner's billed duration.
+ALK_ONGOING_AT_KEY = "alk_ongoing_at"
+# The duration a result reported when it differs from the one billed: the audit trail for a billing dispute.
+ALK_REPORTED_DURATION_KEY = "alk_reported_duration_seconds"
 # Where a call keeps what changed in the world during its trial, per participant, and what each actor decided.
 TRIAL_STATE_KEY = "harness_trial_state"
 # The authored scenario key of the case a call ran, on the call's metadata. A receipt's `scenario_key` names the trial's
@@ -25,6 +29,15 @@ HAND_OFFS_INCOMPLETE = "hand_offs_incomplete"
 SCENARIO_FAILURE_CODES = frozenset({"actor_missing", "worker_limits_not_enforced"})
 # The cancel reason and failure code of a run the user stopped; a fix ending or an environment delete has its own.
 USER_CANCELED = "user_canceled"
+HARNESS_SUB_GOAL_REASON_MAX_LENGTH = 2000
+# Kinds a complete Run needs as evidence; recordings and other media cannot use their protected share.
+EVIDENCE_ARTIFACT_KINDS = frozenset(
+    {"build", "transcript", "tool_trace", "world_state", "result", "log"}
+)
+
+
+def protected_evidence_bytes(max_artifact_bytes: int) -> int:
+    return max(0, max_artifact_bytes) // 10
 
 
 # Draft reasons a validation with the pairing's agent version settles: never proved there, not reached, ended or failed

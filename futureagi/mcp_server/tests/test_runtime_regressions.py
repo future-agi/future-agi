@@ -9,7 +9,10 @@ from django.db import connections
 from django.db.models import QuerySet
 from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied
+from rest_framework.response import Response
+from rest_framework.test import APIClient, APIRequestFactory, force_authenticate
 
+from accounts.tests.test_rbac_regressions import _viewer_client
 from mcp_server.api_executor import (
     APIExecutionError,
     MCPRequestContext,
@@ -89,6 +92,73 @@ def test_usage_never_persists_nested_provider_credentials(mcp_session):
     assert record.request_params["providers"][0]["websocket_headers"] == "[Filtered]"
     assert "secret-provider-key" not in record.error_message
     assert params["api_key"] == "secret-provider-key"
+
+
+@pytest.mark.django_db
+def test_usage_keeps_candidate_ids_and_token_counts_with_their_errors(mcp_session):
+    from mcp_server.usage_helpers import record_usage
+
+    epoch_id = str(uuid.uuid4())
+    candidate_id = str(uuid.uuid4())
+    record_usage(
+        mcp_session,
+        "make_epoch_candidate_default",
+        "epoch",
+        {"id": epoch_id, "candidate_id": candidate_id},
+        "error",
+        "Candidate refused by checks",
+        10,
+    )
+    record_usage(
+        mcp_session,
+        "run_prompt",
+        "prompts",
+        {"prompt_config": [{"configuration": {"max_tokens": 256}}]},
+        "error",
+        "Requested version not found",
+        10,
+    )
+    record_usage(
+        mcp_session,
+        "save_environment_drafts",
+        "epoch",
+        {"candidates": {"a": str(uuid.uuid4()), "b": str(uuid.uuid4())}},
+        "error",
+        "Drafts refused",
+        10,
+    )
+    epoch, prompt, drafts = mcp_session.usage_records.order_by("called_at")
+    assert epoch.request_params["candidate_id"] == candidate_id
+    assert epoch.error_message == "Candidate refused by checks"
+    config = prompt.request_params["prompt_config"][0]["configuration"]
+    assert config["max_tokens"] == 256
+    assert prompt.error_message == "Requested version not found"
+    assert "[Filtered]" not in drafts.request_params["candidates"].values()
+    assert drafts.error_message == "Drafts refused"
+
+
+@pytest.mark.django_db
+def test_usage_still_filters_token_names_with_unexpected_values(mcp_session):
+    from mcp_server.usage_helpers import record_usage
+
+    record_usage(
+        mcp_session,
+        "run_prompt",
+        "prompts",
+        {
+            "max_tokens": "sk-live-secret",
+            "candidate_id": "sk-live-secret",
+            "access_token": "sk-live-secret",
+        },
+        "error",
+        "Invalid sk-live-secret",
+        10,
+    )
+    record = mcp_session.usage_records.get()
+    assert record.request_params["max_tokens"] == "[Filtered]"
+    assert record.request_params["candidate_id"] == "[Filtered]"
+    assert record.request_params["access_token"] == "[Filtered]"
+    assert "sk-live-secret" not in record.error_message
 
 
 def test_minimal_dataset_request_has_a_valid_model_type():
@@ -376,7 +446,7 @@ def test_workbench_get_requires_write_access_before_creating_a_draft(user, works
         workspace=workspace,
     )
     with patch(
-        "mcp_server.api_executor.APIKeyAuthentication._can_write_to_workspace",
+        "accounts.models.user.User.can_write_to_workspace",
         return_value=False,
     ):
         with pytest.raises(APIExecutionError) as error:
@@ -387,6 +457,299 @@ def test_workbench_get_requires_write_access_before_creating_a_draft(user, works
             )
     assert error.value.status_code == 403
     assert not PromptVersion.objects.filter(original_template=template).exists()
+
+
+def _workspace_role_user(organization, name, level, role):
+    member, workspace, _, ws_membership = _org_member_with_own_workspace(
+        organization, name
+    )
+    ws_membership.level = level
+    ws_membership.role = role
+    ws_membership.save(update_fields=["level", "role"])
+    return member, workspace
+
+
+@pytest.mark.django_db
+def test_viewer_can_open_a_saved_prompt_template_without_a_new_version(user):
+    from model_hub.models.run_prompt import PromptVersion
+    from tfc.constants.levels import Level
+
+    viewer, workspace = _workspace_role_user(
+        user.organization, "tpl-viewer", Level.WORKSPACE_VIEWER, "Workspace Viewer"
+    )
+    template = PromptTemplate.objects.create(
+        name="Saved template",
+        organization=user.organization,
+        workspace=workspace,
+    )
+    PromptVersion.objects.create(
+        original_template=template,
+        template_version="v1",
+        prompt_config_snapshot={"messages": []},
+        is_draft=False,
+        is_default=True,
+    )
+    # The fixture's workspace is still bound; a cold URLconf would pin to it.
+    load_urlconf_outside_workspace()
+
+    result = executor.execute_sync(
+        registry.get("get_prompt_template"),
+        {"id": str(template.id)},
+        MCPRequestContext(viewer, user.organization, workspace),
+    )
+
+    assert result["prompt_config"] == [{"messages": []}]
+    assert PromptVersion.objects.filter(original_template=template).count() == 1
+
+
+@pytest.mark.django_db
+def test_viewer_cannot_create_a_first_draft_but_member_can(user):
+    from model_hub.models.run_prompt import PromptVersion
+    from tfc.constants.levels import Level
+
+    viewer, workspace = _workspace_role_user(
+        user.organization, "tpl-viewer2", Level.WORKSPACE_VIEWER, "Workspace Viewer"
+    )
+    template = PromptTemplate.objects.create(
+        name="Versionless template",
+        organization=user.organization,
+        workspace=workspace,
+    )
+    load_urlconf_outside_workspace()
+    with pytest.raises(APIExecutionError) as error:
+        executor.execute_sync(
+            registry.get("get_prompt_template"),
+            {"id": str(template.id)},
+            MCPRequestContext(viewer, user.organization, workspace),
+        )
+    assert error.value.status_code == 403
+    assert not PromptVersion.objects.filter(original_template=template).exists()
+
+    member, member_workspace = _workspace_role_user(
+        user.organization, "tpl-member", Level.WORKSPACE_MEMBER, "Workspace Member"
+    )
+    member_template = PromptTemplate.objects.create(
+        name="Member template",
+        organization=user.organization,
+        workspace=member_workspace,
+    )
+    result = executor.execute_sync(
+        registry.get("get_prompt_template"),
+        {"id": str(member_template.id)},
+        MCPRequestContext(member, user.organization, member_workspace),
+    )
+    assert result["is_draft"] is True
+    assert PromptVersion.objects.filter(original_template=member_template).count() == 1
+
+
+TOOL_CALL_URL = "/mcp/internal/tool-call/"
+
+
+def _template(organization, workspace, name, *, saved):
+    from model_hub.models.run_prompt import PromptVersion
+
+    template = PromptTemplate.objects.create(
+        name=name, organization=organization, workspace=workspace
+    )
+    if saved:
+        PromptVersion.objects.create(
+            original_template=template,
+            template_version="v1",
+            prompt_config_snapshot={"messages": []},
+            is_draft=False,
+            is_default=True,
+        )
+    return template
+
+
+def _versions(template):
+    from model_hub.models.run_prompt import PromptVersion
+
+    return PromptVersion.no_workspace_objects.filter(original_template=template)
+
+
+@pytest.mark.django_db
+def test_viewer_opens_a_saved_template_through_the_tool_call_route(user, workspace):
+    template = _template(user.organization, workspace, "Transport saved", saved=True)
+    client = _viewer_client(user.organization, workspace)
+
+    response = client.post(
+        TOOL_CALL_URL,
+        {"tool_name": "get_prompt_template", "params": {"id": str(template.id)}},
+        format="json",
+    )
+
+    assert response.status_code == 200, response.data
+    assert response.data["result"]["data"]["prompt_config"] == [{"messages": []}]
+    assert _versions(template).count() == 1
+
+
+@pytest.mark.django_db
+def test_tool_call_transport_still_refuses_viewer_drafts_and_writes(user, workspace):
+    template = _template(
+        user.organization, workspace, "Transport versionless", saved=False
+    )
+    client = _viewer_client(user.organization, workspace)
+
+    response = client.post(
+        TOOL_CALL_URL,
+        {"tool_name": "get_prompt_template", "params": {"id": str(template.id)}},
+        format="json",
+    )
+    assert response.status_code == 403, response.data
+    assert not _versions(template).exists()
+
+    response = client.post(
+        TOOL_CALL_URL,
+        {"tool_name": "create_prompt_template", "params": {"name": "Viewer write"}},
+        format="json",
+    )
+    assert response.status_code == 403, response.data
+    assert not PromptTemplate.no_workspace_objects.filter(name="Viewer write").exists()
+
+
+@pytest.mark.django_db
+def test_tool_call_transport_refuses_a_member_with_no_workspace(user):
+    member, own_workspace, _, _ = _org_member_with_own_workspace(
+        user.organization, "unbound-member"
+    )
+    template = _template(user.organization, own_workspace, "Unbound call", saved=True)
+    # No authentication runs here, so the call resolves no workspace.
+    client = APIClient()
+    client.force_authenticate(user=member)
+
+    response = client.post(
+        TOOL_CALL_URL,
+        {"tool_name": "get_prompt_template", "params": {"id": str(template.id)}},
+        format="json",
+    )
+
+    assert response.status_code == 403, response.data
+    assert _versions(template).count() == 1
+
+
+@pytest.mark.django_db
+def test_viewer_rest_get_does_not_create_a_first_draft(user, workspace):
+    template = _template(user.organization, workspace, "REST versionless", saved=False)
+    client = _viewer_client(user.organization, workspace)
+
+    response = client.get(f"/model-hub/prompt-templates/{template.id}/")
+
+    assert response.status_code == 403, response.data
+    assert response.data.get("code") == "no_saved_version"
+    assert not _versions(template).exists()
+
+
+def _open_without_a_workspace(caller, template):
+    from model_hub.views.prompt_template import PromptTemplateViewSet
+
+    request = APIRequestFactory().get(f"/model-hub/prompt-templates/{template.id}/")
+    request.workspace = None
+    request.organization = template.organization
+    force_authenticate(request, user=caller)
+    view = PromptTemplateViewSet.as_view({"get": "retrieve"})
+    with workspace_context(None, organization=template.organization, user=caller):
+        return view(request, pk=str(template.id))
+
+
+@pytest.mark.django_db
+def test_legacy_template_without_a_workspace_drafts_only_for_org_admins(user):
+    from accounts.models import User
+    from accounts.models.organization_membership import OrganizationMembership
+    from tfc.constants.levels import Level
+    from tfc.constants.roles import OrganizationRoles
+
+    # The legacy templates have no workspace, so none is bound while they save.
+    clear_workspace_context()
+    load_urlconf_outside_workspace()
+    template = PromptTemplate.objects.create(
+        name="Legacy template", organization=user.organization
+    )
+    admin_template = PromptTemplate.objects.create(
+        name="Legacy admin template", organization=user.organization
+    )
+    template.refresh_from_db()
+    admin_template.refresh_from_db()
+    assert template.workspace_id is None
+    assert admin_template.workspace_id is None
+    member, *_ = _org_member_with_own_workspace(user.organization, "legacy-member")
+    # An organization Admin with no workspace membership at all.
+    admin = User.objects.create_user(
+        email=f"legacy-admin-{uuid.uuid4().hex[:8]}@futureagi.com",
+        password="testpassword123",
+        name="legacy-admin",
+        organization=user.organization,
+        organization_role=OrganizationRoles.ADMIN,
+    )
+    OrganizationMembership.no_workspace_objects.create(
+        user=admin,
+        organization=user.organization,
+        role=OrganizationRoles.ADMIN,
+        level=Level.ADMIN,
+        is_active=True,
+    )
+
+    # Below organization Admin, a read with no workspace reads no rows, so the
+    # member never reaches the draft check: the template is not found, which
+    # this view answers with 404.
+    response = _open_without_a_workspace(member, template)
+    assert response.status_code == 404, response.data
+    assert "No PromptTemplate matches" in str(response.data)
+    assert not _versions(template).exists()
+
+    response = _open_without_a_workspace(admin, admin_template)
+    assert response.status_code == 200, response.data
+    assert response.data["is_draft"] is True
+    assert _versions(admin_template).count() == 1
+
+    response = _open_without_a_workspace(user, template)
+    assert response.status_code == 200, response.data
+    assert response.data["is_draft"] is True
+    assert _versions(template).count() == 1
+
+
+@pytest.mark.django_db
+def test_oversized_saved_template_read_remains_a_size_error(user, workspace):
+    template = _template(user.organization, workspace, "Large saved", saved=True)
+    template.description = "x" * 70000
+    template.save(update_fields=["description"])
+    load_urlconf_outside_workspace()
+
+    with pytest.raises(APIExecutionError) as error:
+        executor.execute_sync(
+            registry.get("get_prompt_template"),
+            {"id": str(template.id)},
+            MCPRequestContext(user, user.organization, workspace),
+        )
+
+    assert error.value.status_code == 413
+    assert _versions(template).count() == 1
+
+
+@pytest.mark.django_db
+def test_oversized_read_of_an_existing_draft_remains_a_size_error(user, workspace):
+    from model_hub.models.run_prompt import PromptVersion
+
+    template = _template(user.organization, workspace, "Large draft", saved=False)
+    PromptVersion.objects.create(
+        original_template=template,
+        template_version="v1",
+        prompt_config_snapshot={"messages": []},
+        is_draft=True,
+    )
+    template.description = "x" * 70000
+    template.save(update_fields=["description"])
+    load_urlconf_outside_workspace()
+
+    with pytest.raises(APIExecutionError) as error:
+        executor.execute_sync(
+            registry.get("get_prompt_template"),
+            {"id": str(template.id)},
+            MCPRequestContext(user, user.organization, workspace),
+        )
+
+    assert error.value.status_code == 413
+    assert _versions(template).count() == 1
 
 
 @pytest.mark.django_db
@@ -400,6 +763,406 @@ def test_oversized_write_response_retains_success_and_created_id(user, workspace
     assert "succeeded" in result["_mcp"]["message"]
     saved = PromptTemplate.objects.get(pk=result["id"])
     assert saved.description == "x" * 70000
+
+
+@pytest.fixture
+def execute_write_response(user, workspace):
+    def execute(name, arguments, response):
+        with patch("mcp_server.api_executor.resolve") as resolve:
+            match = resolve.return_value
+            match.args, match.kwargs = (), {}
+            match.func.return_value = response
+            return executor.execute_sync(
+                registry.get(name),
+                arguments,
+                MCPRequestContext(user, workspace.organization, workspace),
+            )
+
+    return execute
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "outcomes,extra",
+    [
+        ([("refused", "scenario_unknown")], {}),
+        ([("refused", "not_saved")], {}),
+        ([("queued", "applied")], {}),
+        (
+            [("applied", "applied"), ("refused", "needs_rework")],
+            {"draft": {"id": "draft-1", "revision": 3}},
+        ),
+    ],
+)
+def test_oversized_amend_summarizes_receipts(execute_write_response, outcomes, extra):
+    rows = [
+        {
+            "scenario": f"scenario-{i}",
+            "outcome": outcome,
+            "code": code,
+            "why": "A detailed explanation for this scenario change.",
+            "field": None,
+            "problems": [],
+        }
+        for i, (outcome, code) in enumerate(outcomes * (600 // len(outcomes)))
+    ]
+    changes = [{"op": "drop", "scenario": row["scenario"]} for row in rows]
+    result = execute_write_response(
+        "amend_environment_scenarios",
+        {"id": "env", "changes": changes},
+        Response({"receipts": rows, **extra}),
+    )
+    assert result["_mcp"]["http_status"] == 200
+    assert "succeeded" not in result["_mcp"]["message"]
+    count = len(rows) // len(outcomes)
+    assert result["receipt_counts"] == {
+        outcome: {"count": count, "codes": {code: count}} for outcome, code in outcomes
+    }
+    if "draft" in extra:
+        assert result["draft"] == extra["draft"]
+        assert result["_mcp"]["target"] == "draft"
+    elif "queued" in result["receipt_counts"]:
+        assert result["_mcp"]["target"] == "environment"
+
+
+@pytest.mark.django_db
+def test_oversized_amend_preserves_multiple_refusal_reasons_and_uncoded_rows(
+    execute_write_response,
+):
+    rows = (
+        [
+            {
+                "scenario": f"unknown-{i}",
+                "outcome": "refused",
+                "code": "scenario_unknown",
+                "why": "Nothing in this suite answers to that scenario name.",
+                "field": None,
+                "problems": [],
+            }
+            for i in range(250)
+        ]
+        + [
+            {
+                "scenario": f"locked-{i}",
+                "outcome": "refused",
+                "code": "not_editable",
+                "why": "instruction is not editable: it is proved, not described",
+                "field": "instruction",
+                "problems": [],
+            }
+            for i in range(150)
+        ]
+        + [
+            {
+                "scenario": f"rework-{i}",
+                "outcome": "refused",
+                "code": "needs_rework",
+                "why": "dropping a scenario changes the suite, so it needs a re-proof",
+                "field": None,
+                "problems": [],
+            }
+            for i in range(75)
+        ]
+        + [
+            {
+                "scenario": f"missing-code-{i}",
+                "outcome": "refused",
+                "why": "refusal row emitted without a code key",
+                "field": "must_pass",
+                "problems": [],
+            }
+            for i in range(25)
+        ]
+        + [
+            {
+                "scenario": f"none-code-{i}",
+                "outcome": "refused",
+                "code": None,
+                "why": "refusal row emitted with null code",
+                "field": "must_pass",
+                "problems": [],
+            }
+            for i in range(15)
+        ]
+        + [
+            {
+                "scenario": f"blank-code-{i}",
+                "outcome": "refused",
+                "code": "   ",
+                "why": "refusal row emitted with blank code",
+                "field": "must_pass",
+                "problems": [],
+            }
+            for i in range(10)
+        ]
+        + [
+            {
+                "scenario": f"applied-{i}",
+                "outcome": "applied",
+                "code": "applied",
+                "why": "tests updated",
+                "field": "tests",
+                "problems": [],
+            }
+            for i in range(100)
+        ]
+    )
+    changes = [{"op": "drop", "scenario": row["scenario"]} for row in rows]
+    result = execute_write_response(
+        "amend_environment_scenarios",
+        {"id": "env", "changes": changes},
+        Response({"receipts": rows}),
+    )
+
+    assert result["_mcp"]["truncated"] is True
+    assert result["_mcp"]["http_status"] == 200
+    assert result["receipt_counts"] == {
+        "refused": {
+            "count": 525,
+            "codes": {
+                "scenario_unknown": 250,
+                "not_editable": 150,
+                "needs_rework": 75,
+                "unspecified": 50,
+            },
+        },
+        "applied": {
+            "count": 100,
+            "codes": {"applied": 100},
+        },
+    }
+    assert (
+        sum(result["receipt_counts"]["refused"]["codes"].values())
+        == result["receipt_counts"]["refused"]["count"]
+    )
+
+
+@pytest.mark.django_db
+def test_oversized_invalid_must_pass_amend_through_real_view_keeps_refusal_counts(
+    user, workspace, settings
+):
+    from simulate.tests.test_harness_scenario_amend import SUITE, _job
+
+    settings.HARNESS_PROVIDER = "hosted"
+    job = _job(user, workspace, SUITE)
+    changes = (
+        [
+            {
+                "op": "set_field",
+                "scenario": "one",
+                "field": "must_pass",
+                "value": "yes",
+            }
+            for _ in range(250)
+        ]
+        + [
+            {
+                "op": "set_field",
+                "scenario": "missing-scenario",
+                "field": "tests",
+                "value": "reworded",
+            }
+            for _ in range(200)
+        ]
+        + [
+            {
+                "op": "set_field",
+                "scenario": "one",
+                "field": "instruction",
+                "value": "reworded",
+            }
+            for _ in range(150)
+        ]
+    )
+    load_urlconf_outside_workspace()
+
+    result = executor.execute_sync(
+        registry.get("amend_environment_scenarios"),
+        {"id": str(job.id), "changes": changes, "rework": False},
+        MCPRequestContext(user, user.organization, workspace),
+    )
+
+    assert result["_mcp"]["truncated"] is True
+    assert result["_mcp"]["http_status"] == 200
+    assert result["receipt_counts"] == {
+        "refused": {
+            "count": 600,
+            "codes": {
+                "edit_invalid": 250,
+                "scenario_unknown": 200,
+                "not_editable": 150,
+            },
+        }
+    }
+    assert (
+        sum(result["receipt_counts"]["refused"]["codes"].values())
+        == result["receipt_counts"]["refused"]["count"]
+    )
+
+
+@pytest.mark.django_db
+def test_oversized_parked_build_cancel_reports_canceled_through_real_view(
+    user, workspace, settings
+):
+    from simulate.models import HostedHarnessJob, HostedHarnessStageOutput
+    from simulate.services.hosted_harness import create_hosted_job
+    from simulate.tests.test_harness_provider import _v1_payload
+
+    settings.HARNESS_PROVIDER = "hosted"
+    job, _ = create_hosted_job(
+        user.organization,
+        _v1_payload(),
+        idempotency_key=f"oversized-parked-cancel-{uuid.uuid4()}",
+        workspace=workspace,
+        state=HostedHarnessJob.State.PARKED,
+    )
+    HostedHarnessStageOutput.no_workspace_objects.create(
+        job=job,
+        title="Authoring trace",
+        summary="Oversized stage output",
+        kind="trace",
+        data={"blob": "x" * 70000},
+    )
+    load_urlconf_outside_workspace()
+
+    result = executor.execute_sync(
+        registry.get("cancel_environment_build"),
+        {"id": str(job.id)},
+        MCPRequestContext(user, user.organization, workspace),
+    )
+
+    job.refresh_from_db()
+    assert job.state == HostedHarnessJob.State.CANCELED
+    assert result["_mcp"]["truncated"] is True
+    assert result["_mcp"]["http_status"] == 200
+    assert "cancellation" in result["_mcp"]["message"].lower()
+    assert "may or may not" not in result["_mcp"]["message"]
+    assert result["status"] == {"state": "canceled", "cancel_status": "requested"}
+    assert result["job"] == {"job_id": str(job.id), "run_id": str(job.run_id)}
+    assert "stage_outputs" not in result
+    assert "receipts" not in result
+    assert "receipt_counts" not in result
+
+
+@pytest.mark.django_db
+def test_oversized_build_cancel_preserves_confirmed_and_pending_status(
+    execute_write_response,
+):
+    confirmed = execute_write_response(
+        "cancel_environment_build",
+        {"id": "job-1"},
+        Response(
+            {
+                "job": {"job_id": "job-1", "run_id": "run-1"},
+                "status": {"state": "canceled", "cancel_status": "confirmed"},
+                "stage_outputs": [{"data": {"blob": "x" * 70000}}],
+                "receipts": [
+                    {
+                        "receipt_id": "r1",
+                        "scenario_key": "case-1",
+                        "status": "passed",
+                    }
+                ],
+            }
+        ),
+    )
+    assert confirmed["_mcp"]["truncated"] is True
+    assert confirmed["_mcp"]["http_status"] == 200
+    assert confirmed["_mcp"]["message"] == "Build cancellation completed."
+    assert confirmed["status"] == {"state": "canceled", "cancel_status": "confirmed"}
+    assert confirmed["job"] == {"job_id": "job-1", "run_id": "run-1"}
+    assert "receipts" not in confirmed
+    assert "receipt_counts" not in confirmed
+
+    pending = execute_write_response(
+        "cancel_environment_build",
+        {"id": "job-2"},
+        Response(
+            {
+                "job": {"job_id": "job-2", "run_id": "run-2"},
+                "status": {"state": "cleaning_up", "cancel_status": "requested"},
+                "stage_outputs": [{"data": {"blob": "x" * 70000}}],
+                "receipts": [],
+            }
+        ),
+    )
+    assert pending["_mcp"]["truncated"] is True
+    assert pending["_mcp"]["http_status"] == 200
+    assert "get_environment_build" in pending["_mcp"]["message"]
+    assert "may or may not" not in pending["_mcp"]["message"]
+    assert pending["status"] == {"state": "cleaning_up", "cancel_status": "requested"}
+    assert pending["job"] == {"job_id": "job-2", "run_id": "run-2"}
+
+    with pytest.raises(APIExecutionError, match="may or may not have applied") as error:
+        execute_write_response(
+            "cancel_environment_build",
+            {"id": "job-3"},
+            Response({"stage_outputs": [{"data": {"blob": "x" * 70000}}]}),
+        )
+    assert error.value.status_code == 413
+    assert "get_environment_build before retrying" in str(error.value)
+
+
+@pytest.mark.django_db
+def test_oversized_default_move_preserves_validation(execute_write_response):
+    validation = {"state": "validating", "job_id": "job-1"}
+    result = execute_write_response(
+        "set_environment_default_version",
+        {"id": "env", "piece": "agent", "version_id": "v", "expected_default_id": None},
+        Response({"versions": ["x" * 70000], "validation": validation}, status=202),
+    )
+    assert result["_mcp"]["http_status"] == 202
+    assert "succeeded" not in result["_mcp"]["message"]
+    assert result["validation"] == validation
+    assert "versions" not in result
+
+
+@pytest.mark.django_db
+def test_oversized_completed_default_move_returns_receipt(execute_write_response):
+    agents = [{"id": f"v{i}", "is_default": i == 0} for i in range(2500)]
+    result = execute_write_response(
+        "set_environment_default_version",
+        {
+            "id": "env",
+            "piece": "agent",
+            "version_id": "v0",
+            "expected_default_id": None,
+        },
+        Response(
+            {"agent": agents, "environment": [], "suite": [], "locked_versions": []}
+        ),
+    )
+    assert result["_mcp"]["http_status"] == 200
+    assert result["_mcp"]["truncated"] is True
+    assert "list_environment_versions" not in result["_mcp"]["message"]
+    assert "agent" not in result
+
+
+@pytest.mark.django_db
+def test_oversized_write_without_item_outcomes_preserves_status(execute_write_response):
+    result = execute_write_response(
+        "create_prompt_template",
+        {"name": "example"},
+        Response({"id": "template-1", "items": ["x" * 70000]}),
+    )
+    assert result["_mcp"]["http_status"] == 200
+    assert "succeeded" not in result["_mcp"]["message"]
+    assert result["id"] == "template-1"
+    assert "items" not in result
+
+
+@pytest.mark.django_db
+def test_oversized_unknown_write_names_verification_read(execute_write_response):
+    with pytest.raises(APIExecutionError, match="may or may not have applied") as error:
+        execute_write_response(
+            "create_prompt_template",
+            {"name": "example"},
+            Response({"id": "template-1", "receipts": [{"detail": "x" * 70000}]}),
+        )
+    assert error.value.status_code == 413
+    assert "list_prompt_templates before retrying" in str(error.value)
+    assert error.value.data["_mcp"]["http_status"] == 200
+    assert error.value.data["id"] == "template-1"
 
 
 @pytest.mark.django_db

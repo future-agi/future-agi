@@ -3,7 +3,7 @@
 import asyncio
 import threading
 import uuid
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import psycopg
@@ -409,18 +409,30 @@ async def test_control_outage_recovers_without_resume(
 
 @pytest.mark.e2e
 @pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize(
+    "stored,final",
+    [
+        (EvalTaskStatus.RUNNING, EvalTaskStatus.FAILED),
+        # A pause or delete the user saved while the worker could not read the
+        # row must survive the failure that follows.
+        (EvalTaskStatus.PAUSED, EvalTaskStatus.PAUSED),
+        (EvalTaskStatus.DELETED, EvalTaskStatus.DELETED),
+    ],
+)
 async def test_non_outage_database_error_fails_after_the_control_window(
-    workflow_environment, eval_task, monkeypatch
+    workflow_environment, eval_task, monkeypatch, stored, final
 ):
     """Bad credentials are not an outage: the control step spends its bounded
-    retries and the task fails; the workflow never waits for the database."""
+    retries and the run fails; the workflow never waits for the database."""
     from temporalio.client import WorkflowFailureError
 
     _fast_control_retries(monkeypatch)
     _patch_noop_reconcile(monkeypatch)
     task_id = str(eval_task.id)
     await sync_to_async(EvalTask.objects.filter(id=task_id).update)(
-        run_type=RunType.CONTINUOUS, continuous_cursor=eval_task.created_at
+        run_type=RunType.CONTINUOUS,
+        continuous_cursor=eval_task.created_at,
+        status=stored,
     )
     attempts = []
 
@@ -450,7 +462,7 @@ async def test_non_outage_database_error_fails_after_the_control_window(
         with pytest.raises(WorkflowFailureError):
             await asyncio.wait_for(handle.result(), timeout=15)
     assert len(attempts) == CONTROL_ATTEMPTS
-    assert await _task_status(task_id) == EvalTaskStatus.FAILED
+    assert await _task_status(task_id) == final
     serialized = (await handle.fetch_history()).to_json()
     assert "EvalTaskDatabaseUnavailable" not in serialized
     assert "EvalTaskClaimOutcomeUnknown" not in serialized
@@ -579,6 +591,9 @@ async def test_deferred_pause_cleanup_rolls_history_without_replaying_provider(
     monkeypatch.setattr(wf.workflow, "upsert_search_attributes", lambda *_: None)
     monkeypatch.setattr(wf.workflow, "upsert_memo", lambda *_: None)
     monkeypatch.setattr(wf.workflow, "continue_as_new", can)
+    # Called outside a workflow, workflow.now() has no event loop to read. A
+    # fixed time also keeps the periodic reap from coming due.
+    monkeypatch.setattr(wf.workflow, "now", lambda: datetime(2026, 1, 1, tzinfo=UTC))
     monkeypatch.setattr(wf, "_should_continue_as_new", lambda *_: False)
     monkeypatch.setattr(wf, "_MAX_CONTINUOUS_POLLS", 2)
     monkeypatch.setattr(wf, "_drain_batch", drain)
@@ -591,6 +606,79 @@ async def test_deferred_pause_cleanup_rolls_history_without_replaying_provider(
     assert calls.count("claim_eval_batch_activity") == 1
     assert calls.count("requeue_eval_entries_activity") == 2
     assert state.pending_requeue_ids == []
+
+
+@pytest.mark.parametrize("patched", [True, False], ids=["patched", "pre-patch"])
+async def test_idle_floor_reaps_do_not_hold_off_the_periodic_reap(monkeypatch, patched):
+    """An idle task with undrained work reaps at the floor on every poll. The
+    periodic reap still comes due 600 s after the last periodic reap (or the
+    run's start), not after the last floor reap. Driven outside a workflow
+    with a workflow clock that moves 350 s per idle poll."""
+
+    class Continued(BaseException):
+        pass
+
+    start = datetime(2026, 1, 1, tzinfo=UTC)
+    clock = [start]
+    reaps = []
+
+    async def execute(name, arg, **kwargs):
+        if name == "get_eval_task_state_activity":
+            return {"active": True, "status": "running", "has_undrained_work": True}
+        if name == "get_workflow_labels_activity":
+            return {
+                "org_id": "org",
+                "project_id": "project",
+                "run_type": "continuous",
+                "task_name": "task",
+                "project_name": "project",
+                "org_name": "org",
+                "config_summary": "",
+            }
+        if name == "reap_stale_running_activity":
+            seconds = int((clock[0] - start).total_seconds())
+            reaps.append((seconds, arg.no_dispatch_in_flight, arg.own_claims_since))
+            return {"requeued": 0, "failed": 0}
+        if name == "claim_eval_batch_activity":
+            return {"entry_ids": []}
+        return {}
+
+    async def sleep(*args):
+        clock[0] += timedelta(seconds=350)
+
+    def can(_checkpoint):
+        raise Continued
+
+    def is_patched(patch_id, **_kwargs):
+        return patched and patch_id == wf._CONTINUOUS_PERIODIC_REAP_PATCH
+
+    monkeypatch.setattr(wf.workflow, "execute_activity", execute)
+    monkeypatch.setattr(wf.workflow, "upsert_search_attributes", lambda *_: None)
+    monkeypatch.setattr(wf.workflow, "upsert_memo", lambda *_: None)
+    monkeypatch.setattr(wf.workflow, "continue_as_new", can)
+    monkeypatch.setattr(wf.workflow, "now", lambda: clock[0])
+    monkeypatch.setattr(wf.workflow, "patched", is_patched)
+    monkeypatch.setattr(wf, "_should_continue_as_new", lambda *_: False)
+    monkeypatch.setattr(wf, "_MAX_CONTINUOUS_POLLS", 5)
+    monkeypatch.setattr(wf.ContinuousEvalTaskWorkflow, "_sleep_or_recheck", sleep)
+
+    with pytest.raises(Continued):
+        await wf.ContinuousEvalTaskWorkflow()._run_with_database_backoff(
+            ContinuousDrainState(task_id="synthetic-task")
+        )
+
+    # Floor reaps at 0 (start), 350 and 1,050 s; periodic at 700 and 1,400 s.
+    # Had the 1,050 s floor reap restarted the interval, 1,400 s would not be due.
+    # A periodic reap carries the run's start, so only rows stamped since then
+    # lose the floor.
+    own = start.isoformat() if patched else None
+    assert reaps == [
+        (0, False, None),
+        (350, False, None),
+        (700, patched, own),
+        (1_050, False, None),
+        (1_400, patched, own),
+    ]
 
 
 @pytest.mark.django_db(transaction=True)

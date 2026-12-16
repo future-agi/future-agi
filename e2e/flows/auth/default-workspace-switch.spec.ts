@@ -239,42 +239,44 @@ test('AUTH-E2E-002: workspace switching updates implicit scope without replacing
 
     await test.step('A1 UI and warmed no-workspace-header baseline', async () => {
       phase = 'A1 baseline';
-      // The socket is bound to the signed-in organization only: no workspace scope and
-      // no credential in the URL (use-socket.jsx; open-authenticated-socket.js).
+      // The socket exchanges the bearer over POST /accounts/handoff/ws-ticket/ for
+      // a short-lived ticket bound to the signed-in organization only (use-socket.jsx).
+      let issuedTicket: string | undefined;
+      const ticketRequests: { sameBearer: boolean; body: unknown; status: number }[] = [];
+      const onTicketResponse = async (response: Response) => {
+        const url = new URL(response.url());
+        if (url.origin !== apiOrigin || url.pathname !== '/accounts/handoff/ws-ticket/' || response.request().method() !== 'POST') return;
+        const body = response.request().postDataJSON();
+        const sameBearer = response.request().headers().authorization === `Bearer ${member.tokens.access}`;
+        ticketRequests.push({ sameBearer, body, status: response.status() });
+        if (response.status() === 200) {
+          const json = await response.json() as { ticket?: string };
+          if (json.ticket) issuedTicket = json.ticket;
+        }
+      };
+      page.on('response', onTicketResponse);
       let pongOnUnscopedRoute: boolean | undefined;
       page.on('websocket', socket => {
         const url = new URL(socket.url());
         if (url.pathname !== '/ws/connect/') return;
-        const unscoped = [...url.searchParams.keys()].join() === 'organization_id'
-          && url.searchParams.get('organization_id') === org
-          && !url.searchParams.has('token') && !url.searchParams.has('workspace_id');
+        const ticket = url.searchParams.get('ticket');
+        const unscoped = [...url.searchParams.keys()].join() === 'ticket'
+          && Boolean(ticket && /^[A-Za-z0-9_-]{43}$/.test(ticket))
+          && ticket !== member.tokens.access
+          && !url.searchParams.has('token') && !url.searchParams.has('workspace_id')
+          && !url.searchParams.has('organization_id');
         socket.on('framereceived', frame => {
           if (/^\{\s*"type"\s*:\s*"pong"\s*\}$/.test(String(frame.payload))) pongOnUnscopedRoute = unscoped;
         });
       });
-      // The credential travels in the subprotocol offer. Record only whether the
-      // fixed protocol is offered; the offer's bearer entry is never kept.
-      const offersAuthProtocol: boolean[] = [];
-      const cdp = await page.context().newCDPSession(page);
-      const connectSockets = new Set<string>();
-      cdp.on('Network.webSocketCreated', ({ requestId, url }) => {
-        if (new URL(url).pathname === '/ws/connect/') connectSockets.add(requestId);
-      });
-      // CDP handshake event data, not an API context.
-      cdp.on('Network.webSocketWillSendHandshakeRequest', handshake => {
-        if (!connectSockets.has(handshake.requestId)) return;
-        const headers = Object.fromEntries(Object.entries(handshake.request.headers)
-          .map(([name, value]) => [name.toLowerCase(), String(value)]));
-        offersAuthProtocol.push((headers['sec-websocket-protocol'] ?? '').split(',')
-          .map(offer => offer.trim()).includes('fi.auth.v1'));
-      });
-      await cdp.send('Network.enable');
       await uiProjects('a1-before-switch', p1, a1Label);
       await expect.poll(() => pongOnUnscopedRoute, { timeout: UI_READY }).toBeDefined();
       expect(pongOnUnscopedRoute).toBe(true);
-      expect(offersAuthProtocol.length).toBeGreaterThan(0);
-      expect(offersAuthProtocol.every(Boolean)).toBe(true);
-      await cdp.detach();
+      expect(ticketRequests.length).toBeGreaterThan(0);
+      expect(ticketRequests.every(t => t.sameBearer && t.status === 200)).toBe(true);
+      expect(ticketRequests.some(t => JSON.stringify(t.body) === JSON.stringify({ path: '/ws/connect/', query: { organization_id: org } }))).toBe(true);
+      expect(issuedTicket).toMatch(/^[A-Za-z0-9_-]{43}$/);
+      page.off('response', onTicketResponse);
       primed = true;
       exactPage(await browserRead('A1 first implicit read', PROJECTS) as ProjectPage, p1);
       exactPage(await browserRead('A1 repeated implicit read', PROJECTS) as ProjectPage, p1);
@@ -290,7 +292,9 @@ test('AUTH-E2E-002: workspace switching updates implicit scope without replacing
           && r.request().method() === 'POST', { timeout: UI_READY }),
         page.getByRole('tooltip').getByText(a2Label, { exact: true }).click(),
       ]);
-      await requestScope(response, a1);
+      // WorkspaceContext.jsx:switchWorkspace sends the destination as X-Workspace-Id, so a retired
+      // A1 cannot refuse the switch away from it. OBS-E2E-007 and OBS-E2E-009 pin the same header.
+      await requestScope(response, a2);
       const body = response.request().postDataJSON();
       receipts.push({ switchRequest: body, status: response.status() });
       expect(body).toEqual({ old_workspace_id: a1, new_workspace_id: a2 });

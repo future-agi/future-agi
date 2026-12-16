@@ -1,9 +1,11 @@
 import copy
+from typing import Any
 
 import structlog
 
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
 from evaluations.constants import FUTUREAGI_EVAL_TYPES
+from model_hub.utils.eval_usage_log_config import merge_under_server_fields
 from model_hub.views.eval_runner import EvaluationRunner
 from sdk.utils.helpers import (
     _emit_jev_usage,
@@ -13,6 +15,7 @@ from sdk.utils.helpers import (
 )
 from tfc.constants.api_calls import APICallStatusChoices
 from tfc.temporal import temporal_activity
+from tfc.utils.ssrf_httpx import check_outbound_url, pinned_client
 from tracer.models.external_eval_config import (
     ExternalEvalConfig,
     PlatformChoices,
@@ -55,13 +58,30 @@ def _run_external_platform_evaluation(
 
 
 def _log_and_deduct_cost_for_external_eval(
-    config: ExternalEvalConfig, is_futureagi_eval: bool, emit_usage: bool = True
+    config: ExternalEvalConfig,
+    is_futureagi_eval: bool,
+    emit_usage: bool = True,
+    eval_template=None,
 ):
-    log_config = dict(config.config or {})
-    log_config["is_futureagi_eval"] = is_futureagi_eval
+    # The row's settings come from the SDK caller. They are copied without the
+    # run location keys (trace_id, project_id), which are written by the
+    # server; the keys built here are written over them, so a setting with the
+    # same name does not replace the value built here. Settings named like
+    # keys the usage log reads (dataset_id for the eval dataset column,
+    # reference_id for the row's reference, input_tokens for its token count
+    # and cost, mappings for its audio check) are not recorded: this run
+    # builds none of them. Every other setting is kept.
+    log_config = merge_under_server_fields(
+        {"is_futureagi_eval": is_futureagi_eval, "source": "tracer"},
+        config.config,
+        server_only_keys=("dataset_id", "reference_id", "input_tokens", "mappings"),
+    )
 
+    template_for_billing = (
+        eval_template if eval_template is not None else config.eval_template
+    )
     api_call_type = _get_api_call_type(
-        config.model, template=config.eval_template, runtime_config=config.config
+        config.model, template=template_for_billing, runtime_config=config.config
     )
 
     # Pre-check: enforce free tier limits
@@ -182,17 +202,29 @@ def _execute_composite_on_external_platform(config: ExternalEvalConfig):
         )
 
     from evaluations.engine.instance import reject_unknown_jev_model
-    from model_hub.utils.composite_execution import resolve_child_binding
+    from model_hub.utils.composite_execution import (
+        prepare_composite_child,
+        resolve_child_binding,
+    )
     from model_hub.utils.jev_templates import binding_model
 
     # An unknown Jev model on any child fails before anything is logged,
-    # billed or run.
+    # billed or run. Carry the prepared copies into execution so each child
+    # resolves its version at most once per composite run.
+    prepared_children = {}
     for link in child_links:
+        effective_child, resolved_version = prepare_composite_child(
+            link, org=config.organization
+        )
+        prepared_children[str(link.child_id)] = (effective_child, resolved_version)
         runtime_config, model = resolve_child_binding(
-            link, config.config or {}, config.model
+            link,
+            config.config or {},
+            config.model,
+            child_template=effective_child,
         )
         reject_unknown_jev_model(
-            binding_model(link.child, model=model, runtime_config=runtime_config)
+            binding_model(effective_child, model=model, runtime_config=runtime_config)
         )
     # Each child bills itself through run_eval_func (a Jev child at the flat Jev
     # fee once it succeeds), so the composite adds no event of its own, as on
@@ -210,6 +242,7 @@ def _execute_composite_on_external_platform(config: ExternalEvalConfig):
         workspace=config.workspace,
         model=config.model,
         source="external_composite",
+        prepared_children=prepared_children,
     )
 
     value = (
@@ -244,7 +277,18 @@ def _execute_evaluation_on_external_platform(config: ExternalEvalConfig):
         _execute_composite_on_external_platform(config)
         return
 
-    eval_type_id = eval_template.config.get("eval_type_id")
+    from evaluations.engine import instance as eval_instance_module
+    from evaluations.engine.version_switch import build_from_version_enabled
+    from model_hub.services.eval_template_as_of import template_as_of_version
+
+    resolved_version = None
+    if build_from_version_enabled():
+        resolved_version = eval_instance_module.resolve_version(
+            eval_template, organization=config.organization
+        )
+        eval_template = template_as_of_version(eval_template, resolved_version)
+
+    eval_type_id = (eval_template.config or {}).get("eval_type_id")
 
     if not eval_type_id:
         raise ValueError(
@@ -262,7 +306,7 @@ def _execute_evaluation_on_external_platform(config: ExternalEvalConfig):
     # An unknown Jev model fails before anything is logged, billed or run.
     reject_unknown_jev_model(model)
     api_call_log_row = _log_and_deduct_cost_for_external_eval(
-        config, futureagi_eval, emit_usage=False
+        config, futureagi_eval, emit_usage=False, eval_template=eval_template
     )
 
     runner = EvaluationRunner(
@@ -274,6 +318,7 @@ def _execute_evaluation_on_external_platform(config: ExternalEvalConfig):
         organization_id=config.organization.id,
         workspace_id=config.workspace.id if config.workspace else None,
     )
+    runner._resolved_version = resolved_version
     runner.eval_template = eval_template
     from evaluations.engine.registry import get_eval_class
 
@@ -368,7 +413,8 @@ def run_external_eval_config(config_id):
         _execute_evaluation_on_external_platform(config)
 
         config.status = StatusChoices.COMPLETED
-        config.save(update_fields=["status", "updated_at"])
+        config.credentials = ExternalEvalConfig.scrub_credentials(config.credentials)
+        config.save(update_fields=["status", "credentials", "updated_at"])
         logger.info(f"Successfully processed external eval config: {config.id}")
 
     except Exception as e:
@@ -377,7 +423,10 @@ def run_external_eval_config(config_id):
         logger.exception(f"Failed to process external eval config {config.id}: {e}")
         config.status = StatusChoices.FAILED
         config.error_message = jev_error_message(e) or str(e)
-        config.save(update_fields=["status", "error_message", "updated_at"])
+        config.credentials = ExternalEvalConfig.scrub_credentials(config.credentials)
+        config.save(
+            update_fields=["status", "error_message", "credentials", "updated_at"]
+        )
 
 
 def _send_eval_result(config: ExternalEvalConfig, value: str, reason: str):
@@ -392,15 +441,24 @@ def _send_eval_result(config: ExternalEvalConfig, value: str, reason: str):
 def _send_langfuse_eval_result(config: ExternalEvalConfig, value, reason: str):
     from langfuse import Langfuse  # lazy
 
-    langfuse = Langfuse(
-        secret_key=config.credentials.get("langfuse_secret_key"),
-        public_key=config.credentials.get("langfuse_public_key"),
-        host=config.credentials.get("langfuse_host"),
-    )
+    creds = config.get_decrypted_credentials() or {}
+    host: Any = creds.get("langfuse_host")
+    check_outbound_url(host, allow_unresolvable=True)
+    http_client = pinned_client(follow_redirects=False)
+    try:
+        langfuse = Langfuse(
+            secret_key=creds.get("langfuse_secret_key"),
+            public_key=creds.get("langfuse_public_key"),
+            host=host,
+            httpx_client=http_client,
+        )
+    except BaseException:
+        http_client.close()
+        raise
 
     langfuse.create_score(
-        trace_id=str(config.credentials.get("trace_id")),
-        observation_id=str(config.credentials.get("span_id")),
+        trace_id=str(creds.get("trace_id")),
+        observation_id=str(creds.get("span_id")),
         name=config.name,
         value=_process_results_langfuse(value),
         comment=reason,

@@ -79,6 +79,8 @@ def trace_engine(request):
     execute, insert = request.getfixturevalue("engine")
     execute("ALTER TABLE spans ADD COLUMN trace_session_id Nullable(UUID)")
     execute("ALTER TABLE spans ADD COLUMN metadata Map(String,String)")
+    # The trace content read checks the spans' resource attribute paths.
+    execute("ALTER TABLE spans ADD COLUMN resource_attrs JSON(max_dynamic_paths=512)")
     execute("""CREATE TABLE traces (
         project_id UUID, id String, tags String DEFAULT '[]',
         _version UInt64, is_deleted UInt8 DEFAULT 0

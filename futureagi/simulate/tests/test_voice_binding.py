@@ -577,11 +577,14 @@ def test_proven_unowned_row_and_unreadable_owned_row(agent, version):
     )
     result = resolve(agent, expected_provider="retell")
     assert isinstance(result, Bound) and result.source == "legacy"
-    ProviderCredentials.objects.create(
+    unreadable = ProviderCredentials.objects.create(
         agent_version=version,
         provider_type="retell",
-        api_key="enc::unreadable",
+        api_key="",
         assistant_id="retell-a",
+    )
+    ProviderCredentials.no_workspace_objects.filter(pk=unreadable.pk).update(
+        api_key="enc::unreadable"
     )
     assert resolve(agent, expected_provider="retell") == Refused(Reason.UNREADABLE)
 
@@ -1507,9 +1510,9 @@ def test_reentry_off_livekit_save_keeps_server_and_dispatch_name(
     response = getattr(auth_client, method)(url, values, format="json")
 
     assert response.status_code == 200, response.content
+    assert_livekit_row(row, "rotated-example-key")
     assert agent.versions.count() == 1
     assert ProviderCredentials.objects.filter(agent_version=version).count() == 1
-    assert_livekit_row(row, "rotated-example-key")
     version.refresh_from_db()
     assert MARKER not in version.configuration_snapshot
 

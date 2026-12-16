@@ -1,5 +1,6 @@
 eval_id: 199
 name: fleiss_kappa
+display_name: "Fleiss Kappa"
 description: "Computes Fleiss' Kappa for multi-rater agreement. Extends Cohen's Kappa to N raters. Input: matrix where rows=subjects, columns=categories, values=rater counts."
 eval_tags:
 - NLP Metrics

@@ -4,6 +4,7 @@ import json
 import time
 
 import structlog
+from django.db import transaction
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -27,7 +28,7 @@ from mcp_server.usage_helpers import (
     update_session_counters,
 )
 from tfc.utils.api_contracts import validated_request
-from tfc.utils.api_errors import build_error_envelope
+from tfc.utils.api_errors import build_error_envelope, first_error_code
 
 logger = structlog.get_logger(__name__)
 
@@ -55,14 +56,17 @@ class MCPToolCallView(APIView):
         session_id = request.validated_data.get("session_id")
 
         user = request.user
-        organization = getattr(request, "organization", None) or getattr(
-            user, "organization", None
-        )
+        organization = getattr(request, "organization", None)
         workspace = getattr(request, "workspace", None)
 
         if not organization:
             return Response(
                 build_error_envelope("No organization context", status_code=403),
+                status=403,
+            )
+        if workspace is None or workspace.organization_id != organization.id:
+            return Response(
+                build_error_envelope("No workspace context", status_code=403),
                 status=403,
             )
 
@@ -74,15 +78,47 @@ class MCPToolCallView(APIView):
                 status=404,
             )
 
-        # Get or create connection + session
         connection = get_or_create_connection(user, organization, workspace)
-        session = get_or_create_session(connection, session_id)
+        if tool_name not in get_enabled_tools(connection):
+            return Response(
+                build_error_envelope(
+                    f"Tool is disabled: {tool_name}",
+                    status_code=403,
+                ),
+                status=403,
+            )
+
+        from mcp_server.exceptions import SessionRevokedError
+        from mcp_server.usage_helpers import is_session_revoked
+
+        if session_id and is_session_revoked(connection, session_id):
+            return Response(
+                build_error_envelope(
+                    "Session has been revoked",
+                    status_code=403,
+                    code="session_revoked",
+                ),
+                status=403,
+            )
 
         # Rate limit check
         tier = get_rate_limit_tier(organization)
         try:
             check_rate_limit(str(organization.id), tier)
         except RateLimitExceededError as e:
+            try:
+                throttled_session = get_or_create_session(connection, session_id)
+                record_usage(
+                    session=throttled_session,
+                    tool_name=tool_name,
+                    tool_group=tool.group,
+                    params=params,
+                    status="rate_limited",
+                    error_msg=str(e),
+                    latency_ms=0,
+                )
+            except Exception:
+                logger.warning("mcp_rate_limit_usage_record_failed", exc_info=True)
             return Response(
                 build_error_envelope(
                     str(e),
@@ -93,13 +129,23 @@ class MCPToolCallView(APIView):
                 headers={"Retry-After": str(e.retry_after)},
             )
 
-        # Check tool is enabled
-        enabled_tools = get_enabled_tools(connection)
-        if tool_name not in enabled_tools:
+        if tool.requires_api_key and getattr(request, "org_api_key", None) is None:
             return Response(
                 build_error_envelope(
-                    f"Tool is disabled: {tool_name}",
+                    f"Tool requires API key authentication: {tool_name}",
                     status_code=403,
+                ),
+                status=403,
+            )
+
+        try:
+            session = get_or_create_session(connection, session_id)
+        except SessionRevokedError:
+            return Response(
+                build_error_envelope(
+                    "Session has been revoked",
+                    status_code=403,
+                    code="session_revoked",
                 ),
                 status=403,
             )
@@ -112,26 +158,32 @@ class MCPToolCallView(APIView):
             api_key=getattr(request, "org_api_key", None),
         )
 
-        start_time = time.time()
+        start_time = time.monotonic()
         try:
             data = executor.execute_sync(tool, params, context)
-            latency_ms = int((time.time() - start_time) * 1000)
-
-            # Update session counters
-            update_session_counters(session, is_error=False)
-
-            # Record usage
-            record_usage(
-                session=session,
-                tool_name=tool_name,
-                tool_group=tool.group,
-                params=params,
-                status="success",
-                error_msg="",
-                latency_ms=latency_ms,
+        except APIExecutionError as exc:
+            error_msg = exc.public_message
+            error_code: str | None = None
+            if exc.status_code < 500:
+                error_code = first_error_code(exc.data, "") or None
+            response = Response(
+                build_error_envelope(
+                    error_msg,
+                    status_code=exc.status_code,
+                    code=error_code,
+                    extra={"details": exc.data} if exc.status_code < 500 else None,
+                ),
+                status=exc.status_code,
             )
-
-            return Response(
+        except Exception:
+            logger.exception("mcp_tool_call_error", tool=tool_name)
+            error_msg = "Tool execution failed"
+            response = Response(
+                build_error_envelope(error_msg, status_code=500), status=500
+            )
+        else:
+            error_msg = ""
+            response = Response(
                 {
                     "status": True,
                     "result": {
@@ -143,44 +195,32 @@ class MCPToolCallView(APIView):
                     "session_id": str(session.id),
                 }
             )
-        except APIExecutionError as e:
-            latency_ms = int((time.time() - start_time) * 1000)
-            update_session_counters(session, is_error=True)
-            record_usage(
-                session=session,
-                tool_name=tool_name,
-                tool_group=tool.group,
-                params=params,
-                status="error",
-                error_msg=str(e),
-                latency_ms=latency_ms,
-            )
-            return Response(
-                build_error_envelope(
-                    str(e), status_code=e.status_code, extra={"details": e.data}
-                ),
-                status=e.status_code,
-            )
-        except Exception as e:
-            latency_ms = int((time.time() - start_time) * 1000)
-            logger.error("mcp_tool_call_error", tool=tool_name, error=str(e))
 
-            update_session_counters(session, is_error=True)
+        latency_ms = int((time.monotonic() - start_time) * 1000)
+        is_error = response.status_code >= 400
+        try:
+            with transaction.atomic():
+                update_session_counters(session, is_error=is_error)
+        except Exception:
+            logger.exception("mcp_session_counter_update_failed", tool=tool_name)
+        try:
+            with transaction.atomic():
+                record_usage(
+                    session=session,
+                    tool_name=tool_name,
+                    tool_group=tool.group,
+                    params=params,
+                    status="error" if is_error else "success",
+                    error_msg=error_msg,
+                    latency_ms=latency_ms,
+                )
+        except Exception:
+            logger.exception("usage_recording_failed", tool=tool_name)
+        return response
 
-            record_usage(
-                session=session,
-                tool_name=tool_name,
-                tool_group=tool.group,
-                params=params,
-                status="error",
-                error_msg=str(e),
-                latency_ms=latency_ms,
-            )
-
-            return Response(
-                build_error_envelope(str(e), status_code=500),
-                status=500,
-            )
+    # This transport dispatches both read and write tools; the inner route's
+    # write check runs inside executor.execute_sync for each tool call.
+    post._read_query_post = True
 
 
 class MCPToolListView(APIView):

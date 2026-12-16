@@ -33,6 +33,8 @@ OAUTH_LOGIN_TTL_SECONDS = 600
 # another subdomain cannot set it. The plain name is used only over http.
 OAUTH_BROWSER_COOKIE = "fai_oauth_b"
 OAUTH_BROWSER_COOKIE_SECURE = "__Host-fai_oauth_b"
+SAML_BINDER_COOKIE_PREFIX = "fai_saml_b_"
+SAML_BINDER_COOKIE_PREFIX_SECURE = "__Host-fai_saml_b_"
 # Path=/ so the cookie is also sent when the API is published under a path
 # prefix (for example /api/saml2_auth/...).
 OAUTH_COOKIE_PATH = "/"
@@ -60,9 +62,33 @@ def _cookie_secure():
     return urlsplit(settings.BASE_URL or "").scheme.lower() == "https"
 
 
+def cookie_secure():
+    """Whether sign-in cookies are Secure (the API's public URL is https)."""
+    return _cookie_secure()
+
+
+def cookie_path():
+    """The Path sign-in cookies use, so they work under a path prefix."""
+    return OAUTH_COOKIE_PATH
+
+
 def browser_cookie_name():
     """The browser cookie's name in this environment."""
     return OAUTH_BROWSER_COOKIE_SECURE if _cookie_secure() else OAUTH_BROWSER_COOKIE
+
+
+def saml_binder_cookie_prefix():
+    """The SAML binder cookie prefix in this environment."""
+    return (
+        SAML_BINDER_COOKIE_PREFIX_SECURE
+        if _cookie_secure()
+        else SAML_BINDER_COOKIE_PREFIX
+    )
+
+
+def saml_binder_cookie_name(attempt_id):
+    """The SAML binder cookie name for a login attempt in this environment."""
+    return f"{saml_binder_cookie_prefix()}{attempt_id.hex[:16]}"
 
 
 @dataclass(frozen=True)

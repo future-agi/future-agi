@@ -316,6 +316,14 @@ print(json.dumps({'postgres':schema}))
             p.equal(self.corpus['source_witnesses_rechecked'], self.corpus['source_witnesses'],
                     'source witnesses changed before snapshot')
             self.observe_source()
+            p.need(hasattr(self, 'reference_registry'), 'pre-start reference scope not measured')
+            tables_before_backup = [self.measure_reference_table(entry) for entry in self.reference_registry]
+            # Identity and row count must match the seed-time measurement. Bytes can move
+            # without a write (merges, vacuum), so they are recorded, not compared.
+            counted = ('engine', 'table', 'rows')
+            p.equal([{k: t[k] for k in counted} for t in tables_before_backup],
+                    [{k: t[k] for k in counted} for t in self.sink.reference],
+                    'reference tables changed before backup')
         identity = TargetIdentity(self.target_version, p.manifest_hash(self.target))
         with self.locks():
             state = self.store.read_state()
@@ -341,7 +349,7 @@ print(json.dumps({'postgres':schema}))
                                             operation_seconds=time.monotonic() - started, helper_seconds=helpers)})
         self.corpus['large_volume_reference'] = dict(snapshot_generation=p.sha(p.canonical_json(snapshot)),
             registry_sha256=p.sha(p.read_bytes(p.ROOT/'deploy/update/high-volume-tables.json', p.MAX_EVIDENCE_BYTES)),
-            reference_rows=p.REFERENCE_ROWS, tables=copy.deepcopy(self.sink.reference))
+            reference_rows=p.REFERENCE_ROWS, tables=tables_before_backup)
         self._primary_sealed = True
 
     @contextmanager
@@ -544,10 +552,27 @@ print(json.dumps({'postgres':schema}))
         finally:
             self.runner.deadline = original
 
+    def inject_failure_after_migration(self, roster, session):
+        from deploy.update.automatic_runtime import RuntimeRefused
+        from deploy.update.orchestrator import GuardRefused
+
+        def fault():
+            p.equal(ProductHarness.migration_inventory(self), self._target_migrations,
+                    'target changed before failure injection')
+            self.installation.docker_run('stop', '--time', '60', roster['app']['Id'])
+            try:
+                session.check()
+            except (GuardRefused, RuntimeRefused) as exc:
+                p.equal(exc.reason_code.value, 'readiness_failed',
+                        'injected failure has another cause')
+                self.forward_failure = exc
+            else:
+                p.need(False, 'stopped target was accepted as healthy')
+
+        self.check('failure_restore', 'failure_after_migration', fault)
+
     def run_forward_and_failure(self):
         from deploy.update.apply import Interrupted, Updater
-        from deploy.update.orchestrator import GuardRefused
-        from deploy.update.automatic_runtime import RuntimeRefused
         from deploy.update.standalone_restore import StandaloneRestore
         from scripts.update_rehearsal_shipping import ShippingRehearsal
         with self.locks():
@@ -569,18 +594,7 @@ print(json.dumps({'postgres':schema}))
                         ('redis_ephemeral', ShippingRehearsal._redis_ephemeral)):
                         self.check('target_readiness', name, lambda operation=method: operation(self))
                     session.check()
-                    def fault():
-                        p.equal(ProductHarness.migration_inventory(self), self._target_migrations,
-                                'target changed before failure injection')
-                        self.installation.docker_run('stop', '--time', '60', roster['app']['Id'])
-                        try:
-                            session.check()
-                        except (GuardRefused, RuntimeRefused) as exc:
-                            p.equal(exc.reason_code.value, 'readiness_failed', 'injected failure has another cause')
-                            self.forward_failure = exc
-                        else:
-                            raise p.RehearsalError('stopped target was accepted as healthy')
-                    self.check('failure_restore', 'failure_after_migration', fault)
+                    self.inject_failure_after_migration(roster, session)
             except (Exception, Interrupted, KeyboardInterrupt) as exc:
                 # A failed assertion is still a real failed forward attempt.
                 # Restore through the same shipping handler before keeping it red.
@@ -640,9 +654,29 @@ print(json.dumps({'postgres':schema}))
         summary = json.loads((self.output/'interruption-summary.json').read_bytes())
         cases = summary['boundaries']
         self.corpus['interruption_results'] = copy.deepcopy(cases)
-        self.check('interruption_restore', 'fresh_recovery_process', lambda: p.need(
-            all(row['killed_pid'] != row['recovery_pid'] for row in cases), 'recovery reused killed process'))
-        self.check('interruption_restore', 'durable_boundaries', lambda: validate_interruption_results(cases))
+
+        def check_recovery_processes():
+            for row in cases:
+                boundary = row.get('boundary')
+                self.executed_cases.interruption_boundary = (
+                    boundary if boundary in INTERRUPTION_BOUNDARIES else None
+                )
+                p.need(
+                    row['killed_pid'] != row['recovery_pid'],
+                    'recovery reused killed process',
+                )
+
+        self.check(
+            'interruption_restore', 'fresh_recovery_process', check_recovery_processes
+        )
+        # The matrix check has no single boundary. The source checks that follow
+        # run against the final restored state of the validated matrix.
+        self.executed_cases.interruption_boundary = None
+        self.check(
+            'interruption_restore', 'durable_boundaries',
+            lambda: validate_interruption_results(cases),
+        )
+        self.executed_cases.interruption_boundary = cases[-1]['boundary']
         # restore_assertions verifies the restored source exactly once
         # (source_ready) before it compares the binding.
         with self.locks():

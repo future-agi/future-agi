@@ -2,8 +2,12 @@ import re
 
 from rest_framework import serializers
 
+from simulate.credential_validation import (
+    STORED_PREFIX_ERROR,
+    has_encrypted_prefix,
+    is_runner_reserved_environment,
+)
 from simulate.models.run_policy import MAX_RUN_CREDITS
-from simulate.serializers.harness_job import RUNNER_RESERVED_ENVIRONMENT
 
 
 class TestExecutionCancelSerializer(serializers.Serializer):
@@ -68,8 +72,7 @@ class CallExecutionRerunSerializer(serializers.Serializer):
             for name, item in value.items()
             if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", str(name))
             or "\x00" in item
-            or str(name) in RUNNER_RESERVED_ENVIRONMENT
-            or str(name).startswith("ALK_")
+            or is_runner_reserved_environment(str(name))
         ]
         if invalid:
             raise serializers.ValidationError(
@@ -86,6 +89,8 @@ class CallExecutionRerunSerializer(serializers.Serializer):
             raise serializers.ValidationError(
                 "uploaded rerun environment exceeds the 256 variable / 256 KiB limit"
             )
+        if any(has_encrypted_prefix(item) for item in value.values()):
+            raise serializers.ValidationError(STORED_PREFIX_ERROR)
         return value
 
     def validate(self, data):

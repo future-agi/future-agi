@@ -98,7 +98,14 @@ class _BoundedStore:
         return self.client.execute(
             sql,
             params or {},
-            settings={**QUERY_SETTINGS, "log_queries": 0, "use_query_cache": 0},
+            settings={
+                **QUERY_SETTINGS,
+                # FrozenRelations + live_parts_select use ClickHouse 25 analyzer
+                # CTE scoping (matching WRITE_SETTINGS on the live writer path).
+                "enable_analyzer": 1,
+                "log_queries": 0,
+                "use_query_cache": 0,
+            },
         )
 
 

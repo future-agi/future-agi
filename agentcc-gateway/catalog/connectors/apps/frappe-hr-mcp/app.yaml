@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "frappe-hr-mcp"
+version: "1.0.0"
+name: "Frappe HR MCP"
+description: "Local stdio MCP connecting to self-hosted Frappe HR for attendance, leaves, and payroll."
+vendor:
+  name: "Frappe Technologies"
+  domains:
+    - "frappehr.com"
+    - "frappe.io"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "open-source-hris"
+  - "payroll"
+  - "leave-management"
+tags:
+  - "frappe-hr"
+  - "erpnext"
+  - "hris"
+  - "payroll"
+docsUrl: "https://docs.frappe.io/hr"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.frappe.io/hr"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

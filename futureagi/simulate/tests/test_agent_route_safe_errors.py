@@ -171,8 +171,7 @@ def _database_error():
 
 def _integrity_error():
     return IntegrityError(
-        f"constraint failed: {STORED_KEY} {STORED_URL} {STORED_HEADER} "
-        f"{ERROR_SENTINEL}"
+        f"constraint failed: {STORED_KEY} {STORED_URL} {STORED_HEADER} {ERROR_SENTINEL}"
     )
 
 
@@ -259,7 +258,7 @@ ROUTES = [
         "Failed to retrieve agent definitions",
         _list_agents,
         lambda error: patch.object(
-            agent_definition_views, "environment_refs", side_effect=error
+            agent_definition_views, "filter_agent_queryset", side_effect=error
         ),
         id="list-agents",
     ),

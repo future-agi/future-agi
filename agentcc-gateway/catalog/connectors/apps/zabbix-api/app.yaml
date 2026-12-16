@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "zabbix-api"
+version: "1.0.0"
+name: "Zabbix"
+description: "Automate Zabbix enterprise monitoring hosts, trigger rules, host groups, and maintenance periods."
+vendor:
+  name: "Zabbix"
+  domains:
+    - "zabbix.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "infrastructure-monitoring"
+  - "open-source"
+  - "observability"
+tags:
+  - "zabbix"
+  - "hosts"
+  - "triggers"
+  - "snmp"
+docsUrl: "https://www.zabbix.com/documentation/current/en/manual/api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.zabbix.com/documentation/current/en/manual/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
