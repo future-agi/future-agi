@@ -695,8 +695,6 @@ export default function JwtRegisterView() {
             {registerSuccess ? (
               <PasswordSentView
                 email={email}
-                isSubmitting={loading}
-                errorMsg={errorMsg}
                 setRegisterSuccess={setRegisterSuccess}
               />
             ) : selfHostedSignupClosed ? (
