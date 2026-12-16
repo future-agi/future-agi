@@ -784,13 +784,18 @@ def test_session_end_user_dictionary_lookup_remap_is_candidate_bounded():
         "tracer.services.clickhouse.v2.end_user_dict_reader._get_client",
         return_value=client,
     ):
-        assert resolve_end_user_fields(end_user_ids) == {}
+        missing = {"user_id": None, "user_id_type": None, "user_id_hash": None}
+        assert resolve_end_user_fields(end_user_ids) == dict.fromkeys(
+            end_user_ids, missing
+        )
 
     sql = client.query.call_args.args[0]
     params = client.query.call_args.kwargs["parameters"]
     assert "FROM end_user_id_remap FINAL" in sql
     assert "old_id IN %(ids)s OR new_id IN %(ids)s" in sql
     assert "OVER (PARTITION BY new_id)" not in sql
+    assert "FROM end_users FINAL" in sql
+    assert "dictGet" not in sql
     assert set(params["ids"]) == set(end_user_ids)
 
 

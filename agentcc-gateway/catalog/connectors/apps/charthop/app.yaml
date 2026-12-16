@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "charthop"
-version: "1.0.0"
+version: "1.0.1"
 name: "ChartHop"
 description: "Dynamic org charts, headcount scenarios, compensation planning, and people data."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://api.charthop.com/swagger"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://api.charthop.com/swagger"
