@@ -17,7 +17,8 @@ import {
 
 // toolsPreview: the tool candidates with their hints and server trust, or
 // undefined while the tool inventory is unknown. Each candidate shows the
-// gateway's decision under the policy being edited, before save.
+// gateway's decision under the policy being edited, before save. An empty
+// list says so, rather than showing nothing: no tool can be named yet.
 export default function ApprovalPolicyFields({
   policy,
   disabled = false,
@@ -131,68 +132,70 @@ export default function ApprovalPolicyFields({
               The tool inventory is not loaded, so which tools will wait for
               approval cannot be shown yet.
             </Typography>
+          ) : decisions.length === 0 ? (
+            <Typography
+              typography="s2"
+              color="text.secondary"
+              data-testid="approval-preview-empty"
+            >
+              No tool candidate is listed for this virtual server, so which
+              tools will wait for approval cannot be shown before save.
+            </Typography>
           ) : (
-            decisions.length > 0 && (
+            <Box
+              data-testid="approval-preview"
+              sx={{ display: "flex", flexDirection: "column", gap: 0.75 }}
+            >
+              <Typography typography="s2" fontWeight={600}>
+                {`${held.length} of ${decisions.length} tool ${decisions.length === 1 ? "candidate" : "candidates"} will wait for approval`}
+              </Typography>
+              {heldReads.length > 0 && (
+                <Alert severity="warning" data-testid="approval-preview-reads">
+                  {`Read-only tools on unreviewed servers will also wait for approval: ${heldReads.map((d) => d.tool.ref).join(", ")}.`}
+                </Alert>
+              )}
               <Box
-                data-testid="approval-preview"
-                sx={{ display: "flex", flexDirection: "column", gap: 0.75 }}
+                component="ul"
+                sx={{
+                  listStyle: "none",
+                  m: 0,
+                  p: 0,
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 0.5,
+                  maxHeight: 240,
+                  overflow: "auto",
+                }}
               >
-                <Typography typography="s2" fontWeight={600}>
-                  {`${held.length} of ${decisions.length} tool ${decisions.length === 1 ? "candidate" : "candidates"} will wait for approval`}
-                </Typography>
-                {heldReads.length > 0 && (
-                  <Alert
-                    severity="warning"
-                    data-testid="approval-preview-reads"
+                {decisions.map(({ tool, decision }) => (
+                  <Box
+                    component="li"
+                    key={tool.ref}
+                    data-tool={tool.ref}
+                    sx={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      gap: 1,
+                      flexWrap: "wrap",
+                    }}
                   >
-                    {`Read-only tools on unreviewed servers will also wait for approval: ${heldReads.map((d) => d.tool.ref).join(", ")}.`}
-                  </Alert>
-                )}
-                <Box
-                  component="ul"
-                  sx={{
-                    listStyle: "none",
-                    m: 0,
-                    p: 0,
-                    display: "flex",
-                    flexDirection: "column",
-                    gap: 0.5,
-                    maxHeight: 240,
-                    overflow: "auto",
-                  }}
-                >
-                  {decisions.map(({ tool, decision }) => (
-                    <Box
-                      component="li"
-                      key={tool.ref}
-                      data-tool={tool.ref}
-                      sx={{
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "space-between",
-                        gap: 1,
-                        flexWrap: "wrap",
-                      }}
+                    <Typography
+                      typography="s2"
+                      sx={{ overflowWrap: "anywhere" }}
                     >
-                      <Typography
-                        typography="s2"
-                        sx={{ overflowWrap: "anywhere" }}
-                      >
-                        {tool.ref}
-                      </Typography>
-                      <Chip
-                        size="small"
-                        variant="outlined"
-                        color={
-                          decision.requiresApproval ? "warning" : "default"
-                        }
-                        label={decision.label}
-                      />
-                    </Box>
-                  ))}
-                </Box>
+                      {tool.ref}
+                    </Typography>
+                    <Chip
+                      size="small"
+                      variant="outlined"
+                      color={decision.requiresApproval ? "warning" : "default"}
+                      label={decision.label}
+                    />
+                  </Box>
+                ))}
               </Box>
-            )
+            </Box>
           )}
           <Typography typography="s2" color="text.secondary">
             The agent receives a pending refusal. An Owner or Admin decides,

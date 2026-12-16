@@ -755,6 +755,11 @@ def _fetch_prompt_versions(
                     "original_template__name": prompt_template_name,
                     "original_template__organization": organization_id,
                     "labels__name": prompt_template_label,
+                    # Same filter() call as the name, so one live label row must match both.
+                    "labels__deleted": False,
+                    # A soft-deleted version or template never resolves.
+                    "deleted": False,
+                    "original_template__deleted": False,
                 }
 
                 if prompt_template_version:
@@ -779,13 +784,14 @@ def _fetch_prompt_versions(
                 ).values_list("promptlabel_id", flat=True)
 
                 req_label = PromptLabel.no_workspace_objects.filter(
-                    id__in=prompt_labels_ids, name=label_name
+                    id__in=prompt_labels_ids, name=label_name, deleted=False
                 ).first()
 
-                prompt_versions_cache[key] = {
-                    "prompt_version_id": str(prompt_version.id),
-                    "prompt_label_id": str(req_label.id),
-                }
+                if req_label is not None:
+                    prompt_versions_cache[key] = {
+                        "prompt_version_id": str(prompt_version.id),
+                        "prompt_label_id": str(req_label.id),
+                    }
 
     return prompt_versions_cache
 
@@ -941,6 +947,10 @@ def _link_prompt_version(
                 "original_template__name": prompt_template_name,
                 "original_template__organization": organization_id,
                 "labels__name": prompt_template_label,
+                # Must match the filters built in _fetch_prompt_versions (same cache key).
+                "labels__deleted": False,
+                "deleted": False,
+                "original_template__deleted": False,
             }
 
             if prompt_template_version:
@@ -963,6 +973,51 @@ def _link_prompt_version(
                 logger.warning(
                     f"Prompt version not found for key: {key}. Skipping link."
                 )
+
+
+def _normalize_trace_tags(raw_tags: Any) -> list[str]:
+    """Normalize SDK ``tag.tags`` values into an ordered, deduplicated string list."""
+    if raw_tags is None:
+        return []
+    if isinstance(raw_tags, str):
+        stripped = raw_tags.strip()
+        if not stripped:
+            return []
+        try:
+            decoded = json.loads(stripped)
+        except (TypeError, ValueError):
+            if stripped.startswith(("{", "[")) or stripped == "null":
+                return []
+            return [stripped]
+        if isinstance(decoded, list):
+            raw_tags = decoded
+        elif isinstance(decoded, str) and decoded:
+            return [decoded]
+        else:
+            return []
+    if not isinstance(raw_tags, (list, tuple)):
+        return []
+    out: list[str] = []
+    seen: set[str] = set()
+    for item in raw_tags:
+        if item is None:
+            continue
+        text = item if isinstance(item, str) else json.dumps(item)
+        if text and text not in seen:
+            seen.add(text)
+            out.append(text)
+    return out
+
+
+def _merge_trace_tags(existing: Any, incoming: Any) -> list[str]:
+    """Merge existing and incoming trace tags preserving order without duplicates."""
+    merged = _normalize_trace_tags(existing)
+    seen = set(merged)
+    for tag in _normalize_trace_tags(incoming):
+        if tag not in seen:
+            seen.add(tag)
+            merged.append(tag)
+    return merged
 
 
 def _prepare_trace_update_data(
@@ -991,6 +1046,12 @@ def _prepare_trace_update_data(
         session_key = (session_name, project_id)
         if session_key in all_session_ids:
             traces_to_update[trace_id_str]["session_id"] = all_session_ids[session_key]
+
+    span_tags = _normalize_trace_tags(observation_span_data.get("tags"))
+    if span_tags:
+        traces_to_update[trace_id_str]["tags"] = _merge_trace_tags(
+            traces_to_update[trace_id_str].get("tags"), span_tags
+        )
 
 
 def _eligible_trace_spans(parsed_data_list, all_traces):
@@ -1350,6 +1411,8 @@ def _bulk_update_traces(
                     models.JSONField,
                 ):
                     json_null_ids[field].append(trace_id)
+                if field == "tags":
+                    value = _merge_trace_tags(getattr(trace, "tags", None), value)
                 setattr(trace, field, _sanitize_nonfinite_floats(value))
                 update_fields.add(_UPDATE_FIELD_NAMES.get(field, field))
             traces_to_bulk_update.append(trace)
@@ -1598,10 +1661,11 @@ def bulk_create_observation_span_task(
             # 1.5. Normalize foreign attribute formats (OpenInference, etc.) to fi.*
             normalize_span_attributes(otel_data_list)
 
-            # 1.6. PII scrubbing (per-project, after normalization). A project is
-            # identified as the conversion below resolves it: by name, project
-            # type and the batch's workspace. A name sent as a number or bool is
-            # made a string once, so the lookup, scrub and conversion all agree.
+            # 1.6. PII scrubbing (per-project, after normalization). The setting
+            # is read per name in the batch's workspace, across project types:
+            # any project with the name and redaction on redacts it. A name sent
+            # as a number or bool is made a string once, so the lookup, scrub and
+            # conversion all agree.
             pii_projects: set[tuple[str, str | None]] = set()
             for s in otel_data_list:
                 name = s.get("project_name")

@@ -15,7 +15,7 @@ from rest_framework.views import APIView
 
 from accounts.authentication import decrypt_message
 from accounts.permissions import RequiresIndependentAuth, RequiresUserSignIn
-from mcp_server.constants import TOOL_GROUPS
+from mcp_server.constants import build_oauth_consent_groups
 from mcp_server.exceptions import RateLimitBackendUnavailableError
 from mcp_server.models.connection import MCPConnection
 from mcp_server.models.oauth_client import MCPOAuthClient
@@ -201,16 +201,7 @@ class MCPOAuthAuthorizeView(APIView):
         )
 
         # Build available tool groups with checked status
-        available_groups = []
-        for slug, meta in TOOL_GROUPS.items():
-            available_groups.append(
-                {
-                    "slug": slug,
-                    "name": meta["name"],
-                    "description": meta["description"],
-                    "checked": slug in requested_groups if requested_groups else True,
-                }
-            )
+        available_groups = build_oauth_consent_groups(requested_groups)
 
         return Response(
             {
@@ -287,6 +278,9 @@ class MCPOAuthConsentView(APIView):
             organization,
             workspace.id if workspace else None,
         )
+        # By design, MCP OAuth consent requires a resolved workspace; an org
+        # admin with no accessible/resolved workspace receives 403 here rather
+        # than issuing a workspace-less grant.
         if not workspace_ok or resolved_workspace is None:
             return Response(
                 {"status": False, "error": "Access denied to this workspace"},

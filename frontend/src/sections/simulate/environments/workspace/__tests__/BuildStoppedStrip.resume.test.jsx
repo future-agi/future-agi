@@ -383,7 +383,7 @@ describe("BuildStoppedStrip missing-input recovery and code-issue display", () =
     expect(alert.textContent).not.toContain("highlighted fields");
   });
 
-  it("falls back to nested error.details for matched field helper text and unmatched field errors", async () => {
+  it("renders flat message banner with matched field helper text and unmatched field errors when no probes fail", async () => {
     const status = {
       state: "parked",
       stage: "awaiting_user_input",
@@ -408,13 +408,14 @@ describe("BuildStoppedStrip missing-input recovery and code-issue display", () =
     mockResumeMutate.mockImplementationOnce((_payload, opts) => {
       opts.onError({
         statusCode: 422,
+        error: "build_input_validation_failed",
         message: "Validation failed.",
-        details: {
-          field_errors: {
-            OPENAI_API_KEY: "API key format is invalid.",
-            HIDDEN_CONFIG: "Not allowed in plaintext.",
-          },
+        retryable: false,
+        field_errors: {
+          OPENAI_API_KEY: "API key format is invalid.",
+          HIDDEN_CONFIG: "Not allowed in plaintext.",
         },
+        probes: [],
       });
     });
 
@@ -439,6 +440,11 @@ describe("BuildStoppedStrip missing-input recovery and code-issue display", () =
     expect(alert.textContent).toContain(
       "HIDDEN_CONFIG: Not allowed in plaintext.",
     );
+    expect(
+      screen
+        .getByTestId("missing-input-field-OPENAI_API_KEY")
+        .getAttribute("aria-invalid"),
+    ).toBe("true");
     expect(screen.getByText("API key format is invalid.")).toBeTruthy();
   });
 

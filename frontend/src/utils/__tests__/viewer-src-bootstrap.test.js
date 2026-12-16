@@ -397,8 +397,11 @@ describe("addresses the document preview does not record", () => {
     const count = linkEvents.closedPreviewCount();
     expect(linkEvents.notePreviewedDocument(dataUrl)).toBeUndefined();
     expect(linkEvents.closedPreviewCount()).toBe(count);
-    expect(options.beforeSendSpan({ description: dataUrl })).toEqual({
+    expect(linkEvents.withoutDocumentAddresses({ description: dataUrl })).toEqual({
       description: dataUrl,
+    });
+    expect(options.beforeSendSpan({ description: dataUrl })).toEqual({
+      description: marker,
     });
   });
 

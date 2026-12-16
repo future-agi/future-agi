@@ -142,6 +142,7 @@ def _drf_get_request(user, organization, workspace, query=None):
     raw = factory.get("/agent-playground/graphs/", data=query or {})
     force_authenticate(raw, user=user)
     view = GraphViewSet()
+    view.action_map = {"get": "list"}
     req = view.initialize_request(raw)
     req.organization = organization
     req.workspace = workspace

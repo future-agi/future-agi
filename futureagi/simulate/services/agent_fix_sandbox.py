@@ -833,10 +833,37 @@ def _send_admit_signals(targets: Sequence[tuple[UUID, int]]) -> None:
             )
 
 
+_ADMISSION_QUEUE_SCAN_MULTIPLIER = 8
+_ADMISSION_QUEUE_SCAN_FLOOR = 64
+
+
+def _admission_queue_scan_limit(free_global: int) -> int:
+    """Deterministic upper bound on queued rows scanned under the global admission lock."""
+    return max(
+        max(0, int(free_global)) * _ADMISSION_QUEUE_SCAN_MULTIPLIER,
+        _ADMISSION_QUEUE_SCAN_FLOOR,
+    )
+
+
+def _prefetch_queued_org_caps(scan_limit: int) -> dict[UUID, int]:
+    """Resolve per-org concurrency caps for oldest queued runs outside the admission lock."""
+    queued_org_ids = set(
+        AgentFixRun.no_workspace_objects.filter(
+            ENGINE_SLOT_Q,
+            deleted=False,
+            state=AgentFixRun.State.QUEUED,
+        )
+        .order_by("created_at", "id")
+        .values_list("organization_id", flat=True)[:scan_limit]
+    )
+    return {org_id: effective_org_max_running(org_id) for org_id in queued_org_ids}
+
+
 def _promote_queued_locked(
     *,
     skip_signal_ids: Collection[UUID] = (),
     skip_signal_segment: int | None = None,
+    prefetched_org_caps: Mapping[UUID, int] | None = None,
 ) -> list[UUID]:
     """Promote queued engine runs in fair-share order under the admission advisory lock."""
     running_by_org: dict[UUID, int] = dict(
@@ -854,6 +881,7 @@ def _promote_queued_locked(
     if free_global <= 0:
         return []
 
+    scan_limit = _admission_queue_scan_limit(free_global)
     queued_rows = list(
         AgentFixRun.no_workspace_objects.filter(
             ENGINE_SLOT_Q,
@@ -861,13 +889,18 @@ def _promote_queued_locked(
             state=AgentFixRun.State.QUEUED,
         )
         .order_by("created_at", "id")
-        .values_list("id", "organization_id", "created_at")
+        .values_list("id", "organization_id", "created_at")[:scan_limit]
     )
     if not queued_rows:
         return []
 
+    cached_caps = prefetched_org_caps or {}
     org_caps = {
-        org_id: effective_org_max_running(org_id)
+        org_id: (
+            cached_caps[org_id]
+            if org_id in cached_caps
+            else effective_org_max_running(org_id)
+        )
         for org_id in {row[1] for row in queued_rows}
     }
     picked_ids, _remaining = fair_share_pick(
@@ -934,9 +967,12 @@ def _promote_queued_locked(
 
 def promote_queued_fix_runs() -> list[UUID]:
     """Promote queued engine runs in fair-share order across organizations."""
+    prefetched_org_caps = _prefetch_queued_org_caps(
+        _admission_queue_scan_limit(settings.AGENT_FIX_MAX_RUNNING)
+    )
     with transaction.atomic():
         _acquire_admission_lock()
-        return _promote_queued_locked()
+        return _promote_queued_locked(prefetched_org_caps=prefetched_org_caps)
 
 
 def claim(fix_run_id: str, *, segment: int | None = None) -> Observation | None:
@@ -969,6 +1005,13 @@ def _claim(
         )
         return Observation.ENDED, False
     needs_admission = initial_state == AgentFixRun.State.QUEUED
+    prefetched_org_caps = (
+        _prefetch_queued_org_caps(
+            _admission_queue_scan_limit(settings.AGENT_FIX_MAX_RUNNING)
+        )
+        if needs_admission
+        else None
+    )
     claimed_now = False
     with transaction.atomic():
         promoted_ids: set[UUID] = set()
@@ -979,6 +1022,7 @@ def _claim(
                 _promote_queued_locked(
                     skip_signal_ids={target_id},
                     skip_signal_segment=segment,
+                    prefetched_org_caps=prefetched_org_caps,
                 )
             )
             claimed_now = target_id in promoted_ids

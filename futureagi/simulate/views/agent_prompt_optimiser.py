@@ -13,7 +13,6 @@ from model_hub.utils.dataset_optimization import calculate_percentage_point_chan
 from model_hub.utils.llm_providers import get_provider_logo_url
 from model_hub.utils.not_measured import not_measured_listing
 from model_hub.utils.workspace_scope import (
-    request_organization,
     request_workspace_filter,
 )
 from simulate.constants.agent_prompt_optimiser import (
@@ -158,7 +157,7 @@ class AgentPromptOptimiserRunViewSet(BaseModelViewSetMixin, ModelViewSet):
     serializer_class = AgentPromptOptimiserRunSerializer
 
     def get_queryset(self):
-        organization = request_organization(self.request)
+        organization = getattr(self.request, "organization", None)
         if organization is None:
             return AgentPromptOptimiserRun.no_workspace_objects.none()
         queryset = (

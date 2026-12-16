@@ -1,6 +1,8 @@
 import json
 
 from django.conf import settings
+from drf_yasg import openapi
+from drf_yasg.inspectors import FieldInspector, NotHandled
 from rest_framework import serializers
 
 from model_hub.constants import (
@@ -1988,6 +1990,29 @@ class EvalTemplateDetailResponseResultSerializer(serializers.Serializer):
     updated_at = serializers.CharField()
 
 
+class EvalTemplateChoicesInspector(FieldInspector):
+    """Swagger 2 has no union type. Avoid JSONField's object-only fallback."""
+
+    def field_to_swagger_object(
+        self, field, swagger_object_type, use_references, **kwargs
+    ):
+        if (
+            swagger_object_type is openapi.Schema
+            and isinstance(field.parent, EvalTemplateDetailResponseResultSerializer)
+            and field.field_name == "choices"
+        ):
+            return {
+                "title": field.label,
+                "description": "Template choices as a list, an object, or null.",
+                "x-nullable": field.allow_null,
+                "x-anyOf": [
+                    {"type": "array", "items": {}},
+                    {"type": "object", "additionalProperties": True},
+                ],
+            }
+        return NotHandled
+
+
 class EvalTemplateDetailResponseSerializer(serializers.Serializer):
     status = serializers.BooleanField()
     result = EvalTemplateDetailResponseResultSerializer()
@@ -3511,6 +3536,7 @@ class DatasetUpdateColumnTypeRequestSerializer(serializers.Serializer):
 
 class DatasetRowDataRequestSerializer(StrictInputSerializer):
     filters = filter_list_field(required=False, default=list)
+    search = JsonObjectRequestField(required=False, default=dict)
     # Row navigation can express one stable scalar key plus the row UUID
     # tie-breaker. Multiple independent cell sorts do not have a bounded
     # continuation predicate and were never applied consistently here.

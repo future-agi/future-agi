@@ -370,6 +370,7 @@ type FileStore struct {
 	mu                 sync.RWMutex
 	path               string
 	accounts           map[string]*Account
+	byWorkspace        map[string]map[string]*Account
 	policies           map[string]PoolPolicy
 	oauthClientConfigs map[string]map[string]StoredOAuthClientConfig
 	pendingOAuth       map[string]StoredPendingOAuth
@@ -389,6 +390,7 @@ func NewFileStore(path string) (*FileStore, error) {
 	fs := &FileStore{
 		path:               strings.TrimSpace(path),
 		accounts:           make(map[string]*Account),
+		byWorkspace:        make(map[string]map[string]*Account),
 		policies:           make(map[string]PoolPolicy),
 		oauthClientConfigs: make(map[string]map[string]StoredOAuthClientConfig),
 		pendingOAuth:       make(map[string]StoredPendingOAuth),
@@ -423,7 +425,9 @@ func (s *FileStore) load() error {
 	}
 	for _, a := range st.Accounts {
 		if a != nil && a.ID != "" {
-			s.accounts[a.ID] = cloneAccount(a)
+			cp := cloneAccount(a)
+			s.accounts[cp.ID] = cp
+			s.indexAccountLocked(cp)
 		}
 	}
 	for ws, pol := range st.Policies {
@@ -544,31 +548,58 @@ func (s *FileStore) persistLocked() error {
 	return nil
 }
 
-// Count returns the number of accounts stored for workspaceID (or all accounts when workspaceID == "").
+func (s *FileStore) indexAccountLocked(a *Account) {
+	if a == nil || a.ID == "" {
+		return
+	}
+	if s.byWorkspace == nil {
+		s.byWorkspace = make(map[string]map[string]*Account)
+	}
+	wsMap := s.byWorkspace[a.WorkspaceID]
+	if wsMap == nil {
+		wsMap = make(map[string]*Account)
+		s.byWorkspace[a.WorkspaceID] = wsMap
+	}
+	wsMap[a.ID] = a
+}
+
+func (s *FileStore) unindexAccountLocked(a *Account) {
+	if a == nil || a.ID == "" || s.byWorkspace == nil {
+		return
+	}
+	if wsMap := s.byWorkspace[a.WorkspaceID]; wsMap != nil {
+		delete(wsMap, a.ID)
+		if len(wsMap) == 0 {
+			delete(s.byWorkspace, a.WorkspaceID)
+		}
+	}
+}
+
+// Count returns the number of accounts stored for workspaceID (or all accounts when workspaceID == "") in O(1).
 func (s *FileStore) Count(workspaceID string) int {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if workspaceID == "" {
 		return len(s.accounts)
 	}
-	n := 0
-	for _, a := range s.accounts {
-		if a.WorkspaceID == workspaceID {
-			n++
-		}
-	}
-	return n
+	return len(s.byWorkspace[workspaceID])
 }
 
 // List returns deep copies of all accounts belonging to workspaceID (or all if workspaceID == "").
 func (s *FileStore) List(workspaceID string) []*Account {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	out := make([]*Account, 0, len(s.accounts))
-	for _, a := range s.accounts {
-		if workspaceID != "" && a.WorkspaceID != workspaceID {
-			continue
+	var src map[string]*Account
+	if workspaceID != "" {
+		src = s.byWorkspace[workspaceID]
+		if len(src) == 0 {
+			return nil
 		}
+	} else {
+		src = s.accounts
+	}
+	out := make([]*Account, 0, len(src))
+	for _, a := range src {
 		out = append(out, cloneAccount(a))
 	}
 	sort.Slice(out, func(i, j int) bool {
@@ -600,10 +631,17 @@ func (s *FileStore) Put(acct *Account) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	prev, existed := s.accounts[acct.ID]
-	s.accounts[acct.ID] = cloneAccount(acct)
+	if existed {
+		s.unindexAccountLocked(prev)
+	}
+	cp := cloneAccount(acct)
+	s.accounts[acct.ID] = cp
+	s.indexAccountLocked(cp)
 	if err := s.persistLocked(); err != nil {
+		s.unindexAccountLocked(cp)
 		if existed {
 			s.accounts[acct.ID] = prev
+			s.indexAccountLocked(prev)
 		} else {
 			delete(s.accounts, acct.ID)
 		}
@@ -629,9 +667,13 @@ func (s *FileStore) Update(id string, fn func(*Account) error) (*Account, error)
 	if err := fn(cp); err != nil {
 		return nil, err
 	}
+	s.unindexAccountLocked(cur)
 	s.accounts[id] = cp
+	s.indexAccountLocked(cp)
 	if err := s.persistLocked(); err != nil {
+		s.unindexAccountLocked(cp)
 		s.accounts[id] = cur
+		s.indexAccountLocked(cur)
 		return nil, err
 	}
 	return cloneAccount(cp), nil
@@ -652,8 +694,10 @@ func (s *FileStore) DeleteDurable(id string) (bool, error) {
 		return false, nil
 	}
 	delete(s.accounts, id)
+	s.unindexAccountLocked(a)
 	if err := s.persistLocked(); err != nil {
 		s.accounts[id] = a
+		s.indexAccountLocked(a)
 		return false, err
 	}
 	a.Ciphertext = ""

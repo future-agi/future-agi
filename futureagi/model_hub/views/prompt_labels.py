@@ -32,7 +32,7 @@ from model_hub.services.prompt_label import (
     record_label_changes,
 )
 from tfc.utils.api_errors import ApiErrorCode
-from tfc.utils.base_viewset import BaseModelViewSetMixin
+from tfc.utils.base_viewset import BaseModelViewSetMixin, limit_to_readable_workspace
 from tfc.utils.general_methods import GeneralMethods
 
 prompt_label_errors = swagger_auto_schema(responses=MODEL_HUB_TEXT_ERROR_RESPONSES)
@@ -231,13 +231,17 @@ class PromptLabelViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
         if not name:
             return self.gm.bad_request("'name' is required")
 
+        organization = getattr(request, "organization", None)
         try:
             template = get_object_or_404(
-                PromptTemplate.objects.filter(
-                    name__exact=name,
-                    organization=getattr(request, "organization", None)
-                    or request.user.organization,
-                    deleted=False,
+                limit_to_readable_workspace(
+                    PromptTemplate.objects.filter(
+                        name__exact=name,
+                        organization=organization,
+                        deleted=False,
+                    ),
+                    request,
+                    organization=organization,
                 )
             )
         except PromptTemplate.MultipleObjectsReturned:
@@ -452,10 +456,14 @@ class PromptLabelViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
         if not template_name and not template_id:
             return self.gm.bad_request("'template_name' or 'template_id' is required")
 
-        tpl_qs = PromptTemplate.objects.filter(
-            organization=getattr(request, "organization", None)
-            or request.user.organization,
-            deleted=False,
+        organization = getattr(request, "organization", None)
+        tpl_qs = limit_to_readable_workspace(
+            PromptTemplate.objects.filter(
+                organization=organization,
+                deleted=False,
+            ),
+            request,
+            organization=organization,
         )
         if template_id:
             template = get_object_or_404(tpl_qs, id=template_id)
@@ -467,15 +475,17 @@ class PromptLabelViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
 
         versions = PromptVersion.objects.filter(
             original_template=template,
-            original_template__organization=getattr(request, "organization", None)
-            or request.user.organization,
+            original_template__organization=organization,
             deleted=False,
         ).order_by("created_at")
-        allowed_label_filter = Q(
-            organization=getattr(request, "organization", None)
-            or request.user.organization,
-            workspace=request.workspace,
-        ) | Q(organization__isnull=True, type=LabelTypeChoices.SYSTEM.value)
+        org_label_q = (
+            Q(organization=organization)
+            if getattr(request, "workspace", None) is None
+            else Q(organization=organization, workspace=request.workspace)
+        )
+        allowed_label_filter = org_label_q | Q(
+            organization__isnull=True, type=LabelTypeChoices.SYSTEM.value
+        )
         data = [
             {
                 "version": v.template_version,
