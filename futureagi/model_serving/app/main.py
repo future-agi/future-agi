@@ -4,6 +4,11 @@ import time
 from contextlib import asynccontextmanager
 
 import structlog
+from app.utils.auth import (
+    configured_api_token,
+    is_authorized_bearer,
+    is_public_health_request,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -124,11 +129,6 @@ import logging
 
 import sentry_sdk
 from app.servable_models.constants import LOGGING_CONFIG
-from app.utils.auth import (
-    configured_api_token,
-    is_authorized_bearer,
-    is_public_health_request,
-)
 from app.utils.load_model import ModelLoader
 from app.v1.endpoints import router as model_serving_router
 from fastapi import FastAPI
