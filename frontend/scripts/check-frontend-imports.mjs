@@ -25,7 +25,7 @@ export const DEFAULT_DIST_TEST_FIXTURE_MARKERS = Object.freeze([
   "call_1b_000003_1",
   "call_1a_000003_1",
   "cm_alice_mbp14",
-  "A coding agent (Claude Code, Codex) that ran some seeded runs; shown on those runs only.",
+  "that ran some seeded runs; shown on those runs only.",
   "Use the acme-support-sandbox tools to look up orders, customers, refunds and tickets.",
   "Our whole team is locked out since this morning's SSO change.",
 ]);
