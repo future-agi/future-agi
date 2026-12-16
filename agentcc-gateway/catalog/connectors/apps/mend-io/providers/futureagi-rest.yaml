@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "mend-io"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/mend-io/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Mend.io AppSec API key"
+      help: "API credential from your Mend.io AppSec developer settings."
+      helpUrl: "https://docs.mend.io/bundle/mend-api-2-0/page/index.html"
+  verify:
+    tool: "list_mend_products"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.mend.io/bundle/mend-api-2-0/page/index.html"
+    format: "openapi-3"
+    sha256: "bf52ffc735b13ec4e32cafafadfdcfedc8b4f01f9ffbb6d4075e1a0f443b2784"
+    licence: "Vendor API specification at mend.io"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.mend.io/bundle/mend-api-2-0/page/index.html"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

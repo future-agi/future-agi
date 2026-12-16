@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "fleetio"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/fleetio/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Token "
+      secret: true
+      label: "Fleetio API key"
+      help: "API credential from your Fleetio developer settings."
+      helpUrl: "https://developer.fleetio.com/docs/getting-started"
+  verify:
+    tool: "list_fleetio_vehicles"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developer.fleetio.com/docs/getting-started"
+    format: "openapi-3"
+    sha256: "ffd3522db9e10aaeb1ff15ccaa2a9216e5ec7697f27425144c365b85af51b04f"
+    licence: "Vendor API specification at fleetio.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developer.fleetio.com/docs/getting-started"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

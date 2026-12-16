@@ -59,10 +59,11 @@ class SimulatorAgentSerializer(serializers.ModelSerializer):
     def create(self, validated_data):
         """Create a new SimulatorAgent instance"""
         request = self.context.get("request")
-        if request:
+        if request is not None:
             organization = request_organization(request)
-            if organization is not None:
-                validated_data["organization"] = organization
+            if organization is None:
+                raise serializers.ValidationError("Organization not found.")
+            validated_data["organization"] = organization
 
             workspace = request_workspace(request)
             if workspace is not None:

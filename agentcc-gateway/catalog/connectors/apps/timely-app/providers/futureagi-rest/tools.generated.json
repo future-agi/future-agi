@@ -1,0 +1,760 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://dev.timelyapp.com",
+    "sha256": "2d2266e1ed2ab5dbd0964374e630169c7413ddd6e4ee9deab08d420d0df3114e"
+  },
+  "tools": [
+    {
+      "name": "list_timely_events",
+      "title": "List Timely timely events",
+      "description": "Retrieve a paginated list of timely events from Timely.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/1.1/{account_id}/events"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "integer",
+            "description": "Account ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum timely events per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.timelyapp.com",
+        "required": [
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_timely_event",
+      "title": "Get Timely timely event",
+      "description": "Fetch full details for one Timely timely event by timely_event_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/1.1/{account_id}/events/{timely_event_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "integer",
+            "description": "Account ID"
+          },
+          "timely_event_id": {
+            "type": "string",
+            "description": "Timely timely event identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.timelyapp.com",
+        "required": [
+          "account_id",
+          "timely_event_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_timely_event",
+      "title": "Create Timely timely event",
+      "description": "Create a new timely event record in Timely.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/1.1/{account_id}/events"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "integer",
+            "description": "Account ID"
+          },
+          "day": {
+            "type": "string",
+            "description": "Work date YYYY-MM-DD"
+          },
+          "hours": {
+            "type": "integer",
+            "description": "Logged hours"
+          },
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "note": {
+            "type": "string",
+            "description": "Work summary"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.timelyapp.com",
+        "required": [
+          "account_id",
+          "day",
+          "hours",
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_timely_event",
+      "title": "Update Timely timely event",
+      "description": "Update fields on an existing Timely timely event.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/1.1/{account_id}/events/{timely_event_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "integer",
+            "description": "Account ID"
+          },
+          "timely_event_id": {
+            "type": "string",
+            "description": "Timely timely event identifier"
+          },
+          "day": {
+            "type": "string",
+            "description": "Work date YYYY-MM-DD"
+          },
+          "hours": {
+            "type": "integer",
+            "description": "Logged hours"
+          },
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "note": {
+            "type": "string",
+            "description": "Work summary"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.timelyapp.com",
+        "required": [
+          "account_id",
+          "timely_event_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_timely_event",
+      "title": "Delete Timely timely event",
+      "description": "Permanently delete a timely event from Timely.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/1.1/{account_id}/events/{timely_event_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "integer",
+            "description": "Account ID"
+          },
+          "timely_event_id": {
+            "type": "string",
+            "description": "Timely timely event identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.timelyapp.com",
+        "required": [
+          "account_id",
+          "timely_event_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_timely_projects",
+      "title": "List Timely timely projects",
+      "description": "Retrieve a paginated list of timely projects from Timely.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/1.1/{account_id}/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "integer",
+            "description": "Account ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum timely projects per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.timelyapp.com",
+        "required": [
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_timely_project",
+      "title": "Get Timely timely project",
+      "description": "Fetch full details for one Timely timely project by timely_project_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/1.1/{account_id}/projects/{timely_project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "integer",
+            "description": "Account ID"
+          },
+          "timely_project_id": {
+            "type": "string",
+            "description": "Timely timely project identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.timelyapp.com",
+        "required": [
+          "account_id",
+          "timely_project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_timely_project",
+      "title": "Create Timely timely project",
+      "description": "Create a new timely project record in Timely.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/1.1/{account_id}/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "integer",
+            "description": "Account ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Project name"
+          },
+          "client_id": {
+            "type": "integer",
+            "description": "Client ID"
+          },
+          "billable": {
+            "type": "boolean",
+            "description": "Billable project"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.timelyapp.com",
+        "required": [
+          "account_id",
+          "name",
+          "client_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_timely_project",
+      "title": "Update Timely timely project",
+      "description": "Update fields on an existing Timely timely project.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/1.1/{account_id}/projects/{timely_project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "integer",
+            "description": "Account ID"
+          },
+          "timely_project_id": {
+            "type": "string",
+            "description": "Timely timely project identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Project name"
+          },
+          "client_id": {
+            "type": "integer",
+            "description": "Client ID"
+          },
+          "billable": {
+            "type": "boolean",
+            "description": "Billable project"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.timelyapp.com",
+        "required": [
+          "account_id",
+          "timely_project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_timely_clients",
+      "title": "List Timely timely clients",
+      "description": "Retrieve a paginated list of timely clients from Timely.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/1.1/{account_id}/clients"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "integer",
+            "description": "Account ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum timely clients per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.timelyapp.com",
+        "required": [
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_timely_client",
+      "title": "Get Timely timely client",
+      "description": "Fetch full details for one Timely timely client by timely_client_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/1.1/{account_id}/clients/{timely_client_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "integer",
+            "description": "Account ID"
+          },
+          "timely_client_id": {
+            "type": "string",
+            "description": "Timely timely client identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.timelyapp.com",
+        "required": [
+          "account_id",
+          "timely_client_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_timely_client",
+      "title": "Create Timely timely client",
+      "description": "Create a new timely client record in Timely.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/1.1/{account_id}/clients"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "integer",
+            "description": "Account ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Client name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.timelyapp.com",
+        "required": [
+          "account_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_timely_client",
+      "title": "Update Timely timely client",
+      "description": "Update fields on an existing Timely timely client.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/1.1/{account_id}/clients/{timely_client_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "integer",
+            "description": "Account ID"
+          },
+          "timely_client_id": {
+            "type": "string",
+            "description": "Timely timely client identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Client name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.timelyapp.com",
+        "required": [
+          "account_id",
+          "timely_client_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_memory_entries",
+      "title": "List Timely memory entries",
+      "description": "Retrieve a paginated list of memory entries from Timely.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/1.1/{account_id}/memories"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "integer",
+            "description": "Account ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum memory entries per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.timelyapp.com",
+        "required": [
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_memory_entry",
+      "title": "Get Timely memory entry",
+      "description": "Fetch full details for one Timely memory entry by memory_entry_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/1.1/{account_id}/memories/{memory_entry_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "integer",
+            "description": "Account ID"
+          },
+          "memory_entry_id": {
+            "type": "string",
+            "description": "Timely memory entry identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.timelyapp.com",
+        "required": [
+          "account_id",
+          "memory_entry_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_memory_entries",
+      "title": "Search Timely memory entries",
+      "description": "Search and filter Timely memory entries by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/1.1/{account_id}/memories/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "integer",
+            "description": "Account ID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for memory entries"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.timelyapp.com",
+        "required": [
+          "account_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "bulk_create_timely_events",
+      "title": "Bulk log Timely hours",
+      "description": "Create multiple logged time entries across a workweek.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/1.1/{account_id}/events/bulk"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "integer",
+            "description": "Account ID"
+          },
+          "events": {
+            "type": "array",
+            "description": "Array of time events",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.timelyapp.com",
+        "required": [
+          "account_id",
+          "events"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_timely_capacity",
+      "title": "Fetch Timely team capacity",
+      "description": "Retrieve planned vs actual capacity hours per team member.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/1.1/{account_id}/reports/capacity"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "integer",
+            "description": "Account ID"
+          },
+          "since": {
+            "type": "string",
+            "description": "Start date"
+          },
+          "upto": {
+            "type": "string",
+            "description": "End date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.timelyapp.com",
+        "required": [
+          "account_id",
+          "since",
+          "upto"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

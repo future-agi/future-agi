@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "growthbook"
+version: "1.0.0"
+name: "GrowthBook"
+description: "Open-source warehouse-native Bayesian A/B testing and feature flagging platform."
+vendor:
+  name: "GrowthBook"
+  domains:
+    - "growthbook.io"
+eeCategory: "data"
+group: "other"
+categories:
+  - "experimentation"
+  - "feature-flags"
+  - "ab-testing"
+tags:
+  - "growthbook"
+  - "bayesian"
+  - "feature-flags"
+  - "warehouse"
+docsUrl: "https://docs.growthbook.io"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.growthbook.io"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

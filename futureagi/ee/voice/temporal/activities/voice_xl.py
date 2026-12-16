@@ -83,14 +83,28 @@ async def fetch_client_call_data(input: FetchClientCallInput) -> FetchClientCall
 
         from ee.voice.semantics import FAGICallData
         from ee.voice.services.voice_service_manager import VoiceServiceManager
+        from ee.voice.temporal.activities.customer_credentials import (
+            read_customer_credentials,
+        )
         from tfc.temporal.common.heartbeat import Heartbeater
 
         # Use heartbeat context manager to prevent timeout
         async with Heartbeater() as heartbeater:
             heartbeater.details = ("fetching_client_data", input.call_id)
 
+            # The customer's key: the input's value, or else read by call id.
+            client_api_key = (
+                input.client_api_key
+                or (await read_customer_credentials(input.call_id)).api_key
+            )
+
             # Fetch our call data
             call = await CallExecution.objects.aget(id=input.call_id)
+
+            from ee.voice.services.result_verification import (
+                extract_provider_payload_call_id,
+                provider_payload_matches_call_id,
+            )
 
             # Convert CallExecution to FAGICallData format
             # Read provider-keyed data from call.raw_log
@@ -99,6 +113,20 @@ async def fetch_client_call_data(input: FetchClientCallInput) -> FetchClientCall
                 provider_key = ProviderChoices.LIVEKIT
             else:
                 provider_key = ProviderChoices.VAPI
+
+            if input.expected_provider_call_id and not input.read_initiated_call:
+                stored_primary = provider_call_data.get(
+                    getattr(provider_key, "value", provider_key)
+                )
+                if not provider_payload_matches_call_id(
+                    getattr(provider_key, "value", provider_key),
+                    stored_primary,
+                    input.expected_provider_call_id,
+                ):
+                    return FetchClientCallOutput(
+                        success=False,
+                        error="Stored provider call ID must match the initiated call.",
+                    )
 
             our_call_data = FAGICallData(
                 call_id=str(call.id),
@@ -128,7 +156,7 @@ async def fetch_client_call_data(input: FetchClientCallInput) -> FetchClientCall
 
             # Initialize VoiceServiceManager with client's API key
             voice_manager = VoiceServiceManager(
-                api_key=input.client_api_key,
+                api_key=client_api_key,
                 system_voice_provider=input.client_provider,
             )
 
@@ -146,7 +174,7 @@ async def fetch_client_call_data(input: FetchClientCallInput) -> FetchClientCall
                     voice_manager.find_client_call, thread_sensitive=False
                 )(
                     FindClientCallInput(
-                        customer_api_key=input.client_api_key,
+                        customer_api_key=client_api_key,
                         customer_assistant_id=input.client_assistant_id,
                         our_call_data=our_call_data,
                         customer_voice_service_provider=input.client_provider,
@@ -186,6 +214,22 @@ async def fetch_client_call_data(input: FetchClientCallInput) -> FetchClientCall
 
             # Extract client's raw data for persistence (needed for provider_call_data storage)
             client_raw_data = client_call_data.raw_log.get(input.client_provider, {})
+            client_provider_key = input.client_provider or ""
+            returned_client_id = extract_provider_payload_call_id(
+                client_provider_key, client_raw_data
+            )
+            if returned_client_id is not None and not provider_payload_matches_call_id(
+                client_provider_key, client_raw_data, client_call_id
+            ):
+                activity.logger.warning(
+                    "Refusing client call data for mismatched call_id=%s (expected %s)",
+                    input.call_id,
+                    client_call_id,
+                )
+                return FetchClientCallOutput(
+                    success=False,
+                    error="Stored provider call ID must match the requested call.",
+                )
 
             # Extract recording URLs using VSM helper method
             recording_urls = voice_manager.get_recording_urls(client_raw_data)
@@ -388,7 +432,14 @@ async def fetch_verified_client_call_data(
         return FetchClientCallOutput(
             success=False, error="The initiated call id is required."
         )
-    if not input.client_api_key:
+    from ee.voice.temporal.activities.customer_credentials import (
+        read_customer_credentials,
+    )
+
+    client_api_key = (
+        input.client_api_key or (await read_customer_credentials(input.call_id)).api_key
+    )
+    if not client_api_key:
         return FetchClientCallOutput(
             success=False,
             error="Client call enrichment requires the customer's API key.",
@@ -410,24 +461,39 @@ async def fetch_verified_client_call_data(
     try:
         async with Heartbeater() as heartbeater:
             heartbeater.details = ("fetching_client_data", input.call_id)
-            call = await CallExecution.objects.aget(id=input.call_id)
-            stored_primary = (call.provider_call_data or {}).get(vapi_key)
-            primary_is_initiated = (
-                isinstance(stored_primary, dict)
-                and stored_primary.get("id") == expected_id
+            from ee.voice.services.result_verification import (
+                provider_payload_matches_call_id,
             )
-            customer_service = VapiService(api_key=input.client_api_key)
+
+            call = await CallExecution.objects.aget(id=input.call_id)
+            stored_map = call.provider_call_data or {}
+            stored_vapi = stored_map.get(vapi_key)
+            stored_livekit = stored_map.get(ProviderChoices.LIVEKIT.value)
+            vapi_primary_matches = provider_payload_matches_call_id(
+                vapi_key, stored_vapi, expected_id
+            )
+            livekit_primary_matches = provider_payload_matches_call_id(
+                ProviderChoices.LIVEKIT.value, stored_livekit, expected_id
+            )
+            customer_service = VapiService(api_key=client_api_key)
 
             if input.read_initiated_call:
                 client_call_id: str | None = expected_id
                 customer_leg_only = False
             else:
-                if not isinstance(stored_primary, dict) or not primary_is_initiated:
+                if vapi_primary_matches and isinstance(stored_vapi, dict):
+                    started_at = stored_vapi.get("startedAt")
+                    primary_raw_log = {vapi_key: stored_vapi}
+                elif livekit_primary_matches and isinstance(stored_livekit, dict):
+                    started_at = (
+                        call.started_at.isoformat() if call.started_at else None
+                    )
+                    primary_raw_log = {ProviderChoices.LIVEKIT.value: stored_livekit}
+                else:
                     return FetchClientCallOutput(
                         success=False,
                         error="Stored provider call ID must match the initiated call.",
                     )
-                started_at = stored_primary.get("startedAt")
                 if not isinstance(started_at, str) or not started_at:
                     return FetchClientCallOutput(
                         success=False,
@@ -464,18 +530,21 @@ async def fetch_verified_client_call_data(
                     ended_at=call.ended_at.isoformat() if call.ended_at else None,
                     duration_seconds=call.duration_seconds or 0.0,
                     cost=call.cost_cents / 100.0 if call.cost_cents else 0.0,
-                    raw_log={vapi_key: stored_primary},
+                    raw_log=primary_raw_log,
                 )
-                client_call_id = await sync_to_async(
-                    customer_service.find_client_call, thread_sensitive=False
-                )(
-                    FindClientCallInput(
-                        customer_api_key=input.client_api_key,
-                        customer_assistant_id=input.client_assistant_id or "",
-                        our_call_data=our_call_data,
-                        customer_voice_service_provider=input.client_provider,
-                        time_window_seconds=10,
-                    )
+                client_call_id = await asyncio.wait_for(
+                    sync_to_async(
+                        customer_service.find_client_call, thread_sensitive=False
+                    )(
+                        FindClientCallInput(
+                            customer_api_key=client_api_key,
+                            customer_assistant_id=input.client_assistant_id or "",
+                            our_call_data=our_call_data,
+                            customer_voice_service_provider=input.client_provider,
+                            time_window_seconds=10,
+                        )
+                    ),
+                    timeout=CALL_RESULT_READ_BUDGET_SECONDS,
                 )
                 customer_leg_only = True
 
@@ -552,11 +621,11 @@ async def fetch_verified_client_call_data(
                 # The rehosted recording carries over only from the initiated
                 # call's own payload.
                 if (
-                    primary_is_initiated
-                    and isinstance(stored_primary, dict)
-                    and stored_primary.get("recording")
+                    vapi_primary_matches
+                    and isinstance(stored_vapi, dict)
+                    and stored_vapi.get("recording")
                 ):
-                    client_raw_data["recording"] = stored_primary["recording"]
+                    client_raw_data["recording"] = stored_vapi["recording"]
                 provider_call_data[vapi_key] = client_raw_data
                 call.provider_call_data = provider_call_data
 

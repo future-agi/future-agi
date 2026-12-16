@@ -1,4 +1,6 @@
+import { fileURLToPath } from 'node:url';
 import { test, expect } from '../../lib/fixtures';
+import { test as journeyTest, signInThroughPage } from '../../lib/page-sign-in';
 import { AGENT_SOURCE_DIR, AGENT_SOURCE_NAME } from '../../lib/agent-source';
 import { flowAnnotation } from '../../lib/flow-meta';
 import { POLL } from '../../lib/state-probe';
@@ -23,6 +25,25 @@ interface PreflightResponse {
   ready_to_submit: boolean;
   credentials: { requirements: { environment_name: string; required: boolean; status: string }[] };
 }
+
+interface StaticPreflightCheck {
+  id: string;
+  status: string;
+  detail?: string | null;
+  reason_code?: string | null;
+}
+
+interface StaticPreflightResponse {
+  ready_to_submit: boolean;
+  elapsed_ms?: number;
+  checks?: StaticPreflightCheck[];
+}
+
+// e2e/fixtures/go-agent-source: Go-only fixture for static source-language blocker check.
+const GO_AGENT_SOURCE_DIR = fileURLToPath(new URL('../../fixtures/go-agent-source', import.meta.url));
+// frontend/src/utils/axios.js endpoints.agentDefinitions.connectAvailability.
+const AVAILABILITY_PATH = '/simulate/agents/connect/availability/';
+const STATIC_PREFLIGHT_BUDGET_MS = 5_000;
 
 test(
   'AGENT-E2E-003: connecting an agent from a folder asks only for the keys its code reads, then Connect enables',
@@ -122,3 +143,125 @@ test(
     });
   },
 );
+
+// frontend/src/api/simulate-environments/preflightChecks.js PREFLIGHT_REASON_COPY.language_unsupported.
+const UNSUPPORTED_LANGUAGE_COPY =
+  'We can build Python and Node.js agents; this repository uses an unsupported language.';
+
+journeyTest.describe('static source preflight blocker (requires PLAT-2 flag)', () => {
+  journeyTest.skip(
+    process.env.E2E_STACK === 'standalone' || process.env.E2E_PREFLIGHT_SOURCE_INSPECTION !== '1',
+    'requires distributed E2E stack with HARNESS_PREFLIGHT_SOURCE_INSPECTION_ENABLED=1 (PLAT-2)',
+  );
+
+  journeyTest(
+    'AGENT-E2E-017: static source blocker for an unsupported Go repo surfaces in under 5 s and keeps Connect disabled',
+    {
+      tag: ['@flow'],
+      annotation: flowAnnotation({
+        id: 'AGENT-E2E-017',
+        area: 'agents',
+        userGoal:
+          'A developer uploads an unsupported Go repository folder, runs preflight, and sees the static language_unsupported blocker in under 5 seconds with Connect disabled',
+        steps: [
+          'sign in through /auth/jwt/login',
+          'open Agents from the sidebar and click New agent › Connect agents',
+          'upload the Go-only agent fixture folder and proceed to preflight',
+          'run preflight and assert the response returns with ready_to_submit false, elapsed_ms under 5000, and a language_unsupported block check',
+          'see the unsupported-language blocker in the UI and Connect agent disabled',
+        ],
+        backendChecks: [
+          'POST /simulate/api/harness-jobs/preflight/ returns 200 with ready_to_submit: false, elapsed_ms < 5000, and a block check whose reason_code is language_unsupported',
+          'zero PG simulate_agent_definition rows are created for the blocked agent name in the actor org',
+        ],
+      }),
+    },
+    async ({ page, actor, probe }, testInfo) => {
+      journeyTest.setTimeout(360_000);
+      const blockedName = `e2e-go-blocked-${testInfo.workerIndex}-${Date.now().toString(36)}`;
+
+      await journeyTest.step('sign in through the login page', async () => {
+        await signInThroughPage(page, actor, { timeout: UI_READY });
+      }, { timeout: UI_READY });
+
+      await journeyTest.step('open Agents › New agent › Connect agents', async () => {
+        const availabilityPromise = page.waitForResponse(
+          (r) =>
+            r.request().method() === 'GET' &&
+            new URL(r.url()).pathname.endsWith(AVAILABILITY_PATH),
+          { timeout: UI_READY },
+        );
+        await page
+          .getByRole('navigation')
+          .getByRole('link', { name: 'Agents', exact: true })
+          .click();
+        await expect(page).toHaveURL(/\/dashboard\/agents\/connected$/, { timeout: UI_READY });
+        await availabilityPromise;
+        await page.getByRole('button', { name: 'New agent', exact: true }).click();
+        await page.getByRole('menuitem', { name: /Connect agents/i }).click();
+        await expect(page).toHaveURL(/\/dashboard\/agents\/connect$/, { timeout: UI_READY });
+      }, { timeout: UI_READY });
+
+      await journeyTest.step('upload the Go fixture folder and continue to preflight', async () => {
+        const uploaded = page.waitForResponse(
+          (r) => r.url().endsWith(SOURCES_PATH) && r.request().method() === 'POST',
+          { timeout: UI_READY },
+        );
+        await page.locator('input[type="file"][webkitdirectory]').setInputFiles(GO_AGENT_SOURCE_DIR);
+        const response = await uploaded;
+        expect(response.status()).toBe(201);
+        const { source_id: sourceId } = (await response.json()) as { source_id: string };
+        await testInfo.attach('seeded-go-source', {
+          contentType: 'application/json',
+          body: JSON.stringify({ sourceId, blockedName, organizationId: actor.organizationId }),
+        });
+
+        const nameField = page.getByPlaceholder(NAME_PLACEHOLDER, { exact: true });
+        await expect(nameField).toBeVisible({ timeout: UI_READY });
+        await nameField.fill(blockedName);
+      }, { timeout: UI_READY + POLL.ASYNC_JOB.timeout });
+
+      await journeyTest.step('static source blocker returns in under 5 s and keeps Connect disabled', async () => {
+        const checked = page.waitForResponse(
+          (r) => r.url().endsWith(PREFLIGHT_PATH) && r.request().method() === 'POST',
+          { timeout: UI_READY },
+        );
+        await page.getByRole('button', { name: 'Run preflight' }).click();
+        const response = await checked;
+        const body = await response.text();
+        await testInfo.attach('go-preflight', {
+          contentType: 'application/json',
+          body: JSON.stringify({ status: response.status(), body }),
+        });
+        expect(response.status(), body).toBe(200);
+
+        const preflight = JSON.parse(body) as StaticPreflightResponse;
+        expect(preflight.ready_to_submit).toBe(false);
+        expect(typeof preflight.elapsed_ms).toBe('number');
+        expect(preflight.elapsed_ms).toBeLessThan(STATIC_PREFLIGHT_BUDGET_MS);
+        const languageBlock = (preflight.checks || []).find(
+          (c) => c.status === 'block' && c.reason_code === 'language_unsupported',
+        );
+        expect(languageBlock).toBeDefined();
+        const expectedCopy = languageBlock?.detail || UNSUPPORTED_LANGUAGE_COPY;
+
+        await expect(page.getByText(expectedCopy, { exact: true })).toBeVisible({
+          timeout: UI_READY,
+        });
+        await expect(page.getByText('Blocked', { exact: true })).toBeVisible({
+          timeout: UI_READY,
+        });
+        await expect(page.getByRole('button', { name: 'Connect agent' })).toBeDisabled();
+      }, { timeout: UI_READY });
+
+      await journeyTest.step('no agent definition row was created for the blocked repo', async () => {
+        const rows = await probe.pg<{ id: string }>(
+          `SELECT id FROM simulate_agent_definition
+            WHERE organization_id = $1 AND agent_name = $2 AND deleted = false`,
+          [actor.organizationId, blockedName],
+        );
+        expect(rows).toHaveLength(0);
+      });
+    },
+  );
+});

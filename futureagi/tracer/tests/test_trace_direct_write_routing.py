@@ -121,7 +121,9 @@ def test_voice_list_endpoint_binds_v2_service_when_routing_is_disabled(monkeypat
     legacy_factory = _legacy_factory()
     list_impl = MagicMock(return_value="voice-result")
 
-    monkeypatch.setattr(trace_view, "_project_queryset_for_request", MagicMock())
+    project_qs = MagicMock()
+    project_qs.return_value.filter.return_value.first.return_value = object()
+    monkeypatch.setattr(trace_view, "request_project_queryset", project_qs)
     monkeypatch.setattr(trace_view, "V2AnalyticsQueryService", v2_factory)
     monkeypatch.setattr(trace_view, "AnalyticsQueryService", legacy_factory)
     monkeypatch.setattr(trace_view.TraceView, "_list_voice_calls_clickhouse", list_impl)

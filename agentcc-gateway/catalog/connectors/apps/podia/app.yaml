@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "podia"
+version: "1.0.0"
+name: "Podia"
+description: "Creator online storefront platform selling digital downloads, memberships, bundles, and coaching."
+vendor:
+  name: "Podia Labs"
+  domains:
+    - "podia.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "digital-storefront"
+  - "creator-commerce"
+  - "ecommerce"
+tags:
+  - "digital-products"
+  - "bundles"
+  - "storefront"
+  - "coupons"
+docsUrl: "https://docs.podia.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.podia.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

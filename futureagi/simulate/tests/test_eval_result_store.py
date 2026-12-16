@@ -93,7 +93,7 @@ def test_run_new_evals_keeps_the_verdict_it_replaces(
 
 @pytest.mark.django_db
 def test_the_run_test_route_keeps_the_verdict_it_replaces_too(
-    env_client, environment, finished_run, workspace, user, dispatch
+    auth_client, environment, finished_run, workspace, user, dispatch
 ):
     cfg = _mapped_eval(environment)
     call = env_evals._call(
@@ -102,7 +102,7 @@ def test_the_run_test_route_keeps_the_verdict_it_replaces_too(
         eval_outputs={str(cfg.id): dict(VERDICT)},
     )
 
-    response = env_client.post(
+    response = auth_client.post(
         f"/simulate/run-tests/{environment.run_test_id}/run-new-evals/",
         {
             "test_execution_ids": [str(finished_run.id)],

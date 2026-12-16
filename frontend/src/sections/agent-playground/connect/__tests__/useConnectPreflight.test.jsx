@@ -143,4 +143,32 @@ describe("useConnectPreflight key gate", () => {
 
     expect(result.current.keys).toBeNull();
   });
+
+  it("keeps ready and keys.proceed false when any check has status=block alongside failed or unchecked credentials", async () => {
+    const check = await runWith({
+      ready_to_submit: false,
+      checks: [
+        {
+          id: "source.secret_in_repo",
+          status: "block",
+          reason_code: "secret_in_repo",
+        },
+        failed("credentials_valid", []),
+      ],
+      credentials: {
+        probe: [
+          {
+            provider: "openai",
+            label: "OpenAI",
+            ok: false,
+            retryable: true,
+            aliases: ["OPENAI_API_KEY"],
+          },
+        ],
+      },
+    });
+
+    expect(check.ready).toBe(false);
+    expect(check.keys.proceed).toBe(false);
+  });
 });
