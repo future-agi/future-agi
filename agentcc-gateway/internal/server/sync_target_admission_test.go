@@ -732,8 +732,10 @@ func newAudioFallbackServer(t *testing.T, orgChains bool, chains map[string][]st
 	return srv, gateway, firstUp, secondUp
 }
 
-// Item 4: Fallback-permission tests for /v1/audio/transcriptions and
-// /v1/audio/translations across global and org fallback chains.
+// Item 4: Audio routes (/v1/audio/transcriptions and /v1/audio/translations)
+// do not fall back to another model even when global or org fallback chains
+// are configured (allowsResolutionFallback), returning the requested-model 404
+// without leaking internal fallback details or calling fallback providers.
 func TestAudioTranscriptionAndTranslationFallbackPermissions(t *testing.T) {
 	routes := []struct {
 		name string
@@ -747,28 +749,10 @@ func TestAudioTranscriptionAndTranslationFallbackPermissions(t *testing.T) {
 		for _, orgChains := range []bool{false, true} {
 			prefix := fmt.Sprintf("%s/org_chains=%t", route.name, orgChains)
 
-			t.Run(prefix+"/key model list skips disallowed fallback", func(t *testing.T) {
+			t.Run(prefix+"/audio route refuses fallback chain without leaking details", func(t *testing.T) {
 				chains := map[string][]string{"missing": {"fallback", "allowed-fallback"}}
-				srv, gateway, firstUp, secondUp := newAudioFallbackServer(t, orgChains, chains, []string{"missing", "allowed-fallback"}, nil)
-				withAuthEngine(srv)
-
-				status, body := postAudioMultipart(t, gateway, route.path, "missing", fallbackAdmissionKey)
-				if status != http.StatusOK || !strings.Contains(body, "served:allowed-fallback") {
-					t.Fatalf("status=%d body=%s, want 200 from allowed-fallback", status, body)
-				}
-				if got := firstUp.served(); len(got) != 0 {
-					t.Fatalf("disallowed fallback reached audio-first: %v", got)
-				}
-				if got := secondUp.served(); !slices.Equal(got, []string{"allowed-fallback"}) {
-					t.Fatalf("audio-second served %v, want [allowed-fallback]", got)
-				}
-			})
-
-			t.Run(prefix+"/key model list denies all fallbacks", func(t *testing.T) {
-				logs := captureTargetAdmissionWarnings(t)
-				chains := map[string][]string{"missing": {"fallback"}}
-				srv, gateway, firstUp, secondUp := newAudioFallbackServer(t, orgChains, chains, []string{"missing"}, nil)
-				withAuthEngine(srv)
+				srv, gateway, firstUp, secondUp := newAudioFallbackServer(t, orgChains, chains, []string{"missing", "fallback", "allowed-fallback"}, nil)
+				withRolePermissions(srv, "models:missing", "models:fallback", "models:allowed-fallback", "providers:audio-first", "providers:audio-second")
 
 				status, body := postAudioMultipart(t, gateway, route.path, "missing", fallbackAdmissionKey)
 				if status != http.StatusNotFound || !strings.Contains(body, "model_not_found") {
@@ -779,124 +763,7 @@ func TestAudioTranscriptionAndTranslationFallbackPermissions(t *testing.T) {
 					t.Errorf("error body leaked internal provider name: %s", body)
 				}
 				if got := append(firstUp.served(), secondUp.served()...); len(got) != 0 {
-					t.Fatalf("denied fallback reached upstream: %v", got)
-				}
-				if !strings.Contains(logs.String(), "fallback") {
-					t.Errorf("warning log did not record refused fallback details: %s", logs.String())
-				}
-			})
-
-			t.Run(prefix+"/key provider list skips disallowed provider", func(t *testing.T) {
-				chains := map[string][]string{"missing": {"fallback", "allowed-fallback"}}
-				srv, gateway, firstUp, secondUp := newAudioFallbackServer(t, orgChains, chains, nil, []string{"probe", "audio-second"})
-				withAuthEngine(srv)
-
-				status, body := postAudioMultipart(t, gateway, route.path, "missing", fallbackAdmissionKey)
-				if status != http.StatusOK || !strings.Contains(body, "served:allowed-fallback") {
-					t.Fatalf("status=%d body=%s, want 200 from audio-second", status, body)
-				}
-				if got := firstUp.served(); len(got) != 0 {
-					t.Fatalf("disallowed provider audio-first served %v", got)
-				}
-				if got := secondUp.served(); !slices.Equal(got, []string{"allowed-fallback"}) {
-					t.Fatalf("audio-second served %v, want [allowed-fallback]", got)
-				}
-			})
-
-			t.Run(prefix+"/key provider list denies all fallback providers", func(t *testing.T) {
-				chains := map[string][]string{"missing": {"fallback"}}
-				srv, gateway, firstUp, secondUp := newAudioFallbackServer(t, orgChains, chains, nil, []string{"probe"})
-				withAuthEngine(srv)
-
-				status, body := postAudioMultipart(t, gateway, route.path, "missing", fallbackAdmissionKey)
-				if status != http.StatusNotFound || !strings.Contains(body, "model_not_found") {
-					t.Fatalf("status=%d body=%s, want requested-model 404", status, body)
-				}
-				assertNoFallbackDetail(t, body)
-				if strings.Contains(body, "audio-first") {
-					t.Errorf("error body leaked provider name: %s", body)
-				}
-				if got := append(firstUp.served(), secondUp.served()...); len(got) != 0 {
-					t.Fatalf("denied provider reached upstream: %v", got)
-				}
-			})
-
-			t.Run(prefix+"/role denies fallback model", func(t *testing.T) {
-				logs := captureTargetAdmissionWarnings(t)
-				chains := map[string][]string{"missing": {"fallback"}}
-				srv, gateway, firstUp, _ := newAudioFallbackServer(t, orgChains, chains, nil, nil)
-				withRoleCheck(srv, "models:missing")
-
-				status, body := postAudioMultipart(t, gateway, route.path, "missing", fallbackAdmissionKey)
-				if status != http.StatusNotFound || !strings.Contains(body, "model_not_found") {
-					t.Fatalf("status=%d body=%s, want requested-model 404", status, body)
-				}
-				assertNoFallbackDetail(t, body)
-				if strings.Contains(body, "audio-first") {
-					t.Errorf("error body leaked provider name: %s", body)
-				}
-				if got := firstUp.served(); len(got) != 0 {
-					t.Fatalf("role-denied fallback reached upstream: %v", got)
-				}
-				if !strings.Contains(logs.String(), "fallback") {
-					t.Errorf("warning log missing fallback denial detail: %s", logs.String())
-				}
-			})
-
-			t.Run(prefix+"/role denies fallback provider", func(t *testing.T) {
-				logs := captureTargetAdmissionWarnings(t)
-				chains := map[string][]string{"missing": {"fallback"}}
-				srv, gateway, firstUp, _ := newAudioFallbackServer(t, orgChains, chains, nil, nil)
-				withRolePermissions(srv, "models:missing", "models:fallback", "providers:probe")
-
-				status, body := postAudioMultipart(t, gateway, route.path, "missing", fallbackAdmissionKey)
-				if status != http.StatusNotFound || !strings.Contains(body, "model_not_found") {
-					t.Fatalf("status=%d body=%s, want requested-model 404", status, body)
-				}
-				assertNoFallbackDetail(t, body)
-				if strings.Contains(body, "audio-first") {
-					t.Errorf("error body leaked provider name: %s", body)
-				}
-				if got := firstUp.served(); len(got) != 0 {
-					t.Fatalf("role-denied provider reached upstream: %v", got)
-				}
-				if !strings.Contains(logs.String(), "audio-first") {
-					t.Errorf("warning log missing provider denial detail: %s", logs.String())
-				}
-			})
-
-			t.Run(prefix+"/budget denies over-limit fallback model", func(t *testing.T) {
-				chains := map[string][]string{"missing": {"fallback"}}
-				srv, gateway, firstUp, _ := newAudioFallbackServer(t, orgChains, chains, nil, nil)
-				tracker := budgettracker.NewTracker(config.BudgetsConfig{
-					Enabled:       true,
-					DefaultPeriod: "monthly",
-					Org:           &config.BudgetLevelConfig{Limit: 1000, PerModel: map[string]float64{"fallback": 1}},
-				})
-				tracker.RecordSpend("", "", "", "fallback", nil, 5)
-				withBudgetCheck(srv, tracker, budgetplugin.NewPricingLookup(nil))
-
-				status, body := postAudioMultipart(t, gateway, route.path, "missing", fallbackAdmissionKey)
-				if status != http.StatusNotFound || !strings.Contains(body, "model_not_found") {
-					t.Fatalf("status=%d body=%s, want requested-model 404", status, body)
-				}
-				assertNoFallbackDetail(t, body)
-				if got := firstUp.served(); len(got) != 0 {
-					t.Fatalf("over-budget fallback reached upstream: %v", got)
-				}
-			})
-
-			t.Run(prefix+"/role permits fallback model and provider", func(t *testing.T) {
-				chains := map[string][]string{"missing": {"fallback"}}
-				srv, gateway, firstUp, _ := newAudioFallbackServer(t, orgChains, chains, nil, nil)
-				withRolePermissions(srv, "models:missing", "models:fallback", "providers:audio-first")
-
-				status, body := postAudioMultipart(t, gateway, route.path, "missing", fallbackAdmissionKey)
-				if status != http.StatusOK || !strings.Contains(body, "served:fallback") {
-					t.Fatalf("status=%d body=%s, want 200 served:fallback", status, body)
-				}
-				if got := firstUp.served(); !slices.Equal(got, []string{"fallback"}) {
-					t.Fatalf("audio-first served %v, want [fallback]", got)
+					t.Fatalf("fallback reached upstream on audio route: %v", got)
 				}
 			})
 		}

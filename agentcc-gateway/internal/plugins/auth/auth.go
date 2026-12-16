@@ -304,6 +304,9 @@ func (p *Plugin) AdmitProvider(ctx context.Context, rc *models.RequestContext, p
 }
 
 func (p *Plugin) resolveKey(ctx context.Context, rc *models.RequestContext) *authpkg.APIKey {
+	if apiKey := authpkg.DelegatedPrincipal(ctx); apiKey != nil {
+		return apiKey
+	}
 	if p.keyStore == nil {
 		return nil
 	}
@@ -319,9 +322,6 @@ func (p *Plugin) resolveKey(ctx context.Context, rc *models.RequestContext) *aut
 		if cur := p.keyStore.Get(id); cur != nil {
 			return cur
 		}
-	}
-	if rawKey := extractBearerToken(rc.Metadata["authorization"]); rawKey != "" {
-		return p.keyStore.Lookup(rawKey)
 	}
 	return nil
 }

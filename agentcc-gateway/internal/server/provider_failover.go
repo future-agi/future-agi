@@ -110,7 +110,7 @@ func (h *Handlers) executeProviderFailover(ctx context.Context, rc *models.Reque
 					"error", rc.RedactForLog(err.Message),
 					"request_id", rc.RequestID,
 				)
-				return nil, routing.RejectDispatch(err)
+				return nil, routing.ExcludeTarget(err)
 			}
 		}
 		resolved[id] = p
