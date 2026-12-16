@@ -778,10 +778,12 @@ describe("work-account notice on the register page", () => {
     Object.assign(mocks.mode, CLOUD);
   });
 
-  it("states the rule beside the social buttons in cloud mode", () => {
+  it("is not shown beside the social buttons in cloud mode", () => {
     renderAt("/auth/jwt/register", JwtRegisterView);
 
-    expect(screen.getByText(WORK_ACCOUNT_SOCIAL_NOTICE)).toBeInTheDocument();
+    expect(
+      screen.queryByText(WORK_ACCOUNT_SOCIAL_NOTICE),
+    ).not.toBeInTheDocument();
   });
 
   it("is not shown for a Google Marketplace sign-up", () => {

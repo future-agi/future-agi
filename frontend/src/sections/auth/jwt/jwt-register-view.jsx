@@ -41,7 +41,6 @@ import { isValidUtm } from "src/utils/utmUtils";
 import { safeInAppPath } from "src/utils/safeInAppPath";
 import { resolvePostLoginTarget } from "src/utils/postLoginTarget";
 import { getSignupFieldErrors } from "src/utils/errorUtils";
-import { isWorkEmail } from "src/utils/workEmail";
 import { AUTH_REPLAY_MASK_CLASS } from "src/utils/sessionReplayPolicy";
 import {
   useDeploymentMode,
@@ -54,7 +53,6 @@ import {
   MARKETPLACE_SIGN_IN_NOTICE,
   MARKETPLACE_UNVERIFIED_NOTICE,
   OAUTH_DENIAL,
-  WORK_ACCOUNT_SOCIAL_NOTICE,
   getOAuthDenial,
   rememberMarketplaceSignup,
   rememberSocialProvider,
@@ -182,14 +180,12 @@ export default function JwtRegisterView() {
   // errors, and a cloud user must never be shown the password fields.
   const {
     isOSS: ossMode,
-    isCloud: cloudMode,
     accountExists,
     publicSignupOpen,
     oauthProviders = { google: true, github: true },
     isSuccess: modeConfirmed,
   } = useDeploymentMode();
   const isOSS = modeConfirmed && ossMode;
-  const requireWorkEmail = modeConfirmed && cloudMode;
   const postLoginPath = usePostLoginPath();
   const navigate = useNavigate();
   const { search } = useLocation();
@@ -230,12 +226,7 @@ export default function JwtRegisterView() {
     email: Yup.string()
       .transform((value) => (typeof value === "string" ? value.trim() : value))
       .required("Email is required")
-      .email("Email must be a valid email address")
-      .test(
-        "work-email",
-        "Please sign up with your work email address",
-        (value) => !requireWorkEmail || isWorkEmail(value),
-      ),
+      .email("Email must be a valid email address"),
     // OSS sets the password here at sign-up (name → email → password →
     // confirm, one screen). Cloud still sets it via an emailed link.
     password: isOSS
@@ -321,9 +312,7 @@ export default function JwtRegisterView() {
   } = methods;
   const email = watch("email");
   // Client rule or server refusal: either way the next step is the same.
-  const workEmailRejected =
-    errors.email?.type === "work-email" ||
-    errors.email?.message === WORK_EMAIL_SERVER_MESSAGE;
+  const workEmailRejected = errors.email?.message === WORK_EMAIL_SERVER_MESSAGE;
 
   const handleSignup = async (data) => {
     persistReturnTo();
@@ -515,11 +504,6 @@ export default function JwtRegisterView() {
     },
     (formErrors) => {
       if (registerSuccess) return;
-      // The work-email rule runs in the browser, before handleSignup.
-      if (formErrors?.email?.type === "work-email") {
-        trackSignupFailed(SIGNUP_FAILURE.workEmailRequired);
-        return;
-      }
       const firstField = Object.keys(formErrors || {})[0];
       if (firstField) {
         trackSignupFailed(
@@ -599,7 +583,7 @@ export default function JwtRegisterView() {
         <div className="sg-sub">
           {isOSS
             ? "Create an account on this server."
-            : "Use your work email to get started."}
+            : "Use your email to get started."}
         </div>
       </div>
       <RegionSelect />
@@ -610,13 +594,6 @@ export default function JwtRegisterView() {
           oauthProviders.github ||
           !onboarding_gcp_token) && (
           <>
-            {/* A Google Marketplace sign-up joins the purchasing organization
-                and has no work-email rule, so the notice would be wrong. */}
-            {requireWorkEmail &&
-              !onboarding_gcp_token &&
-              (oauthProviders.google || oauthProviders.github) && (
-                <p className="sg-foot">{WORK_ACCOUNT_SOCIAL_NOTICE}</p>
-              )}
             <div
               className={(() => {
                 const count =
@@ -668,7 +645,7 @@ export default function JwtRegisterView() {
       />
       <RHFField
         name="email"
-        label={requireWorkEmail ? "Work email" : "Email address"}
+        label="Email address"
         placeholder="you@company.com"
         autoComplete="email"
         help={
