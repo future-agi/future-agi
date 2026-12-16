@@ -22,7 +22,7 @@ function KpiCard({ label, value, detail, icon, accent, children }) {
     <Box
       sx={{
         p: 1.75,
-        borderRadius: 1.5,
+        borderRadius: 1,
         border: "1px solid",
         borderColor: "divider",
         bgcolor: "background.paper",
@@ -65,7 +65,7 @@ function KpiCard({ label, value, detail, icon, accent, children }) {
           <Typography
             variant="h6"
             color="text.primary"
-            sx={{ fontWeight: 600, fontSize: 20, lineHeight: 1.2 }}
+            sx={{ fontWeight: 600, lineHeight: 1.2 }}
             noWrap
           >
             {value}
@@ -74,7 +74,7 @@ function KpiCard({ label, value, detail, icon, accent, children }) {
             <Typography
               variant="caption"
               color="text.secondary"
-              sx={{ fontSize: 11.5 }}
+              sx={{ fontSize: 11 }}
               noWrap
             >
               {detail}
@@ -161,7 +161,7 @@ export default function ByokOverviewStrip({
         }}
       >
         <KpiCard
-          label="Connected Providers"
+          label="Connected providers"
           value={connectedCount}
           detail={
             connectedCount === 0
@@ -173,7 +173,7 @@ export default function ByokOverviewStrip({
         />
 
         <KpiCard
-          label="Available Models"
+          label="Available models"
           value={totalModels}
           detail="Routable across all workspaces"
           icon="catalog"
@@ -188,12 +188,10 @@ export default function ByokOverviewStrip({
         data-testid="byok-popular-strip"
         sx={{
           p: { xs: 1.5, sm: 2 },
-          borderRadius: 1.5,
+          borderRadius: 1,
           border: "1px solid",
           borderColor: "divider",
-          bgcolor: isDark
-            ? alpha(theme.palette.common.white, 0.015)
-            : alpha(theme.palette.grey[500], 0.025),
+          bgcolor: "background.neutral",
           display: "flex",
           flexDirection: "column",
           gap: 1.5,
@@ -212,7 +210,7 @@ export default function ByokOverviewStrip({
             <Typography
               variant="subtitle2"
               color="text.primary"
-              sx={{ fontWeight: 600, fontSize: 13.5 }}
+              sx={{ fontWeight: 600, fontSize: 13 }}
             >
               Popular providers · 1-click connect
             </Typography>
@@ -224,11 +222,10 @@ export default function ByokOverviewStrip({
                 borderRadius: 99,
                 fontSize: 11,
                 fontWeight: 600,
-                color: "primary.main",
-                bgcolor: alpha(
-                  theme.palette.primary.main,
-                  isDark ? 0.18 : 0.1,
-                ),
+                color: "text.secondary",
+                bgcolor: "background.neutral",
+                border: "1px solid",
+                borderColor: "divider",
               }}
             >
               BYOK
@@ -263,7 +260,7 @@ export default function ByokOverviewStrip({
                 data-testid={`quick-connect-${item.id}`}
                 sx={{
                   p: 1.25,
-                  borderRadius: 1.25,
+                  borderRadius: 1,
                   border: "1px solid",
                   borderColor: connected
                     ? alpha(theme.palette.success.main, isDark ? 0.4 : 0.35)
@@ -275,18 +272,10 @@ export default function ByokOverviewStrip({
                   alignItems: "stretch",
                   gap: 1,
                   opacity: canEdit ? 1 : 0.65,
-                  transition:
-                    "border-color 140ms ease, box-shadow 140ms ease, transform 140ms ease",
+                  transition: "border-color 140ms ease, background-color 140ms ease",
                   "&:hover": {
-                    borderColor: connected ? "success.main" : "primary.main",
-                    boxShadow: isDark
-                      ? `0 0 0 1px ${alpha(
-                          connected
-                            ? theme.palette.success.main
-                            : theme.palette.primary.main,
-                          0.35,
-                        )}`
-                      : `0 3px 10px ${alpha(theme.palette.primary.main, 0.08)}`,
+                    borderColor: connected ? "success.main" : "text.secondary",
+                    bgcolor: "action.hover",
                   },
                 }}
               >
@@ -312,11 +301,8 @@ export default function ByokOverviewStrip({
                         display: "flex",
                         alignItems: "center",
                         justifyContent: "center",
-                        bgcolor: alpha(
-                          theme.palette.primary.main,
-                          isDark ? 0.18 : 0.1,
-                        ),
-                        color: "primary.main",
+                        bgcolor: "background.neutral",
+                        color: "text.secondary",
                         flexShrink: 0,
                       }}
                     >
@@ -328,7 +314,7 @@ export default function ByokOverviewStrip({
                     color="text.primary"
                     sx={{
                       fontWeight: 600,
-                      fontSize: 12.5,
+                      fontSize: 12,
                       overflow: "hidden",
                       textOverflow: "ellipsis",
                       whiteSpace: "nowrap",
@@ -381,11 +367,8 @@ export default function ByokOverviewStrip({
                         borderRadius: 99,
                         fontSize: 11,
                         fontWeight: 600,
-                        color: "primary.main",
-                        bgcolor: alpha(
-                          theme.palette.primary.main,
-                          isDark ? 0.16 : 0.08,
-                        ),
+                        color: "text.primary",
+                        bgcolor: "background.neutral",
                       }}
                     >
                       + Connect

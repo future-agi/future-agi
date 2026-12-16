@@ -271,7 +271,7 @@ export default function ProviderManagementSection() {
             component={RouterLink}
             href={paths.dashboard.gateway.accounts}
             underline="hover"
-            color="primary.main"
+            color="text.primary"
             fontWeight={600}
             data-testid="providers-to-accounts-link"
           >

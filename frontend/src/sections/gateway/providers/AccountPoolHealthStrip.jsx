@@ -73,7 +73,7 @@ export default function AccountPoolHealthStrip({ health, models }) {
           >
             <Typography
               variant="h5"
-              fontWeight={700}
+              fontWeight={600}
               sx={{ fontVariantNumeric: "tabular-nums" }}
               data-testid="pool-health-total"
             >
@@ -110,7 +110,7 @@ export default function AccountPoolHealthStrip({ health, models }) {
           >
             <Typography
               variant="h5"
-              fontWeight={700}
+              fontWeight={600}
               sx={{ fontVariantNumeric: "tabular-nums" }}
               data-testid="pool-health-headroom"
             >
@@ -150,7 +150,7 @@ export default function AccountPoolHealthStrip({ health, models }) {
           >
             <Typography
               variant="h5"
-              fontWeight={700}
+              fontWeight={600}
               sx={{ fontVariantNumeric: "tabular-nums" }}
               data-testid="pool-health-cache-hit"
             >
