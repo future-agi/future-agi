@@ -1,5 +1,6 @@
 import copy
 import uuid
+from typing import TYPE_CHECKING
 
 from django.core.exceptions import ValidationError
 from django.db import models
@@ -17,6 +18,9 @@ from model_hub.utils.credential_encryption import (
     seal_credential_value,
 )
 from tfc.utils.base_model import BaseModel
+
+if TYPE_CHECKING:
+    from django.db.models.base import ModelState
 
 
 def validate_model_provider_choice(value):
@@ -62,6 +66,12 @@ class _EncryptedKeyMixin:
     """Shared encrypted ``key`` lifecycle for ``ApiKey`` and ``SecretModel``."""
 
     _credential_model_label = ""
+
+    if TYPE_CHECKING:
+        key: str | None
+        _state: ModelState
+
+        def get_deferred_fields(self) -> set[str]: ...
 
     def _init_key_state(self):
         self._actual_key = None
