@@ -829,20 +829,47 @@ func splitRecordChunks(records []TraceRecord, maxChunk int) [][]TraceRecord {
 	if len(records) == 0 {
 		return nil
 	}
-	if maxChunk <= 0 {
-		maxChunk = len(records)
+	if maxChunk <= 0 || len(records) <= maxChunk {
+		return [][]TraceRecord{records}
 	}
-	var chunks [][]TraceRecord
-	start, chunkBytes := 0, 0
-	for i, rec := range records {
-		recBytes := estimateRecordBytes(rec)
-		if i > start && (i-start >= maxChunk || chunkBytes+recBytes > maxFlushBatchBytes) {
-			chunks = append(chunks, records[start:i])
-			start, chunkBytes = i, 0
+	chunks := make([][]TraceRecord, 0, (len(records)+maxChunk-1)/maxChunk)
+	for start := 0; start < len(records); start += maxChunk {
+		chunks = append(chunks, records[start:min(start+maxChunk, len(records))])
+	}
+	return chunks
+}
+
+func splitChunksByBytes(chunks [][]TraceRecord, maxBytes int) [][]TraceRecord {
+	if maxBytes <= 0 || len(chunks) == 0 {
+		return chunks
+	}
+	var bounded [][]TraceRecord
+	for _, chunk := range chunks {
+		totalBytes := 0
+		exceeds := false
+		for _, rec := range chunk {
+			totalBytes += estimateRecordBytes(rec)
+			if totalBytes > maxBytes {
+				exceeds = true
+				break
+			}
 		}
-		chunkBytes += recBytes
+		if !exceeds {
+			bounded = append(bounded, chunk)
+			continue
+		}
+		start, chunkBytes := 0, 0
+		for i, rec := range chunk {
+			recBytes := estimateRecordBytes(rec)
+			if i > start && chunkBytes+recBytes > maxBytes {
+				bounded = append(bounded, chunk[start:i])
+				start, chunkBytes = i, 0
+			}
+			chunkBytes += recBytes
+		}
+		bounded = append(bounded, chunk[start:])
 	}
-	return append(chunks, records[start:])
+	return bounded
 }
 
 // estimateRecordBytes is a cheap upper-bound guess of a record's encoded
@@ -879,6 +906,7 @@ func (f *LogFlusher) flush() {
 		batchSize = defaultMaxWebhookBatch
 	}
 	chunks := splitRecordChunks(records, batchSize)
+	chunks = splitChunksByBytes(chunks, maxFlushBatchBytes)
 	if len(chunks) == 0 {
 		// Events only.
 		f.flushBatch(nil, events)
@@ -1081,7 +1109,7 @@ func (f *LogFlusher) deliverLeft(ctx context.Context, records []TraceRecord) ([]
 		batchSize = f.maxBuffer
 	}
 	start := 0
-	for _, batch := range splitRecordChunks(records, batchSize) {
+	for _, batch := range splitChunksByBytes(splitRecordChunks(records, batchSize), maxFlushBatchBytes) {
 		err := f.deliverBatch(ctx, batch)
 		if err == nil {
 			start += len(batch)

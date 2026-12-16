@@ -618,18 +618,19 @@ export default function JwtLoginView() {
   const showGoogle = showSocialSignIn && oauthProviders.google;
   const showGithub = showSocialSignIn && oauthProviders.github;
   // Google and GitHub go when unconfigured or a Marketplace refusal is held;
-  // the remaining providers fill the row. On OSS/self-hosted installs where
-  // social sign-in is off, passkey sign-in still stays available whenever the
-  // browser supports WebAuthn.
+  // the remaining providers fill the row.
   const providerCount =
-    (showGoogle ? 1 : 0) +
-    (showGithub ? 1 : 0) +
-    (showSso ? 1 : 0) +
-    (showPasskey ? 1 : 0);
+    (showGoogle ? 1 : 0) + (showGithub ? 1 : 0) + 1 + (showPasskey ? 1 : 0);
+  // On OSS/self-hosted installs where social sign-in is off, passkey sign-in
+  // still stays available whenever the browser supports WebAuthn.
+  let activeProviderCount = providerCount;
+  if (!showSso) {
+    activeProviderCount = showPasskey ? 1 : 0;
+  }
   const providerGrid =
-    providerCount === 3
+    activeProviderCount === 3
       ? "sg-grid3"
-      : providerCount > 1
+      : activeProviderCount > 1
         ? "sg-grid2"
         : undefined;
 
