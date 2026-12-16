@@ -101,6 +101,10 @@ from model_hub.views.experiment_feedback_v2 import (
     ExperimentFeedbackGetTemplateV2View,
     ExperimentFeedbackSubmitV2View,
 )
+from model_hub.views.experiment_frozen_results import (
+    ExperimentFrozenResultsDetailView,
+    ExperimentFrozenResultsListView,
+)
 from model_hub.views.experiments import (
     AddExperimentEvalView,
     DatasetExperimentsView,
@@ -1370,5 +1374,16 @@ urlpatterns = [
         "experiments/v2/<uuid:experiment_id>/feedback/submit-feedback/",
         ExperimentFeedbackSubmitV2View.as_view(),
         name="experiments-v2-feedback-submit",
+    ),
+    # Frozen experiment results snapshots and regression diff comparison.
+    path(
+        "experiments/v2/<uuid:experiment_id>/frozen-results/",
+        ExperimentFrozenResultsListView.as_view(),
+        name="experiment-frozen-results-list",
+    ),
+    path(
+        "experiments/v2/<uuid:experiment_id>/frozen-results/<str:snapshot_id>/",
+        ExperimentFrozenResultsDetailView.as_view(),
+        name="experiment-frozen-results-detail",
     ),
 ]
