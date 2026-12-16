@@ -165,6 +165,7 @@ class SpendSummaryView(APIView):
             logs = AgentccRequestLog.no_workspace_objects.filter(
                 started_at__gte=start,
                 deleted=False,
+                cache_hit=False,
             )
             scope_kind = None
             if not getattr(request, "_spend_summary_admin", False):

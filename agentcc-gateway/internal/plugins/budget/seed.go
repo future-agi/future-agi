@@ -179,6 +179,16 @@ func (p *Plugin) OrgBudgetPeriods(orgID string) []string {
 			add(lc.Period)
 		}
 	}
+	for _, lc := range budgets.Teams {
+		if lc != nil && lc.Limit > 0 {
+			add(lc.Period)
+		}
+	}
+	for _, lc := range budgets.Tags {
+		if lc != nil && lc.Limit > 0 {
+			add(lc.Period)
+		}
+	}
 	return periods
 }
 

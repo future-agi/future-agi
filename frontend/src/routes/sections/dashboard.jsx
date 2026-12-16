@@ -402,6 +402,9 @@ const WorkspaceRunCompare = lazyWithRetry(
 const SimulateEpochs = lazyWithRetry(
   () => import("src/pages/dashboard/simulate/Epochs"),
 );
+const SimulateRlTraining = lazyWithRetry(
+  () => import("src/pages/dashboard/simulate/RlTraining"),
+);
 const WorkspaceImprovementDetail = lazyWithRetry(
   () =>
     import(
@@ -1680,6 +1683,8 @@ export const dashboardRoutes = (
             </CapabilityGate>
           ),
         },
+        // No capability of its own: shown wherever Environment is.
+        { path: "rl-training", element: <SimulateRlTraining /> },
         {
           // Build is no longer a page of its own — the source panels create the
           // job and route straight to the workspace, which hosts the build. An
