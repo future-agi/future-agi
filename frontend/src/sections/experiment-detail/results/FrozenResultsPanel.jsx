@@ -179,6 +179,7 @@ export default function FrozenResultsPanel({
 
   const diff = detailQuery.data?.diff ?? null;
   const displayedSnapshot = detailQuery.data?.snapshot ?? activeSnapshot;
+  const regressionsToggleVariant = regressionsOnly ? "contained" : "outlined";
 
   const visibleRows = useMemo(() => {
     const allRows = diff?.row_diffs ?? [];
@@ -213,7 +214,7 @@ export default function FrozenResultsPanel({
             aria-label="Close frozen snapshots"
             onClick={onClose}
           >
-            <Iconify icon="mdi:close" width={18} />
+            <Iconify icon="solar:close-linear" width={18} />
           </IconButton>
         )}
       </Stack>
@@ -256,7 +257,7 @@ export default function FrozenResultsPanel({
             variant="contained"
             size="small"
             disabled={readOnly || freezeMutation.isPending || !experimentId}
-            startIcon={<Iconify icon="mdi:lock-outline" width={16} />}
+            startIcon={<Iconify icon="solar:lock-linear" width={16} />}
             onClick={handleFreeze}
           >
             {freezeMutation.isPending ? "Freezing…" : "Freeze snapshot"}
@@ -292,7 +293,7 @@ export default function FrozenResultsPanel({
                   clickable
                   color={selected ? "primary" : "default"}
                   variant={selected ? "filled" : "outlined"}
-                  icon={<Iconify icon="mdi:lock-outline" width={14} />}
+                  icon={<Iconify icon="solar:lock-linear" width={14} />}
                   label={`${snap.label} (${snap.row_count ?? snap.rows?.length ?? 0} rows)`}
                   onClick={() => setSelectedSnapshotId(snap.snapshot_id)}
                 />
@@ -319,7 +320,7 @@ export default function FrozenResultsPanel({
                     variant="outlined"
                     color="info"
                     data-testid="frozen-immutable-badge"
-                    icon={<Iconify icon="mdi:lock-outline" width={14} />}
+                    icon={<Iconify icon="solar:lock-linear" width={14} />}
                     label={`Frozen · ${shortShaOf(displayedSnapshot)} · ${formatTimestamp(displayedSnapshot.created_at)}`}
                   />
                 </Stack>
@@ -459,7 +460,7 @@ export default function FrozenResultsPanel({
 
                   <Button
                     size="small"
-                    variant={regressionsOnly ? "contained" : "outlined"}
+                    variant={regressionsToggleVariant}
                     color={regressionsOnly ? "error" : "inherit"}
                     aria-pressed={regressionsOnly}
                     data-testid="regressions-only-toggle"

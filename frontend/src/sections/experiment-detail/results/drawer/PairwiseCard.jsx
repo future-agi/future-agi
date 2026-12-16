@@ -306,7 +306,7 @@ export default function PairwiseCard({
           })}
         >
           <Iconify
-            icon="mdi:robot-outline"
+            icon="solar:cpu-bolt-linear"
             width={16}
             sx={{ color: "info.main", mt: "2px", flexShrink: 0 }}
           />
@@ -319,12 +319,13 @@ export default function PairwiseCard({
       <Stack direction="row" gap={1}>
         {options.map((opt) => {
           const active = selected === opt.choice;
+          const voteVariant = active ? "contained" : "outlined";
           return (
             <Button
               key={opt.key}
               fullWidth
               size="medium"
-              variant={active ? "contained" : "outlined"}
+              variant={voteVariant}
               color={active ? "primary" : "inherit"}
               disabled
               aria-describedby={unavailableId}
