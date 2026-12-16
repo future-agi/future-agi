@@ -2,7 +2,7 @@
 
 Written by `go run ./cmd/agentcc-catalog build` (run from agentcc-gateway/) from the records in `apps/` and `platforms/`. Do not edit them: `agentcc-catalog check` fails when any of them differs from what build writes.
 
-This generation is bundle version 2026.12.15.0, sha256 `88dc1bf1f09ee7909ad9ca4a6dd9388f4930cde38135daa36d2c76ff8c23354c` (stored compressed in `catalog.json.gz`).
+This generation is bundle version 2026.12.16.0, sha256 `a5bff1a23696bb4f2f3fa02460e62ca758687084aab35d322e5fd073202e9ab0` (stored compressed in `catalog.json.gz`).
 
 | File | Schema | What it is |
 | --- | --- | --- |
@@ -673,7 +673,7 @@ const text = JSON.stringify(sort({ apps: b.apps, providers: b.providers, platfor
 | `com.futureagi/glean` | `glean/futureagi-rest@1.0.0` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/glitchtip` | `glitchtip/futureagi-rest@1.0.0` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/global-e` | `global-e/futureagi-rest@1.0.0` | `runtime_serves_no_protected_resource_metadata` |
-| `com.futureagi/gmail` | `gmail/futureagi-rest@1.1.0` | `runtime_serves_no_protected_resource_metadata` |
+| `com.futureagi/gmail` | `gmail/futureagi-rest@3.0.0` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/golioth` | `golioth/futureagi-rest@1.0.0` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/gooddata` | `gooddata/futureagi-rest@1.0.0` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/goodhire` | `goodhire/futureagi-rest@1.0.0` | `runtime_serves_no_protected_resource_metadata` |
