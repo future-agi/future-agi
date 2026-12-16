@@ -5,7 +5,7 @@ import NoOptimizationSelected from "./NoOptimizationSelected";
 import TemplateAccordion from "src/sections/common/TemplateAccordion";
 import axios, { endpoints } from "src/utils/axios";
 import { useQuery } from "@tanstack/react-query";
-import { AgGridReact } from "ag-grid-react";
+import { AgGridReact } from "src/components/ag-grid/AgGridReact";
 import "src/utils/ag-grid-setup";
 import { useAgThemeWith } from "src/hooks/use-ag-theme";
 
