@@ -56,7 +56,18 @@ from agentcc.models.account_pool import (
 )
 from agentcc.models.email_alert import AgentccEmailAlert
 from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
+from agentcc.models.managed_upstream_key import AgentccManagedUpstreamKey
+from agentcc.models.mcp_credential import AgentccMCPCredential
+from agentcc.models.mcp_oauth import AgentccMCPOAuthSigningKey
+from agentcc.models.mcp_upstream_oauth import AgentccMCPConnectState
+from agentcc.models.mcp_vendor import (
+    AgentccMCPVendorBinding,
+    AgentccMCPVendorCleanup,
+    AgentccMCPVendorConnection,
+)
 from agentcc.models.provider_credential import AgentccProviderCredential
+from agentcc.models.siem import AgentccSIEMDestination
+from agentcc.models.webhook import AgentccWebhook
 from integrations.models import IntegrationConnection
 from integrations.services.credentials import (
     CredentialManager,
@@ -98,6 +109,15 @@ COLUMNS: tuple[tuple[type[models.Model], tuple[str, ...]], ...] = (
     (BulkExportJob, ("encrypted_credentials",)),
     (ExportSchedule, ("encrypted_credentials",)),
     (ProjectOtlpForwarding, ("headers_encrypted",)),
+    (AgentccWebhook, ("encrypted_headers", "encrypted_secret")),
+    (AgentccMCPCredential, ("encrypted_secret", "encrypted_refresh")),
+    (AgentccMCPOAuthSigningKey, ("encrypted_private",)),
+    (AgentccMCPConnectState, ("encrypted_verifier",)),
+    (AgentccMCPVendorBinding, ("encrypted_bearer",)),
+    (AgentccMCPVendorConnection, ("encrypted_session", "encrypted_endpoint")),
+    (AgentccMCPVendorCleanup, ("encrypted_session",)),
+    (AgentccManagedUpstreamKey, ("encrypted_key",)),
+    (AgentccSIEMDestination, ("encrypted_secret",)),
 )
 
 # Optional EE/feature-gated models whose columns hold ``enc::`` ciphertexts.

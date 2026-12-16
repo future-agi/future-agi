@@ -20,6 +20,7 @@ from agentcc.services.key_metadata import (
     platform_key_metadata,
     platform_speech_relay,
 )
+from agentcc.validators import RESERVED_KEY_METADATA
 
 if TYPE_CHECKING:
     from accounts.models import Organization
@@ -249,24 +250,42 @@ class BulkKeyRow:
             setattr(self, field, fields[field])
 
 
-def gateway_key_payload(key):
+def _server_entries(server_metadata) -> dict:
+    """The entries of ``server_metadata`` a key may carry: every one but
+    org_id and user_id, which come only from the key's own organization and
+    user."""
+    return {
+        name: value
+        for name, value in (server_metadata or {}).items()
+        if name not in ("org_id", "user_id")
+    }
+
+
+def gateway_key_payload(key, *, server_metadata=None):
     """A stored key as the gateway loads it by hash (its ``SyncedKey``).
 
     Startup sync pulls these from the bulk endpoint and Sync pushes them; the
-    raw key never leaves Django.
+    raw key never leaves Django. ``server_metadata`` is reserved entries the
+    platform sets on the key from records no tenant can write; they are added
+    to the stored metadata after it is cleaned and never set org_id or
+    user_id.
     """
     # A stored org_id, user_id or reserved name never reaches the gateway:
     # org_id is always the key's own organization and user_id the key's own
     # user, so a sync rebuilds the key with the person it was created for.
-    # The platform's speech marker is the one reserved entry sent, and only
-    # when the stored value is the platform's own for this key.
+    # The platform's speech marker is the one reserved entry sent from the
+    # stored metadata, and only when the stored value is the platform's own
+    # for this key; other reserved entries come only from server_metadata.
     metadata = _stringify_metadata(
-        platform_key_metadata(
-            key.metadata or {},
-            key.organization_id,
-            user_id=key.user_id,
-            speech_relay=platform_speech_relay(key.metadata, key.gateway_key_id),
-        )
+        {
+            **_server_entries(server_metadata),
+            **platform_key_metadata(
+                key.metadata or {},
+                key.organization_id,
+                user_id=key.user_id,
+                speech_relay=platform_speech_relay(key.metadata, key.gateway_key_id),
+            ),
+        }
     )
     return {
         "id": key.gateway_key_id,
@@ -296,6 +315,24 @@ def _is_same_key(local_key, key_hash="", key_prefix=""):
     return True
 
 
+def _creating_workspace(org):
+    """The workspace a new key is created in: the request's workspace, when it
+    belongs to the key's organization, else none (an organization-level key).
+
+    The key model opts out of the generic post-save workspace assignment so a
+    later save never re-owns an organization-level key; a new key takes its
+    workspace here, once, at creation.
+    """
+    from tfc.middleware.workspace_context import get_current_workspace
+
+    workspace = get_current_workspace()
+    if workspace is None:
+        return None
+    if org is not None and workspace.organization_id != org.id:
+        return None
+    return workspace
+
+
 def provision_key(
     name,
     owner="",
@@ -306,10 +343,21 @@ def provision_key(
     metadata=None,
     organization=None,
     metadata_enforcement="off",
+    *,
+    server_metadata=None,
+    expires_at=None,
 ):
     """
     Create an API key on the Go gateway and store the reference locally.
     Returns (AgentccAPIKey, raw_key_string).
+
+    ``server_metadata`` is reserved entries the platform itself sets on a key
+    it mints (an EE agent key's scope and budget): sent to the gateway with
+    the key, after the caller's metadata is cleaned, and never stored on the
+    row, so an edit of the row cannot carry them. ``org_id`` and ``user_id``
+    always come from the key's organization and user, never from it.
+    ``expires_at`` (a timezone-aware datetime, or None for no expiry) is sent
+    to the gateway and stored on the row.
     """
     org = organization or (user.organization if user else None)
 
@@ -330,10 +378,17 @@ def provision_key(
         owner=owner,
         models=models,
         providers=providers,
-        metadata=platform_key_metadata(
-            metadata, org.id if org else None, user_id=user.pk if user else None
-        ),
+        # The caller's metadata has its reserved names dropped, so it cannot
+        # override a server entry, and server_metadata never sets the key's
+        # org_id or user_id.
+        metadata={
+            **_server_entries(server_metadata),
+            **platform_key_metadata(
+                metadata, org.id if org else None, user_id=user.pk if user else None
+            ),
+        },
         metadata_enforcement=metadata_enforcement,
+        expires_at=expires_at,
     )
 
     raw_key = result.get("key", "")
@@ -377,7 +432,7 @@ def provision_key(
                     "project": project,
                     "user": user,
                     "organization": org,
-                    "workspace": None,
+                    "workspace": _creating_workspace(org),
                     "key_prefix": result.get("key_prefix", ""),
                     "key_hash": computed_hash,
                     "name": name,
@@ -388,6 +443,9 @@ def provision_key(
                     "metadata": gw_metadata,
                     "metadata_enforcement": metadata_enforcement,
                     "deleted": False,
+                    # A row a racing Sync stored keeps its expiry unless this
+                    # create sets one.
+                    **({"expires_at": expires_at} if expires_at is not None else {}),
                 },
             )
         # A workspace delete revokes its keys, deactivates the workspace, then
@@ -890,25 +948,30 @@ def sync_keys(org=None):
                 )
                 continue  # Skip — can't create without org
 
+            defaults = {
+                "organization": gw_org,
+                "key_prefix": gk.get("key_prefix", ""),
+                "name": gk.get("name", ""),
+                "owner": gk.get("owner", ""),
+                "status": (
+                    AgentccAPIKey.ACTIVE
+                    if gk.get("status") != "revoked"
+                    else AgentccAPIKey.REVOKED
+                ),
+                "allowed_models": gk.get("models") or [],
+                "allowed_providers": gk.get("providers") or [],
+                "metadata": gk.get("metadata") or {},
+                "metadata_enforcement": gk.get("metadata_enforcement") or "off",
+                # The row records the key's expiry as the gateway holds it.
+                "expires_at": _gateway_expires_at(gk),
+                "deleted": False,
+            }
             AgentccAPIKey.no_workspace_objects.update_or_create(
                 gateway_key_id=gateway_key_id,
-                defaults={
-                    "organization": gw_org,
-                    "key_prefix": gk.get("key_prefix", ""),
-                    "name": gk.get("name", ""),
-                    "owner": gk.get("owner", ""),
-                    "status": (
-                        AgentccAPIKey.ACTIVE
-                        if gk.get("status") != "revoked"
-                        else AgentccAPIKey.REVOKED
-                    ),
-                    "allowed_models": gk.get("models") or [],
-                    "allowed_providers": gk.get("providers") or [],
-                    "metadata": gk.get("metadata") or {},
-                    "metadata_enforcement": gk.get("metadata_enforcement") or "off",
-                    # The row records the key's expiry as the gateway holds it.
-                    "expires_at": _gateway_expires_at(gk),
-                    "deleted": False,
+                defaults=defaults,
+                create_defaults={
+                    **defaults,
+                    "workspace": _creating_workspace(gw_org),
                 },
             )
 
@@ -973,3 +1036,63 @@ def _restore_missing_keys(client, org, gateway_key_ids):
         return 0
     logger.info("sync_keys_restored", pushed=len(payload), loaded=loaded)
     return loaded
+
+
+# --- Gateway V2 additive helpers ---
+
+
+def bound_key_metadata(metadata, organization_id):
+    """Key metadata as the gateway may hold it, bound to ``organization_id``.
+
+    org_id is always the key's own organization, never a stored or supplied
+    value, and the other reserved entries are dropped: the gateway reads them
+    as authority (see ``RESERVED_KEY_METADATA``), so none may come from a
+    tenant, including metadata stored before they were rejected.
+    """
+    bound = {
+        key: value
+        for key, value in (metadata if isinstance(metadata, dict) else {}).items()
+        if key not in RESERVED_KEY_METADATA
+    }
+    if organization_id:
+        bound["org_id"] = str(organization_id)
+    return bound
+
+
+def revoke_keys_with_readback(keys):
+    """Revoke locally even on a failed push; never report confirmation without GET.
+
+    An absent key in a successful complete GET /-/keys list is also confirmed:
+    a negative sync may have removed it before readback. Unknown/unreadable state
+    is pending, not success. No raw key or hash is returned in the report.
+    """
+    ids = []
+    for key in keys:
+        revoke_key(key)
+        ids.append(key.gateway_key_id)
+    if not ids:
+        return {"revoked": [], "pending": [], "message": ""}
+    try:
+        body = get_gateway_client().list_keys()
+        data = body.get("data") if isinstance(body, dict) else None
+        if not isinstance(data, list) or any(
+            not isinstance(row, dict)
+            or not isinstance(row.get("id"), str)
+            or not row["id"]
+            or row.get("status") not in ("active", "revoked", "expired")
+            for row in data
+        ):
+            raise ValueError("Incomplete gateway key readback")
+        states = {row["id"]: row["status"] for row in data}
+        if len(states) != len(data):
+            raise ValueError("Ambiguous gateway key readback")
+        pending = [
+            key_id for key_id in ids if states.get(key_id, "revoked") != "revoked"
+        ]
+    except (GatewayClientError, ValueError, TypeError):
+        pending = ids
+    return {
+        "revoked": [key_id for key_id in ids if key_id not in pending],
+        "pending": pending,
+        "message": "gateway revocation pending" if pending else "",
+    }

@@ -2475,10 +2475,8 @@ export const endpoints = {
       uncontractedApiPath("/agentcc/gateways/{id}/test-playground-stream/", {
         id,
       }),
-    managedModels: uncontractedApiPath("/agentcc/managed-models/"),
-    managedModelsCatalog: uncontractedApiPath(
-      "/agentcc/managed-models/catalog/",
-    ),
+    managedModels: apiPath("/agentcc/managed-models/"),
+    managedModelsCatalog: apiPath("/agentcc/managed-models/catalog/"),
     toggleGuardrail: (id) =>
       apiPath("/agentcc/gateways/{id}/toggle-guardrail/", { id: id }),
     updateGuardrail: (id) =>
@@ -2505,86 +2503,78 @@ export const endpoints = {
       apiPath("/agentcc/gateways/{id}/mcp-resources/", { id: id }),
     mcpPrompts: (id) =>
       apiPath("/agentcc/gateways/{id}/mcp-prompts/", { id: id }),
-    mcpApprovals: uncontractedApiPath("/agentcc/mcp/approvals/"),
+    mcpApprovals: apiPath("/agentcc/mcp/approvals/"),
     mcpApproval: (approvalId) =>
-      uncontractedApiPath("/agentcc/mcp/approvals/{approval_id}/", {
+      apiPath("/agentcc/mcp/approvals/{approval_id}/", {
         approval_id: approvalId,
       }),
     mcpApprovalDetail: (approvalId) =>
-      uncontractedApiPath("/agentcc/mcp/approvals/{approval_id}/", {
+      apiPath("/agentcc/mcp/approvals/{approval_id}/", {
         approval_id: approvalId,
       }),
     mcpApprovalDecision: (approvalId) =>
-      uncontractedApiPath("/agentcc/mcp/approvals/{approval_id}/decision/", {
+      apiPath("/agentcc/mcp/approvals/{approval_id}/decision/", {
         approval_id: approvalId,
       }),
-    mcpToolCalls: uncontractedApiPath("/agentcc/mcp/tool-calls/"),
-    mcpToolCallsExport: uncontractedApiPath("/agentcc/mcp/tool-calls/export/"),
-    siemDestinations: uncontractedApiPath("/agentcc/siem/destinations/"),
-    siemTestConnection: uncontractedApiPath(
-      "/agentcc/siem/destinations/test-connection/",
-    ),
+    mcpToolCalls: apiPath("/agentcc/mcp/tool-calls/"),
+    mcpToolCallsExport: apiPath("/agentcc/mcp/tool-calls/export/"),
+    siemDestinations: apiPath("/agentcc/siem/destinations/"),
+    siemTestConnection: apiPath("/agentcc/siem/destinations/test-connection/"),
     siemDestination: (id) =>
-      uncontractedApiPath("/agentcc/siem/destinations/{id}/", { id }),
-    siemDeliveries: uncontractedApiPath("/agentcc/siem/deliveries/"),
+      apiPath("/agentcc/siem/destinations/{id}/", { id }),
+    siemDeliveries: apiPath("/agentcc/siem/deliveries/"),
     siemRetryDelivery: (id) =>
-      uncontractedApiPath("/agentcc/siem/deliveries/{id}/retry/", { id }),
+      apiPath("/agentcc/siem/deliveries/{id}/retry/", { id }),
     siemDiscardDelivery: (id) =>
-      uncontractedApiPath("/agentcc/siem/deliveries/{id}/discard/", { id }),
-    mcpToolCall: (pk) =>
-      uncontractedApiPath("/agentcc/mcp/tool-calls/{pk}/", { pk }),
-    mcpConnections: uncontractedApiPath("/agentcc/mcp/connect/"),
+      apiPath("/agentcc/siem/deliveries/{id}/discard/", { id }),
+    mcpToolCall: (pk) => apiPath("/agentcc/mcp/tool-calls/{id}/", { id: pk }),
+    mcpConnections: apiPath("/agentcc/mcp/connect/"),
     mcpConnectionTools: (serverId) =>
-      uncontractedApiPath("/agentcc/mcp/connect/{server_id}/tools/", {
+      apiPath("/agentcc/mcp/connect/{server_id}/tools/", {
         server_id: serverId,
       }),
-    mcpCredentials: uncontractedApiPath("/agentcc/mcp/credentials/"),
+    mcpCredentials: apiPath("/agentcc/mcp/credentials/"),
     mcpCredential: (credentialId) =>
-      uncontractedApiPath("/agentcc/mcp/credentials/{credential_id}/", {
+      apiPath("/agentcc/mcp/credentials/{credential_id}/", {
         credential_id: credentialId,
       }),
     mcpRotateCredential: (credentialId) =>
-      uncontractedApiPath("/agentcc/mcp/credentials/{credential_id}/rotate/", {
+      apiPath("/agentcc/mcp/credentials/{credential_id}/rotate/", {
         credential_id: credentialId,
       }),
-    mcpProbe: uncontractedApiPath("/agentcc/mcp/probe/"),
+    mcpProbe: apiPath("/agentcc/mcp/probe/"),
     mcpRegistry: apiPath("/agentcc/mcp-registry/"),
     mcpRegistryEntry: (entryId) =>
       apiPath("/agentcc/mcp-registry/{entry_id}/", {
         entry_id: entryId,
       }),
     connectorCatalog: apiPath("/agentcc/connectors/catalog/"),
-    connectorOAuthClients: uncontractedApiPath(
-      "/agentcc/connectors/oauth-clients/",
-    ),
+    connectorOAuthClients: apiPath("/agentcc/connectors/oauth-clients/"),
     connectorOAuthClient: (credentialId) =>
-      uncontractedApiPath(
-        "/agentcc/connectors/oauth-clients/{credential_id}/",
-        {
-          credential_id: credentialId,
-        },
-      ),
+      apiPath("/agentcc/connectors/oauth-clients/{credential_id}/", {
+        credential_id: credentialId,
+      }),
     connectorAdd: (appId) =>
-      uncontractedApiPath("/agentcc/connectors/apps/{app_id}/add/", {
+      apiPath("/agentcc/connectors/apps/{app_id}/add/", {
         app_id: appId,
       }),
     connectorAddApp: (appId) =>
-      uncontractedApiPath("/agentcc/connectors/apps/{app_id}/add/", {
+      apiPath("/agentcc/connectors/apps/{app_id}/add/", {
         app_id: appId,
       }),
     connectorConnection: (appId) =>
-      uncontractedApiPath("/agentcc/connectors/apps/{app_id}/connection/", {
+      apiPath("/agentcc/connectors/apps/{app_id}/connection/", {
         app_id: appId,
       }),
     connectorAppConnection: (appId) =>
-      uncontractedApiPath("/agentcc/connectors/apps/{app_id}/connection/", {
+      apiPath("/agentcc/connectors/apps/{app_id}/connection/", {
         app_id: appId,
       }),
     mcpAnalytics: (gatewayId) =>
-      uncontractedApiPath("/agentcc/gateways/{gateway_id}/mcp-analytics/", {
+      apiPath("/agentcc/gateways/{gateway_id}/mcp-analytics/", {
         gateway_id: gatewayId,
       }),
-    mcpAnalyticsOrg: uncontractedApiPath("/agentcc/mcp/analytics/"),
+    mcpAnalyticsOrg: apiPath("/agentcc/mcp/analytics/"),
     accountPoolsAnalytics: apiPath("/agentcc/account-pools/analytics/"),
     apiKeys: apiPath("/agentcc/api-keys/"),
     createApiKey: apiPath("/agentcc/api-keys/"),

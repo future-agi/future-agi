@@ -140,3 +140,137 @@ def test_backend_catalog_bundle_packaged_for_docker_images(monkeypatch, tmp_path
     assert catalog_views._bundle_path() == packaged
     bundle = catalog_views._load_catalog_bundle()
     assert len(bundle["apps"]) > 0
+
+
+def test_harbor_add_route_uses_packaged_gz_without_env_override_and_enforces_self_hosted_host(
+    monkeypatch,
+):
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    from django.urls import resolve
+    from rest_framework.test import APIRequestFactory, force_authenticate
+
+    from agentcc.services import connector_catalog as catalog_svc
+    from agentcc.services.connector_tool_listing import ListedTool, Listing
+    from agentcc.views.connector_catalog import (
+        ConnectorAddView,
+        ConnectorCatalogListView,
+    )
+    from tfc.constants.levels import Level
+
+    # Must use the packaged catalog.json.gz with NO env override.
+    monkeypatch.delenv("AGENTCC_CONNECTOR_CATALOG_PATH", raising=False)
+    monkeypatch.setenv(
+        "AGENTCC_CONNECTORS_RUNTIME_URL", "https://connectors-runtime.internal"
+    )
+    monkeypatch.setattr(catalog_svc, "_cache", None)
+    monkeypatch.setattr(catalog_svc.mcp_features, "enabled", lambda _name: True)
+
+    assert (
+        resolve("/agentcc/connectors/apps/harbor-registry/add/").url_name
+        == "agentcc-connector-add"
+    )
+
+    org = SimpleNamespace(id=77, pk=77, name="Self-Hosted QA Org")
+    user = SimpleNamespace(
+        id=9,
+        pk=9,
+        email="owner@acme-qa.test",
+        is_authenticated=True,
+        get_membership_level=lambda _org: Level.OWNER,
+    )
+
+    # 1. GET /agentcc/connectors/catalog/ loads packaged .json.gz and returns apps.
+    list_req = APIRequestFactory().get("/agentcc/connectors/catalog/")
+    force_authenticate(list_req, user=user)
+    list_req.organization = org
+    with (
+        patch.object(catalog_svc, "_org_connectors", return_value={}),
+        patch.object(catalog_svc, "_disconnected_apps", return_value=set()),
+    ):
+        list_resp = ConnectorCatalogListView.as_view()(list_req)
+    assert list_resp.status_code == 200
+    payload = (
+        list_resp.data.get("result")
+        if isinstance(list_resp.data, dict) and "result" in list_resp.data
+        else list_resp.data
+    )
+    assert (
+        payload.get("count") or len(payload.get("apps") or payload.get("results") or [])
+    ) > 0
+
+    def _post_harbor(harbor_url: str):
+        req = APIRequestFactory().post(
+            "/agentcc/connectors/apps/harbor-registry/add/",
+            data={
+                "provider": "futureagi-rest",
+                "mode": "agent",
+                "credential": {"value": "cm9ib3QtY2k6Y2FuYXJ5LXRva2Vu"},
+                "part_values": {"X-Harbor-URL": harbor_url},
+            },
+            format="json",
+        )
+        force_authenticate(req, user=user)
+        req.organization = org
+        return ConnectorAddView.as_view()(req, app_id="harbor-registry")
+
+    # 2. Public demo host must be refused before any vault write or gateway probe.
+    refused_resp = _post_harbor("https://demo.goharbor.io")
+    assert refused_resp.status_code == 400, refused_resp.data
+    assert "part_value_host_refused" in str(refused_resp.data)
+
+    # 3. Customer self-hosted FQDN must be accepted through the full route + service path.
+    fake_listing = Listing(
+        tools=(
+            ListedTool(
+                name="list_harbor_projects",
+                title="List Harbor projects",
+                description="List projects in Harbor.",
+                read_only_hint=True,
+                destructive_hint=False,
+                idempotent_hint=True,
+                open_world_hint=True,
+            ),
+        ),
+        tools_hash="harbor-tools-hash",
+        era="2025-03-26",
+    )
+
+    def _fake_write(*args, **kwargs):
+        updater = next((a for a in args if callable(a)), kwargs.get("updater"))
+        cfg = SimpleNamespace(
+            version=2,
+            pushed_to_gateway=True,
+            gateway_sync_error="",
+            mcp={},
+        )
+        if updater is not None:
+            updater(cfg)
+        for vs in cfg.mcp.get("virtual_servers", {}).values():
+            vs.setdefault("id", "00000000-0000-4000-8000-000000000001")
+        return cfg, []
+
+    with (
+        patch.object(catalog_svc, "_active_mcp", return_value={}),
+        patch.object(catalog_svc, "mcp_turn_on", return_value=False),
+        patch.object(catalog_svc, "_listing", return_value=fake_listing),
+        patch.object(catalog_svc, "is_gateway_synced", return_value=True),
+        patch.object(
+            catalog_svc.mcp_credentials, "revoke_server_credentials", return_value=0
+        ),
+        patch.object(
+            catalog_svc.mcp_credentials,
+            "store",
+            return_value=SimpleNamespace(
+                id=1, pk=1, name="harbor-registry", label="harbor-key"
+            ),
+        ),
+        patch.object(
+            catalog_svc,
+            "write_config_version_with",
+            side_effect=_fake_write,
+        ),
+    ):
+        accepted_resp = _post_harbor("https://harbor.acme-qa.test")
+    assert accepted_resp.status_code == 201, accepted_resp.data

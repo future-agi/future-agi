@@ -4493,6 +4493,10 @@ ROW_TYPES = {
 # its hidden related_name='+' navigation FK. The guardrail applied_projects
 # array instead names gateway projects, not tracer.Project identities.
 SOFT_PROJECT_COLUMNS = {
+    "prism.AgentccMCPVendorBinding.project_id": (
+        "the MCP vendor's own project id (a Pipedream project), not a tracer "
+        "project; set when an admin binds a vendor, never by a simulated run"
+    ),
     "model_hub.Score.tracer_project_id": (
         "the project of a trace or span a user scores; written by the score views"
     ),
