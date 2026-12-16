@@ -691,9 +691,24 @@ def import_rows(
     shared_by: int | None = None,
 ) -> dict[str, SourceEvidence]:
     """What ``dataset`` holds now for ``row_ids``, each row cut to its equal
-    share of the import's budget, split as ``import_evidence`` splits it."""
+    share of the import's budget, split as ``import_evidence`` splits it.
+    Nothing, once the dataset is deleted."""
+    if dataset.deleted:
+        return {}
     return _shared(
         dataset_evidence(dataset, columns, row_ids), shared_by or len(row_ids)
+    )
+
+
+def _live_dataset(evidence_import: EvidenceImport) -> Dataset | None:
+    """The import's dataset if it is still live and within the environment's
+    current organization and workspace scope."""
+    if evidence_import.dataset_id is None:
+        return None
+    return evidence_dataset(
+        Dataset.no_workspace_objects.filter(deleted=False),
+        evidence_import.environment,
+        evidence_import.dataset_id,
     )
 
 
@@ -768,11 +783,10 @@ def current_evidence(
     shared_by = share_ways(evidence_import)
     if is_dataset(evidence_import):
         columns = import_columns(evidence_import)
-        if evidence_import.dataset is None or columns is None:
+        dataset = _live_dataset(evidence_import)
+        if dataset is None or columns is None:
             return {}
-        return import_rows(
-            evidence_import.dataset, columns, source_ids, shared_by=shared_by
-        )
+        return import_rows(dataset, columns, source_ids, shared_by=shared_by)
     if evidence_import.project is None:
         return {}
     if is_error_feed(evidence_import):

@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tarfile
 import threading
+import uuid
 from datetime import timedelta
 from types import ModuleType, SimpleNamespace
 from unittest.mock import patch
@@ -28,7 +29,10 @@ from simulate.models import (
 from simulate.services import hosted_harness_gateway as gateway_module
 from simulate.services.harness_capacity import SandboxCapacity
 from simulate.services.harness_versioning import archives, assembly
-from simulate.services.harness_versioning.backfill import backfill_environment
+from simulate.services.harness_versioning.backfill import (
+    backfill_environment,
+    effective_runtime,
+)
 from simulate.services.harness_versioning.versions import record_authoring
 from simulate.services.hosted_harness import (
     HostedHarnessError,
@@ -1070,6 +1074,86 @@ class TestCast:
             assert assembly.prepare_launch(_run(environment, key="r2")).hit
 
         opened.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "cached", [True, False], ids=["a cached bundle", "the default pair's archive"]
+    )
+    def test_every_certify_is_given_the_manifest_that_records_the_provider_lifecycle(
+        self, user, workspace, storage, settings, cached
+    ):
+        settings.HARNESS_BUNDLE_CERTIFY_ENABLED = True
+        provider_manifest = {
+            **MANIFEST,
+            "digest": BUNDLE_DIGEST,
+            "metadata": {"provider_lifecycle": {"type": "vapi", "scope": "world"}},
+        }
+        environment = _environment(
+            user,
+            workspace,
+            f"asm-provider-lifecycle-{cached}",
+            storage,
+            body=_sealed_authoring(
+                **{
+                    "actors.json": CAST,
+                    "environment-bundle/manifest.json": json.dumps(provider_manifest),
+                }
+            ),
+        )
+        rows = HarnessAssembledBundle._base_manager.filter(job=environment)
+        if not cached:
+            _uncache(environment)
+
+        def assembled_for(key, agent_version=None):
+            run = _run(environment, key=key)
+            if agent_version is not None:
+                run.agent_version = agent_version
+                run.save(update_fields=["agent_version"])
+            assert assembly.prepare_launch(run).outcome == "miss"
+            # That certify fails: the launch after it certifies again.
+            rows.update(state="failed", error={"code": "x"})
+            return _files(
+                storage.objects[run.payload["metadata"]["authoring_object_key"]]
+            )
+
+        for key in ("r1", "r2"):
+            assembled = assembled_for(key)
+            assert json.loads(assembled["environment-bundle/manifest.json"]) == (
+                provider_manifest
+            )
+            assert "runtime-validation.json" not in assembled
+            assert "environment-bundle/actors.json" not in assembled
+        pinned = HarnessAgentVersionRuntime.no_workspace_objects.get(
+            agent_version_id=environment.agent_version_id
+        )
+        facts = effective_runtime(environment, pinned)
+
+        def version_reaching(source):
+            version = _agent_version(pinned.agent_definition, description="prompt v2")
+            HarnessAgentVersionRuntime.no_workspace_objects.create(
+                agent_version=version,
+                agent_definition=pinned.agent_definition,
+                organization=pinned.organization,
+                workspace=pinned.workspace,
+                hash="sha256:" + uuid.uuid4().hex * 2,
+                source_kind=facts.source_kind,
+                source=source,
+                agent_payload=facts.agent_payload,
+                preflight_status="passed",
+                trigger="creation",
+            )
+            return version
+
+        # A later version of the same agent (its prompt edited, or made by a Sync) certifies with the records too.
+        assert "environment-bundle/manifest.json" in assembled_for(
+            "r3", version_reaching(facts.source)
+        )
+        assert "environment-bundle/manifest.json" in assembled_for(
+            "r5", version_reaching({**facts.source, "profile_digest": "sha256:synced"})
+        )
+        # Another assistant is a different agent: its run is given none of this one's records.
+        assert "environment-bundle/manifest.json" not in assembled_for(
+            "r4", version_reaching({**facts.source, "assistant_id": "another"})
+        )
 
 
 class TestTodaysPath:

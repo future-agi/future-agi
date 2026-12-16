@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "iyzico"
-version: "1.0.0"
+version: "1.0.1"
 name: "iyzico"
 description: "Turkish fintech and marketplace payment gateway with local installment plans and buyer protection."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.iyzico.com/en/getting-started"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.iyzico.com/en/getting-started"

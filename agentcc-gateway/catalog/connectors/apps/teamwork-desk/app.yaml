@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "teamwork-desk"
-version: "1.0.0"
+version: "1.0.1"
 name: "Teamwork Desk"
 description: "Customer support helpdesk with shared inboxes, happiness ratings, and help docs."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://apidocs.teamwork.com/docs/desk/v1"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://apidocs.teamwork.com/docs/desk/v1"

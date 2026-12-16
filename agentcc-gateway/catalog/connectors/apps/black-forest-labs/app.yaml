@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "black-forest-labs"
-version: "1.0.0"
+version: "1.0.1"
 name: "Black Forest Labs"
 description: "Generate photorealistic FLUX Pro/Ultra images, Canny/Depth guided edits, and LoRA fine-tunes."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.bfl.ml/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.bfl.ml/"
