@@ -236,7 +236,10 @@ class _ConnectorCatalogBaseView(APIView):
         if level is None or level < Level.VIEWER:
             raise PermissionDenied("Organization membership is required.")
         workspace = getattr(request, "workspace", None)
-        if workspace is not None and getattr(workspace, "organization_id", None) != org.id:
+        if (
+            workspace is not None
+            and getattr(workspace, "organization_id", None) != org.id
+        ):
             raise PermissionDenied("Workspace does not belong to this organization.")
         return org, None
 

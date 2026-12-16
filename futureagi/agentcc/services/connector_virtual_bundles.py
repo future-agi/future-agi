@@ -52,7 +52,9 @@ class VirtualBundleError(ValueError):
     status_code = 400
     code = "virtual_bundle_error"
 
-    def __init__(self, message: str, *, code: str | None = None, status_code: int | None = None):
+    def __init__(
+        self, message: str, *, code: str | None = None, status_code: int | None = None
+    ):
         if code:
             self.code = code
         if status_code is not None:
@@ -380,10 +382,7 @@ def save_virtual_bundle(
         validate_org_config(new_config)
         new_config.save()
 
-    try:
-        synced = bool(push_org_config(str(org.id), new_config))
-    except Exception:
-        synced = False
+    synced = bool(push_org_config(str(org.id), new_config))
 
     saved_vs = (new_config.mcp or {}).get("virtual_servers", {}).get(clean_slug, {})
     result: dict[str, Any] = {

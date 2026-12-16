@@ -143,7 +143,10 @@ class TestVirtualBundlesAPI:
             format="json",
         )
         assert update_resp.status_code == 200, update_resp.json()
-        assert update_resp.json()["result"]["virtual_server_id"] == body["virtual_server_id"]
+        assert (
+            update_resp.json()["result"]["virtual_server_id"]
+            == body["virtual_server_id"]
+        )
         assert update_resp.json()["result"]["members"] == ["github"]
         assert update_resp.json()["result"]["mode"] == "direct"
         assert update_resp.json()["result"]["version"] == 3
