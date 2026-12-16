@@ -526,6 +526,14 @@ async def dispatch_managed_stream(
                     on_unauthorized,
                     retry_after=response.headers.get("Retry-After"),
                 )
+                if response.status_code >= 400:
+                    # Keep the provider's error body readable after the
+                    # stream closes, so a refusal can show its reason. A
+                    # failed read still raises the status error below.
+                    try:
+                        await response.aread()
+                    except httpx.HTTPError:
+                        pass
                 _raise_for_unmapped_status(response)
                 yielded_chunk = False
                 async for line in response.aiter_lines():
