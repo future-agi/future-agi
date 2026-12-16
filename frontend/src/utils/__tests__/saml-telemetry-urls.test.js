@@ -1670,4 +1670,56 @@ describe("URL reduction follow-ups", () => {
     expect(span.data["http.fragment"]).toContain("section=top");
     expect(span.data["http.fragment"]).toContain("page%3D2");
   });
+
+  it("reduces URLs written with numeric HTML entities without a trailing semicolon", () => {
+    const signedWithEntities =
+      "https://files.invalid/doc.pdf&#63X-Amz-Signature&#61secret-sig&#38page=1";
+    const scrubbedSigned = scrubProtocolUrl(signedWithEntities);
+    expect(scrubbedSigned).not.toContain("secret-sig");
+    expect(scrubbedSigned).toContain("page=1");
+
+    const tokenPathWithEntities =
+      "https://app.invalid/auth&#x2fjwt&#x2fverify&#x2fuid-99&#x2ftok-secret";
+    const scrubbedPath = scrubProtocolUrl(tokenPathWithEntities);
+    expect(scrubbedPath).not.toContain("uid-99");
+    expect(scrubbedPath).not.toContain("tok-secret");
+  });
+
+  it("does not truncate URL matching early on a closing bracket in a path filename", () => {
+    const bracketedSigned =
+      "https://files.invalid/reports/q4[final].pdf?X-Amz-Signature=secret-bracket-sig&page=2";
+    const scrubbed = scrubProtocolUrl(bracketedSigned);
+    expect(scrubbed).not.toContain("secret-bracket-sig");
+    expect(scrubbed).toContain("page=2");
+
+    const replayConsole = filterReplayRecordingEvent({
+      type: 5,
+      data: {
+        tag: "breadcrumb",
+        payload: {
+          category: "console",
+          data: {
+            arguments: [
+              "opening https://app.invalid/prefix[1]/shared/secret-share-code",
+            ],
+          },
+        },
+      },
+    });
+    expect(replayConsole).toBeNull();
+  });
+
+  it("reduces data: URLs with spaced charset parameters in span descriptions", () => {
+    const span = scrubSamlSpan({
+      description:
+        "GET data:text/html; charset=utf-8,<h1>SECRET_INLINE_PAYLOAD</h1>",
+      data: {
+        url: "data:text/plain; charset=utf-8;base64,U0VDUkVUX0JPRFkwMQ==",
+      },
+    });
+    expect(span.description).toBe("GET [Filtered protocol URL]");
+    expect(span.description).not.toContain("SECRET_INLINE_PAYLOAD");
+    expect(span.data.url).toBe("[Filtered protocol URL]");
+    expect(span.data.url).not.toContain("U0VDUkVUX0JPRFkwMQ==");
+  });
 });

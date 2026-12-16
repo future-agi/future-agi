@@ -1,18 +1,11 @@
 /* eslint-disable react/prop-types */
-import {
-  Box,
-  Button,
-  Drawer,
-  IconButton,
-  Typography,
-  useTheme,
-} from "@mui/material";
+import { Box, Button, IconButton, Typography, useTheme } from "@mui/material";
 import PropTypes from "prop-types";
 import React, { useCallback, useEffect, useState } from "react";
 import { ErrorBoundary } from "react-error-boundary";
 import { useQueryClient } from "@tanstack/react-query";
 import Iconify from "src/components/iconify";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
+import SideDrawer from "src/components/side-drawer";
 import { evalDetailQuery } from "src/sections/evals/hooks/useEvalDetail";
 import EvalPickerProvider from "./context/EvalPickerProvider";
 import { useEvalPickerContext } from "./context/EvalPickerContext";
@@ -368,30 +361,32 @@ const EvalPickerDrawer = ({
   defaultContextOptions = null,
 }) => {
   const [currentStep, setCurrentStep] = useState("list");
-  const covered = useDrawerCovered(open);
+  const drawerSize =
+    currentStep === "config" || currentStep === "create"
+      ? "lg"
+      : typeof width === "number" && width <= 480
+        ? "sm"
+        : typeof width === "number" && width >= 900
+          ? "lg"
+          : "md";
 
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size={drawerSize}
       open={open}
       variant={drawerType}
       onClose={onClose}
-      sx={coveredDrawerSx(covered)}
       PaperProps={{
         sx: (theme) => ({
-          width:
-            currentStep === "config" || currentStep === "create"
-              ? "min(1120px, 90vw)"
-              : typeof width === "number"
-                ? `${width}px`
-                : width,
-          maxWidth: "min(1120px, 95vw)",
+          // The config and create steps need more room than the DS "lg" width.
+          ...(currentStep === "config" || currentStep === "create"
+            ? { width: "min(1120px, 90vw)", maxWidth: "min(1120px, 95vw)" }
+            : {}),
           height: "100vh",
           position: "fixed",
           zIndex: 10,
           boxShadow: theme.customShadows?.drawer || theme.shadows[16],
           borderRadius: "0px !important",
-          backgroundColor: "background.paper",
           ...paperSx,
         }),
       }}
@@ -442,7 +437,7 @@ const EvalPickerDrawer = ({
           showClose={showClose}
         />
       </EvalPickerProvider>
-    </Drawer>
+    </SideDrawer>
   );
 };
 
