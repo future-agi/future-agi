@@ -6,7 +6,7 @@ import {
   createTheme,
   ThemeProvider as MuiThemeProvider,
 } from "@mui/material/styles";
-import { useSettingsContext } from "src/components/settings";
+import { useSettingsContext } from "src/components/settings/context";
 import { useSystemThemeMode } from "src/hooks/use-system-theme-mode";
 
 // system
