@@ -10,6 +10,7 @@ modules."""
 
 from __future__ import annotations
 
+import json
 from collections import Counter
 from datetime import timedelta
 from io import StringIO
@@ -308,6 +309,45 @@ def test_filters_and_dims_agree_with_each_reading(
             assert found[key] == attrs[key]
         assert found["prompt_version"] == attrs["prompt_version"]
         assert found["model"] == attrs["model"]
+
+
+def test_the_release_check_splits_by_the_version_its_origin_names(
+    auth_client, organization, workspace, clickhouse, settings
+):
+    # Ask's split by version on, as the demo is seeded with it.
+    settings.ASK_VERSION_SPLIT = True
+    _seed(organization, workspace)
+    support = _project(organization, workspace)
+    task_id = seed.ask_id(support, demo_ask.REFUND_CHECK.key, "task")
+    origin = demo_ask.why_origin(support)
+    response = auth_client.get(
+        SUMMARY,
+        {
+            "project_id": support,
+            "eval_task_id": str(task_id),
+            "tz": "UTC",
+            "split": json.dumps(
+                {"by": "prompt_version", "value": origin["split"]["value"]}
+            ),
+        },
+    )
+    assert response.status_code == status.HTTP_200_OK, response.content
+    summary = response.json()["result"]
+    assert summary["scope"]["origin"] == origin
+    split = summary["split"]
+    # Every row kept the version its spans ran, which the origin names.
+    assert split["available"] is True
+    assert split["with"]["n"] > 0 and split["without"]["n"] > 0
+    assert split["with"]["n"] + split["without"]["n"] == summary["total"]
+    config_id = str(seed.ask_id(support, demo_ask.REFUND_CHECK.key, "config"))
+
+    def yes_share(side):
+        answers = side["answers"][config_id]
+        answered = sum(n for label, n in answers.items() if label in ("Yes", "No"))
+        return answers.get("Yes", 0) / answered
+
+    # The release's own failure ("Yes") is on its version only.
+    assert yes_share(split["with"]) > yes_share(split["without"]) == 0
 
 
 def test_the_ask_summary_counts_the_real_sample(
