@@ -17889,6 +17889,7 @@ export const ModelHubAnnotationQueuesItemsListResponse = zod.object({
         "prototype_run",
         "call_execution",
         "trace_session",
+        "pairwise",
       ]),
       source_id: zod.string().min(1).optional(),
       status: zod
@@ -17962,6 +17963,7 @@ export const ModelHubAnnotationQueuesItemsCreateBody = zod.object({
     "prototype_run",
     "call_execution",
     "trace_session",
+    "pairwise",
   ]),
   source_id: zod.string().min(1).optional(),
   status: zod
@@ -18331,6 +18333,7 @@ export const ModelHubAnnotationQueuesItemsReadResponse = zod.object({
     "prototype_run",
     "call_execution",
     "trace_session",
+    "pairwise",
   ]),
   source_id: zod.string().min(1).optional(),
   status: zod
@@ -18401,6 +18404,7 @@ export const ModelHubAnnotationQueuesItemsUpdateBody = zod.object({
     "prototype_run",
     "call_execution",
     "trace_session",
+    "pairwise",
   ]),
   source_id: zod.string().min(1).optional(),
   status: zod
@@ -18448,6 +18452,7 @@ export const ModelHubAnnotationQueuesItemsUpdateResponse = zod.object({
     "prototype_run",
     "call_execution",
     "trace_session",
+    "pairwise",
   ]),
   source_id: zod.string().min(1).optional(),
   status: zod
@@ -18520,6 +18525,7 @@ export const ModelHubAnnotationQueuesItemsPartialUpdateBody = zod.object({
     "prototype_run",
     "call_execution",
     "trace_session",
+    "pairwise",
   ]),
   source_id: zod.string().min(1).optional(),
   status: zod
@@ -18568,6 +18574,7 @@ export const ModelHubAnnotationQueuesItemsPartialUpdateResponse = zod.object({
     "prototype_run",
     "call_execution",
     "trace_session",
+    "pairwise",
   ]),
   source_id: zod.string().min(1).optional(),
   status: zod
@@ -26540,6 +26547,582 @@ export const ModelHubExperimentDetailListResponse = zod.object({
   ),
 });
 
+/**
+ * Compare compatible persisted runs. Requires the same dataset version, exact example/trial plan and selected evaluator binding. At most 10,000 planned and recorded items per run; excess evidence is rejected, never truncated. Tenant and workspace scope comes from authentication. Optional metadata_equals and split_name selectors select whole case/trial identities when either side matches; the response preserves both sides and reports selected/total counts. Optional include_trial_stability returns per-example counts, observed assessed-score population standard deviations and paired candidate-minus-baseline deltas; deviations are null below two assessed trials and imply no statistical significance. An optional release_gate derives a case-level verdict requiring valid evidence for the complete plan on both sides; a failed gate still returns 200. Optional diff_case returns one bounded canonical output comparison for an exact pinned case/trial; it does not read traces or make writes. This endpoint does not execute tasks or attest caller-supplied evidence.
+ */
+export const experimentRunsCompareBodyHigherIsBetterDefault = true;
+export const experimentRunsCompareBodyIncludeTrialStabilityDefault = false;
+export const experimentRunsCompareBodyReleaseGateMaxRegressionsDefault = 0;
+export const experimentRunsCompareBodyReleaseGateMaxRegressionsMin = 0;
+
+export const experimentRunsCompareBodyReleaseGateCriticalCasesItemTrialNumberMax = 2147483647;
+
+export const experimentRunsCompareBodyReleaseGateCriticalCasesDefault = [];
+export const experimentRunsCompareBodyReleaseGateCriticalCasesMax = 10000;
+
+export const experimentRunsCompareBodyDiffCaseTrialNumberMax = 2147483647;
+
+export const experimentRunsCompareBodySplitNameMax = 255;
+
+export const ExperimentRunsCompareBody = zod.object({
+  baseline_run_id: zod.guid(),
+  candidate_run_id: zod.guid(),
+  metric_id: zod.guid(),
+  passing_score: zod.number().optional(),
+  higher_is_better: zod
+    .boolean()
+    .default(experimentRunsCompareBodyHigherIsBetterDefault),
+  include_trial_stability: zod
+    .boolean()
+    .default(experimentRunsCompareBodyIncludeTrialStabilityDefault),
+  release_gate: zod
+    .object({
+      max_regressions: zod
+        .number()
+        .min(experimentRunsCompareBodyReleaseGateMaxRegressionsMin)
+        .default(experimentRunsCompareBodyReleaseGateMaxRegressionsDefault),
+      critical_cases: zod
+        .array(
+          zod.object({
+            example_id: zod.guid(),
+            trial_number: zod
+              .number()
+              .min(1)
+              .max(
+                experimentRunsCompareBodyReleaseGateCriticalCasesItemTrialNumberMax,
+              ),
+          }),
+        )
+        .max(experimentRunsCompareBodyReleaseGateCriticalCasesMax)
+        .default(experimentRunsCompareBodyReleaseGateCriticalCasesDefault),
+    })
+    .optional(),
+  diff_case: zod
+    .object({
+      example_id: zod.guid(),
+      trial_number: zod
+        .number()
+        .min(1)
+        .max(experimentRunsCompareBodyDiffCaseTrialNumberMax),
+    })
+    .optional(),
+  metadata_equals: zod
+    .record(zod.string(), zod.looseObject({}).describe("Any valid JSON value."))
+    .optional(),
+  split_name: zod
+    .string()
+    .min(1)
+    .max(experimentRunsCompareBodySplitNameMax)
+    .optional(),
+});
+
+export const experimentRunsCompareResponseResultComparisonBaselineItemCountMin = 0;
+
+export const experimentRunsCompareResponseResultComparisonBaselineCompletedCountMin = 0;
+
+export const experimentRunsCompareResponseResultComparisonBaselineFailedCountMin = 0;
+
+export const experimentRunsCompareResponseResultComparisonBaselineScoreCountMin = 0;
+
+export const experimentRunsCompareResponseResultComparisonBaselinePassCountMin = 0;
+
+export const experimentRunsCompareResponseResultComparisonBaselineStatusCountsMinOne = 0;
+
+export const experimentRunsCompareResponseResultComparisonBaselineScoreStatusCountsMinOne = 0;
+
+export const experimentRunsCompareResponseResultComparisonCandidateItemCountMin = 0;
+
+export const experimentRunsCompareResponseResultComparisonCandidateCompletedCountMin = 0;
+
+export const experimentRunsCompareResponseResultComparisonCandidateFailedCountMin = 0;
+
+export const experimentRunsCompareResponseResultComparisonCandidateScoreCountMin = 0;
+
+export const experimentRunsCompareResponseResultComparisonCandidatePassCountMin = 0;
+
+export const experimentRunsCompareResponseResultComparisonCandidateStatusCountsMinOne = 0;
+
+export const experimentRunsCompareResponseResultComparisonCandidateScoreStatusCountsMinOne = 0;
+
+export const experimentRunsCompareResponseResultComparisonStatusCountsMinOne = 0;
+
+export const experimentRunsCompareResponseResultComparisonComparableCountMin = 0;
+
+export const experimentRunsCompareResponseResultBaselineCountsExpectedMin = 0;
+
+export const experimentRunsCompareResponseResultBaselineCountsRecordedMin = 0;
+
+export const experimentRunsCompareResponseResultBaselineCountsMissingMin = 0;
+
+export const experimentRunsCompareResponseResultBaselineCountsCompletedMin = 0;
+
+export const experimentRunsCompareResponseResultBaselineCountsFailedMin = 0;
+
+export const experimentRunsCompareResponseResultBaselineCountsAssessedMin = 0;
+
+export const experimentRunsCompareResponseResultCandidateCountsExpectedMin = 0;
+
+export const experimentRunsCompareResponseResultCandidateCountsRecordedMin = 0;
+
+export const experimentRunsCompareResponseResultCandidateCountsMissingMin = 0;
+
+export const experimentRunsCompareResponseResultCandidateCountsCompletedMin = 0;
+
+export const experimentRunsCompareResponseResultCandidateCountsFailedMin = 0;
+
+export const experimentRunsCompareResponseResultCandidateCountsAssessedMin = 0;
+
+export const experimentRunsCompareResponseResultReleaseGateExpectedCountMin = 0;
+
+export const experimentRunsCompareResponseResultReleaseGateComparableCountMin = 0;
+
+export const experimentRunsCompareResponseResultReleaseGateRegressionCountMin = 0;
+
+export const experimentRunsCompareResponseResultReleaseGatePolicyMaxRegressionsDefault = 0;
+export const experimentRunsCompareResponseResultReleaseGatePolicyMaxRegressionsMin = 0;
+
+export const experimentRunsCompareResponseResultReleaseGatePolicyCriticalCasesItemTrialNumberMax = 2147483647;
+
+export const experimentRunsCompareResponseResultReleaseGatePolicyCriticalCasesDefault =
+  [];
+export const experimentRunsCompareResponseResultReleaseGatePolicyCriticalCasesMax = 10000;
+
+export const experimentRunsCompareResponseResultTrialStabilityItemBaselineRecordedTrialCountMin = 0;
+
+export const experimentRunsCompareResponseResultTrialStabilityItemBaselineMissingTrialCountMin = 0;
+
+export const experimentRunsCompareResponseResultTrialStabilityItemBaselineAssessedTrialCountMin = 0;
+
+export const experimentRunsCompareResponseResultTrialStabilityItemCandidateRecordedTrialCountMin = 0;
+
+export const experimentRunsCompareResponseResultTrialStabilityItemCandidateMissingTrialCountMin = 0;
+
+export const experimentRunsCompareResponseResultTrialStabilityItemCandidateAssessedTrialCountMin = 0;
+
+export const experimentRunsCompareResponseResultTrialStabilityItemPairedPairedTrialCountMin = 0;
+
+export const experimentRunsCompareResponseResultCaseDiffBaselineOutputBytesMin = 0;
+
+export const experimentRunsCompareResponseResultCaseDiffCandidateOutputBytesMin = 0;
+
+export const experimentRunsCompareResponseResultCaseDiffOutputComparisonChangedPathsMax = 100;
+
+export const experimentRunsCompareResponseResultCaseDiffOutputComparisonChangedPathCountMin = 0;
+
+export const experimentRunsCompareResponseResultSelectionTotalPlanCountMin = 0;
+
+export const experimentRunsCompareResponseResultSelectionSelectedCountMin = 0;
+
+export const ExperimentRunsCompareResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    baseline_run_id: zod.guid(),
+    candidate_run_id: zod.guid(),
+    dataset_version_id: zod.guid(),
+    metric_id: zod.guid(),
+    evaluator_version_id: zod.guid(),
+    comparison: zod.object({
+      baseline: zod.object({
+        item_count: zod
+          .number()
+          .min(
+            experimentRunsCompareResponseResultComparisonBaselineItemCountMin,
+          ),
+        completed_count: zod
+          .number()
+          .min(
+            experimentRunsCompareResponseResultComparisonBaselineCompletedCountMin,
+          ),
+        failed_count: zod
+          .number()
+          .min(
+            experimentRunsCompareResponseResultComparisonBaselineFailedCountMin,
+          ),
+        score_count: zod
+          .number()
+          .min(
+            experimentRunsCompareResponseResultComparisonBaselineScoreCountMin,
+          ),
+        score_average: zod.number(),
+        score_min: zod.number(),
+        score_max: zod.number(),
+        pass_count: zod
+          .number()
+          .min(
+            experimentRunsCompareResponseResultComparisonBaselinePassCountMin,
+          ),
+        pass_rate: zod.number(),
+        status_counts: zod.record(
+          zod.string(),
+          zod
+            .number()
+            .min(
+              experimentRunsCompareResponseResultComparisonBaselineStatusCountsMinOne,
+            ),
+        ),
+        score_status_counts: zod.record(
+          zod.string(),
+          zod
+            .number()
+            .min(
+              experimentRunsCompareResponseResultComparisonBaselineScoreStatusCountsMinOne,
+            ),
+        ),
+      }),
+      candidate: zod.object({
+        item_count: zod
+          .number()
+          .min(
+            experimentRunsCompareResponseResultComparisonCandidateItemCountMin,
+          ),
+        completed_count: zod
+          .number()
+          .min(
+            experimentRunsCompareResponseResultComparisonCandidateCompletedCountMin,
+          ),
+        failed_count: zod
+          .number()
+          .min(
+            experimentRunsCompareResponseResultComparisonCandidateFailedCountMin,
+          ),
+        score_count: zod
+          .number()
+          .min(
+            experimentRunsCompareResponseResultComparisonCandidateScoreCountMin,
+          ),
+        score_average: zod.number(),
+        score_min: zod.number(),
+        score_max: zod.number(),
+        pass_count: zod
+          .number()
+          .min(
+            experimentRunsCompareResponseResultComparisonCandidatePassCountMin,
+          ),
+        pass_rate: zod.number(),
+        status_counts: zod.record(
+          zod.string(),
+          zod
+            .number()
+            .min(
+              experimentRunsCompareResponseResultComparisonCandidateStatusCountsMinOne,
+            ),
+        ),
+        score_status_counts: zod.record(
+          zod.string(),
+          zod
+            .number()
+            .min(
+              experimentRunsCompareResponseResultComparisonCandidateScoreStatusCountsMinOne,
+            ),
+        ),
+      }),
+      cases: zod.array(
+        zod.object({
+          example_id: zod.guid(),
+          trial_number: zod.number().min(1),
+          status: zod.enum([
+            "improved",
+            "regressed",
+            "tie",
+            "missing",
+            "duplicate",
+            "invalid",
+            "error",
+            "unknown",
+            "unsupported",
+            "not_assessed",
+          ]),
+          baseline_status: zod.string().min(1),
+          candidate_status: zod.string().min(1),
+          baseline_score: zod.number(),
+          candidate_score: zod.number(),
+          score_delta: zod.number(),
+          missing_side: zod.enum(["baseline", "candidate"]),
+        }),
+      ),
+      status_counts: zod.record(
+        zod.string(),
+        zod
+          .number()
+          .min(experimentRunsCompareResponseResultComparisonStatusCountsMinOne),
+      ),
+      comparable_count: zod
+        .number()
+        .min(experimentRunsCompareResponseResultComparisonComparableCountMin),
+    }),
+    baseline_counts: zod.object({
+      expected: zod
+        .number()
+        .min(experimentRunsCompareResponseResultBaselineCountsExpectedMin),
+      recorded: zod
+        .number()
+        .min(experimentRunsCompareResponseResultBaselineCountsRecordedMin),
+      missing: zod
+        .number()
+        .min(experimentRunsCompareResponseResultBaselineCountsMissingMin),
+      completed: zod
+        .number()
+        .min(experimentRunsCompareResponseResultBaselineCountsCompletedMin),
+      failed: zod
+        .number()
+        .min(experimentRunsCompareResponseResultBaselineCountsFailedMin),
+      assessed: zod
+        .number()
+        .min(experimentRunsCompareResponseResultBaselineCountsAssessedMin),
+    }),
+    candidate_counts: zod.object({
+      expected: zod
+        .number()
+        .min(experimentRunsCompareResponseResultCandidateCountsExpectedMin),
+      recorded: zod
+        .number()
+        .min(experimentRunsCompareResponseResultCandidateCountsRecordedMin),
+      missing: zod
+        .number()
+        .min(experimentRunsCompareResponseResultCandidateCountsMissingMin),
+      completed: zod
+        .number()
+        .min(experimentRunsCompareResponseResultCandidateCountsCompletedMin),
+      failed: zod
+        .number()
+        .min(experimentRunsCompareResponseResultCandidateCountsFailedMin),
+      assessed: zod
+        .number()
+        .min(experimentRunsCompareResponseResultCandidateCountsAssessedMin),
+    }),
+    missing_by_side: zod.object({
+      baseline: zod.array(
+        zod.object({
+          example_id: zod.guid(),
+          trial_number: zod.number().min(1),
+        }),
+      ),
+      candidate: zod.array(
+        zod.object({
+          example_id: zod.guid(),
+          trial_number: zod.number().min(1),
+        }),
+      ),
+    }),
+    trace_refs: zod.array(
+      zod.object({
+        example_id: zod.guid(),
+        trial_number: zod.number().min(1),
+        baseline: zod.object({
+          run_item_id: zod.guid(),
+          trace_id: zod.string(),
+          root_span_id: zod.string(),
+        }),
+        candidate: zod.object({
+          run_item_id: zod.guid(),
+          trace_id: zod.string(),
+          root_span_id: zod.string(),
+        }),
+      }),
+    ),
+    release_gate: zod
+      .object({
+        verdict: zod.enum(["pass", "fail"]),
+        expected_count: zod
+          .number()
+          .min(experimentRunsCompareResponseResultReleaseGateExpectedCountMin),
+        comparable_count: zod
+          .number()
+          .min(
+            experimentRunsCompareResponseResultReleaseGateComparableCountMin,
+          ),
+        regression_count: zod
+          .number()
+          .min(
+            experimentRunsCompareResponseResultReleaseGateRegressionCountMin,
+          ),
+        policy: zod.object({
+          max_regressions: zod
+            .number()
+            .min(
+              experimentRunsCompareResponseResultReleaseGatePolicyMaxRegressionsMin,
+            )
+            .default(
+              experimentRunsCompareResponseResultReleaseGatePolicyMaxRegressionsDefault,
+            ),
+          critical_cases: zod
+            .array(
+              zod.object({
+                example_id: zod.guid(),
+                trial_number: zod
+                  .number()
+                  .min(1)
+                  .max(
+                    experimentRunsCompareResponseResultReleaseGatePolicyCriticalCasesItemTrialNumberMax,
+                  ),
+              }),
+            )
+            .max(
+              experimentRunsCompareResponseResultReleaseGatePolicyCriticalCasesMax,
+            )
+            .default(
+              experimentRunsCompareResponseResultReleaseGatePolicyCriticalCasesDefault,
+            ),
+        }),
+        passing_score: zod.number(),
+        higher_is_better: zod.boolean(),
+        blockers: zod.array(
+          zod.object({
+            example_id: zod.guid(),
+            trial_number: zod.number().min(1),
+            reason: zod.enum([
+              "missing",
+              "duplicate",
+              "invalid",
+              "error",
+              "unknown",
+              "unsupported",
+              "not_assessed",
+              "critical_regression",
+              "critical_threshold",
+              "regression_limit_exceeded",
+              "empty_plan",
+            ]),
+          }),
+        ),
+      })
+      .optional(),
+    trial_stability: zod
+      .array(
+        zod.object({
+          example_id: zod.guid(),
+          expected_trial_count: zod.number().min(1),
+          baseline: zod.object({
+            recorded_trial_count: zod
+              .number()
+              .min(
+                experimentRunsCompareResponseResultTrialStabilityItemBaselineRecordedTrialCountMin,
+              ),
+            missing_trial_count: zod
+              .number()
+              .min(
+                experimentRunsCompareResponseResultTrialStabilityItemBaselineMissingTrialCountMin,
+              ),
+            assessed_trial_count: zod
+              .number()
+              .min(
+                experimentRunsCompareResponseResultTrialStabilityItemBaselineAssessedTrialCountMin,
+              ),
+            score_average: zod.number(),
+            score_min: zod.number(),
+            score_max: zod.number(),
+            score_stddev: zod.number(),
+          }),
+          candidate: zod.object({
+            recorded_trial_count: zod
+              .number()
+              .min(
+                experimentRunsCompareResponseResultTrialStabilityItemCandidateRecordedTrialCountMin,
+              ),
+            missing_trial_count: zod
+              .number()
+              .min(
+                experimentRunsCompareResponseResultTrialStabilityItemCandidateMissingTrialCountMin,
+              ),
+            assessed_trial_count: zod
+              .number()
+              .min(
+                experimentRunsCompareResponseResultTrialStabilityItemCandidateAssessedTrialCountMin,
+              ),
+            score_average: zod.number(),
+            score_min: zod.number(),
+            score_max: zod.number(),
+            score_stddev: zod.number(),
+          }),
+          paired: zod.object({
+            paired_trial_count: zod
+              .number()
+              .min(
+                experimentRunsCompareResponseResultTrialStabilityItemPairedPairedTrialCountMin,
+              ),
+            delta_average: zod.number(),
+            delta_stddev: zod.number(),
+          }),
+        }),
+      )
+      .optional(),
+    case_diff: zod
+      .object({
+        example_id: zod.guid(),
+        trial_number: zod.number().min(1),
+        baseline: zod.object({
+          item_id: zod.guid(),
+          status: zod.string().min(1),
+          output_state: zod.enum([
+            "missing",
+            "unavailable",
+            "over_limit",
+            "invalid",
+            "available",
+          ]),
+          output_digest: zod.string(),
+          output_bytes: zod
+            .number()
+            .min(
+              experimentRunsCompareResponseResultCaseDiffBaselineOutputBytesMin,
+            ),
+          output_preview: zod.looseObject({}).describe("Any valid JSON value."),
+          preview_omitted: zod.boolean(),
+        }),
+        candidate: zod.object({
+          item_id: zod.guid(),
+          status: zod.string().min(1),
+          output_state: zod.enum([
+            "missing",
+            "unavailable",
+            "over_limit",
+            "invalid",
+            "available",
+          ]),
+          output_digest: zod.string(),
+          output_bytes: zod
+            .number()
+            .min(
+              experimentRunsCompareResponseResultCaseDiffCandidateOutputBytesMin,
+            ),
+          output_preview: zod.looseObject({}).describe("Any valid JSON value."),
+          preview_omitted: zod.boolean(),
+        }),
+        output_comparison: zod.object({
+          status: zod.enum(["unchanged", "changed", "not_comparable"]),
+          missing_side: zod.enum(["baseline", "candidate", "both"]),
+          changed_paths: zod
+            .array(zod.string().min(1))
+            .max(
+              experimentRunsCompareResponseResultCaseDiffOutputComparisonChangedPathsMax,
+            ),
+          changed_path_count: zod
+            .number()
+            .min(
+              experimentRunsCompareResponseResultCaseDiffOutputComparisonChangedPathCountMin,
+            ),
+          truncated: zod.boolean(),
+        }),
+      })
+      .optional(),
+    selection: zod
+      .object({
+        total_plan_count: zod
+          .number()
+          .min(experimentRunsCompareResponseResultSelectionTotalPlanCountMin),
+        selected_count: zod
+          .number()
+          .min(experimentRunsCompareResponseResultSelectionSelectedCountMin),
+        metadata_equals: zod.record(
+          zod.string(),
+          zod.looseObject({}).describe("Any valid JSON value."),
+        ),
+        split_name: zod.string().min(1),
+      })
+      .optional(),
+  }),
+});
+
 export const modelHubExperimentsListResponseResultNameMax = 255;
 
 export const ModelHubExperimentsListResponse = zod.object({
@@ -33430,8 +34013,6 @@ export const ModelHubSecretsListQueryParams = zod.object({
 
 export const modelHubSecretsListResponseResultsItemNameMax = 255;
 
-export const modelHubSecretsListResponseResultsItemKeyMax = 2500;
-
 export const ModelHubSecretsListResponse = zod.object({
   count: zod.number(),
   next: zod.url().optional(),
@@ -33448,10 +34029,7 @@ export const ModelHubSecretsListResponse = zod.object({
         .enum(["API_KEY", "PASSWORD", "TOKEN", "OTHER"])
         .optional(),
       secret_type_display: zod.string().min(1).optional(),
-      key: zod
-        .string()
-        .max(modelHubSecretsListResponseResultsItemKeyMax)
-        .optional(),
+      key: zod.string().optional(),
       created_at: zod.iso.datetime({ offset: true }).optional(),
       updated_at: zod.iso.datetime({ offset: true }).optional(),
     }),
@@ -33464,13 +34042,11 @@ Provides CRUD operations with organization-level isolation.
  */
 export const modelHubSecretsCreateBodyNameMax = 255;
 
-export const modelHubSecretsCreateBodyKeyMax = 2500;
-
 export const ModelHubSecretsCreateBody = zod.object({
   name: zod.string().min(1).max(modelHubSecretsCreateBodyNameMax),
   description: zod.string().optional(),
   secret_type: zod.enum(["API_KEY", "PASSWORD", "TOKEN", "OTHER"]).optional(),
-  key: zod.string().max(modelHubSecretsCreateBodyKeyMax).optional(),
+  key: zod.string().optional(),
 });
 
 /**
@@ -33483,15 +34059,13 @@ export const ModelHubSecretsReadParams = zod.object({
 
 export const modelHubSecretsReadResponseNameMax = 255;
 
-export const modelHubSecretsReadResponseKeyMax = 2500;
-
 export const ModelHubSecretsReadResponse = zod.object({
   id: zod.guid().optional(),
   name: zod.string().min(1).max(modelHubSecretsReadResponseNameMax),
   description: zod.string().optional(),
   secret_type: zod.enum(["API_KEY", "PASSWORD", "TOKEN", "OTHER"]).optional(),
   secret_type_display: zod.string().min(1).optional(),
-  key: zod.string().max(modelHubSecretsReadResponseKeyMax).optional(),
+  key: zod.string().optional(),
   created_at: zod.iso.datetime({ offset: true }).optional(),
   updated_at: zod.iso.datetime({ offset: true }).optional(),
 });
@@ -33506,18 +34080,14 @@ export const ModelHubSecretsUpdateParams = zod.object({
 
 export const modelHubSecretsUpdateBodyNameMax = 255;
 
-export const modelHubSecretsUpdateBodyKeyMax = 2500;
-
 export const ModelHubSecretsUpdateBody = zod.object({
   name: zod.string().min(1).max(modelHubSecretsUpdateBodyNameMax),
   description: zod.string().optional(),
   secret_type: zod.enum(["API_KEY", "PASSWORD", "TOKEN", "OTHER"]).optional(),
-  key: zod.string().max(modelHubSecretsUpdateBodyKeyMax).optional(),
+  key: zod.string().optional(),
 });
 
 export const modelHubSecretsUpdateResponseNameMax = 255;
-
-export const modelHubSecretsUpdateResponseKeyMax = 2500;
 
 export const ModelHubSecretsUpdateResponse = zod.object({
   id: zod.guid().optional(),
@@ -33525,7 +34095,7 @@ export const ModelHubSecretsUpdateResponse = zod.object({
   description: zod.string().optional(),
   secret_type: zod.enum(["API_KEY", "PASSWORD", "TOKEN", "OTHER"]).optional(),
   secret_type_display: zod.string().min(1).optional(),
-  key: zod.string().max(modelHubSecretsUpdateResponseKeyMax).optional(),
+  key: zod.string().optional(),
   created_at: zod.iso.datetime({ offset: true }).optional(),
   updated_at: zod.iso.datetime({ offset: true }).optional(),
 });
@@ -33540,18 +34110,14 @@ export const ModelHubSecretsPartialUpdateParams = zod.object({
 
 export const modelHubSecretsPartialUpdateBodyNameMax = 255;
 
-export const modelHubSecretsPartialUpdateBodyKeyMax = 2500;
-
 export const ModelHubSecretsPartialUpdateBody = zod.object({
   name: zod.string().min(1).max(modelHubSecretsPartialUpdateBodyNameMax),
   description: zod.string().optional(),
   secret_type: zod.enum(["API_KEY", "PASSWORD", "TOKEN", "OTHER"]).optional(),
-  key: zod.string().max(modelHubSecretsPartialUpdateBodyKeyMax).optional(),
+  key: zod.string().optional(),
 });
 
 export const modelHubSecretsPartialUpdateResponseNameMax = 255;
-
-export const modelHubSecretsPartialUpdateResponseKeyMax = 2500;
 
 export const ModelHubSecretsPartialUpdateResponse = zod.object({
   id: zod.guid().optional(),
@@ -33559,7 +34125,7 @@ export const ModelHubSecretsPartialUpdateResponse = zod.object({
   description: zod.string().optional(),
   secret_type: zod.enum(["API_KEY", "PASSWORD", "TOKEN", "OTHER"]).optional(),
   secret_type_display: zod.string().min(1).optional(),
-  key: zod.string().max(modelHubSecretsPartialUpdateResponseKeyMax).optional(),
+  key: zod.string().optional(),
   created_at: zod.iso.datetime({ offset: true }).optional(),
   updated_at: zod.iso.datetime({ offset: true }).optional(),
 });
