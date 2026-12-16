@@ -218851,7 +218851,8 @@
                             "retry",
                             "answer",
                             "edit_source",
-                            "contact_support"
+                            "contact_support",
+                            "continue"
                         ]
                     }
                 },

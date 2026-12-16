@@ -98536,7 +98536,13 @@ export const SimulateApiHarnessJobsListResponseItem = zod.object({
           })
           .optional(),
         actions: zod.array(
-          zod.enum(["retry", "answer", "edit_source", "contact_support"]),
+          zod.enum([
+            "retry",
+            "answer",
+            "edit_source",
+            "contact_support",
+            "continue",
+          ]),
         ),
         incident_ref: zod.string().min(1),
         charge_waived: zod.boolean(),
@@ -100563,7 +100569,13 @@ export const SimulateApiHarnessJobsReadResponse = zod.object({
           })
           .optional(),
         actions: zod.array(
-          zod.enum(["retry", "answer", "edit_source", "contact_support"]),
+          zod.enum([
+            "retry",
+            "answer",
+            "edit_source",
+            "contact_support",
+            "continue",
+          ]),
         ),
         incident_ref: zod.string().min(1),
         charge_waived: zod.boolean(),
@@ -101237,7 +101249,13 @@ export const SimulateApiHarnessJobsCancelResponse = zod.object({
           })
           .optional(),
         actions: zod.array(
-          zod.enum(["retry", "answer", "edit_source", "contact_support"]),
+          zod.enum([
+            "retry",
+            "answer",
+            "edit_source",
+            "contact_support",
+            "continue",
+          ]),
         ),
         incident_ref: zod.string().min(1),
         charge_waived: zod.boolean(),
