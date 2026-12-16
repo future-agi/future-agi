@@ -2347,18 +2347,10 @@ class TestRlAccessContract:
         body = {
             "environment_id": "6f1c2a90-0000-4000-8000-000000000000",
             "locked": True,
-            "lock": {
-                "label": "v1",
-                "train_tasks": 5,
-                "test_tasks": 2,
-                "servable_train_tasks": 5,
-                "unserved_count": 0,
-                "served_to_trainers": True,
-                "env_name": "retail",
-                "model_env_name": "retail",
-                "base_url": "http://localhost:8000/simulate/api/rl/v1",
-                "reward_version": "futureagi.reward.v2",
-            },
+            "lock": None,
+            "trainer_key": None,
+            "rl_available": True,
+            "reason": None,
             "sessions": [
                 {
                     "kind": "whole_agent",
