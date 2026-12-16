@@ -228,7 +228,8 @@ _RECEIPT_FAILURE_COPY: Mapping[str, str] = {
     "agent_stalled": "The agent stopped responding during the trial.",
     "evidence_unmeasured": "This trial couldn't be scored because required evidence wasn't recorded.",
     "vapi_target_id_unavailable": (
-        "This voice environment lost its Vapi setup. Rebuild the environment to fix it."
+        "This voice environment lost its Vapi setup. Build a new environment from this"
+        " agent to fix it."
     ),
 }
 
