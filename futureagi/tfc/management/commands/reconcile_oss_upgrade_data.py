@@ -387,6 +387,7 @@ def reconcile_model_hub_credentials(
     from model_hub.utils.credential_encryption import (
         backfill_provider_credentials,
         count_pending_provider_credentials,
+        has_persistent_encryption_key,
     )
 
     pending = count_pending_provider_credentials(using=using)
@@ -401,6 +402,15 @@ def reconcile_model_hub_credentials(
     if _is_ephemeral_integration_key():
         return {
             "status": "skipped_ephemeral_key",
+            "pending_rows": pending["total"],
+            "api_keys_encrypted": 0,
+            "secrets_encrypted": 0,
+            "custom_models_encrypted": 0,
+        }
+
+    if not has_persistent_encryption_key():
+        return {
+            "status": "skipped_no_encryption_key",
             "pending_rows": pending["total"],
             "api_keys_encrypted": 0,
             "secrets_encrypted": 0,

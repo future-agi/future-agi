@@ -18,6 +18,7 @@ from agentic_eval.core_evals.run_prompt.available_models import (
     vertex_ai_sdk_available,
     vertex_model_requires_sdk,
 )
+from integrations.services.credentials import EncryptionKeyNotConfigured
 from model_hub.models.api_key import ApiKey
 from model_hub.models.custom_models import CustomAIModel
 from model_hub.models.metric import Metric
@@ -41,6 +42,7 @@ from model_hub.serializers.custom_models import (
 )
 from model_hub.utils.azure_endpoints import normalize_azure_custom_model_config
 from model_hub.utils.clickhouse import get_model_volume
+from model_hub.utils.credential_encryption import log_credential_write_refused
 from model_hub.utils.custom_model_credentials import (
     BEDROCK_API_KEYS_CONFLICT,
     DISALLOWED_CREDENTIAL_FIELDS,
@@ -494,6 +496,10 @@ class CustomAIModelCreateView(APIView):
                     "data": {"id": model.id},
                 }
             )
+        except EncryptionKeyNotConfigured as exc:
+            return self._gm.bad_request(
+                log_credential_write_refused(exc, endpoint="custom_models_create")
+            )
         except Exception as e:
             logger.exception(f"Erro in CustomAIModelCreateView: {e}")
             return self._gm.bad_request(get_error_message("UNABLE_TO_CREATE_MODEL"))
@@ -906,6 +912,10 @@ class EditCustomModel(APIView):
 
             return self._gm.success_response("Model updated Successfully")
 
+        except EncryptionKeyNotConfigured as exc:
+            return self._gm.bad_request(
+                log_credential_write_refused(exc, endpoint="custom_models_edit")
+            )
         except CustomAIModel.DoesNotExist:
             return self._gm.bad_request("AI model not found")
         except Exception as e:

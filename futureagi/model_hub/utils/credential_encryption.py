@@ -23,20 +23,28 @@ def has_encrypted_prefix(value: Any) -> bool:
 
 
 def _decode_legacy_salted(value: str) -> tuple[bool, str | None]:
-    salt = str(getattr(settings, "SECRET_KEY", "") or "")[:16].encode("utf-8")
-    if not salt or not value:
+    if not value:
         return False, None
     try:
         decoded = base64.b64decode(value, validate=True)
     except (binascii.Error, ValueError):
         return False, None
-    if not decoded.startswith(salt):
+    salt = str(getattr(settings, "SECRET_KEY", "") or "")[:16].encode("utf-8")
+    if salt and decoded.startswith(salt):
+        try:
+            return True, decoded[len(salt) :].decode("utf-8")
+        except UnicodeDecodeError:
+            logger.warning("model_hub_legacy_credential_decode_failed")
+            return True, None
+    # Fallback matching dev's legacy reader for rows salted under an earlier
+    # SECRET_KEY: base64-decode, drop the 16-byte salt prefix, and decode UTF-8.
+    if len(decoded) <= 16:
         return False, None
     try:
-        return True, decoded[len(salt) :].decode("utf-8")
+        decoded[:16].decode("utf-8")
+        return True, decoded[16:].decode("utf-8")
     except UnicodeDecodeError:
-        logger.warning("model_hub_legacy_credential_decode_failed")
-        return True, None
+        return False, None
 
 
 def _log_fail(model_label: str, exc_or_code: Exception | str) -> None:
@@ -44,6 +52,18 @@ def _log_fail(model_label: str, exc_or_code: Exception | str) -> None:
     logger.warning(
         "model_hub_credential_decrypt_failed", model=model_label, error_type=err
     )
+
+
+def log_credential_write_refused(exc: Exception, *, endpoint: str) -> str:
+    """Log a credential write refusal with its static reason (never secret values)."""
+    reason = str(exc)
+    logger.warning(
+        "model_hub_credential_write_refused",
+        endpoint=endpoint,
+        error_type=type(exc).__name__,
+        reason=reason,
+    )
+    return reason
 
 
 def _decrypt_fernet(

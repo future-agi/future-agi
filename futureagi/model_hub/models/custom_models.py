@@ -111,8 +111,13 @@ class CustomAIModel(BaseModel):
             )
 
     def refresh_from_db(self, using=None, fields=None, from_queryset=None):
-        super().refresh_from_db(using=using, fields=fields, from_queryset=from_queryset)
-        if "key_config" in self.__dict__:
+        fields_list = list(fields) if fields is not None else None
+        super().refresh_from_db(
+            using=using, fields=fields_list, from_queryset=from_queryset
+        )
+        if (
+            fields_list is None or "key_config" in fields_list
+        ) and "key_config" in self.__dict__:
             self._loaded_key_config = (
                 copy.deepcopy(self.key_config) if self.key_config else None
             )

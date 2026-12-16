@@ -128,6 +128,11 @@ class _EncryptedKeyMixin:
         else:
             self._actual_key = None
 
+    def _refresh_key_state(self, fields=None):
+        if (fields is None or "key" in fields) and "key" in self.__dict__:
+            self._loaded_raw_key = self.key or None
+            self._actual_key = self.decrypt_key() if self.key else None
+
 
 class ApiKey(_EncryptedKeyMixin, BaseModel):
     disable_auto_workspace_assignment = False
@@ -264,11 +269,14 @@ class ApiKey(_EncryptedKeyMixin, BaseModel):
         return decrypt_credential_json(value, model_label="ApiKey")
 
     def refresh_from_db(self, using=None, fields=None, from_queryset=None):
-        super().refresh_from_db(using=using, fields=fields, from_queryset=from_queryset)
-        if "key" in self.__dict__:
-            self._loaded_raw_key = self.key or None
-            self._actual_key = self.decrypt_key() if self.key else None
-        if "config_json" in self.__dict__:
+        fields_list = list(fields) if fields is not None else None
+        super().refresh_from_db(
+            using=using, fields=fields_list, from_queryset=from_queryset
+        )
+        self._refresh_key_state(fields_list)
+        if (
+            fields_list is None or "config_json" in fields_list
+        ) and "config_json" in self.__dict__:
             self._loaded_raw_json = (
                 copy.deepcopy(self.config_json) if self.config_json else None
             )
@@ -344,10 +352,11 @@ class SecretModel(_EncryptedKeyMixin, BaseModel):
         return instance
 
     def refresh_from_db(self, using=None, fields=None, from_queryset=None):
-        super().refresh_from_db(using=using, fields=fields, from_queryset=from_queryset)
-        if "key" in self.__dict__:
-            self._loaded_raw_key = self.key or None
-            self._actual_key = self.decrypt_key() if self.key else None
+        fields_list = list(fields) if fields is not None else None
+        super().refresh_from_db(
+            using=using, fields=fields_list, from_queryset=from_queryset
+        )
+        self._refresh_key_state(fields_list)
 
     def clean(self):
         super().clean()

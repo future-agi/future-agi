@@ -26,7 +26,10 @@ from model_hub.services.gateway_provider_keys import _extract_models_list_from_a
 from model_hub.utils.api_column_request import resolve_secret_value
 from model_hub.utils.credential_encryption import ENCRYPTED_PREFIX
 from tfc.constants.roles import OrganizationRoles
-from tfc.management.commands.reconcile_oss_upgrade_data import reconcile_all
+from tfc.management.commands.reconcile_oss_upgrade_data import (
+    reconcile_all,
+    reconcile_model_hub_credentials,
+)
 
 pytestmark = pytest.mark.django_db
 
@@ -539,3 +542,422 @@ def test_integrations_reencrypt_covers_model_hub_and_retires_old_key(ctx, settin
             "api_key": "sk-cm-rot",
             "nested": {"headers": ["Bearer cm-rot"]},
         }
+
+
+def test_rotated_secret_key_legacy_rows_read_save_and_backfill(ctx, settings):
+    old_sk = "old-secret-key-0123456789abcdef"
+    new_sk = "rotated-secret-key-fedcba98765432"
+    settings.SECRET_KEY = old_sk
+
+    ak = _ak(ctx, "openai")
+    ak_cfg = _ak(ctx, "azure")
+    sec = _sec(ctx, "RotatedSecret")
+    cm = _cm(ctx, "rotated-cm", "azure")
+
+    expected_ak_key = "sk-rotated-plain-key"
+    expected_ak_cfg = {
+        "api_key": "sk-rotated-cfg-key",
+        "api_base": "https://rotated.openai.azure.example",
+        "nested": {"headers": ["Bearer rotated-nested-hdr"], "retries": 2},
+    }
+    expected_sec_key = "sec-rotated-plain-secret"
+    expected_cm_cfg = {
+        "api_key": "sk-rotated-cm-key",
+        "nested": [{"token": "sk-rotated-cm-list"}],
+        "enabled": True,
+    }
+
+    b64_ak = _b64(expected_ak_key, old_sk)
+    b64_ak_cfg = {
+        "api_key": _b64(expected_ak_cfg["api_key"], old_sk),
+        "api_base": _b64(expected_ak_cfg["api_base"], old_sk),
+        "nested": {
+            "headers": [_b64("Bearer rotated-nested-hdr", old_sk)],
+            "retries": 2,
+        },
+    }
+    b64_sec = _b64(expected_sec_key, old_sk)
+    b64_cm_cfg = {
+        "api_key": _b64(expected_cm_cfg["api_key"], old_sk),
+        "nested": [{"token": _b64("sk-rotated-cm-list", old_sk)}],
+        "enabled": True,
+    }
+
+    _set("model_hub_apikey", ak.id, key=b64_ak)
+    _set("model_hub_apikey", ak_cfg.id, config_json=json.dumps(b64_ak_cfg))
+    _set("secrets", sec.id, key=b64_sec)
+    _set("model_hub_customaimodel", cm.id, key_config=json.dumps(b64_cm_cfg))
+
+    # Rotate SECRET_KEY: all 4 columns still decrypt to real plaintext, never raw b64.
+    settings.SECRET_KEY = new_sk
+    ak_r = ApiKey.objects.get(id=ak.id)
+    ak_cfg_r = ApiKey.objects.get(id=ak_cfg.id)
+    sec_r = SecretModel.objects.get(id=sec.id)
+    cm_r = CustomAIModel.objects.get(id=cm.id)
+
+    assert ak_r.actual_key == expected_ak_key
+    assert ak_cfg_r.actual_json == expected_ak_cfg
+    assert sec_r.actual_key == expected_sec_key
+    assert cm_r.actual_json == expected_cm_cfg
+
+    # Metadata-only save under a throwaway key preserves raw legacy b64 & readability.
+    throwaway = Fernet.generate_key().decode("ascii")
+    with override_settings(
+        ENV_TYPE="local",
+        INTEGRATION_ENCRYPTION_KEY=throwaway,
+        INTEGRATION_ENCRYPTION_KEYS="",
+        INTEGRATION_ENCRYPTION_KEY_EPHEMERAL=True,
+    ):
+        ak_r.auth_error_class = "RateLimit"
+        ak_r.save()
+        assert _raw("model_hub_apikey", "key", ak.id) == b64_ak
+        assert ApiKey.objects.get(id=ak.id).actual_key == expected_ak_key
+
+    # Metadata-only save under a persistent key upgrades to enc:: of real plaintext.
+    ak_r = ApiKey.objects.get(id=ak.id)
+    ak_r.auth_error_class = "Cleared"
+    ak_r.save()
+    ak_upgraded_raw = _raw("model_hub_apikey", "key", ak.id)
+    assert ak_upgraded_raw.startswith(ENCRYPTED_PREFIX)
+    assert ApiKey.objects.get(id=ak.id).actual_key == expected_ak_key
+
+    # Unencoded 20-char and 24-char plaintexts must still stay plaintext, not corrupt.
+    ak_plain20 = _ak(ctx, "openai")
+    ak_plain24 = _ak(ctx, "anthropic")
+    _set("model_hub_apikey", ak_plain20.id, key="myplainapikeyvalue12")
+    _set("model_hub_apikey", ak_plain24.id, key="ApiKeySecret123456789012")
+    assert ApiKey.objects.get(id=ak_plain20.id).actual_key == "myplainapikeyvalue12"
+    assert ApiKey.objects.get(id=ak_plain24.id).actual_key == "ApiKeySecret123456789012"
+
+    # Backfill seals the remaining 3 rotated-SECRET_KEY rows to enc:: of real secrets.
+    out = StringIO()
+    call_command("encrypt_provider_credentials", stdout=out)
+    res = json.loads(out.getvalue())
+    assert res["encrypted"] >= 3
+
+    assert _d(_raw("model_hub_apikey", "config_json", ak_cfg.id))["api_key"].startswith(
+        ENCRYPTED_PREFIX
+    )
+    assert _raw("secrets", "key", sec.id).startswith(ENCRYPTED_PREFIX)
+    assert _d(_raw("model_hub_customaimodel", "key_config", cm.id))[
+        "api_key"
+    ].startswith(ENCRYPTED_PREFIX)
+
+    assert ApiKey.objects.get(id=ak_cfg.id).actual_json == expected_ak_cfg
+    assert SecretModel.objects.get(id=sec.id).actual_key == expected_sec_key
+    assert CustomAIModel.objects.get(id=cm.id).actual_json == expected_cm_cfg
+    assert ApiKey.objects.get(id=ak_plain20.id).actual_key == "myplainapikeyvalue12"
+    assert ApiKey.objects.get(id=ak_plain24.id).actual_key == "ApiKeySecret123456789012"
+
+
+def test_api_views_map_encryption_key_not_configured_to_clear_400(
+    auth_client, ctx, settings, monkeypatch
+):
+    org, ws, user = ctx
+    auth_client.force_authenticate(user=user)
+    auth_client.set_workspace(ws)
+    monkeypatch.setattr(
+        "model_hub.views.custom_model.validate_model_working", lambda **kw: "ok"
+    )
+
+    sk = settings.SECRET_KEY = "test-secret-key-for-testing-only"
+    ak = _ak(ctx, "openai")
+    sec = _sec(ctx, "ApiSec", secret_type=SecretType.TOKEN)
+    cm = _cm(ctx, "gpt-api-edit", "openai")
+    _set("model_hub_apikey", ak.id, key=_b64("sk-leg-api-keep", sk))
+    _set("secrets", sec.id, key=_b64("sec-leg-api-keep", sk))
+    _set(
+        "model_hub_customaimodel",
+        cm.id,
+        key_config=json.dumps({"key": _b64("cm-leg-api-keep", sk)}),
+    )
+    orig_ak_raw = _raw("model_hub_apikey", "key", ak.id)
+    orig_sec_raw = _raw("secrets", "key", sec.id)
+
+    canary_ak = "sk-canary-never-leak-apikey-111"
+    canary_sec = "sk-canary-never-leak-secret-222"
+    canary_cm = "sk-canary-never-leak-custom-333"
+    throwaway = Fernet.generate_key().decode("ascii")
+
+    monkeypatch.setenv("ENV_TYPE", "local")
+    monkeypatch.delenv("INTEGRATION_ENCRYPTION_KEY", raising=False)
+    monkeypatch.delenv("INTEGRATION_ENCRYPTION_KEYS", raising=False)
+
+    with override_settings(
+        ENV_TYPE="local",
+        INTEGRATION_ENCRYPTION_KEY=throwaway,
+        INTEGRATION_ENCRYPTION_KEYS="",
+        INTEGRATION_ENCRYPTION_PREVIOUS_KEYS="",
+        INTEGRATION_ENCRYPTION_KEY_EPHEMERAL=True,
+    ):
+        with capture_logs() as logs:
+            cm_edit_resp = auth_client.patch(
+                "/model-hub/custom_models/edit/",
+                {"id": str(cm.id), "model_name": cm.user_model_id, "key": canary_cm},
+                format="json",
+            )
+            assert cm_edit_resp.status_code == http_status.HTTP_400_BAD_REQUEST
+            expected_body = cm_edit_resp.json()
+            assert "ephemeral" in expected_body["message"]
+
+            cm_create_resp = auth_client.post(
+                "/model-hub/custom_models/create/",
+                {
+                    "model_provider": "openai",
+                    "model_name": "gpt-4o-mini",
+                    "input_token_cost": 0.1,
+                    "output_token_cost": 0.2,
+                    "config_json": {"key": canary_cm},
+                },
+                format="json",
+            )
+            assert cm_create_resp.status_code == http_status.HTTP_400_BAD_REQUEST
+            assert cm_create_resp.json() == expected_body
+
+            ak_post = auth_client.post(
+                "/model-hub/api-keys/",
+                {"provider": "anthropic", "key": canary_ak},
+                format="json",
+            )
+            assert ak_post.status_code == http_status.HTTP_400_BAD_REQUEST
+            assert ak_post.json() == expected_body
+            assert not ApiKey.objects.filter(
+                organization=org, provider="anthropic"
+            ).exists()
+
+            ak_patch = auth_client.patch(
+                f"/model-hub/api-keys/{ak.id}/",
+                {"key": canary_ak},
+                format="json",
+            )
+            assert ak_patch.status_code == http_status.HTTP_400_BAD_REQUEST
+            assert ak_patch.json() == expected_body
+            assert _raw("model_hub_apikey", "key", ak.id) == orig_ak_raw
+
+            ak_put = auth_client.put(
+                f"/model-hub/api-keys/{ak.id}/",
+                {"provider": "openai", "key": canary_ak},
+                format="json",
+            )
+            assert ak_put.status_code == http_status.HTTP_400_BAD_REQUEST
+            assert ak_put.json() == expected_body
+            assert _raw("model_hub_apikey", "key", ak.id) == orig_ak_raw
+
+            sec_post = auth_client.post(
+                "/model-hub/secrets/",
+                {
+                    "name": "BlockedApiSecret",
+                    "secret_type": SecretType.TOKEN,
+                    "key": canary_sec,
+                },
+                format="json",
+            )
+            assert sec_post.status_code == http_status.HTTP_400_BAD_REQUEST
+            assert sec_post.json() == expected_body
+            assert not SecretModel.objects.filter(
+                organization=org, name="BlockedApiSecret"
+            ).exists()
+
+            sec_patch = auth_client.patch(
+                f"/model-hub/secrets/{sec.id}/",
+                {"key": canary_sec},
+                format="json",
+            )
+            assert sec_patch.status_code == http_status.HTTP_400_BAD_REQUEST
+            assert sec_patch.json() == expected_body
+            assert _raw("secrets", "key", sec.id) == orig_sec_raw
+
+            # Metadata-only edits succeed and preserve legacy values byte-for-byte.
+            ak_meta = auth_client.patch(
+                f"/model-hub/api-keys/{ak.id}/",
+                {"provider": "anthropic"},
+                format="json",
+            )
+            assert ak_meta.status_code == http_status.HTTP_200_OK
+            assert _raw("model_hub_apikey", "key", ak.id) == orig_ak_raw
+
+            sec_meta = auth_client.patch(
+                f"/model-hub/secrets/{sec.id}/",
+                {"description": "meta-updated"},
+                format="json",
+            )
+            assert sec_meta.status_code == http_status.HTTP_200_OK
+            assert _raw("secrets", "key", sec.id) == orig_sec_raw
+
+        refusal_events = [
+            e for e in logs if e.get("event") == "model_hub_credential_write_refused"
+        ]
+        assert len(refusal_events) == 7
+        for item in [
+            cm_edit_resp.json(),
+            cm_create_resp.json(),
+            ak_post.json(),
+            ak_patch.json(),
+            ak_put.json(),
+            sec_post.json(),
+            sec_patch.json(),
+            *logs,
+        ]:
+            dumped = json.dumps(item)
+            assert canary_ak not in dumped
+            assert canary_sec not in dumped
+            assert canary_cm not in dumped
+
+    # Missing key in production also maps cleanly to 400 matching custom_models/edit.
+    monkeypatch.setenv("ENV_TYPE", "production")
+    with override_settings(
+        ENV_TYPE="production",
+        INTEGRATION_ENCRYPTION_KEY="",
+        INTEGRATION_ENCRYPTION_KEYS="",
+        INTEGRATION_ENCRYPTION_PREVIOUS_KEYS="",
+        INTEGRATION_ENCRYPTION_KEY_EPHEMERAL=False,
+    ):
+        prod_cm_edit = auth_client.patch(
+            "/model-hub/custom_models/edit/",
+            {"id": str(cm.id), "model_name": cm.user_model_id, "key": canary_cm},
+            format="json",
+        )
+        assert prod_cm_edit.status_code == http_status.HTTP_400_BAD_REQUEST
+        prod_expected = prod_cm_edit.json()
+        assert "INTEGRATION_ENCRYPTION_KEY" in prod_expected["message"]
+
+        assert (
+            auth_client.post(
+                "/model-hub/api-keys/",
+                {"provider": "anthropic", "key": canary_ak},
+                format="json",
+            ).json()
+            == prod_expected
+        )
+        assert (
+            auth_client.patch(
+                f"/model-hub/api-keys/{ak.id}/",
+                {"key": canary_ak},
+                format="json",
+            ).json()
+            == prod_expected
+        )
+        assert (
+            auth_client.post(
+                "/model-hub/secrets/",
+                {
+                    "name": "ProdBlockedSecret",
+                    "secret_type": SecretType.TOKEN,
+                    "key": canary_sec,
+                },
+                format="json",
+            ).json()
+            == prod_expected
+        )
+
+
+def test_partial_refresh_from_db_preserves_ciphertext_oracle_guard(ctx):
+    victim_secret = "sk-victim-partial-refresh-secret"
+    victim_json_secret = "sk-victim-partial-json-secret"
+    victim_ak = _ak(
+        ctx,
+        "openai",
+        key=victim_secret,
+        config_json={"api_key": victim_json_secret},
+    )
+    victim_sec = _sec(ctx, "VictimPartialSec", key=victim_secret)
+    victim_key_ct = _raw("model_hub_apikey", "key", victim_ak.id)
+    victim_json_ct = _d(_raw("model_hub_apikey", "config_json", victim_ak.id))[
+        "api_key"
+    ]
+    victim_sec_ct = _raw("secrets", "key", victim_sec.id)
+
+    # 1. Explicit refresh_from_db(fields=["provider"]) between assignment and save
+    attacker_ak = _ak(ctx, "anthropic", key="sk-attacker-init")
+    attacker_ak.key = victim_key_ct
+    attacker_ak.config_json = {"api_key": victim_json_ct}
+    attacker_ak.refresh_from_db(fields=["provider"])
+    attacker_ak.save()
+    assert _raw("model_hub_apikey", "key", attacker_ak.id) != victim_key_ct
+    assert (
+        _d(_raw("model_hub_apikey", "config_json", attacker_ak.id))["api_key"]
+        != victim_json_ct
+    )
+    reloaded_ak = ApiKey.objects.get(id=attacker_ak.id)
+    assert reloaded_ak.actual_key == victim_key_ct
+    assert reloaded_ak.actual_json["api_key"] == victim_json_ct
+
+    # 2. Deferred-attribute access on .only("id", "key") triggers refresh_from_db(fields=["provider"])
+    attacker_def = ApiKey.objects.only("id", "key").get(id=attacker_ak.id)
+    attacker_def.key = victim_key_ct
+    _ = attacker_def.provider
+    attacker_def.save()
+    assert _raw("model_hub_apikey", "key", attacker_ak.id) != victim_key_ct
+    assert ApiKey.objects.get(id=attacker_ak.id).actual_key == victim_key_ct
+
+    # 3. SecretModel and CustomAIModel partial refresh_from_db guards
+    attacker_sec = _sec(ctx, "AttackerPartialSec", key="sec-attacker-init")
+    attacker_sec.key = victim_sec_ct
+    attacker_sec.refresh_from_db(fields=["description"])
+    attacker_sec.save()
+    assert _raw("secrets", "key", attacker_sec.id) != victim_sec_ct
+    assert SecretModel.objects.get(id=attacker_sec.id).actual_key == victim_sec_ct
+
+    attacker_cm = _cm(ctx, "attacker-partial-cm", "azure", key_config={"api_key": "k"})
+    attacker_cm.key_config = {"api_key": victim_key_ct}
+    attacker_cm.refresh_from_db(fields=["provider"])
+    attacker_cm.save()
+    assert (
+        _d(_raw("model_hub_customaimodel", "key_config", attacker_cm.id))["api_key"]
+        != victim_key_ct
+    )
+    assert CustomAIModel.objects.get(id=attacker_cm.id).actual_json["api_key"] == (
+        victim_key_ct
+    )
+
+    # 4. Refreshing the credential field itself restores DB baseline cleanly.
+    attacker_sec.key = "unsaved-overwrite"
+    attacker_sec.refresh_from_db(fields=["key"])
+    assert attacker_sec.actual_key == victim_sec_ct
+
+
+def test_reconcile_model_hub_credentials_skips_when_no_key_in_non_local_env(
+    ctx, settings, monkeypatch
+):
+    sk = settings.SECRET_KEY = "test-secret-key-for-testing-only"
+    ak = _ak(ctx, "openai")
+    sec = _sec(ctx, "ReconcileNoKeySec")
+    cm = _cm(ctx, "reconcile-no-key-cm", "azure")
+    _set("model_hub_apikey", ak.id, key=_b64("sk-rec-nokey", sk))
+    _set("secrets", sec.id, key=_b64("sec-rec-nokey", sk))
+    _set(
+        "model_hub_customaimodel",
+        cm.id,
+        key_config=json.dumps({"api_key": _b64("cm-rec-nokey", sk)}),
+    )
+
+    monkeypatch.delenv("INTEGRATION_ENCRYPTION_KEY", raising=False)
+    monkeypatch.delenv("INTEGRATION_ENCRYPTION_KEYS", raising=False)
+
+    for env_type, phase in (("production", "post-rollout"), ("staging_custom", "all")):
+        monkeypatch.setenv("ENV_TYPE", env_type)
+        with override_settings(
+            ENV_TYPE=env_type,
+            INTEGRATION_ENCRYPTION_KEY="",
+            INTEGRATION_ENCRYPTION_KEYS="",
+            INTEGRATION_ENCRYPTION_PREVIOUS_KEYS="",
+            INTEGRATION_ENCRYPTION_KEY_EPHEMERAL=False,
+        ):
+            direct = reconcile_model_hub_credentials()
+            assert direct["status"] == "skipped_no_encryption_key"
+            assert direct["pending_rows"] >= 3
+            assert direct["api_keys_encrypted"] == 0
+            assert direct["secrets_encrypted"] == 0
+            assert direct["custom_models_encrypted"] == 0
+
+            summary = reconcile_all(phase=phase)
+            mh = summary["model_hub_credentials"]
+            assert mh["status"] == "skipped_no_encryption_key"
+            assert mh["pending_rows"] >= 3
+
+    # Pending legacy rows remain untouched and readable.
+    assert ApiKey.objects.get(id=ak.id).actual_key == "sk-rec-nokey"
+    assert SecretModel.objects.get(id=sec.id).actual_key == "sec-rec-nokey"
+    assert CustomAIModel.objects.get(id=cm.id).actual_json == {
+        "api_key": "cm-rec-nokey"
+    }
