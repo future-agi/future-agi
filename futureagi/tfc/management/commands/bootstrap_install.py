@@ -236,13 +236,7 @@ def call(command: str, log: Callable[[str], None], **options) -> None:
     log(f"{command} done in {time.monotonic() - started:.1f}s")
 
 
-def migrate_and_seed(log: Callable[[str], None]) -> list[str]:
-    """Migrate and seed. Returns the advisory steps that failed and promise a
-    retry on the next run (logged and skipped here); a caller that skips this
-    on later boots must run it again while that list is not empty, or those
-    steps are never retried. createcachetable is not one: like entrypoint.sh,
-    its failure is only logged."""
-    failed: list[str] = []
+def migrate_and_seed(log: Callable[[str], None]) -> None:
     try:
         call("createcachetable", log, database="default")
     except BootstrapError:
@@ -251,24 +245,20 @@ def migrate_and_seed(log: Callable[[str], None]) -> list[str]:
         log(f"createcachetable failed (continuing): {exc}")
     call("migrate", log, interactive=False, verbosity=1)
     call("seed_system_evals", log)
-    if not ready_environments(log):
-        failed.append("seed_ready_environments")
-    return failed
+    ready_environments(log)
 
 
-def ready_environments(log: Callable[[str], None]) -> bool:
+def ready_environments(log: Callable[[str], None]) -> None:
     """The ready environments simulate/ready_environments.json pins, each downloaded and
     registered once. Advisory: an environment that cannot be fetched or registered (no egress
     to GitHub, storage refused) is logged and left off the shelf; the next run tries again,
-    and the rest of the install still starts. Returns False when it failed."""
+    and the rest of the install still starts."""
     try:
         call("seed_ready_environments", log)
     except BootstrapError:
         raise
     except Exception as exc:  # noqa: BLE001 - advisory step, logged and retried next run
         log(f"seed_ready_environments failed (continuing): {exc}")
-        return False
-    return True
 
 
 def clickhouse_native_schema(log: Callable[[str], None], timeout: int) -> None:
