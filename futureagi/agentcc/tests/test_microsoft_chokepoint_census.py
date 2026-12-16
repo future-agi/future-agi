@@ -1,7 +1,7 @@
 """Static custody census: adding a client/token decrypt requires an explicit guard."""
+
 import ast
 from pathlib import Path
-
 
 ROOT = Path(__file__).resolve().parents[1] / "services"
 # Generic decrypt primitives have no client identity. Complete mediation belongs
@@ -21,23 +21,39 @@ OTHER_CUSTODY = {
 
 
 def calls(node, name):
-    return [n for n in ast.walk(node) if isinstance(n, ast.Call) and (
-        isinstance(n.func, ast.Name) and n.func.id == name
-        or isinstance(n.func, ast.Attribute) and n.func.attr == name
-    )]
+    return [
+        n
+        for n in ast.walk(node)
+        if isinstance(n, ast.Call)
+        and (
+            isinstance(n.func, ast.Name)
+            and n.func.id == name
+            or isinstance(n.func, ast.Attribute)
+            and n.func.attr == name
+        )
+    ]
 
 
 def definitions(path):
-    return {n.name: n for n in ast.walk(ast.parse(path.read_text()))
-            if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+    return {
+        n.name: n
+        for n in ast.walk(ast.parse(path.read_text()))
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+    }
 
 
 def test_entire_agentcc_tree_has_no_unclassified_decrypts():
-    from agentcc.tests.microsoft_custody_census import CLASSIFIED, discover, unclassified
+    from agentcc.tests.microsoft_custody_census import (
+        CLASSIFIED,
+        discover,
+        unclassified,
+    )
 
     sites = discover(ROOT.parent)
     assert unclassified(sites) == []
-    runtime = {(path, symbol) for path, symbol, _ in sites if not path.startswith("tests/")}
+    runtime = {
+        (path, symbol) for path, symbol, _ in sites if not path.startswith("tests/")
+    }
     assert runtime == set(CLASSIFIED)
 
 
@@ -67,7 +83,9 @@ def test_every_typed_client_or_token_decrypt_has_the_identity_chokepoint():
             fn = funcs[name]
             checks = calls(fn, "deny_if_excluded")
             assert checks, (filename, name, "unguarded typed custody boundary")
-            assert min(c.lineno for c in checks) < min(c.lineno for c in calls(fn, "decrypt_token"))
+            assert min(c.lineno for c in checks) < min(
+                c.lineno for c in calls(fn, "decrypt_token")
+            )
 
 
 def test_platform_and_reveal_boundaries_route_through_same_chokepoint():

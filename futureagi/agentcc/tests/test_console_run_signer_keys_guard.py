@@ -31,7 +31,9 @@ pytestmark = pytest.mark.unit
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
 
-def _extract_signer_key_commands_from_installation_md() -> list[tuple[dict[str, str], list[str]]]:
+def _extract_signer_key_commands_from_installation_md() -> list[
+    tuple[dict[str, str], list[str]]
+]:
     """Parse every bash docker-compose exec invocation of agentcc_console_run_signer_keys."""
     text = (REPO_ROOT / "INSTALLATION.md").read_text(encoding="utf-8")
     blocks = re.findall(r"```bash\n(.*?)```", text, re.S)
@@ -42,7 +44,11 @@ def _extract_signer_key_commands_from_installation_md() -> list[tuple[dict[str, 
         joined = re.sub(r"\\\n\s*", " ", block)
         for line in joined.splitlines():
             line = line.strip()
-            if not line or line.startswith("#") or "agentcc_console_run_signer_keys" not in line:
+            if (
+                not line
+                or line.startswith("#")
+                or "agentcc_console_run_signer_keys" not in line
+            ):
                 continue
             tokens = shlex.split(line)
             assert tokens[:3] == ["docker", "compose", "exec"], line
@@ -67,7 +73,10 @@ def _extract_signer_key_commands_from_installation_md() -> list[tuple[dict[str, 
 
 
 def test_list_mode_is_permitted_during_mutation_free_startup():
-    assert guarded_management_command(["manage.py", "agentcc_console_run_signer_keys"]) is None
+    assert (
+        guarded_management_command(["manage.py", "agentcc_console_run_signer_keys"])
+        is None
+    )
 
 
 def test_mutating_forms_are_guarded_and_authorized_in_operator_mode():
@@ -135,7 +144,9 @@ def test_installation_md_commands_pass_startup_mutation_guard_and_document_ee_va
         assert ee_var in text, f"Missing EE signer setting {ee_var} in INSTALLATION.md"
 
     commands = _extract_signer_key_commands_from_installation_md()
-    assert len(commands) >= 3, "Expected --add, list, and --revoke commands in INSTALLATION.md"
+    assert len(commands) >= 3, (
+        "Expected --add, list, and --revoke commands in INSTALLATION.md"
+    )
 
     for env_vars, argv in commands:
         # Simulate the running Standalone app container (ENV_TYPE=production, NO_STARTUP_DB_MUTATIONS=true)

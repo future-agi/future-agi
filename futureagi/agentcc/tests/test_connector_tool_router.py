@@ -6,7 +6,9 @@ import importlib.util
 import sys
 from pathlib import Path
 
-_MOD_PATH = Path(__file__).resolve().parents[1] / "services" / "connector_tool_router.py"
+_MOD_PATH = (
+    Path(__file__).resolve().parents[1] / "services" / "connector_tool_router.py"
+)
 _SPEC = importlib.util.spec_from_file_location("connector_tool_router", _MOD_PATH)
 assert _SPEC and _SPEC.loader
 _MOD = importlib.util.module_from_spec(_SPEC)
@@ -42,9 +44,21 @@ def test_catalog_honesty_and_zero_fabrication_invariants():
     # Every mcp-remote connector AND every vendor_mcp-only app (no REST runtime
     # provider in catalog.json) must have 0 fabricated REST tools
     for mcp_slug in (
-        "bannerbear", "baseten", "ahrefs", "dataforseo", "assemblyai",
-        "easypost", "amazon", "github", "slack", "linear", "notion",
-        "stripe", "salesforce", "snowflake", "datadog",
+        "bannerbear",
+        "baseten",
+        "ahrefs",
+        "dataforseo",
+        "assemblyai",
+        "easypost",
+        "amazon",
+        "github",
+        "slack",
+        "linear",
+        "notion",
+        "stripe",
+        "salesforce",
+        "snowflake",
+        "datadog",
     ):
         conn = router.get_connector(mcp_slug)
         assert conn is not None
@@ -61,7 +75,9 @@ def test_catalog_honesty_and_zero_fabrication_invariants():
             assert len(conn["tools"]) == 0
         else:
             assert str(conn["baseUrl"]).startswith("https://")
-            sig = tuple(sorted((t["name"], t["method"], t["path"]) for t in conn["tools"]))
+            sig = tuple(
+                sorted((t["name"], t["method"], t["path"]) for t in conn["tools"])
+            )
             assert sig not in seen_sigs, f"Cloned toolset signature on {slug}"
             seen_sigs.add(sig)
 
@@ -74,8 +90,15 @@ def test_catalog_honesty_and_zero_fabrication_invariants():
     # Shopify and all 8 tenant-specific REST apps declare customer host_selector,
     # so they are reachable and served by the REST runtime
     for tenant_slug in (
-        "shopify", "okta", "auth0", "jira", "confluence",
-        "elasticsearch", "ghost-cms", "metabase", "woocommerce",
+        "shopify",
+        "okta",
+        "auth0",
+        "jira",
+        "confluence",
+        "elasticsearch",
+        "ghost-cms",
+        "metabase",
+        "woocommerce",
     ):
         conn = router.get_connector(tenant_slug)
         assert conn is not None, f"Missing tenant connector {tenant_slug}"
@@ -85,9 +108,20 @@ def test_catalog_honesty_and_zero_fabrication_invariants():
 
     # Flagship REST-served connectors stay reachable with indexed tools
     for slug in (
-        "zoho-crm", "shopify", "quickbooks", "aws-s3", "aws-lambda",
-        "bamboohr", "openai", "anthropic", "google-gemini", "brave-search",
-        "future-agi-traceai", "twilio", "okta", "jira",
+        "zoho-crm",
+        "shopify",
+        "quickbooks",
+        "aws-s3",
+        "aws-lambda",
+        "bamboohr",
+        "openai",
+        "anthropic",
+        "google-gemini",
+        "brave-search",
+        "future-agi-traceai",
+        "twilio",
+        "okta",
+        "jira",
     ):
         conn = router.get_connector(slug)
         assert conn is not None, f"Missing REST connector {slug}"
@@ -99,7 +133,10 @@ def test_catalog_honesty_and_zero_fabrication_invariants():
 def test_bm25_idf_routing_accuracy_latency_and_unreachable_exclusion():
     router = get_connector_tool_router()
     queries = [
-        ("run Future AGI TraceAI standalone eval", "future-agi-traceai__run_standalone_eval"),
+        (
+            "run Future AGI TraceAI standalone eval",
+            "future-agi-traceai__run_standalone_eval",
+        ),
         ("invoke AWS Lambda function", "aws-lambda__invoke_function"),
         ("send an SMS via Twilio", "twilio__send_sms"),
         ("list Okta enterprise users", "okta__list_users"),
@@ -118,9 +155,13 @@ def test_bm25_idf_routing_accuracy_latency_and_unreachable_exclusion():
         for m in res["matches"]:
             assert m["verified"] is False
             assert m["endpoint_status"] == "reachable"
-        assert res["token_reduction_pct"] >= 99.9, f"Low token reduction for {q}: {res['token_reduction_pct']}"
+        assert res["token_reduction_pct"] >= 99.9, (
+            f"Low token reduction for {q}: {res['token_reduction_pct']}"
+        )
         assert res["latency_ms"] < 25.0, f"Slow routing for {q}: {res['latency_ms']}ms"
-    assert hits == len(queries), f"Expected {len(queries)}/{len(queries)} Top-5 recall, got {hits}/{len(queries)}"
+    assert hits == len(queries), (
+        f"Expected {len(queries)}/{len(queries)} Top-5 recall, got {hits}/{len(queries)}"
+    )
 
     # Default routing excludes dead hosts AND never leaks unserved vendor_mcp-only REST tools
     for query, blocked_slug in (
@@ -139,7 +180,9 @@ def test_bm25_idf_routing_accuracy_latency_and_unreachable_exclusion():
     # Ensure zero fabricated bannerbear/baseten tools ever appear
     pr_res = router.route("invoke AWS Lambda function", top_k=8)
     assert pr_res["matches"][0]["name"] == "aws-lambda__invoke_function"
-    assert not any(m["connector"] in ("bannerbear", "baseten") for m in pr_res["matches"])
+    assert not any(
+        m["connector"] in ("bannerbear", "baseten") for m in pr_res["matches"]
+    )
 
 
 def test_tenant_scoping_and_read_only_enforcement():

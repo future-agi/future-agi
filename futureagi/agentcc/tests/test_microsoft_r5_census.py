@@ -1,6 +1,6 @@
 """Recursive custody discovery must reject additions outside the old file list."""
-from pathlib import Path
 
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 

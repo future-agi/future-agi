@@ -4,7 +4,7 @@ import importlib
 import importlib.util
 
 import pytest
-from django.db import connection, connections, migrations
+from django.db import connections, migrations
 from django.db.migrations.executor import MigrationExecutor
 from django.utils import timezone
 

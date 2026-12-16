@@ -29,12 +29,16 @@ def usd_to_micros(usd: Decimal | int | float | str | None) -> int:
     dec = usd if isinstance(usd, Decimal) else Decimal(str(usd))
     if dec <= Decimal("0"):
         return 0
-    return int((dec * Decimal(MICROS_PER_USD)).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+    return int(
+        (dec * Decimal(MICROS_PER_USD)).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
+    )
 
 
 def micros_to_usd(micros: int) -> Decimal:
     """Convert integer micros to a 6-decimal-place USD Decimal."""
-    return (Decimal(int(micros)) / Decimal(MICROS_PER_USD)).quantize(Decimal("0.000001"))
+    return (Decimal(int(micros)) / Decimal(MICROS_PER_USD)).quantize(
+        Decimal("0.000001")
+    )
 
 
 def apply_markup_micros(upstream_micros: int, markup_bps: int) -> tuple[int, int]:
