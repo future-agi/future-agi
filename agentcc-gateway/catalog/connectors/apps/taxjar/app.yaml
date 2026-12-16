@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "taxjar"
+version: "1.0.0"
+name: "TaxJar"
+description: "Automated US and global sales tax calculation, nexus tracking, and AutoFile return remittance."
+vendor:
+  name: "Stripe"
+  domains:
+    - "taxjar.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "tax-compliance"
+  - "ecommerce"
+  - "accounting"
+tags:
+  - "taxjar"
+  - "sales-tax"
+  - "autofiling"
+  - "nexus"
+docsUrl: "https://developers.taxjar.com/api/reference/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.taxjar.com/api/reference/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

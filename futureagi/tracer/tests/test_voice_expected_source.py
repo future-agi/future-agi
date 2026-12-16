@@ -26,12 +26,17 @@ def render_call(monkeypatch, rows, expected=CHILD):
     monkeypatch.setattr(
         "tracer.views.trace._simulation_context_for_voice_call", lambda **_: {}
     )
+    # The recording gate reads the trace's Postgres trace row; there is none.
+    monkeypatch.setattr(
+        "tracer.services.simulation_recordings.trace_row_metadata", lambda *_: None
+    )
+    org_id = uuid4()
     request = SimpleNamespace(
         validated_query_data={
             "project_id": PROJECT,
             **({"expected_span_id": expected} if expected is not None else {}),
         },
-        organization=None,
+        organization=SimpleNamespace(id=org_id, pk=org_id),
         user=None,
     )
     detail = TraceDetailRead(PROJECT, tuple(rows), (), (), (), 2, 1.0)

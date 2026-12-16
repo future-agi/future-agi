@@ -9,6 +9,7 @@ from tracer.utils.adapters.openllmetry import (
     OpenLLMetryAdapter,
     _extract_indexed_messages,
 )
+from tracer.utils.otel import NumberFieldError
 
 _PROMPT_RE = re.compile(r"^gen_ai\.prompt\.(\d+)\.(.+)$")
 _COMPLETION_RE = re.compile(r"^gen_ai\.completion\.(\d+)\.(.+)$")
@@ -359,3 +360,60 @@ class TestOpenLLMetrySpanKindFallback:
         attrs = {"gen_ai.system": "openai"}
         result = adapter.normalize(attrs)
         assert "gen_ai.span.kind" not in result
+
+    @pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf")])
+    def test_nonfinite_token_count_drops_only_that_field(self, adapter, bad):
+        attrs = {
+            "gen_ai.operation.name": "chat",
+            "gen_ai.request.model": "gpt-4o",
+            "gen_ai.usage.input_tokens": bad,
+            "gen_ai.usage.output_tokens": 7,
+            "gen_ai.usage.total_tokens": bad,
+        }
+        result = adapter.normalize(attrs)
+        assert "llm.token_count.prompt" not in result
+        assert result["llm.token_count.completion"] == 7
+        assert "llm.token_count.total" not in result
+
+    def test_non_numeric_usage_raises_without_quoting_value(self, adapter):
+        secret = "raw-openllmetry-usage-secret"
+        with pytest.raises(NumberFieldError) as raised:
+            adapter.normalize(
+                {
+                    "gen_ai.operation.name": "chat",
+                    "gen_ai.request.model": "gpt-4o",
+                    "gen_ai.usage.input_tokens": secret,
+                }
+            )
+        assert str(raised.value) == "prompt_tokens must be a number"
+        assert raised.value.__cause__ is None
+        assert secret not in str(raised.value)
+
+    def test_nonfinite_primary_usage_alias_falls_back_to_valid_alias(self, adapter):
+        attrs = {
+            "gen_ai.operation.name": "chat",
+            "gen_ai.request.model": "gpt-4o",
+            "gen_ai.usage.input_tokens": float("nan"),
+            "gen_ai.usage.prompt_tokens": 12,
+            "gen_ai.usage.output_tokens": float("inf"),
+            "gen_ai.usage.completion_tokens": 5,
+            "gen_ai.usage.total_tokens": float("-inf"),
+            "llm.usage.total_tokens": 17,
+        }
+        result = adapter.normalize(attrs)
+        assert result["llm.token_count.prompt"] == 12
+        assert result["llm.token_count.completion"] == 5
+        assert result["llm.token_count.total"] == 17
+
+    @pytest.mark.parametrize("text", ["NaN", "Infinity", "-Infinity", "1e999"])
+    def test_nonfinite_text_entity_io_stays_text(self, adapter, text):
+        attrs = {
+            "traceloop.span.kind": "workflow",
+            "traceloop.entity.input": text,
+            "traceloop.entity.output": text,
+        }
+        result = adapter.normalize(attrs)
+        assert isinstance(result["input.value"], str)
+        assert result["input.value"] == text
+        assert isinstance(result["output.value"], str)
+        assert result["output.value"] == text

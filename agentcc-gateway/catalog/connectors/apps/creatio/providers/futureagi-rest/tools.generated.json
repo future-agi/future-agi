@@ -1,0 +1,708 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://academy.creatio.com/docs/developer/integrations_and_api/",
+    "sha256": "f744e060913571120ed3ffaadc76ab638992ef3c6bf87814cc8d8edd1db20385"
+  },
+  "tools": [
+    {
+      "name": "list_bpm_opportunities",
+      "title": "List Creatio bpm opportunities",
+      "description": "Retrieve a paginated list of bpm opportunities from Creatio.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/0/odata/Opportunity"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bpm opportunities per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.creatio.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bpm_opportunity",
+      "title": "Get Creatio bpm opportunity",
+      "description": "Fetch full details for one Creatio bpm opportunity by opportunity_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/0/odata/Opportunity/{opportunity_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "opportunity_id": {
+            "type": "string",
+            "description": "Creatio bpm opportunity identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.creatio.com",
+        "required": [
+          "opportunity_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bpm_opportunity",
+      "title": "Create Creatio bpm opportunity",
+      "description": "Create a new bpm opportunity record in Creatio.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/0/odata/Opportunity"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Opportunity title"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Expected revenue"
+          },
+          "account_id": {
+            "type": "string",
+            "description": "Account GUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.creatio.com",
+        "required": [
+          "title"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_bpm_opportunity",
+      "title": "Update Creatio bpm opportunity",
+      "description": "Update fields on an existing Creatio bpm opportunity.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/0/odata/Opportunity/{opportunity_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "opportunity_id": {
+            "type": "string",
+            "description": "Creatio bpm opportunity identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Opportunity title"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Expected revenue"
+          },
+          "account_id": {
+            "type": "string",
+            "description": "Account GUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.creatio.com",
+        "required": [
+          "opportunity_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_bpm_opportunity",
+      "title": "Delete Creatio bpm opportunity",
+      "description": "Permanently delete a bpm opportunity from Creatio.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/0/odata/Opportunity/{opportunity_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "opportunity_id": {
+            "type": "string",
+            "description": "Creatio bpm opportunity identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.creatio.com",
+        "required": [
+          "opportunity_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_account_hierarchies",
+      "title": "List Creatio account hierarchies",
+      "description": "Retrieve a paginated list of account hierarchies from Creatio.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/0/odata/Account"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum account hierarchies per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.creatio.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_account_hierarchy",
+      "title": "Get Creatio account hierarchy",
+      "description": "Fetch full details for one Creatio account hierarchy by account_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/0/odata/Account/{account_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Creatio account hierarchy identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.creatio.com",
+        "required": [
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_account_hierarchy",
+      "title": "Create Creatio account hierarchy",
+      "description": "Create a new account hierarchy record in Creatio.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/0/odata/Account"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Account name"
+          },
+          "parent_id": {
+            "type": "string",
+            "description": "Parent account GUID"
+          },
+          "industry_id": {
+            "type": "string",
+            "description": "Industry GUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.creatio.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_account_hierarchy",
+      "title": "Update Creatio account hierarchy",
+      "description": "Update fields on an existing Creatio account hierarchy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/0/odata/Account/{account_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Creatio account hierarchy identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Account name"
+          },
+          "parent_id": {
+            "type": "string",
+            "description": "Parent account GUID"
+          },
+          "industry_id": {
+            "type": "string",
+            "description": "Industry GUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.creatio.com",
+        "required": [
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_creatio_orders",
+      "title": "List Creatio creatio orders",
+      "description": "Retrieve a paginated list of creatio orders from Creatio.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/0/odata/Order"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum creatio orders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.creatio.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_creatio_order",
+      "title": "Get Creatio creatio order",
+      "description": "Fetch full details for one Creatio creatio order by order_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/0/odata/Order/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Creatio creatio order identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.creatio.com",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_creatio_order",
+      "title": "Create Creatio creatio order",
+      "description": "Create a new creatio order record in Creatio.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/0/odata/Order"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "number": {
+            "type": "string",
+            "description": "Order reference"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Order total"
+          },
+          "account_id": {
+            "type": "string",
+            "description": "Customer account GUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.creatio.com",
+        "required": [
+          "number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_creatio_order",
+      "title": "Update Creatio creatio order",
+      "description": "Update fields on an existing Creatio creatio order.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/0/odata/Order/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Creatio creatio order identifier"
+          },
+          "number": {
+            "type": "string",
+            "description": "Order reference"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Order total"
+          },
+          "account_id": {
+            "type": "string",
+            "description": "Customer account GUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.creatio.com",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_creatio_leads",
+      "title": "List Creatio creatio leads",
+      "description": "Retrieve a paginated list of creatio leads from Creatio.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/0/odata/Lead"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum creatio leads per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.creatio.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_creatio_lead",
+      "title": "Get Creatio creatio lead",
+      "description": "Fetch full details for one Creatio creatio lead by lead_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/0/odata/Lead/{lead_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lead_id": {
+            "type": "string",
+            "description": "Creatio creatio lead identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.creatio.com",
+        "required": [
+          "lead_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_creatio_lead",
+      "title": "Create Creatio creatio lead",
+      "description": "Create a new creatio lead record in Creatio.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/0/odata/Lead"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lead_name": {
+            "type": "string",
+            "description": "Lead name"
+          },
+          "email": {
+            "type": "string",
+            "description": "Lead email"
+          },
+          "qualify_status_id": {
+            "type": "string",
+            "description": "Qualification status"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.creatio.com",
+        "required": [
+          "lead_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_creatio_lead",
+      "title": "Delete Creatio creatio lead",
+      "description": "Permanently delete a creatio lead from Creatio.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/0/odata/Lead/{lead_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lead_id": {
+            "type": "string",
+            "description": "Creatio creatio lead identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.creatio.com",
+        "required": [
+          "lead_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "launch_creatio_process",
+      "title": "Launch Creatio business process",
+      "description": "Trigger a Creatio BPM workflow process with input parameters.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/0/odata/ProcessEngineService/RunProcess"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "process_name": {
+            "type": "string",
+            "description": "Process schema name"
+          },
+          "parameters": {
+            "type": "object",
+            "description": "Input parameter map"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.creatio.com",
+        "required": [
+          "process_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "query_creatio_odata",
+      "title": "Query Creatio OData entity",
+      "description": "Execute a filtered OData read query across Creatio CRM entities.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/0/odata/{entity_set}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entity_set": {
+            "type": "string",
+            "description": "OData entity set name"
+          },
+          "filter": {
+            "type": "string",
+            "description": "OData $filter expression"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.creatio.com",
+        "required": [
+          "entity_set"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "fusionauth"
+version: "1.0.0"
+name: "FusionAuth"
+description: "Self-hostable and cloud customer identity server with OAuth2, SAML, and multi-tenant isolation."
+vendor:
+  name: "FusionAuth"
+  domains:
+    - "fusionauth.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "ciam"
+  - "iam"
+  - "oauth"
+tags:
+  - "fusionauth"
+  - "jwt"
+  - "registrations"
+  - "tenants"
+docsUrl: "https://fusionauth.io/docs/apis/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://fusionauth.io/docs/apis/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

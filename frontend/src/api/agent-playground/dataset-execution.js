@@ -5,7 +5,10 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
-import { EXECUTION_STATUS } from "src/sections/agent-playground/utils/workflowExecution";
+import {
+  EXECUTION_STATUS,
+  isRefusedRead,
+} from "src/sections/agent-playground/utils/workflowExecution";
 
 /**
  * Hook for fetching the dataset linked to a graph.
@@ -104,7 +107,8 @@ export const useGetNodeExecutionDetail = (
 
 /**
  * Hook for polling execution detail until completion.
- * Polls every 2s while status is "running", stops on "success" or "error".
+ * Polls every 2s while status is "running", stops on "success" or "error",
+ * and on a refused read (access denied, run gone), which is not retried.
  * @param {string} graphId
  * @param {string} executionId
  * @param {object} options - Additional react-query options
@@ -119,7 +123,10 @@ export const useGetExecutionDetail = (graphId, executionId, options = {}) =>
       ),
     select: (res) => res.data?.result,
     enabled: !!graphId && !!executionId,
+    retry: (failureCount, error) => failureCount < 1 && !isRefusedRead(error),
     refetchInterval: ({ state }) => {
+      // A refused read keeps the last data, whose status may still be live.
+      if (isRefusedRead(state?.error)) return false;
       const status = state?.data?.data?.result?.status?.toLowerCase?.();
       // Stop polling only on terminal statuses
       if (

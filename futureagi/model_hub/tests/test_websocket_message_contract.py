@@ -1,6 +1,7 @@
 """Exercise worker payloads through validation, routing and socket delivery."""
 
 import asyncio
+import errno
 import json
 import time
 from types import SimpleNamespace
@@ -14,10 +15,12 @@ from channels.layers import get_channel_layer
 from django.test import override_settings
 from rest_framework.test import APIRequestFactory, force_authenticate
 from structlog.testing import capture_logs
+from uvicorn.protocols.utils import ClientDisconnected
 
 from accounts.models import Organization, OrgApiKey, User
 from model_hub.utils import call_websocket
 from sockets.consumer import DataConsumer
+from tfc.middleware.jwt_auth import JWTAuthMiddleware
 from tfc.utils.websocket_relay_auth import (
     RELAY_SIGNATURE_HEADER,
     RELAY_TIMESTAMP_HEADER,
@@ -352,13 +355,304 @@ def test_broadcast_uuid_is_application_data_not_a_subscription():
     consumer.send_json.assert_awaited_once_with(message)
 
 
-def synthetic_listener():
+def relay_on_socket(state, data, delivered):
+    async def inner(scope, receive, send):
+        assert (await receive())["type"] == "websocket.connect"
+        if state != "unaccepted":
+            await send({"type": "websocket.accept"})
+        if state == "disconnected":
+            assert (await receive())["type"] == "websocket.disconnect"
+        elif state == "closed":
+            await send({"type": "websocket.close"})
+
+        async def deliver():
+            consumer = synthetic_listener(transport=send)
+            with capture_logs() as records:
+                await consumer.send_data(
+                    {"target": {"kind": "organization", "id": ORG}, "data": data}
+                )
+            delivered(records)
+
+        if state == "receiving":
+            await asyncio.gather(receive(), deliver())
+        else:
+            await deliver()
+
+    return authenticated_socket(inner)
+
+
+def authenticated_socket(inner):
+    app = JWTAuthMiddleware(inner)
+    app.get_user_from_token = AsyncMock(return_value=(object(), None, None))
+    # Transport tests use synthetic authentication, including the DB-backed
+    # support-session lookup. Real bearer classification is tested separately.
+    app.is_support_bearer = AsyncMock(return_value=False)
+    return app
+
+
+@pytest.mark.parametrize(
+    "state,failure,data,level",
+    [
+        ("disconnected", RuntimeError(), {}, "warning"),
+        ("closed", RuntimeError(), {}, "warning"),
+        ("open", RuntimeError(), {}, "error"),
+        ("open", ClientDisconnected(), {}, "warning"),
+        ("open", BrokenPipeError(), {}, "warning"),
+        ("open", ConnectionResetError(), {}, "warning"),
+        ("open", OSError(), {}, "error"),
+        ("closed", OSError(errno.ENOBUFS, "buffer full"), {}, "error"),
+        ("closed", TimeoutError(), {}, "error"),
+        ("disconnected", RuntimeError("invalid frame"), {}, "error"),
+        pytest.param(
+            "open",
+            RuntimeError("ASGI flow error: Transport not initialized or closed"),
+            {},
+            "warning",
+            id="accepted-transport-closed",
+        ),
+        pytest.param(
+            "open",
+            RuntimeError("ASGI flow error: Transport closed"),
+            {},
+            "warning",
+            id="accepted-granian-transport-closed",
+        ),
+        pytest.param(
+            "unaccepted",
+            RuntimeError("ASGI flow error: Transport closed"),
+            {},
+            "error",
+            id="unaccepted-granian-transport-closed",
+        ),
+        pytest.param(
+            "unaccepted",
+            RuntimeError("ASGI flow error: Transport not initialized or closed"),
+            {},
+            "error",
+            id="transport-not-initialized",
+        ),
+        pytest.param(
+            "open",
+            RuntimeError(
+                "Unexpected ASGI message 'websocket.send', after sending "
+                "'websocket.close' or response already completed."
+            ),
+            {},
+            "warning",
+            id="transport-reports-close",
+        ),
+        pytest.param(
+            "closed",
+            RuntimeError(
+                "Unexpected ASGI message 'websocket.send', after sending "
+                "'websocket.close'."
+            ),
+            {},
+            "warning",
+            id="send-after-close-frame",
+        ),
+        pytest.param("disconnected", None, object(), "error", id="encoding"),
+    ],
+)
+def test_send_data_classifies_send_failure(state, failure, data, level):
+    async def send(message):
+        if message["type"] == "websocket.send" and failure is not None:
+            raise failure
+
+    receive = AsyncMock(
+        side_effect=[{"type": "websocket.connect"}, {"type": "websocket.disconnect"}]
+    )
+    records = []
+    app = relay_on_socket(state, data, records.extend)
+    scope = {"path": "/ws/connect/", "subprotocols": ["fi.auth.v1", "bearer.synthetic"]}
+    asyncio.run(app(scope, receive, send))
+    assert receive.await_count == (2 if state == "disconnected" else 1)
+    assert [record["log_level"] for record in records] == [level]
+    if level == "warning":
+        assert records[0]["event"] == "websocket_send_after_close"
+        assert not records[0].get("exc_info")
+    else:
+        assert records[0]["event"] == "websocket_send_failed"
+        assert records[0]["exc_info"] is True
+
+
+@pytest.mark.parametrize(
+    "next_frame,failure",
+    [
+        ("websocket.receive", RuntimeError("write failed")),
+        ("websocket.disconnect", OSError(errno.ENOBUFS, "buffer full")),
+    ],
+    ids=["pending-data", "disconnect-after-enobufs"],
+)
+def test_send_data_preserves_pending_read_on_transport_error(next_frame, failure):
+    async def run():
+        read_started = asyncio.Event()
+        release_read = asyncio.Event()
+        received = []
+        records = []
+
+        async def receive():
+            if not received:
+                received.append("websocket.connect")
+            else:
+                read_started.set()
+                await release_read.wait()
+                received.append(next_frame)
+            return {"type": received[-1]}
+
+        async def send(message):
+            if message["type"] == "websocket.send":
+                await read_started.wait()
+                if next_frame == "websocket.disconnect":
+                    asyncio.get_running_loop().call_soon(release_read.set)
+                raise failure
+
+        def delivered(events):
+            records.extend(events)
+            if next_frame == "websocket.receive":
+                release_read.set()
+
+        app = relay_on_socket("receiving", {}, delivered)
+        scope = {
+            "path": "/ws/connect/",
+            "subprotocols": ["fi.auth.v1", "bearer.synthetic"],
+        }
+        async with asyncio.timeout(5):
+            await app(scope, receive, send)
+        assert received == ["websocket.connect", next_frame]
+        assert [record["event"] for record in records] == ["websocket_send_failed"]
+        assert records[0]["log_level"] == "error"
+        assert records[0]["exc_info"] is True
+
+    asyncio.run(run())
+
+
+def test_non_relay_frame_preserves_transport_exception():
+    failure = ClientDisconnected("peer closed")
+    caught = []
+
+    async def inner(scope, receive, send):
+        assert (await receive())["type"] == "websocket.connect"
+        await send({"type": "websocket.accept"})
+        assert (await receive())["type"] == "websocket.disconnect"
+        with pytest.raises(ClientDisconnected) as error:
+            await send({"type": "websocket.send", "text": "reply"})
+        caught.append(error.value)
+
+    async def send(message):
+        if message["type"] == "websocket.send":
+            raise failure
+
+    scope = {
+        "path": "/ws/prompt-stream/",
+        "subprotocols": ["fi.auth.v1", "bearer.synthetic"],
+    }
+    receive = AsyncMock(
+        side_effect=[{"type": "websocket.connect"}, {"type": "websocket.disconnect"}]
+    )
+    asyncio.run(authenticated_socket(inner)(scope, receive, send))
+    assert caught == [failure]
+
+
+@pytest.mark.parametrize("inbound_frame", [False, True], ids=["disconnect", "data"])
+def test_send_data_after_granian_peer_disconnect(tmp_path, inbound_frame):
+    from granian.constants import Interfaces
+    from granian.server.embed import Server
+    from websockets.asyncio.client import unix_connect
+
+    async def run():
+        delivered = asyncio.get_running_loop().create_future()
+        relay = relay_on_socket("receiving", {}, delivered.set_result)
+        writing = asyncio.Event()
+        data_received = asyncio.Event()
+        peer_closed = asyncio.Event()
+        write_finished = asyncio.Event()
+        failures = []
+
+        async def app(scope, receive, send):
+            async def receive_frame():
+                message = await receive()
+                if message["type"] == "websocket.receive":
+                    data_received.set()
+                elif message["type"] == "websocket.disconnect":
+                    peer_closed.set()
+                    await write_finished.wait()
+                return message
+
+            async def send_frame(message):
+                if message["type"] == "websocket.send":
+                    writing.set()
+                    await peer_closed.wait()
+                    try:
+                        await send(message)
+                    except (RuntimeError, OSError) as exc:
+                        failures.append(repr(exc))
+                        raise
+                    finally:
+                        write_finished.set()
+                else:
+                    await send(message)
+
+            await relay(scope, receive_frame, send_frame)
+
+        path = tmp_path / "relay.sock"
+        # Keep the embedded server from replacing the test process's log handlers.
+        with patch("granian.server.common.configure_logging"):
+            server = Server(app, uds=path, interface=Interfaces.ASGINL)
+        started = asyncio.Event()
+        server.on_startup(started.set)
+        task = asyncio.create_task(server.serve())
+
+        async def connect():
+            # The startup hook can run before the socket accepts connections,
+            # so a refused or missing socket is retried within the timeout.
+            while True:
+                try:
+                    return await unix_connect(
+                        str(path),
+                        uri="ws://localhost/ws/connect/",
+                        subprotocols=["fi.auth.v1", "bearer.synthetic"],
+                    )
+                except (ConnectionRefusedError, FileNotFoundError):
+                    await asyncio.sleep(0.05)
+
+        try:
+            async with asyncio.timeout(10):
+                await started.wait()
+                async with await connect() as client:
+                    await writing.wait()
+                    if inbound_frame:
+                        # The only outstanding read gets data, not the disconnect.
+                        await client.send("ping")
+                        await data_received.wait()
+                        client.transport.abort()
+                        await client.wait_closed()
+                        peer_closed.set()
+                    else:
+                        await client.close()
+                return await delivered, failures
+        finally:
+            server.stop()
+            await asyncio.wait_for(task, timeout=10)
+
+    records, failures = asyncio.run(run())
+    assert len(failures) == 1
+    assert len(records) == 1, failures
+    assert records[0]["event"] == "websocket_send_after_close", failures
+    assert records[0]["log_level"] == "warning"
+    assert not records[0].get("exc_info")
+
+
+def synthetic_listener(*, transport=None):
     consumer = DataConsumer()
     consumer.organization_id = ORG
     consumer._guard = AsyncMock()
     consumer._membership = AsyncMock()
     consumer._pending_subscription_frames = []
-    consumer.send_json = AsyncMock()
+    if transport is None:
+        consumer.send_json = AsyncMock()
+    else:
+        consumer.base_send = transport
     return consumer
 
 

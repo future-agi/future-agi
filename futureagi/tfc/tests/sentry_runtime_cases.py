@@ -38,7 +38,7 @@ from tfc.tests.sentry_capture import MemoryWire
 
 
 @contextmanager
-def capture(monkeypatch, component):
+def capture(monkeypatch, component, *, profile_rate=0.0):
     wire = MemoryWire()
     real_init = sentry_sdk.init
     global_scope = sentry_sdk.get_global_scope()
@@ -53,7 +53,7 @@ def capture(monkeypatch, component):
     )
     monkeypatch.setattr(sentry, "SENTRY_ENABLED", True)
     monkeypatch.setattr(sentry, "TRACES_SAMPLE_RATE", 1.0)
-    monkeypatch.setattr(sentry, "PROFILES_SAMPLE_RATE", 0.0)
+    monkeypatch.setattr(sentry, "PROFILES_SAMPLE_RATE", profile_rate)
     monkeypatch.setattr(sentry, "_initialized_components", set())
     with sentry_sdk.isolation_scope() as scope, sentry_sdk.new_scope():
         scope.clear_breadcrumbs()
@@ -137,16 +137,9 @@ def test_registered_activity(monkeypatch):
     [task_log] = [
         e for e in events if e.get("logger") == "tracer.utils.trace_ingestion"
     ]
-    assert any(
-        error["type"] == "ValueError"
-        and any(
-            f.get("module") == "tracer.utils.trace_ingestion"
-            and f.get("function") == "bulk_create_observation_span_task"
-            and f.get("lineno", 0) > 0
-            for f in error["stacktrace"]["frames"]
-        )
-        for error in task_log["exception"]["values"]
-    )
+    assert task_log["level"] == "error"
+    assert "exception" not in task_log
+    assert task_log["logentry"] == {"message": "Structured log"}
     assert any(
         error["type"] == "RuntimeError"
         and error["value"] == sentry._REDACTED
@@ -372,6 +365,173 @@ def test_request_span_overflow(monkeypatch):
     assert kept[trace["span_id"]]["op"] == "qa.lookup"
 
 
+@override_settings(
+    ROOT_URLCONF=__name__, ALLOWED_HOSTS=["testserver"], MIDDLEWARE=[], DEBUG=False
+)
+def test_feed_wsgi(monkeypatch):
+    from itertools import count
+    from unittest.mock import MagicMock
+
+    from django.core.handlers.wsgi import WSGIHandler
+    from django.test import RequestFactory
+    from django.urls import clear_url_caches
+    from sentry_sdk.consts import VERSION
+
+    from tfc.logging import feed_stages as feed
+    from tracer.queries import feed as queries
+    from tracer.views.feed import list_view
+
+    assert VERSION == "2.49.0", "exercise the backend lock, not the legacy test pin"
+    monkeypatch.setattr(
+        sys.modules[__name__],
+        "urlpatterns",
+        [path("tracer/feed/issues/", list_view.FeedListView.as_view())],
+    )
+    clear_url_caches()
+    monkeypatch.setattr(list_view.FeedListView, "authentication_classes", ())
+    monkeypatch.setattr(list_view.FeedListView, "permission_classes", ())
+    monkeypatch.setattr(list_view.FeedListView, "throttle_classes", ())
+    monkeypatch.setattr("tfc.ee_gating.check_ee_feature", lambda *a, **kw: None)
+    # No external stores. Keep the page, shared-member/enrichment split, row
+    # builder, serializers, response validation and DRF dispatch in the path.
+    page = MagicMock()
+    page.count.return_value = 1
+    page.order_by.return_value = page
+    page.__getitem__.return_value = [
+        queries.TraceErrorGroup(cluster_id="wire-fixture", issue_group="Example")
+    ]
+    monkeypatch.setattr(queries, "_base_qs", lambda _: page)
+    monkeypatch.setattr(queries, "_fetch_trends_batch", lambda _: {})
+    monkeypatch.setattr(queries, "_cluster_member_keys", lambda _: [])
+    monkeypatch.setattr(queries, "_fetch_latest_trace_id_batch", lambda _: {})
+    monkeypatch.setattr(queries, "voice_project_ids", lambda _: set())
+    monkeypatch.setenv("FUTURE_AGI_ANALYTICS", "true")
+    monkeypatch.setenv("FUTURE_AGI_TELEMETRY_DISABLED", "false")
+    monkeypatch.setattr(feed, "monotonic_ns", count(step=1_000_000).__next__)
+    expected = {
+        **dict.fromkeys(feed.FULL, 1),
+        feed.COUNT: 6,
+        feed.PAGE: 1,
+        feed.MEMBERS: 0,
+        feed.OUTCOME: "ok",
+    }
+
+    attempts = 1
+    diagnostics = []
+
+    def resolve(request, project):
+        root = sentry_sdk.get_current_scope().transaction
+        forced = os.environ["SENTRY_FEED_ISSUES_STAGE_TIMING"] == "true"
+        assert sentry_sdk.get_isolation_scope().profile.sampled is (not forced)
+        root.set_data("thread.name", "fixture-thread")
+        root.set_data("profile_id", "fixture-profile")
+        for i in range(attempts):
+            with sentry_sdk.start_span(op=f"qa.sibling.{i}") as span:
+                if i == min(attempts - 1, 115):
+                    for key, value in expected.items():
+                        span.set_data(key, value)
+                    diagnostics.append(sentry_sdk.capture_message("sibling diagnostic"))
+        return ["fixture"]
+
+    monkeypatch.setattr(list_view, "resolve_requested_project_ids", resolve)
+    # Observe, but do not replace, either SDK projection or inject any fields
+    # between them. Record structure before the app's first-128 cap as well.
+    passes = []
+    scrub = sentry._scrub_trace_and_tags
+
+    def shape(spans, root):
+        indices = {s["span_id"]: i for i, s in enumerate(spans)}
+        indices[root["span_id"]] = -1
+        assert all(s["trace_id"] == root["trace_id"] for s in spans)
+        return [(s["op"], indices[s["parent_span_id"]]) for s in spans]
+
+    def observe(event, *, feed_pass=None):
+        if event.get("type") == "transaction":
+            root = event["contexts"]["trace"]
+            before = shape(event["spans"], root)
+            method = event.get("request", {}).get("method", "absent")
+            scrub(event, feed_pass=feed_pass)
+            passes.append(
+                (
+                    feed_pass,
+                    method,
+                    before,
+                    dict(event["contexts"]["trace"].get("data", {})),
+                    event.get("_dropped_spans", 0),
+                )
+            )
+        else:
+            scrub(event, feed_pass=feed_pass)
+
+    monkeypatch.setattr(sentry, "_scrub_trace_and_tags", observe)
+    with capture(monkeypatch, "django", profile_rate=1.0) as wire:
+        handler = WSGIHandler()
+
+        def fetch(enabled):
+            passes.clear()
+            wire.items.clear()
+            monkeypatch.setenv(
+                "SENTRY_FEED_ISSUES_STAGE_TIMING", "true" if enabled else "false"
+            )
+            environ = (
+                RequestFactory().get(feed.ROUTE, HTTP_ACCEPT="application/json").environ
+            )
+            iterable = handler(environ, lambda status, headers: None)
+            try:
+                assert b'"total":1' in b"".join(iterable).replace(b" ", b"")
+            finally:
+                iterable.close()
+            [txn] = [b for _, kind, b in wire.items if kind == "transaction"]
+            [event_id] = diagnostics
+            diagnostics.clear()
+            [issue] = [
+                b
+                for _, kind, b in wire.items
+                if kind == "event" and b["event_id"] == event_id
+            ]
+            root = txn["contexts"]["trace"]
+            assert (
+                txn["transaction"] == feed.ROUTE and txn["request"]["method"] == "GET"
+            )
+            # The response status the WSGI integration records stays on the
+            # root; the feed's stage fields join it only when enabled.
+            status = {"http.response.status_code": 200}
+            assert root.get("data", {}) == (
+                {**expected, **status} if enabled else status
+            )
+            early, final = passes
+            assert early[:2] == ("early", "absent") and final[:2] == ("final", "GET")
+            assert early[3] == final[3] == root.get("data", {})
+            assert shape(txn["spans"], root) == early[2][:128]
+            assert not any(s.get("data") for s in txn["spans"])
+            trace = issue["contexts"]["trace"]
+            assert not trace.get("data") and trace["trace_id"] == root["trace_id"]
+            [linked] = [s for s in txn["spans"] if s["span_id"] == trace["span_id"]]
+            assert linked["op"] == f"qa.sibling.{min(attempts - 1, 115)}"
+            if enabled:
+                assert all(kind != "profile" for _, kind, _ in wire.items)
+            return early[2], early[4]
+
+        baseline, dropped = fetch(False)
+        framework = len(baseline) - 1
+        assert framework > 0 and dropped == 0
+        for total in (127, 128, 129, 999, 1000, 1001):
+            attempts = total - framework
+            off = fetch(False)
+            on = fetch(True)
+            assert on == off
+            recorded, dropped = on
+            assert (
+                len(recorded) == min(total, 1000) and len(recorded) + dropped == total
+            )
+
+        # Unlike the matched-rate comparisons, this request cannot produce a
+        # transaction at all without the exact WSGI sampling override.
+        monkeypatch.setattr(sentry, "TRACES_SAMPLE_RATE", 0.0)
+        attempts = 1
+        fetch(True)
+
+
 def test_preformatted_validation_error(monkeypatch, tmp_path):
     from pydantic import BaseModel, ValidationError
 
@@ -562,6 +722,41 @@ def assert_local_error(pipeline, logger_name, marker, **expected):
 
 
 @pytest.mark.parametrize("pipeline", ["django", "local", "production"])
+def test_provider_event_groups(monkeypatch, pipeline):
+    name = "tracer.utils.observability_provider"
+    marker = uuid4().hex
+    fetch = "provider_log_fetch_failed"
+    rejected = "provider_manual_run_rejected"
+    with provider_capture(monkeypatch, pipeline) as wire:
+        logger = structlog.get_logger(name)
+        for event, status in ((fetch, 502), (rejected, 400), (fetch, 503)):
+            logger.error(event, status_code=status, provider_id=marker, detail=marker)
+        logger.error(marker, status_code=marker, count=2)
+        with sentry_sdk.new_scope() as scope:
+            scope.fingerprint = ["explicit-group"]
+            logger.error(fetch)
+
+    first, other, repeat, unknown, explicit = [
+        body
+        for _, kind, body in wire.items
+        if kind == "event" and body.get("logger") == name
+    ]
+    for item, title, code in (
+        (first, fetch, 502),
+        (other, rejected, 400),
+        (repeat, fetch, 503),
+    ):
+        assert item["logentry"] == {"message": title}
+        assert item["fingerprint"] == ["structured-log", title]
+        assert item["extra"] == {"status_code": code}
+    assert unknown["logentry"] == {"message": "Structured log"}
+    assert unknown["extra"] == {"count": 2}
+    assert "fingerprint" not in unknown
+    assert explicit["fingerprint"] == ["explicit-group"]
+    assert all(marker.encode() not in packet for packet in wire.raw)
+
+
+@pytest.mark.parametrize("pipeline", ["django", "local", "production"])
 @override_settings(USAGE_EVENTS_ENABLED=False)
 def test_structured_provider_log(monkeypatch, pipeline):
     marker, unknown_name = uuid4().hex, uuid4().hex
@@ -609,17 +804,39 @@ def test_structured_provider_log(monkeypatch, pipeline):
             task_queue="tasks_l",
         )
         assert result == {"status": "completed", "result": False}
-        # Reload so an unsaved outer failure reason cannot mask the inner saved one.
+        # Reload: the stored row, as the fenced writes left it. The send's own
+        # failure write stores its reason; the conversation's later one keeps
+        # a FAILED call as it is.
         call.refresh_from_db()
         assert call.call_metadata["chat_provider"] == "vapi"
         assert call.call_metadata["chat_session_id"] == "example"
         assert call.status == call.CallStatus.FAILED
-        assert call.ended_reason == (
-            "Error sending message to chat: Chat session not found: Session not found"
-        )
-        call.save.assert_called_with(
-            update_fields=["status", "ended_reason", "ended_at"]
-        )
+        assert call.ended_reason == "Chat session not found: Session not found"
+        assert call.ended_at is not None
+        # initiate_chat's start is one UPDATE fenced on the attempt's claim,
+        # never a plain save of the call.
+        call.save.assert_not_called()
+        [start] = [u for u in call.row_updates if "call_metadata" in u.fields]
+        assert start.lookups == {"id", "started_at", "status__in", "completed_at"}
+        assert start.fields == {
+            "assistant_id",
+            "call_metadata",
+            "status",
+            "started_at",
+            "simulation_call_type",
+            "ended_reason",
+            "ended_at",
+        }
+        assert start.rows == 1
+        # The send's failure is the one fenced UPDATE that lands after it; the
+        # conversation's later failure write misses on the FAILED row.
+        landed_failures = [
+            u
+            for u in call.row_updates
+            if u.fields == {"status", "ended_reason", "ended_at"} and u.rows
+        ]
+        assert len(landed_failures) == 1
+        assert "started_at" in landed_failures[0].lookups
         structlog.get_logger(VapiService.__module__).error(
             unknown_name, status_code=unknown_name, count=2
         )
@@ -656,6 +873,58 @@ def test_structured_provider_log(monkeypatch, pipeline):
     assert any(b.get("message") == "next diagnostic" for b in events)
     for value in (marker, unknown_name):
         assert all(value.encode() not in packet for packet in wire.raw)
+
+
+def test_retell_poll_alerts(monkeypatch):
+    stale, waiting, failing = uuid4(), uuid4(), uuid4()
+    marker = uuid4().hex
+    with provider_capture(monkeypatch, "production") as wire:
+        from tracer.utils import observability_provider as op
+
+        now = op.timezone.now()
+        created = now - timedelta(days=8)
+        op._log_watermark_age(uuid4(), now, now, created, None)
+        op._log_watermark_age(stale, now, now - timedelta(days=7), created, None)
+        provider = SimpleNamespace(
+            id=waiting,
+            poll_state={
+                "retell": {
+                    "backoff_until": (now + timedelta(hours=1)).isoformat(),
+                    "total_page_failures": op.RETELL_MAX_FAILED_RUNS,
+                }
+            },
+        )
+        with structlog.contextvars.bound_contextvars(detail=marker):
+            op._poll_retell_provider(provider)
+            op._log_incomplete(failing, [0, 0, 1, 0, 0, 0], op.RETELL_MAX_FAILED_RUNS)
+
+    expected = {
+        "retell_watermark_stale": stale,
+        "retell_poll_backoff": waiting,
+        "retell_store_incomplete": failing,
+    }
+    alerts = [
+        body
+        for _, kind, body in wire.items
+        if kind == "event" and body.get("logger") == op.__name__
+    ]
+    assert [alert["logentry"] for alert in alerts] == [
+        {"message": title} for title in expected
+    ]
+    for alert, (title, pid) in zip(alerts, expected.items(), strict=True):
+        assert alert["level"] == "error"
+        assert not alert.get("extra")
+        local_fields = {} if pid == stale else {"detail": marker}
+        assert_local_error(
+            "production",
+            op.__name__,
+            str(pid),
+            event=title,
+            provider_id=str(pid),
+            **local_fields,
+        )
+    for value in (marker, stale, waiting, failing):
+        assert all(str(value).encode() not in packet for packet in wire.raw)
 
 
 @pytest.mark.parametrize("pipeline", ["django", "local", "production"])

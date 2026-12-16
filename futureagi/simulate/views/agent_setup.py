@@ -9,6 +9,7 @@ from simulate.serializers.response.agent_setup import StoredAgentResponseSeriali
 from simulate.services.agent_setup import stored_agent_answer
 from tfc.utils.api_errors import build_error_envelope
 from tfc.utils.api_serializers import ApiErrorWithDetailsResponseSerializer
+from tfc.utils.base_viewset import limit_without_workspace
 
 
 def _not_found(message):
@@ -29,7 +30,8 @@ class StoredAgentView(APIView):
         },
     )
     def get(self, request, agent_id, version_id, *args, **kwargs):
-        agent = AgentDefinition.objects.filter(
+        agents = limit_without_workspace(AgentDefinition.objects.all(), request)
+        agent = agents.filter(
             id=agent_id,
             organization=getattr(request, "organization", None)
             or request.user.organization,

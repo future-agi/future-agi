@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "cosmic-cms"
+version: "1.0.0"
+name: "Cosmic"
+description: "Headless CMS and content API managing buckets, structured objects, metafields, and media."
+vendor:
+  name: "Cosmic"
+  domains:
+    - "cosmicjs.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "headless-cms"
+  - "content-api"
+  - "cms"
+tags:
+  - "buckets"
+  - "objects"
+  - "media"
+  - "headless-cms"
+docsUrl: "https://www.cosmicjs.com/docs/api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.cosmicjs.com/docs/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

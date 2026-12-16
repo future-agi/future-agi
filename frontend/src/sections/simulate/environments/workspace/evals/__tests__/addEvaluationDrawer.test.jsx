@@ -182,6 +182,12 @@ describe("AddEvaluationDrawer — Evaluations tab", () => {
     expect(picker.props.hideCompositeCreate).toBe(true);
   });
 
+  it("starts a new eval with each hosted call's context ticked", async () => {
+    render(<AddEvaluationDrawer open env={ENV} onClose={vi.fn()} />);
+    await screen.findByTestId("eval-picker");
+    expect(picker.props.defaultContextOptions).toEqual(["call_context"]);
+  });
+
   it("offers the chat fields to a chat environment", async () => {
     getHarnessEnvironment.mockResolvedValue(detail({ agentType: "chat" }));
     render(<AddEvaluationDrawer open env={ENV} onClose={vi.fn()} />);
@@ -332,7 +338,7 @@ describe("AddEvaluationDrawer — inside a run", () => {
     );
     await waitFor(() =>
       expect(enqueueSnackbar).toHaveBeenCalledWith(
-        expect.stringContaining("Reload this run to see the new verdicts."),
+        expect.stringContaining("This run updates when grading finishes."),
         { variant: "success" },
       ),
     );
@@ -661,6 +667,8 @@ describe("AddEvaluationDrawer — editing an eval", () => {
     expect(picker.props.addedEvals).toBeFalsy();
     expect(picker.props.addedEvalAction).toBeFalsy();
     expect(picker.props.requireInputs).toBe(true);
+    // An edited eval keeps the data injection it was saved with.
+    expect(picker.props.defaultContextOptions).toBeNull();
   });
 
   it("saves through the environment's edit, without the locked name or the template, and hands back the updated eval", async () => {

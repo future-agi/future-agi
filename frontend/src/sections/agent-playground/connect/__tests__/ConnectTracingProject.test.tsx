@@ -11,6 +11,7 @@ import ConnectTracingProjectLine, {
   HostedObservabilityRow,
 } from "../ConnectTracingProjectLine";
 import PlatformConnectFlow from "../PlatformConnectFlow";
+import { tracingProjectRequestFields } from "../../connected/detail/autoTracerCatalog";
 
 const mockPost = vi.fn();
 const mockPut = vi.fn();
@@ -19,12 +20,12 @@ const mockNavigate = vi.fn();
 const mockProjects = vi.hoisted(() => ({ current: [] as unknown[] }));
 
 vi.mock("react-router-dom", async (importOriginal) => {
-  const actual = await importOriginal();
+  const actual = await importOriginal<typeof import("react-router-dom")>();
   return { ...actual, useNavigate: () => mockNavigate };
 });
 
 vi.mock("src/utils/axios", async (importOriginal) => {
-  const actual = await importOriginal();
+  const actual = await importOriginal<typeof import("src/utils/axios")>();
   return {
     ...actual,
     default: {
@@ -102,6 +103,39 @@ describe("ConnectTracingProjectLine", () => {
     );
   });
 
+  it("offers no tracing project and sends no project fields for it", () => {
+    const onChange = vi.fn();
+    const view = withQuery(
+      <ConnectTracingProjectLine
+        agentName="Support Bot"
+        value={{ mode: "create", projectName: "" }}
+        onChange={onChange}
+      />,
+    );
+
+    const line = screen.getByTestId("connect-tracing-project-line");
+    fireEvent.click(within(line).getByRole("button", { name: "Change" }));
+    fireEvent.click(screen.getByRole("radio", { name: /No tracing project/ }));
+    expect(onChange).toHaveBeenCalledWith(
+      expect.objectContaining({ mode: "none" }),
+    );
+
+    view.rerender(
+      <QueryClientProvider client={new QueryClient()}>
+        <ConnectTracingProjectLine
+          agentName="Support Bot"
+          value={{ mode: "none" }}
+          onChange={onChange}
+        />
+      </QueryClientProvider>,
+    );
+    expect(
+      screen.getByTestId("connect-tracing-project-line"),
+    ).toHaveTextContent("None. You can link one later from the agent's page.");
+    expect(screen.queryByLabelText("New tracing project name")).toBeNull();
+    expect(tracingProjectRequestFields({ mode: "none" })).toEqual({});
+  });
+
   it("uses prefillProjectId prefill from Flow D ?projectId=", () => {
     const onChange = vi.fn();
     withQuery(
@@ -121,6 +155,101 @@ describe("ConnectTracingProjectLine", () => {
     const line = screen.getByTestId("connect-tracing-project-line");
     expect(line).toHaveTextContent("existing-free");
     expect(line).toHaveTextContent("pre-selected for this connection");
+  });
+
+  it("explains tracing accurately when code already uses traceAI or OpenTelemetry", () => {
+    const onChange = vi.fn();
+    const view = withQuery(
+      <ConnectTracingProjectLine
+        agentName="Recruiting Screener"
+        agentKind="code"
+        instrumentation="traceai"
+        value={{ mode: "create", projectName: "" }}
+        onChange={onChange}
+      />,
+    );
+
+    const line = screen.getByTestId("connect-tracing-project-line");
+    expect(line).toHaveTextContent(
+      "Its code already uses traceAI. Pick the project it sends to, or create a new one, recruiting-screener.",
+    );
+    expect(line).not.toHaveTextContent("Traces go to a new project");
+    expect(line).not.toHaveTextContent("Its code doesn't send traces yet");
+
+    view.rerender(
+      <QueryClientProvider client={new QueryClient()}>
+        <ConnectTracingProjectLine
+          agentName="Recruiting Screener"
+          agentKind="code"
+          instrumentation="opentelemetry"
+          value={{ mode: "create", projectName: "" }}
+          onChange={onChange}
+        />
+      </QueryClientProvider>,
+    );
+    expect(line).toHaveTextContent(
+      "Its code uses OpenTelemetry. To see its traces here, send them to recruiting-screener, or pick an existing project.",
+    );
+    expect(line).not.toHaveTextContent("Traces go to a new project");
+    expect(line).not.toHaveTextContent("Its code doesn't send traces yet");
+
+    view.rerender(
+      <QueryClientProvider client={new QueryClient()}>
+        <ConnectTracingProjectLine
+          agentName=""
+          agentKind="code"
+          instrumentation="traceai"
+          value={{ mode: "create", projectName: "" }}
+          onChange={onChange}
+        />
+      </QueryClientProvider>,
+    );
+    expect(line).toHaveTextContent(
+      "Its code already uses traceAI. Pick the project it sends to, or create a new project named after the agent.",
+    );
+
+    view.rerender(
+      <QueryClientProvider client={new QueryClient()}>
+        <ConnectTracingProjectLine
+          agentName=""
+          agentKind="code"
+          instrumentation="opentelemetry"
+          value={{ mode: "create", projectName: "" }}
+          onChange={onChange}
+        />
+      </QueryClientProvider>,
+    );
+    expect(line).toHaveTextContent(
+      "Its code uses OpenTelemetry. To see its traces here, send them to a new project named after the agent, or pick an existing project.",
+    );
+
+    view.rerender(
+      <QueryClientProvider client={new QueryClient()}>
+        <ConnectTracingProjectLine
+          agentName="Recruiting Screener"
+          agentKind="livekit"
+          instrumentation="traceai"
+          value={{ mode: "create", projectName: "" }}
+          onChange={onChange}
+        />
+      </QueryClientProvider>,
+    );
+    expect(line).toHaveTextContent(
+      "Traces go to a new project, recruiting-screener, or pick an existing project.",
+    );
+
+    view.rerender(
+      <QueryClientProvider client={new QueryClient()}>
+        <ConnectTracingProjectLine
+          agentName="Recruiting Screener"
+          agentKind="code"
+          instrumentation="none"
+          value={{ mode: "create", projectName: "" }}
+          onChange={onChange}
+        />
+      </QueryClientProvider>,
+    );
+    expect(line).toHaveTextContent("Its code doesn't send traces yet");
   });
 });
 
@@ -203,6 +332,42 @@ describe("HostedObservabilityRow & PlatformConnectFlow", () => {
       production_project_id: "p-other",
       confirm_move: true,
     });
+  });
+
+  it("offers no tracing project on a hosted agent only while observability is off", () => {
+    const onProjectChange = vi.fn();
+    const onObsChange = vi.fn();
+    const row = (enabled: boolean, mode: "create" | "none") => (
+      <QueryClientProvider client={new QueryClient()}>
+        <HostedObservabilityRow
+          agentName="Claims Desk"
+          observabilityEnabled={enabled}
+          onObservabilityChange={onObsChange}
+          value={{ mode, projectName: "" }}
+          onChange={onProjectChange}
+        />
+      </QueryClientProvider>
+    );
+    const view = render(row(true, "create"));
+    fireEvent.click(screen.getByRole("button", { name: "Change project" }));
+    expect(
+      screen.queryByRole("radio", { name: /No tracing project/ }),
+    ).toBeNull();
+
+    view.rerender(row(false, "none"));
+    expect(screen.getByTestId("hosted-observability-row")).toHaveTextContent(
+      "Off. No tracing project is linked.",
+    );
+    expect(
+      screen.getByRole("radio", { name: /No tracing project/ }),
+    ).toBeChecked();
+
+    fireEvent.click(screen.getByRole("checkbox"));
+    expect(onProjectChange).toHaveBeenCalledWith({
+      mode: "create",
+      projectName: "",
+    });
+    expect(onObsChange).toHaveBeenCalledWith(true);
   });
 
   it("renders HostedObservabilityRow inline Change editor", () => {

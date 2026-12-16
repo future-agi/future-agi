@@ -264,6 +264,37 @@ describe("EnvironmentWorkspace run start", () => {
     );
   });
 
+  it("passes the sealed release composition into the versioned run plan", async () => {
+    getHarnessJob.mockResolvedValue(VERSIONED_JOB);
+    const composition = { suite: { name: "ready_base" }, alignment: {} };
+    const get = axios.get.getMockImplementation();
+    axios.get.mockImplementation((url) =>
+      url.endsWith("/harness-environments/job-done/")
+        ? Promise.resolve({
+            data: {
+              id: "job-done",
+              overview: {
+                id: "job-done",
+                name: "Done Environment",
+                status: "completed",
+                agent_type: "chat",
+                scenario_count: 1,
+                run: { run_test_id: "rt1", test_execution_id: "ex1" },
+              },
+              composition,
+            },
+          })
+        : get(url),
+    );
+    const user = userEvent.setup();
+    renderWorkspace();
+    await user.click(await headerRun());
+    await user.click(screen.getByRole("menuitem", { name: /Run here/ }));
+    await waitFor(() =>
+      expect(dialog.mock.lastCall[0].env.composition).toEqual(composition),
+    );
+  });
+
   it("keeps a Viewer's header Run disabled and says why", async () => {
     access.current = { canEdit: false, canRun: false };
     getHarnessJob.mockResolvedValue(JOB);

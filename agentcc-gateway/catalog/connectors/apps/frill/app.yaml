@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "frill"
+version: "1.0.0"
+name: "Frill"
+description: "Lightweight customer feedback boards, public roadmaps, and release announcements."
+vendor:
+  name: "Frill"
+  domains:
+    - "frill.co"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "product-feedback"
+  - "roadmaps"
+  - "announcements"
+tags:
+  - "frill"
+  - "ideas"
+  - "roadmap"
+  - "announcements"
+docsUrl: "https://help.frill.co"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://help.frill.co"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
