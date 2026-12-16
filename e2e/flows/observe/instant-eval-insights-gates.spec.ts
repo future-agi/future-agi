@@ -118,8 +118,8 @@ test('OBS-E2E-053: without a licence, Ask a question opens the Instant eval upgr
     ],
     browserChecks: [
       'the Evaluate menu lists Ask a question, Find patterns, Add evaluators, and only the first two carry the Enterprise mark',
-      'Ask a question lands on /observe/:id/ask showing the Instant eval upgrade page, its upgrade link and the Jev footnote',
-      'the bookmarked /ask link shows the same upgrade page',
+      'Ask a question lands on the Insights hub\'s /insights/:id/ask showing the Instant eval upgrade page, its upgrade link and the Jev footnote',
+      'the bookmarked Observe /observe/:id/ask link opens the hub\'s /insights/:id/ask with the same upgrade page',
       'the browser never requests an Instant eval endpoint',
     ],
   }),
@@ -142,14 +142,16 @@ test('OBS-E2E-053: without a licence, Ask a question opens the Instant eval upgr
 
   await test.step('UI: Ask a question opens the Instant eval upgrade page', async () => {
     await items.filter({ hasText: LOCKED_ACTIONS[0] }).click();
-    await ui(page).toHaveURL(new RegExp(`/dashboard/observe/${projectId}/ask(\\?.*)?$`));
+    // With the Insights hub on (the E2E frontend's build), Ask lives only there.
+    await ui(page).toHaveURL(new RegExp(`/dashboard/insights/${projectId}/ask(\\?.*)?$`));
     await expectUpgradeGate(page, INSTANT_EVAL_TITLE);
     await ui(page.getByText(INSTANT_EVAL_FOOTNOTE, { exact: true })).toBeVisible();
     await testInfo.attach('ask-gate', { body: await page.screenshot(), contentType: 'image/png' });
   });
 
-  await test.step('UI: a bookmarked Ask link shows the same upgrade page', async () => {
+  await test.step('UI: a bookmarked Observe Ask link opens the hub\'s Ask with the same upgrade page', async () => {
     await page.goto(`/dashboard/observe/${projectId}/ask`, { waitUntil: 'domcontentloaded' });
+    await ui(page).toHaveURL(url => url.pathname === `/dashboard/insights/${projectId}/ask`);
     await expectUpgradeGate(page, INSTANT_EVAL_TITLE);
   });
 
@@ -180,8 +182,8 @@ test('OBS-E2E-058: without a licence, Find patterns opens the Insights upgrade p
     ],
     browserChecks: [
       'the Evaluate menu lists Ask a question, Find patterns, Add evaluators, and only the first two carry the Enterprise mark',
-      'Find patterns lands on /observe/:id/insights showing the Insights upgrade page and its upgrade link',
-      'the bookmarked /insights link shows the same upgrade page',
+      'Find patterns lands on the Insights hub\'s /insights/:id/reports showing the Insights upgrade page and its upgrade link',
+      'the bookmarked Observe /observe/:id/insights link opens the hub\'s /insights/:id/reports with the same upgrade page',
       'the browser never requests an Insights endpoint',
     ],
   }),
@@ -204,13 +206,15 @@ test('OBS-E2E-058: without a licence, Find patterns opens the Insights upgrade p
 
   await test.step('UI: Find patterns opens the Insights upgrade page', async () => {
     await items.filter({ hasText: LOCKED_ACTIONS[1] }).click();
-    await ui(page).toHaveURL(new RegExp(`/dashboard/observe/${projectId}/insights(\\?.*)?$`));
+    // With the Insights hub on (the E2E frontend's build), Reports live only there.
+    await ui(page).toHaveURL(new RegExp(`/dashboard/insights/${projectId}/reports(\\?.*)?$`));
     await expectUpgradeGate(page, INSIGHTS_TITLE);
     await testInfo.attach('insights-gate', { body: await page.screenshot(), contentType: 'image/png' });
   });
 
-  await test.step('UI: a bookmarked Insights link shows the same upgrade page', async () => {
+  await test.step('UI: a bookmarked Observe Insights link opens the hub\'s Reports with the same upgrade page', async () => {
     await page.goto(`/dashboard/observe/${projectId}/insights`, { waitUntil: 'domcontentloaded' });
+    await ui(page).toHaveURL(url => url.pathname === `/dashboard/insights/${projectId}/reports`);
     await expectUpgradeGate(page, INSIGHTS_TITLE);
   });
 

@@ -36,7 +36,7 @@ test('INSIGHTSHUB-E2E-024: follow a topic to its saved report across all three I
       'Create a project with a completed five-session report and no retained session rows.',
       'Sign in, open Insights in the sidebar and select the project.',
       'Inspect Map, switch back to Outcome bars and open Order lookups stall.',
-      'Follow the sample link to Reports, switch to Ask, then return to Topics and open the original project Insights page.',
+      'Follow the sample link to Reports, switch to Ask, then return to Topics and open the original project Insights link.',
     ],
     backendChecks: [
       'Postgres holds the completed run for this organization and project with five analyzed sessions.',
@@ -45,7 +45,7 @@ test('INSIGHTSHUB-E2E-024: follow a topic to its saved report across all three I
     browserChecks: [
       'The failures overview lists two topics. Map reports that no sessions are available.',
       'The detail page opens the right project, lens and topic.',
-      'The sample link opens its exact report and run. All three tabs retain the project and the original Observe page still works.',
+      'The sample link opens its exact report and run. All three tabs retain the project, and the original Observe Insights link opens the same report and run in the hub\'s Reports.',
     ],
   }),
 }, async ({ page, actor, probe }, testInfo) => {
@@ -138,13 +138,16 @@ test('INSIGHTSHUB-E2E-024: follow a topic to its saved report across all three I
     await ui(page.getByRole('heading', { name: 'Where it falls short · 2 topics', exact: true })).toBeVisible();
   }, { timeout: 2 * UI_READY });
 
-  await test.step('The original project Insights URL still opens the same run', async () => {
+  await test.step('The original project Insights URL opens the same run in the hub\'s Reports', async () => {
+    // A bookmark from before the hub: the hub is now Insights' only home
+    // (ObserveToHub.jsx), so it opens Reports with the report and run it named.
     const query = new URLSearchParams({ tab: 'insights', report: seed.configId, run: seed.runId });
-    const path = `/dashboard/observe/${seed.projectId}/insights`;
-    await page.goto(`${path}?${query}`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`/dashboard/observe/${seed.projectId}/insights?${query}`, { waitUntil: 'domcontentloaded' });
+    await ui(page).toHaveURL(url => url.pathname === `${HUB}/${seed.projectId}/reports`
+      && url.searchParams.get('report') === seed.configId && url.searchParams.get('run') === seed.runId
+      && !url.searchParams.has('tab'));
     await ui(page.getByRole('link', { name: `Open report ${REPORT}`, exact: true })).toHaveAttribute('aria-current', 'page');
-    await ui(page).toHaveURL(url => url.pathname === path && url.searchParams.get('run') === seed.runId);
-    await expect(insightsTabs(page)).toHaveCount(0);
-    await ui(page.getByRole('link', { name: 'Open in Insights hub', exact: true })).toHaveAttribute('href', topicsPath(seed.projectId));
+    await ui(hubTab(page, 'Reports')).toHaveAttribute('aria-pressed', 'true');
+    await ui(page.getByRole('combobox', { name: 'Project', exact: true })).toHaveValue(seed.projectName);
   }, { timeout: UI_READY });
 });

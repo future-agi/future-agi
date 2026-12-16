@@ -128,7 +128,7 @@ test('OBS-E2E-064: Ask Jev stays in reach as example questions are added, and th
     steps: [
       'send 4 traces to a new Observe project',
       'save the org TypeSafe key through the endpoint AI Providers uses',
-      'open the project\'s Traces view, its Evaluate menu, and choose Ask a question, with the count held back',
+      'open the project\'s Traces view, its Evaluate menu, and choose Ask a question (Ask in the Insights hub), with the count held back',
       'open Past questions, switch to the horizontal nav layout and narrow the window 40 px at a time, then restore the window, Past questions and the vertical layout',
       'type a question and add two example questions from Try one',
       'click Ask Jev, read the confirm for 4 traces, and press Enter on the focused Back',
@@ -315,7 +315,8 @@ test('OBS-E2E-064: Ask Jev stays in reach as example questions are added, and th
       confirm: true, confirmed_rows: TRACES });
     expect(sent.config_ids).toHaveLength(1 + EXAMPLES.length);
     expect(body.result).toMatchObject({ rows_requested: TRACES, population: TRACES });
-    await ui(page).toHaveURL(new RegExp(`/dashboard/observe/${projectId}/ask\\?run=${body.result.task_id}(&|$)`));
+    // Ask lives in the Insights hub (the E2E frontend's build has it on).
+    await ui(page).toHaveURL(new RegExp(`/dashboard/insights/${projectId}/ask\\?run=${body.result.task_id}(&|$)`));
     return body.result.task_id;
   });
 

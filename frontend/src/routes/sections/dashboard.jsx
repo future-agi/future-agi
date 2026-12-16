@@ -25,6 +25,7 @@ import { omegaDashboardRoutes, omegaSettingsRoutes } from "./omega";
 import InsightsHubGate from "src/sections/insights-hub/InsightsHubGate";
 import InsightsHubLanding from "src/sections/insights-hub/InsightsHubLanding";
 import { HUB_TABS } from "src/sections/insights-hub/insightsHubLinks";
+import ObserveToHub from "src/sections/insights-hub/ObserveToHub";
 // Lazy load all route components (with retry for chunk errors after deploys)
 const DevKeysPage = lazyWithRetry(
   () => import("src/pages/dashboard/keys/dev-keys"),
@@ -1348,21 +1349,26 @@ export const dashboardRoutes = (
         },
         // Insights and Instant eval are Enterprise: without the capability
         // (e.g. open source) the route shows the upgrade gate, as Error Feed.
+        // With the Insights hub on, both open the project's hub tab instead.
         {
           path: "insights",
           element: (
-            <CapabilityGate feature={CAPABILITY.INSIGHTS}>
-              <InsightsView />
-            </CapabilityGate>
+            <ObserveToHub tab={HUB_TABS.REPORTS}>
+              <CapabilityGate feature={CAPABILITY.INSIGHTS}>
+                <InsightsView />
+              </CapabilityGate>
+            </ObserveToHub>
           ),
         },
         // Instant eval: a question answered for every row of a view.
         {
           path: "ask",
           element: (
-            <CapabilityGate feature={CAPABILITY.INSTANT_EVAL}>
-              <AskPage />
-            </CapabilityGate>
+            <ObserveToHub tab={HUB_TABS.ASK}>
+              <CapabilityGate feature={CAPABILITY.INSTANT_EVAL}>
+                <AskPage />
+              </CapabilityGate>
+            </ObserveToHub>
           ),
         },
       ],

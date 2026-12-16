@@ -39,9 +39,10 @@ const REPORTS_TAB = 'Reports, Enterprise feature';
 // capability-gate/EnterpriseMark.jsx ("Enterprise") when both hub features are denied.
 const NAV_ITEM = /^Insights/;
 const ENTERPRISE = 'Enterprise';
-// components/observe-tabs/ObserveTabBar.jsx: the project tab bar's link-out, and the
-// Observe Insights tab it sits beside (FixedTab names a denied tab "<label>, Enterprise feature").
-// The link-out opens Topics with the same entitlement as Reports.
+// components/observe-tabs/ObserveTabBar.jsx: the project tab bar's link-out. With the
+// hub on, the bar has no Insights tab of its own (FixedTab would name a denied one
+// "<label>, Enterprise feature"). The link-out opens Topics with the same entitlement
+// as Reports.
 const LINK_OUT = 'Open in Insights hub, Enterprise feature';
 const OBSERVE_INSIGHTS_TAB = 'Insights, Enterprise feature';
 // PickProject.jsx and ResourceUnavailable.jsx (resourceLabel "project").
@@ -129,7 +130,7 @@ test('INSIGHTSHUB-E2E-001: open the Insights hub from the nav and from a project
       'the Ask tab opens /dashboard/insights/:id/ask with the Instant eval upgrade page',
       'the picker keeps the Ask tab when it opens the second project',
       'opening the hub from the nav again lands on the second project',
-      'the project tab bar keeps its Insights tab, and its "Open in Insights hub" link-out, marked Enterprise like that tab, opens /dashboard/insights/:id/topics',
+      'the project tab bar has no Insights tab of its own; its "Open in Insights hub" link-out, marked Enterprise, opens /dashboard/insights/:id/topics',
       'a link to a missing project shows the not-found page and neither upgrade page',
       'the browser never requests an Instant eval or Insights endpoint',
     ],
@@ -197,12 +198,13 @@ test('INSIGHTSHUB-E2E-001: open the Insights hub from the nav and from a project
     await expectUpgradePage(page, INSIGHTS_TITLE);
   });
 
-  await test.step('UI: a project\'s Insights link-out opens it in the hub; its Insights tab stays', async () => {
+  await test.step('UI: a project\'s Insights link-out, its tab bar\'s only Insights entry, opens it in the hub', async () => {
     await page.goto(`/dashboard/observe/${first.id}/llm-tracing?tab=traces&selectedTab=trace`,
       { waitUntil: 'domcontentloaded' });
-    await ui(page.getByRole('button', { name: OBSERVE_INSIGHTS_TAB, exact: true })).toBeVisible();
     const linkOut = page.getByRole('link', { name: LINK_OUT, exact: true });
     await ui(linkOut).toHaveAttribute('href', `${HUB}/${first.id}/topics`);
+    // Read once the bar has rendered (the link-out is in it).
+    await expect(page.getByRole('button', { name: OBSERVE_INSIGHTS_TAB, exact: true })).toHaveCount(0);
     await linkOut.click();
     await ui(page).toHaveURL(new RegExp(`${HUB}/${first.id}/topics$`));
     await expectUpgradePage(page, INSIGHTS_TITLE);

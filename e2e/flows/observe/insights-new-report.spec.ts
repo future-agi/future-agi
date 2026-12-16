@@ -51,7 +51,7 @@ test('OBS-E2E-063: choose Sessions for a new Insights report while the session c
     userGoal: 'Start a new Insights report on Sessions, even when I pick Sessions before the page has finished checking that the project has sessions (the report is started, its contents are not claimed: a run cannot finish in the E2E stack)',
     steps: [
       'seed three traces with session.id in two sessions in a minted project',
-      'open the project\'s Traces view and choose Find patterns (a New report on Traces), then the rail\'s New report (a fresh form)',
+      'open the project\'s Traces view and choose Find patterns (a New report on Traces, in the Insights hub\'s Reports), then the rail\'s New report (a fresh form)',
       'hold the form\'s sessions check (the real request is delayed, then continued; nothing is stubbed)',
       'click the already-selected Sessions unit',
       'see the estimate go out for sessions and Run report become enabled while the check is still held',
@@ -147,7 +147,7 @@ test('OBS-E2E-063: choose Sessions for a new Insights report while the session c
   };
 
   try {
-    await test.step('UI: Find patterns opens Insights on Traces, and the rail\'s New report opens a fresh form', async () => {
+    await test.step('UI: Find patterns opens the hub\'s Reports on Traces, and the rail\'s New report opens a fresh form', async () => {
       await page.goto(`/dashboard/observe/${projectId}/llm-tracing?tab=traces&selectedTab=trace`,
         { waitUntil: 'domcontentloaded' });
       await page.getByRole('button', { name: 'Evaluate', exact: true }).click();
@@ -157,9 +157,15 @@ test('OBS-E2E-063: choose Sessions for a new Insights report while the session c
       const tracesCounted = page.waitForResponse(res => isCount(res.request())
         && (res.request().postDataJSON() as { unit: string }).unit === 'traces', { timeout: UI_READY });
       await page.getByRole('menu').getByRole('menuitem').filter({ hasText: FIND_PATTERNS }).click();
-      await ui(page).toHaveURL(new RegExp(`/dashboard/observe/${projectId}/insights\\?(.*&)?new=1`));
+      // With the Insights hub on (the E2E frontend's build), the hub is the
+      // only home of Reports: observeHandoff.js insightsReportLink.
+      await ui(page).toHaveURL(new RegExp(`/dashboard/insights/${projectId}/reports\\?(.*&)?new=1`));
       await ui(page.getByRole('group', { name: UNIT_GROUP }).getByRole('button', { name: 'Traces', exact: true }))
         .toHaveAttribute('aria-pressed', 'true');
+      // The hand-off says where it came from, with a link back to that view.
+      await ui(page.getByText('From Traces', { exact: true })).toBeVisible();
+      await ui(page.getByRole('link', { name: 'Back to Traces', exact: true }))
+        .toHaveAttribute('href', new RegExp(`^/dashboard/observe/${projectId}/llm-tracing\\?`));
       await tracesCounted;
       // Hold the check from here on; only the one-row whole-project check is held.
       await page.route(`**${SESSION_LIST}**`, route => {
@@ -171,7 +177,7 @@ test('OBS-E2E-063: choose Sessions for a new Insights report while the session c
       // The rail's New report starts a fresh form whose unit nobody has chosen.
       await page.getByRole('navigation', { name: 'Reports' }).getByRole('button', { name: NEW_REPORT, exact: true }).click();
       // InsightsView.jsx: ?new=1 with no seed is a form with nothing handed over.
-      await ui(page).toHaveURL(new RegExp(`^(?!.*[?&]seed=).*/dashboard/observe/${projectId}/insights\\?(.*&)?new=1(&|$)`));
+      await ui(page).toHaveURL(new RegExp(`^(?!.*[?&]seed=).*/dashboard/insights/${projectId}/reports\\?(.*&)?new=1(&|$)`));
       await ui(page.getByRole('heading', { name: NEW_REPORT, exact: true })).toBeVisible();
     });
 
