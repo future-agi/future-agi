@@ -107,11 +107,6 @@ class ApiKey(BaseModel):
     def decrypt_key(self):
         if not self.key:
             return None
-        if isinstance(self.key, str) and self.key.startswith("enc::"):
-            from model_hub.services import key_at_rest  # type: ignore[attr-defined]
-
-            status, clear = key_at_rest.read(self.key)
-            return clear if status == key_at_rest.CIPHERTEXT else None
         try:
             # Decode the stored value
             decoded = base64.b64decode(self.key)
@@ -124,8 +119,6 @@ class ApiKey(BaseModel):
     def is_encrypted_key(self, key):
         if not key:
             return False
-        if isinstance(key, str) and key.startswith("enc::"):
-            return True
         try:
             decoded = base64.b64decode(key, validate=True)
         except Exception:
@@ -197,11 +190,6 @@ class ApiKey(BaseModel):
     def get_decrypted_json_key(self, json_key):
         if not json_key:
             return None
-        if isinstance(json_key, str) and json_key.startswith("enc::"):
-            from model_hub.services import key_at_rest  # type: ignore[attr-defined]
-
-            status, clear = key_at_rest.read(json_key)
-            return clear if status == key_at_rest.CIPHERTEXT else None
         try:
             # Decode the stored value
             decoded = base64.b64decode(json_key)
@@ -233,11 +221,6 @@ class ApiKey(BaseModel):
             # Recursively decrypt nested lists
             return [self._decrypt_value(item) for item in value]
         elif isinstance(value, str):
-            if value.startswith("enc::"):
-                from model_hub.services import key_at_rest  # type: ignore[attr-defined]
-
-                status, clear = key_at_rest.read(value)
-                return clear if status == key_at_rest.CIPHERTEXT else None
             decrypted_value = self.get_decrypted_json_key(value)
             return decrypted_value if decrypted_value is not None else value
         else:
@@ -324,11 +307,6 @@ class SecretModel(BaseModel):
     def decrypt_key(self):
         if not self.key:
             return None
-        if isinstance(self.key, str) and self.key.startswith("enc::"):
-            from model_hub.services import key_at_rest  # type: ignore[attr-defined]
-
-            status, clear = key_at_rest.read(self.key)
-            return clear if status == key_at_rest.CIPHERTEXT else None
         try:
             # Decode the stored value
             decoded = base64.b64decode(self.key)
@@ -349,8 +327,6 @@ class SecretModel(BaseModel):
     def is_encrypted_key(self, key):
         if not key:
             return False
-        if isinstance(key, str) and key.startswith("enc::"):
-            return True
         try:
             decoded = base64.b64decode(key, validate=True)
         except Exception:

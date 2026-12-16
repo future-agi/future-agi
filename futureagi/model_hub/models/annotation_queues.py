@@ -1,5 +1,4 @@
 import uuid
-from typing import cast
 
 from django.core.exceptions import ValidationError
 from django.db import models
@@ -398,7 +397,7 @@ def user_has_annotation_queue_admin_access(queue, user):
         .order_by("-updated_at")
         .first()
     )
-    return bool(membership and seat_admits_workspace_admin(membership))
+    return seat_admits_workspace_admin(membership)
 
 
 def annotation_queue_scope_users(queue):
@@ -526,10 +525,6 @@ SOURCE_TYPE_FK_MAP = {
 }
 
 
-# Unlike PostgreSQL source PKs, collector IDs are unique only within a project.
-PROJECT_SCOPED_QUEUE_FKS = ("trace", "observation_span", "trace_session")
-
-
 class QueueItem(BaseModel):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     queue = models.ForeignKey(
@@ -650,12 +645,14 @@ class QueueItem(BaseModel):
         null=True,
         blank=True,
     )
-    # Part of a collector source's identity; also scopes its render/list reads.
-    # Retain the soft ID if a project is erased: clearing it would conflate
-    # different projects' IDs with each other and with unresolved legacy rows.
+    # Denormalized from the item's source project so the render/list CH reads can
+    # prune by the ``spans`` PK prefix (project_id) instead of scanning the whole
+    # multi-tenant table. Best-effort: a NULL project falls back to an unscoped
+    # read (correct, just slow). Deliberately NOT a source FK and kept out of
+    # SOURCE_TYPE_FK_MAP, so clean()'s mutual-exclusion never touches it.
     project = models.ForeignKey(
         "tracer.Project",
-        on_delete=models.DO_NOTHING,
+        on_delete=models.SET_NULL,
         related_name="+",
         null=True,
         blank=True,
@@ -682,67 +679,41 @@ class QueueItem(BaseModel):
             models.Index(fields=["queue", "status"]),
             models.Index(fields=["queue", "source_type"]),
         ]
-        constraints = cast(
-            list[models.BaseConstraint],
-            [
-                models.UniqueConstraint(
-                    fields=["queue", "dataset_row"],
-                    condition=Q(deleted=False, dataset_row__isnull=False),
-                    name="unique_queue_dataset_row",
-                ),
-                models.UniqueConstraint(
-                    fields=["queue", "prototype_run"],
-                    condition=Q(deleted=False, prototype_run__isnull=False),
-                    name="unique_queue_prototype_run",
-                ),
-                models.UniqueConstraint(
-                    fields=["queue", "call_execution"],
-                    condition=Q(deleted=False, call_execution__isnull=False),
-                    name="unique_queue_call_execution",
-                ),
-            ]
-            + [
-                models.UniqueConstraint(
-                    fields=["queue", fk] if legacy else ["queue", "project", fk],
-                    condition=Q(
-                        deleted=False,
-                        project__isnull=legacy,
-                        **{f"{fk}__isnull": False},
-                    ),
-                    name=f"unique_queue_{'legacy' if legacy else 'project'}_{fk}",
-                )
-                for fk in PROJECT_SCOPED_QUEUE_FKS
-                for legacy in (False, True)
-            ],
-        )
+        constraints = [
+            models.UniqueConstraint(
+                fields=["queue", "dataset_row"],
+                condition=Q(deleted=False, dataset_row__isnull=False),
+                name="unique_queue_dataset_row",
+            ),
+            models.UniqueConstraint(
+                fields=["queue", "trace"],
+                condition=Q(deleted=False, trace__isnull=False),
+                name="unique_queue_trace",
+            ),
+            models.UniqueConstraint(
+                fields=["queue", "observation_span"],
+                condition=Q(deleted=False, observation_span__isnull=False),
+                name="unique_queue_observation_span",
+            ),
+            models.UniqueConstraint(
+                fields=["queue", "prototype_run"],
+                condition=Q(deleted=False, prototype_run__isnull=False),
+                name="unique_queue_prototype_run",
+            ),
+            models.UniqueConstraint(
+                fields=["queue", "call_execution"],
+                condition=Q(deleted=False, call_execution__isnull=False),
+                name="unique_queue_call_execution",
+            ),
+            models.UniqueConstraint(
+                fields=["queue", "trace_session"],
+                condition=Q(deleted=False, trace_session__isnull=False),
+                name="unique_queue_trace_session",
+            ),
+        ]
 
     def clean(self):
         super().clean()
-        if self.source_type == "pairwise":
-            if (
-                not self.queue_id
-                or self.queue.mode != "pairwise"
-                or not self.source_a
-                or not self.source_b
-            ):
-                raise ValidationError(
-                    "Pairwise items require a pairwise queue and two sources."
-                )
-            if self.source_a == self.source_b:
-                raise ValidationError("A pair must contain two different sources.")
-            if any(
-                getattr(self, f"{field}_id") for field in SOURCE_TYPE_FK_MAP.values()
-            ):
-                raise ValidationError(
-                    "Pairwise items cannot have single-source references."
-                )
-            return
-        if (
-            (self.queue_id and self.queue.mode == "pairwise")
-            or self.source_a
-            or self.source_b
-        ):
-            raise ValidationError("Standard items cannot contain pairwise sources.")
         fk_field = SOURCE_TYPE_FK_MAP.get(self.source_type)
         if not fk_field:
             raise ValidationError(f"Invalid source_type: {self.source_type}")
@@ -1146,7 +1117,7 @@ class QueueItemReviewComment(BaseModel):
 
 
 class AutomationRule(BaseModel):
-    """Rule-based, sampled routing to a queue or dataset, a webhook, or trace tags."""
+    """Rule-based auto-routing of items to annotation queues."""
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     name = models.CharField(max_length=255)
@@ -1154,44 +1125,7 @@ class AutomationRule(BaseModel):
         AnnotationQueue,
         on_delete=models.CASCADE,
         related_name="automation_rules",
-        null=True,
-        blank=True,
     )
-    destination = models.CharField(
-        max_length=20,
-        choices=[
-            ("queue", "Annotation queue"),
-            ("dataset", "Dataset"),
-            ("webhook", "Webhook"),
-            ("add_tags", "Add tags"),
-        ],
-        default="queue",
-        db_default="queue",
-    )
-    # Webhook action: public https URL and an HMAC signing secret stored only
-    # in key_at_rest form. action_config holds per-action options (webhook
-    # include_io/rate_limit_per_hour, add_tags tags).
-    webhook_url = models.URLField(
-        max_length=2048, blank=True, default="", db_default=""
-    )
-    webhook_secret = models.TextField(blank=True, default="", db_default="")
-    action_config = models.JSONField(default=dict, db_default={}, blank=True)
-    sampling_rate = models.FloatField(default=100, db_default=100)
-    project = models.ForeignKey(
-        "tracer.Project",
-        on_delete=models.CASCADE,
-        null=True,
-        blank=True,
-        related_name="automation_rules",
-    )
-    dataset = models.ForeignKey(
-        "model_hub.Dataset",
-        on_delete=models.CASCADE,
-        null=True,
-        blank=True,
-        related_name="destination_automation_rules",
-    )
-    column_span_mapping = models.JSONField(default=list, db_default=[], blank=True)
     source_type = models.CharField(
         max_length=50,
         choices=QueueItemSourceType.get_choices(),
@@ -1217,58 +1151,9 @@ class AutomationRule(BaseModel):
     )
     last_triggered_at = models.DateTimeField(null=True, blank=True)
     trigger_count = models.IntegerField(default=0)
-    # Historical execution counts cannot be converted into item counts. This
-    # counter starts at zero and only counts confirmed inserts after migration.
-    routed_count = models.PositiveBigIntegerField(default=0, db_default=0)
-
-    class Meta(BaseModel.Meta):
-        constraints = [
-            models.CheckConstraint(
-                condition=models.Q(sampling_rate__gte=0, sampling_rate__lte=100),
-                name="automation_sampling_rate_range",
-            ),
-            models.CheckConstraint(
-                condition=(
-                    models.Q(destination="queue", queue__isnull=False)
-                    | models.Q(destination="dataset", dataset__isnull=False)
-                    | (
-                        models.Q(destination="webhook", project__isnull=False)
-                        & ~models.Q(webhook_url="")
-                        & ~models.Q(webhook_secret="")
-                    )
-                    | models.Q(destination="add_tags", project__isnull=False)
-                ),
-                name="automation_destination_present",
-            ),
-        ]
 
     def __str__(self):
-        return f"AutomationRule: {self.name} ({self.destination})"
-
-
-class AutomationRuleReceipt(models.Model):
-    """Durable routing identity, independent of a destination item's lifetime.
-
-    Receipts are internal to the locked evaluator, not workspace-managed API
-    objects. Every lookup is constrained by the already-authorized rule.
-    """
-
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    rule = models.ForeignKey(
-        AutomationRule, on_delete=models.CASCADE, related_name="routing_receipts"
-    )
-    source_type = models.CharField(max_length=50)
-    source_scope = models.CharField(max_length=255, default="")
-    source_id = models.CharField(max_length=255)
-    created_at = models.DateTimeField(auto_now_add=True)
-
-    class Meta:
-        constraints = [
-            models.UniqueConstraint(
-                fields=["rule", "source_type", "source_scope", "source_id"],
-                name="automation_rule_source_receipt_unique",
-            )
-        ]
+        return f"AutomationRule: {self.name} (queue={self.queue_id})"
 
 
 class AnnotationNotificationState(BaseModel):

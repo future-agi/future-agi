@@ -5,7 +5,11 @@ the new run contract is rolled out.  These two small models give callers a
 stable version and example identity without copying the cell table.
 """
 
+import hashlib
+import json
+import math
 import uuid
+from decimal import Decimal
 
 from django.core.exceptions import ValidationError
 from django.db import models
@@ -174,14 +178,64 @@ class DatasetVersionItem(BaseModel):
         return uuid.uuid5(uuid.NAMESPACE_URL, f"futureagi:dataset-row:{row_id}")
 
     @staticmethod
-    def calculate_content_hash(*, input, expected, metadata):
-        from model_hub.services.dataset_version_service import canonical_content_hash
+    def _validate_text(value: str, *, path: str) -> None:
+        if "\x00" in value:
+            raise ValidationError({path: "Strings cannot contain null characters."})
+        try:
+            value.encode("utf-8")
+        except UnicodeEncodeError as exc:
+            raise ValidationError(
+                {path: "Strings must contain valid Unicode."}
+            ) from exc
 
-        return canonical_content_hash(
-            input=input,
-            expected=expected,
-            metadata=metadata,
-        )
+    @classmethod
+    def _strict_json(cls, value, *, path: str, depth: int = 0):
+        if depth > 100:
+            raise ValidationError({path: "JSON nesting must not exceed 100 levels."})
+        if type(value) is str:
+            cls._validate_text(value, path=path)
+        if value is None or type(value) in (str, bool, int):
+            return value
+        if type(value) is float:
+            if not math.isfinite(value):
+                raise ValidationError({path: "Non-finite numbers are not valid JSON."})
+            return int(Decimal(str(value))) if value.is_integer() else value
+        if type(value) is list:
+            return [
+                cls._strict_json(item, path=f"{path}[{index}]", depth=depth + 1)
+                for index, item in enumerate(value)
+            ]
+        if type(value) is dict:
+            if not all(type(key) is str for key in value):
+                raise ValidationError({path: "JSON object keys must be strings."})
+            for key in value:
+                cls._validate_text(key, path=path)
+            return {
+                key: cls._strict_json(item, path=f"{path}.{key}", depth=depth + 1)
+                for key, item in value.items()
+            }
+        raise ValidationError({path: "Value is not strict JSON."})
+
+    @classmethod
+    def calculate_content_hash(cls, *, input, expected, metadata):
+        payload = {
+            "input": cls._strict_json(input, path="input"),
+            "expected": cls._strict_json(expected, path="expected"),
+            "metadata": cls._strict_json(metadata, path="metadata"),
+        }
+        if not isinstance(payload["metadata"], dict):
+            raise ValidationError({"metadata": "Metadata must be a JSON object."})
+        try:
+            encoded = json.dumps(
+                payload,
+                sort_keys=True,
+                separators=(",", ":"),
+                ensure_ascii=False,
+                allow_nan=False,
+            ).encode("utf-8")
+        except (TypeError, ValueError, UnicodeEncodeError) as exc:
+            raise ValidationError({"input": "Values must be strict JSON."}) from exc
+        return hashlib.sha256(encoded).hexdigest()
 
     def save(self, *args, **kwargs):
         if not self.content_hash:
