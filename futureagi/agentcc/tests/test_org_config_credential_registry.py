@@ -849,10 +849,12 @@ _rebuild_contract_models()
 
 # The org config sections whose credentials reads mask: MCP, shared with
 # agentcc.mcp_settings, and those only the registry masks.
+_STORED_ORG_CONFIG_SECTIONS = {f.name for f in AgentccOrgConfig._meta.get_fields()}
+
 CONTRACT_SECTIONS = [
     section
     for section, field in gateway_admin.OrgConfig.model_fields.items()
-    if section in ("mcp", *MASKED_SECTIONS) and _is_model(_unwrap(field.annotation))
+    if section in _STORED_ORG_CONFIG_SECTIONS and _is_model(_unwrap(field.annotation))
 ]
 
 CONTRACT_FIELDS = [
@@ -866,7 +868,15 @@ CONTRACT_FIELDS = [
 
 def test_contract_names_credentials_in_these_sections():
     sections = {param.values[0] for param in CONTRACT_FIELDS}
-    assert sections == {"mcp", "a2a", "cache", "alerting", "audit"}
+    assert sections == {
+        "mcp",
+        "a2a",
+        "cache",
+        "alerting",
+        "audit",
+        "guardrails",
+        "routing",
+    }
 
 
 @pytest.mark.parametrize(("section", "path", "value"), CONTRACT_FIELDS)
@@ -1914,6 +1924,31 @@ class TestAuditSinksThatReadAlike:
 
         assert response.status_code == 400
         for number in (1, 2):
+            assert f"test-alike-key-{number}" not in _body(response)
+            assert f"test-alike-header-{number}" not in _body(response)
+        assert _versions(organization) == 1
+        gateway_push.assert_not_called()
+
+    def test_dropping_one_of_three_alike_sinks_is_refused(
+        self, organization, auth_client, gateway_push
+    ):
+        three_sinks = [
+            *_alike_sinks(),
+            {
+                "type": "webhook",
+                "url": "https://audit.example.com/in?api_key=test-alike-key-3",
+                "headers": {"X-Token": "test-alike-header-3"},
+            },
+        ]
+        _config(organization, audit={"enabled": True, "sinks": three_sinks})
+        read = auth_client.get(ACTIVE).data["result"]["audit"]
+        assert len(read["sinks"]) == 3
+        del read["sinks"][2]
+
+        response = auth_client.post(UPDATE_CONFIG, {"audit": read}, format="json")
+
+        assert response.status_code == 400
+        for number in (1, 2, 3):
             assert f"test-alike-key-{number}" not in _body(response)
             assert f"test-alike-header-{number}" not in _body(response)
         assert _versions(organization) == 1
