@@ -786,6 +786,8 @@ class LLM:
             raise GatewayTransportError(
                 f"gateway transport failed after {self.GATEWAY_MAX_ATTEMPTS} attempts"
             ) from last_error
+        # Why the gateway gave no completion, for callers that report it.
+        self.last_gateway_error = last_error
         return None
 
     def _try_managed_ai_completion(

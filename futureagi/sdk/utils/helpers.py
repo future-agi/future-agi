@@ -41,6 +41,20 @@ def _get_api_call_type(model: str, template=None, runtime_config=None):
         return APICallTypeChoices.TURING_LARGE_EVALUATOR.value
 
 
+def _protect_api_call_type(model: str) -> str | None:
+    """The Protect label of a single-metric Protect model (protect_privacy,
+    ...), which ModelChoices does not list; None for any other model."""
+    from agentic_eval.core.utils.model_config import LiteLlmProvider, ModelConfigs
+
+    config = ModelConfigs.get_config(model)
+    provider = getattr(config, "provider", None)
+    if provider == LiteLlmProvider.PROTECT_FLASH.value:
+        return APICallTypeChoices.PROTECT_FLASH_EVALUATOR.value
+    if provider == LiteLlmProvider.PROTECT.value:
+        return APICallTypeChoices.PROTECT_EVALUATOR.value
+    return None
+
+
 def _ordinary_api_call_type(model: str | None) -> str:
     """The label of a run that is not Jev, from the caller's model."""
     try:
@@ -52,6 +66,9 @@ def _ordinary_api_call_type(model: str | None) -> str:
             try:
                 model_key = ModelChoices(model)
             except ValueError:
+                protect_type = _protect_api_call_type(model)
+                if protect_type is not None:
+                    return protect_type
                 # Non-Turing/Protect models (e.g. "gpt-5", "gemini-...") are
                 # legitimate user input but not part of ModelChoices. This is
                 # expected, not an error: fall back to the default api call type.
