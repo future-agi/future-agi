@@ -1,7 +1,13 @@
 /* global process */
 import React from "react";
 import { spawnSync } from "node:child_process";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -10,7 +16,7 @@ import { palette } from "src/theme/palette";
 // Only the transport is mocked: paths go through the real apiPath, which
 // refuses one the generated contract does not list.
 vi.mock("src/utils/axios", () => ({
-  default: { get: vi.fn(), post: vi.fn() },
+  default: { get: vi.fn(), post: vi.fn(), delete: vi.fn() },
 }));
 vi.mock("src/sections/skills/utils/origin", () => ({
   publicApiOrigin: () => ({ origin: "https://api.example.com", error: null }),
@@ -135,6 +141,7 @@ beforeEach(() => {
   client = new QueryClient();
   vi.mocked(axios.get).mockReset();
   vi.mocked(axios.post).mockReset();
+  vi.mocked(axios.delete).mockReset();
   vi.mocked(enqueueSnackbar).mockReset();
 });
 
@@ -183,7 +190,7 @@ describe("The release marker drawer", () => {
     expect(codeOf("PowerShell")).not.toContain("X-Workspace-Id");
   });
 
-  it("shows no key, and reads none", () => {
+  it("shows no key, and reads none: only the changes added so far", () => {
     renderDrawer();
     const text = screen.getByTestId("why-marker-drawer").textContent;
     // Nothing that looks like a key or a secret.
@@ -195,7 +202,10 @@ describe("The release marker drawer", () => {
     const curl = shell.slice(shell.indexOf("curl "));
     expect(curl).toContain("-H @-");
     expect(curl).not.toMatch(/FI_API_KEY|FI_SECRET_KEY/);
-    expect(axios.get).not.toHaveBeenCalled();
+    vi.mocked(axios.get).mock.calls.forEach(([url, options]) => {
+      expect(url).toBe("/tracer/why/markers/");
+      expect(options.params).toEqual({ project_id: "p1", kinds: "all" });
+    });
   });
 
   it("takes the time from the pipeline, with the commit time as a fallback", () => {
@@ -298,10 +308,18 @@ describe("The release marker drawer", () => {
       name: "v1.4.2",
       at: "2026-11-28T10:00:00+00:00",
     };
-    // The chart's list is empty until the release is added.
-    vi.mocked(axios.get)
-      .mockResolvedValueOnce({ data: { result: { markers: [] } } })
-      .mockResolvedValue({ data: { result: { markers: [added] } } });
+    // The chart's list is empty until the release is added. The drawer's
+    // own list of changes added reads every kind.
+    let chartReads = 0;
+    vi.mocked(axios.get).mockImplementation((url, options) => {
+      if (options?.params?.kinds === "all") {
+        return Promise.resolve({ data: { result: { markers: [] } } });
+      }
+      chartReads += 1;
+      return Promise.resolve({
+        data: { result: { markers: chartReads === 1 ? [] : [added] } },
+      });
+    });
     vi.mocked(axios.post).mockResolvedValue({ data: { result: added } });
     // A chart's release lines, named as its accessible description names
     // them.
@@ -327,7 +345,7 @@ describe("The release marker drawer", () => {
         </ThemeProvider>
       </QueryClientProvider>,
     );
-    await waitFor(() => expect(axios.get).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(chartReads).toBe(1));
     expect(screen.getByTestId("chart-lines").textContent).toBe("");
     fireEvent.change(screen.getByLabelText("Release name"), {
       target: { value: "v1.4.2" },
@@ -338,7 +356,107 @@ describe("The release marker drawer", () => {
         "Releases: v1.4.2 on Nov 28",
       ),
     );
-    expect(axios.get).toHaveBeenCalledTimes(2);
+    expect(chartReads).toBe(2);
+  });
+
+  it("lists the changes added, with their kind, day and link, newest first", async () => {
+    vi.mocked(axios.get).mockResolvedValue({
+      data: {
+        result: {
+          markers: [
+            {
+              id: "m2",
+              kind: "kb",
+              name: "Shipping FAQ",
+              at: "2026-11-29T09:00:00+00:00",
+              metadata: { url: "https://example.com/faq" },
+            },
+            {
+              id: "m1",
+              kind: "release",
+              name: "v1.4.2",
+              at: "2026-11-28T10:00:00+00:00",
+              metadata: { component: "config", url: "javascript:alert(1)" },
+            },
+          ],
+        },
+      },
+    });
+    renderDrawer("Member");
+    const list = await screen.findByTestId("why-recorded-changes");
+    const rows = within(list).getAllByTestId("why-recorded-change");
+    expect(rows.map((row) => row.textContent)).toEqual([
+      "Shipping FAQKnowledge base · Nov 29, 09:00 UTCLink",
+      "v1.4.2Configuration · Nov 28, 10:00 UTC",
+    ]);
+    // Only an http(s) address is a link, and it opens on its own.
+    const link = within(rows[0]).getByRole("link", { name: "Link" });
+    expect(link).toHaveAttribute("href", "https://example.com/faq");
+    expect(link).toHaveAttribute("rel", "noopener noreferrer");
+    expect(within(rows[1]).queryByRole("link")).toBeNull();
+  });
+
+  it("lets an editor remove a change after confirming, and reads the lists again", async () => {
+    vi.mocked(axios.get).mockResolvedValue({
+      data: {
+        result: {
+          markers: [
+            {
+              id: "m1",
+              kind: "release",
+              name: "v1.4.2",
+              at: "2026-11-28T10:00:00+00:00",
+              metadata: {},
+            },
+          ],
+        },
+      },
+    });
+    vi.mocked(axios.delete).mockResolvedValue({
+      data: { result: { id: "m1" } },
+    });
+    const chart = whyKeys.markers("p1", false, null);
+    client.setQueryData(chart, []);
+    renderDrawer("Member");
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Remove v1.4.2" }),
+    );
+    const confirm = await screen.findByRole("dialog", {
+      name: "Remove this change?",
+    });
+    fireEvent.click(within(confirm).getByRole("button", { name: "Remove" }));
+    await waitFor(() =>
+      expect(axios.delete).toHaveBeenCalledWith("/tracer/why/markers/m1/"),
+    );
+    await waitFor(() =>
+      expect(enqueueSnackbar).toHaveBeenCalledWith('Removed "v1.4.2".', {
+        variant: "success",
+      }),
+    );
+    expect(client.getQueryState(chart).isInvalidated).toBe(true);
+  });
+
+  it("offers a viewer no way to remove a change", async () => {
+    vi.mocked(axios.get).mockResolvedValue({
+      data: {
+        result: {
+          markers: [
+            {
+              id: "m1",
+              kind: "release",
+              name: "v1.4.2",
+              at: "2026-11-28T10:00:00+00:00",
+              metadata: {},
+            },
+          ],
+        },
+      },
+    });
+    renderDrawer("Viewer");
+    await screen.findByTestId("why-recorded-changes");
+    expect(
+      screen.queryByRole("button", { name: "Remove v1.4.2" }),
+    ).toBeNull();
   });
 
   it("shows a viewer the CI call with the form disabled, and why", () => {

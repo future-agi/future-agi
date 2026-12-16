@@ -15,6 +15,7 @@ import {
   formatCount,
   formatPercent,
 } from "src/sections/projects/Insights/insightsFormat";
+import { refOpens, seeWhyTip } from "src/sections/topics/why/whyEntry";
 import OutcomeBar, { OutcomeLegend } from "./OutcomeBars";
 import TopicRowMenu, { ROW_MENU_CLASS } from "./TopicRowMenu";
 import TopicTrend from "./TopicTrend";
@@ -331,12 +332,25 @@ function TopicGrid({
               topic.chips,
               live && strong ? ["got_worse"] : [],
             );
+            // The chip opens the explainer where a change is explained or
+            // fits by timing; with filters on it explains the filtered
+            // units, so it names no cause found for all of them.
+            const why =
+              live && handoffs.whyOn && refOpens(topic.why)
+                ? {
+                    onWhy: () => handoffs.explain(topic),
+                    whyTip: handoffs.filtered
+                      ? `Explain this change for the filtered ${model.unit_label?.many || "sessions"}`
+                      : seeWhyTip(topic.why),
+                  }
+                : {};
             const delta = strong && (
               <Delta
                 reading={topic.measure}
                 measure={measure}
                 comparison={topic.comparison}
                 compact={live}
+                {...why}
               />
             );
             return (

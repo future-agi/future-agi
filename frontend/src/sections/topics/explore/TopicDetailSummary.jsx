@@ -380,7 +380,7 @@ export function DetailChart({
         </Stack>
       </Stack>
       <Box sx={{ position: "relative", height: 170, mx: 4.5, mb: 3 }}>
-        {markers.map(({ date, label, index: firstSeen }, i) => (
+        {markers.map(({ date, label, index: firstSeen, onOpen }, i) => (
           <Box
             key={date}
             sx={{
@@ -393,10 +393,18 @@ export function DetailChart({
               pointerEvents: "none",
             }}
           >
+            {/* A release with an explanation to open: its label opens it. */}
             <Typography
               variant="s1"
               color="text.secondary"
               noWrap
+              {...(onOpen && {
+                component: "button",
+                type: "button",
+                onClick: onOpen,
+                title: `See why this changed around ${label}`,
+                "data-testid": "topic-release-why",
+              })}
               sx={{
                 position: "absolute",
                 top: -23,
@@ -406,6 +414,19 @@ export function DetailChart({
                   : "none",
                 maxWidth: { xs: "25vw", sm: "20vw" },
                 fontSize: 11,
+                ...(onOpen && {
+                  pointerEvents: "auto",
+                  cursor: "pointer",
+                  border: 0,
+                  p: 0,
+                  bgcolor: "transparent",
+                  textDecoration: "underline dotted",
+                  "&:hover": { color: "text.primary" },
+                  "&:focus-visible": {
+                    outline: "2px solid",
+                    outlineColor: "border.focus",
+                  },
+                }),
               }}
             >
               {label} · first seen {dayLabel(date)}

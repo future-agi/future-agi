@@ -1,0 +1,279 @@
+import React from "react";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
+import { ThemeProvider, createTheme } from "@mui/material/styles";
+import { describe, expect, it, vi } from "vitest";
+import { palette } from "src/theme/palette";
+
+const state = vi.hoisted(() => ({ summary: null }));
+
+vi.mock("../whyEntry", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useChangesSummary: () => ({ summary: state.summary }),
+}));
+
+import { getContractedApiMethods } from "src/api/contracts/api-surface";
+import { Delta } from "src/sections/topics/explore/TopicAttention";
+import { DetailChart } from "src/sections/topics/explore/TopicDetailSummary";
+import ChangesPill from "../ChangesPill";
+import { evalChangeRequest, evalChangeTip } from "../EvalChangedLink";
+import {
+  causeTip,
+  pillText,
+  pillTip,
+  refLine,
+  refOpens,
+  seeWhyTip,
+  unfilteredNote,
+} from "../whyEntry";
+
+const theme = createTheme({ palette: palette("light") });
+
+const SAVED = {
+  explanation_id: "e1",
+  cause: "Prompt v2.4",
+  confidence: "likely",
+  direction: "down",
+  clickable: true,
+  create: null,
+  fits: 0,
+};
+
+describe("the cause an entry point names", () => {
+  it("says the cause and how sure, as the explainer does", () => {
+    expect(refLine(SAVED)).toBe("Prompt v2.4 · Likely");
+    expect(seeWhyTip(SAVED)).toBe("See why this changed: Prompt v2.4 · Likely");
+    expect(causeTip(SAVED)).toBe("Likely cause: Prompt v2.4 · Likely");
+  });
+
+  it("counts changes that fit by timing when nothing names a cause", () => {
+    const timing = {
+      ...SAVED,
+      explanation_id: null,
+      cause: null,
+      confidence: null,
+      fits: 2,
+    };
+    expect(refOpens(timing)).toBe(true);
+    expect(refLine(timing)).toBe("2 changes fit by timing");
+    expect(seeWhyTip(timing)).toBe(
+      "See why this changed: 2 changes fit by timing",
+    );
+    expect(causeTip(timing)).toBe("2 changes fit by timing");
+  });
+
+  it("keeps family words as they are, and says nothing without a ref", () => {
+    const overlap = {
+      ...SAVED,
+      cause: "Two changes at once",
+      confidence: "cant_separate",
+    };
+    // Not a single cause: no "Likely cause".
+    expect(causeTip(overlap)).toBe("Two changes at once · Can't separate yet");
+    expect(refLine(null)).toBe("");
+    expect(refOpens(null)).toBe(false);
+    expect(refOpens({ clickable: false })).toBe(false);
+    expect(seeWhyTip(null)).toBe("See why this changed");
+  });
+
+  it("says when a filtered view opens the numbers for everyone", () => {
+    const note = unfilteredNote({ units: "calls", scope: "Refund status" });
+    expect(note).toBe(
+      "Opens the explanation for all calls in Refund status. Your filter is not applied there.",
+    );
+    expect(seeWhyTip(SAVED, { note })).toBe(
+      `See why this changed: Prompt v2.4 · Likely. ${note}`,
+    );
+  });
+});
+
+describe("the changes pill", () => {
+  function Landed() {
+    const { pathname, state: opened } = useLocation();
+    return <div data-testid="landed">{`${pathname} ${opened?.from}`}</div>;
+  }
+  const renderPill = () =>
+    render(
+      <ThemeProvider theme={theme}>
+        <MemoryRouter initialEntries={["/topics"]}>
+          <Routes>
+            <Route path="/topics" element={<ChangesPill projectId="p1" />} />
+            <Route path="*" element={<Landed />} />
+          </Routes>
+        </MemoryRouter>
+      </ThemeProvider>,
+    );
+
+  it("names the count with a warning dot and opens What changed", () => {
+    state.summary = {
+      changes: 4,
+      moved: 1,
+      tooltip: "4 changes detected · 1 moved your numbers",
+    };
+    renderPill();
+    const pill = screen.getByTestId("why-changes-pill");
+    expect(pill).toHaveTextContent(/^4 changes$/);
+    // The tooltip's words, on the pill while the tooltip is closed.
+    expect(pill).toHaveAttribute(
+      "title",
+      "4 changes detected · 1 moved your numbers. Opens What changed this week.",
+    );
+    fireEvent.click(pill);
+    expect(screen.getByTestId("landed")).toHaveTextContent(
+      "/dashboard/insights/p1/reports/why topics",
+    );
+  });
+
+  it("shows nothing with no changes or while the count is not known", () => {
+    state.summary = { changes: 0, moved: 0, tooltip: "" };
+    renderPill();
+    expect(screen.queryByTestId("why-changes-pill")).toBeNull();
+    state.summary = null;
+    renderPill();
+    expect(screen.queryByTestId("why-changes-pill")).toBeNull();
+  });
+
+  it("words the pill and its tooltip without the server's text too", () => {
+    expect(pillText({ changes: 1 })).toBe("1 change");
+    expect(pillTip({ changes: 2, moved: 0, tooltip: "" })).toBe(
+      "2 changes detected · 0 moved your numbers. Opens What changed this week.",
+    );
+    expect(pillTip({ changes: 0 })).toBe("");
+  });
+
+  it("reads a contracted route", () => {
+    expect(getContractedApiMethods("/tracer/why/changes-summary/")).toEqual([
+      "get",
+    ]);
+  });
+});
+
+describe("a change chip that opens the explainer", () => {
+  const measure = { unit: "pct", higher_is_better: true };
+  const reading = { delta: -0.31, previous: 0.92 };
+
+  it("stays text, stops the row's click, and says what it opens", async () => {
+    const onWhy = vi.fn();
+    const onRow = vi.fn();
+    render(
+      <ThemeProvider theme={theme}>
+        <div onClick={onRow} role="presentation">
+          <Delta
+            reading={reading}
+            measure={measure}
+            comparison="Previous 7 days"
+            compact
+            onWhy={onWhy}
+            whyTip={seeWhyTip(SAVED)}
+          />
+        </div>
+      </ThemeProvider>,
+    );
+    const chip = screen.getByTestId("why-delta-link");
+    expect(chip).toHaveAttribute("role", "link");
+    fireEvent.click(chip);
+    expect(onWhy).toHaveBeenCalledTimes(1);
+    expect(onRow).not.toHaveBeenCalled();
+    fireEvent.keyDown(chip, { key: "Enter" });
+    expect(onWhy).toHaveBeenCalledTimes(2);
+    fireEvent.mouseOver(chip);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "See why this changed: Prompt v2.4 · Likely",
+    );
+  });
+
+  it("is plain text without a way in", () => {
+    render(
+      <ThemeProvider theme={theme}>
+        <Delta reading={reading} measure={measure} compact />
+      </ThemeProvider>,
+    );
+    expect(screen.queryByTestId("why-delta-link")).toBeNull();
+  });
+});
+
+describe("a release line on the topic chart", () => {
+  const series = [
+    { day: "2026-11-23", sessions: 100, resolution: 0.92 },
+    { day: "2026-11-24", sessions: 100, resolution: 0.91 },
+    { day: "2026-11-25", sessions: 100, resolution: 0.62 },
+  ];
+
+  it("opens its explanation from its label", () => {
+    const onOpen = vi.fn();
+    render(
+      <ThemeProvider theme={theme}>
+        <DetailChart
+          series={series}
+          marker={{
+            cohorts: [
+              { date: "2026-11-23", label: "Before" },
+              { date: "2026-11-25", label: "Prompt v2.4", onOpen },
+            ],
+          }}
+        />
+      </ThemeProvider>,
+    );
+    const label = screen.getByTestId("topic-release-why");
+    expect(label.tagName).toBe("BUTTON");
+    expect(label).toHaveTextContent(/^Prompt v2.4 · first seen/);
+    expect(label).toHaveAttribute(
+      "title",
+      "See why this changed around Prompt v2.4",
+    );
+    fireEvent.click(label);
+    expect(onOpen).toHaveBeenCalledTimes(1);
+  });
+
+  it("stays a label without one", () => {
+    render(
+      <ThemeProvider theme={theme}>
+        <DetailChart
+          series={series}
+          marker={{
+            cohorts: [
+              { date: "2026-11-23", label: "Before" },
+              { date: "2026-11-25", label: "Prompt v2.4" },
+            ],
+          }}
+        />
+      </ThemeProvider>,
+    );
+    expect(screen.queryByTestId("topic-release-why")).toBeNull();
+    expect(screen.getByText(/^Prompt v2.4 · first seen/)).toBeInTheDocument();
+  });
+});
+
+describe("Why did the eval change?", () => {
+  it("explains the eval's own number over the view's days", () => {
+    expect(
+      evalChangeRequest({
+        projectId: "p1",
+        evalId: "7d9f3c1e-0000-4000-8000-000000000001",
+        label: "Tone",
+        start: "2026-11-18T00:00:00Z",
+        end: "2026-12-02T00:00:00Z",
+      }),
+    ).toEqual({
+      project_id: "p1",
+      metric: {
+        type: "eval_metric",
+        id: "7d9f3c1e-0000-4000-8000-000000000001",
+        label: "Tone",
+      },
+      start: "2026-11-18T00:00:00Z",
+      end: "2026-12-02T00:00:00Z",
+      bucket: "day",
+    });
+    expect(evalChangeRequest({ projectId: "p1" })).toBeNull();
+  });
+
+  it("names the version and the day it started", () => {
+    expect(
+      evalChangeTip({ label: "Tone v4", at: "2026-11-27T09:00:00+00:00" }),
+    ).toBe("Tone v4 started Nov 27. See why the eval changed.");
+    expect(evalChangeTip({ label: "", at: null })).toBe(
+      "A new version started. See why the eval changed.",
+    );
+  });
+});

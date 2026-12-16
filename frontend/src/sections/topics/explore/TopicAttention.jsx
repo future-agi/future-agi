@@ -22,6 +22,7 @@ import Iconify from "src/components/iconify";
 import { seriesColor } from "src/theme/data-colors";
 import { formatCount } from "src/sections/projects/Insights/insightsFormat";
 import { copyToClipboard } from "src/utils/copyToClipboard";
+import { causeTip } from "src/sections/topics/why/whyEntry";
 import { deltaText, highlights, metric, shortDay } from "./exploreModel";
 import OutcomeBar from "./OutcomeBars";
 import {
@@ -106,9 +107,18 @@ function changeTip(delta, previous, unit, comparison, shown) {
 /**
  * The change since the comparison, as a toned chip. `compact` reads "↓ 31"
  * for a rate, and its tooltip says the direction, the points and the value
- * before.
+ * before. With `onWhy` the chip stays text but opens the explainer, its
+ * tooltip ending with `whyTip` ("See why this changed: Prompt v2.4 ·
+ * Likely"); it sits inside the row's link, so it stops the row's click.
  */
-export function Delta({ reading, measure, comparison, compact = false }) {
+export function Delta({
+  reading,
+  measure,
+  comparison,
+  compact = false,
+  onWhy = null,
+  whyTip = "",
+}) {
   const { delta, previous } = reading;
   if (!Number.isFinite(delta) || Math.abs(delta) < 1e-8) return null;
   const positive = measure.higher_is_better ? delta > 0 : delta < 0;
@@ -123,14 +133,40 @@ export function Delta({ reading, measure, comparison, compact = false }) {
   const text = compact && full.endsWith(" pp") ? full.slice(0, -3) : full;
   // A saved report keeps its "Previous report · 92%". A compact chip's tip
   // reads the chip's own amount, after its arrow.
-  const tip = compact
+  const changed = compact
     ? changeTip(delta, previous, measure.unit, comparison, text.slice(2))
     : `${comparison || "Previous report"} · ${metric(previous, measure.unit)}`;
+  const tip = onWhy && whyTip ? `${changed}. ${whyTip}` : changed;
+  const go = (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    onWhy();
+  };
+  const hit = onWhy
+    ? {
+        role: "link",
+        tabIndex: 0,
+        "data-testid": "why-delta-link",
+        onClick: go,
+        onKeyDown: (event) => {
+          if (event.key === "Enter") go(event);
+        },
+      }
+    : {};
   return (
     <Tooltip title={tip} arrow slotProps={KEEP_IN_VIEW}>
       <Box
         component="span"
+        {...hit}
         sx={{
+          ...(onWhy && {
+            cursor: "pointer",
+            "&:hover": { textDecoration: "underline" },
+            "&:focus-visible": {
+              outline: "2px solid",
+              outlineColor: "border.focus",
+            },
+          }),
           fontSize: 11,
           fontWeight: 500,
           borderRadius: "4px",
@@ -159,6 +195,10 @@ Delta.propTypes = {
   reading: PropTypes.object.isRequired,
   measure: PropTypes.object.isRequired,
   compact: PropTypes.bool,
+  /** Opens the explainer for this change. */
+  onWhy: PropTypes.func,
+  /** What it opens, said after the change in the tooltip. */
+  whyTip: PropTypes.string,
 };
 
 /**
@@ -1210,20 +1250,27 @@ export default function TopicAttention({
               </Button>
             )}
             {onWhy && (
-              <Button
-                size="small"
-                color="inherit"
-                disabled={busy || !lead.sessions}
-                variant={live ? "text" : "outlined"}
-                startIcon={
-                  live ? undefined : (
-                    <Iconify icon="solar:graph-down-linear" width={15} />
-                  )
-                }
-                onClick={() => onWhy(lead)}
-              >
-                {whyText}
-              </Button>
+              // The cause the saved explanation names, in the button's
+              // tooltip, as the design keeps it off the card.
+              <Tooltip title={opensSaved ? causeTip(lead.why) : ""} arrow>
+                <span>
+                  <Button
+                    size="small"
+                    color="inherit"
+                    disabled={busy || !lead.sessions}
+                    variant={live ? "text" : "outlined"}
+                    startIcon={
+                      live ? undefined : (
+                        <Iconify icon="solar:graph-down-linear" width={15} />
+                      )
+                    }
+                    onClick={() => onWhy(lead)}
+                    data-testid="why-hero-button"
+                  >
+                    {whyText}
+                  </Button>
+                </span>
+              </Tooltip>
             )}
             {onExplain && (
               <Button

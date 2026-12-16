@@ -1,0 +1,161 @@
+import { useQuery } from "@tanstack/react-query";
+import axios from "src/utils/axios";
+import { apiPath } from "src/api/contracts/api-surface";
+import { CAPABILITY, useFeatureAllowed } from "src/hooks/useCapabilities";
+import { CHANGE_COUNT_STALE_MS } from "./useChangeCount";
+import { allChangesWindow, readRange } from "./whatChanged";
+import { CONFIDENCE_WORD } from "./whyApi";
+import { useWhyExplainerFlag } from "./whyExplainerFlag";
+
+// The small ways into an explanation from the screens that show a number
+// moving: the "See why this changed" tooltip a change chip gets, the cause
+// a hero card names, and the "N changes" pill beside Topics' live status.
+// Every one reads the same lookup ref the server attaches to a topic
+// (`{ explanation_id, cause, confidence, clickable, fits }`), so each says
+// what the explanation it opens says.
+
+const isText = (value) => typeof value === "string" && value.trim() !== "";
+
+/**
+ * Whether a ref leads somewhere: an explanation is saved for the move, or a
+ * change fits it by timing (the click then starts one).
+ */
+export function refOpens(ref) {
+  return isText(ref?.explanation_id) || ref?.clickable === true;
+}
+
+/**
+ * The cause and how sure, as the explainer says them: "Prompt v2.4 ·
+ * Likely". Without a cause, how many changes fit by timing ("2 changes fit
+ * by timing"); "" with neither.
+ */
+export function refLine(ref) {
+  if (!ref || typeof ref !== "object") return "";
+  const cause = isText(ref.cause) ? ref.cause.trim() : "";
+  const sure = CONFIDENCE_WORD[ref.confidence] ?? "";
+  if (cause) {
+    return [cause, sure && !cause.includes(sure) ? sure : ""]
+      .filter(Boolean)
+      .join(" · ");
+  }
+  const fits = Number(ref.fits);
+  if (Number.isFinite(fits) && fits > 0) {
+    return `${fits} change${fits === 1 ? "" : "s"} fit by timing`;
+  }
+  return "";
+}
+
+/**
+ * What a filtered entry point says before it opens an explanation worked
+ * out on every unit: "Opens the explanation for all sessions in Refund
+ * status. Your filter is not applied there."
+ */
+export function unfilteredNote({ units = "sessions", scope = "" } = {}) {
+  const where = isText(scope) ? ` in ${scope.trim()}` : "";
+  return `Opens the explanation for all ${units}${where}. Your filter is not applied there.`;
+}
+
+/**
+ * A change chip's tooltip once it opens the explainer: "See why this
+ * changed: Prompt v2.4 · Likely", then the unfiltered note when given.
+ */
+export function seeWhyTip(ref, { note = "" } = {}) {
+  const line = refLine(ref);
+  const head = line ? `See why this changed: ${line}` : "See why this changed";
+  return isText(note) ? `${head}. ${note.trim()}` : head;
+}
+
+/**
+ * The hero card's Why button tooltip, as the design words it: "Likely
+ * cause: Prompt v2.4 · Likely" for a single cause found with some
+ * confidence; the ref's line otherwise; "" with nothing to say.
+ */
+export function causeTip(ref) {
+  const line = refLine(ref);
+  if (!line) return "";
+  const sure = CONFIDENCE_WORD[ref?.confidence];
+  const single =
+    isText(ref?.cause) &&
+    (ref.confidence === "very_likely" || ref.confidence === "likely");
+  if (!single) return line;
+  return `Likely cause: ${ref.cause.trim()}${sure ? ` · ${sure}` : ""}`;
+}
+
+// ---------------------------------------------------------------- pill
+
+export const changesSummaryKeys = {
+  summary: (projectId, end) => ["why", "changes-summary", projectId, end],
+};
+
+/**
+ * The two weeks' changes as the server counts them: `{ changes, moved,
+ * text, tooltip }` (GET /tracer/why/changes-summary/), the same fourteen
+ * days What changed this week lists. The path is resolved inside the read,
+ * so a path missing from the generated contract fails the read instead of
+ * the render.
+ */
+export async function fetchChangesSummary(projectId, range, signal) {
+  const response = await axios.get(apiPath("/tracer/why/changes-summary/"), {
+    params: { project_id: projectId, start: range.start, end: range.end },
+    signal,
+  });
+  return response?.data?.result ?? null;
+}
+
+/**
+ * `{ summary }`: the project's changes summary, or null while it is not to
+ * be shown (the explainer off, no licence, no project, still reading, or a
+ * failed read: a busy read answers 503 and hides the pill).
+ */
+export function useChangesSummary(projectId) {
+  const flag = useWhyExplainerFlag();
+  const licence = useFeatureAllowed(CAPABILITY.INSIGHTS);
+  const enabled = Boolean(projectId) && flag.enabled && licence.allowed;
+  const range = allChangesWindow();
+  const query = useQuery({
+    queryKey: changesSummaryKeys.summary(projectId, range.end),
+    queryFn: ({ signal }) =>
+      fetchChangesSummary(projectId, readRange(range), signal),
+    enabled,
+    staleTime: CHANGE_COUNT_STALE_MS,
+    refetchOnWindowFocus: false,
+    retry: false,
+    // A hint: a failed read hides it, with no toast.
+    meta: { errorHandled: true },
+  });
+  const data = enabled && query.status === "success" ? query.data : null;
+  const changes = Number(data?.changes);
+  return {
+    summary:
+      data && Number.isFinite(changes)
+        ? {
+            changes,
+            moved: Number.isFinite(Number(data.moved))
+              ? Number(data.moved)
+              : null,
+            tooltip: isText(data.tooltip) ? data.tooltip.trim() : "",
+          }
+        : null,
+  };
+}
+
+/** The pill's words: "4 changes", or "" with none. */
+export function pillText(summary) {
+  const n = summary?.changes;
+  if (!Number.isFinite(n) || n <= 0) return "";
+  return `${n} change${n === 1 ? "" : "s"}`;
+}
+
+/**
+ * The pill's tooltip: "4 changes detected · 1 moved your numbers. Opens
+ * What changed this week." The server's words when it gives them.
+ */
+export function pillTip(summary) {
+  const text = pillText(summary);
+  if (!text) return "";
+  const moved = Number.isFinite(summary.moved)
+    ? ` · ${summary.moved} moved your numbers`
+    : "";
+  const head = summary.tooltip || `${text} detected${moved}`;
+  return `${head}. Opens What changed this week.`;
+}

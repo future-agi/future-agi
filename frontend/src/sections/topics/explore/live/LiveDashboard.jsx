@@ -31,6 +31,7 @@ import {
   formatWhen,
 } from "src/sections/projects/Insights/insightsFormat";
 import { useWhyInTopics } from "../../why/whyList";
+import ChangesPill from "../../why/ChangesPill";
 import { defaultMeasureId } from "../measures";
 import { unitWords } from "../api/configApi";
 import { topicsKeys } from "../api/topicsKeys";
@@ -729,6 +730,8 @@ function ReadyDashboard({
     live: true,
     busy: false,
     whyOn,
+    // With filters on, the way into why explains the filtered units.
+    filtered: narrowed,
     explain: (topic) => open(topic, "why"),
     check: (topic) => open(topic, "fix"),
   };
@@ -985,6 +988,8 @@ function ReadyDashboard({
         </Stack>
         <Stack {...row} sx={{ minHeight: 28 }}>
           <StatusItem config={config} view={statusView} />
+          {/* The two weeks' changes, beside the live status. */}
+          {why.on && <ChangesPill projectId={projectId} />}
           {grid && (
             <SortButton
               sort={sort}

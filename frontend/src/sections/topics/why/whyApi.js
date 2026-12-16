@@ -4056,6 +4056,47 @@ export function useWhyMarkers(
 }
 
 /**
+ * Every change a person recorded for the project, of every kind they can
+ * record, the newest 100 first (the server's cap), for the Mark a change
+ * drawer's list. Signed-in sessions only, as the server reads it.
+ */
+export async function fetchRecordedChanges(projectId, signal) {
+  const response = await axios.get(apiPath("/tracer/why/markers/"), {
+    params: { project_id: projectId, kinds: "all" },
+    signal,
+    upgradeRefusalHandled: true,
+  });
+  const markers = response?.data?.result?.markers;
+  return Array.isArray(markers)
+    ? markers.filter((marker) => marker && isText(marker.id))
+    : [];
+}
+
+export function useRecordedChanges(projectId, { enabled = true } = {}) {
+  return useQuery({
+    // Under the project's markers, so a change added or removed reads it
+    // again with the charts' lists.
+    queryKey: [...whyKeys.projectMarkers(projectId), "recorded"],
+    queryFn: ({ signal }) => fetchRecordedChanges(projectId, signal),
+    enabled: enabled && Boolean(projectId),
+    refetchOnWindowFocus: false,
+    retry: shouldRetry,
+    meta: { errorHandled: true },
+  });
+}
+
+/**
+ * Removes a recorded change. The same name and time can be recorded again
+ * afterwards.
+ */
+export async function deleteMarker(markerId) {
+  const response = await axios.delete(
+    apiPath("/tracer/why/markers/{marker_id}/", { marker_id: markerId }),
+  );
+  return response?.data?.result ?? null;
+}
+
+/**
  * The releases the Compare list offers: the 10 newest from the last 30
  * days, latest first. A release timed later than now is left out until
  * its time comes.

@@ -6,12 +6,14 @@ import {
   Box,
   Button,
   IconButton,
+  Link,
   MenuItem,
   Stack,
   TextField,
   Typography,
 } from "@mui/material";
 import CodeBlock from "src/components/code-block";
+import { ConfirmDialog } from "src/components/custom-dialog";
 import Iconify from "src/components/iconify";
 import SideDrawer from "src/components/side-drawer";
 import { useCanStartRuns } from "src/sections/projects/runPermission";
@@ -22,9 +24,13 @@ import {
   COMMIT_TIME_SHELL,
   LANE_LABEL,
   LANE_WORD,
+  deleteMarker,
+  formatWhen,
+  httpLink,
   markerPowerShellSnippet,
   markerShellSnippet,
   recordMarker,
+  useRecordedChanges,
   whyKeys,
 } from "./whyApi";
 
@@ -372,6 +378,7 @@ export default function ReleaseMarkerDrawer({
           projectId={projectId}
           canEdit={canEdit}
         />
+        {open && <RecordedChanges projectId={projectId} canEdit={canEdit} />}
 
         <Box>
           <Button
@@ -399,6 +406,137 @@ export default function ReleaseMarkerDrawer({
     </SideDrawer>
   );
 }
+
+// The kind a recorded change was added as, in the form's words; a release
+// sent with a component says which.
+function kindTitle(marker) {
+  const component = marker?.metadata?.component;
+  if (marker?.kind === "release" && KIND_TITLE[component]) {
+    return KIND_TITLE[component];
+  }
+  return KIND_TITLE[marker?.kind] ?? "Change";
+}
+
+// The changes recorded for the project, newest first: each with its kind
+// and day, its link when it carries an http(s) one, and for editors a way
+// to remove it (after a confirmation). Nothing while none are recorded.
+function RecordedChanges({ projectId, canEdit }) {
+  const queryClient = useQueryClient();
+  const query = useRecordedChanges(projectId);
+  const [removing, setRemoving] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const markers = Array.isArray(query.data) ? query.data : [];
+  if (query.isError) {
+    return (
+      <Typography variant="s3" sx={{ color: "text.secondary" }}>
+        Couldn&apos;t load the changes added so far.
+      </Typography>
+    );
+  }
+  if (!markers.length) return null;
+  const remove = async () => {
+    if (!removing || busy) return;
+    setBusy(true);
+    try {
+      await deleteMarker(removing.id);
+      enqueueSnackbar(`Removed "${removing.name}".`, { variant: "success" });
+      queryClient.invalidateQueries({
+        queryKey: whyKeys.projectMarkers(projectId),
+      });
+      queryClient.invalidateQueries({ queryKey: ["why", "explanation"] });
+      setRemoving(null);
+    } catch (err) {
+      enqueueSnackbar(
+        actionErrorMessage(err, { fallback: "Couldn't remove this change." }),
+        { variant: "error" },
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Stack gap={1} data-testid="why-recorded-changes">
+      <Heading>Changes added</Heading>
+      <Box component="ul" sx={{ m: 0, p: 0 }}>
+        {markers.map((marker) => {
+          const link = httpLink(marker.metadata?.url);
+          return (
+            <Stack
+              key={marker.id}
+              component="li"
+              direction="row"
+              alignItems="center"
+              gap={1}
+              data-testid="why-recorded-change"
+              sx={{ listStyle: "none", minHeight: 32 }}
+            >
+              <Typography variant="s1" noWrap sx={{ minWidth: 0 }}>
+                {marker.name}
+              </Typography>
+              <Typography
+                variant="s3"
+                noWrap
+                sx={{ color: "text.tertiary", flexShrink: 0 }}
+              >
+                {[kindTitle(marker), formatWhen(marker.at)]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </Typography>
+              <Box sx={{ flex: 1 }} />
+              {link && (
+                <Link
+                  href={link}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  variant="s3"
+                  underline="hover"
+                  sx={{ flexShrink: 0 }}
+                >
+                  Link
+                </Link>
+              )}
+              {canEdit && (
+                <IconButton
+                  size="small"
+                  aria-label={`Remove ${marker.name}`}
+                  onClick={() => setRemoving(marker)}
+                >
+                  <Iconify icon="solar:trash-bin-trash-linear" width={16} />
+                </IconButton>
+              )}
+            </Stack>
+          );
+        })}
+      </Box>
+      <ConfirmDialog
+        open={Boolean(removing)}
+        onClose={busy ? undefined : () => setRemoving(null)}
+        title="Remove this change?"
+        content={
+          removing
+            ? `"${removing.name}" leaves the charts and lanes. You can add it again.`
+            : ""
+        }
+        action={
+          <Button
+            variant="contained"
+            color="error"
+            disabled={busy}
+            onClick={remove}
+            data-testid="why-remove-change-confirm"
+          >
+            Remove
+          </Button>
+        }
+      />
+    </Stack>
+  );
+}
+
+RecordedChanges.propTypes = {
+  projectId: PropTypes.string,
+  canEdit: PropTypes.bool.isRequired,
+};
 
 // How to record each release from CI: the call in both shells, and which
 // time to send with it.
