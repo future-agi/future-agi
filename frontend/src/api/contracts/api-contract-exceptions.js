@@ -36,10 +36,10 @@ const GATEWAY_ACCOUNT_POOLS = gatewayException(
   "AI Gateway account-pool model discovery and test routes; backend Swagger regeneration pending.",
 );
 const GATEWAY_BILLING_CREDITS = gatewayException(
-  "AI Gateway managed-credits billing routes; backend Swagger regeneration pending.",
+  "AI Gateway managed-credits billing routes; dev does not serve /agentcc/managed-credits/* yet (tracked in #11713 and #10222).",
 );
-const GATEWAY_CATALOG_ANALYTICS_RUNS = gatewayException(
-  "AI Gateway managed catalog, billing analytics, runs, capabilities, policy rollout, and credential test routes; backend P3 and Swagger regeneration pending.",
+const GATEWAY_PROVIDER_CREDENTIAL_TEST = gatewayException(
+  "AI Gateway provider credential test route (/agentcc/provider-credentials/{id}/test/); tracked backend endpoint work in #11723.",
 );
 
 const modelHubException = (reason) =>
@@ -120,36 +120,13 @@ export const API_CONTRACT_EXCEPTIONS = Object.freeze({
   "/agentcc/account-pools/models": GATEWAY_ACCOUNT_POOLS,
   "/agentcc/account-pools/test": GATEWAY_ACCOUNT_POOLS,
   "/agentcc/account-pools/models/refresh": GATEWAY_ACCOUNT_POOLS,
-  "/agentcc/analytics/billing-summary/": GATEWAY_CATALOG_ANALYTICS_RUNS,
-  "/agentcc/analytics/billing-margin/": GATEWAY_CATALOG_ANALYTICS_RUNS,
-  "/agentcc/analytics/agents/": GATEWAY_CATALOG_ANALYTICS_RUNS,
-  "/agentcc/analytics/failures/": GATEWAY_CATALOG_ANALYTICS_RUNS,
-  "/agentcc/analytics/health-series/": GATEWAY_CATALOG_ANALYTICS_RUNS,
-  "/agentcc/analytics/report/": GATEWAY_CATALOG_ANALYTICS_RUNS,
-  "/agentcc/runs/": GATEWAY_CATALOG_ANALYTICS_RUNS,
-  "/agentcc/runs/{run_id}/": GATEWAY_CATALOG_ANALYTICS_RUNS,
-  "/agentcc/managed-models/catalog/endpoints/": GATEWAY_CATALOG_ANALYTICS_RUNS,
-  "/agentcc/managed-models/catalog/access/": GATEWAY_CATALOG_ANALYTICS_RUNS,
-  "/agentcc/managed-models/catalog/stats/": GATEWAY_CATALOG_ANALYTICS_RUNS,
-  "/agentcc/managed-models/catalog/history/": GATEWAY_CATALOG_ANALYTICS_RUNS,
-  "/agentcc/managed-models/catalog/refresh/": GATEWAY_CATALOG_ANALYTICS_RUNS,
-  "/agentcc/managed-models/catalog/replay/": GATEWAY_CATALOG_ANALYTICS_RUNS,
   "/agentcc/managed-credits/": GATEWAY_BILLING_CREDITS,
   "/agentcc/managed-credits/entries/": GATEWAY_BILLING_CREDITS,
   "/agentcc/managed-credits/statement/": GATEWAY_BILLING_CREDITS,
   "/agentcc/managed-credits/checkout/": GATEWAY_BILLING_CREDITS,
   "/agentcc/managed-credits/checkout/{session_id}/": GATEWAY_BILLING_CREDITS,
   "/agentcc/managed-credits/settings/": GATEWAY_BILLING_CREDITS,
-  "/agentcc/managed-credits/grant/": GATEWAY_BILLING_CREDITS,
-  "/agentcc/managed-credits/adjust/": GATEWAY_BILLING_CREDITS,
-  "/agentcc/managed-credits/refund/": GATEWAY_BILLING_CREDITS,
-  "/agentcc/managed-credits/reconciliation/": GATEWAY_BILLING_CREDITS,
-  "/agentcc/capabilities/": GATEWAY_CATALOG_ANALYTICS_RUNS,
-  "/agentcc/policy-rollout/": GATEWAY_CATALOG_ANALYTICS_RUNS,
-  "/agentcc/policy-rollout/stage/": GATEWAY_CATALOG_ANALYTICS_RUNS,
-  "/agentcc/policy-rollout/promote/": GATEWAY_CATALOG_ANALYTICS_RUNS,
-  "/agentcc/policy-rollout/abort/": GATEWAY_CATALOG_ANALYTICS_RUNS,
-  "/agentcc/provider-credentials/{id}/test/": GATEWAY_CATALOG_ANALYTICS_RUNS,
+  "/agentcc/provider-credentials/{id}/test/": GATEWAY_PROVIDER_CREDENTIAL_TEST,
   "/tracer/dataset/preview_sources/": Object.freeze({
     group: "tracer",
     status: API_CONTRACT_EXCEPTION_STATUSES.ACTIVE_UNCONTRACTED,

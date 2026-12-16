@@ -5,7 +5,7 @@ import axios from "src/utils/axios";
 
 export const ACCOUNT_POOLS_BASE = "/agentcc/account-pools";
 // Pool model discovery (/account-pools/models, /models/refresh) is not registered on dev
-// until gateway backend P3 lands; gate requests cleanly to avoid 405 Method Not Allowed.
+// until tracked gateway backend endpoints (#11723) land; gate requests cleanly to avoid 405 Method Not Allowed.
 export const POOL_MODELS_ROUTES_AVAILABLE = false;
 export const ACCOUNT_POOLS_QUERY_KEY = ["gateway", "account-pools"];
 export const ACCOUNT_POOL_MODELS_QUERY_KEY = ["gateway", "account-pools", "models"];

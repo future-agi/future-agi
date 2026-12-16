@@ -2558,39 +2558,6 @@ export const endpoints = {
     analyticsLatency: apiPath("/agentcc/analytics/latency-stats/"),
     analyticsErrors: apiPath("/agentcc/analytics/error-breakdown/"),
     analyticsModels: apiPath("/agentcc/analytics/model-comparison/"),
-    analyticsBillingSummary: uncontractedApiPath(
-      "/agentcc/analytics/billing-summary/",
-    ),
-    analyticsBillingMargin: uncontractedApiPath(
-      "/agentcc/analytics/billing-margin/",
-    ),
-    analyticsAgents: uncontractedApiPath("/agentcc/analytics/agents/"),
-    analyticsFailures: uncontractedApiPath("/agentcc/analytics/failures/"),
-    analyticsHealthSeries: uncontractedApiPath(
-      "/agentcc/analytics/health-series/",
-    ),
-    analyticsReport: uncontractedApiPath("/agentcc/analytics/report/"),
-    runs: uncontractedApiPath("/agentcc/runs/"),
-    runDetail: (runId) =>
-      uncontractedApiPath("/agentcc/runs/{run_id}/", { run_id: runId }),
-    managedCatalogEndpoints: uncontractedApiPath(
-      "/agentcc/managed-models/catalog/endpoints/",
-    ),
-    managedCatalogAccess: uncontractedApiPath(
-      "/agentcc/managed-models/catalog/access/",
-    ),
-    managedCatalogStats: uncontractedApiPath(
-      "/agentcc/managed-models/catalog/stats/",
-    ),
-    managedCatalogHistory: uncontractedApiPath(
-      "/agentcc/managed-models/catalog/history/",
-    ),
-    managedCatalogRefresh: uncontractedApiPath(
-      "/agentcc/managed-models/catalog/refresh/",
-    ),
-    managedCatalogReplay: uncontractedApiPath(
-      "/agentcc/managed-models/catalog/replay/",
-    ),
     managedCredits: uncontractedApiPath("/agentcc/managed-credits/"),
     managedCreditEntries: uncontractedApiPath(
       "/agentcc/managed-credits/entries/",
@@ -2608,23 +2575,6 @@ export const endpoints = {
     managedCreditSettings: uncontractedApiPath(
       "/agentcc/managed-credits/settings/",
     ),
-    managedCreditGrant: uncontractedApiPath("/agentcc/managed-credits/grant/"),
-    managedCreditAdjust: uncontractedApiPath(
-      "/agentcc/managed-credits/adjust/",
-    ),
-    managedCreditRefund: uncontractedApiPath(
-      "/agentcc/managed-credits/refund/",
-    ),
-    managedCreditReconciliation: uncontractedApiPath(
-      "/agentcc/managed-credits/reconciliation/",
-    ),
-    capabilities: uncontractedApiPath("/agentcc/capabilities/"),
-    policyRollout: uncontractedApiPath("/agentcc/policy-rollout/"),
-    policyRolloutStage: uncontractedApiPath("/agentcc/policy-rollout/stage/"),
-    policyRolloutPromote: uncontractedApiPath(
-      "/agentcc/policy-rollout/promote/",
-    ),
-    policyRolloutAbort: uncontractedApiPath("/agentcc/policy-rollout/abort/"),
     providerCredentialTest: (id) =>
       uncontractedApiPath("/agentcc/provider-credentials/{id}/test/", {
         id: id,
