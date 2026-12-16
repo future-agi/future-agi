@@ -175,9 +175,11 @@ async def start_graph_execution_async(
     )
 
     # Create GraphExecution record
-    graph_execution_id = await database_sync_to_async(_create_graph_execution)(
-        graph_version_id=UUID(graph_version_id),
-        input_payload=input_payload,
+    graph_execution_id: str = str(
+        await database_sync_to_async(_create_graph_execution)(
+            graph_version_id=UUID(graph_version_id),
+            input_payload=input_payload,
+        )
     )
 
     workflow_id = _get_graph_execution_workflow_id(graph_execution_id)
