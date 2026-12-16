@@ -2,6 +2,8 @@ package redisstate
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"fmt"
 	"math"
 	"strconv"
@@ -209,5 +211,139 @@ func (s *LicenseStore) IncrMonthlyCostUSD(licenseID string, costUSD float64) err
 		pipe.Expire(ctx, key, 45*24*time.Hour)
 		_, err := pipe.Exec(ctx)
 		return err
+	})
+}
+
+// MonthlyUsageReservation represents an in-flight monthly quota hold that must
+// be either settled on a 2xx response or released on failure/abandonment.
+type MonthlyUsageReservation struct {
+	LicenseID string
+	Month     string
+	Token     string
+}
+
+var reserveMonthlyUsageScript = redis.NewScript(`
+local usageKey = KEYS[1]
+local resvKey = KEYS[2]
+local limit = tonumber(ARGV[1])
+local nowMs = tonumber(ARGV[2])
+local expireMs = tonumber(ARGV[3])
+local token = ARGV[4]
+local ttlSeconds = tonumber(ARGV[5])
+
+redis.call("ZREMRANGEBYSCORE", resvKey, "-inf", nowMs)
+local used = tonumber(redis.call("GET", usageKey) or "0")
+local inflight = tonumber(redis.call("ZCARD", resvKey))
+if used + inflight >= limit then
+	return 0
+end
+redis.call("ZADD", resvKey, expireMs, token)
+redis.call("EXPIRE", resvKey, ttlSeconds)
+return 1
+`)
+
+var settleMonthlyUsageScript = redis.NewScript(`
+local usageKey = KEYS[1]
+local resvKey = KEYS[2]
+local token = ARGV[1]
+local ttlSeconds = tonumber(ARGV[2])
+
+redis.call("ZREM", resvKey, token)
+redis.call("INCR", usageKey)
+redis.call("EXPIRE", usageKey, ttlSeconds)
+return 1
+`)
+
+func newReservationToken(nowMs int64) string {
+	var raw [8]byte
+	_, _ = rand.Read(raw[:])
+	return fmt.Sprintf("%d-%s", nowMs, hex.EncodeToString(raw[:]))
+}
+
+// ReserveMonthlyUsage atomically checks settled usage plus active in-flight
+// reservations against limit and, if capacity remains, records a time-bounded
+// reservation token so concurrent requests cannot oversubscribe the cap.
+func (s *LicenseStore) ReserveMonthlyUsage(licenseID string, limit int, ttl time.Duration) (*MonthlyUsageReservation, bool, error) {
+	if limit <= 0 {
+		return nil, true, nil
+	}
+	if s == nil || s.client == nil {
+		return nil, false, fmt.Errorf("license redis store unavailable")
+	}
+	if ttl <= 0 {
+		ttl = 5 * time.Minute
+	}
+	now := time.Now().UTC()
+	month := now.Format("2006-01")
+	usageKey := "license_usage:" + licenseID + ":" + month
+	resvKey := "license_usage_resv:" + licenseID + ":" + month
+	nowMs := now.UnixMilli()
+	expireMs := now.Add(ttl).UnixMilli()
+	token := newReservationToken(nowMs)
+	ttlSeconds := int64((45 * 24 * time.Hour).Seconds())
+
+	var admitted int64
+	err := s.client.Do(func(rdb redis.UniversalClient) error {
+		ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+		defer cancel()
+		val, err := reserveMonthlyUsageScript.Run(
+			ctx, rdb, []string{usageKey, resvKey},
+			limit, nowMs, expireMs, token, ttlSeconds,
+		).Int64()
+		if err != nil {
+			return err
+		}
+		admitted = val
+		return nil
+	})
+	if err != nil {
+		return nil, false, err
+	}
+	if admitted == 0 {
+		return nil, false, nil
+	}
+	return &MonthlyUsageReservation{
+		LicenseID: licenseID,
+		Month:     month,
+		Token:     token,
+	}, true, nil
+}
+
+// SettleMonthlyUsage converts an admitted reservation into a settled monthly
+// usage charge after a 2xx response.
+func (s *LicenseStore) SettleMonthlyUsage(resv *MonthlyUsageReservation) error {
+	if resv == nil {
+		return nil
+	}
+	if s == nil || s.client == nil {
+		return fmt.Errorf("license redis store unavailable")
+	}
+	usageKey := "license_usage:" + resv.LicenseID + ":" + resv.Month
+	resvKey := "license_usage_resv:" + resv.LicenseID + ":" + resv.Month
+	ttlSeconds := int64((45 * 24 * time.Hour).Seconds())
+	return s.client.Do(func(rdb redis.UniversalClient) error {
+		ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+		defer cancel()
+		return settleMonthlyUsageScript.Run(
+			ctx, rdb, []string{usageKey, resvKey},
+			resv.Token, ttlSeconds,
+		).Err()
+	})
+}
+
+// ReleaseMonthlyUsage releases an unused reservation on non-2xx or aborted
+// requests so capacity is immediately available to other requests.
+func (s *LicenseStore) ReleaseMonthlyUsage(resv *MonthlyUsageReservation) error {
+	if resv == nil {
+		return nil
+	}
+	if s == nil || s.client == nil {
+		return fmt.Errorf("license redis store unavailable")
+	}
+	resvKey := "license_usage_resv:" + resv.LicenseID + ":" + resv.Month
+	return s.client.Do(func(rdb redis.UniversalClient) error {
+		ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+		defer cancel()
+		return rdb.ZRem(ctx, resvKey, resv.Token).Err()
 	})
 }
