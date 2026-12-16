@@ -287,6 +287,24 @@ def _is_same_key(local_key, key_hash="", key_prefix=""):
     return True
 
 
+def _creating_workspace(org):
+    """The workspace a new key is created in: the request's workspace, when it
+    belongs to the key's organization, else none (an organization-level key).
+
+    The key model opts out of the generic post-save workspace assignment so a
+    later save never re-owns an organization-level key; a new key takes its
+    workspace here, once, at creation.
+    """
+    from tfc.middleware.workspace_context import get_current_workspace
+
+    workspace = get_current_workspace()
+    if workspace is None:
+        return None
+    if org is not None and workspace.organization_id != org.id:
+        return None
+    return workspace
+
+
 def provision_key(
     name,
     owner="",
@@ -368,7 +386,7 @@ def provision_key(
                     "project": project,
                     "user": user,
                     "organization": org,
-                    "workspace": None,
+                    "workspace": _creating_workspace(org),
                     "key_prefix": result.get("key_prefix", ""),
                     "key_hash": computed_hash,
                     "name": name,
@@ -701,25 +719,30 @@ def sync_keys(org=None):
                 )
                 continue  # Skip — can't create without org
 
+            defaults = {
+                "organization": gw_org,
+                "key_prefix": gk.get("key_prefix", ""),
+                "name": gk.get("name", ""),
+                "owner": gk.get("owner", ""),
+                "status": (
+                    AgentccAPIKey.ACTIVE
+                    if gk.get("status") != "revoked"
+                    else AgentccAPIKey.REVOKED
+                ),
+                "allowed_models": gk.get("models") or [],
+                "allowed_providers": gk.get("providers") or [],
+                "metadata": gk.get("metadata") or {},
+                "metadata_enforcement": gk.get("metadata_enforcement") or "off",
+                # The row records the key's expiry as the gateway holds it.
+                "expires_at": _gateway_expires_at(gk),
+                "deleted": False,
+            }
             AgentccAPIKey.no_workspace_objects.update_or_create(
                 gateway_key_id=gateway_key_id,
-                defaults={
-                    "organization": gw_org,
-                    "key_prefix": gk.get("key_prefix", ""),
-                    "name": gk.get("name", ""),
-                    "owner": gk.get("owner", ""),
-                    "status": (
-                        AgentccAPIKey.ACTIVE
-                        if gk.get("status") != "revoked"
-                        else AgentccAPIKey.REVOKED
-                    ),
-                    "allowed_models": gk.get("models") or [],
-                    "allowed_providers": gk.get("providers") or [],
-                    "metadata": gk.get("metadata") or {},
-                    "metadata_enforcement": gk.get("metadata_enforcement") or "off",
-                    # The row records the key's expiry as the gateway holds it.
-                    "expires_at": _gateway_expires_at(gk),
-                    "deleted": False,
+                defaults=defaults,
+                create_defaults={
+                    **defaults,
+                    "workspace": _creating_workspace(gw_org),
                 },
             )
 

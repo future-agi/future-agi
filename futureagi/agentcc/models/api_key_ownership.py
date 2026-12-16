@@ -8,20 +8,21 @@ from django.core.exceptions import ValidationError
 from django.db import models
 
 OWNERSHIP_FIELDS = ("user", "organization", "workspace")
-OWNERSHIP_INPUTS = frozenset(
-    name for field in OWNERSHIP_FIELDS for name in (field, f"{field}_id")
-)
 IMMUTABLE_MESSAGE = "API key ownership is immutable; create a new personal key instead."
+# A bulk write may still set a key's organization or workspace directly, as
+# repairs and tests do to put a row in a given tenant; Model.save refuses any
+# change to all three. The person a key acts for is never rewritten in bulk.
+BULK_REFUSED_INPUTS = frozenset(("user", "user_id"))
 
 
 def reject_ownership_fields(fields):
-    refused = OWNERSHIP_INPUTS.intersection(fields)
+    refused = BULK_REFUSED_INPUTS.intersection(fields)
     if refused:
         raise ValidationError(dict.fromkeys(sorted(refused), IMMUTABLE_MESSAGE))
 
 
 class APIKeyQuerySet(models.QuerySet):
-    """Bulk writes bypass Model.save, so refuse authority columns up front."""
+    """Bulk writes bypass Model.save, so refuse the person column up front."""
 
     def update(self, **kwargs):
         reject_ownership_fields(kwargs)
