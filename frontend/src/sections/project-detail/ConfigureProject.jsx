@@ -318,7 +318,11 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
                   hide inputs and outputs replaces their content with [hidden].
                 </Typography>
                 <ShowComponent condition={watchPiiRedactionMode !== "hide_io"}>
-                  <CustomPiiRulesField control={control} errors={errors} />
+                  <CustomPiiRulesField
+                    control={control}
+                    errors={errors}
+                    disabled={!canEdit}
+                  />
                 </ShowComponent>
               </Box>
               <FormTextFieldV2

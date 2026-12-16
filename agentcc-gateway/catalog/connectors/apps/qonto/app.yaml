@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "qonto"
-version: "1.0.0"
+version: "1.0.1"
 name: "Qonto"
 description: "European business finance API offering multi-IBAN accounts, SEPA wires, and receipts."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://api-doc.qonto.com/docs/business-api/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://api-doc.qonto.com/docs/business-api/"

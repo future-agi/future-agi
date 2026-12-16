@@ -29,7 +29,6 @@ Configuration in settings.py:
 import json
 import re
 import time
-import uuid
 from collections.abc import Callable
 from typing import Any
 
@@ -39,6 +38,7 @@ from django.http import HttpRequest, HttpResponse
 from tfc.utils.client_ip import get_client_ip
 from tfc.utils.path_redaction import redact_token_path
 from tfc.utils.redaction import redact_truncated_credential_urls
+from tfc.utils.request_id import ensure_request_id
 
 from .context import set_request_context, set_user_context
 
@@ -327,21 +327,18 @@ class OTelContextMiddleware:
         )
 
     def __call__(self, request: HttpRequest) -> HttpResponse:
+        request_id = ensure_request_id(request)
+        with structlog.contextvars.bound_contextvars(request_id=request_id):
+            return self._trace_request(request, request_id)
+
+    def _trace_request(self, request: HttpRequest, request_id: str) -> HttpResponse:
         from opentelemetry import trace
 
         start_time = time.time()
 
-        # Generate/get request ID
-        request_id = (
-            request.META.get("HTTP_X_REQUEST_ID")
-            or request.META.get("HTTP_X_CORRELATION_ID")
-            or str(uuid.uuid4())
-        )
-
         # Bind context to structlog (flows through all logs in this request).
         # Some link paths carry a token, logged as "[token]".
         structlog.contextvars.bind_contextvars(
-            request_id=request_id,
             http_method=request.method,
             http_path=redact_token_path(recorded_path(request)),
             client_ip=self._get_client_ip(request),

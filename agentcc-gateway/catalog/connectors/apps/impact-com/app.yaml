@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "impact-com"
-version: "1.0.0"
+version: "1.0.1"
 name: "impact.com"
 description: "Enterprise partnership management platform for affiliate, creator, and referral programs."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://integrations.impact.com/impact-brand/reference"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://integrations.impact.com/impact-brand/reference"

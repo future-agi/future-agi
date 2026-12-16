@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "bitrix24"
-version: "1.0.0"
+version: "1.0.1"
 name: "Bitrix24"
 description: "All-in-one CRM platform with deal funnels, smart processes, and sales telephony."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://apidocs.bitrix24.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://apidocs.bitrix24.com/"
