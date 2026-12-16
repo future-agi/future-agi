@@ -35,6 +35,9 @@ async def run_template_async(
     ws_manager,
 ):
     from model_hub.views.prompt_template import (
+        _ensure_prompt_model_available,
+        _messages_have_media,
+        _prepare_result_slots,
         remove_empty_text_from_messages,
         replace_variables,
     )
@@ -81,20 +84,8 @@ async def run_template_async(
 
         indices_to_process = [run_index] if run_index is not None else range(max_len)
 
-        responses = (
-            list(execution.output)
-            if isinstance(execution.output, list)
-            else ([execution.output] if execution.output else [])
-        )
-        value_infos = (
-            list(execution.metadata)
-            if isinstance(execution.metadata, list)
-            else ([execution.metadata] if execution.metadata else [])
-        )
-        while len(responses) < max_len:
-            responses.append(None)
-        while len(value_infos) < max_len:
-            value_infos.append(None)
+        responses = _prepare_result_slots(execution.output, max_len)
+        value_infos = _prepare_result_slots(execution.metadata, max_len)
 
         for i in indices_to_process:
             variable_combination = {
@@ -103,11 +94,18 @@ async def run_template_async(
             }
             try:
                 prompt_messages = config.get("messages", []).copy()
+                model_name = config.get("configuration", {}).get("model")
+                if is_run == "prompt" and _messages_have_media(prompt_messages):
+                    await database_sync_to_async(_ensure_prompt_model_available)(
+                        model_name,
+                        organization_id=organization_id,
+                        workspace_id=workspace.id if workspace else None,
+                    )
 
                 messages_with_replacement = replace_variables(
                     prompt_messages,
                     variable_combination,
-                    config.get("configuration", {}).get("model"),
+                    model_name,
                     template_format=config.get("configuration", {}).get(
                         "template_format"
                     ),
