@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -196,8 +197,8 @@ func TestEmitStorageBatchOneTransactionPerJob(t *testing.T) {
 	if err := rdb.Ping(context.Background()).Err(); err != nil {
 		t.Fatal(err)
 	}
-	var pipelines, singles atomic.Int32
-	rdb.AddHook(countingHook{pipelines: &pipelines, singles: &singles})
+	var pipelines, eventPipelines, singles atomic.Int32
+	rdb.AddHook(countingHook{pipelines: &pipelines, eventPipelines: &eventPipelines, singles: &singles})
 	var recs []StorageUsageRecord
 	for i := 0; i < 5; i++ {
 		r := StorageUsageRecord{OrgID: goldenOrg, DedupKey: "k" + string(rune('a'+i)), AcceptedAt: goldenAt, Properties: goldenProps(BasisDedupedStorage, true)}
@@ -211,15 +212,24 @@ func TestEmitStorageBatchOneTransactionPerJob(t *testing.T) {
 			t.Fatalf("result %+v", r)
 		}
 	}
-	if pipelines.Load() != 1 || singles.Load() != 0 {
-		t.Fatalf("round trips: %d pipelines, %d single commands; want one transaction", pipelines.Load(), singles.Load())
+	// One transaction carries every event; the ingest byte counter follows in
+	// its own pipeline (a second one where EXPIRE NX is unsupported).
+	if eventPipelines.Load() != 1 || singles.Load() != 0 {
+		t.Fatalf("round trips: %d event pipelines, %d single commands; want one transaction", eventPipelines.Load(), singles.Load())
+	}
+	if p := pipelines.Load(); p < 2 || p > 3 {
+		t.Fatalf("pipelines %d; want the transaction plus the counter flush", p)
 	}
 	if got := len(streamFields(t, rdb)); got != 5 {
 		t.Fatalf("events %d", got)
 	}
+	// Five billed deduped records of 4000 stored bytes each, in the accept month.
+	if got, err := rdb.Get(context.Background(), ObserveIngestKey(goldenOrg, goldenAt)).Result(); err != nil || got != "20000" {
+		t.Fatalf("ingest counter %q, %v; want 20000", got, err)
+	}
 }
 
-type countingHook struct{ pipelines, singles *atomic.Int32 }
+type countingHook struct{ pipelines, eventPipelines, singles *atomic.Int32 }
 
 func (countingHook) DialHook(next redis.DialHook) redis.DialHook { return next }
 func (h countingHook) ProcessHook(next redis.ProcessHook) redis.ProcessHook {
@@ -231,6 +241,14 @@ func (h countingHook) ProcessHook(next redis.ProcessHook) redis.ProcessHook {
 func (h countingHook) ProcessPipelineHook(next redis.ProcessPipelineHook) redis.ProcessPipelineHook {
 	return func(ctx context.Context, cmds []redis.Cmder) error {
 		h.pipelines.Add(1)
+		if h.eventPipelines != nil {
+			for _, c := range cmds {
+				if c.Name() == "xadd" {
+					h.eventPipelines.Add(1)
+					break
+				}
+			}
+		}
 		return next(ctx, cmds)
 	}
 }
@@ -316,6 +334,67 @@ func expireLocalBillingModes(u *UsageEmitter) {
 // testClaim is the claim the collector writes (server.billedClaim).
 func testClaim() *BilledClaim {
 	return &BilledClaim{KeyPrefix: "traj:billed:v2:", TTL: 73 * time.Hour}
+}
+
+// TestEmitStorageBatchCountsBilledRecordsOnly: the org's monthly ingest byte
+// counter grows by each billed record's amount, once. A duplicate claim (the
+// same trace's later chunk, in the same or a later job), a zero-amount record
+// and a refused write add nothing.
+func TestEmitStorageBatchCountsBilledRecordsOnly(t *testing.T) {
+	u, rdb, mr := newTestEmitter(t)
+	ctx := context.Background()
+	key := ObserveIngestKey(goldenOrg, goldenAt)
+	counter := func() string {
+		t.Helper()
+		if !mr.Exists(key) {
+			return ""
+		}
+		v, err := mr.Get(key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	rec := func(dedupKey string, claim *BilledClaim, props StorageUsageProperties) StorageUsageRecord {
+		return StorageUsageRecord{OrgID: goldenOrg, DedupKey: dedupKey, AcceptedAt: goldenAt, Properties: props, Claim: claim}
+	}
+	deduped := goldenProps(BasisDedupedStorage, true) // amount 4000
+	raw := goldenProps(BasisRaw, false)               // amount 10000
+	zero := deduped
+	zero.StoredBytes = 0
+
+	res := u.EmitStorageBatch(ctx, []StorageUsageRecord{
+		rec("trace-a", testClaim(), deduped),
+		rec("trace-a", testClaim(), deduped), // same trace, same job: not first
+		rec("trace-b", nil, raw),
+		rec("trace-c", testClaim(), zero),
+	})
+	if !res[0].FirstBilled || res[1].FirstBilled || !res[2].FirstBilled {
+		t.Fatalf("results %+v", res)
+	}
+	if amount := zero.Amount(); amount != 0 {
+		t.Fatalf("zero record amount %d", amount)
+	}
+	if got := counter(); got != "14000" {
+		t.Fatalf("counter %q after the first job; want 14000", got)
+	}
+
+	// A later job re-sending the claimed trace counts nothing.
+	if res := u.EmitStorageBatch(ctx, []StorageUsageRecord{rec("trace-a", testClaim(), deduped)}); res[0].Err != nil || res[0].FirstBilled {
+		t.Fatalf("later duplicate %+v", res[0])
+	}
+	if got := counter(); got != "14000" {
+		t.Fatalf("counter %q after a duplicate; want 14000", got)
+	}
+
+	// A refused write counts nothing, even though its claim was set.
+	refuseUsageXAdds(t, rdb, mr)
+	if res := u.EmitStorageBatch(ctx, []StorageUsageRecord{rec("trace-d", testClaim(), deduped)}); res[0].Err == nil {
+		t.Fatalf("refused write reported success: %+v", res[0])
+	}
+	if got := counter(); got != "14000" {
+		t.Fatalf("counter %q after a refused write; want 14000", got)
+	}
 }
 
 // TestEmitStorageBatchClaimFirstOnlyOnce: the first event for an event_id
@@ -497,5 +576,253 @@ func TestEmitIngestionClaimedFieldsMatchDev(t *testing.T) {
 	res := u.EmitStorageBatch(context.Background(), []StorageUsageRecord{{OrgID: goldenOrg, DedupKey: "trace-z", AcceptedAt: goldenAt, Properties: goldenProps(BasisDedupedStorage, true), Claim: claim}})
 	if res[0].Err != nil || res[0].FirstBilled {
 		t.Fatalf("a chunk after a claimed dev-path event must not be first: %+v", res[0])
+	}
+}
+
+// ingestCounterNow returns the org's monthly ingest byte counter for the
+// current month, and whether its key exists.
+func ingestCounterNow(t *testing.T, mr *miniredis.Miniredis, orgID string) (string, bool) {
+	t.Helper()
+	key := ObserveIngestKey(orgID, time.Now().UTC())
+	if !mr.Exists(key) {
+		return "", false
+	}
+	v, err := mr.Get(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return v, true
+}
+
+// TestEmitIngestionClaimedCountsIngestBytesOnce: a claimed dev-path event
+// whose claim is first and whose XADD returned its entry id adds its payload
+// bytes to the org's monthly ingest byte counter once, on the key
+// EmitIngestion uses, with or without the buffered worker.
+func TestEmitIngestionClaimedCountsIngestBytesOnce(t *testing.T) {
+	claim := testClaim()
+	t.Run("unbuffered", func(t *testing.T) {
+		u, rdb, mr := newTestEmitter(t)
+		setTracingMode(t, rdb, goldenOrg, "storage")
+		u.EmitIngestionClaimed(goldenOrg, 1, 3, 10_000, "trace-c1", claim)
+		if v, ok := ingestCounterNow(t, mr, goldenOrg); !ok || v != "10000" {
+			t.Fatalf("counter %q (exists %v), want 10000", v, ok)
+		}
+		// dev's EmitIngestion adds to the same key.
+		u.EmitIngestion(goldenOrg, 1, 3, 2_000, "trace-plain")
+		if v, _ := ingestCounterNow(t, mr, goldenOrg); v != "12000" {
+			t.Fatalf("after EmitIngestion: counter %q, want 12000", v)
+		}
+	})
+	t.Run("buffered", func(t *testing.T) {
+		mr := miniredis.RunT(t)
+		rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+		t.Cleanup(func() { _ = rdb.Close() })
+		setTracingMode(t, rdb, goldenOrg, "storage")
+		u := NewBufferedUsageEmitter(rdb, nil, slog.Default(), 0)
+		u.EmitIngestionClaimed(goldenOrg, 1, 3, 10_000, "trace-c2", claim)
+		u.Close()
+		if v, ok := ingestCounterNow(t, mr, goldenOrg); !ok || v != "10000" {
+			t.Fatalf("counter %q (exists %v), want 10000", v, ok)
+		}
+		if got := streamFields(t, rdb); len(got) != 1 || got[0]["event_id"] != billingEventID("trace-c2") {
+			t.Fatalf("stream %v, want the one claimed event", got)
+		}
+	})
+}
+
+// TestEmitIngestionClaimedDuplicateClaimNotCounted: a claimed dev-path event
+// whose claim is already held (by an earlier event, in the same worker batch
+// or not, or by another pod) is a duplicate the consumer drops, so it adds
+// nothing to the ingest byte counter, with or without the buffered worker.
+func TestEmitIngestionClaimedDuplicateClaimNotCounted(t *testing.T) {
+	claim := testClaim()
+	t.Run("unbuffered", func(t *testing.T) {
+		u, rdb, mr := newTestEmitter(t)
+		setTracingMode(t, rdb, goldenOrg, "storage")
+		u.EmitIngestionClaimed(goldenOrg, 1, 3, 10_000, "trace-dup", claim)
+		u.EmitIngestionClaimed(goldenOrg, 1, 3, 10_000, "trace-dup", claim)
+		if v, _ := ingestCounterNow(t, mr, goldenOrg); v != "10000" {
+			t.Fatalf("counter %q, want 10000: the duplicate claim must not count", v)
+		}
+		if got := len(streamFields(t, rdb)); got != 2 {
+			t.Fatalf("events %d, want both written", got)
+		}
+		// Another pod's claim on a fresh org: nothing counted at all.
+		const otherOrg = "00000000-0000-4000-8000-0000000000b1"
+		setTracingMode(t, rdb, otherOrg, "storage")
+		if err := rdb.Set(context.Background(), claim.KeyPrefix+billingEventID("trace-other-pod"), "1", time.Hour).Err(); err != nil {
+			t.Fatal(err)
+		}
+		u.EmitIngestionClaimed(otherOrg, 1, 3, 10_000, "trace-other-pod", claim)
+		if v, ok := ingestCounterNow(t, mr, otherOrg); ok {
+			t.Fatalf("a claim held by another pod counted %q bytes", v)
+		}
+	})
+	t.Run("buffered", func(t *testing.T) {
+		var logs bytes.Buffer
+		u, rdb, mr, release := blockedBufferedEmitter(t, &logs)
+		// The worker is inside its first entry, so both join one batch and
+		// one MULTI/EXEC.
+		u.EmitIngestionClaimed(goldenOrg, 1, 3, 10_000, "trace-dup", claim)
+		u.EmitIngestionClaimed(goldenOrg, 1, 3, 10_000, "trace-dup", claim)
+		close(release)
+		u.Close()
+		if v, _ := ingestCounterNow(t, mr, goldenOrg); v != "10000" {
+			t.Fatalf("counter %q, want 10000: the duplicate claim must not count", v)
+		}
+		if got := len(streamFields(t, rdb)); got != 2 {
+			t.Fatalf("events %d, want both written", got)
+		}
+		if s := u.UsageSnapshot(); s.Written != 2 || s.Failed != 0 {
+			t.Fatalf("usage snapshot=%+v, want written=2 failed=0", s)
+		}
+		// After Close a claimed event is written by its caller: a third
+		// duplicate counts nothing, a first claim counts once.
+		u.EmitIngestionClaimed(goldenOrg, 1, 3, 10_000, "trace-dup", claim)
+		if v, _ := ingestCounterNow(t, mr, goldenOrg); v != "10000" {
+			t.Fatalf("inline duplicate: counter %q, want 10000", v)
+		}
+		u.EmitIngestionClaimed(goldenOrg, 1, 3, 10_000, "trace-late", claim)
+		if v, _ := ingestCounterNow(t, mr, goldenOrg); v != "20000" {
+			t.Fatalf("inline first claim: counter %q, want 20000", v)
+		}
+		if s := u.UsageSnapshot(); s.ClaimedInlineAttempted != 2 || s.ClaimedInlineWritten != 2 {
+			t.Fatalf("usage snapshot=%+v, want two inline writes", s)
+		}
+	})
+}
+
+// TestEmitIngestionClaimedRefusedWriteNotCounted: MULTI/EXEC does not roll
+// back, so a claim can be set while its XADD fails. Such an event was not
+// written: it adds nothing to the ingest byte counter (and is a claimed
+// loss), with or without the buffered worker. An unclaimed event keeps dev's
+// behaviour and counts its bytes whatever its write's outcome.
+func TestEmitIngestionClaimedRefusedWriteNotCounted(t *testing.T) {
+	claim := testClaim()
+	t.Run("unbuffered", func(t *testing.T) {
+		u, rdb, mr := newTestEmitter(t)
+		setTracingMode(t, rdb, goldenOrg, "storage")
+		refuseUsageXAdds(t, rdb, mr)
+		u.EmitIngestionClaimed(goldenOrg, 1, 3, 10_000, "trace-refused", claim)
+		if !mr.Exists(claim.KeyPrefix + billingEventID("trace-refused")) {
+			t.Fatal("fixture: the claim must be set in the same transaction as the refused XADD")
+		}
+		if v, ok := ingestCounterNow(t, mr, goldenOrg); ok {
+			t.Fatalf("a refused claimed write counted %q bytes", v)
+		}
+		if s := u.UsageSnapshot(); s.ClaimedFailedUnbuffered != 1 {
+			t.Fatalf("usage snapshot=%+v, want claimed_failed_unbuffered=1", s)
+		}
+		u.EmitIngestion(goldenOrg, 1, 3, 2_000, "trace-unclaimed")
+		if v, _ := ingestCounterNow(t, mr, goldenOrg); v != "2000" {
+			t.Fatalf("unclaimed refused write: counter %q, want 2000 as on dev", v)
+		}
+	})
+	t.Run("buffered", func(t *testing.T) {
+		mr := miniredis.RunT(t)
+		rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+		t.Cleanup(func() { _ = rdb.Close() })
+		setTracingMode(t, rdb, goldenOrg, "storage")
+		u := NewBufferedUsageEmitter(rdb, nil, slog.Default(), 0)
+		refuseUsageXAdds(t, rdb, mr)
+		u.EmitIngestionClaimed(goldenOrg, 1, 3, 10_000, "trace-refused", claim)
+		u.Close()
+		if !mr.Exists(claim.KeyPrefix + billingEventID("trace-refused")) {
+			t.Fatal("fixture: the claim must be set in the same transaction as the refused XADD")
+		}
+		if v, ok := ingestCounterNow(t, mr, goldenOrg); ok {
+			t.Fatalf("a refused claimed write counted %q bytes", v)
+		}
+		if s := u.UsageSnapshot(); s.Failed != 1 || s.Written != 0 || s.ClaimedFailedBatch+s.ClaimedFailedInline+s.ClaimedFailedClose != 1 {
+			t.Fatalf("usage snapshot=%+v, want one claimed failure and nothing written", s)
+		}
+		// After Close the caller writes it: still refused, still not counted.
+		u.EmitIngestionClaimed(goldenOrg, 1, 3, 10_000, "trace-refused-late", claim)
+		if v, ok := ingestCounterNow(t, mr, goldenOrg); ok {
+			t.Fatalf("a refused inline claimed write counted %q bytes", v)
+		}
+	})
+}
+
+// TestBufferedClaimedEventQueuedAtCloseDeadlineCountsOnce: a claimed event
+// still queued when the close deadline cancelled the worker is written in
+// the final transaction and, its claim being first, counts its bytes once.
+// The unclaimed event queued with it is dropped as on dev, its bytes with it.
+func TestBufferedClaimedEventQueuedAtCloseDeadlineCountsOnce(t *testing.T) {
+	var logs bytes.Buffer
+	u, rdb, mr, release := blockedBufferedEmitter(t, &logs)
+	// Fill the held batch, so the next entries stay queued after it.
+	for i := 1; i < usageBatchSize; i++ {
+		u.submit(func() map[string]any { return nil })
+	}
+	claim := testClaim()
+	u.EmitIngestionClaimed(goldenOrg, 1, 3, 10_000, "trace-queued", claim)
+	u.EmitIngestion(goldenOrg, 1, 3, 2_000, "trace-plain")
+
+	// The close deadline fired while the worker was still busy.
+	u.worker.cancel()
+	close(release)
+	u.Close()
+
+	assertClaimedWritten(t, rdb, mr, claim, "trace-queued")
+	if s := u.UsageSnapshot(); s.Dropped != 1 || s.ClaimedInlineAttempted != 1 || s.ClaimedInlineWritten != 1 || s.ClaimedFailedClose != 0 {
+		t.Fatalf("after the deadline: %+v", s)
+	}
+	if v, ok := ingestCounterNow(t, mr, goldenOrg); !ok || v != "10000" {
+		t.Fatalf("counter %q (exists %v), want 10000 from the claimed event only", v, ok)
+	}
+}
+
+// TestBufferedClaimedBatchStartedBeforeCloseDeadlineCountsBytes: a batch
+// holding a claimed event that started just before the close deadline is
+// written under its own fresh deadline, and its byte counters (the claimed
+// event's and an unclaimed one's in the same batch) are flushed under that
+// deadline too, not under the cancelled worker context.
+func TestBufferedClaimedBatchStartedBeforeCloseDeadlineCountsBytes(t *testing.T) {
+	var logs bytes.Buffer
+	u, rdb, mr, release := blockedBufferedEmitter(t, &logs)
+	claim := testClaim()
+	// The worker is inside its first entry, so both join that batch.
+	u.EmitIngestionClaimed(goldenOrg, 1, 3, 10_000, "trace-in-batch", claim)
+	u.EmitIngestion(goldenOrg, 1, 3, 2_000, "trace-plain")
+
+	// The close deadline fires after the batch started, before its write.
+	u.worker.cancel()
+	close(release)
+	u.Close()
+
+	if got := len(streamFields(t, rdb)); got != 2 {
+		t.Fatalf("events %d, want both written", got)
+	}
+	if s := u.UsageSnapshot(); s.Dropped != 0 || s.Written != 2 || s.Failed != 0 {
+		t.Fatalf("after the deadline: %+v", s)
+	}
+	if v, ok := ingestCounterNow(t, mr, goldenOrg); !ok || v != "12000" {
+		t.Fatalf("counter %q (exists %v), want 12000", v, ok)
+	}
+}
+
+// TestBufferedUnclaimedCountsBesideDuplicateClaim: in a worker batch that
+// holds a duplicate claimed event, the duplicate adds nothing while an
+// unclaimed event in the same batch still counts its bytes, as on dev.
+func TestBufferedUnclaimedCountsBesideDuplicateClaim(t *testing.T) {
+	var logs bytes.Buffer
+	u, rdb, mr, release := blockedBufferedEmitter(t, &logs)
+	claim := testClaim()
+	// Another pod already holds the claim.
+	if err := rdb.Set(context.Background(), claim.KeyPrefix+billingEventID("trace-dup"), "1", time.Hour).Err(); err != nil {
+		t.Fatal(err)
+	}
+	// The worker is inside its first entry, so both join that batch.
+	u.EmitIngestionClaimed(goldenOrg, 1, 3, 10_000, "trace-dup", claim)
+	u.EmitIngestion(goldenOrg, 1, 3, 2_000, "trace-plain")
+	close(release)
+	u.Close()
+
+	if got := len(streamFields(t, rdb)); got != 2 {
+		t.Fatalf("events %d, want both written", got)
+	}
+	if v, ok := ingestCounterNow(t, mr, goldenOrg); !ok || v != "2000" {
+		t.Fatalf("counter %q (exists %v), want 2000 from the unclaimed event only", v, ok)
 	}
 }

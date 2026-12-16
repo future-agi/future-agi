@@ -332,7 +332,8 @@ def list_spans_in_traces(
 
 
 _RCA_TRACE_SCOPE_CTE = "WITH rca_traces AS (SELECT arrayJoin(%(tids)s) AS rca_trace_id)"
-_RCA_TRACE_SCOPE = "toString(trace_id) IN (SELECT rca_trace_id FROM rca_traces)"
+# trace_id is a String column; a bare predicate keeps its bloom index usable.
+_RCA_TRACE_SCOPE = "trace_id IN (SELECT rca_trace_id FROM rca_traces)"
 _RCA_ROW_SCOPE = f"project_id = %(pid)s AND is_deleted = 0 AND {_RCA_TRACE_SCOPE}"
 
 
@@ -559,7 +560,8 @@ def _rca_text_search(
             f"{_RCA_TRACE_SCOPE_CTE} ",
             f"{_RCA_LOGICAL_SEARCH_SCOPE} "
             f"AND ({logical[0]} OR {logical[1]} OR {_RCA_NAME_STATUS_MATCH})",
-            "trace_id, start_time",
+            # The column, not the toString() alias _SPAN_COLS projects.
+            "trace_id, spans.start_time",
             lambda query, params: _execute_logical_read(query, params, surface=surface),
             lambda query, params: _execute_logical_read(
                 query,

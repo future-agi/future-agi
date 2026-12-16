@@ -34,9 +34,10 @@ logger = structlog.get_logger(__name__)
 # is raised (503 on a request path), never turned into the ``deleted``
 # sentinel or an empty cache entry.
 _TRAJECTORY_READ_ERRORS = (TrajectoryHydrationUnavailable, TrajectoryContentUnavailable)
-# Batch-read callers that use a source only for its identity and status, never
-# its content (the add path): a trajectory read error there keeps the fail-open.
-_IDENTITY_ONLY_CALLERS = frozenset({"add_items"})
+# Callers that use a source only for its identity and status, never its content
+# (the add path's batch reads, the score locators' span lookup): a trajectory
+# read error there keeps the fail-open.
+_IDENTITY_ONLY_CALLERS = frozenset({"add_items", "span_locators"})
 
 # Maps source_type to (app_label.ModelName, fk_field_name)
 SOURCE_MODEL_MAP = {
@@ -359,7 +360,12 @@ def span_locators_for_queue_item(
     For ``observation_span`` items, prefers an already-resolved ``source_obj``
     and cached ``source_preview`` / ``metadata`` fields (zero extra queries),
     falling back to source resolution and a tenant-scoped Postgres lookup for
-    legacy items."""
+    legacy items.
+
+    Only the span's identity is needed here, so the source resolution is an
+    identity-only read: a span whose trajectory content cannot be read is
+    still located from its project and trace ids, and a failed read falls back
+    as a ClickHouse error does. It never fails the score write."""
     if item is None:
         return None, None
     tracer_project_id = getattr(
@@ -393,6 +399,7 @@ def span_locators_for_queue_item(
         organization=org,
         workspace=ws,
         project_id=tracer_project_id,
+        caller="span_locators",
     )
     if resolved is not None:
         trace_id = trace_id or span_source_trace_id(item.source_type, resolved)
@@ -787,7 +794,13 @@ def resolve_default_queue_item_for_source(source_type, source_obj, organization,
 
 
 def resolve_source_object(
-    source_type, source_id, organization=None, workspace=None, project_id=None
+    source_type,
+    source_id,
+    organization=None,
+    workspace=None,
+    project_id=None,
+    *,
+    caller=None,
 ):
     """Look up a source object by type and ID.
 
@@ -796,6 +809,8 @@ def resolve_source_object(
     come back duck-typed (``.id`` / ``.project_id``); the CH resolver tenant-scopes
     them against the PG ``Project`` (which is not a tracer table), fail-closed.
     ``project_id`` pins a trace / span id to the project it was opened from.
+    ``caller`` names an identity-only caller (see :func:`_resolve_ch_source_object`);
+    every other caller reads the source's content strictly.
 
     Non-tracer source types (dataset_row / call_execution / prototype_run) are
     PG-backed models, verified to belong to *organization* / *workspace* (directly or
@@ -808,6 +823,7 @@ def resolve_source_object(
             organization=organization,
             workspace=workspace,
             project_id=project_id,
+            caller=caller,
         )
 
     model = get_source_model(source_type)
@@ -1171,12 +1187,75 @@ class _CHTraceSource:
         self.project_id = str(getattr(root_span, "project_id", "") or "") or None
 
 
+class _CHSpanIdentity:
+    """Duck-typed collector span carrying only its identity (``.id`` / ``.pk`` /
+    ``.trace_id`` / ``.project_id``), for an identity-only caller whose full
+    span read failed on its trajectory content (see :func:`_ch_span_identity`)."""
+
+    def __init__(self, span_id, *, trace_id, project_id):
+        self.id = str(span_id)
+        self.pk = str(span_id)
+        self.trace_id = trace_id
+        self.project_id = project_id
+
+
+def _ch_span_identity(span_id, *, project_ids):
+    """A CH span's identity, read with no content or trajectory pointer column,
+    so neither the trajectory read state nor the span's stored content can fail
+    it. The project is the one whose copy ``CHSpanReader.get`` returns across
+    *project_ids* (``newest_span_projects``: newest live version wins, same tie
+    break); the trace id is read in that project (a span id reused in two traces
+    of one project keeps one of them, not necessarily ``get``'s). Returns a
+    :class:`_CHSpanIdentity`, or ``None`` when no copy is live in scope or the
+    read fails (logged, as a failed :func:`_resolve_ch_source_object` read)."""
+    from tracer.services.clickhouse.v2 import get_reader
+
+    sid = str(span_id)
+    try:
+        with get_reader() as reader:
+            pid = reader.newest_span_projects([sid], project_ids).get(sid)
+            if pid is None:
+                return None
+            scope = reader.scope_by_ids([sid], project_ids=[pid]).get(sid)
+    except Exception as exc:  # narrow: any CH read failure → deny
+        logger.warning("ch_source_identity_error", source_id=sid, error=str(exc))
+        return None
+    if scope is None:
+        return None
+    return _CHSpanIdentity(
+        sid,
+        trace_id=getattr(scope, "trace_id", None),
+        project_id=getattr(scope, "project_id", None) or pid,
+    )
+
+
 def _resolve_ch_source_object(
-    source_type, source_id, *, organization=None, workspace=None, project_id=None
+    source_type,
+    source_id,
+    *,
+    organization=None,
+    workspace=None,
+    project_id=None,
+    caller=None,
 ):
     """CH fallback for :func:`resolve_source_object` (collector data, no PG row).
     Returns a duck-typed CH object (``.id`` / ``.project_id``) or ``None``, tenant-
-    verified against the PG ``Project``. CH errors are logged and denied (fail closed).
+    verified against the PG ``Project`` (a source outside the caller's scope is
+    ``None``).
+
+    A ClickHouse read error is logged and resolves to ``None``, the answer for a
+    missing source: the caller falls back (the score locators read Postgres) or
+    reports the source as not found. Two errors are raised instead: a read with
+    no tenant scope (``UnscopedSpanReadError``, a bug) and a trajectory read
+    error (``TrajectoryHydrationUnavailable`` / ``TrajectoryContentUnavailable``:
+    the content cannot be read, which is not a missing source; a view answers
+    503). The one exception is a span read for a *caller* in
+    ``_IDENTITY_ONLY_CALLERS``: it needs no content, so on a trajectory read
+    error the span is read again for its identity alone
+    (:func:`_ch_span_identity`, a :class:`_CHSpanIdentity`, through the same
+    tenant gate) and, when that fails too, resolves to ``None`` like any other
+    CH error. Every other caller gets the hydrated span, or the trajectory read
+    error.
 
     A trace / span id can exist in several projects (replays, re-imports, a shared
     provider account). The read is restricted to the caller's projects — or to
@@ -1203,8 +1282,18 @@ def _resolve_ch_source_object(
                 span = reader.get(str(source_id), project_ids=project_ids)
         except UnscopedSpanReadError:
             raise  # a missing tenant scope is a bug, never a missing span
-        except _TRAJECTORY_READ_ERRORS:
-            raise  # content not readable yet is a 503, never a missing span
+        except _TRAJECTORY_READ_ERRORS as exc:
+            if caller not in _IDENTITY_ONLY_CALLERS:
+                raise  # content not readable yet is a 503, never a missing span
+            # Only the span's identity is needed: its content cannot fail it.
+            logger.warning(
+                "ch_source_identity_content_unavailable",
+                source_type=source_type,
+                source_id=str(source_id),
+                caller=caller,
+                error_type=type(exc).__name__,
+            )
+            span = _ch_span_identity(source_id, project_ids=project_ids)
         except Exception as exc:  # narrow: any CH read failure → deny
             logger.warning(
                 "ch_source_resolve_error",
