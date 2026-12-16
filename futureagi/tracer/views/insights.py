@@ -1220,12 +1220,29 @@ class InsightConfigDetailView(InsightsLicenseRequired, APIView):
         responses={200: InsightConfigResponseSerializer, **ERROR_RESPONSES}
     )
     def delete(self, request, config_id):
-        """Delete a saved report and hide its runs."""
+        """Delete a saved report, stop active runs, and hide its runs."""
         config = self._config(request, config_id)
         if config is None:
             return self._gm.not_found("Report not found")
         item = _config_item(config)
         config.delete()
+        active_runs = list(
+            InsightRun.objects.filter(
+                config=config,
+                status__in=["pending", "running"],
+            ).only("id", "workflow_id")
+        )
+        if active_runs:
+            modules = _pipeline()
+            pipeline = modules[1] if modules is not None else None
+            user = request.user
+            stop_message = f"Stopped by {user.name or user.email}."
+            for run in active_runs:
+                if pipeline is not None:
+                    if pipeline.stop(run.id, stop_message):
+                        _cancel_workflow(run)
+                else:
+                    _cancel_workflow(run)
         InsightRun.objects.filter(config=config).update(
             deleted=True, deleted_at=timezone.now()
         )

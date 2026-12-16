@@ -12,7 +12,9 @@ from agentcc.guardrail_config_validation import (
     canonical_check_name,
     check_collision_error,
     guardrail_check_collisions,
+    guardrail_check_config_error,
     guardrails_remediation_error,
+    mask_guardrail_config_secrets,
     runtime_check_actions,
 )
 from agentcc.guardrail_settings import (
@@ -87,11 +89,6 @@ def futureagi_check_config(
     if name in _BUILTINS and not (inline and name in BUILTIN_CONFIG_ALIASES):
         return None
     cfg = row.get("config")
-    if rule and isinstance(cfg, list):
-        try:
-            cfg = dict(cfg)  # Rule projection accepts JSON key/value pairs.
-        except (TypeError, ValueError):
-            cfg = None
     config = cfg if isinstance(cfg, dict) else {}
     default = "futureagi" if name == "futureagi-eval" else None
     provider = config.get("provider", default)
@@ -337,15 +334,16 @@ class AgentccOrgConfigSerializer(serializers.ModelSerializer):
         data["mcp"] = masked_mcp_settings(data.get("mcp"))
         # Legacy aliases must not survive hydration: UI edits use canonical keys.
         # Saved versions are read, never refused, so every version stays loadable.
-        data["guardrails"] = normalize_saved_guardrail_settings(
+        normalized_guardrails = normalize_saved_guardrail_settings(
             data.get("guardrails") or {}
         )
         # Inspect unmasked colliding entries for differing identity/undefined
         # field names (never returning values) before secret masking replaces
         # distinct credentials with the same sentinel.
         unmerged_conflict_fields = collision_unmerged_fields_for_guardrails(
-            data["guardrails"]
+            normalized_guardrails
         )
+        data["guardrails"] = mask_guardrail_config_secrets(normalized_guardrails)
         # The credentials in MCP server URLs and their header values, and those
         # in the A2A, cache, alerting and audit sections, read as the same
         # placeholder, after the normalising above; a save that sends it back
@@ -451,6 +449,8 @@ class AgentccOrgConfigWriteSerializer(serializers.Serializer):
         if reason := guardrail_settings_error(value, lookups=lookups):
             raise serializers.ValidationError(reason)
         if reason := check_collision_error(value):
+            raise serializers.ValidationError(reason)
+        if reason := guardrail_check_config_error(value):
             raise serializers.ValidationError(reason)
         if reason := guardrails_remediation_error(value):
             raise serializers.ValidationError(reason)
