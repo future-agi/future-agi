@@ -276,9 +276,7 @@ class UserAlertMonitorSerializer(serializers.ModelSerializer):
                 validate_webhook_url(value)
             except SsrfBlocked as error:
                 raise serializers.ValidationError(str(error)) from None
-        return self._preserve_existing_secret_on_masked_or_blank_patch(
-            "slack_webhook_url", value
-        )
+        return value
 
     def validate_pagerduty_routing_key(self, value):
         return self._preserve_existing_secret_on_masked_or_blank_patch(
