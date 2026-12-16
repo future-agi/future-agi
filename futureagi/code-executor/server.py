@@ -843,7 +843,7 @@ def _run_contained(
     suffix: str,
     timeout: int,
     address_space_mb: int,
-) -> dict:
+) -> ExecutorResult:
     """Run one eval without nsjail and return its parsed JSON result.
 
     The script, the run's cwd, HOME and TMPDIR live in a private temp dir that
@@ -943,7 +943,7 @@ def _run_contained(
         shutil.rmtree(run_dir, ignore_errors=True)
 
 
-def _execute_python_fallback(code: str, input_data: dict, timeout: int) -> dict:
+def _execute_python_fallback(code: str, input_data: dict, timeout: int) -> ExecutorResult:
     """Fallback: execute Python code in a contained subprocess without nsjail."""
     return _run_contained(
         [PYTHON_PATH, "-I"],
