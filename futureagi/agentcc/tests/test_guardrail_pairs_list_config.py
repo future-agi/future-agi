@@ -30,7 +30,7 @@ from agentcc.services.config_push import (
     validate_org_config,
 )
 from agentcc.services.guardrail_sync import sync_guardrail_policies
-from agentcc.services.outbound_settings import ENCRYPTED_SENTINEL
+from agentcc.services.outbound_settings import ENCRYPTED_SENTINEL, SENSITIVE_KEYS
 from integrations.services.credentials import CredentialManager
 
 ORG_CONFIGS_URL = "/agentcc/org-configs/"
@@ -686,7 +686,6 @@ class TestMaskedReadRoundTripKeepsSecrets:
                 **config,
                 "api_key": ENCRYPTED_SENTINEL,
                 "client_secret": ENCRYPTED_SENTINEL,
-                "detect_secrets": ENCRYPTED_SENTINEL,
                 "headers": {"Authorization": ENCRYPTED_SENTINEL, "X-Trace": "t"},
             }
             for secret in ("synthetic-client-secret", "synthetic-header"):
@@ -702,12 +701,13 @@ class TestMaskedReadRoundTripKeepsSecrets:
             **config,
             "api_key": ENCRYPTED_SENTINEL,
             "client_secret": ENCRYPTED_SENTINEL,
-            "detect_secrets": ENCRYPTED_SENTINEL,
             "headers": {"Authorization": ENCRYPTED_SENTINEL, "X-Trace": "t"},
         }
         decrypted = CredentialManager.decrypt(bytes(policy.encrypted_check_configs))
         assert decrypted["lakera-guard"]["api_key"] == SYNTHETIC_SECRET
         assert decrypted["lakera-guard"]["client_secret"] == "synthetic-client-secret"
+        # A flag is never a credential, so it is neither masked nor encrypted.
+        assert "detect_secrets" not in decrypted["lakera-guard"]
         assert (
             decrypted["lakera-guard"]["headers.Authorization"]
             == "Bearer synthetic-header"
@@ -872,3 +872,10 @@ class TestMaskedReadRoundTripKeepsSecrets:
             == 1
         )
         gw_client.return_value.set_org_config.assert_not_called()
+
+
+def test_validation_blob_keys_match_the_serializer_blob_keys():
+    """The keys a save restores from the blob are the keys a save encrypts."""
+    from agentcc.guardrail_config_validation import _GUARDRAIL_BLOB_KEYS
+
+    assert _GUARDRAIL_BLOB_KEYS == SENSITIVE_KEYS
