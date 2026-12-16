@@ -128,6 +128,69 @@ class TestMCPToolCallView:
         assert cache.get(day_key) == 4999
         assert cache.get(minute_key) is None
 
+    def test_deactivated_connection_blocks_discovery_and_dispatch_until_reactivated(
+        self, auth_client, mcp_connection, seed_call_counts
+    ):
+        active_call = auth_client.post(
+            "/mcp/internal/tool-call/",
+            {"tool_name": "list_datasets", "params": {}},
+            format="json",
+        )
+        assert active_call.status_code == 200
+        sessions_before = MCPSession.objects.filter(connection=mcp_connection).count()
+
+        deactivate = auth_client.put(
+            "/mcp/config/",
+            {"is_active": False},
+            format="json",
+        )
+        assert deactivate.status_code == 200
+        assert deactivate.data["result"]["is_active"] is False
+
+        inactive_tools = auth_client.get("/mcp/internal/tools/")
+        assert inactive_tools.status_code == 200
+        assert inactive_tools.data["result"]["tools"] == []
+        assert inactive_tools.data["result"]["total"] == 0
+
+        minute_key, day_key = seed_call_counts(4999)
+        with patch("mcp_server.views.transport.executor.execute_sync") as execute_mock:
+            inactive_call = auth_client.post(
+                "/mcp/internal/tool-call/",
+                {"tool_name": "list_datasets", "params": {}},
+                format="json",
+            )
+
+        assert inactive_call.status_code == 403
+        assert "disabled" in inactive_call.json()["error"].lower()
+        execute_mock.assert_not_called()
+        assert cache.get(day_key) == 4999
+        assert cache.get(minute_key) is None
+        assert (
+            MCPSession.objects.filter(connection=mcp_connection).count()
+            == sessions_before
+        )
+
+        reactivate = auth_client.put(
+            "/mcp/config/",
+            {"is_active": True},
+            format="json",
+        )
+        assert reactivate.status_code == 200
+        assert reactivate.data["result"]["is_active"] is True
+
+        restored_tools = auth_client.get("/mcp/internal/tools/")
+        assert restored_tools.status_code == 200
+        restored_names = {t["name"] for t in restored_tools.data["result"]["tools"]}
+        assert "list_datasets" in restored_names
+
+        restored_call = auth_client.post(
+            "/mcp/internal/tool-call/",
+            {"tool_name": "list_datasets", "params": {}},
+            format="json",
+        )
+        assert restored_call.status_code == 200
+        assert restored_call.data["status"] is True
+
     def test_tool_call_unauthenticated(self, db):
         client = APIClient()
         response = client.post(
