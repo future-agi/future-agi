@@ -90,6 +90,29 @@ from model_hub.utils.ground_truth_retrieval import GT_CALIBRATION_INSTRUCTION
 # worker also owns a cancellable wall-clock deadline for the whole agent run.
 AGENT_RUN_TIMEOUT_SECONDS = 2 * MANAGED_STREAM_TIMEOUT_SECONDS + MAX_RETRY_AFTER_SECONDS
 
+# Wall-clock budget for one Protect check, all gateway attempts included.
+# Guardrails sit in a request path, so they fail fast instead of stacking
+# client, SDK and gateway retries. Override with PROTECT_TIMEOUT_SECONDS.
+DEFAULT_PROTECT_TIMEOUT_SECONDS = 20.0
+
+
+def _protect_timeout_seconds() -> float:
+    """The configured Protect budget, or the default for an unusable value."""
+    from django.conf import settings
+    from django.core.exceptions import ImproperlyConfigured
+
+    try:
+        raw = getattr(settings, "PROTECT_TIMEOUT_SECONDS", None)
+    except ImproperlyConfigured:
+        raw = None
+    try:
+        value = float(raw) if raw is not None else DEFAULT_PROTECT_TIMEOUT_SECONDS
+    except (TypeError, ValueError):
+        return DEFAULT_PROTECT_TIMEOUT_SECONDS
+    if not math.isfinite(value) or value <= 0:
+        return DEFAULT_PROTECT_TIMEOUT_SECONDS
+    return value
+
 
 def _extract_gateway_diagnostics(exc: BaseException | None) -> dict:
     """Pull gateway request_id / resolved model / status / body off any
@@ -460,10 +483,13 @@ def _build_openai_media_blocks(
     url_media_types: dict | None,
     url_to_key: dict | None = None,
     strict_audio: bool = False,
+    kept_media: dict | None = None,
+    organization_id: object = None,
 ) -> list:
     """Download detected media URLs and emit OpenAI-compatible content
     blocks. One shape for every caller — any model-specific shaping
-    happens downstream inside ``FalconLLMClient``.
+    happens downstream inside ``FalconLLMClient``. A URL whose body is in
+    ``kept_media`` (from ``_sniff_and_keep_url``) is not fetched again.
 
     Block shapes emitted:
         image → ``{"type": "image_url", "image_url": {"url": "data:…"}}``
@@ -475,9 +501,8 @@ def _build_openai_media_blocks(
         return []
     import base64 as _base64
     import re as _re
-    from urllib.request import Request as _Request
-    from urllib.request import urlopen as _urlopen
 
+    from agentic_eval.core.utils.functions import read_media_url
     from tfc.utils.media_url_redaction import redact_media_error, redact_media_url
 
     media_types = url_media_types or {}
@@ -506,16 +531,23 @@ def _build_openai_media_blocks(
             if not url.startswith(("http://", "https://")):
                 continue
 
-            req = _Request(url, headers={"User-Agent": "FutureAGI-EvalAgent/1.0"})
-            resp = _urlopen(req, timeout=30)
-            raw_bytes = resp.read()
-            b64_data = _base64.b64encode(raw_bytes).decode("utf-8")
-            content_type = (
-                resp.headers.get("Content-Type", "application/octet-stream")
-                .split(";")[0]
-                .strip()
-                .lower()
-            )
+            # Popped so the raw body is not held after its block is built.
+            kept = kept_media.pop(img_url, None) if kept_media else None
+            if kept is not None:
+                body, header = kept
+                content_type = (
+                    header if header is not None else "application/octet-stream"
+                )
+            else:
+                # A URL into the platform's own bucket is read by key for this
+                # organization; any other URL goes through the URL guard.
+                body, content_type = read_media_url(
+                    url,
+                    organization_id,
+                    headers={"User-Agent": "FutureAGI-EvalAgent/1.0"},
+                )
+            b64_data = _base64.b64encode(body).decode("utf-8")
+            content_type = content_type.split(";")[0].strip().lower()
             block = _openai_media_block(url_type, content_type, b64_data)
             blocks.append(_require_readable_audio(block, key, strict_audio))
         except EvalConfigError:
@@ -530,6 +562,62 @@ def _build_openai_media_blocks(
             )
             raise MediaNotAccessibleError(key=key) from dl_err
     return blocks
+
+
+_KEPT_MEDIA_TYPES = {"image", "audio", "pdf"}
+
+# Most decoded bytes kept from one sniff response. requests decodes
+# Content-Encoding, so a small compressed response can expand far past its
+# size on the wire. A longer body is dropped and fetched by the media blocks
+# as before.
+_KEPT_MEDIA_MAX_BYTES = 32 * 1024 * 1024
+
+
+def _sniff_and_keep_url(url: str, kept_media: dict) -> str | None:
+    """Classify ``url`` as ``detect_input_type`` does, from one guarded GET.
+
+    Uses ``safe_fetch`` with the same outbound policy as ``detect_input_type``
+    (raising ``MediaNotAccessibleError`` when blocked). When the URL is image,
+    audio or PDF (media the judge downloads anyway) and fits within
+    ``_KEPT_MEDIA_MAX_BYTES``, the response bytes are kept in ``kept_media`` so
+    the media blocks need no second request. A body over
+    ``_KEPT_MEDIA_MAX_BYTES`` is not kept; the media blocks fetch it as before.
+    """
+    import requests
+
+    from agentic_eval.core.utils import functions as _media_functions
+    from tfc.utils.ssrf_guard import SsrfBlocked
+    from tfc.utils.storage_client import storage_endpoint_address
+
+    try:
+        response = _media_functions.safe_fetch(
+            url,
+            method="GET",
+            timeout=_media_functions._MEDIA_DOWNLOAD_TIMEOUT_SECONDS,
+            total_timeout=_media_functions._MEDIA_DOWNLOAD_TIMEOUT_SECONDS,
+            max_bytes=_KEPT_MEDIA_MAX_BYTES + 1,
+            truncate_at_max_bytes=True,
+            refuse_address=storage_endpoint_address,
+        )
+    except SsrfBlocked as exc:
+        logger.warning("sniff_and_keep_url_blocked", url=url[:120])
+        raise MediaNotAccessibleError(
+            "Media URL is not accessible (blocked by outbound policy)"
+        ) from exc
+    except (requests.RequestException, ValueError, OSError):
+        return "text"
+
+    if response.status_code not in (200, 206):
+        return "file"
+    content = response.content or b""
+    header = response.headers.get("Content-Type")
+    header_type = (header or "").split(";")[0].strip().lower()
+    kind = _media_functions.classify_sniffed_media(
+        content[: _media_functions._URL_SNIFF_BYTES], header_type
+    )
+    if kind in _KEPT_MEDIA_TYPES and len(content) <= _KEPT_MEDIA_MAX_BYTES:
+        kept_media[url] = (content, header)
+    return kind
 
 
 def _require_readable_audio(block: dict, key: str | None, strict: bool) -> dict:
@@ -684,11 +772,14 @@ class AgentEvaluator:
         input_dict: dict,
         *,
         raise_on_unfetchable: bool = False,
+        kept_media: dict | None = None,
     ) -> tuple[list[str], dict[str, str], dict[str, str]]:
         """Classify each value in ``input_dict`` as image / audio / pdf via regex then content-sniff.
 
         Returns ``(urls, url_media_types, url_to_key)``. With ``raise_on_unfetchable=True``,
-        raises ``ValueError`` if an HTTP(S) URL is unreachable.
+        raises ``ValueError`` if an HTTP(S) URL is unreachable. With ``kept_media``, a
+        single URL value is sniffed by ``_sniff_and_keep_url`` (same result) and its
+        media body is kept there for ``_build_openai_media_blocks``.
         """
         image_urls: list[str] = []
         url_media_types: dict[str, str] = {}
@@ -728,10 +819,33 @@ class AgentEvaluator:
         if _remaining:
             from agentic_eval.core.utils.functions import detect_input_type
 
+            kept: dict[str, Any] = {}
+            blocked_keys: set[str] = set()
+            if kept_media is not None:
+                for key, val in _remaining.items():
+                    if isinstance(val, str) and val.startswith(("http://", "https://")):
+                        try:
+                            kept[key] = _sniff_and_keep_url(val, kept_media)
+                        except MediaNotAccessibleError:
+                            # Blocked by outbound policy: never fetch, keep, or
+                            # fall back to detect_input_type (matches dev's
+                            # detect_input_type catch behavior).
+                            blocked_keys.add(key)
+            rest = {
+                k: v
+                for k, v in _remaining.items()
+                if k not in kept and k not in blocked_keys
+            }
             try:
-                detected = detect_input_type(_remaining) or {}
+                others = (detect_input_type(rest) or {}) if rest else {}
             except Exception:
-                detected = {}
+                others = {}
+            # In input order, as one detect_input_type call would return them.
+            detected = {
+                k: kept[k] if k in kept else others[k]
+                for k in _remaining
+                if k in kept or k in others
+            }
             for key, media_type in detected.items():
                 if media_type not in _EVAL_INPUT_SUPPORTED_MEDIA:
                     if raise_on_unfetchable and str(media_type).lower() == "file":
@@ -768,6 +882,7 @@ class AgentEvaluator:
         exclude_keys: set | None = None,
         tag_keys: bool = False,
         text_truncate_chars: int = 1500,
+        organization_id: object = None,
     ) -> tuple[str, list[dict]]:
         """Render ``rule_prompt`` and produce OpenAI content blocks for media inputs.
 
@@ -834,6 +949,7 @@ class AgentEvaluator:
             _build_openai_media_blocks(
                 media_urls or None,
                 media_types_map,
+                organization_id=organization_id,
             )
             if media_urls
             else []
@@ -1525,6 +1641,13 @@ class AgentEvaluator:
         )
 
         _input_dict = {key: kwargs.get(key, "") for key in required_keys}
+        # The sniff keeps judge media so it is fetched once. Protect and
+        # text-only reads never send media, so they skip keeping media bytes.
+        _call_kind = kwargs.get("call_type", "")
+        _protect = self._is_protect or _call_kind in ("protect", "protect_flash")
+        _kept_media: dict | None = (
+            None if (_protect or self.read_inputs_as_text) else {}
+        )
         _detected_urls: list[str]
         _url_media_types: dict[str, str]
         _url_to_key: dict[str, str]
@@ -1532,7 +1655,9 @@ class AgentEvaluator:
             _detected_urls, _url_media_types, _url_to_key = [], {}, {}
         else:
             _detected_urls, _url_media_types, _url_to_key = (
-                AgentEvaluator.detect_eval_media(_input_dict, raise_on_unfetchable=True)
+                AgentEvaluator.detect_eval_media(
+                    _input_dict, raise_on_unfetchable=True, kept_media=_kept_media
+                )
             )
         for u in _detected_urls:
             if u not in image_urls:
@@ -1601,6 +1726,10 @@ class AgentEvaluator:
             image_url_count=len(image_urls) if image_urls else 0,
         )
 
+        from agentic_eval.core_evals.run_prompt.litellm_models import (
+            MissingProviderKeyError,
+        )
+
         try:
             agent_result = self._run_agent(
                 rendered_prompt,
@@ -1614,11 +1743,20 @@ class AgentEvaluator:
                 url_to_key=_url_to_key,
                 tool_scaffolding=tool_scaffolding,
                 hosted_roots=_scaffold_roots if _hosted else None,
+                kept_media=_kept_media,
             )
             return self._build_result(
                 agent_result, int((time.time() - start_time) * 1000)
             )
         except (MediaNotAccessibleError, EvalConfigError):
+            raise
+        except MissingProviderKeyError as exc:
+            logger.warning(
+                "agent_eval_missing_provider_key",
+                provider=exc.provider,
+                model=self._effective_model or self._model,
+                eval_id=self._current_eval_id,
+            )
             raise
         except ManagedGatewayRequiredError:
             # Managed-only model on a deployment without the gateway: a clean
@@ -1720,6 +1858,7 @@ class AgentEvaluator:
             input_types,
             is_flash=is_flash,
             max_tokens=protect_max_tokens,
+            organization_id=self.organization_id,
         )
 
         logger.info(
@@ -1731,8 +1870,16 @@ class AgentEvaluator:
         )
 
         # Single LLM call using the resolved alias
-        from agentic_eval.core.llm.llm import LLM, GatewayTransportError
+        from agentic_eval.core.llm.llm import (
+            LLM,
+            GatewayDeadlineExceeded,
+            GatewayTransportError,
+        )
 
+        # The budget starts before the client is built: resolving the
+        # gateway client can itself fetch a service token.
+        timeout_seconds = _protect_timeout_seconds()
+        deadline_monotonic = time.monotonic() + timeout_seconds
         llm = LLM(
             provider="protect" if not is_flash else "protect_flash",
             model_name=alias,
@@ -1748,8 +1895,13 @@ class AgentEvaluator:
                     "max_tokens": protect_max_tokens,
                     "stream": False,
                 },
+                deadline_monotonic=deadline_monotonic,
                 raise_on_transport_failure=True,
             )
+        except GatewayDeadlineExceeded as exc:
+            raise GradingError(
+                "upstream_timeout", timeout_seconds=timeout_seconds
+            ) from exc
         except GatewayTransportError as exc:
             # Only a transport outage (connection, timeout, gateway 5xx after
             # the retries) is retryable upstream unavailability.
@@ -2009,9 +2161,8 @@ class AgentEvaluator:
 
         # Bedrock first: explicit `bedrock/…` ids AND bare cross-region
         # inference-profile ids (`us.` / `eu.` / `apac.` / `global.` prefix,
-        # e.g. `us.anthropic.claude-…`). Bedrock authenticates with SigV4 and
-        # needs no API key — the one provider that works with zero user setup,
-        # so its ids must never fall through to None.
+        # e.g. `us.anthropic.claude-…`). Direct calls resolve saved workspace
+        # or organization AWS Bedrock credentials before inference.
         if name.startswith("bedrock/") or name.startswith(
             ("us.", "eu.", "apac.", "global.")
         ):
@@ -2024,6 +2175,143 @@ class AgentEvaluator:
         if base.startswith(("gpt", "o1", "o3", "o4", "chatgpt")):
             return "openai"
         return None
+
+    def _resolve_direct_provider_client_kwargs(
+        self, provider: str, model: str
+    ) -> tuple[str, dict[str, Any]]:
+        """Resolve saved workspace/org provider credentials for direct evals.
+
+        Workspace credentials take precedence over organization-level fallback
+        via ``LiteLLMModelManager.get_provider_api_key``. Never uses process
+        environment keys or ambient AWS identities; raises
+        ``MissingProviderKeyError`` or ``InvalidProviderKeyError`` before
+        constructing the LLM client when no usable credential is saved.
+        """
+        from agentic_eval.core_evals.run_prompt.litellm_models import (
+            InvalidProviderKeyError,
+            LiteLLMModelManager,
+            MissingProviderKeyError,
+        )
+        from model_hub.utils.custom_model_credentials import (
+            API_KEY_REQUIRED,
+            AWS_CREDENTIALS_REQUIRED,
+            VERTEX_CREDENTIALS_REQUIRED,
+            has_aws_credentials,
+            is_filled_secret,
+            normalize_saved_key_config,
+            service_account_info,
+            vertex_location,
+        )
+
+        if not self.organization_id:
+            raise MissingProviderKeyError(provider)
+
+        manager = LiteLLMModelManager(model)
+        lookup_provider = provider
+        if provider == "vertex_ai":
+            try:
+                raw_creds = manager.get_provider_api_key(
+                    self.organization_id, "vertex_ai", self.workspace_id
+                )
+            except MissingProviderKeyError as exc:
+                is_explicit_vertex = model.lower().startswith("vertex_ai/")
+                if isinstance(exc, InvalidProviderKeyError) or is_explicit_vertex:
+                    raise
+                try:
+                    raw_creds = manager.get_provider_api_key(
+                        self.organization_id, "gemini", self.workspace_id
+                    )
+                    lookup_provider = "gemini"
+                except MissingProviderKeyError as gemini_exc:
+                    if isinstance(gemini_exc, InvalidProviderKeyError):
+                        raise
+                    raise exc from None
+        else:
+            raw_creds = manager.get_provider_api_key(
+                self.organization_id, provider, self.workspace_id
+            )
+
+        creds = normalize_saved_key_config(raw_creds)
+        native_model = model
+        for prefix in ("openai/", "anthropic/", "bedrock/", "vertex_ai/", "gemini/"):
+            if native_model.lower().startswith(prefix):
+                native_model = native_model[len(prefix) :]
+                break
+
+        if provider == "bedrock":
+            if not isinstance(creds, dict) or not has_aws_credentials(creds):
+                raise InvalidProviderKeyError("bedrock", AWS_CREDENTIALS_REQUIRED)
+            return native_model, {
+                "bedrock_region": str(creds["aws_region_name"]).strip(),
+                "aws_access_key_id": str(creds["aws_access_key_id"]).strip(),
+                "aws_secret_access_key": str(creds["aws_secret_access_key"]).strip(),
+                "aws_session_token": (
+                    str(creds["aws_session_token"]).strip()
+                    if is_filled_secret(creds.get("aws_session_token"))
+                    else None
+                ),
+                "require_explicit_credentials": True,
+            }
+
+        if provider == "vertex_ai":
+            if lookup_provider == "gemini":
+                if isinstance(creds, str):
+                    api_key = creds.strip()
+                elif isinstance(creds, dict):
+                    api_key = str(creds.get("api_key") or "").strip()
+                else:
+                    api_key = ""
+                if not api_key:
+                    raise InvalidProviderKeyError("gemini", API_KEY_REQUIRED)
+                gemini_url = "https://generativelanguage.googleapis.com/v1beta/openai"
+                return native_model, {
+                    "api_key": api_key,
+                    "api_url": gemini_url,
+                    "require_explicit_credentials": True,
+                }
+            sa_info = service_account_info(creds)
+            if sa_info is None:
+                raise InvalidProviderKeyError("vertex_ai", VERTEX_CREDENTIALS_REQUIRED)
+            loc = vertex_location(creds)
+            loc_str = str(loc).strip() if loc else "us-central1"
+            from ee.falcon_ai.llm_client import _vertex_openai_base_url
+
+            try:
+                vertex_url = _vertex_openai_base_url(
+                    str(sa_info["project_id"]), loc_str
+                )
+            except ValueError:
+                raise InvalidProviderKeyError(
+                    "vertex_ai", VERTEX_CREDENTIALS_REQUIRED
+                ) from None
+            vertex_model = (
+                native_model if "/" in native_model else f"google/{native_model}"
+            )
+            return vertex_model, {
+                "api_url": vertex_url,
+                "vertex_credentials": sa_info,
+                "vertex_location": loc_str,
+                "require_explicit_credentials": True,
+            }
+
+        default_url = (
+            "https://api.anthropic.com"
+            if provider == "anthropic"
+            else "https://api.openai.com"
+        )
+        if isinstance(creds, str):
+            api_key = creds.strip()
+        elif isinstance(creds, dict):
+            api_key = str(creds.get("api_key") or "").strip()
+        else:
+            api_key = ""
+        if not api_key:
+            raise InvalidProviderKeyError(provider, API_KEY_REQUIRED)
+        return native_model, {
+            "api_key": api_key,
+            "api_url": default_url,
+            "require_explicit_credentials": True,
+        }
 
     def _resolve_multimodal_override(self, media_type: str) -> dict:
         """Resolve the LLM override for audio/PDF inputs.
@@ -2343,6 +2631,7 @@ class AgentEvaluator:
         url_to_key: dict | None = None,
         tool_scaffolding: str = "",
         hosted_roots: set[str] | None = None,
+        kept_media: dict | None = None,
     ) -> dict:
         """
         Run Falcon AI AgentLoop synchronously for evaluation.
@@ -2386,16 +2675,22 @@ class AgentEvaluator:
             _default = agent.llm_client
             _provider = None if _default.use_managed_gateway else _default.provider
             _model = _default.model
+            _client_kwargs: dict[str, Any] = {}
             if _default.use_managed_gateway and not self._managed_ai_available():
                 # Self-hosted without cloud/license can't reach the managed
                 # gateway (activation would fail). Route the eval's own
-                # model through its native provider with the user's keys.
+                # model through its native provider with the org/workspace's
+                # saved provider credentials.
                 derived = self._provider_for_user_model(
                     self._effective_model or self._model
                 )
                 if derived is not None:
+                    raw_model = str(self._effective_model or self._model or "")
                     _provider = derived
-                    _model = self._effective_model or self._model
+                    resolved = self._resolve_direct_provider_client_kwargs(
+                        derived, raw_model
+                    )
+                    _model, _client_kwargs = resolved
                     logger.info(
                         "agent_eval_managed_unavailable_direct_provider",
                         provider=_provider,
@@ -2407,6 +2702,7 @@ class AgentEvaluator:
                 model=_model,
                 max_tokens=_default.max_tokens,
                 temperature=_default.temperature,
+                **_client_kwargs,
             )
             # Preserve any response_format set externally before this point
             agent.llm_client.response_format = getattr(
@@ -2523,7 +2819,12 @@ class AgentEvaluator:
             []
             if self.read_inputs_as_text
             else _build_openai_media_blocks(
-                image_urls, url_media_types, url_to_key, strict_audio=True
+                image_urls,
+                url_media_types,
+                url_to_key,
+                strict_audio=True,
+                kept_media=kept_media,
+                organization_id=self.organization_id,
             )
         )
         # Kept separate from file_images so GT lands before the case prompt.

@@ -852,6 +852,8 @@ describe("source read failures", () => {
     "source_text_unstorable",
     "source_request_invalid",
     "source_processor_invalid",
+    "source_processor_failed",
+    "source_processor_empty_response",
     "source_snapshot_invalid",
   ])("marks rows failed and blocks Approve for %s", (code) => {
     const sourceReview = {

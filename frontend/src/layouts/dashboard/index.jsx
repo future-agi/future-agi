@@ -32,7 +32,6 @@ import { useFeatureAllowed } from "src/hooks/useCapabilities";
 const FalconAISidebar = lazy(
   () => import("src/sections/falcon-ai/FalconAISidebar"),
 );
-
 // ----------------------------------------------------------------------
 
 export default function DashboardLayout({ children }) {
