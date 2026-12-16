@@ -8,10 +8,12 @@
 # Standalone compose file deliberately leaves out for users:
 #   - host ports for Postgres and ClickHouse (the storage-lane probes);
 #   - the deterministic mock LLM on the same network as `app`;
-#   - an `agentcc-gateway` host alias inside `app`, because several flows
-#     register a custom model with the Distributed gateway URL
-#     (http://agentcc-gateway:8080/v1, e2e/lib/managed-mock.ts MOCK_BASE).
-#     In Standalone the gateway listens on 127.0.0.1:8080 in the same container.
+#   - an `agentcc-gateway` network alias for `app` on the default network,
+#     because several flows register a custom model with the Distributed
+#     gateway URL (http://agentcc-gateway:8080/v1, e2e/lib/managed-mock.ts
+#     MOCK_BASE). In Standalone the gateway runs in `app` on 0.0.0.0:8080, so
+#     the alias reaches it at app's bridge address. It must not resolve to
+#     loopback: custom model API bases refuse loopback under every policy.
 services:
   app:
     depends_on:
@@ -91,7 +93,10 @@ services:
       FI_SCHEDULE_DRAIN_FEED_ALERTS_SECONDS: "3"
       FI_SCHEDULE_RUN_EVALS_ON_SPANS_SECONDS: "3"
       FI_SCHEDULE_DISPATCH_DERIVED_METRICS_SECONDS: "10"
-    networks: [default, link-public]
+    networks:
+      default:
+        aliases: [agentcc-gateway]
+      link-public: {}
     volumes:
       - google-fixture-tls:/run/google-fixture-tls:ro
       - ./e2e/stack/backend/e2e_google.py:/app/backend/tfc/views/e2e_google.py:ro
@@ -103,8 +108,6 @@ services:
       - ./e2e/stack/backend/e2e_legacy_eval.py:/app/backend/sdk/views/e2e_legacy_eval.py:ro
       # J4: test-image-only retention clock seam.
       - ./e2e/stack/backend/e2e_j4_evidence_clock.py:/app/backend/model_hub/views/e2e_j4_evidence_clock.py:ro
-    extra_hosts:
-      - "agentcc-gateway:127.0.0.1"
     healthcheck:
       interval: 2s
       start_interval: 1s
