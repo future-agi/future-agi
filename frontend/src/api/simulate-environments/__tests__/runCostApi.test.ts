@@ -22,11 +22,7 @@ vi.mock("src/utils/axios", async (orig) => {
 import { getRunPlan, runPlanKey } from "../versions";
 import { runHarnessEnvironment } from "../harnessEnvironments";
 import { useResumeRun } from "../rerunScenarios";
-import {
-  formatCostQuantity,
-  formatCostRate,
-  formatRunCreditsRange,
-} from "../runCost";
+import { formatCostQuantity, formatCostRate } from "../runCost";
 import {
   getSimulationRunPolicy,
   updateSimulationRunPolicy,
@@ -117,9 +113,7 @@ describe("run budgets API helpers", () => {
     });
   });
 
-  it("formats ranges, quantities, and per-unit rates cleanly", () => {
-    expect(formatRunCreditsRange(120, 240)).toBe("≈ 120–240 credits");
-    expect(formatRunCreditsRange(120, 120)).toBe("≈ 120 credits");
+  it("formats quantities and per-unit rates cleanly", () => {
     expect(formatCostQuantity(1_063_600, "tokens")).toBe("1.06M tokens");
     expect(formatCostQuantity(12.5, "minutes")).toBe("12.5 min");
     expect(formatCostRate(0.0004, "tokens")).toBe("400 / 1M tokens");

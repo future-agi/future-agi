@@ -1,0 +1,700 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.soracom.io/en/api/",
+    "sha256": "cd1fde74e8fb5977969aa30c5bb50c3298348dfaae564440bf74a45db865cfb1"
+  },
+  "tools": [
+    {
+      "name": "list_soracom_sims",
+      "title": "List Soracom soracom sims",
+      "description": "Retrieve a paginated list of soracom sims from Soracom.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/sims"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum soracom sims per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.soracom.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_soracom_sim",
+      "title": "Get Soracom soracom sim",
+      "description": "Fetch full details for one Soracom soracom sim by sim_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/sims/{sim_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sim_id": {
+            "type": "string",
+            "description": "Soracom soracom sim identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.soracom.io",
+        "required": [
+          "sim_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_soracom_sims",
+      "title": "Search Soracom soracom sims",
+      "description": "Search and filter Soracom soracom sims by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/sims/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for soracom sims"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.soracom.io",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_soracom_sim",
+      "title": "Update Soracom soracom sim",
+      "description": "Update fields on an existing Soracom soracom sim.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/sims/{sim_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sim_id": {
+            "type": "string",
+            "description": "Soracom soracom sim identifier"
+          },
+          "speed_class": {
+            "type": "string",
+            "description": "s1.standard or s1.fast throughput tier"
+          },
+          "group_id": {
+            "type": "string",
+            "description": "Soracom SIM group ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.soracom.io",
+        "required": [
+          "sim_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sim_groups",
+      "title": "List Soracom sim groups",
+      "description": "Retrieve a paginated list of sim groups from Soracom.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sim groups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.soracom.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sim_group",
+      "title": "Get Soracom sim group",
+      "description": "Fetch full details for one Soracom sim group by group_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/groups/{group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "Soracom sim group identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.soracom.io",
+        "required": [
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sim_group",
+      "title": "Create Soracom sim group",
+      "description": "Create a new sim group record in Soracom.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tags": {
+            "type": "object",
+            "description": "Group metadata tags"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.soracom.io",
+        "required": [
+          "tags"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sim_group",
+      "title": "Update Soracom sim group",
+      "description": "Update fields on an existing Soracom sim group.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/groups/{group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "Soracom sim group identifier"
+          },
+          "tags": {
+            "type": "object",
+            "description": "Group metadata tags"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.soracom.io",
+        "required": [
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sim_group",
+      "title": "Delete Soracom sim group",
+      "description": "Permanently delete a sim group from Soracom.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/groups/{group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "Soracom sim group identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.soracom.io",
+        "required": [
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_event_handlers",
+      "title": "List Soracom event handlers",
+      "description": "Retrieve a paginated list of event handlers from Soracom.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/event_handlers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum event handlers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.soracom.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_event_handler",
+      "title": "Get Soracom event handler",
+      "description": "Fetch full details for one Soracom event handler by handler_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/event_handlers/{handler_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "handler_id": {
+            "type": "string",
+            "description": "Soracom event handler identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.soracom.io",
+        "required": [
+          "handler_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_event_handler",
+      "title": "Create Soracom event handler",
+      "description": "Create a new event handler record in Soracom.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/event_handlers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "SIM anomaly trigger rule name"
+          },
+          "rule_config": {
+            "type": "object",
+            "description": "Data threshold or status trigger"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.soracom.io",
+        "required": [
+          "name",
+          "rule_config"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_event_handler",
+      "title": "Update Soracom event handler",
+      "description": "Update fields on an existing Soracom event handler.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/event_handlers/{handler_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "handler_id": {
+            "type": "string",
+            "description": "Soracom event handler identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "SIM anomaly trigger rule name"
+          },
+          "rule_config": {
+            "type": "object",
+            "description": "Data threshold or status trigger"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.soracom.io",
+        "required": [
+          "handler_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_event_handler",
+      "title": "Delete Soracom event handler",
+      "description": "Permanently delete a event handler from Soracom.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/event_handlers/{handler_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "handler_id": {
+            "type": "string",
+            "description": "Soracom event handler identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.soracom.io",
+        "required": [
+          "handler_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_vpg_gateways",
+      "title": "List Soracom vpg gateways",
+      "description": "Retrieve a paginated list of vpg gateways from Soracom.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/virtual_private_gateways"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum vpg gateways per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.soracom.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_vpg_gateway",
+      "title": "Get Soracom vpg gateway",
+      "description": "Fetch full details for one Soracom vpg gateway by vpg_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/virtual_private_gateways/{vpg_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vpg_id": {
+            "type": "string",
+            "description": "Soracom vpg gateway identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.soracom.io",
+        "required": [
+          "vpg_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_vpg_gateway",
+      "title": "Create Soracom vpg gateway",
+      "description": "Create a new vpg gateway record in Soracom.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/virtual_private_gateways"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "Type-E or Type-F VPG tier"
+          },
+          "use_internet_gateway": {
+            "type": "boolean",
+            "description": "Enable egress NAT"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.soracom.io",
+        "required": [
+          "type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_vpg_gateway",
+      "title": "Delete Soracom vpg gateway",
+      "description": "Permanently delete a vpg gateway from Soracom.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/virtual_private_gateways/{vpg_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vpg_id": {
+            "type": "string",
+            "description": "Soracom vpg gateway identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.soracom.io",
+        "required": [
+          "vpg_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "set_sim_standby",
+      "title": "Set Soracom SIM to standby",
+      "description": "Move an IoT SIM into low-cost standby mode without terminating subscription.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/sims/{sim_id}/set_to_standby"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sim_id": {
+            "type": "string",
+            "description": "Soracom SIM ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.soracom.io",
+        "required": [
+          "sim_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_harvest_data",
+      "title": "Query Soracom Harvest telemetry",
+      "description": "Read stored time-series payloads uploaded by a SIM to Soracom Harvest.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/sims/{sim_id}/data"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sim_id": {
+            "type": "string",
+            "description": "Soracom SIM ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Max records to fetch",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.soracom.io",
+        "required": [
+          "sim_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

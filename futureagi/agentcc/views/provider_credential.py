@@ -11,8 +11,11 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
 from urllib3.exceptions import ReadTimeoutError
 
-from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.models.provider_credential import AgentccProviderCredential
+from agentcc.permissions import (
+    GatewaySettingsWritePermissionMixin,
+    IsOrgGatewayAdmin,
+)
 from agentcc.serializers.provider_credential import (
     REENTER_KEY_FOR_DESTINATION,
     AgentccProviderCredentialCreateSerializer,
@@ -40,6 +43,8 @@ from agentcc.services.credential_manager import (
     secret_keys_in,
     without_secret_keys,
 )
+from agentcc.services.guardrail_sync import push_active_org_config
+from agentcc.services.org_config_service import get_or_create_org_config
 from agentcc.services.url_safety import (
     PROVIDER_PRIVATE_URL_ERROR,
     PROVIDER_URL_ERROR,
@@ -182,13 +187,42 @@ def _resolve_saved_secrets(instance, data, moves):
     return data, {**decrypted, **migrated}
 
 
-class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
+class AgentccProviderCredentialViewSet(
+    GatewaySettingsWritePermissionMixin, BaseModelViewSetMixinWithUserOrg, ModelViewSet
+):
     permission_classes = [IsAuthenticated]
     serializer_class = AgentccProviderCredentialSerializer
     queryset = AgentccProviderCredential.no_workspace_objects.all()
     _gm = GeneralMethods()
 
+    # Model discovery (fetch_models) stays with the role
+    # GatewaySettingsWritePermissionMixin asks for.
+    _ADMIN_WRITE_ACTIONS = frozenset(
+        {"create", "update", "partial_update", "destroy", "rotate"}
+    )
+
+    def get_permissions(self):
+        # Every change needs the organization role
+        # GatewaySettingsWritePermissionMixin asks for, checked first; these
+        # writes also need an organization Owner or Admin.
+        permissions = list(super().get_permissions())
+        if self.action in self._ADMIN_WRITE_ACTIONS:
+            permissions.append(IsOrgGatewayAdmin())
+        return permissions
+
     def get_queryset(self):
+        """The organization's provider credentials this request's workspace reads.
+
+        A credential with no workspace is an organization-level setting that
+        every member of the organization reads from any workspace. One tagged
+        with a workspace is read only from that workspace. A request with no
+        workspace follows the shared no-workspace rule
+        (``_no_workspace_read_allowed``): an organization Admin or Owner reads
+        every credential of the organization, anyone else reads none.
+
+        Retrieve, update, rotate, destroy and fetch_models look the
+        credential up through this queryset, so they reach the same rows.
+        """
         if getattr(self.request, "organization", None) is None:
             return AgentccProviderCredential.no_workspace_objects.none()
 
@@ -245,17 +279,17 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
                 deleted=False,
             ).first()
             if existing:
-                # The name is unique in the organization. A row this request
-                # cannot reach (another workspace's) is not one PATCH could
-                # update, so it is answered as a name already taken.
-                if not self.get_queryset().filter(pk=existing.pk).exists():
+                name = data["provider_name"]
+                # Provider names are unique within the organization. The update
+                # hint is only for a credential this request reads; one in
+                # another workspace is reported as a name already in use.
+                if self.get_queryset().filter(pk=existing.pk).exists():
                     return self._gm.bad_request(
-                        f"Provider name '{data['provider_name']}' is already "
-                        f"in use in this organization."
+                        f"Provider '{name}' already has a credential. "
+                        "Use PATCH to update or rotate."
                     )
                 return self._gm.bad_request(
-                    f"Provider '{data['provider_name']}' already has a credential. "
-                    f"Use PATCH to update or rotate."
+                    f"Provider name '{name}' is already in use in this organization."
                 )
             try:
                 ensure_provider_base_url_allowed(data.get("base_url", ""))
@@ -534,6 +568,9 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
             if organization is None:
                 return self._gm.bad_request("Organization context is required")
 
+            # Looked up through get_queryset: a credential this request does
+            # not read (one tagged with another workspace, say) answers as if
+            # none were saved.
             cred = self.get_queryset().filter(provider_name=provider_name).first()
             if cred:
                 try:
@@ -559,6 +596,16 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
                 api_format = cred.api_format
                 api_path_prefix = stated_api_path_prefix(cred.extra_config)
                 saved_models = list(cred.models_list or [])
+
+        if request.data.get("saved_models_only"):
+            if cred is None:
+                msg = (
+                    f"No saved credential found for provider '{provider_name}'."
+                    if provider_name
+                    else "provider_name is required"
+                )
+                return self._gm.bad_request(msg)
+            return self._gm.success_response({"models": saved_models})
 
         requested_base_url = (request.data.get("base_url") or "").rstrip("/")
         requested_format = request.data.get("api_format")
@@ -847,14 +894,9 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
     def _push_config_to_gateway(self, org):
         """Returns True if gateway was updated, False if push failed."""
         try:
-            config = AgentccOrgConfig.no_workspace_objects.filter(
-                organization=org, is_active=True, deleted=False
-            ).first()
-            if not config:
-                config = AgentccOrgConfig.no_workspace_objects.create(
-                    organization=org, version=1, is_active=True
-                )
-            return push_org_config(str(org.id), config)
+            get_or_create_org_config(org)
+            synced, _ = push_active_org_config(org, push_org_config)
+            return synced
         except Exception as e:
             logger.warning(
                 "config_push_failed", org_id=str(org.id), **error_log_fields(e)

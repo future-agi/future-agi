@@ -36,13 +36,17 @@ import Iconify from "src/components/iconify";
 import SideDrawer from "../../components/SideDrawer";
 import usePrefersReducedMotion from "../../components/usePrefersReducedMotion";
 import UiOnlyFlag from "../../components/UiOnlyFlag";
+import { uiOnlyText } from "../../uiOnlyText";
 import SyncVersionButton from "./SyncVersionButton";
 import { useConnectedAgentsInfinite } from "src/api/agents/connectedAgents";
 import { useInView } from "src/hooks/use-in-view";
 import { useDebounce } from "src/hooks/use-debounce";
 import { sourceLabel } from "src/sections/agent-playground/connected/connectedAgentLabels";
 import ConnectSection from "../../buildDrawer/ConnectSection";
-import { connectItemsFor } from "../../buildDrawer/buildDrawerCatalog";
+import {
+  connectItemsFor,
+  connectNoteFor,
+} from "../../buildDrawer/buildDrawerCatalog";
 import useConnectWays from "../../buildDrawer/useConnectWays";
 import {
   ConnectModeContext,
@@ -76,12 +80,19 @@ import { CONNECT_PARAM } from "../helpers/useWorkspaceTab";
 // The ways that save a real agent here, each through the Agents page's own flow. A code agent is
 // a chat agent, so GitHub and upload are live for a chat environment only. Every other way still
 // finishes with a sample agent.
-const LIVE_PLATFORMS = { retell: "retell", vapi: "vapi" };
+const LIVE_PLATFORMS = {
+  retell: "retell",
+  vapi: "vapi",
+  chat_endpoint: "chat_endpoint",
+};
 const LIVE_CODE = new Set(["github", "upload"]);
 // The source an agent saved by each way gets; a platform's is its own name.
 const LIVE_SOURCE = { github: "github", upload: "archive" };
 const liveFlowOf = (item, modality) => {
-  if (item?.setup?.panel === "hosted" && LIVE_PLATFORMS[item.id])
+  if (
+    (item?.setup?.panel === "hosted" || item?.setup?.panel === "chat_endpoint") &&
+    LIVE_PLATFORMS[item.id]
+  )
     return { kind: "platform", platform: LIVE_PLATFORMS[item.id] };
   if (modality === "text" && LIVE_CODE.has(item?.id)) return { kind: item.id };
   return null;
@@ -89,8 +100,8 @@ const liveFlowOf = (item, modality) => {
 // Drafts of a code connect started here stay apart from the Agents page's.
 const DRAFT_KEY = "environment-connect";
 
-// LiveKit, phone and remote CUA endpoint agents have no tools of their own to pair with a world's.
-const NO_TOOLS = new Set(["livekit", "phone", "cua_endpoint"]);
+// LiveKit, phone and remote endpoint agents have no tools of their own to pair with a world's.
+const NO_TOOLS = new Set(["livekit", "phone", "chat_endpoint", "cua_endpoint"]);
 
 const TYPE_WORD = { voice: "voice", text: "chat" };
 // Hosted uses the form that can finish a connect; the build drawer's own one only builds.
@@ -260,8 +271,10 @@ function PickAgent({ modality, samples, picked, onPick, onConnectNew }) {
   useEffect(() => {
     if (atEnd && hasNextPage && !isFetchingNextPage) fetchNextPage();
   }, [atEnd, hasNextPage, isFetchingNextPage, fetchNextPage]);
-  const listed = data?.items ?? [];
-  const total = data?.total ?? 0;
+  const rawListed = data?.items ?? [];
+  const listed = rawListed.filter((a) => a.source !== "public_benchmark");
+  const excludedCount = rawListed.length - listed.length;
+  const total = Math.max(0, (data?.total ?? 0) - excludedCount);
   // Agents connected here are in this browser only, so they're matched here.
   const local = samples.filter(
     (s) => !search || s.name.toLowerCase().includes(search.toLowerCase()),
@@ -679,7 +692,10 @@ export default function ConnectAgentDrawer({ open, env, resumeWay, onClose }) {
         onConnected: (agent) => {
           setSamples((s) => [agent, ...s]);
           enqueueSnackbar(
-            `UI only: ${agent.name} is connected as a sample agent.`,
+            uiOnlyText(
+              `UI only: ${agent.name} is connected as a sample agent.`,
+              `${agent.name} was added.`,
+            ),
             { variant: "info" },
           );
           connecting.onConnected?.(agent);
@@ -983,6 +999,7 @@ export default function ConnectAgentDrawer({ open, env, resumeWay, onClose }) {
                 )}
                 availabilityNote={ways.note}
                 availabilityHint={ways.operatorHint}
+                channelNote={connectNoteFor(modality)}
                 head={false}
                 selectedId={pickedWay}
                 onPick={(item) => setConnecting((c) => ({ ...c, item }))}

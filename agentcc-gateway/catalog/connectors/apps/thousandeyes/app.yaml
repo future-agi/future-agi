@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "thousandeyes"
+version: "1.0.0"
+name: "Cisco ThousandEyes"
+description: "Monitor global network paths, BGP routes, DNS, and HTTP synthetic tests in Cisco ThousandEyes."
+vendor:
+  name: "Cisco"
+  domains:
+    - "thousandeyes.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "network-monitoring"
+  - "synthetic-monitoring"
+  - "observability"
+tags:
+  - "thousandeyes"
+  - "bgp"
+  - "network"
+  - "synthetics"
+docsUrl: "https://developer.thousandeyes.com/thousandeyes/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.thousandeyes.com/thousandeyes/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "encord"
+version: "1.0.0"
+name: "Encord"
+description: "Multimodal AI data curation, video/DICOM annotation, and active learning MCP."
+vendor:
+  name: "Encord"
+  domains:
+    - "encord.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "data-labeling"
+  - "active-learning"
+  - "training-data"
+tags:
+  - "encord"
+  - "annotations"
+  - "multimodal"
+  - "curation"
+docsUrl: "https://docs.encord.com"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.encord.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,627 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.rivery.io",
+    "sha256": "9d044b343896d70193b1eb5eb9993edb9e1730b264f70a4167923edb557279ce"
+  },
+  "tools": [
+    {
+      "name": "list_rivery_rivers",
+      "title": "List Rivery rivery rivers",
+      "description": "Retrieve a paginated list of rivery rivers from Rivery.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/rivers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rivery rivers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.rivery.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rivery_river",
+      "title": "Get Rivery rivery river",
+      "description": "Fetch full details for one Rivery rivery river by rivery_river_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/rivers/{rivery_river_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rivery_river_id": {
+            "type": "string",
+            "description": "Rivery rivery river identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.rivery.io",
+        "required": [
+          "rivery_river_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_rivery_river",
+      "title": "Create Rivery rivery river",
+      "description": "Create a new rivery river record in Rivery.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/rivers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "River display name"
+          },
+          "river_type": {
+            "type": "string",
+            "description": "src_to_trgt, logic, or action"
+          },
+          "environment_id": {
+            "type": "string",
+            "description": "Environment ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.rivery.io",
+        "required": [
+          "name",
+          "river_type",
+          "environment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_rivery_river",
+      "title": "Update Rivery rivery river",
+      "description": "Update fields on an existing Rivery rivery river.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/rivers/{rivery_river_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rivery_river_id": {
+            "type": "string",
+            "description": "Rivery rivery river identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "River display name"
+          },
+          "river_type": {
+            "type": "string",
+            "description": "src_to_trgt, logic, or action"
+          },
+          "environment_id": {
+            "type": "string",
+            "description": "Environment ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.rivery.io",
+        "required": [
+          "rivery_river_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_rivery_river",
+      "title": "Delete Rivery rivery river",
+      "description": "Permanently delete a rivery river from Rivery.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/rivers/{rivery_river_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rivery_river_id": {
+            "type": "string",
+            "description": "Rivery rivery river identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.rivery.io",
+        "required": [
+          "rivery_river_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_rivery_connections",
+      "title": "List Rivery rivery connections",
+      "description": "Retrieve a paginated list of rivery connections from Rivery.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/connections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rivery connections per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.rivery.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rivery_connection",
+      "title": "Get Rivery rivery connection",
+      "description": "Fetch full details for one Rivery rivery connection by rivery_connection_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/connections/{rivery_connection_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rivery_connection_id": {
+            "type": "string",
+            "description": "Rivery rivery connection identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.rivery.io",
+        "required": [
+          "rivery_connection_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_rivery_connection",
+      "title": "Create Rivery rivery connection",
+      "description": "Create a new rivery connection record in Rivery.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/connections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Connection name"
+          },
+          "datasource_type": {
+            "type": "string",
+            "description": "Source or warehouse type"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.rivery.io",
+        "required": [
+          "name",
+          "datasource_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_rivery_connection",
+      "title": "Update Rivery rivery connection",
+      "description": "Update fields on an existing Rivery rivery connection.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/connections/{rivery_connection_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rivery_connection_id": {
+            "type": "string",
+            "description": "Rivery rivery connection identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Connection name"
+          },
+          "datasource_type": {
+            "type": "string",
+            "description": "Source or warehouse type"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.rivery.io",
+        "required": [
+          "rivery_connection_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_river_runs",
+      "title": "List Rivery river runs",
+      "description": "Retrieve a paginated list of river runs from Rivery.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/runs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "river_id": {
+            "type": "string",
+            "description": "River ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum river runs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.rivery.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_river_run",
+      "title": "Get Rivery river run",
+      "description": "Fetch full details for one Rivery river run by river_run_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/runs/{river_run_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "river_id": {
+            "type": "string",
+            "description": "River ID"
+          },
+          "river_run_id": {
+            "type": "string",
+            "description": "Rivery river run identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.rivery.io",
+        "required": [
+          "river_run_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_river_runs",
+      "title": "Search Rivery river runs",
+      "description": "Search and filter Rivery river runs by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/runs/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "river_id": {
+            "type": "string",
+            "description": "River ID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for river runs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.rivery.io",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_river_kits",
+      "title": "List Rivery river kits",
+      "description": "Retrieve a paginated list of river kits from Rivery.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/kits"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum river kits per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.rivery.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_river_kit",
+      "title": "Get Rivery river kit",
+      "description": "Fetch full details for one Rivery river kit by river_kit_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/kits/{river_kit_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "river_kit_id": {
+            "type": "string",
+            "description": "Rivery river kit identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.rivery.io",
+        "required": [
+          "river_kit_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_river_kit",
+      "title": "Create Rivery river kit",
+      "description": "Create a new river kit record in Rivery.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/kits"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "kit_id": {
+            "type": "string",
+            "description": "Pre-built River kit ID"
+          },
+          "target_env_id": {
+            "type": "string",
+            "description": "Destination environment ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.rivery.io",
+        "required": [
+          "kit_id",
+          "target_env_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "execute_rivery_river",
+      "title": "Execute Rivery River",
+      "description": "Trigger an on-demand execution of a Rivery ELT or Logic River.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/run"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "river_id": {
+            "type": "string",
+            "description": "River ID"
+          },
+          "variables": {
+            "type": "object",
+            "description": "Runtime override variables"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.rivery.io",
+        "required": [
+          "river_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "deploy_rivery_package",
+      "title": "Deploy Rivery environment package",
+      "description": "Promote tested Rivers from staging to production environment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/deployments/promote"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source_env_id": {
+            "type": "string",
+            "description": "Source environment ID"
+          },
+          "target_env_id": {
+            "type": "string",
+            "description": "Target environment ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.rivery.io",
+        "required": [
+          "source_env_id",
+          "target_env_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

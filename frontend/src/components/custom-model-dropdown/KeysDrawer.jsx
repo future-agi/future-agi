@@ -24,6 +24,7 @@ import { ShowComponent } from "../show";
 import {
   buttonStyles,
   createSortBySelectedProvider,
+  DIRECT_PROVIDER_CALL_NOTICE,
   filterAndSortProviders,
   getFilterOptions,
 } from "./KeysHelper";
@@ -99,8 +100,11 @@ const KeyConfigDrawerChild = ({
 
   const filteredCustomModels = useMemo(() => {
     const search = searchDebounce.toLowerCase();
+    // The list answers snake_case (`user_model_id`), like Settings reads it.
     return (customModalsData?.results || []).filter((model) =>
-      model.userModelId?.toLowerCase().includes(search),
+      String(model.userModelId ?? model.user_model_id ?? "")
+        .toLowerCase()
+        .includes(search),
     );
   }, [searchDebounce, customModalsData]);
 
@@ -184,8 +188,16 @@ const KeyConfigDrawerChild = ({
               fontWeight={"fontWeightRegular"}
               color="text.secondary"
             >
-              Configure your LLM API keys to run evals and prompts, All keys are
+              Configure your LLM API keys to run evals and prompts. All keys are
               encrypted and securely stored.
+            </Typography>
+            <Typography
+              typography="s2"
+              fontWeight={"fontWeightRegular"}
+              color="text.secondary"
+              data-testid="direct-provider-call-notice"
+            >
+              {DIRECT_PROVIDER_CALL_NOTICE}
             </Typography>
           </Box>
           <IconButton

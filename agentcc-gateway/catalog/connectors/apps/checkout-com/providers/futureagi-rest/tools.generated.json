@@ -1,0 +1,690 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://api-reference.checkout.com/",
+    "sha256": "2c38938de0b48657bfdbe71aa10f9103b1cd99e4e8a5b38c235e8b771a8fd70c"
+  },
+  "tools": [
+    {
+      "name": "list_cko_payments",
+      "title": "List Checkout.com cko payments",
+      "description": "Retrieve a paginated list of cko payments from Checkout.com.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/payments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "reference": {
+            "type": "string",
+            "description": "Merchant order reference"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cko payments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.checkout.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cko_payment",
+      "title": "Get Checkout.com cko payment",
+      "description": "Fetch full details for one Checkout.com cko payment by cko_payment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/payments/{cko_payment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "reference": {
+            "type": "string",
+            "description": "Merchant order reference"
+          },
+          "cko_payment_id": {
+            "type": "string",
+            "description": "Checkout.com cko payment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.checkout.com",
+        "required": [
+          "cko_payment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_cko_payments",
+      "title": "Search Checkout.com cko payments",
+      "description": "Search and filter Checkout.com cko payments by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/payments/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "reference": {
+            "type": "string",
+            "description": "Merchant order reference"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for cko payments"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.checkout.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cko_payment",
+      "title": "Create Checkout.com cko payment",
+      "description": "Create a new cko payment record in Checkout.com.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/payments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "reference": {
+            "type": "string",
+            "description": "Merchant order reference"
+          },
+          "amount": {
+            "type": "integer",
+            "description": "Amount in minor currency units"
+          },
+          "currency": {
+            "type": "string",
+            "description": "3-letter ISO currency"
+          },
+          "source": {
+            "type": "object",
+            "description": "Payment instrument source"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.checkout.com",
+        "required": [
+          "amount",
+          "currency",
+          "source"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_cko_payment",
+      "title": "Update Checkout.com cko payment",
+      "description": "Update fields on an existing Checkout.com cko payment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/payments/{cko_payment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "reference": {
+            "type": "string",
+            "description": "Merchant order reference"
+          },
+          "cko_payment_id": {
+            "type": "string",
+            "description": "Checkout.com cko payment identifier"
+          },
+          "amount": {
+            "type": "integer",
+            "description": "Amount in minor currency units"
+          },
+          "currency": {
+            "type": "string",
+            "description": "3-letter ISO currency"
+          },
+          "source": {
+            "type": "object",
+            "description": "Payment instrument source"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.checkout.com",
+        "required": [
+          "cko_payment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cko_instruments",
+      "title": "List Checkout.com cko instruments",
+      "description": "Retrieve a paginated list of cko instruments from Checkout.com.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/instruments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cko instruments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.checkout.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cko_instrument",
+      "title": "Get Checkout.com cko instrument",
+      "description": "Fetch full details for one Checkout.com cko instrument by cko_instrument_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/instruments/{cko_instrument_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cko_instrument_id": {
+            "type": "string",
+            "description": "Checkout.com cko instrument identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.checkout.com",
+        "required": [
+          "cko_instrument_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cko_instrument",
+      "title": "Create Checkout.com cko instrument",
+      "description": "Create a new cko instrument record in Checkout.com.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/instruments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "token": {
+            "type": "string",
+            "description": "Card or bank token"
+          },
+          "customer_id": {
+            "type": "string",
+            "description": "Customer ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.checkout.com",
+        "required": [
+          "token",
+          "customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cko_instrument",
+      "title": "Delete Checkout.com cko instrument",
+      "description": "Permanently delete a cko instrument from Checkout.com.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/instruments/{cko_instrument_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cko_instrument_id": {
+            "type": "string",
+            "description": "Checkout.com cko instrument identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.checkout.com",
+        "required": [
+          "cko_instrument_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cko_balances",
+      "title": "List Checkout.com cko balances",
+      "description": "Retrieve a paginated list of cko balances from Checkout.com.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/balances"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entity_id": {
+            "type": "string",
+            "description": "Processing entity ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cko balances per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.checkout.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cko_balance",
+      "title": "Get Checkout.com cko balance",
+      "description": "Fetch full details for one Checkout.com cko balance by cko_balance_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/balances/{cko_balance_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entity_id": {
+            "type": "string",
+            "description": "Processing entity ID"
+          },
+          "cko_balance_id": {
+            "type": "string",
+            "description": "Checkout.com cko balance identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.checkout.com",
+        "required": [
+          "cko_balance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_cko_balances",
+      "title": "Search Checkout.com cko balances",
+      "description": "Search and filter Checkout.com cko balances by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/balances/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entity_id": {
+            "type": "string",
+            "description": "Processing entity ID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for cko balances"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.checkout.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cko_workflows",
+      "title": "List Checkout.com cko workflows",
+      "description": "Retrieve a paginated list of cko workflows from Checkout.com.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/workflows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active workflows"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cko workflows per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.checkout.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cko_workflow",
+      "title": "Get Checkout.com cko workflow",
+      "description": "Fetch full details for one Checkout.com cko workflow by cko_workflow_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/workflows/{cko_workflow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active workflows"
+          },
+          "cko_workflow_id": {
+            "type": "string",
+            "description": "Checkout.com cko workflow identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.checkout.com",
+        "required": [
+          "cko_workflow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cko_workflow",
+      "title": "Create Checkout.com cko workflow",
+      "description": "Create a new cko workflow record in Checkout.com.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/workflows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active workflows"
+          },
+          "name": {
+            "type": "string",
+            "description": "Event workflow name"
+          },
+          "conditions": {
+            "type": "array",
+            "description": "Event match rules",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.checkout.com",
+        "required": [
+          "name",
+          "conditions"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cko_workflow",
+      "title": "Delete Checkout.com cko workflow",
+      "description": "Permanently delete a cko workflow from Checkout.com.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/workflows/{cko_workflow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active workflows"
+          },
+          "cko_workflow_id": {
+            "type": "string",
+            "description": "Checkout.com cko workflow identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.checkout.com",
+        "required": [
+          "cko_workflow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "capture_cko_payment",
+      "title": "Capture Checkout.com Payment",
+      "description": "Capture full or partial funds for an authorized payment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/payments/{payment_id}/captures"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "payment_id": {
+            "type": "string",
+            "description": "Checkout payment ID"
+          },
+          "amount": {
+            "type": "integer",
+            "description": "Minor unit capture amount"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.checkout.com",
+        "required": [
+          "payment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "refund_cko_payment",
+      "title": "Refund Checkout.com Payment",
+      "description": "Issue a full or partial refund against a captured payment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/payments/{payment_id}/refunds"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "payment_id": {
+            "type": "string",
+            "description": "Checkout payment ID"
+          },
+          "amount": {
+            "type": "integer",
+            "description": "Minor unit refund amount"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.checkout.com",
+        "required": [
+          "payment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

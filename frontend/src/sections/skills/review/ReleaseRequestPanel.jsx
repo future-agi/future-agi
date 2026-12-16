@@ -268,6 +268,9 @@ function PacketActions({
     receipt ??
     (operation.result?.currentnessAtAction ? operation.result : null);
   const closed = Boolean(finalReceipt) || request?.status === "released";
+  const renewable =
+    Boolean(request) &&
+    (request.status === "pending" || request.status === "approved");
   const refresh = onRefresh && (async () => {
     const result = await onRefresh();
     if (!result?.isError) { operation.clearFailure(); forgetReviewed(); }
@@ -281,7 +284,7 @@ function PacketActions({
   // The final move asks its tick in the confirmation, unless this person already gave it.
   const moveTickNeeded = finalMove && !alreadyChecked;
   // One quiet reason beside the disabled primary; the paused notice above carries the full explanation.
-  const decisionReason = !current ? (request ? 'Renew the request first' : '')
+  const decisionReason = !current ? (renewable ? 'Renew the request first' : '')
     : !reviewed && (!request || request.status === 'pending') ? (request ? 'Tick the acknowledgment to approve' : 'Tick the acknowledgment to send') : '';
   // The assigned reviewer reads "your", never their own name.
   const waitingLine = currentUserId && request?.recipients?.some((person) => person.id === currentUserId) ? 'Waiting for your approval'
@@ -299,10 +302,10 @@ function PacketActions({
       </Stack>}
       {!request && onEdit && <Stack direction="row" spacing={1} alignItems="center"><Typography variant="s3">Reviewer: {reviewPersonName(recipients.find((person) => person.id === recipientId)?.name)}</Typography><Button size="small" disabled={locked} onClick={onEdit}>Change</Button></Stack>}
       {/* The paused notice lives in the page, under the status line; the sticky bar below stays one row. */}
-      {!closed && !current && <Alert severity="warning">
+      {!closed && !current && (!request || renewable) && <Alert severity="warning">
         <AlertTitle>{renewalReason || (staleCode === 'evidence_expired' ? 'Attached evidence expired after this request was made.' : 'This request changed after it was reviewed.')}</AlertTitle>
         <Typography variant="s1" component="p">{request ? 'Approval no longer applies. See what changed and renew the request.' : 'Refresh the review before sending the request.'}</Typography>
-        {onRenew && request && permissions.canDecide && <Button variant="contained" color="primary" disabled={locked} sx={{ mt: 1 }} onClick={() => { setConfirm(false); onRenew(); }}>{RENEW_REQUEST}</Button>}
+        {onRenew && renewable && permissions.canDecide && <Button variant="contained" color="primary" disabled={locked} sx={{ mt: 1 }} onClick={() => { setConfirm(false); onRenew(); }}>{RENEW_REQUEST}</Button>}
         {(reasons.length > 0 || refresh) && <TechnicalDetails title="Why this request is paused">
           <Stack spacing={0.5} alignItems="flex-start">
             {Array.from(new Set(reasons)).map((reason) => <Typography key={reason} variant="s3">{reason}</Typography>)}

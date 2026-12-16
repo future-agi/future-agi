@@ -4,7 +4,11 @@ import { act, fireEvent, render, screen, waitFor } from "src/utils/test-utils";
 import axios, { endpoints } from "src/utils/axios";
 import { readyEnvironmentFrom } from "../readyEnvironments";
 import ReadyEnvironmentPanel from "../starts/ReadyEnvironmentPanel";
-import { READING_OFF_NOTE, READING_OFF_OPERATOR_HINT } from "../useConnectWays";
+import ConnectSection from "../ConnectSection";
+import useConnectWays, {
+  READING_OFF_NOTE,
+  READING_OFF_OPERATOR_HINT,
+} from "../useConnectWays";
 
 const { fit } = vi.hoisted(() => ({ fit: vi.fn(() => ({})) }));
 vi.mock("src/api/harness/releases", () => ({ useHarnessReleaseFit: fit }));
@@ -79,10 +83,11 @@ afterEach(() => {
   vi.mocked(axios.get).mockRestore();
   if (vi.isMockFunction(axios.post)) axios.post.mockRestore();
 });
-const mount = (channel = "chat", initialTab = "start") =>
+const mount = (channel = "chat", initialTab = "start", onBusyChange) =>
   render(
     <QueryClientProvider client={client}>
       <ReadyEnvironmentPanel
+        onBusyChange={onBusyChange}
         item={{
           initialTab,
           world: readyEnvironmentFrom({
@@ -186,23 +191,26 @@ it("restores the connection panel after returning to a world URL", async () => {
 
 it("keeps the sidebar open while saving", async () => {
   let resolve;
+  const onBusyChange = vi.fn();
   vi.spyOn(axios, "post").mockReturnValue(
     new Promise((done) => {
       resolve = done;
     }),
   );
-  mount();
+  mount("chat", "start", onBusyChange);
   await openRetell();
   fireEvent.click(screen.getByRole("button", { name: "Connect agent" }));
   await waitFor(() =>
     expect(screen.getByRole("button", { name: "Back" })).toBeDisabled(),
   );
+  expect(onBusyChange).toHaveBeenCalledWith(true);
   fireEvent.click(screen.getByRole("button", { name: "Close" }));
   expect(screen.getByRole("textbox", { name: "Agent name" })).toBeVisible();
   await act(async () => resolve({ data: { agent: { id: "persisted" } } }));
   expect(
     await screen.findByRole("radio", { name: "New agent" }),
   ).toHaveAttribute("aria-checked", "true");
+  expect(onBusyChange).toHaveBeenLastCalledWith(false);
 });
 it("does not select an incompatible saved agent", async () => {
   saved.agent_type = "voice";
@@ -212,9 +220,11 @@ it("does not select an incompatible saved agent", async () => {
   mount();
   await openRetell();
   fireEvent.click(screen.getByRole("button", { name: "Connect agent" }));
-  expect(
-    await screen.findByText(/this world requires a chat agent/),
-  ).toBeVisible();
+  await waitFor(() =>
+    expect(
+      screen.getByText(/this world requires a chat agent/),
+    ).toBeVisible(),
+  );
   expect(screen.queryByRole("radio", { name: "New agent" })).toBeNull();
   expect(fit).toHaveBeenLastCalledWith({
     suiteId: "selected-suite",
@@ -244,6 +254,27 @@ it("installs GitHub in its own window and keeps the same world open", async () =
   expect(params.get("return_to")).toBeNull();
 });
 
+// The pickers fed by useConnectWays (build drawer, inline catalog, workspace
+// connect drawer) show the operator hint under the reason.
+function WaysPicker() {
+  const ways = useConnectWays();
+  return (
+    <ConnectSection
+      head={false}
+      onPick={vi.fn()}
+      items={ways.items}
+      availabilityNote={ways.note}
+      availabilityHint={ways.operatorHint}
+    />
+  );
+}
+const mountPicker = () =>
+  render(
+    <QueryClientProvider client={client}>
+      <WaysPicker />
+    </QueryClientProvider>,
+  );
+
 it("explains why code connections are off and how an operator turns them on", async () => {
   const get = axios.get.getMockImplementation();
   vi.mocked(axios.get).mockImplementation(async (url) =>
@@ -251,10 +282,7 @@ it("explains why code connections are off and how an operator turns them on", as
       ? { data: { reading_enabled: false } }
       : get(url),
   );
-  mount();
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Connect a new agent" }),
-  );
+  mountPicker();
   expect(await screen.findByText(READING_OFF_NOTE)).toBeVisible();
   expect(screen.getByText(READING_OFF_OPERATOR_HINT)).toBeVisible();
   expect(READING_OFF_OPERATOR_HINT).toMatch(
@@ -263,11 +291,19 @@ it("explains why code connections are off and how an operator turns them on", as
 });
 
 it("shows no operator hint while code connections are on", async () => {
-  mount();
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Connect a new agent" }),
-  );
-  await screen.findByRole("tab", { name: /platform/i });
+  mountPicker();
+  expect(
+    await screen.findByRole("button", { name: "Connect GitHub" }),
+  ).toBeVisible();
   expect(screen.queryByText(READING_OFF_NOTE)).toBeNull();
   expect(screen.queryByText(READING_OFF_OPERATOR_HINT)).toBeNull();
+});
+
+it("offers Chat endpoint inside a Ready Chat environment for self-hosted workspaces", async () => {
+  window.history.replaceState({}, "", `${route}&connectReady=new`);
+  mount("chat", "world");
+  fireEvent.click(await screen.findByRole("tab", { name: /Other ways/i }));
+  expect(
+    screen.getByRole("button", { name: "Connect Chat endpoint" }),
+  ).toBeVisible();
 });
