@@ -2,7 +2,13 @@ import React, { useEffect, useId, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import { useNavigate } from "react-router-dom";
 import { enqueueSnackbar } from "notistack";
-import { Button, IconButton, Stack, TextField, Typography } from "@mui/material";
+import {
+  Button,
+  IconButton,
+  Stack,
+  TextField,
+  Typography,
+} from "@mui/material";
 import Iconify from "src/components/iconify";
 import SideDrawer from "src/components/side-drawer";
 import { useSafeAuthContext } from "src/auth/hooks/use-auth-context";
@@ -68,12 +74,7 @@ function toastSaved(verb, name, navigate) {
 function FormButtons({ ready, onClose, submitLabel }) {
   return (
     <Stack direction="row" gap={1} justifyContent="flex-end">
-      <Button
-        variant="outlined"
-        color="inherit"
-        size="small"
-        onClick={onClose}
-      >
+      <Button variant="outlined" color="inherit" size="small" onClick={onClose}>
         Cancel
       </Button>
       <Button

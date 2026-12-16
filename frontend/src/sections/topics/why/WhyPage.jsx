@@ -67,7 +67,12 @@ import Waterfall, { waterfallCaption } from "./Waterfall";
 import WhereItDropped from "./WhereItDropped";
 import WhyDelta from "./WhyDelta";
 import { useReleaseMarkers } from "./releaseMarkers";
-import { MONITOR_TYPE, alertOnOffer, alertPlan, useAlertEvals } from "./whyAlerts";
+import {
+  MONITOR_TYPE,
+  alertOnOffer,
+  alertPlan,
+  useAlertEvals,
+} from "./whyAlerts";
 import { useWhyExplainerFlag } from "./whyExplainerFlag";
 import { shareText, subjectHint } from "./whyList";
 import { topicScopeText, useLensName } from "./whyTopics";

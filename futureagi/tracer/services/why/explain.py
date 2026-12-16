@@ -63,11 +63,13 @@ FIT_BEFORE = timedelta(days=3)
 STEP = {"hour": timedelta(hours=1), "day": timedelta(days=1)}
 # Unchecked changes on different lanes less than this apart landed together.
 TOGETHER = timedelta(hours=1)
-# Lanes left out of that grouping: nothing compares agent releases yet and
-# tool changes are never compared, so they fit by timing only. Eval changes
-# join them when the caller says what the metric is (``explain``'s
-# ``eval_config_id``).
-NOT_GROUPED_KINDS = frozenset({"agent", "tool"})
+# Lanes left out of that grouping: nothing compares agent releases yet, and
+# tool changes and new kinds of requests are never compared, so they fit by
+# timing only. A new kind of request is not something sessions ran with or
+# without, so "no sessions ran with one and not the other" never holds for
+# it. Eval changes join them when the caller says what the metric is
+# (``explain``'s ``eval_config_id``).
+NOT_GROUPED_KINDS = frozenset({"agent", "tool", "traffic"})
 EVAL = "eval"
 # A tool change reached every session, so when the leading measured change is
 # a prompt version or a model and the sessions without it held across the

@@ -546,6 +546,19 @@ def test_changes_minutes_apart_across_an_hour_boundary_landed_together():
     assert found["prompt"] == found["gateway"] == explain.NOT_TESTED
 
 
+def test_a_new_kind_of_request_next_to_an_uncompared_change_stays_timing_only():
+    """A new kind of request is never compared, and sessions do not run with
+    or without one, so one Topics found minutes from an uncompared prompt
+    change does not make the two land together."""
+    prompt = event("prompt", ONSET - 10 * HOUR, "coder-v16")
+    cancel = event("traffic", ONSET - 10 * HOUR + 5 * MINUTE, "Cancel subscription")
+    result = explain.explain(change(), sources(), [prompt, cancel])
+    assert result["verdict"]["kind"] == explain.TIMING
+    assert result["confidence"] == explain.TIMING_ONLY
+    found = states(result)
+    assert found["prompt"] == found["traffic"] == explain.NOT_TESTED
+
+
 def test_a_release_next_to_an_uncompared_change_stays_timing_only():
     """Nothing compares releases yet, so one minutes from an uncompared
     prompt change does not make the two land together."""
@@ -604,11 +617,13 @@ def test_every_run_of_changes_that_landed_together_is_marked():
 def test_changes_that_landed_together_take_the_family_of_the_first():
     prompt = event("prompt", ONSET - 10 * HOUR + 5 * MINUTE, "coder-v16")
     tone = event("eval", ONSET - 10 * HOUR, "Tone v4")
-    # At the same minute, the lane's place in the strip breaks the tie.
-    mix = event("traffic", ONSET - 10 * HOUR + 5 * MINUTE, "Spanish calls")
+    # At the same minute, the lane's place in the strip breaks the tie. (A
+    # new kind of request never lands together with anything, so a
+    # knowledge base change stands in for the later lane.)
+    docs = event("kb", ONSET - 10 * HOUR + 5 * MINUTE, "Docs index")
     for ordered, family in (
         ([tone, prompt], explain.MEASUREMENT),
-        ([prompt, mix], explain.AGENT),
+        ([prompt, docs], explain.AGENT),
     ):
         for events in (ordered, ordered[::-1]):
             result = explain.explain(change(), sources(), events)
