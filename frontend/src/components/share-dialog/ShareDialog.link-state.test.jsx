@@ -8,6 +8,7 @@ import ShareDialog from "./ShareDialog";
 
 const mocks = vi.hoisted(() => ({
   useGetSharedLinks: vi.fn(),
+  useGetSharedLinkDetail: vi.fn(),
   useCreateSharedLink: vi.fn(),
   useUpdateSharedLink: vi.fn(),
   useAddSharedLinkAccess: vi.fn(),
@@ -101,6 +102,11 @@ beforeEach(() => {
     .fn()
     .mockResolvedValue({ data: [activeLink], isError: false, isSuccess: true });
   mocks.useGetSharedLinks.mockReturnValue(linksState());
+  mocks.useGetSharedLinkDetail.mockImplementation((id) => ({
+    data: id ? { id, access_list: [] } : undefined,
+    isLoading: false,
+    isError: false,
+  }));
   mocks.useCreateSharedLink.mockReturnValue(createState());
   mocks.useUpdateSharedLink.mockReturnValue(updateState());
   mocks.useAddSharedLinkAccess.mockReturnValue({
@@ -118,6 +124,15 @@ afterEach(() => {
 });
 
 describe("ShareDialog trace link readiness (R1, R2, R6)", () => {
+  it("reads only the caller's own links, so a member never edits a colleague's", async () => {
+    render(dialog());
+    await findReadyCopy();
+
+    expect(mocks.useGetSharedLinks).toHaveBeenCalledWith("trace", "trace-1", {
+      mine: true,
+    });
+  });
+
   it("AC01: copies the token URL, never the authenticated page URL", async () => {
     render(dialog());
     const button = await findReadyCopy();

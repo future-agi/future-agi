@@ -1,0 +1,634 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://concourse-ci.org/docs.html",
+    "sha256": "e1dd3d105e022f443d6cb996271e303a340ae86d9452fbbfd636837d706d62fc"
+  },
+  "tools": [
+    {
+      "name": "list_conc_pipelines",
+      "title": "List Concourse CI conc pipelines",
+      "description": "Retrieve a paginated list of conc pipelines from Concourse CI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/teams/{team}/pipelines"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "team": {
+            "type": "string",
+            "description": "Concourse team name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum conc pipelines per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ci.concourse-ci.org",
+        "required": [
+          "team"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_conc_pipeline",
+      "title": "Get Concourse CI conc pipeline",
+      "description": "Fetch full details for one Concourse CI conc pipeline by pipeline_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/teams/{team}/pipelines/{pipeline_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "team": {
+            "type": "string",
+            "description": "Concourse team name"
+          },
+          "pipeline_name": {
+            "type": "string",
+            "description": "Concourse CI conc pipeline identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ci.concourse-ci.org",
+        "required": [
+          "team",
+          "pipeline_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_conc_pipeline",
+      "title": "Delete Concourse CI conc pipeline",
+      "description": "Permanently delete a conc pipeline from Concourse CI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/teams/{team}/pipelines/{pipeline_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "team": {
+            "type": "string",
+            "description": "Concourse team name"
+          },
+          "pipeline_name": {
+            "type": "string",
+            "description": "Concourse CI conc pipeline identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ci.concourse-ci.org",
+        "required": [
+          "team",
+          "pipeline_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_conc_jobs",
+      "title": "List Concourse CI conc jobs",
+      "description": "Retrieve a paginated list of conc jobs from Concourse CI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/teams/{team}/pipelines/{pipeline}/jobs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "team": {
+            "type": "string",
+            "description": "Team name"
+          },
+          "pipeline": {
+            "type": "string",
+            "description": "Pipeline name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum conc jobs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ci.concourse-ci.org",
+        "required": [
+          "team",
+          "pipeline"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_conc_job",
+      "title": "Get Concourse CI conc job",
+      "description": "Fetch full details for one Concourse CI conc job by job_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/teams/{team}/pipelines/{pipeline}/jobs/{job_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "team": {
+            "type": "string",
+            "description": "Team name"
+          },
+          "pipeline": {
+            "type": "string",
+            "description": "Pipeline name"
+          },
+          "job_name": {
+            "type": "string",
+            "description": "Concourse CI conc job identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ci.concourse-ci.org",
+        "required": [
+          "team",
+          "pipeline",
+          "job_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_conc_resources",
+      "title": "List Concourse CI conc resources",
+      "description": "Retrieve a paginated list of conc resources from Concourse CI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/teams/{team}/pipelines/{pipeline}/resources"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "team": {
+            "type": "string",
+            "description": "Team name"
+          },
+          "pipeline": {
+            "type": "string",
+            "description": "Pipeline name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum conc resources per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ci.concourse-ci.org",
+        "required": [
+          "team",
+          "pipeline"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_conc_resource",
+      "title": "Get Concourse CI conc resource",
+      "description": "Fetch full details for one Concourse CI conc resource by resource_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/teams/{team}/pipelines/{pipeline}/resources/{resource_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "team": {
+            "type": "string",
+            "description": "Team name"
+          },
+          "pipeline": {
+            "type": "string",
+            "description": "Pipeline name"
+          },
+          "resource_name": {
+            "type": "string",
+            "description": "Concourse CI conc resource identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ci.concourse-ci.org",
+        "required": [
+          "team",
+          "pipeline",
+          "resource_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_conc_workers",
+      "title": "List Concourse CI conc workers",
+      "description": "Retrieve a paginated list of conc workers from Concourse CI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/workers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum conc workers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ci.concourse-ci.org"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_conc_worker",
+      "title": "Get Concourse CI conc worker",
+      "description": "Fetch full details for one Concourse CI conc worker by worker_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/workers/{worker_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "worker_name": {
+            "type": "string",
+            "description": "Concourse CI conc worker identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ci.concourse-ci.org",
+        "required": [
+          "worker_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_conc_worker",
+      "title": "Delete Concourse CI conc worker",
+      "description": "Permanently delete a conc worker from Concourse CI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/workers/{worker_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "worker_name": {
+            "type": "string",
+            "description": "Concourse CI conc worker identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ci.concourse-ci.org",
+        "required": [
+          "worker_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "trigger_conc_job",
+      "title": "Trigger Concourse pipeline job",
+      "description": "Manually schedule a new build for a Concourse CI pipeline job.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/teams/{team}/pipelines/{pipeline}/jobs/{job_name}/builds"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "team": {
+            "type": "string",
+            "description": "Team name"
+          },
+          "pipeline": {
+            "type": "string",
+            "description": "Pipeline name"
+          },
+          "job_name": {
+            "type": "string",
+            "description": "Job name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ci.concourse-ci.org",
+        "required": [
+          "team",
+          "pipeline",
+          "job_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "pause_conc_pipeline",
+      "title": "Pause Concourse pipeline",
+      "description": "Suspend automatic resource checks and job triggers on a pipeline.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/api/v1/teams/{team}/pipelines/{pipeline}/pause"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "team": {
+            "type": "string",
+            "description": "Team name"
+          },
+          "pipeline": {
+            "type": "string",
+            "description": "Pipeline name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ci.concourse-ci.org",
+        "required": [
+          "team",
+          "pipeline"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "unpause_conc_pipeline",
+      "title": "Unpause Concourse pipeline",
+      "description": "Resume scheduling for a paused Concourse CI pipeline.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/api/v1/teams/{team}/pipelines/{pipeline}/unpause"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "team": {
+            "type": "string",
+            "description": "Team name"
+          },
+          "pipeline": {
+            "type": "string",
+            "description": "Pipeline name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ci.concourse-ci.org",
+        "required": [
+          "team",
+          "pipeline"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "check_conc_resource",
+      "title": "Check Concourse resource versions",
+      "description": "Force an immediate check for new versions of a pipeline resource.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/teams/{team}/pipelines/{pipeline}/resources/{resource_name}/check"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "team": {
+            "type": "string",
+            "description": "Team name"
+          },
+          "pipeline": {
+            "type": "string",
+            "description": "Pipeline name"
+          },
+          "resource_name": {
+            "type": "string",
+            "description": "Resource name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ci.concourse-ci.org",
+        "required": [
+          "team",
+          "pipeline",
+          "resource_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "abort_conc_build",
+      "title": "Abort Concourse build",
+      "description": "Interrupt and terminate a currently executing Concourse build.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "PUT",
+        "path": "/api/v1/builds/{build_id}/abort"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "build_id": {
+            "type": "string",
+            "description": "Build ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ci.concourse-ci.org",
+        "required": [
+          "build_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "set_conc_pipeline_cfg",
+      "title": "Upload Concourse pipeline YAML",
+      "description": "Apply an updated YAML pipeline configuration to a Concourse team.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/api/v1/teams/{team}/pipelines/{pipeline}/config"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "team": {
+            "type": "string",
+            "description": "Team name"
+          },
+          "pipeline": {
+            "type": "string",
+            "description": "Pipeline name"
+          },
+          "yaml": {
+            "type": "string",
+            "description": "Pipeline YAML content"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ci.concourse-ci.org",
+        "required": [
+          "team",
+          "pipeline",
+          "yaml"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

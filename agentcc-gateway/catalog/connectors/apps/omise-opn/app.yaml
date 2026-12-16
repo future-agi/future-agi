@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "omise-opn"
+version: "1.0.0"
+name: "Opn Payments"
+description: "APAC payment gateway covering Japan, Thailand, Singapore, and Malaysia with PromptPay."
+vendor:
+  name: "Opn"
+  domains:
+    - "opn.ooo"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "payments"
+  - "apac"
+  - "checkout"
+tags:
+  - "opn"
+  - "omise"
+  - "promptpay"
+  - "japan"
+  - "thailand"
+docsUrl: "https://docs.opn.ooo/api-docs"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.opn.ooo/api-docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

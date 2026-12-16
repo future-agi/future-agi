@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "yotpo"
+version: "1.0.0"
+name: "Yotpo"
+description: "Ecommerce retention platform unifying verified product reviews, shopper UGC, and loyalty points."
+vendor:
+  name: "Yotpo"
+  domains:
+    - "yotpo.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "ecommerce-reviews"
+  - "loyalty"
+  - "ugc"
+tags:
+  - "reviews"
+  - "loyalty-points"
+  - "ugc"
+  - "ecommerce"
+docsUrl: "https://apidocs.yotpo.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://apidocs.yotpo.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

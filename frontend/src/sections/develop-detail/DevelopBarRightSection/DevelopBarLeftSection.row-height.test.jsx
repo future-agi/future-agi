@@ -15,12 +15,7 @@ vi.mock("src/api/develop/develop-detail", () => ({
   useDevelopDatasetList: () => ({ data: [] }),
 }));
 
-it("resizes the loaded rows and notifies the grid when a height is selected", async () => {
-  const nodes = [{ setRowHeight: vi.fn() }, { setRowHeight: vi.fn() }];
-  const api = {
-    forEachNode: (visit) => nodes.forEach(visit),
-    onRowHeightChanged: vi.fn(),
-  };
+async function selectHeight(api) {
   render(
     <QueryClientProvider client={new QueryClient()}>
       <DevelopDetailContext.Provider value={{ gridApi: { current: api } }}>
@@ -31,7 +26,26 @@ it("resizes the loaded rows and notifies the grid when a height is selected", as
 
   await userEvent.click(screen.getByRole("button", { name: "Column Size" }));
   await userEvent.click(screen.getByRole("button", { name: "Medium" }));
+}
 
+it("ignores height selection on a destroyed grid", async () => {
+  const api = {
+    isDestroyed: () => true,
+    forEachNode: vi.fn(),
+    onRowHeightChanged: vi.fn(),
+  };
+  await selectHeight(api);
+  expect(api.forEachNode).not.toHaveBeenCalled();
+  expect(api.onRowHeightChanged).not.toHaveBeenCalled();
+});
+
+it("resizes the loaded rows and notifies the grid when a height is selected", async () => {
+  const nodes = [{ setRowHeight: vi.fn() }, { setRowHeight: vi.fn() }];
+  const api = {
+    forEachNode: (visit) => nodes.forEach(visit),
+    onRowHeightChanged: vi.fn(),
+  };
+  await selectHeight(api);
   for (const node of nodes) expect(node.setRowHeight).toHaveBeenCalledWith(140);
   expect(api.onRowHeightChanged).toHaveBeenCalledTimes(1);
 });

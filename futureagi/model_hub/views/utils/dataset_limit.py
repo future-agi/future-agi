@@ -69,3 +69,39 @@ def dataset_limit_reached_response() -> Response:
         get_error_message("DATASET_CREATE_LIMIT_REACHED")
     )
     return response
+
+
+PLAN_LIMIT_CODE = "plan_limit"
+DEFAULT_ROW_LIMIT_MESSAGE = (
+    "Row limit reached. Please upgrade to a higher tier to avail more rows."
+)
+
+
+def dataset_row_limit_reached_response(message: str | None = None) -> Response:
+    """Refuse a row add that exceeds the plan's row limit.
+
+    A plan limit is not a rate limit: retrying later does not help, so this is a
+    403 with code ``plan_limit`` rather than a 429 ``rate_limited`` (which the
+    frontend turns into "try again in a few minutes").
+    """
+    response: Response = _gm.custom_error_response(
+        status.HTTP_403_FORBIDDEN,
+        message or DEFAULT_ROW_LIMIT_MESSAGE,
+        code=PLAN_LIMIT_CODE,
+    )
+    return response
+
+
+def dataset_row_add_refusal(
+    call_log_row: DatasetAddUsageEntry | None, message: str | None = None
+) -> Response | None:
+    """Return the response refusing a ROW_ADD usage entry, or None to proceed.
+
+    No entry means the row limit could not be verified, so return a transient
+    503 instead of a plan-limit refusal.
+    """
+    if call_log_row is None:
+        return dataset_limit_check_failed_response()
+    if call_log_row.status == APICallStatusChoices.RESOURCE_LIMIT.value:
+        return dataset_row_limit_reached_response(message)
+    return None

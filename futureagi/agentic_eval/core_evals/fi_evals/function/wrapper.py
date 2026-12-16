@@ -275,6 +275,18 @@ class NumericSimilarity(FunctionEvaluator):
         )
 
 
+class SymbolicMath(FunctionEvaluator):
+    def __init__(self, display_name: str | None = None):
+        """
+        Initialize the SymbolicMath function evaluator.
+        """
+        super().__init__(
+            function_name=FunctionEvalTypeId.SYMBOLIC_MATH.value,
+            function_arguments={},
+            display_name=display_name,
+        )
+
+
 class EmbeddingSimilarity(FunctionEvaluator):
     def __init__(self, display_name: str | None = None):
         """
@@ -967,6 +979,28 @@ class RegexPiiDetection(FunctionEvaluator):
         )
 
 
+class SecretKeyDetection(FunctionEvaluator):
+    def __init__(
+        self, detect_types: list[str] | None = None, display_name: str | None = None
+    ):
+        super().__init__(
+            function_name=FunctionEvalTypeId.SECRET_KEY_DETECTION.value,
+            function_arguments={"detect_types": detect_types},
+            display_name=display_name,
+        )
+
+
+class PromptInjectionDetection(FunctionEvaluator):
+    def __init__(
+        self, detect_types: list[str] | None = None, display_name: str | None = None
+    ):
+        super().__init__(
+            function_name=FunctionEvalTypeId.PROMPT_INJECTION_DETECTION.value,
+            function_arguments={"detect_types": detect_types},
+            display_name=display_name,
+        )
+
+
 class PearsonCorrelation(FunctionEvaluator):
     def __init__(self, display_name: str | None = None):
         super().__init__(
@@ -1036,10 +1070,10 @@ class LogLoss(FunctionEvaluator):
 
 
 class MeanAveragePrecision(FunctionEvaluator):
-    def __init__(self, display_name: str | None = None):
+    def __init__(self, display_name: str | None = None, k: int | None = None):
         super().__init__(
             function_name=FunctionEvalTypeId.MEAN_AVERAGE_PRECISION.value,
-            function_arguments={},
+            function_arguments={"k": k} if k is not None else {},
             display_name=display_name,
         )
 
@@ -1081,10 +1115,14 @@ class WordInfoPreserved(FunctionEvaluator):
 
 
 class NonLlmContextPrecision(FunctionEvaluator):
-    def __init__(self, display_name: str | None = None):
+    def __init__(
+        self, display_name: str | None = None, noise_score: bool | None = None
+    ):
         super().__init__(
             function_name=FunctionEvalTypeId.NON_LLM_CONTEXT_PRECISION.value,
-            function_arguments={},
+            function_arguments=(
+                {"noise_score": noise_score} if noise_score is not None else {}
+            ),
             display_name=display_name,
         )
 

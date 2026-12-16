@@ -1,9 +1,10 @@
 import { randomBytes } from 'node:crypto';
-import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { runDocker } from './docker-command';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { zipSync } from 'fflate';
 import { E2E } from './env';
 
 /**
@@ -125,7 +126,7 @@ type DockerRow = [name: string, ports: string, project: string, service: string]
 const CONTAINER_FORMAT = '{{.Names}}\t{{.Ports}}\t{{.Label "com.docker.compose.project"}}\t{{.Label "com.docker.compose.service"}}';
 
 function runningContainers(): string {
-  return execFileSync('docker', ['ps', '--format', CONTAINER_FORMAT], { encoding: 'utf-8' });
+  return runDocker('Find running seed containers', ['ps', '--format', CONTAINER_FORMAT], { timeout: 30_000 });
 }
 
 /**
@@ -172,14 +173,30 @@ export function resolveBackendContainer(
 
 /** Copies a seed script into the backend container, runs it there with `env`, and
  *  parses the JSON line it prints last. */
-export function runSeedScript(container: string, scriptPath: string, name: string, env: Record<string, string>): unknown {
-  execFileSync('docker', ['cp', scriptPath, `${container}:/tmp/${name}`]);
-  const stdout = execFileSync('docker', ['exec',
+export function runSeedScript(container: string, scriptPath: string, name: string, env: Record<string, string>, timeout?: number): unknown {
+  runDocker(`Copy ${name} to ${container}`, ['cp', scriptPath, `${container}:/tmp/${name}`], { timeout: 30_000 });
+  const operation = env.SEED_OPERATION ? `${name} (${env.SEED_OPERATION})` : name;
+  const stdout = runDocker(`Run ${operation} in ${container}`, ['exec',
     ...Object.entries(env).flatMap(([key, value]) => ['-e', `${key}=${value}`]),
     container, 'sh', '-c',
     `cd /app/backend && PYTHONPATH=/app/backend python /tmp/${name}`,
-  ], { encoding: 'utf-8' });
+  ], { timeout });
   return JSON.parse(stdout.trim().split('\n').pop() ?? '');
+}
+
+/** Ship the entry point and its source fixture together as one executable Python zip. */
+export function runEnvironmentScript(container: string, main: string, name: string, env: Record<string, string>): unknown {
+  const dir = mkdtempSync(join(tmpdir(), 'e2e-environment-'));
+  try {
+    const path = join(dir, name);
+    writeFileSync(path, zipSync({
+      '__main__.py': Buffer.from(main),
+      'fixture_github_source.py': readFileSync(new URL('./fixture_github_source.py', import.meta.url)),
+    }, { level: 0 }));
+    return runSeedScript(container, path, name, env);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 export function seedSuffix(): string {
@@ -208,6 +225,22 @@ export function seedCallExecutions(opts: {
   }
 }
 
+export interface SimulateListRow { id: string; name: string }
+type AgentTypeRows = { voice: SimulateListRow; chat: SimulateListRow };
+
+/** A voice and a chat scenario, each linked to its own simulation in the actor's workspace. */
+export function seedAgentTypeLists(opts: { organizationId: string; workspaceId: string }) {
+  const suffix = seedSuffix();
+  const search = `e2e-sim2-${suffix}`;
+  const rows = runSeedScript(
+    resolveBackendContainer(),
+    fileURLToPath(new URL('./agent_type_list_seed.py', import.meta.url)),
+    `agent-type-list-${suffix}.py`,
+    { SEED_ORG_ID: opts.organizationId, SEED_WORKSPACE_ID: opts.workspaceId, SEED_NAME: search },
+  ) as { scenario: AgentTypeRows; run: AgentTypeRows; executions: { belowMinimum: string; atMinimum: string } };
+  return { ...rows, search };
+}
+
 /** A built, versioned Environment and the ids of its default pairing. */
 export interface HarnessEnvironmentSeed {
   environmentId: string;
@@ -224,6 +257,8 @@ export interface HarnessEnvironmentSeed {
   callExecutionId?: string;
   /** With `chatCalls`: each call's id by its scenario key. */
   callIds?: Record<string, string>;
+  /** With `chatEval`: the run's live eval config. */
+  evalConfigId?: string;
   /** With `pendingCheck`: the queued re-check the pairing waits for. */
   pendingCheckJobId?: string;
   /** With `completedRuns`: completed child runs visible to recent_runs, runs/, and history/. */
@@ -280,6 +315,8 @@ export interface HarnessEnvironmentSeedOptions {
   refunds?: number;
   lookups?: number;
   certified?: boolean;
+  /** Refuse source acquisition before a sandbox can settle a validation. */
+  refuseSourceAtLaunch?: boolean;
   productionOnly?: 'lookup_order' | 'issue_refund';
   failedCheck?: 'lookup_order' | 'issue_refund';
   pendingCheck?: boolean;
@@ -301,9 +338,14 @@ export interface HarnessEnvironmentSeedOptions {
   /**
    * A finished run with one completed chat call per item, the n-th on the n-th scenario (refunds first): its
    * transcript is the customer's line then `reply` (none at all when `reply` is null), and the run's task checks
-   * ended in `outcome`. Not with `trial`.
+   * ended in `outcome`. Not with `trial`. An empty list is refused.
    */
-  chatCalls?: { reply: string | null; outcome: 'passed' | 'failed' }[];
+  chatCalls?: { reply: string | null; outcome: 'passed' | 'failed'; eval?: 'passed' | 'failed' | 'input_missing' }[];
+  /**
+   * With `chatCalls`: the run gets a live eval config named `name`, and every chat call must carry `eval`, its
+   * result for that eval, stored as the eval writer stores it (`input_missing`: the eval had no input to grade).
+   */
+  chatEval?: { name: string };
   /** Opt-in completed child runs (HostedHarnessJob + CallExecution + HostedHarnessExecution). */
   completedRuns?: CompletedRunSeedInput[];
   /** Opt-in HarnessScenarioBatch provenance groups attached to seeded scenarios. */
@@ -314,6 +356,8 @@ export interface HarnessEnvironmentSeedOptions {
   mustPassKeys?: string[];
   /** Opt-in: use_case (Goal group) name per scenario key or "@n" index; omitted scenarios stay ungrouped. */
   useCases?: Record<string, string>;
+  /** Opt-in: catalog eval names the build suggests, read back as the detail's evaluations.suggested. */
+  suggestedEvals?: string[];
 }
 
 export function buildHarnessEnvironmentSeedOptions(
@@ -323,6 +367,7 @@ export function buildHarnessEnvironmentSeedOptions(
     refunds: opts.refunds ?? 1,
     lookups: opts.lookups ?? 1,
     certified: opts.certified ?? true,
+    refuse_source_at_launch: opts.refuseSourceAtLaunch ?? false,
     production_only: opts.productionOnly ?? null,
     failed_check: opts.failedCheck ?? null,
     pending_check: opts.pendingCheck ?? false,
@@ -334,6 +379,7 @@ export function buildHarnessEnvironmentSeedOptions(
     workers: opts.workers ?? null,
     refund_worker_budget: opts.refundWorkerBudget ?? false,
     chat_calls: opts.chatCalls ?? null,
+    chat_eval: opts.chatEval ?? null,
     completed_runs: opts.completedRuns
       ? opts.completedRuns.map((run) => ({
         outcomes: run.outcomes,
@@ -351,15 +397,16 @@ export function buildHarnessEnvironmentSeedOptions(
     editable_scenarios: opts.editableScenarios ?? false,
     must_pass_keys: opts.mustPassKeys ?? null,
     use_cases: opts.useCases ?? null,
+    suggested_evals: opts.suggestedEvals ?? null,
   };
 }
 
 export function seedHarnessEnvironment(opts: HarnessEnvironmentSeedOptions): HarnessEnvironmentSeed {
   const suffix = seedSuffix();
-  return runSeedScript(
+  return runEnvironmentScript(
     resolveBackendContainer(),
-    fileURLToPath(new URL('./harness_environment_seed.py', import.meta.url)),
-    `harness-seed-${suffix}.py`,
+    readFileSync(new URL('./harness_environment_seed.py', import.meta.url), 'utf8'),
+    `harness-seed-${suffix}.pyz`,
     {
       SEED_ORG_ID: opts.organizationId,
       SEED_WORKSPACE_ID: opts.workspaceId,
@@ -432,6 +479,7 @@ function runEpochSeed<T>(operation: string, importId: string): T {
     fileURLToPath(new URL('./evidence_epoch_seed.py', import.meta.url)),
     `epoch-seed-${suffix}.py`,
     { SEED_OPERATION: operation, SEED_IMPORT_ID: importId },
+    240_000, // Landing the drafting batch alone can take 150 seconds.
   ) as T;
 }
 
@@ -552,8 +600,8 @@ def main():
     organization = Organization.objects.get(id=os.environ["SEED_ORG_ID"])
     workspace = Workspace.objects.get(id=os.environ["SEED_WORKSPACE_ID"])
     suffix = os.environ["SEED_SUFFIX"]
-    # A real trace id: the Traces tab lists the call's spans, and a step opens only a trace it lists.
-    trace_id = uuid.uuid4().hex
+    # A real trace id: hyphenated UUID matches collector spans.trace_id and trace.py detail reads.
+    trace_id = str(uuid.uuid4())
     agent = AgentDefinition.objects.create(
         agent_name=f"e2e-participants-agent-{suffix}",
         agent_type=AgentDefinition.AgentTypeChoices.TEXT,
@@ -827,6 +875,102 @@ export function seedSourceAgentModels(opts: { organizationId: string; workspaceI
 }
 
 /**
+ * Seeds a connected agent read from its code whose reading found three agents, stored through the product's own
+ * `store_agent` (`futureagi/simulate/services/agent_setup.py`) the way the kit's reading arrives: `main` starts the
+ * conversation and hands off to `researcher` and `writer`, `researcher` hands back to `main`, and `writer` has no
+ * prompt. The agent's name and the two prompts carry a suffix minted per call, so the page can only show this seed's.
+ * With `handoffsFound: false` the reading found no hand-offs: every agent's transitions are empty and its gaps are
+ * `flow_not_described`, as a reading that could not follow the hand-offs stores them.
+ * Built through the ORM for the same reason as `seedSourceAgentModels`: no reader runs on this stack.
+ */
+export interface MultiAgentReadingSeed {
+  agentId: string;
+  versionId: string;
+  agentName: string;
+  mainPrompt: string;
+  researcherPrompt: string;
+}
+
+const multiAgentReadingSeedScript = (handoffsFound: boolean) => `
+import json
+import os
+os.environ.setdefault("DJANGO_SETTINGS_MODULE", "tfc.settings.settings")
+import django
+django.setup()
+
+from accounts.models import Organization
+from accounts.models.workspace import Workspace
+from simulate.models import AgentDefinition
+from simulate.services.agent_setup import store_agent
+
+HANDOFFS_FOUND = ${handoffsFound ? 'True' : 'False'}
+
+
+def handoffs(*targets):
+    return list(targets) if HANDOFFS_FOUND else []
+
+
+def main():
+    organization = Organization.objects.get(id=os.environ["SEED_ORG_ID"])
+    workspace = Workspace.objects.get(id=os.environ["SEED_WORKSPACE_ID"])
+    suffix = os.environ["SEED_SUFFIX"]
+    name = f"e2e-multi-agent-{suffix}"
+    main_prompt = f"Route each question to the right agent {suffix}."
+    researcher_prompt = f"Find sources for the question {suffix}."
+    document = {
+        "schema_version": "1.0", "type": "chat", "kind": "source", "name": f"e2e_multi_agent_{suffix}",
+        "provider_ref": None,
+        "behaviour": [
+            {"id": "main", "shape": "external", "instructions": main_prompt, "tools": [],
+             "transitions": handoffs("researcher", "writer")},
+            {"id": "researcher", "shape": "external", "instructions": researcher_prompt, "tools": ["web_search"],
+             "transitions": handoffs("main")},
+            {"id": "writer", "shape": "external", "instructions": None, "tools": ["write_report"],
+             "transitions": []},
+        ],
+        "tools": [
+            {"name": "web_search", "description": "Search the web.", "kind": "builtin", "parameters": None,
+             "endpoint": None},
+            {"name": "write_report", "description": "Write the report.", "kind": "builtin", "parameters": None,
+             "endpoint": None},
+        ],
+        "model": {"provider": None, "name": "gpt-4.1", "temperature": None, "max_tokens": None},
+        "voice": None, "telephony": [], "supports": [], "direction_answer": None,
+        "gaps": [] if HANDOFFS_FOUND else ["flow_not_described"],
+        "instrumentation": "none", "extension": {}, "setup_hash": "sh1:" + "e" * 64,
+    }
+    agent = AgentDefinition.objects.create(
+        agent_name=name,
+        agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+        inbound=True,
+        description="e2e multi-agent reading seed",
+        organization=organization,
+        workspace=workspace,
+        languages=["en"],
+    )
+    version = agent.create_version(description="", commit_message="first", status="active")
+    store_agent(agent_version_id=version.id, agent=document, sdk_version="0.4.0")
+    print(json.dumps({
+        "agentId": str(agent.id),
+        "versionId": str(version.id),
+        "agentName": name,
+        "mainPrompt": main_prompt,
+        "researcherPrompt": researcher_prompt,
+    }))
+
+
+main()
+`;
+
+export function seedMultiAgentReading(opts: {
+  organizationId: string;
+  workspaceId: string;
+  handoffsFound?: boolean;
+}): MultiAgentReadingSeed {
+  return runInlineSeed<MultiAgentReadingSeed>('e2e-multi-agent-', multiAgentReadingSeedScript(opts.handoffsFound ?? true), opts);
+}
+
+/**
  * Seeds a connected agent whose production version holds two values, one the agent's reading lists as required, for
  * the agent page's Values tab (`simulate/agent-definitions/{id}/versions/{vid}/values/`). The values are saved through
  * the product's own `create_agent_version`, so they are encrypted as the agent page stores them; the version is made
@@ -918,16 +1062,11 @@ function runInlineSeed<T>(prefix: string, script: string, opts: { organizationId
   const scriptPath = join(dir, `seed-${suffix}.py`);
   writeFileSync(scriptPath, script);
   try {
-    execFileSync('docker', ['cp', scriptPath, `${container}:/tmp/seed-${suffix}.py`]);
-    const stdout = execFileSync('docker', ['exec',
-      '-e', `SEED_ORG_ID=${opts.organizationId}`,
-      '-e', `SEED_WORKSPACE_ID=${opts.workspaceId}`,
-      '-e', `SEED_SUFFIX=${suffix}`,
-      container, 'sh', '-c',
-      `cd /app/backend && PYTHONPATH=/app/backend python /tmp/seed-${suffix}.py`,
-    ], { encoding: 'utf-8' });
-    const lastLine = stdout.trim().split('\n').pop() ?? '';
-    return JSON.parse(lastLine) as T;
+    return runSeedScript(container, scriptPath, `${prefix}${suffix}.py`, {
+      SEED_ORG_ID: opts.organizationId,
+      SEED_WORKSPACE_ID: opts.workspaceId,
+      SEED_SUFFIX: suffix,
+    }) as T;
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -2615,4 +2754,170 @@ export function seedAgentConstraintsJourney(opts: {
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+}
+
+const SANDBOX_CAPACITY_QUEUE_SEED_SCRIPT = `
+import json
+import os
+import uuid
+from datetime import timedelta
+os.environ.setdefault("DJANGO_SETTINGS_MODULE", "tfc.settings.settings")
+import django
+django.setup()
+from django.utils import timezone
+
+from accounts.models import Organization
+from accounts.models.workspace import Workspace
+from model_hub.models.choices import StatusType
+from simulate.models import (
+    AgentDefinition,
+    HostedHarnessJob,
+    RunTest,
+    SandboxSlot,
+    Scenarios,
+)
+from simulate.models.test_execution import CallExecution, TestExecution
+
+
+def make_job(organization, workspace, run_test, name, **fields):
+    return HostedHarnessJob.no_workspace_objects.create(
+        organization=organization,
+        workspace=workspace,
+        run_test=run_test,
+        name=name,
+        run_id=uuid.uuid4(),
+        idempotency_key=uuid.uuid4().hex,
+        request_digest=uuid.uuid4().hex,
+        schema_version="1.6",
+        seed=1,
+        artifact_level="standard",
+        max_artifact_bytes=1024,
+        deadline_at=timezone.now() + timedelta(hours=1),
+        scenario_count=1,
+        payload={"source": {"kind": "archive"}, "metadata": {"name": name}},
+        **fields,
+    )
+
+
+def waiting_run(organization, workspace, run_test, agent, environment, scenario, name, enqueued_at):
+    execution = TestExecution.objects.create(
+        run_test=run_test,
+        agent_definition=agent,
+        status=TestExecution.ExecutionStatus.PENDING,
+        total_scenarios=1,
+        total_calls=1,
+    )
+    run_job = make_job(
+        organization,
+        workspace,
+        run_test,
+        name,
+        environment=environment,
+        test_execution=execution,
+    )
+    HostedHarnessJob.no_workspace_objects.filter(id=run_job.id).update(
+        state=HostedHarnessJob.State.WAITING_FOR_CAPACITY,
+        current_stage="waiting_for_capacity",
+        current_attempt_number=0,
+    )
+    CallExecution.objects.create(
+        test_execution=execution,
+        scenario=scenario,
+        status=CallExecution.CallStatus.REGISTERED,
+        simulation_call_type=CallExecution.SimulationCallType.TEXT,
+    )
+    slot = SandboxSlot.no_workspace_objects.create(
+        organization=organization,
+        kind=SandboxSlot.Kind.HOSTED_JOB,
+        owner_id=str(run_job.id),
+        state=SandboxSlot.State.WAITING,
+        wait_reason=SandboxSlot.WaitReason.ORG_CAPACITY,
+        enqueued_at=enqueued_at,
+        wait_heartbeat_at=timezone.now(),
+    )
+    return execution, run_job, slot
+
+
+def main():
+    organization = Organization.objects.get(id=os.environ["SEED_ORG_ID"])
+    workspace = Workspace.objects.get(id=os.environ["SEED_WORKSPACE_ID"])
+    suffix = os.environ["SEED_SUFFIX"]
+    now = timezone.now()
+    agent = AgentDefinition.objects.create(
+        agent_name=f"e2e-capq-agent-{suffix}",
+        agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+        inbound=True,
+        description="e2e SIM sandbox capacity queue seed",
+        organization=organization,
+        workspace=workspace,
+        languages=["en"],
+    )
+    scenario = Scenarios.objects.create(
+        name=f"e2e-capq-scenario-{suffix}",
+        description="e2e SIM sandbox capacity queue scenario",
+        source="test",
+        scenario_type=Scenarios.ScenarioTypes.DATASET,
+        organization=organization,
+        workspace=workspace,
+        agent_definition=agent,
+        status=StatusType.COMPLETED.value,
+    )
+    run_test = RunTest.objects.create(
+        name=f"e2e-capq-run-{suffix}",
+        agent_definition=agent,
+        organization=organization,
+        workspace=workspace,
+    )
+    run_test.scenarios.add(scenario)
+    env_name = f"e2e-capq-env-{suffix}"
+    environment = make_job(organization, workspace, run_test, env_name)
+    HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
+        state=HostedHarnessJob.State.COMPLETED,
+        current_stage="completed",
+    )
+    first_exec, first_job, first_slot = waiting_run(
+        organization, workspace, run_test, agent, environment, scenario, env_name,
+        now - timedelta(seconds=20),
+    )
+    second_exec, second_job, second_slot = waiting_run(
+        organization, workspace, run_test, agent, environment, scenario, env_name,
+        now - timedelta(seconds=10),
+    )
+    print(json.dumps({
+        "environmentId": str(environment.id),
+        "envName": env_name,
+        "runTestId": str(run_test.id),
+        "firstExecutionId": str(first_exec.id),
+        "firstJobId": str(first_job.id),
+        "firstSlotId": str(first_slot.id),
+        "secondExecutionId": str(second_exec.id),
+        "secondJobId": str(second_job.id),
+        "secondSlotId": str(second_slot.id),
+    }))
+
+
+main()
+`;
+
+export interface SandboxCapacityQueueSeed {
+  environmentId: string;
+  envName: string;
+  runTestId: string;
+  firstExecutionId: string;
+  firstJobId: string;
+  firstSlotId: string;
+  secondExecutionId: string;
+  secondJobId: string;
+  secondSlotId: string;
+}
+
+export function seedSandboxCapacityQueueJourney(opts: {
+  organizationId: string;
+  workspaceId: string;
+}): SandboxCapacityQueueSeed {
+  return runInlineSeed<SandboxCapacityQueueSeed>(
+    'e2e-capq-',
+    SANDBOX_CAPACITY_QUEUE_SEED_SCRIPT,
+    opts,
+  );
 }

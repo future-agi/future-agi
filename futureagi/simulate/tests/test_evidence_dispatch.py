@@ -13,8 +13,9 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import pytest
-from django.db import OperationalError
+from django.db import OperationalError, connection
 from django.db.models import QuerySet
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from rest_framework.test import APIClient
 
@@ -610,14 +611,20 @@ class TestSettleAndForget:
 
     @patch("simulate.services.hosted_harness_gateway.get_sandbox_provider")
     def test_unavailable_provider_keeps_job_until_it_confirms_sandbox_is_absent(
-        self, get_provider, cases, user, scheduled
+        self, get_provider, cases, user, scheduled, caplog
     ):
         conversation = _start(cases, user)
         _lease(conversation)
         import_id = str(cases[0].evidence_import_id)
         get_provider.side_effect = SandboxProviderConfigurationError("not configured")
-        with pytest.raises(HostedHarnessError, match="not configured"):
+        with (
+            caplog.at_level("WARNING", logger="simulate.hosted_harness_gateway"),
+            pytest.raises(HostedHarnessError) as raised,
+        ):
             evidence_drafts.forget(import_id)
+        assert raised.value.code == "sandbox_provider_not_configured"
+        assert raised.value.status_code == 503
+        assert "not configured" in caplog.text
         assert _gone(conversation)["job"]
 
         get_provider.side_effect = None
@@ -1217,6 +1224,57 @@ def test_a_dataset_import_is_drafted_from_its_expected_outcome(
         document = evidence_drafts.sandbox_evidence(conversation).decode()
     assert f"[expected outcome]: {EXPECTED}" in document
     assert "rows a person picked from dataset" in document
+
+
+def test_a_dataset_row_imported_again_is_read_before_the_environment_row_lock(
+    environment, user, dataset, columns, rows
+):
+    """The row a new import repeats is read again to tell a repeat from a row that
+    changed, and that read is made before the environment's row is locked."""
+    from simulate.pydantic_schemas.evidence_import import DatasetColumns
+    from simulate.services import evidence_import as service
+
+    def import_row():
+        made, _ = service.create_dataset_import(
+            environment=environment,
+            dataset=dataset,
+            columns=DatasetColumns(
+                conversation=columns["chat"].id,
+                labels=[columns["intent"].id],
+                expected=columns["expected"].id,
+            ),
+            row_ids=[str(rows[0].id)],
+            production=True,
+            user=user,
+        )
+        return made
+
+    first = import_row()
+    read = service.current_evidence
+    locked_at_read = []
+
+    with CaptureQueriesContext(connection) as seen:
+
+        def traced(*args, **kwargs):
+            locked_at_read.append(
+                any(
+                    "FOR UPDATE" in query["sql"]
+                    and HostedHarnessJob._meta.db_table in query["sql"]
+                    for query in seen.captured_queries
+                )
+            )
+            return read(*args, **kwargs)
+
+        with patch.object(service, "current_evidence", traced):
+            second = import_row()
+
+    # One read, of the first import's row: made before the lock (False). Without
+    # the read made ahead it is made under the lock and noted True.
+    assert locked_at_read == [False]
+    [original] = first.cases.all()
+    [repeat] = second.cases.all()
+    assert (original.status, repeat.status) == ("pending", "duplicate")
+    assert repeat.duplicate_of_id == original.id
 
 
 def test_only_a_dataset_turn_carries_the_expected_outcome_rule(cases, user, scheduled):

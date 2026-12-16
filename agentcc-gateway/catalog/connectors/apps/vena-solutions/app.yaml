@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "vena-solutions"
+version: "1.0.0"
+name: "Vena Solutions"
+description: "Complete Planning FP&A platform linking native Excel templates to a central OLAP financial cube."
+vendor:
+  name: "Vena Solutions"
+  domains:
+    - "venasolutions.com"
+    - "vena.io"
+eeCategory: "data"
+group: "other"
+categories:
+  - "fpa"
+  - "planning"
+  - "finance"
+tags:
+  - "vena"
+  - "excel-fpa"
+  - "etl"
+  - "intersections"
+docsUrl: "https://developers.vena.io/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.vena.io/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
