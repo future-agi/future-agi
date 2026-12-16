@@ -91,7 +91,7 @@ export function useManagedCatalog({ enabled = true } = {}) {
   });
 }
 
-function applyManagedEnablementCaches(queryClient, enabled) {
+function applyManagedEnablementCaches(queryClient, enabled, result) {
   const query = queryClient.getQueryCache().find({
     queryKey: [MANAGED_MODELS_QUERY_KEY],
     exact: true,
@@ -118,6 +118,7 @@ function applyManagedEnablementCaches(queryClient, enabled) {
         : previous,
     );
   }
+  return result;
 }
 
 // Opts the org in to (or out of) managed models.
@@ -125,19 +126,29 @@ export function useSetManagedModelsEnabled() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: async ({ gatewayId, enabled }) => {
-      const result = await postConfigPatch(
+    mutationFn: ({ gatewayId, enabled }) =>
+      postConfigPatch(
         gatewayId,
         { managed_models: { enabled } },
         "Saving managed models",
-      );
-      applyManagedEnablementCaches(queryClient, enabled);
-      return result;
-    },
+      ).then((result) => applyManagedEnablementCaches(queryClient, enabled, result)),
     onSuccess: () =>
       refreshAfterConfigSave(queryClient, [MANAGED_MODELS_QUERY_KEY], creditKeys.all),
     meta: { errorHandled: true },
   });
+}
+
+function recordAutoApplyReceipt(queryClient, gatewayId, auto, receiptScope, result) {
+  const warning = autoApplyWarning(result);
+  // Keep the outcome with the gateway whose patch was submitted even if
+  // the settings page unmounts while saving.
+  const key = autoApplyReceiptKey(gatewayId, receiptScope);
+  queryClient.setQueryDefaults(key, { gcTime: Infinity });
+  queryClient.setQueryData(
+    key,
+    warning ? { auto, draft: draftFromAuto(auto), warning } : null,
+  );
+  return result;
 }
 
 // Saves routing.auto. `auto` is a deep-merge patch: a null value deletes that
@@ -146,23 +157,11 @@ export function useSaveAutoRouting() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: async ({ gatewayId, auto, receiptScope }) => {
-      const result = await postConfigPatch(
-        gatewayId,
-        { routing: { auto } },
-        "Saving auto routing",
-      );
-      const warning = autoApplyWarning(result);
-      // Keep the outcome with the gateway whose patch was submitted even if
-      // the settings page unmounts while saving.
-      const key = autoApplyReceiptKey(gatewayId, receiptScope);
-      queryClient.setQueryDefaults(key, { gcTime: Infinity });
-      queryClient.setQueryData(
-        key,
-        warning ? { auto, draft: draftFromAuto(auto), warning } : null,
-      );
-      return result;
-    },
+    mutationFn: ({ gatewayId, auto, receiptScope }) =>
+      postConfigPatch(gatewayId, { routing: { auto } }, "Saving auto routing")
+        .then((result) =>
+          recordAutoApplyReceipt(queryClient, gatewayId, auto, receiptScope, result),
+        ),
     onSuccess: () => refreshAfterConfigSave(queryClient),
     // The browser gives up at 30 s, the server does not: a save that timed
     // out or failed can still have been stored. Re-read the config so the
