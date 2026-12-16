@@ -5,16 +5,6 @@
 // listed here until they move to Solar icons and the shared components.
 // Remove a file from this list when it is migrated. Do not add new files.
 module.exports = [
-  "src/sections/common/AddData/AddDataSheet.jsx",
-  "src/sections/common/AddData/GenerateRowsDialog.jsx",
-  "src/sections/common/AddData/KbChangesBanner.jsx",
-  "src/sections/common/AddData/MappingPane.jsx",
-  "src/sections/common/DerivedMetrics/ClassificationSetupDialog.jsx",
-  "src/sections/common/DevelopCellRenderer/CellRenderers/VideoCellRenderer.jsx",
-  "src/sections/common/EvalHandoffs/AddEvalGroupButton.jsx",
-  "src/sections/common/EvalHandoffs/ApplyEvalGroupDialog.jsx",
-  "src/sections/common/Lenses/AudioLanes.jsx",
-  "src/sections/common/Lenses/CallLens.jsx",
   "src/sections/common/Lenses/ImageLens.jsx",
   "src/sections/common/Lenses/TranscriptDiff.jsx",
   "src/sections/common/RunSources/SourceConfig.jsx",
