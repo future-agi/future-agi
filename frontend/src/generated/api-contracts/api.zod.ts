@@ -4538,7 +4538,7 @@ export const AgentccAgentKeysAdoptCreateParams = zod.object({
   parent_id: zod.string(),
 });
 
-export const AgentccAgentKeysAdoptCreateBody = zod.object({}).passthrough();
+export const AgentccAgentKeysAdoptCreateBody = zod.looseObject({});
 
 export const AgentccAgentKeysAdoptCreateResponse = zod.object({
   agent_key_id: zod.string().min(1),
@@ -5113,9 +5113,9 @@ export const AgentccApiKeysListResponse = zod.object({
       status: zod
         .enum(["active", "revoked", "expired", "pending", "failed"])
         .optional(),
-      allowed_models: zod.object({}).passthrough().optional(),
-      allowed_providers: zod.object({}).passthrough().optional(),
-      metadata: zod.object({}).passthrough().optional(),
+      allowed_models: zod.looseObject({}).optional(),
+      allowed_providers: zod.looseObject({}).optional(),
+      metadata: zod.looseObject({}).optional(),
       metadata_enforcement: zod.enum(["off", "log_only", "reject"]).optional(),
       last_used_at: zod.iso.datetime({ offset: true }).optional(),
       expires_at: zod.iso.datetime({ offset: true }).optional(),
@@ -5242,9 +5242,9 @@ export const AgentccApiKeysReadResponse = zod.object({
   status: zod
     .enum(["active", "revoked", "expired", "pending", "failed"])
     .optional(),
-  allowed_models: zod.object({}).passthrough().optional(),
-  allowed_providers: zod.object({}).passthrough().optional(),
-  metadata: zod.object({}).passthrough().optional(),
+  allowed_models: zod.looseObject({}).optional(),
+  allowed_providers: zod.looseObject({}).optional(),
+  metadata: zod.looseObject({}).optional(),
   metadata_enforcement: zod.enum(["off", "log_only", "reject"]).optional(),
   last_used_at: zod.iso.datetime({ offset: true }).optional(),
   expires_at: zod.iso.datetime({ offset: true }).optional(),
@@ -5290,9 +5290,9 @@ export const AgentccApiKeysUpdateResponse = zod.object({
   status: zod
     .enum(["active", "revoked", "expired", "pending", "failed"])
     .optional(),
-  allowed_models: zod.object({}).passthrough().optional(),
-  allowed_providers: zod.object({}).passthrough().optional(),
-  metadata: zod.object({}).passthrough().optional(),
+  allowed_models: zod.looseObject({}).optional(),
+  allowed_providers: zod.looseObject({}).optional(),
+  metadata: zod.looseObject({}).optional(),
   metadata_enforcement: zod.enum(["off", "log_only", "reject"]).optional(),
   last_used_at: zod.iso.datetime({ offset: true }).optional(),
   expires_at: zod.iso.datetime({ offset: true }).optional(),
@@ -5341,9 +5341,9 @@ export const AgentccApiKeysPartialUpdateResponse = zod.object({
   status: zod
     .enum(["active", "revoked", "expired", "pending", "failed"])
     .optional(),
-  allowed_models: zod.object({}).passthrough().optional(),
-  allowed_providers: zod.object({}).passthrough().optional(),
-  metadata: zod.object({}).passthrough().optional(),
+  allowed_models: zod.looseObject({}).optional(),
+  allowed_providers: zod.looseObject({}).optional(),
+  metadata: zod.looseObject({}).optional(),
   metadata_enforcement: zod.enum(["off", "log_only", "reject"]).optional(),
   last_used_at: zod.iso.datetime({ offset: true }).optional(),
   expires_at: zod.iso.datetime({ offset: true }).optional(),
@@ -5558,8 +5558,7 @@ answer is a 503 ``cap_state_unavailable``, never zeros.
 export const AgentccCapsDailyListQueryParams = zod.object({
   day: zod.string().optional(),
   organization_id: zod
-    .string()
-    .uuid()
+    .guid()
     .optional()
     .describe("Admin token only: the organization to read."),
 });
@@ -5871,7 +5870,7 @@ export const AgentccConnectorsAppsAddDeleteResponse = zod.object({
     app: zod.string().min(1),
     removed_servers: zod.array(zod.string().min(1)),
     removed_virtual_servers: zod.array(zod.string().min(1)),
-    revoked_credentials: zod.array(zod.string().uuid()),
+    revoked_credentials: zod.array(zod.guid()),
     version: zod.number(),
     gateway_synced: zod.boolean(),
     gateway_warning: zod.string().min(1).optional(),
@@ -6717,15 +6716,15 @@ export const AgentccConnectorsOauthClientsListResponse = zod.object({
   current_page: zod.number(),
   results: zod.array(
     zod.object({
-      id: zod.string().uuid(),
+      id: zod.guid(),
       client_group: zod.string().min(1),
       server_id: zod.string().min(1),
       client_id: zod.string().min(1),
       label: zod.string(),
       status: zod.string().min(1),
       version: zod.number(),
-      created_at: zod.string().datetime({ offset: true }),
-      rotated_at: zod.string().datetime({ offset: true }),
+      created_at: zod.iso.datetime({ offset: true }),
+      rotated_at: zod.iso.datetime({ offset: true }),
       has_secret: zod.boolean(),
     }),
   ),
@@ -6769,15 +6768,15 @@ export const AgentccConnectorsOauthClientsReadParams = zod.object({
 export const AgentccConnectorsOauthClientsReadResponse = zod.object({
   status: zod.boolean(),
   result: zod.object({
-    id: zod.string().uuid(),
+    id: zod.guid(),
     client_group: zod.string().min(1),
     server_id: zod.string().min(1),
     client_id: zod.string().min(1),
     label: zod.string(),
     status: zod.string().min(1),
     version: zod.number(),
-    created_at: zod.string().datetime({ offset: true }),
-    rotated_at: zod.string().datetime({ offset: true }),
+    created_at: zod.iso.datetime({ offset: true }),
+    rotated_at: zod.iso.datetime({ offset: true }),
     has_secret: zod.boolean(),
   }),
 });
@@ -6789,15 +6788,15 @@ export const AgentccConnectorsOauthClientsDeleteParams = zod.object({
 export const AgentccConnectorsOauthClientsDeleteResponse = zod.object({
   status: zod.boolean(),
   result: zod.object({
-    id: zod.string().uuid(),
+    id: zod.guid(),
     client_group: zod.string().min(1),
     server_id: zod.string().min(1),
     client_id: zod.string().min(1),
     label: zod.string(),
     status: zod.string().min(1),
     version: zod.number(),
-    created_at: zod.string().datetime({ offset: true }),
-    rotated_at: zod.string().datetime({ offset: true }),
+    created_at: zod.iso.datetime({ offset: true }),
+    rotated_at: zod.iso.datetime({ offset: true }),
     has_secret: zod.boolean(),
   }),
 });
@@ -6813,15 +6812,15 @@ export const AgentccConnectorsOauthClientsRotateCreateBody = zod.object({
 export const AgentccConnectorsOauthClientsRotateCreateResponse = zod.object({
   status: zod.boolean(),
   result: zod.object({
-    id: zod.string().uuid(),
+    id: zod.guid(),
     client_group: zod.string().min(1),
     server_id: zod.string().min(1),
     client_id: zod.string().min(1),
     label: zod.string(),
     status: zod.string().min(1),
     version: zod.number(),
-    created_at: zod.string().datetime({ offset: true }),
-    rotated_at: zod.string().datetime({ offset: true }),
+    created_at: zod.iso.datetime({ offset: true }),
+    rotated_at: zod.iso.datetime({ offset: true }),
     has_secret: zod.boolean(),
   }),
 });
@@ -6908,8 +6907,8 @@ export const AgentccConsoleModelsListResponse = zod.object({
   status: zod.boolean().default(agentccConsoleModelsListResponseStatusDefault),
   result: zod.object({
     sources: zod.record(zod.string(), zod.string()),
-    models: zod.array(zod.object({}).passthrough()),
-    attestation: zod.object({}).passthrough(),
+    models: zod.array(zod.looseObject({})),
+    attestation: zod.looseObject({}),
   }),
 });
 
@@ -7447,7 +7446,7 @@ export const AgentccEndUsersAccountsListResponse = zod.object({
         external_user_id: zod.string().min(1),
         server_id: zod.string().min(1),
         status: zod.string().min(1),
-        connected_at: zod.string().datetime({ offset: true }),
+        connected_at: zod.iso.datetime({ offset: true }),
       }),
     ),
   }),
@@ -8894,7 +8893,7 @@ export const agentccHostedConnectSettingsUpdateBodyReturnOriginsMax = 20;
 
 export const AgentccHostedConnectSettingsUpdateBody = zod.object({
   return_origins: zod
-    .array(zod.object({}).passthrough())
+    .array(zod.looseObject({}))
     .max(agentccHostedConnectSettingsUpdateBodyReturnOriginsMax)
     .describe(
       "The origins a link's return_url may name: bare https origins (scheme, host, optional port; no path, query or userinfo).",
@@ -9028,7 +9027,7 @@ export const AgentccManagedCreditsListResponse = zod.object({
       consent_version: zod.string().min(1).optional(),
       consent_terms: zod.string().min(1).optional(),
     }),
-    last_reconciled_at: zod.string().datetime({ offset: true }),
+    last_reconciled_at: zod.iso.datetime({ offset: true }),
     billing_available: zod
       .boolean()
       .describe(
@@ -9050,8 +9049,7 @@ export const agentccManagedCreditsAdjustCreateBodyIdempotencyKeyMax = 128;
 
 export const AgentccManagedCreditsAdjustCreateBody = zod.object({
   org_id: zod
-    .string()
-    .uuid()
+    .guid()
     .optional()
     .describe(
       "The org to credit. Required with the gateway admin token; a staff user defaults to the organization the request acts in.",
@@ -9075,7 +9073,7 @@ export const AgentccManagedCreditsAdjustCreateResponse = zod.object({
   status: zod.boolean(),
   result: zod.object({
     entry: zod.object({
-      id: zod.string().uuid(),
+      id: zod.guid(),
       org_id: zod
         .string()
         .describe(
@@ -9095,7 +9093,7 @@ export const AgentccManagedCreditsAdjustCreateResponse = zod.object({
         .describe(
           "Always null in this release; the ledger entry does not record the agent.",
         ),
-      occurred_at: zod.string().datetime({ offset: true }),
+      occurred_at: zod.iso.datetime({ offset: true }),
       kind: zod.enum([
         "spend",
         "usage_debit",
@@ -9142,7 +9140,7 @@ export const AgentccManagedCreditsAdjustCreateResponse = zod.object({
  * Queue one server-derived reload event; Owner or Admin, POST only.
  */
 export const AgentccManagedCreditsAutoReloadTriggerCreateBody = zod.object({
-  intent_id: zod.string().uuid(),
+  intent_id: zod.guid(),
 });
 
 export const AgentccManagedCreditsAutoReloadTriggerCreateResponse = zod.object({
@@ -9170,12 +9168,10 @@ export const AgentccManagedCreditsCheckoutCreateBody = zod.object({
     .min(agentccManagedCreditsCheckoutCreateBodyAmountUsdMin)
     .max(agentccManagedCreditsCheckoutCreateBodyAmountUsdMax),
   success_url: zod
-    .string()
     .url()
     .min(1)
     .max(agentccManagedCreditsCheckoutCreateBodySuccessUrlMax),
   cancel_url: zod
-    .string()
     .url()
     .min(1)
     .max(agentccManagedCreditsCheckoutCreateBodyCancelUrlMax),
@@ -9184,7 +9180,7 @@ export const AgentccManagedCreditsCheckoutCreateBody = zod.object({
 export const AgentccManagedCreditsCheckoutCreateResponse = zod.object({
   status: zod.boolean(),
   result: zod.object({
-    checkout_url: zod.string().url().min(1),
+    checkout_url: zod.url().min(1),
     session_id: zod.string().min(1),
   }),
 });
@@ -9244,8 +9240,7 @@ export const AgentccManagedCreditsEntriesListQueryParams = zod.object({
     .describe(
       "One kind or a comma-separated list of spend, usage_debit, topup, grant, refund, adjustment, expiry, topup_reversal, dispute_hold, dispute_release.",
     ),
-  to: zod
-    .string()
+  to: zod.iso
     .datetime({ offset: true })
     .optional()
     .describe("Entries before this time (exclusive)."),
@@ -9260,8 +9255,7 @@ export const AgentccManagedCreditsEntriesListQueryParams = zod.object({
     .max(agentccManagedCreditsEntriesListQueryLimitMax)
     .default(agentccManagedCreditsEntriesListQueryLimitDefault)
     .describe("Page size (JSON only; the CSV holds every matching entry)."),
-  from: zod
-    .string()
+  from: zod.iso
     .datetime({ offset: true })
     .optional()
     .describe("Entries at or after this time."),
@@ -9272,7 +9266,7 @@ export const AgentccManagedCreditsEntriesListResponse = zod.object({
   result: zod.object({
     entries: zod.array(
       zod.object({
-        id: zod.string().uuid(),
+        id: zod.guid(),
         org_id: zod
           .string()
           .describe(
@@ -9292,7 +9286,7 @@ export const AgentccManagedCreditsEntriesListResponse = zod.object({
           .describe(
             "Always null in this release; the ledger entry does not record the agent.",
           ),
-        occurred_at: zod.string().datetime({ offset: true }),
+        occurred_at: zod.iso.datetime({ offset: true }),
         kind: zod.enum([
           "spend",
           "usage_debit",
@@ -9337,8 +9331,7 @@ export const agentccManagedCreditsGrantCreateBodyIdempotencyKeyMax = 128;
 
 export const AgentccManagedCreditsGrantCreateBody = zod.object({
   org_id: zod
-    .string()
-    .uuid()
+    .guid()
     .optional()
     .describe(
       "The org to credit. Required with the gateway admin token; a staff user defaults to the organization the request acts in.",
@@ -9358,7 +9351,7 @@ export const AgentccManagedCreditsGrantCreateResponse = zod.object({
   status: zod.boolean(),
   result: zod.object({
     entry: zod.object({
-      id: zod.string().uuid(),
+      id: zod.guid(),
       org_id: zod
         .string()
         .describe(
@@ -9378,7 +9371,7 @@ export const AgentccManagedCreditsGrantCreateResponse = zod.object({
         .describe(
           "Always null in this release; the ledger entry does not record the agent.",
         ),
-      occurred_at: zod.string().datetime({ offset: true }),
+      occurred_at: zod.iso.datetime({ offset: true }),
       kind: zod.enum([
         "spend",
         "usage_debit",
@@ -9435,8 +9428,7 @@ export const agentccManagedCreditsRefundCreateBodyReasonMax = 2000;
 
 export const AgentccManagedCreditsRefundCreateBody = zod.object({
   org_id: zod
-    .string()
-    .uuid()
+    .guid()
     .optional()
     .describe(
       "The org to credit. Required with the gateway admin token; a staff user defaults to the organization the request acts in.",
@@ -9464,7 +9456,7 @@ export const AgentccManagedCreditsRefundCreateResponse = zod.object({
   status: zod.boolean(),
   result: zod.object({
     entry: zod.object({
-      id: zod.string().uuid(),
+      id: zod.guid(),
       org_id: zod
         .string()
         .describe(
@@ -9484,7 +9476,7 @@ export const AgentccManagedCreditsRefundCreateResponse = zod.object({
         .describe(
           "Always null in this release; the ledger entry does not record the agent.",
         ),
-      occurred_at: zod.string().datetime({ offset: true }),
+      occurred_at: zod.iso.datetime({ offset: true }),
       kind: zod.enum([
         "spend",
         "usage_debit",
@@ -9865,7 +9857,7 @@ export const AgentccMcpOauthConsentCreateParams = zod.object({
 
 export const AgentccMcpOauthConsentCreateBody = zod.object({
   decision: zod.enum(["approve", "deny"]),
-  organization_id: zod.string().uuid().optional(),
+  organization_id: zod.guid().optional(),
 });
 
 export const AgentccMcpOauthConsentCreateResponse = zod.object({
@@ -9901,7 +9893,7 @@ export const AgentccMcpOauthConsentsListResponse = zod.object({
       }),
       resource: zod.string().min(1),
       scopes: zod.array(zod.string().min(1)),
-      granted_at: zod.string().datetime({ offset: true }),
+      granted_at: zod.iso.datetime({ offset: true }),
       user: zod.object({
         id: zod.string().min(1),
         name: zod.string().min(1),
@@ -10135,10 +10127,10 @@ export const AgentccMcpApprovalsListResponse = zod.object({
       }),
       end_user: zod.string().min(1).optional(),
       status: zod.enum(["pending", "approved", "denied", "used", "expired"]),
-      requested_at: zod.string().datetime({ offset: true }),
-      expires_at: zod.string().datetime({ offset: true }),
+      requested_at: zod.iso.datetime({ offset: true }),
+      expires_at: zod.iso.datetime({ offset: true }),
       decided_by: zod.string().min(1).optional(),
-      decided_at: zod.string().datetime({ offset: true }).optional(),
+      decided_at: zod.iso.datetime({ offset: true }).optional(),
       note: zod.string().min(1).optional(),
       decided_by_name: zod.string().min(1).optional(),
       call: zod
@@ -10223,10 +10215,10 @@ export const AgentccMcpApprovalsReadResponse = zod.object({
     }),
     end_user: zod.string().min(1).optional(),
     status: zod.enum(["pending", "approved", "denied", "used", "expired"]),
-    requested_at: zod.string().datetime({ offset: true }),
-    expires_at: zod.string().datetime({ offset: true }),
+    requested_at: zod.iso.datetime({ offset: true }),
+    expires_at: zod.iso.datetime({ offset: true }),
     decided_by: zod.string().min(1).optional(),
-    decided_at: zod.string().datetime({ offset: true }).optional(),
+    decided_at: zod.iso.datetime({ offset: true }).optional(),
     note: zod.string().min(1).optional(),
     decided_by_name: zod.string().min(1).optional(),
     call: zod
@@ -10330,10 +10322,10 @@ export const AgentccMcpApprovalsDecisionCreateResponse = zod.object({
     }),
     end_user: zod.string().min(1).optional(),
     status: zod.enum(["pending", "approved", "denied", "used", "expired"]),
-    requested_at: zod.string().datetime({ offset: true }),
-    expires_at: zod.string().datetime({ offset: true }),
+    requested_at: zod.iso.datetime({ offset: true }),
+    expires_at: zod.iso.datetime({ offset: true }),
     decided_by: zod.string().min(1).optional(),
-    decided_at: zod.string().datetime({ offset: true }).optional(),
+    decided_at: zod.iso.datetime({ offset: true }).optional(),
     note: zod.string().min(1).optional(),
     decided_by_name: zod.string().min(1).optional(),
     call: zod
@@ -10437,8 +10429,8 @@ export const AgentccMcpConnectListResponse = zod.object({
           .describe(
             "Vendor revocation: pending can be retried; unconfirmed is terminal and the old tokens are erased; revocation_not_supported means the vendor declares no revocation endpoint; confirmed means the vendor acknowledged. Null for an account without a revocation attempt.",
           ),
-        connected_at: zod.string().datetime({ offset: true }),
-        rotated_at: zod.string().datetime({ offset: true }),
+        connected_at: zod.iso.datetime({ offset: true }),
+        rotated_at: zod.iso.datetime({ offset: true }),
         start: zod.object({
           state: zod
             .enum(["ready", "needs_admin", "unknown", "unavailable"])
@@ -10614,7 +10606,7 @@ export const AgentccMcpCredentialsListResponse = zod.object({
   current_page: zod.number(),
   results: zod.array(
     zod.object({
-      id: zod.string().uuid(),
+      id: zod.guid(),
       server_id: zod.string().min(1),
       scope: zod.string().min(1),
       kind: zod.string().min(1),
@@ -10627,9 +10619,9 @@ export const AgentccMcpCredentialsListResponse = zod.object({
       status: zod.string().min(1),
       version: zod.number(),
       label: zod.string(),
-      created_at: zod.string().datetime({ offset: true }),
-      rotated_at: zod.string().datetime({ offset: true }),
-      last_used_at: zod.string().datetime({ offset: true }),
+      created_at: zod.iso.datetime({ offset: true }),
+      rotated_at: zod.iso.datetime({ offset: true }),
+      last_used_at: zod.iso.datetime({ offset: true }),
       has_value: zod.boolean(),
       in: zod
         .string()
@@ -10691,7 +10683,7 @@ export const AgentccMcpCredentialsDeleteParams = zod.object({
 export const AgentccMcpCredentialsDeleteResponse = zod.object({
   status: zod.boolean(),
   result: zod.object({
-    id: zod.string().uuid(),
+    id: zod.guid(),
     server_id: zod.string().min(1),
     scope: zod.string().min(1),
     kind: zod.string().min(1),
@@ -10702,9 +10694,9 @@ export const AgentccMcpCredentialsDeleteResponse = zod.object({
     status: zod.string().min(1),
     version: zod.number(),
     label: zod.string(),
-    created_at: zod.string().datetime({ offset: true }),
-    rotated_at: zod.string().datetime({ offset: true }),
-    last_used_at: zod.string().datetime({ offset: true }),
+    created_at: zod.iso.datetime({ offset: true }),
+    rotated_at: zod.iso.datetime({ offset: true }),
+    last_used_at: zod.iso.datetime({ offset: true }),
     has_value: zod.boolean(),
     gateway_synced: zod.boolean(),
     in: zod
@@ -10748,7 +10740,7 @@ export const AgentccMcpCredentialsRotateCreateBody = zod.object({
 export const AgentccMcpCredentialsRotateCreateResponse = zod.object({
   status: zod.boolean(),
   result: zod.object({
-    id: zod.string().uuid(),
+    id: zod.guid(),
     server_id: zod.string().min(1),
     scope: zod.string().min(1),
     kind: zod.string().min(1),
@@ -10759,9 +10751,9 @@ export const AgentccMcpCredentialsRotateCreateResponse = zod.object({
     status: zod.string().min(1),
     version: zod.number(),
     label: zod.string(),
-    created_at: zod.string().datetime({ offset: true }),
-    rotated_at: zod.string().datetime({ offset: true }),
-    last_used_at: zod.string().datetime({ offset: true }),
+    created_at: zod.iso.datetime({ offset: true }),
+    rotated_at: zod.iso.datetime({ offset: true }),
+    last_used_at: zod.iso.datetime({ offset: true }),
     has_value: zod.boolean(),
     gateway_synced: zod.boolean(),
     in: zod
@@ -10787,7 +10779,7 @@ export const AgentccMcpCredentialsUseManagedCreateResponse = zod.object({
   result: zod.object({
     server_id: zod.string().min(1),
     version: zod.number(),
-    revoked: zod.array(zod.string().uuid()),
+    revoked: zod.array(zod.guid()),
     gateway_synced: zod.boolean(),
   }),
 });
@@ -10821,7 +10813,7 @@ export const agentccMcpProbeCreateBodyAuthValueMax = 8192;
 export const AgentccMcpProbeCreateBody = zod.object({
   url: zod.string().min(1).max(agentccMcpProbeCreateBodyUrlMax),
   transport: zod.enum(["http", "sse"]).optional(),
-  credential_id: zod.string().uuid().optional(),
+  credential_id: zod.guid().optional(),
   auth: zod
     .object({
       type: zod.enum(["bearer", "api_key"]),
@@ -10902,20 +10894,18 @@ export const AgentccMcpRevisionsListResponse = zod.object({
           zod.object({
             field: zod.string().min(1),
             before: zod
-              .object({})
-              .passthrough()
+              .looseObject({})
               .optional()
               .describe("Any valid JSON value."),
             after: zod
-              .object({})
-              .passthrough()
+              .looseObject({})
               .optional()
               .describe("Any valid JSON value."),
           }),
         ),
-        first_seen_at: zod.string().datetime({ offset: true }),
+        first_seen_at: zod.iso.datetime({ offset: true }),
         decided_by: zod.string().min(1),
-        decided_at: zod.string().datetime({ offset: true }),
+        decided_at: zod.iso.datetime({ offset: true }),
       }),
     ),
     gateway_synced: zod
@@ -10965,20 +10955,18 @@ export const AgentccMcpRevisionsApproveBaselineCreateResponse = zod.object({
           zod.object({
             field: zod.string().min(1),
             before: zod
-              .object({})
-              .passthrough()
+              .looseObject({})
               .optional()
               .describe("Any valid JSON value."),
             after: zod
-              .object({})
-              .passthrough()
+              .looseObject({})
               .optional()
               .describe("Any valid JSON value."),
           }),
         ),
-        first_seen_at: zod.string().datetime({ offset: true }),
+        first_seen_at: zod.iso.datetime({ offset: true }),
         decided_by: zod.string().min(1),
-        decided_at: zod.string().datetime({ offset: true }),
+        decided_at: zod.iso.datetime({ offset: true }),
       }),
     ),
     version: zod.number(),
@@ -11018,20 +11006,15 @@ export const AgentccMcpRevisionsApproveCreateResponse = zod.object({
       zod.object({
         field: zod.string().min(1),
         before: zod
-          .object({})
-          .passthrough()
+          .looseObject({})
           .optional()
           .describe("Any valid JSON value."),
-        after: zod
-          .object({})
-          .passthrough()
-          .optional()
-          .describe("Any valid JSON value."),
+        after: zod.looseObject({}).optional().describe("Any valid JSON value."),
       }),
     ),
-    first_seen_at: zod.string().datetime({ offset: true }),
+    first_seen_at: zod.iso.datetime({ offset: true }),
     decided_by: zod.string().min(1),
-    decided_at: zod.string().datetime({ offset: true }),
+    decided_at: zod.iso.datetime({ offset: true }),
     version: zod.number().optional(),
     gateway_synced: zod.boolean().optional(),
   }),
@@ -11069,20 +11052,15 @@ export const AgentccMcpRevisionsRejectCreateResponse = zod.object({
       zod.object({
         field: zod.string().min(1),
         before: zod
-          .object({})
-          .passthrough()
+          .looseObject({})
           .optional()
           .describe("Any valid JSON value."),
-        after: zod
-          .object({})
-          .passthrough()
-          .optional()
-          .describe("Any valid JSON value."),
+        after: zod.looseObject({}).optional().describe("Any valid JSON value."),
       }),
     ),
-    first_seen_at: zod.string().datetime({ offset: true }),
+    first_seen_at: zod.iso.datetime({ offset: true }),
     decided_by: zod.string().min(1),
-    decided_at: zod.string().datetime({ offset: true }),
+    decided_at: zod.iso.datetime({ offset: true }),
     version: zod.number().optional(),
     gateway_synced: zod.boolean().optional(),
   }),
@@ -11181,8 +11159,8 @@ export const AgentccMcpServiceAgentKeyRefusalsCreateBody = zod.object({
         .max(agentccMcpServiceAgentKeyRefusalsCreateBodyEventsItemPathMax)
         .describe("Without control characters, at most 300 characters."),
       count: zod.number().min(1),
-      first_at: zod.string().datetime({ offset: true }),
-      last_at: zod.string().datetime({ offset: true }),
+      first_at: zod.iso.datetime({ offset: true }),
+      last_at: zod.iso.datetime({ offset: true }),
     }),
   ),
 });
@@ -11250,23 +11228,21 @@ secret (``null`` when there is none). POST: issue the first one.
 export const AgentccMcpServiceCredentialListResponse = zod.object({
   status: zod.boolean(),
   result: zod.object({
-    id: zod.string().uuid(),
+    id: zod.guid(),
     api_key: zod.string().min(1).describe("Sent as X-Api-Key."),
     status: zod
       .enum(["active", "rotated", "revoked", "expired"])
       .describe(
         "`expired` is an active credential past its 30-day lifetime: it is refused.",
       ),
-    created_at: zod.string().datetime({ offset: true }),
-    last_used_at: zod.string().datetime({ offset: true }),
-    expires_at: zod
-      .string()
+    created_at: zod.iso.datetime({ offset: true }),
+    last_used_at: zod.iso.datetime({ offset: true }),
+    expires_at: zod.iso
       .datetime({ offset: true })
       .describe(
         "The credential is refused from this moment (30 days after it was issued).",
       ),
-    overlap_until: zod
-      .string()
+    overlap_until: zod.iso
       .datetime({ offset: true })
       .describe("A rotated credential keeps working until this moment."),
   }),
@@ -11291,23 +11267,21 @@ export const AgentccMcpServiceCredentialRevokeCreateBody = zod.object({});
 export const AgentccMcpServiceCredentialRevokeCreateResponse = zod.object({
   status: zod.boolean(),
   result: zod.object({
-    id: zod.string().uuid(),
+    id: zod.guid(),
     api_key: zod.string().min(1).describe("Sent as X-Api-Key."),
     status: zod
       .enum(["active", "rotated", "revoked", "expired"])
       .describe(
         "`expired` is an active credential past its 30-day lifetime: it is refused.",
       ),
-    created_at: zod.string().datetime({ offset: true }),
-    last_used_at: zod.string().datetime({ offset: true }),
-    expires_at: zod
-      .string()
+    created_at: zod.iso.datetime({ offset: true }),
+    last_used_at: zod.iso.datetime({ offset: true }),
+    expires_at: zod.iso
       .datetime({ offset: true })
       .describe(
         "The credential is refused from this moment (30 days after it was issued).",
       ),
-    overlap_until: zod
-      .string()
+    overlap_until: zod.iso
       .datetime({ offset: true })
       .describe("A rotated credential keeps working until this moment."),
     agent_keys_revoked: zod
@@ -11395,8 +11369,7 @@ export const AgentccMcpServiceVirtualServersEnsureCreateResponse = zod.object({
       ),
     connection_id: zod.string().min(1),
     created: zod.boolean(),
-    agent_key_expires_at: zod
-      .string()
+    agent_key_expires_at: zod.iso
       .datetime({ offset: true })
       .describe(
         "When the bound agent key expires (90 days after it was minted). EE mints a new key and ensures with it before then (CN22c).",
@@ -11439,7 +11412,7 @@ export const AgentccMcpServiceWorkspacesAgentKeyPolicyListResponse = zod.object(
   {
     status: zod.boolean(),
     result: zod.object({
-      workspace: zod.string().uuid(),
+      workspace: zod.guid(),
       budget_usd: zod.string().min(1),
       budget_period: zod.enum(["daily", "weekly", "monthly"]),
       default: zod.boolean().describe("True when no Owner or Admin set one."),
@@ -11475,7 +11448,7 @@ export const AgentccMcpServiceWorkspacesAgentKeyPolicyUpdateResponse =
   zod.object({
     status: zod.boolean(),
     result: zod.object({
-      workspace: zod.string().uuid(),
+      workspace: zod.guid(),
       budget_usd: zod.string().min(1),
       budget_period: zod.enum(["daily", "weekly", "monthly"]),
       default: zod.boolean().describe("True when no Owner or Admin set one."),
@@ -11513,18 +11486,18 @@ export const AgentccMcpServiceWorkspacesAgentKeysListQueryParams = zod.object({
 export const AgentccMcpServiceWorkspacesAgentKeysListResponse = zod.object({
   status: zod.boolean(),
   result: zod.object({
-    workspace: zod.string().uuid(),
+    workspace: zod.guid(),
     keys: zod.array(
       zod.object({
         agent_key_id: zod.string().min(1),
         name: zod.string().min(1),
         status: zod.string().min(1),
-        created_at: zod.string().datetime({ offset: true }),
-        expires_at: zod.string().datetime({ offset: true }),
-        last_used_at: zod.string().datetime({ offset: true }),
+        created_at: zod.iso.datetime({ offset: true }),
+        expires_at: zod.iso.datetime({ offset: true }),
+        last_used_at: zod.iso.datetime({ offset: true }),
         budget_usd: zod.string().min(1),
         budget_period: zod.string().min(1),
-        period_start: zod.string().datetime({ offset: true }),
+        period_start: zod.iso.datetime({ offset: true }),
         period_spend_usd: zod.string().min(1),
         requests: zod.number(),
         mint_idempotency_key: zod
@@ -11576,7 +11549,7 @@ export const AgentccMcpVendorBindingsCreateBody = zod.object({
     .min(1)
     .regex(agentccMcpVendorBindingsCreateBodyServerIdRegExp),
   vendor: zod.enum(["pipedream", "composio"]),
-  credential_id: zod.string().uuid(),
+  credential_id: zod.guid(),
   identity_policy: zod
     .enum(["member", "member_or_asserted"])
     .default(agentccMcpVendorBindingsCreateBodyIdentityPolicyDefault),
@@ -11628,7 +11601,7 @@ export const AgentccMcpVendorBindingsPartialUpdateBody = zod.object({
 });
 
 export const AgentccMcpVendorBindingsPartialUpdateResponse = zod.object({
-  id: zod.string().uuid(),
+  id: zod.guid(),
   enabled: zod.literal(false),
 });
 
@@ -11658,7 +11631,7 @@ export const AgentccMcpVendorConnectionsConnectCreateBody = zod.object({
 });
 
 export const AgentccMcpVendorConnectionsConnectCreateResponse = zod.object({
-  connect_url: zod.string().url().min(1),
+  connect_url: zod.url().min(1),
 });
 
 /**
@@ -14073,7 +14046,7 @@ export const AgentccSiemDeliveriesListQueryParams = zod.object({
   status: zod
     .enum(["pending", "delivered", "dead_letter", "discarded"])
     .optional(),
-  destination_id: zod.string().uuid().optional(),
+  destination_id: zod.guid().optional(),
 });
 
 export const AgentccSiemDeliveriesListResponse = zod.object({
@@ -14081,8 +14054,8 @@ export const AgentccSiemDeliveriesListResponse = zod.object({
   result: zod.object({
     deliveries: zod.array(
       zod.object({
-        id: zod.string().uuid(),
-        destination_id: zod.string().uuid(),
+        id: zod.guid(),
+        destination_id: zod.guid(),
         destination_name: zod.string().min(1),
         stream: zod.enum(["audit_events", "spans"]),
         event_count: zod.number(),
@@ -14095,10 +14068,10 @@ export const AgentccSiemDeliveriesListResponse = zod.object({
           .describe(
             "A status line or an error class only, never a response body.",
           ),
-        last_attempt_at: zod.string().datetime({ offset: true }),
-        next_retry_at: zod.string().datetime({ offset: true }),
-        created_at: zod.string().datetime({ offset: true }),
-        delivered_at: zod.string().datetime({ offset: true }),
+        last_attempt_at: zod.iso.datetime({ offset: true }),
+        next_retry_at: zod.iso.datetime({ offset: true }),
+        created_at: zod.iso.datetime({ offset: true }),
+        delivered_at: zod.iso.datetime({ offset: true }),
       }),
     ),
   }),
@@ -14113,8 +14086,8 @@ export const AgentccSiemDeliveriesDiscardCreateBody = zod.object({});
 export const AgentccSiemDeliveriesDiscardCreateResponse = zod.object({
   status: zod.boolean(),
   result: zod.object({
-    id: zod.string().uuid(),
-    destination_id: zod.string().uuid(),
+    id: zod.guid(),
+    destination_id: zod.guid(),
     destination_name: zod.string().min(1),
     stream: zod.enum(["audit_events", "spans"]),
     event_count: zod.number(),
@@ -14125,10 +14098,10 @@ export const AgentccSiemDeliveriesDiscardCreateResponse = zod.object({
     last_error: zod
       .string()
       .describe("A status line or an error class only, never a response body."),
-    last_attempt_at: zod.string().datetime({ offset: true }),
-    next_retry_at: zod.string().datetime({ offset: true }),
-    created_at: zod.string().datetime({ offset: true }),
-    delivered_at: zod.string().datetime({ offset: true }),
+    last_attempt_at: zod.iso.datetime({ offset: true }),
+    next_retry_at: zod.iso.datetime({ offset: true }),
+    created_at: zod.iso.datetime({ offset: true }),
+    delivered_at: zod.iso.datetime({ offset: true }),
   }),
 });
 
@@ -14141,8 +14114,8 @@ export const AgentccSiemDeliveriesRetryCreateBody = zod.object({});
 export const AgentccSiemDeliveriesRetryCreateResponse = zod.object({
   status: zod.boolean(),
   result: zod.object({
-    id: zod.string().uuid(),
-    destination_id: zod.string().uuid(),
+    id: zod.guid(),
+    destination_id: zod.guid(),
     destination_name: zod.string().min(1),
     stream: zod.enum(["audit_events", "spans"]),
     event_count: zod.number(),
@@ -14153,10 +14126,10 @@ export const AgentccSiemDeliveriesRetryCreateResponse = zod.object({
     last_error: zod
       .string()
       .describe("A status line or an error class only, never a response body."),
-    last_attempt_at: zod.string().datetime({ offset: true }),
-    next_retry_at: zod.string().datetime({ offset: true }),
-    created_at: zod.string().datetime({ offset: true }),
-    delivered_at: zod.string().datetime({ offset: true }),
+    last_attempt_at: zod.iso.datetime({ offset: true }),
+    next_retry_at: zod.iso.datetime({ offset: true }),
+    created_at: zod.iso.datetime({ offset: true }),
+    delivered_at: zod.iso.datetime({ offset: true }),
   }),
 });
 
@@ -14169,7 +14142,7 @@ export const AgentccSiemDestinationsListResponse = zod.object({
       .describe("Whether this deployment's SIEM export switch is on."),
     destinations: zod.array(
       zod.object({
-        id: zod.string().uuid(),
+        id: zod.guid(),
         name: zod.string().min(1),
         kind: zod.enum(["webhook", "otlp_http", "hec"]),
         url: zod.string().min(1),
@@ -14178,10 +14151,10 @@ export const AgentccSiemDestinationsListResponse = zod.object({
         auth_header: zod.string(),
         has_secret: zod.boolean(),
         secret_hint: zod.string(),
-        created_at: zod.string().datetime({ offset: true }),
-        updated_at: zod.string().datetime({ offset: true }),
-        last_delivered_at: zod.string().datetime({ offset: true }),
-        last_failed_at: zod.string().datetime({ offset: true }),
+        created_at: zod.iso.datetime({ offset: true }),
+        updated_at: zod.iso.datetime({ offset: true }),
+        last_delivered_at: zod.iso.datetime({ offset: true }),
+        last_failed_at: zod.iso.datetime({ offset: true }),
         pending_count: zod.number(),
         dead_letter_count: zod.number(),
       }),
@@ -14261,7 +14234,7 @@ export const AgentccSiemDestinationsReadParams = zod.object({
 export const AgentccSiemDestinationsReadResponse = zod.object({
   status: zod.boolean(),
   result: zod.object({
-    id: zod.string().uuid(),
+    id: zod.guid(),
     name: zod.string().min(1),
     kind: zod.enum(["webhook", "otlp_http", "hec"]),
     url: zod.string().min(1),
@@ -14270,10 +14243,10 @@ export const AgentccSiemDestinationsReadResponse = zod.object({
     auth_header: zod.string(),
     has_secret: zod.boolean(),
     secret_hint: zod.string(),
-    created_at: zod.string().datetime({ offset: true }),
-    updated_at: zod.string().datetime({ offset: true }),
-    last_delivered_at: zod.string().datetime({ offset: true }),
-    last_failed_at: zod.string().datetime({ offset: true }),
+    created_at: zod.iso.datetime({ offset: true }),
+    updated_at: zod.iso.datetime({ offset: true }),
+    last_delivered_at: zod.iso.datetime({ offset: true }),
+    last_failed_at: zod.iso.datetime({ offset: true }),
     pending_count: zod.number(),
     dead_letter_count: zod.number(),
   }),
@@ -14336,7 +14309,7 @@ export const AgentccSiemDestinationsPartialUpdateBody = zod.object({
 export const AgentccSiemDestinationsPartialUpdateResponse = zod.object({
   status: zod.boolean(),
   result: zod.object({
-    id: zod.string().uuid(),
+    id: zod.guid(),
     name: zod.string().min(1),
     kind: zod.enum(["webhook", "otlp_http", "hec"]),
     url: zod.string().min(1),
@@ -14345,10 +14318,10 @@ export const AgentccSiemDestinationsPartialUpdateResponse = zod.object({
     auth_header: zod.string(),
     has_secret: zod.boolean(),
     secret_hint: zod.string(),
-    created_at: zod.string().datetime({ offset: true }),
-    updated_at: zod.string().datetime({ offset: true }),
-    last_delivered_at: zod.string().datetime({ offset: true }),
-    last_failed_at: zod.string().datetime({ offset: true }),
+    created_at: zod.iso.datetime({ offset: true }),
+    updated_at: zod.iso.datetime({ offset: true }),
+    last_delivered_at: zod.iso.datetime({ offset: true }),
+    last_failed_at: zod.iso.datetime({ offset: true }),
     pending_count: zod.number(),
     dead_letter_count: zod.number(),
   }),
@@ -14394,7 +14367,7 @@ export const AgentccSiemDestinationsRotateSecretCreateBody = zod.object({
 export const AgentccSiemDestinationsRotateSecretCreateResponse = zod.object({
   status: zod.boolean(),
   result: zod.object({
-    id: zod.string().uuid(),
+    id: zod.guid(),
     name: zod.string().min(1),
     kind: zod.enum(["webhook", "otlp_http", "hec"]),
     url: zod.string().min(1),
@@ -14403,10 +14376,10 @@ export const AgentccSiemDestinationsRotateSecretCreateResponse = zod.object({
     auth_header: zod.string(),
     has_secret: zod.boolean(),
     secret_hint: zod.string(),
-    created_at: zod.string().datetime({ offset: true }),
-    updated_at: zod.string().datetime({ offset: true }),
-    last_delivered_at: zod.string().datetime({ offset: true }),
-    last_failed_at: zod.string().datetime({ offset: true }),
+    created_at: zod.iso.datetime({ offset: true }),
+    updated_at: zod.iso.datetime({ offset: true }),
+    last_delivered_at: zod.iso.datetime({ offset: true }),
+    last_failed_at: zod.iso.datetime({ offset: true }),
     pending_count: zod.number(),
     dead_letter_count: zod.number(),
     signing_secret: zod
@@ -14910,6 +14883,12 @@ export const ApiDeploymentInfoListResponse = zod.object({
     ]),
     public_signup_open: zod.union([zod.boolean(), zod.null()]).optional(),
     account_exists: zod.union([zod.boolean(), zod.null()]).optional(),
+    oauth_providers: zod
+      .object({
+        google: zod.boolean(),
+        github: zod.boolean(),
+      })
+      .optional(),
   }),
 });
 
@@ -28601,6 +28580,7 @@ export const ModelHubDevelopsGetRowDataCreateParams = zod.object({
 });
 
 export const modelHubDevelopsGetRowDataCreateBodyFiltersDefault = [];
+export const modelHubDevelopsGetRowDataCreateBodySearchDefault = {};
 export const modelHubDevelopsGetRowDataCreateBodySortDefault = [];
 export const modelHubDevelopsGetRowDataCreateBodySortMax = 1;
 
@@ -28666,6 +28646,9 @@ export const ModelHubDevelopsGetRowDataCreateBody = zod.object({
       }),
     )
     .default(modelHubDevelopsGetRowDataCreateBodyFiltersDefault),
+  search: zod
+    .record(zod.string(), zod.unknown())
+    .default(modelHubDevelopsGetRowDataCreateBodySearchDefault),
   sort: zod
     .array(
       zod.object({

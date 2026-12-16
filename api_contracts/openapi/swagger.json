@@ -158066,6 +158066,23 @@
             },
             "x-nullable": true
         },
+        "OAuthProviders": {
+            "required": [
+                "google",
+                "github"
+            ],
+            "type": "object",
+            "properties": {
+                "google": {
+                    "title": "Google",
+                    "type": "boolean"
+                },
+                "github": {
+                    "title": "Github",
+                    "type": "boolean"
+                }
+            }
+        },
         "DeploymentInfoResult": {
             "required": [
                 "mode",
@@ -158109,6 +158126,9 @@
                     "title": "Account exists",
                     "type": "boolean",
                     "x-nullable": true
+                },
+                "oauth_providers": {
+                    "$ref": "#/definitions/OAuthProviders"
                 }
             }
         },
@@ -183210,6 +183230,12 @@
                         "additionalProperties": false
                     },
                     "default": []
+                },
+                "search": {
+                    "title": "Search",
+                    "type": "object",
+                    "default": {},
+                    "additionalProperties": true
                 },
                 "sort": {
                     "type": "array",

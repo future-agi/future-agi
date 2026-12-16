@@ -161,7 +161,9 @@ def test_harbor_add_route_uses_packaged_gz_without_env_override_and_enforces_sel
 
     # Must use the packaged catalog.json.gz with NO env override.
     monkeypatch.delenv("AGENTCC_CONNECTOR_CATALOG_PATH", raising=False)
-    monkeypatch.setenv("AGENTCC_CONNECTORS_RUNTIME_URL", "https://connectors-runtime.internal")
+    monkeypatch.setenv(
+        "AGENTCC_CONNECTORS_RUNTIME_URL", "https://connectors-runtime.internal"
+    )
     monkeypatch.setattr(catalog_svc, "_cache", None)
     monkeypatch.setattr(catalog_svc.mcp_features, "enabled", lambda _name: True)
 
@@ -189,8 +191,14 @@ def test_harbor_add_route_uses_packaged_gz_without_env_override_and_enforces_sel
     ):
         list_resp = ConnectorCatalogListView.as_view()(list_req)
     assert list_resp.status_code == 200
-    payload = list_resp.data.get("result") if isinstance(list_resp.data, dict) and "result" in list_resp.data else list_resp.data
-    assert (payload.get("count") or len(payload.get("apps") or payload.get("results") or [])) > 0
+    payload = (
+        list_resp.data.get("result")
+        if isinstance(list_resp.data, dict) and "result" in list_resp.data
+        else list_resp.data
+    )
+    assert (
+        payload.get("count") or len(payload.get("apps") or payload.get("results") or [])
+    ) > 0
 
     def _post_harbor(harbor_url: str):
         req = APIRequestFactory().post(
@@ -254,7 +262,9 @@ def test_harbor_add_route_uses_packaged_gz_without_env_override_and_enforces_sel
         patch.object(
             catalog_svc.mcp_credentials,
             "store",
-            return_value=SimpleNamespace(id=1, pk=1, name="harbor-registry", label="harbor-key"),
+            return_value=SimpleNamespace(
+                id=1, pk=1, name="harbor-registry", label="harbor-key"
+            ),
         ),
         patch.object(
             catalog_svc,
