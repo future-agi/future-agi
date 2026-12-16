@@ -73,6 +73,7 @@ if TYPE_CHECKING:
     )
     from simulate.services.harness_actor_rules import ActorRecord
     from simulate.services.harness_credential_probes import ProbeResult
+    from simulate.services.harness_sandbox import HarnessSandboxClient
     from simulate.services.harness_scenario_lifecycle import (
         LifecycleView,
         NegativeControl,
@@ -830,7 +831,8 @@ def _usage_limit_response(exc: Exception) -> Response | None:
         return None
     from tfc.utils.general_methods import GeneralMethods
 
-    return GeneralMethods().usage_limit_response(exc.check_result)
+    response: Response = GeneralMethods().usage_limit_response(exc.check_result)
+    return response
 
 
 def request_organization(request):
@@ -2493,7 +2495,7 @@ def credential_probe_results(
             if target_kind == "provider_target":
                 target = probe_provider_target(
                     connector,
-                    config.get(target_field),
+                    str(config.get(target_field) or ""),
                     normalized_secrets,
                 )
             else:
@@ -3508,6 +3510,8 @@ def _rerun_credentials_agent(
         if default is None or not own_credential_set(default):
             return None
         parent_id = environment.agent_version_id
+    if parent_id is None:
+        return None
     parent = (
         AgentVersion.no_workspace_objects.select_related("agent_definition")
         .filter(
@@ -3963,7 +3967,7 @@ class HostedHarnessProvider:
                 suite = connect_target(target, data.get("suite_id"))
                 refuse_pending_connect(target)
             else:
-                suite = visible_suite(organization, data["suite_id"])
+                suite = visible_suite(organization, data["suite_id"], workspace)
             if is_public_benchmark_suite(suite):
                 composition = create_public_benchmark_adaptation(
                     organization,
@@ -4087,7 +4091,7 @@ class HostedHarnessProvider:
                 require_source_scope(request, write=True)
             payload = customization_payload(
                 organization,
-                suite=visible_suite(organization, data["suite_id"]),
+                suite=visible_suite(organization, data["suite_id"], workspace),
                 name=data["name"],
                 change=data["change"],
                 idempotency_key=idempotency_key,
@@ -4260,7 +4264,11 @@ class HostedHarnessProvider:
                 personal_data_mode=data.get("personal_data_mode"),
                 modality=data.get("modality"),
                 template_suite=(
-                    visible_suite(organization, data["template_suite_id"])
+                    visible_suite(
+                        organization,
+                        data["template_suite_id"],
+                        request_workspace(request),
+                    )
                     if data.get("template_suite_id")
                     else None
                 ),
@@ -6342,13 +6350,14 @@ class HostedHarnessProvider:
                     "message": "Hosted rerun could not be scheduled",
                 },
             )
-            TestExecution.no_workspace_objects.filter(
-                id=child.test_execution_id
-            ).update(
-                status=TestExecution.ExecutionStatus.FAILED,
-                completed_at=timezone.now(),
-                error_reason="Hosted rerun could not be scheduled",
-            )
+            if child.test_execution_id is not None:
+                TestExecution.no_workspace_objects.filter(
+                    id=child.test_execution_id
+                ).update(
+                    status=TestExecution.ExecutionStatus.FAILED,
+                    completed_at=timezone.now(),
+                    error_reason="Hosted rerun could not be scheduled",
+                )
             raise
         child.refresh_from_db()
         return serialize_job(child, audience="customer")
@@ -6996,7 +7005,7 @@ class HostedHarnessProvider:
             # Fields set earlier in this batch: an equal value repeats that edit.
             fields_set: set[tuple[str, str]] = set()
             # One change may name many scenarios; each gets its own receipt.
-            spread = []
+            spread: list[dict[str, Any]] = []
             for change in changes:
                 said = change.get("scenarios") or change.get("scenario")
                 # Resolve numbers against stored numbering, not list position.
@@ -7119,10 +7128,10 @@ class HostedHarnessProvider:
                             source_problems,
                         )
 
-                        problems = source_problems(
-                            change.get("value"), require_one=True
-                        )
-                        if problems:
+                        sources = change.get("value")
+                        problems = source_problems(sources, require_one=True)
+                        # No problems means a non-empty list; the check narrows it.
+                        if problems or not isinstance(sources, list):
                             receipts.append(
                                 {
                                     "scenario": name,
@@ -7773,7 +7782,7 @@ class SandboxHarnessProvider:
 
     name = "sandbox"
 
-    def _client(self):
+    def _client(self) -> HarnessSandboxClient:
         from simulate.services.harness_sandbox import HarnessSandboxClient
 
         return HarnessSandboxClient()

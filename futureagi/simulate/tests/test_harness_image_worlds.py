@@ -42,7 +42,7 @@ from simulate.services.harness_image_worlds import (
     validate_release_name,
     validate_runtime,
 )
-from simulate.services.harness_releases import list_releases
+from simulate.services.harness_releases import ANY_WORKSPACE, list_releases
 from simulate.services.hosted_harness import HostedHarnessError
 
 BASE = "/simulate/api/harness-image-worlds"
@@ -885,7 +885,7 @@ class TestHarnessImageWorldAPI:
             environment=release
         ).exists()
 
-        owner_releases = list_releases(organization)
+        owner_releases = list_releases(organization, ANY_WORKSPACE)
         owner_digests = {item["digest"]: item for item in owner_releases}
         assert release_digest in owner_digests
         release_entry = owner_digests[release_digest]
@@ -906,7 +906,7 @@ class TestHarnessImageWorldAPI:
 
         other_org, _other_ws, other_client = _other_org_client()
         try:
-            other_releases = list_releases(other_org)
+            other_releases = list_releases(other_org, ANY_WORKSPACE)
             assert release_digest not in {item["digest"] for item in other_releases}
 
             owner_api = auth_client.get("/simulate/api/harness-releases/")
@@ -1798,7 +1798,9 @@ class TestHarnessImageWorldAPI:
             organization=organization, digest=pub_v2["release_digest"]
         ).exists()
         # list_releases shows v2 as newest under name "billing_world"
-        listed = {item["name"]: item for item in list_releases(organization)}
+        listed = {
+            item["name"]: item for item in list_releases(organization, ANY_WORKSPACE)
+        }
         assert listed["billing_world"]["digest"] == pub_v2["release_digest"]
         assert listed["billing_world"]["container_image"]["image_ref"] == digest_v2
         assert (
@@ -1985,7 +1987,7 @@ class TestHarnessImageWorldAPI:
         )
         assert suite_rel.environment_id == published.release_id
         releases_by_digest = {
-            item["digest"]: item for item in list_releases(organization)
+            item["digest"]: item for item in list_releases(organization, ANY_WORKSPACE)
         }
         assert len(releases_by_digest[published.release_digest]["suites"]) == 1
         assert (
@@ -2929,7 +2931,9 @@ class TestRealALKContainerImageIntegration:
         assert published.suite_digest is None
         assert published.scenario_count == 0
         assert len(uploaded) == 1
-        listed = {item["digest"]: item for item in list_releases(organization)}
+        listed = {
+            item["digest"]: item for item in list_releases(organization, ANY_WORKSPACE)
+        }
         assert published.release_digest in listed
         assert (
             listed[published.release_digest]["container_image"]["image_ref"]
