@@ -192,9 +192,9 @@ describe("a run seeded from a change explanation, in the hub", () => {
     serve({ split: { by: "prompt_version", available: false } });
     renderRun(runOf({ origin }));
     await waitFor(() =>
-      expect(
-        http.get.mock.calls.some(([url]) => url.includes("summary")),
-      ).toBe(true),
+      expect(http.get.mock.calls.some(([url]) => url.includes("summary"))).toBe(
+        true,
+      ),
     );
     expect(screen.queryByRole("region", { name: "Split" })).toBeNull();
   });
@@ -309,9 +309,7 @@ describe("the run's ⋯ menu in the hub", () => {
       "Copy link to this run",
       "Delete",
     ].forEach((name) =>
-      expect(
-        screen.getByRole("menuitem", { name: new RegExp(`^${name}`) }),
-      ).toBeInTheDocument(),
+      expect(screen.getByRole("menuitem", { name })).toBeInTheDocument(),
     );
     fireEvent.click(
       screen.getByRole("menuitem", { name: "Edit as a new question" }),
