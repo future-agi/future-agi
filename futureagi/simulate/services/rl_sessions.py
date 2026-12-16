@@ -26,7 +26,9 @@ and relays each episode call to it with the sandbox's own bearer token.
 from __future__ import annotations
 
 import asyncio
+import base64
 import functools
+import hashlib
 import http.client
 import io
 import json
@@ -35,7 +37,14 @@ import re
 import secrets
 import time
 import uuid
-from collections.abc import AsyncIterator, Callable, Iterable, Iterator, Mapping
+from collections.abc import (
+    AsyncIterator,
+    Callable,
+    Iterable,
+    Iterator,
+    Mapping,
+    Sequence,
+)
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol, runtime_checkable
@@ -48,7 +57,7 @@ from asgiref.sync import sync_to_async
 from django.conf import settings
 from django.core.cache import cache
 from django.db import transaction
-from django.db.models import Case, F, Func, JSONField, Q, Value, When
+from django.db.models import Case, CharField, F, Func, JSONField, Q, Value, When
 from django.db.models.functions import Least
 from django.http import HttpRequest, HttpResponse, StreamingHttpResponse
 from django.http.request import split_domain_port
@@ -295,10 +304,48 @@ def _suite_roster_entries(suite: HarnessSuiteRelease) -> tuple[tuple[str, str], 
     )
 
 
+def _world_runtime_of(suite: Any, environment: Any = None) -> str:
+    """Read ``world_runtime`` from suite or environment manifest without waking deferred fields."""
+    for obj, attr in (
+        (suite, "_suite_world_runtime"),
+        (environment, "_env_world_runtime"),
+    ):
+        if obj is None:
+            continue
+        projected = getattr(obj, attr, None)
+        if isinstance(projected, str) and projected.strip():
+            return projected.strip()
+        deferred = (
+            obj.get_deferred_fields()
+            if hasattr(obj, "get_deferred_fields")
+            else set()
+        )
+        if "manifest" in deferred:
+            continue
+        manifest = getattr(obj, "manifest", None)
+        if isinstance(manifest, Mapping):
+            runtime = manifest.get("world_runtime")
+            if isinstance(runtime, str) and runtime.strip():
+                return runtime.strip()
+    return ""
+
+
 def release_roster(suite: HarnessSuiteRelease) -> dict[str, str]:
     """A ready (system) suite release's own train and test split, the same for every
     organization: the lock's split rule, run once over its scenarios with the release's
     digest as the seed, so it never changes while the release does not."""
+    if _world_runtime_of(suite, getattr(suite, "environment", None)):
+        raw_splits = getattr(suite, "splits", None)
+        if isinstance(raw_splits, Mapping) and raw_splits:
+            bench_splits = {
+                str(key): str(val)
+                for key, val in raw_splits.items()
+                if isinstance(key, str)
+                and key
+                and val in (TaskSplit.TRAIN, TaskSplit.TEST)
+            }
+            if bench_splits:
+                return bench_splits
     entries = _suite_roster_entries(suite)
     if not entries:
         return {}
@@ -309,7 +356,7 @@ def release_roster(suite: HarnessSuiteRelease) -> dict[str, str]:
 class _CorpusRosterProtocol(Protocol):
     """Typed protocol implemented by Track C's lazy CorpusRoster (avoids hasattr duck typing)."""
 
-    def train(self) -> list[str]: ...
+    def train(self) -> Sequence[str]: ...
 
     def blind(self) -> list[str]: ...
 
@@ -321,7 +368,7 @@ class Playable:
     # None for a ready environment trained on straight from the catalogue.
     lock: HarnessLockedVersion | None
     # Scenario key to split: the lock's roster as it locked it, or the release's own.
-    roster: Mapping[str, str]
+    roster: Mapping[str, str] | _CorpusRosterProtocol
     environment_release: Any
     suite_release: Any
     # The scenarios a sandbox of a built lock said it cannot serve, with why; empty until a
@@ -345,16 +392,43 @@ class Playable:
                 name = str(key).strip()
                 if name:
                     unserved.setdefault(name, "excluded_pass_at_k")
+        env_rel, suite_rel = served_releases(lock)
+        world_runtime = _world_runtime_of(suite_rel, env_rel)
+        if not world_runtime and getattr(lock, "ready_release_id", None) is not None:
+            ready_rel = getattr(lock, "ready_release", None)
+            if ready_rel is not None:
+                world_runtime = _world_runtime_of(
+                    ready_rel, getattr(ready_rel, "environment", None)
+                )
         return cls(
             lock,
             locked_version_splits(lock.id).splits,
-            *served_releases(lock),
+            env_rel,
+            suite_rel,
             unserved=unserved,
+            world_runtime=world_runtime,
+            is_bench=bool(world_runtime),
         )
 
     @classmethod
     def of_release(cls, suite: HarnessSuiteRelease) -> Playable:
-        return cls(None, release_roster(suite), suite.environment, suite)
+        from simulate.services import rl_corpora
+
+        if rl_corpora.is_corpus_suite(suite):
+            roster: Mapping[str, str] | _CorpusRosterProtocol = (
+                rl_corpora.roster_for_suite(suite)
+            )
+        else:
+            roster = release_roster(suite)
+        world_runtime = _world_runtime_of(suite, getattr(suite, "environment", None))
+        return cls(
+            None,
+            roster,
+            suite.environment,
+            suite,
+            world_runtime=world_runtime,
+            is_bench=bool(world_runtime),
+        )
 
     @classmethod
     def of_session(cls, session: RlSession) -> Playable:
@@ -432,7 +506,15 @@ class Playable:
         """The lock's label; a ready environment has no lock of the organization's own."""
         return self.lock.label if self.lock is not None else None
 
-    def train_tasks(self) -> list[str]:
+    @property
+    def is_corpus(self) -> bool:
+        return isinstance(self.roster, _CorpusRosterProtocol)
+
+    @property
+    def evaluation_only(self) -> bool:
+        return bool(self.is_corpus and getattr(self.roster, "evaluation_only", False))
+
+    def train_tasks(self) -> Sequence[str]:
         # Sorted, as the sandbox orders a split, so an index means the same task on both sides.
         if isinstance(self.roster, _CorpusRosterProtocol):
             return self.roster.train()
@@ -441,6 +523,17 @@ class Playable:
             for key, split in self.roster.items()
             if split == TaskSplit.TRAIN and key not in self.unserved
         )
+
+    def task_groups(self, split: str = TaskSplit.TRAIN) -> list[dict[str, Any]]:
+        """Public task groups for ``split`` (manifest groups for corpora; single group otherwise)."""
+        if isinstance(self.roster, _CorpusRosterProtocol) and hasattr(
+            self.roster, "groups"
+        ):
+            return list(self.roster.groups(split))
+        count = self.split_counts().get(split, 0)
+        if count <= 0:
+            return []
+        return [{"key": split, "labels": {}, "start": 0, "count": count}]
 
     def test_tasks(self) -> list[str]:
         """Held-out test/blind tasks for this playable (lazy corpus blind set or sorted TEST roster)."""
@@ -573,6 +666,30 @@ def _roster_entries_expr() -> Func:
     )
 
 
+def _suite_source_expr() -> Func:
+    return Func(
+        F("manifest"),
+        template="COALESCE((%(expressions)s) ->> 'source', '')",
+        output_field=CharField(),
+    )
+
+
+def _corpus_meta_expr() -> Func:
+    return Func(
+        F("manifest"),
+        template="(%(expressions)s) -> 'corpus'",
+        output_field=JSONField(),
+    )
+
+
+def _world_runtime_expr(field_name: str) -> Func:
+    return Func(
+        F(field_name),
+        template="COALESCE((%(expressions)s) ->> 'world_runtime', '')",
+        output_field=CharField(),
+    )
+
+
 def ready_suites(
     *,
     environment_name_filter: str | None = None,
@@ -581,7 +698,8 @@ def ready_suites(
 ):
     """The ready (system) suite releases any allowed organization may train on straight from
     the catalogue, newest first: an environment release that stands alone (the sandbox stages
-    one), with a split of at least the lock's minimum test tasks and one train task."""
+    one), with a split of at least the lock's minimum test tasks and one train task (or
+    ``evaluation_only`` for an evaluation-only corpus release)."""
     from simulate.services.harness_versioning.locked_versions import MIN_TEST_TASKS
 
     filters: dict[str, Any] = {
@@ -599,7 +717,13 @@ def ready_suites(
     suites = (
         HarnessSuiteRelease.no_workspace_objects.filter(**filters)
         .select_related("environment")
-        .annotate(_roster_entries=_roster_entries_expr())
+        .annotate(
+            _roster_entries=_roster_entries_expr(),
+            _suite_source=_suite_source_expr(),
+            _corpus_meta=_corpus_meta_expr(),
+            _suite_world_runtime=_world_runtime_expr("manifest"),
+            _env_world_runtime=_world_runtime_expr("environment__manifest"),
+        )
         .defer(
             "manifest",
             "personas",
@@ -612,8 +736,12 @@ def ready_suites(
     for suite in suites:
         if not include_withheld and is_ready_withheld(suite):
             continue
-        splits = list(release_roster(suite).values())
-        if splits.count(TaskSplit.TEST) >= MIN_TEST_TASKS and TaskSplit.TRAIN in splits:
+        playable = Playable.of_release(suite)
+        counts = playable.split_counts()
+        has_train_or_eval_only = (
+            counts.get(TaskSplit.TRAIN, 0) > 0 or playable.evaluation_only
+        )
+        if counts.get(TaskSplit.TEST, 0) >= MIN_TEST_TASKS and has_train_or_eval_only:
             yield suite
 
 
@@ -633,14 +761,15 @@ def is_ready_name(request, env_name: str) -> bool:
 
 def _ready_suite(request, env_name: str):
     """The ready suite release named ``env_name`` (``<environment>@<release>``), or None. A key
-    limited to one of the organization's environments reaches no ready one."""
+    limited to one of the organization's environments reaches no ready one. When
+    ``RL_BYO_CORPORA`` is enabled, also resolves the caller's own acknowledged BYO corpus."""
     if (
         _bound_environment_id(request) is not None
         or READY_NAME_SEPARATOR not in env_name
     ):
         return None
     env_part, suite_part = env_name.split(READY_NAME_SEPARATOR, 1)
-    return next(
+    system_suite = next(
         iter(
             ready_suites(
                 environment_name_filter=env_part,
@@ -649,6 +778,17 @@ def _ready_suite(request, env_name: str):
         ),
         None,
     )
+    if system_suite is not None:
+        return system_suite
+    if getattr(settings, "RL_BYO_CORPORA", False):
+        from simulate.services import rl_corpora
+
+        return rl_corpora.lookup_byo_corpus_suite(
+            request_organization(request),
+            environment_name=env_part,
+            suite_name=suite_part,
+        )
+    return None
 
 
 def list_environments(request) -> list[str]:
@@ -675,11 +815,16 @@ def list_environments(request) -> list[str]:
         name = served_name(lock)
         if name not in own and _listed(lock):
             own.add(name)
-    ready = (
-        set()
-        if _bound_environment_id(request) is not None
-        else {ready_name(suite) for suite in ready_suites()}
-    )
+    ready: set[str] = set()
+    if _bound_environment_id(request) is None:
+        ready = {ready_name(suite) for suite in ready_suites()}
+        if getattr(settings, "RL_BYO_CORPORA", False):
+            from simulate.services import rl_corpora
+
+            ready |= {
+                ready_name(suite)
+                for suite in rl_corpora.byo_corpus_suites(request_organization(request))
+            }
     return sorted(own | ready)
 
 
@@ -834,8 +979,22 @@ def verify_playable_pin(
 ) -> None:
     """Refuse 409 ``lock_mismatch`` when caller-pinned lock id or release digest differs."""
     record = playable.release_record
+    actual_lock_id = playable.lock.id if playable.lock is not None else None
+    if (
+        actual_lock_id is None
+        and lock_id is not None
+        and playable.is_corpus
+        and playable.suite_release is not None
+    ):
+        from simulate.models import HarnessReleaseLock
+
+        actual_lock_id = (
+            HarnessReleaseLock._base_manager.filter(suite=playable.suite_release)
+            .values_list("id", flat=True)
+            .first()
+        )
     _verify_pin_values(
-        actual_lock_id=playable.lock.id if playable.lock is not None else None,
+        actual_lock_id=actual_lock_id,
         env_digest=record["environment"]["digest"],
         suite_digest=record["suite"]["digest"],
         lock_id=lock_id,
@@ -1027,6 +1186,14 @@ def _check_test_create(
     task_spec = body.get("task_spec")
     if task_spec is None or playable.roster.get(str(task_spec)) != TaskSplit.TEST:
         raise _refuse("unknown_task", "Unknown task.", 400)
+    if playable.is_corpus:
+        is_blind = (
+            playable.roster.is_blind(str(task_spec))
+            if hasattr(playable.roster, "is_blind")
+            else str(task_spec) in playable.test_tasks()
+        )
+        if not is_blind:
+            raise _refuse("unknown_task", "Unknown task.", 400)
     if (why := playable.unserved.get(str(task_spec))) is not None:
         raise _refuse(
             "task_unservable",
@@ -1113,12 +1280,20 @@ def open_session_for(
     A blind test evaluation opens its trials' sessions with the key that started it, so the
     sweep's key and unlock checks stop them as they stop a trainer's."""
     from simulate.models import RlTrainingRun
+    from simulate.services import rl_corpora
     from simulate.services.rl_training_runs import (
         join_or_create_training_run,
         resolve_key_workspace,
     )
 
     require_admissions_open()
+    rl_corpora.require_corpus_source(playable.suite_release, organization)
+    if test_evaluation is None and playable.evaluation_only:
+        raise _refuse(
+            "evaluation_only",
+            "This corpus release is evaluation-only and cannot open training sessions.",
+            403,
+        )
     require_chat_environment(playable.lock)
     require_rl_usage(playable.lock, organization.id)
     now = timezone.now()
@@ -2286,8 +2461,8 @@ def sweep_sessions() -> dict[str, int]:
 
 
 def _release_archives(playable: Playable) -> list[tuple[str, bytes]]:
-    """The two sealed releases a session plays, each with the directory it lands in under
-    BUNDLE_ROOT."""
+    """The two sealed releases a session plays, each with the directory (or root archive
+    filename for bench releases) it lands in under BUNDLE_ROOT."""
     from simulate.services.harness_releases import _download
 
     environment, suite = playable.environment_release, playable.suite_release
@@ -2298,6 +2473,11 @@ def _release_archives(playable: Playable) -> list[tuple[str, bytes]]:
             "This lock's releases extend another release, which training can't stage yet.",
             409,
         )
+    if playable.is_bench:
+        return [
+            ("environment_release.tar.gz", _download(environment.object_key)),
+            ("suite_release.tar.gz", _download(suite.object_key)),
+        ]
     return [
         ("environment", _download(environment.object_key)),
         ("suite", _download(suite.object_key)),
@@ -2307,12 +2487,14 @@ def _release_archives(playable: Playable) -> list[tuple[str, bytes]]:
 def _staged_archives(playable: Playable) -> list[tuple[str, str, bytes]]:
     """What the sandbox unpacks to serve a lock, each as (part, directory under BUNDLE_ROOT,
     tar.gz). A built lock's authoring tree is BUNDLE_ROOT itself, and its source archive is
-    rooted at `source/`."""
+    rooted at `source/`. A bench release stages its two archives as root files."""
     built = playable.built_lock
     if built is not None:
         return [(part, "", body) for part, body in rl_built.staged_archives(built)]
     if not playable.servable:
         raise rl_built.not_built()
+    if playable.is_bench:
+        return [(part, "", body) for part, body in _release_archives(playable)]
     return [(part, part, body) for part, body in _release_archives(playable)]
 
 
@@ -2573,6 +2755,13 @@ def _boot(
             else None
         )
         secrets = rl_built.serve_secrets(built_lock) if built_lock is not None else {}
+        from simulate.services import rl_corpora
+
+        corpus_grant_bundle = rl_corpora.read_grant(
+            playable,
+            ttl_seconds=_session_ttl_seconds(),
+            organization=session.organization,
+        )
         token = session.bearer()
         key_run_id = f"rl-session-{session.id}"
         simulator_env = _with_ephemeral_sandbox_key(
@@ -2598,6 +2787,10 @@ def _boot(
                 simulator_env,
                 browser_sites=browser_sites_at_pin(env_payload),
             )
+            if corpus_grant_bundle is not None:
+                allowed_domains = set(allowed_domains) | set(
+                    corpus_grant_bundle["egress_hosts"]
+                )
             _validate_resolved_egress_domains(
                 allowed_domains, max_domains=provider.max_egress_domains
             )
@@ -2725,7 +2918,12 @@ def _boot(
         provider_ref=str(sandbox.id)
     )
     for part, _directory, body in staged:
-        sandbox.fs.upload_file(body, f"/work/rl-{part}.tar.gz")
+        upload_name = (
+            f"/work/rl-{part}"
+            if part.endswith(".tar.gz")
+            else f"/work/rl-{part}.tar.gz"
+        )
+        sandbox.fs.upload_file(body, upload_name)
     sandbox.fs.upload_file(
         json.dumps(simulator_env, sort_keys=True, separators=(",", ":")).encode(),
         _SIMULATOR_SECRETS_PATH,
@@ -2735,9 +2933,15 @@ def _boot(
         sandbox.fs.upload_file(overlay, "/work/alk-src.tar.gz")
     prepared = sandbox.process.exec(
         "".join(
-            f"mkdir -p {BUNDLE_ROOT}/{directory} && "
-            f"tar -xzf /work/rl-{part}.tar.gz -C {BUNDLE_ROOT}/{directory} && "
-            f"rm /work/rl-{part}.tar.gz && "
+            (
+                f"mkdir -p {BUNDLE_ROOT} && "
+                f"mv /work/rl-{part} {BUNDLE_ROOT}/{part} && "
+                f"chmod 0600 {BUNDLE_ROOT}/{part} && "
+                if part.endswith(".tar.gz")
+                else f"mkdir -p {BUNDLE_ROOT}/{directory} && "
+                f"tar -xzf /work/rl-{part}.tar.gz -C {BUNDLE_ROOT}/{directory} && "
+                f"rm /work/rl-{part}.tar.gz && "
+            )
             for part, directory, _body in staged
         )
         + (
@@ -2853,9 +3057,14 @@ def _boot(
         json={
             "environment": name,
             "bundle_root": BUNDLE_ROOT,
-            "roster": dict(playable.roster),
+            "roster": playable.serve_roster(),
             **({"lanes": BUILT_LANES} if built else {}),
             **({"secrets": secrets} if secrets else {}),
+            **(
+                {"corpus": corpus_grant_bundle["grant"]}
+                if corpus_grant_bundle is not None
+                else {}
+            ),
             **cua_serve_fields,
         },
         headers=headers,
@@ -2879,9 +3088,10 @@ def _boot(
 
         # A refusal may quote the request, which carried secret values: redacted whole,
         # before the cut, so no secret's prefix survives it.
-        detail = _redact(
-            served.text, _secret_fragments(one["value"] for one in secrets.values())
-        )
+        redact_inputs: list[str] = [one["value"] for one in secrets.values()]
+        if corpus_grant_bundle is not None:
+            redact_inputs.extend(corpus_grant_bundle["redact_values"])
+        detail = _redact(served.text, _secret_fragments(redact_inputs))
         logger.warning(
             "rl_serve_refused",
             session_id=str(session.id),
@@ -3376,6 +3586,93 @@ def _cut(value: Any, limit: int = _MOVE_TEXT_CHARS) -> Any:
     return text if len(text) <= limit else text[:limit] + "…"
 
 
+_MAX_MEDIA_PER_MOVE = 8
+
+
+def _digest_b64_payload(raw_b64: Any) -> tuple[str, int]:
+    if not isinstance(raw_b64, str) or not raw_b64:
+        return "", 0
+    try:
+        decoded = base64.b64decode(raw_b64, validate=False)
+    except (ValueError, TypeError):
+        return "", 0
+    return hashlib.sha256(decoded).hexdigest(), len(decoded)
+
+
+def _extract_media_digests(
+    blocks: Any, *, max_items: int = _MAX_MEDIA_PER_MOVE
+) -> list[dict[str, Any]]:
+    """Extract digest-only media descriptors (zero base64) from ORS observation blocks."""
+    if not isinstance(blocks, list):
+        return []
+    media: list[dict[str, Any]] = []
+    for block in blocks:
+        if len(media) >= max_items:
+            break
+        if not isinstance(block, Mapping):
+            continue
+        block_type = block.get("type")
+        detail = block.get("detail") if isinstance(block.get("detail"), Mapping) else {}
+        if block_type == "image":
+            mime = str(block.get("mimeType") or block.get("mime_type") or "")
+            sha = detail.get("sha256") or block.get("frame_sha256") or ""
+            size = detail.get("bytes")
+            if not sha or not isinstance(size, int) or isinstance(size, bool):
+                computed_sha, computed_size = _digest_b64_payload(block.get("data"))
+                sha = str(sha or computed_sha)
+                size = (
+                    computed_size
+                    if not isinstance(size, int) or isinstance(size, bool)
+                    else size
+                )
+            media.append(
+                {
+                    "mimeType": mime[:64],
+                    "sha256": str(sha)[:128],
+                    "bytes": max(0, int(size or 0)),
+                }
+            )
+        elif block_type == "text" and isinstance(
+            detail.get("futureagi_audio"), Mapping
+        ):
+            audio = detail["futureagi_audio"]
+            mime = str(audio.get("mimeType") or audio.get("mime_type") or "audio/wav")
+            sha = detail.get("sha256") or audio.get("sha256") or ""
+            size = detail.get("bytes")
+            if not isinstance(size, int) or isinstance(size, bool):
+                size = audio.get("bytes")
+            if not sha or not isinstance(size, int) or isinstance(size, bool):
+                computed_sha, computed_size = _digest_b64_payload(audio.get("data"))
+                sha = str(sha or computed_sha)
+                size = (
+                    computed_size
+                    if not isinstance(size, int) or isinstance(size, bool)
+                    else size
+                )
+            media.append(
+                {
+                    "mimeType": mime[:64],
+                    "sha256": str(sha)[:128],
+                    "bytes": max(0, int(size or 0)),
+                }
+            )
+    return media
+
+
+def _extract_prompt_blocks(body: bytes) -> list[Any]:
+    if not body:
+        return []
+    try:
+        parsed = json.loads(body.decode("utf-8", "replace"))
+    except ValueError:
+        return []
+    if isinstance(parsed, list):
+        return parsed
+    if isinstance(parsed, Mapping) and isinstance(parsed.get("blocks"), list):
+        return parsed["blocks"]
+    return []
+
+
 def _extract_prompt_text(body: bytes) -> str:
     """Extract the customer's opening message from a /prompt response body."""
     if not body:
@@ -3405,15 +3702,35 @@ def _extract_prompt_text(body: bytes) -> str:
 
 
 def record_prompt(session_id, response_body: bytes) -> None:
-    """Store the customer's opening message once per session (capped to _SPEECH_TEXT_CHARS)."""
+    """Store the opening message (and digest-only media metadata) once per session."""
     text = _extract_prompt_text(response_body)
-    if not text:
+    media = _extract_media_digests(_extract_prompt_blocks(response_body))
+    if not text and not media:
         return
     if len(text) > _SPEECH_TEXT_CHARS:
         text = text[:_SPEECH_TEXT_CHARS] + "…"
-    RlSession.no_workspace_objects.filter(id=session_id, first_message="").update(
-        first_message=text
-    )
+    if not media:
+        RlSession.no_workspace_objects.filter(id=session_id, first_message="").update(
+            first_message=text
+        )
+        return
+    with transaction.atomic():
+        session = (
+            RlSession.no_workspace_objects.select_for_update(of=("self",))
+            .filter(id=session_id)
+            .first()
+        )
+        if session is None:
+            return
+        updates: dict[str, Any] = {}
+        if text and not session.first_message:
+            updates["first_message"] = text
+        release = dict(session.release or {})
+        if "prompt_media" not in release:
+            release["prompt_media"] = media
+            updates["release"] = release
+        if updates:
+            RlSession.no_workspace_objects.filter(id=session_id).update(**updates)
 
 
 def _enqueue_episode_log(session_id) -> None:
@@ -3804,8 +4121,15 @@ def record_call(session_id, request_body: bytes, stream: bytes) -> None:
             move["screenshot_digest"] = screenshot_digest.strip()[:128]
         if isinstance(rlds_digest, str) and rlds_digest.strip():
             move["rlds_digest"] = rlds_digest.strip()[:128]
+        move_media = _extract_media_digests(
+            output.get("blocks") if answer.get("ok") else None
+        )
+        if move_media:
+            move["media"] = move_media
         if len(moves) < _MAX_MOVES:
             moves.append(move)
+        else:
+            moves_truncated = True
         fields: dict[str, Any] = {"moves": moves, "moves_truncated": moves_truncated}
         if answer.get("ok") and output.get("finished") and session.finished_at is None:
             metadata = output.get("metadata")
@@ -4079,6 +4403,7 @@ def session_view(session: RlSession) -> dict[str, Any]:
         "grading": grading or None,
         "cancel_reason": session.cancel_reason or None,
         "moves": session.moves or [],
+        "moves_truncated": bool(session.moves_truncated),
         "training_run": (
             session.training_run.name if session.training_run is not None else None
         ),

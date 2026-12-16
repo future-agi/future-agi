@@ -1,7 +1,9 @@
 """
 Store a sealed environment release and a suite proved against it.
 
-Build and seal both with ALK first (the suite with a PostgreSQL proof), for example:
+Build and seal both with ALK first (standard suites with a PostgreSQL proof, bench
+releases declaring ``world_runtime`` with a ``parity_proof`` from an allowlisted engine in
+``BENCHMARK_PROOF_ENGINES``), for example:
     python -m fi.alk.environments.appointment_booking.build --out DIR --postgres-dsn DSN
 
 Usage:
@@ -25,8 +27,13 @@ from django.core.management.base import BaseCommand, CommandError
 from accounts.models import Organization
 from simulate.models import HostedHarnessJob
 from simulate.services.harness_designs import publish_design
-from simulate.services.harness_releases import register_release
+from simulate.services.harness_releases import (
+    BENCHMARK_PROOF_ENGINES,
+    register_release,
+)
 from simulate.services.hosted_harness import HostedHarnessError
+
+__all__ = ["BENCHMARK_PROOF_ENGINES", "Command"]
 
 
 class Command(BaseCommand):
