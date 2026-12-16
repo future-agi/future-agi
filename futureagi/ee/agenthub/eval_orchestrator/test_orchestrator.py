@@ -346,7 +346,8 @@ class TestOrchestratorToolDispatch(unittest.TestCase):
         def _bad_handler(**kwargs):
             raise ValueError("DB is down")
 
-        self.orch._execute_tool.__func__  # ensure it's a bound method
+        # Ensure it's a bound method.
+        self.orch._execute_tool.__func__  # type: ignore[attr-defined]
         original = self.orch._tool_inspect_data
         self.orch._tool_inspect_data = lambda **kw: (_ for _ in ()).throw(
             ValueError("DB is down")
