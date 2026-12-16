@@ -73371,6 +73371,12 @@
                         "in": "query",
                         "required": false,
                         "type": "string"
+                    },
+                    {
+                        "name": "error",
+                        "in": "query",
+                        "required": false,
+                        "type": "string"
                     }
                 ],
                 "responses": {
@@ -73411,6 +73417,12 @@
                     },
                     {
                         "name": "state",
+                        "in": "query",
+                        "required": false,
+                        "type": "string"
+                    },
+                    {
+                        "name": "error",
                         "in": "query",
                         "required": false,
                         "type": "string"

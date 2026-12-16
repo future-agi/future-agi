@@ -39223,6 +39223,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
               type: "string",
             },
           },
+          error: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
         },
         responses: {
           400: {
@@ -39248,6 +39254,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
             },
           },
           state: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+          error: {
             required: false,
             schema: {
               type: "string",

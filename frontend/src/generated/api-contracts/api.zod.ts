@@ -55906,6 +55906,7 @@ export const Saml2AuthAcsCreateBody = zod.object({
 export const Saml2AuthAuthCallbackListQueryParams = zod.object({
   code: zod.string().optional(),
   state: zod.string().optional(),
+  error: zod.string().optional(),
 });
 
 export const Saml2AuthAuthReadParams = zod.object({
@@ -55915,6 +55916,7 @@ export const Saml2AuthAuthReadParams = zod.object({
 export const Saml2AuthAuthReadQueryParams = zod.object({
   code: zod.string().optional(),
   state: zod.string().optional(),
+  error: zod.string().optional(),
 });
 
 export const Saml2AuthCompleteListQueryParams = zod.object({
