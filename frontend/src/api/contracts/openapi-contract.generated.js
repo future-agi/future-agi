@@ -84521,6 +84521,18 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Model map",
           type: "object",
         },
+        managed_models: {
+          title: "Managed models",
+          type: "object",
+        },
+        tools: {
+          title: "Tools",
+          type: "object",
+        },
+        identity: {
+          title: "Identity",
+          type: "object",
+        },
         is_active: {
           title: "Is active",
           type: "boolean",

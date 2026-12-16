@@ -606,9 +606,9 @@ class AgentccOrgConfigSerializer(serializers.ModelSerializer):
         )
         data["guardrails"] = mask_guardrail_config_secrets(normalized_guardrails)
         # The credentials in MCP server URLs and their header values, and those
-        # in the A2A, cache, alerting and audit sections, read as the same
-        # placeholder, after the normalising above; a save that sends it back
-        # keeps the stored value.
+        # in the A2A, cache, alerting, audit, identity, managed models and
+        # tools sections, read as the same placeholder, after the normalising
+        # above; a save that sends it back keeps the stored value.
         data["mcp"] = mask_org_config_secrets("mcp", data["mcp"])
         for section in MASKED_SECTIONS:
             data[section] = mask_org_config_secrets(section, data.get(section))
@@ -664,6 +664,9 @@ class AgentccOrgConfigSerializer(serializers.ModelSerializer):
             "audit",
             "model_database",
             "model_map",
+            "managed_models",
+            "tools",
+            "identity",
             "is_active",
             "created_by",
             "change_description",

@@ -535,6 +535,12 @@ class AgentccOrgConfigViewSet(
                     audit=data.get("audit", {}),
                     model_database=data.get("model_database", {}),
                     model_map=data.get("model_map", {}),
+                    # Not taken from the request: a new version keeps the
+                    # active one's, credentials included, as every other
+                    # config write does.
+                    managed_models=active.managed_models if active else {},
+                    tools=active.tools if active else {},
+                    identity=active.identity if active else {},
                     is_active=True,
                     created_by=request.user,
                     change_description=data.get("change_description", ""),

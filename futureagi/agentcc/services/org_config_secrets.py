@@ -2,10 +2,11 @@
 
 Several sections of an org config hold credentials the gateway needs: A2A
 agent auth, cache backend passwords and keys, alert channel and audit sink
-headers, and credentials written into a URL. ``_COLLECTIONS`` lists, for
-each section, where its entries are, which fields decide where an entry's
-credentials are sent (its targets), and how a saved entry is matched to the
-stored one.
+headers, the identity provider's client secret, managed upstream keys,
+capability tool options, and credentials written into a URL.
+``_COLLECTIONS`` lists, for each section, where its entries are, which
+fields decide where an entry's credentials are sent (its targets), and how
+a saved entry is matched to the stored one.
 
 A read shows each credential as ``ENCRYPTED_SENTINEL``, never any part of it.
 A save that sends the sentinel back keeps the value stored at the same place
@@ -43,7 +44,15 @@ from integrations.services.credentials import CredentialManager
 # The org config sections whose credentials only this module masks, in the
 # order a read masks them. The MCP section, shared with agentcc.mcp_settings,
 # has its own entry points below.
-MASKED_SECTIONS = ("a2a", "cache", "alerting", "audit")
+MASKED_SECTIONS = (
+    "a2a",
+    "cache",
+    "alerting",
+    "audit",
+    "identity",
+    "managed_models",
+    "tools",
+)
 
 # Secret names is_secret_name does not cover, compared with separators and
 # case dropped.
@@ -116,6 +125,8 @@ class _Collection:
 
 _AUTH_TARGETS = (("auth", "type"), ("auth", "header"))
 
+_UPSTREAM_KEY_TARGETS = (("key_hash",), ("keyHash",))
+
 _COLLECTIONS = (
     # auth.token and auth.key are agentcc.mcp_settings's, so they are left
     # as they are here.
@@ -168,6 +179,31 @@ _COLLECTIONS = (
         match="sink",
         targets=(("type",), ("url",), ("path",)),
         defaults={("type",): "stdout"},
+    ),
+    # The client secret is sent to the token endpoint, for the client id.
+    _Collection(
+        "identity",
+        ("idp",),
+        entries=False,
+        targets=(
+            ("issuer",),
+            ("token_endpoint",),
+            ("tokenEndpoint",),
+            ("client_id",),
+            ("clientId",),
+            ("clientID",),
+        ),
+    ),
+    # An upstream key goes to the managed provider its id names; its hash
+    # says which key it is.
+    _Collection("managed_models", ("upstream_keys",), targets=_UPSTREAM_KEY_TARGETS),
+    _Collection("managed_models", ("upstreamKeys",), targets=_UPSTREAM_KEY_TARGETS),
+    # A capability's option credentials go to its providers, or to the one
+    # it pins.
+    _Collection(
+        "tools",
+        ("capabilities",),
+        targets=(("providers",), ("pinned", "provider")),
     ),
 )
 
