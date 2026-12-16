@@ -880,11 +880,12 @@ class ChatSendMessageView(APIView):
                         409, "This chat has already started."
                     )
 
-                if call_execution.test_execution.status not in [
+                run_statuses = [
                     TestExecution.ExecutionStatus.RUNNING,
                     TestExecution.ExecutionStatus.EVALUATING,
                     TestExecution.ExecutionStatus.PENDING,
-                ]:
+                ]
+                if call_execution.test_execution.status not in run_statuses:
                     return self.gm.bad_request(
                         "Test execution is not running, evaluating, or pending so no call to be made"
                     )
@@ -918,6 +919,23 @@ class ChatSendMessageView(APIView):
                 if not is_internal_runner:
                     claim_qs = exclude_platform_owned_calls(claim_qs)
                 claimed = claim_qs.update(**claim)
+                if not claimed and _is_moved_retry_claim(call_execution):
+                    # The chat timeout sweep may have put this stranded claim
+                    # back to its failed start since the read: claim that, only
+                    # while the run is open (its roll-up may have failed it).
+                    run_open = TestExecution.all_objects.filter(
+                        id=OuterRef("test_execution_id"), status__in=run_statuses
+                    )
+                    retry_claim_qs = CallExecution.objects.filter(
+                        Exists(run_open),
+                        id=call_execution.id,
+                        status=CallExecution.CallStatus.FAILED,
+                        started_at__isnull=True,
+                        completed_at__isnull=True,
+                    )
+                    if not is_internal_runner:
+                        retry_claim_qs = exclude_platform_owned_calls(retry_claim_qs)
+                    claimed = retry_claim_qs.update(**claim)
                 if not claimed:
                     if (
                         not is_internal_runner

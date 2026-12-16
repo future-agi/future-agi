@@ -150,6 +150,8 @@ SENSITIVE_KEY_SUBSTRINGS = (
     "x-api-key",
     "access_key",
     "private_key",
+    "vapi_public_key",
+    "public_api_key",
     "csrf",
     # Form fields (SAMLResponse, RelayState) and the ACS view's locals for them.
     "samlresponse",
