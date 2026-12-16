@@ -13,7 +13,6 @@ from simulate.temporal.utils.async_storage import (
     convert_audio_url_to_s3_sync,
     download_audio_from_url_async,
 )
-from tfc.utils.storage_client import storage_endpoint_address
 from tfc.utils.ssrf_guard import BodyTooLarge, SsrfBlocked, SsrfResponse
 from tfc.utils.ssrf_httpx import (
     _async_pinned_addresses,
@@ -22,6 +21,7 @@ from tfc.utils.ssrf_httpx import (
     pinned_async_client,
     pinned_client,
 )
+from tfc.utils.storage_client import storage_endpoint_address
 
 
 class _DummyVoiceEngine(VoiceServiceBlueprint):
