@@ -299,3 +299,33 @@ func TestParseDeprecationsRefusesBadEntries(t *testing.T) {
 		}
 	}
 }
+
+func TestShutdownOpenAIRetiredTextModels(t *testing.T) {
+	cal := loadCalendar(t)
+	after := day("2026-12-16T00:00:00Z")
+	before := day("2026-12-10T23:59:59Z")
+
+	for _, tc := range []struct{ model, replacement string }{
+		{"gpt-5", "gpt-5.4"},
+		{"gpt-5-2025-08-07", "gpt-5.4"},
+		{"gpt-5-mini", "gpt-5.4-mini"},
+		{"gpt-5-nano", "gpt-5.4-nano"},
+		{"gpt-5-pro", "gpt-5.4-pro"},
+		{"o3", "gpt-5.4"},
+		{"o3-2025-04-16", "gpt-5.4"},
+		{"o3-pro", "gpt-5.4-pro"},
+	} {
+		if _, gone := cal.ShutDown("openai", tc.model, before); gone {
+			t.Errorf("%s refused on %s before 2026-12-11", tc.model, before.Format(time.DateOnly))
+		}
+		d, gone := cal.ShutDown("openai", tc.model, after)
+		if !gone || d.ShutdownDate != "2026-12-11" || d.Replacement != tc.replacement {
+			t.Errorf("ShutDown(openai, %s, %s) = (%+v, %t), want 2026-12-11 -> %s", tc.model, after.Format(time.DateOnly), d, gone, tc.replacement)
+		}
+	}
+	for _, current := range []string{"gpt-5.4", "gpt-5.4-mini", "gpt-5.4-pro"} {
+		if d, gone := cal.ShutDown("openai", current, after); gone {
+			t.Errorf("%s unexpectedly refused: %+v", current, d)
+		}
+	}
+}

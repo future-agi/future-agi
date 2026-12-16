@@ -1457,8 +1457,6 @@ func (s *Server) closeSteps() []closeStep {
 	}
 }
 
-
-
 // Health/ready handlers.
 
 func (s *Server) healthHandler(w http.ResponseWriter, r *http.Request) {
