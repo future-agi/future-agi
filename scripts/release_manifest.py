@@ -83,6 +83,7 @@ def _bundle_state(bnd: Path, ref: str, rdir: Path | None) -> tuple[str, str, str
     if ref not in heads:
         raise ManifestError(f"ref {ref!r} missing from {bnd}")
     commit, abs_b = _hex(heads[ref], _H40, ref), bnd.resolve()
+    prereqs: list[str] = []
     with tempfile.TemporaryDirectory() as tmp:
         bare = Path(tmp) / "v.git"
         _git(["init", "--bare", "--quiet", str(bare)])
@@ -111,6 +112,16 @@ def _bundle_state(bnd: Path, ref: str, rdir: Path | None) -> tuple[str, str, str
                 bare,
             )
             _git(["bundle", "verify", str(abs_b)], bare)
+            present = subprocess.run(
+                ["git", "-C", str(bare), "cat-file", "-e", commit],
+                capture_output=True,
+                check=False,
+                env={**os.environ, "LC_ALL": "C"},
+            )
+            if present.returncode == 0:
+                raise ManifestError(
+                    f"bundle head {commit} present in prerequisites"
+                ) from None
         _git(["bundle", "unbundle", str(abs_b)], bare)
         _git(
             [
@@ -126,6 +137,31 @@ def _bundle_state(bnd: Path, ref: str, rdir: Path | None) -> tuple[str, str, str
         fetched = _git(["rev-parse", "--verify", "refs/verify/head"], bare)
         if fetched != commit:
             raise ManifestError(f"bundle head {fetched} != {commit}")
+        head_commit = _git(["rev-parse", "--verify", "refs/verify/head^{commit}"], bare)
+        for prereq in prereqs:
+            prereq_commit = _git(
+                ["rev-parse", "--verify", f"{prereq}^{{commit}}"], bare
+            )
+            if prereq == commit or prereq_commit == head_commit:
+                raise ManifestError(f"prerequisite {prereq} matches bundle head")
+            anc = subprocess.run(
+                [
+                    "git",
+                    "-C",
+                    str(bare),
+                    "merge-base",
+                    "--is-ancestor",
+                    prereq_commit,
+                    head_commit,
+                ],
+                capture_output=True,
+                check=False,
+                env={**os.environ, "LC_ALL": "C"},
+            )
+            if anc.returncode:
+                raise ManifestError(
+                    f"prerequisite {prereq} is not a strict ancestor of {head_commit}"
+                )
         tree = _git(["rev-parse", "--verify", "refs/verify/head^{tree}"], bare)
     return sha, commit, _hex(tree, _H40, ref)
 

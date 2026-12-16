@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zlib
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().with_name("release_manifest.py")
@@ -47,6 +48,72 @@ def _flip_pack_byte(bnd: Path) -> None:
     idx = raw.index(b"PACK") + 14
     raw[idx] ^= 0xFF
     bnd.write_bytes(raw)
+
+
+def _pack_bytes(objects: list[tuple[int, bytes]]) -> bytes:
+    body = bytearray(b"PACK" + struct.pack(">II", 2, len(objects)))
+    for obj_type, payload in objects:
+        sz = len(payload)
+        b0 = (obj_type << 4) | (sz & 0x0F)
+        rem = sz >> 4
+        if rem:
+            b0 |= 0x80
+            body.append(b0)
+            while rem > 0x7F:
+                body.append((rem & 0x7F) | 0x80)
+                rem >>= 7
+            body.append(rem)
+        else:
+            body.append(b0)
+        body.extend(zlib.compress(payload))
+    return bytes(body) + hashlib.sha1(body).digest()
+
+
+def _bundle_header(prereqs: list[str], tip: str, ref: str = "refs/heads/main") -> bytes:
+    lines = ["# v2 git bundle"]
+    lines.extend(f"-{oid} prereq" for oid in prereqs)
+    lines.append(f"{tip} {ref}")
+    return ("\n".join(lines) + "\n\n").encode("ascii")
+
+
+def _assert_rejected_bundle(
+    tc: unittest.TestCase,
+    b: Path,
+    repo: Path,
+    head: str,
+    tree: str,
+    bad_bnd: Path,
+    label: str,
+) -> None:
+    gen = _cli(
+        "--entry",
+        f"repo=r,repo_dir={repo},ref=refs/heads/main,bundle={bad_bnd}",
+    )
+    tc.assertNotEqual(gen.returncode, 0, f"generate accepted {label}")
+
+    m_bad = {
+        "schema_version": 1,
+        "release": None,
+        "generated_at": "2026-01-01T00:00:00Z",
+        "repos": [
+            {
+                "repo": "r",
+                "ref": "refs/heads/main",
+                "repo_dir": str(repo),
+                "commit": head,
+                "tree": tree,
+                "bundle": str(bad_bnd),
+                "bundle_sha256": hashlib.sha256(bad_bnd.read_bytes()).hexdigest(),
+                "public_tag": None,
+                "public_tag_tree": None,
+                "public_tag_status": "pending",
+            }
+        ],
+    }
+    mp_bad = b / f"bad_{label}.json"
+    mp_bad.write_text(json.dumps(m_bad), encoding="utf-8")
+    ver = _cli("--verify", str(mp_bad))
+    tc.assertNotEqual(ver.returncode, 0, f"verify accepted {label}")
 
 
 class ReleaseManifestTests(unittest.TestCase):
@@ -202,8 +269,6 @@ class ReleaseManifestTests(unittest.TestCase):
     def test_incomplete_incremental_bundle_rejected_with_repo_dir(
         self,
     ) -> None:
-        import zlib
-
         with tempfile.TemporaryDirectory() as tmp:
             b = Path(tmp)
             repo = b / "r"
@@ -217,24 +282,6 @@ class ReleaseManifestTests(unittest.TestCase):
             _git(repo, "bundle", "create", str(real_inc), "base..refs/heads/main")
             raw = real_inc.read_bytes()
             hdr = raw[: raw.index(b"\n\n") + 2]
-
-            def _pack_bytes(objects: list[tuple[int, bytes]]) -> bytes:
-                body = bytearray(b"PACK" + struct.pack(">II", 2, len(objects)))
-                for obj_type, payload in objects:
-                    sz = len(payload)
-                    b0 = (obj_type << 4) | (sz & 0x0F)
-                    rem = sz >> 4
-                    if rem:
-                        b0 |= 0x80
-                        body.append(b0)
-                        while rem > 0x7F:
-                            body.append((rem & 0x7F) | 0x80)
-                            rem >>= 7
-                        body.append(rem)
-                    else:
-                        body.append(b0)
-                    body.extend(zlib.compress(payload))
-                return bytes(body) + hashlib.sha1(body).digest()
 
             # 1) Empty-pack incremental bundle (0 objects)
             empty_inc = b / "empty_inc.bundle"
@@ -266,42 +313,51 @@ class ReleaseManifestTests(unittest.TestCase):
             )
             self.assertEqual(_cli("--verify", str(valid_m)).returncode, 0)
 
-            for idx, bad_bnd in enumerate((empty_inc, commit_only_inc, blob_only_inc)):
-                gen = _cli(
-                    "--entry",
-                    f"repo=r,repo_dir={repo},ref=refs/heads/main,bundle={bad_bnd}",
-                )
-                self.assertNotEqual(
-                    gen.returncode, 0, f"generate accepted {bad_bnd.name}"
+            for bad_bnd in (empty_inc, commit_only_inc, blob_only_inc):
+                _assert_rejected_bundle(
+                    self, b, repo, head, tree, bad_bnd, bad_bnd.stem
                 )
 
-                m_bad = {
-                    "schema_version": 1,
-                    "release": None,
-                    "generated_at": "2026-01-01T00:00:00Z",
-                    "repos": [
-                        {
-                            "repo": "r",
-                            "ref": "refs/heads/main",
-                            "repo_dir": str(repo),
-                            "commit": head,
-                            "tree": tree,
-                            "bundle": str(bad_bnd),
-                            "bundle_sha256": hashlib.sha256(
-                                bad_bnd.read_bytes()
-                            ).hexdigest(),
-                            "public_tag": None,
-                            "public_tag_tree": None,
-                            "public_tag_status": "pending",
-                        }
-                    ],
-                }
-                mp_bad = b / f"bad_{idx}.json"
-                mp_bad.write_text(json.dumps(m_bad), encoding="utf-8")
-                ver = _cli("--verify", str(mp_bad))
-                self.assertNotEqual(
-                    ver.returncode, 0, f"verify accepted {bad_bnd.name}"
-                )
+    def test_non_ancestor_prerequisite_attacks_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            b = Path(tmp)
+            repo = b / "r"
+            base, _ = _init(repo, "a.py", "a = 1\n", tag="base")
+            (repo / "a.py").write_text("a = 2\n", encoding="utf-8")
+            _git(repo, "commit", "-am", "tip")
+            tip = _git(repo, "rev-parse", "HEAD")
+            tree = _git(repo, "rev-parse", "HEAD^{tree}")
+
+            # Descendant branch whose tip reaches `tip`
+            _git(repo, "checkout", "-b", "desc")
+            (repo / "a.py").write_text("a = 3\n", encoding="utf-8")
+            _git(repo, "commit", "-am", "descendant")
+            desc = _git(repo, "rev-parse", "HEAD")
+
+            # Same-tree non-ancestor commit branched off `base`
+            same_tree = _git(
+                repo, "commit-tree", f"{tip}^{{tree}}", "-p", base, "-m", "sibling"
+            )
+            _git(repo, "update-ref", "refs/heads/sibling", same_tree)
+            _git(repo, "checkout", "main")
+
+            commit_raw = subprocess.run(
+                ["git", "-C", str(repo), "cat-file", "commit", tip],
+                capture_output=True,
+                check=True,
+            ).stdout
+            attacks = {
+                "tip_empty": _bundle_header([tip], tip) + _pack_bytes([]),
+                "desc_empty": _bundle_header([desc], tip) + _pack_bytes([]),
+                "tip_blob": _bundle_header([tip], tip)
+                + _pack_bytes([(3, b"unrelated\n")]),
+                "same_tree_sibling": _bundle_header([same_tree], tip)
+                + _pack_bytes([(1, commit_raw)]),
+            }
+            for name, payload in attacks.items():
+                bnd = b / f"{name}.bundle"
+                bnd.write_bytes(payload)
+                _assert_rejected_bundle(self, b, repo, tip, tree, bnd, name)
 
 
 if __name__ == "__main__":
