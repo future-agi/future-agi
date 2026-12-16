@@ -619,11 +619,8 @@ def scenario_lifecycle(
 
     if suite_version is None or environment_version is None:
         return {}
-    contents = {
-        key: content
-        for key, _, content in suite_cases(suite_version)
-        if keys is None or key in keys
-    }
+    # Only the asked-for cases are read: one case's lifecycle never loads the whole suite.
+    contents = {key: content for key, _, content in suite_cases(suite_version, keys)}
     proofs, proved_with, proved_by = (
         HarnessSuiteValidation.no_workspace_objects.filter(
             suite_version=suite_version, environment_version=environment_version
@@ -691,9 +688,19 @@ def scenario_lifecycle(
         else {}
     )
     unread: set[str] = set()
-    changed = changed_refs(environment_version, contents, unread=unread)
-    current_rules = rules_of(environment_version.documents or {})
+    # Read once and handed to changed_refs, which would otherwise read the same parent again.
     parent_documents = parent_version_documents(environment_version)
+    changed = (
+        changed_refs(
+            environment_version,
+            contents,
+            parent_documents=parent_documents,
+            unread=unread,
+        )
+        if parent_documents is not None
+        else {}
+    )
+    current_rules = rules_of(environment_version.documents or {})
     proofs_lost = _proofs_unread(
         environment, suite_version, environment_version, agent, contents
     )

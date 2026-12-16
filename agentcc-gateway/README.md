@@ -816,6 +816,22 @@ A cache hit is not charged and has no `x-agentcc-cost` header (it is absent, not
 
 Set per gateway: the default TTL and the maximum entries of the exact tier, and the semantic tier's similarity threshold and vector dimensions.
 
+#### Edge caching and edge workers
+
+CDN edge caching is enabled when both `cache.edge.enabled: true` is configured on the gateway and per-organization caching (`cache.enabled: true`) is active for the caller's organization. When eligible, non-streaming synchronous responses emit `Cache-Control: public, max-age=<ttl>`, `Vary: Authorization, x-api-key, x-goog-api-key`, and a derived `ETag`.
+
+Operators using the built-in edge worker script (`GET /-/admin/edge/config`) deploy a worker that:
+
+- keys cached entries by HTTP method, path, query string, caller credential headers (`Authorization`, `x-api-key`, `x-goog-api-key`), `x-agentcc-cache-namespace`, `x-agentcc-metadata`, `x-agentcc-provider-lock`, `x-guardrail-policy`, `x-agentcc-async`, `anthropic-version`, `x-agentcc-provider-key`, and request body;
+- attaches `x-agentcc-edge-worker-version: 2` to upstream requests;
+- revalidates cached entries against the gateway with `If-None-Match` and serves an edge hit only after the gateway answers `304 Not Modified` with a matching `ETag`;
+- stores only `200` responses the gateway marks `Cache-Control: public` with an `ETag` and that the gateway's response cache handled (`x-agentcc-cache` is `miss`, `hit_exact` or `hit_semantic`);
+- leaves asynchronous (`x-agentcc-async: true`) and streaming requests out of edge caching, omits edge cache headers on error responses, and uses current revalidation response headers rather than replaying prior miss cost or rate-limit values.
+
+Conditional `304 Not Modified` revalidation is supported on non-streaming synchronous requests to `POST /v1/chat/completions`, `POST /v1/completions` (a native request that sets `echo` or `best_of` bypasses the cache), translated `POST /v1/messages`, and translated `POST /v1beta/models/{model}:generateContent` and `POST /v1beta/models/{provider}/{model}:generateContent`.
+
+**Upgrading deployed edge workers:** after upgrading the gateway, regenerate the edge worker script via `GET /-/admin/edge/config` and redeploy it. Requests arriving without the current `x-agentcc-edge-worker-version` header are served as regular responses rather than edge revalidations.
+
 ### 🧩 Internal packages
 
 Each is its own Go package under [`internal/`](./internal/).

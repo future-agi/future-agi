@@ -21,6 +21,24 @@ func mutatesInput(g Guardrail) bool {
 	return ok && m.MutatesInput()
 }
 
+func willMutateInput(g Guardrail, action Action) bool {
+	m, ok := g.(InputRemediator)
+	if !ok {
+		return false
+	}
+	return m.MutatesInput() || action == ActionRedact
+}
+
+// A configured remediator always publishes a completed rewrite. The threshold
+// still controls the rule outcome and rewrites requested only by ActionRedact.
+func shouldPublishRewrite(g Guardrail, cr *CheckResult, applyThreshold bool, threshold float64) bool {
+	if cr == nil || cr.Err != nil {
+		return false
+	}
+	m, ok := g.(InputRemediator)
+	return ok && (m.MutatesInput() || !applyThreshold || shouldTrigger(cr, threshold))
+}
+
 // remediatorFailureBlocks reports whether a failed content-rewriting check must
 // block dispatch under fail-closed policy regardless of its configured match action.
 func remediatorFailureBlocks(g Guardrail, cr *CheckResult) bool {
@@ -32,6 +50,9 @@ func remediatorFailureBlocks(g Guardrail, cr *CheckResult) bool {
 // a timed-out checker can outlive the pooled request context. The models' JSON
 // codecs preserve provider extras and non-function tools.
 func cloneCheckInput(input *CheckInput) (*CheckInput, error) {
+	if input == nil {
+		return &CheckInput{}, nil
+	}
 	data, err := json.Marshal(input)
 	if err != nil {
 		return nil, fmt.Errorf("snapshot guardrail input: %w", err)
@@ -40,17 +61,37 @@ func cloneCheckInput(input *CheckInput) (*CheckInput, error) {
 	if err := json.Unmarshal(data, &owned); err != nil {
 		return nil, fmt.Errorf("snapshot guardrail input: %w", err)
 	}
+	owned.Action = input.Action
+	owned.InspectionOnly = input.InspectionOnly
 	return &owned, nil
 }
 
 func (p *GuardrailPlugin) runOrgCheck(ctx context.Context, g Guardrail, input *CheckInput, timeout time.Duration, failOpen bool) *CheckResult {
+	var action Action
+	if input != nil {
+		action = input.Action
+	}
+	return p.runOrgCheckWithPolicy(ctx, g, input, action, false, 0, timeout, failOpen)
+}
+
+func (p *GuardrailPlugin) runOrgCheckForRule(ctx context.Context, c orgCheck, input *CheckInput, timeout time.Duration, failOpen bool) *CheckResult {
+	threshold := 0.0
+	if c.check != nil {
+		threshold = c.check.ConfidenceThreshold
+	}
+	return p.runOrgCheckWithPolicy(ctx, c.g, input, orgCheckAction(c.check, c.g), true, threshold, timeout, failOpen)
+}
+
+func (p *GuardrailPlugin) runOrgCheckWithPolicy(ctx context.Context, g Guardrail, input *CheckInput, action Action, applyThreshold bool, threshold float64, timeout time.Duration, failOpen bool) *CheckResult {
 	owned, err := cloneCheckInput(input)
 	if err != nil {
 		// No check ran. Apply the same explicit failure policy and record it.
 		return &CheckResult{Err: err, FailureAdmitted: failOpen, Message: "guardrail_unavailable: could not snapshot guardrail input"}
 	}
+	owned.Action = action
 	var beforeRequest, beforeResponse []byte
-	if mutatesInput(g) {
+	mutates := willMutateInput(g, action)
+	if mutates {
 		if owned.Request != nil {
 			beforeRequest, _ = json.Marshal(owned.Request.Messages)
 		}
@@ -59,7 +100,7 @@ func (p *GuardrailPlugin) runOrgCheck(ctx context.Context, g Guardrail, input *C
 		}
 	}
 	cr := p.runGuardrailSafe(ctx, g, owned, timeout, failOpen)
-	if mutatesInput(g) && cr != nil && cr.Err == nil {
+	if mutates && shouldPublishRewrite(g, cr, applyThreshold, threshold) {
 		// Only wire-backed content is remediated. Projections still report the
 		// attempted rewrite, but subsequent checks must see the original bytes.
 		if input.Request != nil && owned.Request != nil {
