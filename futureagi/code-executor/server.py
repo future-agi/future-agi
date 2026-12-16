@@ -43,6 +43,7 @@ import ctypes
 import hmac
 import json
 import os
+import selectors
 import shutil
 import signal
 import subprocess
@@ -359,25 +360,23 @@ def _execute_python_nsjail(code: str, input_data: dict, timeout: int) -> dict:
                 [PYTHON_PATH, "-I", _write_script(run_dir, "eval.py", script)],
             )
 
-            result = subprocess.run(
+            stdout, stderr, returncode, overflowed = _run_nsjail_bounded(
                 cmd,
-                capture_output=True,
-                text=True,
                 timeout=timeout + 5,  # nsjail has its own timeout
             )
 
-        stdout = result.stdout.strip()
-        if not stdout:
-            stderr = result.stderr.strip()[:500]
+        if overflowed:
             return {
                 "status": "error",
-                "data": f"No output. Exit code: {result.returncode}. {stderr}",
+                "data": f"Output too large (exceeded {MAX_OUTPUT_BYTES} bytes)",
             }
 
-        if len(stdout) > MAX_OUTPUT_BYTES:
+        stdout = stdout.strip()
+        if not stdout:
+            stderr = stderr.strip()[:500]
             return {
                 "status": "error",
-                "data": f"Output too large ({len(stdout)} bytes)",
+                "data": f"No output. Exit code: {returncode}. {stderr}",
             }
 
         try:
@@ -397,6 +396,86 @@ def _kill_session(pid: int) -> None:
         os.killpg(pid, signal.SIGKILL)
     except (ProcessLookupError, PermissionError):
         pass
+
+
+def _run_nsjail_bounded(
+    cmd: list,
+    timeout: int,
+    *,
+    cwd: str | None = None,
+    max_output_bytes: int | None = None,
+) -> tuple[str, str, int, bool]:
+    """Run ``cmd`` draining stdout and stderr under one combined byte budget.
+
+    Stops reading and terminates and reaps the child's process group as soon as
+    ``len(stdout) + len(stderr)`` exceeds ``max_output_bytes`` (defaulting to
+    ``MAX_OUTPUT_BYTES``), or when ``timeout`` expires, so a noisy child cannot
+    exhaust worker memory before collection completes.
+    """
+    budget = MAX_OUTPUT_BYTES if max_output_bytes is None else max_output_bytes
+    proc = subprocess.Popen(
+        cmd,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        cwd=cwd,
+        close_fds=True,
+        start_new_session=True,
+    )
+    assert proc.stdout is not None and proc.stderr is not None
+
+    selector = selectors.DefaultSelector()
+    selector.register(proc.stdout, selectors.EVENT_READ, "stdout")
+    selector.register(proc.stderr, selectors.EVENT_READ, "stderr")
+
+    stdout_chunks: list[bytes] = []
+    stderr_chunks: list[bytes] = []
+    total_bytes = 0
+    overflowed = False
+    deadline = time.monotonic() + timeout
+
+    try:
+        while selector.get_map() and not overflowed:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise subprocess.TimeoutExpired(cmd=cmd, timeout=timeout)
+            events = selector.select(timeout=remaining)
+            if not events:
+                raise subprocess.TimeoutExpired(cmd=cmd, timeout=timeout)
+            for key, _ in events:
+                read_size = min(65536, budget - total_bytes + 1)
+                try:
+                    chunk = os.read(key.fd, read_size)
+                except InterruptedError:
+                    continue
+                if not chunk:
+                    selector.unregister(key.fileobj)
+                    stream = proc.stdout if key.data == "stdout" else proc.stderr
+                    stream.close()
+                    continue
+                total_bytes += len(chunk)
+                if total_bytes > budget:
+                    overflowed = True
+                    break
+                if key.data == "stdout":
+                    stdout_chunks.append(chunk)
+                else:
+                    stderr_chunks.append(chunk)
+
+        if not overflowed:
+            remaining = max(0.0, deadline - time.monotonic())
+            proc.wait(timeout=remaining)
+    finally:
+        selector.close()
+        for stream in (proc.stdout, proc.stderr):
+            if not stream.closed:
+                stream.close()
+        _kill_session(proc.pid)
+        proc.wait()
+
+    stdout = b"".join(stdout_chunks).decode("utf-8", errors="replace")
+    stderr = b"".join(stderr_chunks).decode("utf-8", errors="replace")
+    return stdout, stderr, proc.returncode, overflowed
 
 
 def _read_capped(stream, limit: int) -> str:
@@ -528,20 +607,24 @@ def _execute_javascript(code: str, input_data: dict, timeout: int) -> dict:
                 ],
             )
 
-            result = subprocess.run(
+            stdout, stderr, returncode, overflowed = _run_nsjail_bounded(
                 cmd,
-                capture_output=True,
-                text=True,
                 timeout=timeout + 5,
                 cwd="/tmp",
             )
 
-        stdout = result.stdout.strip()
-        if not stdout:
-            stderr = result.stderr.strip()[:500]
+        if overflowed:
             return {
                 "status": "error",
-                "data": f"No output. Exit: {result.returncode}. {stderr}",
+                "data": f"Output too large (exceeded {MAX_OUTPUT_BYTES} bytes)",
+            }
+
+        stdout = stdout.strip()
+        if not stdout:
+            stderr = stderr.strip()[:500]
+            return {
+                "status": "error",
+                "data": f"No output. Exit: {returncode}. {stderr}",
             }
 
         try:

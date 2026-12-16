@@ -675,6 +675,21 @@ class InviteCreateAPIView(APIView):
             # one consistent decision under the lock.
             lock_account_and_membership(organization, recipient)
 
+        # A legacy-only active account (active user on this organization's FK
+        # with no OrganizationMembership row yet) must not have its pending
+        # invite overwritten or an inactive membership row written by an actor
+        # below org Admin.
+        if (
+            below_admin
+            and not new_account
+            and recipient.is_active
+            and recipient.organization_id == organization.pk
+            and not OrganizationMembership.all_objects.filter(
+                user=recipient, organization=organization
+            ).exists()
+        ):
+            raise InviteGrantRefused
+
         existing_offer = (
             offer_lookup.filter(target_email=target_email).first()
             or offer_lookup.first()
