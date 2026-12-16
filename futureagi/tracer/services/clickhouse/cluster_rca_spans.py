@@ -435,6 +435,28 @@ def _rca_dev_text_preds(include_traj: bool) -> tuple[str, str]:
     )
 
 
+@overload
+def _execute_guarded_read(
+    query: str,
+    params: dict,
+    *,
+    surface: str,
+    none_on_error: Literal[False] = False,
+    server_execution_cap_ms: int | None = _READ_EXECUTION_CAP_MS,
+) -> list: ...
+
+
+@overload
+def _execute_guarded_read(
+    query: str,
+    params: dict,
+    *,
+    surface: str,
+    none_on_error: Literal[True],
+    server_execution_cap_ms: int | None = _READ_EXECUTION_CAP_MS,
+) -> list | None: ...
+
+
 def _execute_guarded_read(
     query: str,
     params: dict,
