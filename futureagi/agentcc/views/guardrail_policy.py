@@ -21,6 +21,7 @@ from agentcc.serializers.org_config import (
 from agentcc.services.config_push import (
     GATEWAY_SYNC_WARNING,
     OrgConfigRejected,
+    lock_org_payload,
     push_org_config,
     validate_org_config,
 )
@@ -72,6 +73,7 @@ class AgentccGuardrailPolicyViewSet(
 
     def _save_and_push(self, org, save, old_scope=None, new_scope=None, instance=None):
         with transaction.atomic():
+            lock_org_payload(org)
             before = None
             if instance is not None:
                 # Lock the row before the config, as org-config saves do, and
