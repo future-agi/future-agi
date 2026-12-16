@@ -53,10 +53,10 @@ test(
       id: 'SIM-E2E-070',
       area: 'simulate',
       userGoal:
-        'A workspace admin caps simulation runs at 130 credits in Billing › Advanced limits, sees the Stop at default and cap enforcement in the Run dialog without a cost estimate, starts a capped run at 100 credits, and inspects a stopped run\'s header cost, Cost drawer (including late usage), Stopped at limit banner, and Not started calls',
+        'A workspace admin caps simulation runs at 130 credits in Usage & Billing, sees the Stop at default and cap enforcement in the Run dialog without a cost estimate, starts a capped run at 100 credits, and inspects a stopped run\'s header cost, Cost drawer (including late usage), Stopped at limit banner, and Not started calls',
       steps: [
         'seed a new environment with 2 scenarios (no prior runs) and a second environment with 6 scenarios, 2 finalized basis runs (90 and 150 credits), and 1 stopped-at-limit run (124 credits final with +4 late-usage adjustment and 2 usage_exhausted calls)',
-        'open Settings -> Billing › Advanced limits, set Max credits per run to 130, and save',
+        'open Settings -> Usage & Billing, set Max credits per run to 130, and save',
         'open the new environment, open Run simulation -> Run here, and verify Stop at prefills 130 (max 130) with no cost estimate shown',
         'open the history environment, open Run simulation -> Run here, test entering 200 credits (above the 130 workspace cap), then lower to 100 credits and start the run',
         'open the seeded stopped-at-limit run, read the header cost, open the Cost drawer, inspect By action, Adjustments (late usage), Not in the total, and Not counted toward the limit, close the drawer, inspect the Stopped at limit banner and its raise-limit validation, and inspect the results table for Not started calls',
@@ -66,7 +66,7 @@ test(
         'POST /simulate/api/harness-environments/<id>/run/ sends max_credits: 100, answers 202, and persists max_credits = 100 on simulate_hosted_harness_job',
       ],
       browserChecks: [
-        'Billing › Advanced limits renders the Simulation limits card and saves Max credits per run = 130',
+        'Usage & Billing renders the Simulation limits card and saves Max credits per run = 130',
         'the new environment\'s Run dialog omits any cost estimate/unavailable reason and prefills Stop at with 130 (max 130)',
         'the history environment\'s Run dialog omits any cost estimate, reads "Covers ~5 of 6 calls" at 130, refuses 200 with "Cannot exceed the workspace maximum of 130 credits per run." while disabling Run, and reads "Covers ~4 of 6 calls" at 100',
         'the stopped run header reads "124 credits · final", the Cost drawer shows Simulation (96), Evaluating (28), Finalized (120), Adjusted · late usage (+4), Not started (2 calls · limit reached · not charged), and Not counted toward the limit',
@@ -95,13 +95,8 @@ test(
       body: JSON.stringify({ envNoHistory, envWithHistory, seededRuns }),
     });
 
-    await test.step('set Max credits per run = 130 in Settings -> Billing › Advanced limits', async () => {
-      await page.goto('/dashboard/settings/billing', { waitUntil: 'domcontentloaded' });
-      const advancedToggle = page.getByTestId('advanced-limits-toggle');
-      await expect(advancedToggle).toBeVisible({ timeout: UI_READY });
-      if ((await advancedToggle.getAttribute('aria-expanded')) !== 'true') {
-        await advancedToggle.click();
-      }
+    await test.step('set Max credits per run = 130 in Settings -> Usage & Billing', async () => {
+      await page.goto('/dashboard/settings/usage-summary');
       const card = page.getByTestId('simulation-run-limit-card');
       await expect(card).toBeVisible({ timeout: UI_READY });
       await expect(card.getByText('Simulation limits', { exact: true })).toBeVisible();

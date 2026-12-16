@@ -55,6 +55,7 @@ vi.mock("src/hooks/useErrorLocalization", () => ({
   useErrorLocalizationAvailable: () => false,
 }));
 vi.mock("src/sections/evals/hooks/useEvalDetail", () => ({
+  usePublishEvalById: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useEvalDetail: () => ({ data: mocks.detail, isLoading: false }),
   useUpdateEval: () => mocks.update,
   useDuplicateEval: () => ({}),

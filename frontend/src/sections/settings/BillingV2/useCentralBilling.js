@@ -84,8 +84,9 @@ export function useCentralBilling({ enabled = true } = {}) {
   const hasDeploymentInfoEndpoint = Boolean(
     endpoints?.settings?.v2?.deploymentInfo,
   );
-  const { isCloud: detectedCloud, isLoading: modeLoading } = useDeploymentMode();
+  const { isCloud: detectedCloud, isLoading: detectedModeLoading } = useDeploymentMode();
   const isCloud = hasDeploymentInfoEndpoint ? detectedCloud : true;
+  const modeLoading = hasDeploymentInfoEndpoint && detectedModeLoading;
   const { user } = useAuthContext();
   const hasManagedCreditsEndpoint = Boolean(
     endpoints?.gateway?.managedCredits,
@@ -117,6 +118,6 @@ export function useCentralBilling({ enabled = true } = {}) {
     retryCredits: credits.refetch,
     creditsRetrying: credits.isFetching,
     visible: isCloud || creditsAvailable || creditsError,
-    isLoading: (hasDeploymentInfoEndpoint && modeLoading) || (askLedger && credits.isLoading),
+    isLoading: modeLoading || (askLedger && credits.isLoading),
   };
 }

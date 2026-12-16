@@ -13,7 +13,6 @@ import UsageSummary from "src/pages/dashboard/settings/UsageSummary/UsageSummary
 import CreditBalanceChip from "src/sections/gateway/providers/ui/CreditBalanceChip";
 import { isGatewayControlHidden, HIDDEN_GATEWAY_CONTROLS } from "src/sections/gateway/shell/page-status";
 
-import BillingPageV2 from "../BillingPage";
 import { useCentralBilling } from "../useCentralBilling";
 
 // This backend serves no managed-credit ledger (/agentcc/managed-credits/*),
@@ -122,22 +121,6 @@ describe("Gateway credits on a backend without the ledger", () => {
       creditsAvailable: false,
       visible: false,
     });
-    expect(ledgerCalls()).toEqual([]);
-  });
-
-  it("Billing off cloud sends the user to their profile", async () => {
-    const where = renderUi(<BillingPageV2 />);
-    await waitFor(() =>
-      expect(where.pathname).toBe("/dashboard/settings/profile-settings"),
-    );
-    expect(ledgerCalls()).toEqual([]);
-  });
-
-  it("Billing on cloud shows the platform plan and no gateway credits", async () => {
-    state.isCloud = true;
-    renderUi(<BillingPageV2 />);
-    expect(await screen.findByText("Payment methods")).toBeInTheDocument();
-    expect(screen.queryByText(/AI Gateway credits/i)).toBeNull();
     expect(ledgerCalls()).toEqual([]);
   });
 

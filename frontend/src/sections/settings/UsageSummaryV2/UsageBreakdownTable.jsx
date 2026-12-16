@@ -146,13 +146,7 @@ function TierTable({ dim }) {
 }
 
 function DimensionRow({ dim, total, periodMonthCount }) {
-  const hasBillableBreakdown =
-    Array.isArray(dim.tier_breakdown) &&
-    dim.tier_breakdown.length > 0 &&
-    (Number(dim.estimated_cost || 0) > 0 ||
-      (Number(dim.free_allowance || 0) > 0 &&
-        Number(dim.current_usage || 0) > Number(dim.free_allowance || 0)));
-  const [tiersOpen, setTiersOpen] = useState(hasBillableBreakdown);
+  const [tiersOpen, setTiersOpen] = useState(false);
   const unit = dim.display_unit;
   const exact = isDiscreteUnit(unit);
   const displayedUsage = exact
@@ -358,37 +352,12 @@ function GroupRow({ group, total, periodMonthCount }) {
 export default function UsageBreakdownTable({
   dimensions,
   platformFee,
-  addonFeesUsd = 0,
-  addons = null,
-  planMinimumUsd = 0,
-  planMinimumProrated = false,
   periodMonthCount,
   period,
   periodEnd,
 }) {
   const [groupBy, setGroupBy] = useState("product");
   const fee = Number(platformFee) > 0 ? Number(platformFee) : 0;
-  const addonSummary =
-    Number(addonFeesUsd) > 0
-      ? Array.isArray(addons) && addons.length > 0
-        ? addons
-            .map(
-              (a) =>
-                `${a.display_name || a.key} (${fMoney(a.monthly_usd)})`,
-            )
-            .join(" · ")
-        : `Add-ons ${fMoney(addonFeesUsd)}`
-      : null;
-  const feeDetail = [
-    Number(planMinimumUsd) > 0
-      ? `Plan minimum ${fMoney(planMinimumUsd)}${
-          planMinimumProrated ? " (prorated)" : ""
-        }`
-      : null,
-    addonSummary,
-  ]
-    .filter(Boolean)
-    .join(" · ");
   const usageTotal = (dimensions || []).reduce(
     (sum, dim) => sum + Number(dim.estimated_cost || 0),
     0,
@@ -423,7 +392,7 @@ export default function UsageBreakdownTable({
         periodEnd={periodEnd}
       />
     );
-  } else if (groups.length === 0 && fee === 0) {
+  } else if (groups.length === 0) {
     body = (
       <EmptyState
         icon="solar:pie-chart-2-linear"
@@ -458,14 +427,9 @@ export default function UsageBreakdownTable({
             />
           ))}
           {fee > 0 && (
-            <TableRow
-              sx={{ height: ROW_HEIGHT.default }}
-              data-testid="usage-plan-and-addon-fees-row"
-            >
+            <TableRow sx={{ height: ROW_HEIGHT.default }}>
               <TableCell sx={{ pl: 4.75 }}>Plan &amp; add-on fees</TableCell>
-              <TableCell sx={{ color: "text.secondary" }}>
-                {feeDetail || null}
-              </TableCell>
+              <TableCell />
               <TableCell align="right" sx={{ ...numericCell, fontWeight: 500 }}>
                 {fMoney(fee)}
               </TableCell>
@@ -531,16 +495,6 @@ GroupRow.propTypes = {
 UsageBreakdownTable.propTypes = {
   dimensions: PropTypes.arrayOf(dimensionPropType),
   platformFee: PropTypes.number,
-  addonFeesUsd: PropTypes.number,
-  addons: PropTypes.arrayOf(
-    PropTypes.shape({
-      key: PropTypes.string,
-      display_name: PropTypes.string,
-      monthly_usd: PropTypes.number,
-    }),
-  ),
-  planMinimumUsd: PropTypes.number,
-  planMinimumProrated: PropTypes.bool,
   periodMonthCount: PropTypes.number.isRequired,
   period: PropTypes.string,
   periodEnd: PropTypes.string,
