@@ -129,7 +129,9 @@ def test_documented_standalone_operator_commands_pass_guard(monkeypatch):
 
     # Every documented operator bootstrap command without shell opt-in must pass the guard.
     for cmd in ("create_user", "omega_rollout"):
-        assert re.search(rf"manage\.py\s+{cmd}\b", doc), f"{cmd} missing from INSTALLATION.md"
+        assert re.search(rf"manage\.py\s+{cmd}\b", doc), (
+            f"{cmd} missing from INSTALLATION.md"
+        )
         assert guarded_management_command(["manage.py", cmd]) is None
 
     # Refusal message for bare manage.py shell under ENV_TYPE=production names ALLOW_OPERATOR_SHELL=true.
