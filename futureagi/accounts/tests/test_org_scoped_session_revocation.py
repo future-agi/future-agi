@@ -103,13 +103,13 @@ def test_managed_workspace_removal_preserves_other_org_sessions(
     )
 
     member.organization = org_a
-    member.organization_role = OrganizationRoles.MEMBER
+    member.organization_role = OrganizationRoles.MEMBER_VIEW_ONLY
     member.save(update_fields=["organization", "organization_role"])
     member_org_a = OrganizationMembership.no_workspace_objects.create(
         user=member,
         organization=org_a,
-        role=OrganizationRoles.MEMBER,
-        level=Level.MEMBER,
+        role=OrganizationRoles.MEMBER_VIEW_ONLY,
+        level=Level.VIEWER,
         is_active=True,
     )
     member_ws_a1 = WorkspaceMembership.no_workspace_objects.create(
