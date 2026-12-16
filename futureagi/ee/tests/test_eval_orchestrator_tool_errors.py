@@ -48,7 +48,20 @@ def _make_orchestrator(**config_overrides) -> EvalOrchestrator:
         "reasoning": "Simple check.",
         "available_resources": {},
     }
-    return EvalOrchestrator(eval_config=EvalConfig(**defaults), scout_brief=brief)
+    return EvalOrchestrator(
+        eval_config=EvalConfig(**defaults),
+        scout_brief={
+            **brief,
+            "available_resources": {
+                **(defaults.get("available_resources") or {}),
+                **(
+                    {"knowledge_bases": [{"id": defaults["kb_id"]}]}
+                    if defaults.get("kb_id")
+                    else {}
+                ),
+            },
+        },
+    )
 
 
 def _run_two_turn_loop(
