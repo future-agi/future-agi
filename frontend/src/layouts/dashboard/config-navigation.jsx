@@ -156,7 +156,7 @@ export function useNavData() {
   const data = useMemo(() => {
     const buildItems = [
       {
-        title: "Datasets",
+        title: "Dataset",
         path: paths.dashboard.develop,
         icon: ICONS.develop,
         eventTrigger: () => {

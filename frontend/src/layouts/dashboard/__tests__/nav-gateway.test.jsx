@@ -125,7 +125,7 @@ describe("sidebar on Future AGI pages", () => {
         name: "Switch product (current: Future AGI)",
       }),
     ).toBeInTheDocument();
-    expect(screen.getByText("Datasets")).toBeInTheDocument();
+    expect(screen.getByText("Dataset")).toBeInTheDocument();
     expect(screen.queryByText("Gateway")).not.toBeInTheDocument();
     expect(screen.queryByTestId("gateway-rail")).not.toBeInTheDocument();
   });
@@ -199,7 +199,7 @@ describe("sidebar on Future AGI pages", () => {
     expect(current).toHaveLength(1);
     expect(current[0]).toHaveAttribute("href", MODELS_PATH);
     // The Future AGI nav, and its Models entry with it, gave way to the rail.
-    expect(screen.queryByText("Datasets")).not.toBeInTheDocument();
+    expect(screen.queryByText("Dataset")).not.toBeInTheDocument();
   });
 });
 
@@ -219,7 +219,7 @@ describe("Models on AI Gateway pages", () => {
     const links = document.querySelectorAll(`a[href="${MODELS_PATH}"]`);
     expect(links).toHaveLength(1);
     expect(rail).toContainElement(links[0]);
-    expect(screen.queryByText("Datasets")).not.toBeInTheDocument();
+    expect(screen.queryByText("Dataset")).not.toBeInTheDocument();
   });
 });
 
@@ -282,7 +282,7 @@ describe("sidebar on AI Gateway pages", () => {
     const rail = screen.getByRole("navigation", { name: "AI Gateway" });
     expect(within(rail).getByText("Logs")).toBeInTheDocument();
     expect(within(rail).getByText("Auto routing")).toBeInTheDocument();
-    expect(screen.queryByText("Datasets")).not.toBeInTheDocument();
+    expect(screen.queryByText("Dataset")).not.toBeInTheDocument();
     expect(screen.queryByText("Tracing")).not.toBeInTheDocument();
   });
 

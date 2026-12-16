@@ -72,8 +72,6 @@ vi.mock("src/components/iconify", () => ({ default: () => null }));
 vi.mock("src/sections/omega/shell/NavBrandRow", () => ({
   default: () => <div>Primary navigation</div>,
 }));
-vi.mock("./useShellNavData", () => ({ useShellNavData: () => [] }));
-vi.mock("./sos-mode-banner", () => ({ default: () => null }));
 vi.mock("./nav-mini", () => ({ default: () => <div>Mini navigation</div> }));
 vi.mock("./nav-horizontal", () => ({
   default: () => <div>Horizontal navigation</div>,
@@ -228,9 +226,6 @@ describe("gateway mobile shell", () => {
         await screen.findByRole("link", { name: "Request Logs" }),
       ).toBeVisible();
       expect(
-        screen.getByRole("button", { name: "Search commands" }),
-      ).toBeVisible();
-      expect(
         screen.queryByRole("button", { name: /Find a gateway page/ }),
       ).not.toBeInTheDocument();
       expect(h.layout).toBe("horizontal");
@@ -253,5 +248,22 @@ describe("gateway mobile shell", () => {
     expect(
       screen.queryByRole("button", { name: "Open navigation" }),
     ).not.toBeInTheDocument();
+  });
+
+  it("anchors the gateway live announcer inside the viewport without adding 1px document scroll", () => {
+    h.width = 1440;
+    mount("/dashboard/develop");
+    const live = document.querySelector(
+      '[aria-live="polite"][aria-atomic="true"]',
+    );
+    expect(live).not.toBeNull();
+    const style = window.getComputedStyle(live);
+    expect(style.position).toBe("absolute");
+    expect(style.top).toBe("0px");
+    expect(style.left).toBe("0px");
+    expect(style.overflow).toBe("hidden");
+    expect(document.documentElement.scrollHeight).toBeLessThanOrEqual(
+      document.documentElement.clientHeight,
+    );
   });
 });

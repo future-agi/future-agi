@@ -111,11 +111,14 @@ export default function GatewayNavigationFocus({ pathname, children }) {
         aria-atomic="true"
         sx={{
           position: "absolute",
+          top: 0,
+          left: 0,
           width: "1px",
           height: "1px",
+          margin: "-1px",
           p: 0,
           overflow: "hidden",
-          clip: "rect(0 0 0 0)",
+          clip: "rect(0, 0, 0, 0)",
           whiteSpace: "nowrap",
         }}
       >
