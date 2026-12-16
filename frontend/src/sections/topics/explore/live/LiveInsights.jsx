@@ -1780,7 +1780,6 @@ export default function LiveInsights({ scope, view, onView, onOpen }) {
               <EvalChangedLink
                 scope={scope}
                 evalId={extra.eval_id}
-                label={evals.find((item) => item.id === extra.eval_id)?.label}
                 changed={extra.eval_changed}
               />
             )}

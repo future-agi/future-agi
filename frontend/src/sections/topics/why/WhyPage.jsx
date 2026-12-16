@@ -1610,8 +1610,10 @@ export default function WhyPage() {
         projectId={projectId}
       />
       {/* A report sample's topic lives in its report run, which Ask does
-          not read. */}
-      {(!isTopic(explanation) || explainedTopic(explanation)) && (
+          not read; a topic asked inside filters would reach Ask whole. */}
+      {(!isTopic(explanation) ||
+        (explainedTopic(explanation) &&
+          !(Number(explanation.request?.scope?.filter_count) > 0))) && (
         <AskAboutChange explanation={explanation} projectId={projectId} />
       )}
       <ReleaseMarkerDrawer

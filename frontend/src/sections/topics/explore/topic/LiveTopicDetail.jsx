@@ -38,7 +38,11 @@ import {
 import { actionErrorMessage } from "src/sections/projects/requestErrors";
 import TopicWhyButton from "../../why/TopicWhyButton";
 import { startExplanation } from "../../why/whyApi";
-import { causeTip, seeWhyTip } from "../../why/whyEntry";
+import {
+  causeTip,
+  releaseCompareRequest,
+  seeWhyTip,
+} from "../../why/whyEntry";
 import { useWhyInTopics } from "../../why/whyList";
 import TopicsActionSlot from "../../TopicsActionSlot";
 import { useTopicsConfig } from "../api/configApi";
@@ -1051,23 +1055,18 @@ function ScopedTopic({ cohort, filters, start, end }) {
   // topic's move, when there is one.
   const openRelease = (item) => {
     if (!why.on || cohort) return null;
-    if (MARKER_ID.test(String(item?.id ?? "")) && canRun) {
-      return () =>
-        startWhy({
-          project_id: projectId,
-          metric: {
-            type: "topic_measure",
-            id: measure,
-            topic_id: topicId,
-            lens,
-          },
+    const body = MARKER_ID.test(String(item?.id ?? ""))
+      ? releaseCompareRequest({
+          projectId,
+          topicId,
+          lens,
+          measure,
+          markerId: item.id,
           start: range.start,
           end: range.end,
-          bucket: "day",
-          compare: "before_marker",
-          marker_id: item.id,
-        });
-    }
+        })
+      : null;
+    if (body && canRun) return () => startWhy(body);
     if (whyHref) return () => navigate(whyHref, { state: whyState });
     return null;
   };

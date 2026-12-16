@@ -20,7 +20,7 @@ import { useWhyInTopics } from "./whyList";
 
 const isText = (value) => typeof value === "string" && value.trim() !== "";
 
-export default function EvalChangedLink({ scope, evalId, label, changed }) {
+export default function EvalChangedLink({ scope, evalId, changed }) {
   const navigate = useNavigate();
   const why = useWhyInTopics();
   const canRun = useCanStartRuns();
@@ -28,7 +28,6 @@ export default function EvalChangedLink({ scope, evalId, label, changed }) {
   const body = evalChangeRequest({
     projectId: scope?.project_id,
     evalId,
-    label,
     start: scope?.start,
     end: scope?.end,
   });
@@ -78,9 +77,8 @@ export default function EvalChangedLink({ scope, evalId, label, changed }) {
 EvalChangedLink.propTypes = {
   /** The view's scope: `{ project_id, start, end }`. */
   scope: PropTypes.object,
-  /** The eval picked (its config id) and its name. */
+  /** The eval picked: its config id. */
   evalId: PropTypes.string,
-  label: PropTypes.string,
   /** The server's `eval_changed`: `{ label, at }`, or null. */
   changed: PropTypes.object,
 };

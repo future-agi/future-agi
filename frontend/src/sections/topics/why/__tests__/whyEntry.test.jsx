@@ -26,8 +26,8 @@ import {
   pillTip,
   refLine,
   refOpens,
+  releaseCompareRequest,
   seeWhyTip,
-  unfilteredNote,
 } from "../whyEntry";
 
 const theme = createTheme({ palette: palette("light") });
@@ -79,14 +79,34 @@ describe("the cause an entry point names", () => {
     expect(seeWhyTip(null)).toBe("See why this changed");
   });
 
-  it("says when a filtered view opens the numbers for everyone", () => {
-    const note = unfilteredNote({ units: "calls", scope: "Refund status" });
-    expect(note).toBe(
-      "Opens the explanation for all calls in Refund status. Your filter is not applied there.",
-    );
-    expect(seeWhyTip(SAVED, { note })).toBe(
-      `See why this changed: Prompt v2.4 · Likely. ${note}`,
-    );
+});
+
+describe("the bodies entry points start an explanation with", () => {
+  it("compares a live topic before and after a release, 21 days a side at most", () => {
+    const body = releaseCompareRequest({
+      projectId: "p1",
+      topicId: "t1",
+      lens: "want",
+      measure: "resolution_rate",
+      markerId: "m1",
+      start: "2026-09-01T00:00:00.000Z",
+      end: "2026-12-01T00:00:00.000Z",
+    });
+    expect(body).toEqual({
+      project_id: "p1",
+      metric: {
+        type: "topic_measure",
+        id: "resolution_rate",
+        topic_id: "t1",
+        lens: "want",
+      },
+      start: "2026-11-10T00:00:00.000Z",
+      end: "2026-12-01T00:00:00.000Z",
+      bucket: "day",
+      compare: "before_marker",
+      marker_id: "m1",
+    });
+    expect(releaseCompareRequest({ projectId: "p1" })).toBeNull();
   });
 });
 
@@ -327,26 +347,31 @@ describe("a chip's Open in", () => {
 });
 
 describe("Why did the eval change?", () => {
-  it("explains the eval's own number over the view's days", () => {
+  it("explains the eval's own number over the view's days, by its id", () => {
+    const id = "7d9f3c1e-0000-4000-8000-000000000001";
     expect(
       evalChangeRequest({
         projectId: "p1",
-        evalId: "7d9f3c1e-0000-4000-8000-000000000001",
-        label: "Tone",
+        evalId: id,
         start: "2026-11-18T00:00:00Z",
         end: "2026-12-02T00:00:00Z",
       }),
     ).toEqual({
       project_id: "p1",
-      metric: {
-        type: "eval_metric",
-        id: "7d9f3c1e-0000-4000-8000-000000000001",
-        label: "Tone",
-      },
-      start: "2026-11-18T00:00:00Z",
-      end: "2026-12-02T00:00:00Z",
+      metric: { type: "eval_metric", id },
+      start: "2026-11-18T00:00:00.000Z",
+      end: "2026-12-02T00:00:00.000Z",
       bucket: "day",
     });
+    // A longer view reads its last 42 days, as the server takes them.
+    expect(
+      evalChangeRequest({
+        projectId: "p1",
+        evalId: id,
+        start: "2026-09-01T00:00:00Z",
+        end: "2026-12-02T00:00:00Z",
+      }).start,
+    ).toBe("2026-10-21T00:00:00.000Z");
     expect(evalChangeRequest({ projectId: "p1" })).toBeNull();
   });
 

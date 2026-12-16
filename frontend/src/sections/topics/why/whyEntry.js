@@ -47,23 +47,12 @@ export function refLine(ref) {
 }
 
 /**
- * What a filtered entry point says before it opens an explanation worked
- * out on every unit: "Opens the explanation for all sessions in Refund
- * status. Your filter is not applied there."
- */
-export function unfilteredNote({ units = "sessions", scope = "" } = {}) {
-  const where = isText(scope) ? ` in ${scope.trim()}` : "";
-  return `Opens the explanation for all ${units}${where}. Your filter is not applied there.`;
-}
-
-/**
  * A change chip's tooltip once it opens the explainer: "See why this
- * changed: Prompt v2.4 · Likely", then the unfiltered note when given.
+ * changed: Prompt v2.4 · Likely".
  */
-export function seeWhyTip(ref, { note = "" } = {}) {
+export function seeWhyTip(ref) {
   const line = refLine(ref);
-  const head = line ? `See why this changed: ${line}` : "See why this changed";
-  return isText(note) ? `${head}. ${note.trim()}` : head;
+  return line ? `See why this changed: ${line}` : "See why this changed";
 }
 
 /**
@@ -110,22 +99,66 @@ export function openInPage(event, projectId) {
 
 // ---------------------------------------------------------------- eval
 
+// The longest window an explanation reads, as the server takes it.
+const MAX_EXPLAIN_MS = 42 * 24 * 3600 * 1000;
+
 /**
- * The body that explains an eval's own number over a view's days, for
- * "Why did the eval change?", or null without an eval or a window.
+ * The body that explains an eval's own number over a view's days (its last
+ * 42 at most, as the server reads), for "Why did the eval change?", or null
+ * without an eval or a window. The eval is named by its id alone, as the
+ * Measure menu asks for one: the server names it.
  */
-export function evalChangeRequest({ projectId, evalId, label, start, end }) {
+export function evalChangeRequest({ projectId, evalId, start, end }) {
   if (![projectId, evalId, start, end].every(isText)) return null;
+  const to = Date.parse(end);
+  const from = Date.parse(start);
+  if (!Number.isFinite(to) || !Number.isFinite(from) || to <= from) {
+    return null;
+  }
   return {
     project_id: projectId,
-    metric: {
-      type: "eval_metric",
-      id: evalId,
-      ...(isText(label) ? { label } : {}),
-    },
-    start,
-    end,
+    metric: { type: "eval_metric", id: evalId },
+    start: new Date(Math.max(from, to - MAX_EXPLAIN_MS)).toISOString(),
+    end: new Date(to).toISOString(),
     bucket: "day",
+  };
+}
+
+// The longest side a comparison around a release reads, as the server
+// caps it.
+const MAX_SIDE_MS = 21 * 24 * 3600 * 1000;
+
+/**
+ * The body that compares a live topic's measure before and after a
+ * recorded release (`markerId`), as Compare's "Before <release>" asks it:
+ * each side as long as the page's days, 21 at most. Null without a topic,
+ * a release or days.
+ */
+export function releaseCompareRequest({
+  projectId,
+  topicId,
+  lens,
+  measure,
+  markerId,
+  start,
+  end,
+}) {
+  if (![projectId, topicId, lens, measure, markerId].every(isText)) {
+    return null;
+  }
+  const to = Date.parse(end ?? "");
+  const from = Date.parse(start ?? "");
+  if (!Number.isFinite(to) || !Number.isFinite(from) || to <= from) {
+    return null;
+  }
+  return {
+    project_id: projectId,
+    metric: { type: "topic_measure", id: measure, topic_id: topicId, lens },
+    start: new Date(Math.max(from, to - MAX_SIDE_MS)).toISOString(),
+    end: new Date(to).toISOString(),
+    bucket: "day",
+    compare: "before_marker",
+    marker_id: markerId,
   };
 }
 
