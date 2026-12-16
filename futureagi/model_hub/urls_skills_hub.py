@@ -3,6 +3,7 @@
 from django.urls import include, path
 
 from model_hub.views import skills_hub as views
+from model_hub.views import skills_label_rollback as rollback_views
 
 urlpatterns = [
     path("", include("model_hub.urls_skills_hub_runtime")),
@@ -68,6 +69,16 @@ urlpatterns = [
         "<uuid:skill_id>/labels/<str:label>/",
         views.SkillLabelView.as_view(),
         name="skills-label",
+    ),
+    path(
+        "<uuid:skill_id>/labels/<str:label>/rollback/",
+        rollback_views.SkillLabelRollbackView.as_view(),
+        name="skills-label-rollback",
+    ),
+    path(
+        "<uuid:skill_id>/labels/<str:label>/rollback/receipts/<uuid:operation_key>/",
+        rollback_views.SkillLabelRollbackReceiptView.as_view(),
+        name="skills-label-rollback-receipt",
     ),
     path("<uuid:skill_id>/draft/", views.SkillDraftView.as_view(), name="skills-draft"),
     path(
