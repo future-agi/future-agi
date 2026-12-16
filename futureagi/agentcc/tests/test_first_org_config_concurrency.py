@@ -10,6 +10,7 @@ import pytest
 from django.db import connection, connections
 
 from agentcc.models import AgentccOrgConfig, AgentccProviderCredential
+from agentcc.services.config_push import clear_last_bulk_sync, remember_last_bulk_sync
 from agentcc.views.gateway import AgentccGatewayViewSet
 from conftest import WorkspaceAwareAPIClient
 
@@ -19,6 +20,15 @@ _CREDENTIAL_PAYLOAD = {
     "credentials": {"api_key": "sk-test-first-org-config-lock"},
     "api_format": "openai",
 }
+
+
+@pytest.fixture(autouse=True)
+def _bulk_sync_served(organization):
+    remember_last_bulk_sync([organization.id])
+    try:
+        yield
+    finally:
+        clear_last_bulk_sync()
 
 
 def _worker_client(user, workspace) -> WorkspaceAwareAPIClient:
