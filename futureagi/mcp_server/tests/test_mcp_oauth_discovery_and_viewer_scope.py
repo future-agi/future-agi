@@ -368,6 +368,7 @@ async def test_legacy_null_workspace_queue_visible_only_to_default_workspace_vie
             workspace.pk,
             "legacy-client",
             "annotations",
+            session_hash=default_viewer.get_session_auth_hash(),
         )
         other_token, _ = generate_oauth_token(
             other_viewer.pk,
@@ -375,6 +376,7 @@ async def test_legacy_null_workspace_queue_visible_only_to_default_workspace_vie
             other_workspace.pk,
             "legacy-client",
             "annotations",
+            session_hash=other_viewer.get_session_auth_hash(),
         )
         return item, default_token, other_token
 
@@ -482,7 +484,12 @@ async def test_non_member_viewer_denied_on_auto_assign_queue_without_assignments
             organization, workspace, email_prefix="auto-outsider"
         )
         token, _ = generate_oauth_token(
-            viewer.pk, organization.pk, workspace.pk, "auto-client", "annotations"
+            viewer.pk,
+            organization.pk,
+            workspace.pk,
+            "auto-client",
+            "annotations",
+            session_hash=viewer.get_session_auth_hash(),
         )
         return queue, item, viewer, token
 
@@ -678,7 +685,12 @@ async def test_soft_deleted_queue_membership_revokes_viewer_read_with_same_token
         )
         assignment = QueueItemAssignment.objects.create(queue_item=item, user=viewer)
         token, _ = generate_oauth_token(
-            viewer.pk, organization.pk, workspace.pk, "member-client", "annotations"
+            viewer.pk,
+            organization.pk,
+            workspace.pk,
+            "member-client",
+            "annotations",
+            session_hash=viewer.get_session_auth_hash(),
         )
         return queue, item, annotator, assignment, token
 
@@ -736,7 +748,12 @@ async def test_dedicated_mcp_address_enforces_host_and_origin_on_initialize(
     _reset_mcp_apps(monkeypatch)
 
     token, _ = generate_oauth_token(
-        user.pk, workspace.organization_id, workspace.pk, "host-check", "context"
+        user.pk,
+        workspace.organization_id,
+        workspace.pk,
+        "host-check",
+        "context",
+        session_hash=user.get_session_auth_hash(),
     )
     bearer = f"Bearer {token}"
     allowed_host = urlsplit(allowed_url).netloc
@@ -787,7 +804,12 @@ async def test_oversized_annotation_detail_returns_413_for_read_and_receipt_for_
         )
         QueueItemAssignment.objects.create(queue_item=item, user=viewer)
         token, _ = generate_oauth_token(
-            viewer.pk, organization.pk, workspace.pk, "oversized-client", "annotations"
+            viewer.pk,
+            organization.pk,
+            workspace.pk,
+            "oversized-client",
+            "annotations",
+            session_hash=viewer.get_session_auth_hash(),
         )
         return queue, item, token
 
