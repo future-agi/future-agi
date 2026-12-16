@@ -490,7 +490,7 @@ export default function DraftDetail({
           </Typography>
         </Box>
         {removable && !rejecting ? (
-          <Button
+          <Button variant="outlined"
             size="small"
             sx={{ color: "text.secondary" }}
             onClick={() => setRejecting(true)}
@@ -553,7 +553,7 @@ export default function DraftDetail({
           sx={{ mt: 1.5 }}
           action={
             !TRANSIENT_BLOCK_CODES.has(row.reason_code) ? (
-              <Button
+              <Button variant="outlined"
                 size="small"
                 color="inherit"
                 component="a"

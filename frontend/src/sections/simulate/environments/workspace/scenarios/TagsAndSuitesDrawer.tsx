@@ -600,7 +600,7 @@ export default function TagsAndSuitesDrawer({
                                       onPinLatestSuite && (
                                         <Button
                                           size="small"
-                                          variant="text"
+                                          variant="outlined"
                                           color="inherit"
                                           disabled={busy}
                                           onClick={() =>

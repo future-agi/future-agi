@@ -41,7 +41,7 @@ export default class PanelBoundary extends ReactComponent {
             {String(err?.stack || "").split("\n").slice(0, 5).join("\n")}
           </Typography>
           <Button
-            variant="text" size="small"
+            variant="outlined" size="small"
             onClick={() => this.setState({ err: null })}
             sx={{ mt: 1 }}
           >

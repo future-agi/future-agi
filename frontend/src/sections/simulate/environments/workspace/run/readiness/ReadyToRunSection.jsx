@@ -234,7 +234,7 @@ export default function ReadyToRunSection({
             />
           </Box>
         </CustomTooltip>,
-        <Button
+        <Button variant="outlined"
           size="small"
           color="inherit"
           onClick={() => readiness.refetch()}
@@ -397,7 +397,7 @@ export default function ReadyToRunSection({
         label={COPY.rowLabel}
         action={
           showCard ? null : (
-            <Button
+            <Button variant="outlined"
               size="small"
               color="inherit"
               onClick={() => runRecheck()}

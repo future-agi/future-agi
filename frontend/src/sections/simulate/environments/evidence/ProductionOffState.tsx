@@ -59,7 +59,7 @@ export default function ProductionOffState({
             {isAdmin ? (
               <Button
                 size="small"
-                variant="text"
+                variant="outlined"
                 onClick={() => {
                   onClose();
                   navigate(

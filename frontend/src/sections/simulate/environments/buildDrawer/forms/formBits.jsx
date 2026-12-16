@@ -869,7 +869,7 @@ export function PreflightRow({
               </Typography>
             )}
           </Box>
-          <Button
+          <Button variant="outlined"
             size="small"
             onClick={onRun}
             startIcon={<Iconify icon="solar:refresh-linear" width={14} />}

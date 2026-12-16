@@ -104,7 +104,7 @@ function PagedList({ query, label, empty, children }) {
           <Typography sx={{ typography: "s1", color: "text.secondary" }}>
             {`Couldn't load more ${label}.`}
           </Typography>
-          <Button size="small" onClick={() => query.fetchNextPage()}>
+          <Button variant="outlined" size="small" onClick={() => query.fetchNextPage()}>
             Try again
           </Button>
         </Stack>

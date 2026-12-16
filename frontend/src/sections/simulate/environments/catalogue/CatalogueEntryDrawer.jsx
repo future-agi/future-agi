@@ -225,7 +225,7 @@ export default function CatalogueEntryDrawer({
                           .join(" · ")}
                       </span>
                       {entry.source_url && (
-                        <Button
+                        <Button variant="outlined"
                           component="a"
                           href={entry.source_url}
                           target="_blank"

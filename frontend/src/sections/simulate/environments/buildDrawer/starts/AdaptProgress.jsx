@@ -85,7 +85,7 @@ export default function AdaptProgress({ agentName, steps, onRetry }) {
           sx={{ ...T12 }}
           action={
             onRetry && (
-              <Button size="small" color="inherit" onClick={onRetry}>
+              <Button variant="outlined" size="small" color="inherit" onClick={onRetry}>
                 Retry
               </Button>
             )

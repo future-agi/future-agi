@@ -103,7 +103,7 @@ export default function BuildStrip({
               {tail}
             </Typography>
             {onOpenLogs && (
-              <Button
+              <Button variant="outlined"
                 size="small"
                 onClick={onOpenLogs}
                 sx={{ color: "text.primary", flexShrink: 0 }}
@@ -189,7 +189,7 @@ export default function BuildStrip({
                     : BUILD_COPY.after(elapsedWords(now - started))}
           </Typography>
           {onOpenLogs && (
-            <Button
+            <Button variant="outlined"
               size="small"
               onClick={onOpenLogs}
               sx={{ color: "text.primary", flexShrink: 0 }}

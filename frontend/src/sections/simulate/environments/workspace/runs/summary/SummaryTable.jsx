@@ -369,7 +369,7 @@ function SummaryRow({
             DASH
           )}
           {row.adaptationJobId && (
-            <Button
+            <Button variant="outlined"
               component={RouterLink}
               size="small"
               to={paths.dashboard.simulate.environments.adaptation(
@@ -388,7 +388,7 @@ function SummaryRow({
           {row.adaptationJobId &&
             row.compositionId &&
             row.runState === "failed" && (
-              <Button
+              <Button variant="outlined"
                 component={RouterLink}
                 size="small"
                 to={paths.dashboard.simulate.environments.workspaceTab(

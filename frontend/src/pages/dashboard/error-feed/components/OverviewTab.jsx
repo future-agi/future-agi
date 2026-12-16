@@ -2928,7 +2928,7 @@ export default function OverviewTab({
                 {onOpenFix && (
                   <Button
                     size="small"
-                    variant="text"
+                    variant="outlined"
                     onClick={onOpenFix}
                     endIcon={<Iconify icon="solar:arrow-right-linear" width={13} />}
                     sx={{ px: 0, minWidth: 0, flexShrink: 0, whiteSpace: "nowrap" }}
@@ -3226,7 +3226,7 @@ export default function OverviewTab({
               </Button>
               <Button
                 size="small"
-                variant="text"
+                variant="outlined"
                 onClick={() => {
                   const st = (trace?.omega_deep?.story_steps || []).find(
                     (s) => s.span_alias === claimPopover.prov.reply_alias,

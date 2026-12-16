@@ -262,7 +262,7 @@ export default function EvidenceReviewDrawer({
       ...(href
         ? {
             action: (
-              <Button
+              <Button variant="outlined"
                 color="inherit"
                 size="small"
                 href={href}

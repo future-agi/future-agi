@@ -643,7 +643,7 @@ function RowsPicker({
           <Alert
             severity="warning"
             action={
-              <Button color="inherit" size="small" onClick={heldRead.retry}>
+              <Button variant="outlined" color="inherit" size="small" onClick={heldRead.retry}>
                 {DATASET_COPY.retry}
               </Button>
             }

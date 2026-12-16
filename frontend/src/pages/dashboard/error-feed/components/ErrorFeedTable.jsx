@@ -396,7 +396,7 @@ function EmptyState({
                 </Button>
               ) : null}
               <Button
-                variant="text"
+                variant="outlined"
                 size="small"
                 component={RouterLink}
                 href={
@@ -558,7 +558,7 @@ function FeedErrorState({ onRetry }) {
           severity="error"
           role="alert"
           action={
-            <Button color="inherit" size="small" onClick={onRetry}>
+            <Button variant="outlined" color="inherit" size="small" onClick={onRetry}>
               Retry
             </Button>
           }

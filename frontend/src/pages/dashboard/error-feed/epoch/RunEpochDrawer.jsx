@@ -505,7 +505,7 @@ function PickRow({ pick, projectId, taken, onSwap }) {
       {onSwap ? (
         <Button
           size="small"
-          variant="text"
+          variant="outlined"
           onClick={onSwap}
           sx={{ color: "text.secondary", minWidth: 0 }}
         >
@@ -530,7 +530,7 @@ function BlockedAlert({ blocked, environmentId, onChangeEnvironment }) {
   let action = null;
   if (next) {
     action = (
-      <Button
+      <Button variant="outlined"
         color="inherit"
         size="small"
         component={RouterLink}
@@ -542,7 +542,7 @@ function BlockedAlert({ blocked, environmentId, onChangeEnvironment }) {
     );
   } else if (blocked.code === "fix_agent_not_editable") {
     action = (
-      <Button color="inherit" size="small" onClick={onChangeEnvironment}>
+      <Button variant="outlined" color="inherit" size="small" onClick={onChangeEnvironment}>
         Pick another environment
       </Button>
     );
@@ -804,7 +804,7 @@ function PlanForm({
             severity="info"
             sx={{ mt: 1.5 }}
             action={
-              <Button
+              <Button variant="outlined"
                 color="inherit"
                 size="small"
                 onClick={onChangeEnvironment}
@@ -840,7 +840,7 @@ function PlanForm({
             severity="info"
             sx={{ mt: 1.5 }}
             action={
-              <Button
+              <Button variant="outlined"
                 color="inherit"
                 size="small"
                 onClick={onChangeEnvironment}
@@ -1024,7 +1024,7 @@ function NewPlan({ clusterId, projectId, issueTitle, traceCount }) {
             severity="info"
             sx={{ mx: 2, mt: 2 }}
             action={
-              <Button
+              <Button variant="outlined"
                 color="inherit"
                 size="small"
                 onClick={() => setLinking(true)}
@@ -1151,7 +1151,7 @@ function runFailure(error, environmentId) {
         severity="error"
         action={
           next ? (
-            <Button
+            <Button variant="outlined"
               color="inherit"
               size="small"
               component={RouterLink}
@@ -1173,7 +1173,7 @@ function runFailure(error, environmentId) {
     <Alert
       severity="warning"
       action={
-        <Button
+        <Button variant="outlined"
           color="inherit"
           size="small"
           component={RouterLink}
@@ -1265,7 +1265,7 @@ function ReviewStep({ status }) {
         </Box>
       </Box>
       <Footer note={launch.error || "Nothing runs until you start it."}>
-        <Button
+        <Button variant="outlined"
           size="small"
           onClick={() => stop.mutate()}
           disabled={stop.isPending}
@@ -1345,7 +1345,7 @@ function JobProgress({ status, onPlan }) {
             Plan again
           </Button>
         ) : (
-          <Button
+          <Button variant="outlined"
             size="small"
             onClick={() => stop.mutate()}
             disabled={stop.isPending}
@@ -1436,7 +1436,7 @@ function DrawerBody({
     enqueueSnackbar(live ? `${fixName(fix)} started.` : epochSentence(status), {
       variant: live ? "success" : "info",
       action: (id) => (
-        <Button
+        <Button variant="outlined"
           size="small"
           color="inherit"
           onClick={() => {
