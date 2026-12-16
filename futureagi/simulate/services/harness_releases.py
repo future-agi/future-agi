@@ -3054,6 +3054,9 @@ def _run_measurable(job: HostedHarnessJob, composition_id: str) -> HostedHarness
         }
     except HostedHarnessError as exc:
         outcome["run_failure"] = {"code": exc.code, "message": exc.message}
+        if run is not None:
+            # The run records why it never started, as the adaptation does.
+            fail_unscheduled_run(run, exc.message, code=exc.code)
     except EvaluationDenied as exc:
         outcome["run_failure"] = {"code": exc.code, "message": str(exc)}
     except Exception:
