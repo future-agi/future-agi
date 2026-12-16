@@ -7,7 +7,8 @@ import Iconify from "src/components/iconify";
 import { paths } from "src/routes/paths";
 import { actionErrorMessage } from "src/sections/projects/requestErrors";
 import { useCanStartRuns } from "src/sections/projects/runPermission";
-import { formatWhen, startExplanation } from "./whyApi";
+import { startExplanation } from "./whyApi";
+import { evalChangeRequest, evalChangeTip } from "./whyEntry";
 import { useWhyInTopics } from "./whyList";
 
 // "Why did the eval change?" beside Evals vs users' answer, when the eval
@@ -18,32 +19,6 @@ import { useWhyInTopics } from "./whyList";
 // start one.
 
 const isText = (value) => typeof value === "string" && value.trim() !== "";
-
-/**
- * The body that explains the eval's number over the view's days, or null
- * without an eval, a change or a window.
- */
-export function evalChangeRequest({ projectId, evalId, label, start, end }) {
-  if (![projectId, evalId, start, end].every(isText)) return null;
-  return {
-    project_id: projectId,
-    metric: {
-      type: "eval_metric",
-      id: evalId,
-      ...(isText(label) ? { label } : {}),
-    },
-    start,
-    end,
-    bucket: "day",
-  };
-}
-
-/** "Tone v4 started Nov 27. See why the eval changed." */
-export function evalChangeTip(changed) {
-  const day = formatWhen(changed?.at).split(",")[0];
-  const name = isText(changed?.label) ? changed.label.trim() : "A new version";
-  return `${name} started${day ? ` ${day}` : ""}. See why the eval changed.`;
-}
 
 export default function EvalChangedLink({ scope, evalId, label, changed }) {
   const navigate = useNavigate();

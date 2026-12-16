@@ -10,7 +10,7 @@ from tracer.services.clickhouse.read_budget import (
     is_clickhouse_api_read_unavailable_error,
 )
 from tracer.services.why import explain, gate, lanes
-from tracer.services.why.collectors import agent, model, prompt, tool
+from tracer.services.why.collectors import agent, model, prompt, tool, traffic
 from tracer.services.why.collectors import eval as eval_lane
 
 COLLECTORS: dict[str, Callable[..., tuple[str, list[dict]]]] = {
@@ -19,13 +19,14 @@ COLLECTORS: dict[str, Callable[..., tuple[str, list[dict]]]] = {
     "agent": agent.collect,
     "eval": eval_lane.collect,
     "tool": tool.collect,
+    "traffic": traffic.collect,
 }
-# Lanes that answer from Postgres: the agent lane reads only Postgres, and the
-# eval lane reads its versions there and ClickHouse only for the definition
-# hash. They answer when ClickHouse cannot, so they do not decide whether a
-# budget error of the other lanes propagates, and their own budget error only
-# marks them unavailable.
-POSTGRES_LANES = frozenset({"agent", "eval"})
+# Lanes that answer from Postgres: the agent and traffic lanes read only
+# Postgres, and the eval lane reads its versions there and ClickHouse only
+# for the definition hash. They answer when ClickHouse cannot, so they do not
+# decide whether a budget error of the other lanes propagates, and their own
+# budget error only marks them unavailable.
+POSTGRES_LANES = frozenset({"agent", "eval", "traffic"})
 # Wall-time cap for one read, enforced by ClickHouse.
 READ_CAP_MS = 20_000
 HOUR = timedelta(hours=1)

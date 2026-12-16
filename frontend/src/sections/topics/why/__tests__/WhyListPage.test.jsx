@@ -63,8 +63,8 @@ import { setWhyExplainerOverride } from "../whyExplainerFlag";
 import { changeCountKeys, changeWindow } from "../useChangeCount";
 import { ALL_CHANGES_DAYS, allChangesWindow } from "../whatChanged";
 import { countWords, formatWhen, whyKeys, windowText } from "../whyApi";
-import { GROUP_TITLE, whyListKeys } from "../whyList";
-import WhyListPage, { noChangesTitle } from "../WhyListPage";
+import { GROUP_TITLE, noChangesTitle, whyListKeys } from "../whyList";
+import WhyListPage from "../WhyListPage";
 
 const theme = createTheme({ palette: palette("light") });
 const PATH = "/tracer/why/explanations/";

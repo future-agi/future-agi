@@ -16,9 +16,11 @@ import { getContractedApiMethods } from "src/api/contracts/api-surface";
 import { Delta } from "src/sections/topics/explore/TopicAttention";
 import { DetailChart } from "src/sections/topics/explore/TopicDetailSummary";
 import ChangesPill from "../ChangesPill";
-import { evalChangeRequest, evalChangeTip } from "../EvalChangedLink";
 import {
   causeTip,
+  evalChangeRequest,
+  evalChangeTip,
+  openInPage,
   pillText,
   pillTip,
   refLine,
@@ -241,6 +243,28 @@ describe("a release line on the topic chart", () => {
     );
     expect(screen.queryByTestId("topic-release-why")).toBeNull();
     expect(screen.getByText(/^Prompt v2.4 · first seen/)).toBeInTheDocument();
+  });
+});
+
+describe("a chip's Open in", () => {
+  it("opens a new kind of request's topic, a gateway change and an eval", () => {
+    const cancel = {
+      kind: "traffic",
+      diff: { topic_id: "t9", lens: "want", name: "Cancel subscription" },
+    };
+    expect(openInPage(cancel, "p1")).toEqual([
+      "/dashboard/insights/p1/topics/want/t9",
+      "Open in Topics",
+    ]);
+    // Without the project, or a topic, there is no topic page to open.
+    expect(openInPage(cancel, null)).toBeNull();
+    expect(openInPage({ kind: "traffic", diff: null }, "p1")).toBeNull();
+    expect(openInPage({ kind: "gateway" }, "p1")).toEqual([
+      "/dashboard/gateway",
+      "Open in Gateway",
+    ]);
+    expect(openInPage({ kind: "eval" }, "p1")[1]).toBe("Open in Evals");
+    expect(openInPage({ kind: "kb" }, "p1")).toBeNull();
   });
 });
 

@@ -507,7 +507,8 @@ def test_two_changes_in_the_same_hour_cannot_be_separated():
     assert verdict["headline"] == "Can't separate yet: 2 changes landed together"
     assert verdict["sentence"] == (
         "coder-v16 and Long runs landed within an hour of each other, so no "
-        "sessions ran with one and not the other."
+        "sessions ran with one and not the other. Together they account for "
+        "the rise; only a replay could separate them."
     )
     assert result["family"] == explain.AGENT
     assert check(result, "same_days")["state"] == explain.FAIL
@@ -587,7 +588,8 @@ def test_every_run_of_changes_that_landed_together_is_marked():
     assert verdict["sentence"] == (
         "openai/gpt-5.1-mini and Docs index landed within an hour of each other, "
         "as did coder-v16 and Long runs, so no sessions ran with one and not the "
-        "other."
+        "other. Together they account for the drop; only a replay could "
+        "separate them."
     )
     # Both runs share the one step, in time order; nothing is left over.
     joint = result["waterfall"][1]
@@ -772,8 +774,11 @@ def test_normal_ups_and_downs_name_no_cause():
     assert result["confidence"] is None
     assert result["cause_event_id"] is None
     assert result["verdict"]["headline"] == "Not a real change"
+    # The day and the range the run read, and the weekday and hour it was
+    # read for.
     assert result["verdict"]["sentence"] == (
-        "The number stays within its normal ups and downs."
+        "The number on Nov 25 is inside its normal range for a Wednesday at "
+        "00:00 UTC, 1,100 to 1,300."
     )
     assert result["waterfall"] == []
     # 1260 sits 1.2 sd above the middle of 1100 to 1300.
@@ -788,6 +793,43 @@ def test_normal_ups_and_downs_name_no_cause():
     assert bandless["odds"] is None
     assert check(bandless, "timing")["text"] == (
         "It stays within its normal ups and downs."
+    )
+    # Nor a range to name: the sentence stays general.
+    assert bandless["verdict"]["sentence"] == (
+        "The number stays within its normal ups and downs."
+    )
+
+
+def test_normal_ups_and_downs_name_the_day_the_range_was_read_for():
+    """A daily number read against the same weekday names the weekday, so
+    a slow day reads as one; a range read from every point before names
+    none. The limits are written in the series' unit."""
+    weekday = {"lo": 3.1, "hi": 4.25, "method": "same_weekday_4w"}
+    daily = explain.explain(
+        {**NOISE, "normal_band": weekday},
+        sources(),
+        [],
+        bucket="day",
+        metric="error rate",
+        latest=3.6,
+        unit="%",
+    )
+    assert daily["verdict"]["sentence"] == (
+        "Error rate on Nov 25 is inside its normal range for a Wednesday, "
+        "3.1% to 4.3%."
+    )
+    before = {"lo": 3.1, "hi": 4.25, "method": "before_change"}
+    plain = explain.explain(
+        {**NOISE, "normal_band": before},
+        sources(),
+        [],
+        bucket="day",
+        metric="error rate",
+        latest=3.6,
+        unit="%",
+    )
+    assert plain["verdict"]["sentence"] == (
+        "Error rate on Nov 25 is inside its normal range, 3.1% to 4.3%."
     )
 
 

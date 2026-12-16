@@ -496,7 +496,6 @@ describe("primaryAction", () => {
       [resultWith({ family: "measurement" }), {}, ACTION.MARK_EXPECTED],
       [noCause("timing", { family: "measurement" }), {}, ACTION.MARK_EXPECTED],
       [resultWith(), { worse: false }, ACTION.MARK_EXPECTED],
-      [resultWith({ family: "users" }), {}, ACTION.OPEN_TOPIC],
       [
         resultWith({ family: "noise", verdict: { kind: "noise" } }),
         {},
@@ -513,7 +512,39 @@ describe("primaryAction", () => {
       ACTION.OPEN_PROMPT,
       ACTION.RESTORE_PROMPT,
       ACTION.ADD_MARKER,
+      ACTION.OPEN_TOPIC,
     ]);
+  });
+
+  it("opens the new kind of request's topic when the users changed", () => {
+    const cancel = {
+      id: "traffic:t9:20261125T0000",
+      kind: "traffic",
+      at: "2026-11-25T00:00:00+00:00",
+      label: "Cancel subscription",
+      ramp: null,
+      origin: "from Topics",
+      ref: "t9",
+      diff: {
+        topic_id: "t9",
+        lens: "want",
+        name: "Cancel subscription",
+        new: true,
+      },
+    };
+    const users = resultWith({
+      family: "users",
+      events: [cancel],
+      cause_event_id: cancel.id,
+    });
+    expect(primaryAction(users, { worse: true })).toEqual({
+      id: ACTION.OPEN_TOPIC,
+      label: "Open Cancel subscription",
+      tip: "Opens the topic in Topics, where its fix plan is",
+      topic: { lens: "want", topicId: "t9" },
+    });
+    // A users change that names no topic offers nothing to open.
+    expect(primaryAction(resultWith({ family: "users" }))).toBeNull();
   });
 
   it("offers the replay, once built, for changes that landed together, whichever way it moved and whatever led", () => {

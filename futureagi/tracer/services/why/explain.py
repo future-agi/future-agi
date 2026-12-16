@@ -637,13 +637,45 @@ def _quiet(at, delta, later, unread, missing) -> str:
     )
 
 
+def _inside_range(metric, at, band, unit, method, bucket) -> str:
+    """Normal ups and downs read against the range the run read: the day
+    the last point is on, inside that range, and for a range read from the
+    same weekday (and hour) in the weeks before, which day it is normal for,
+    "Error rate on Dec 1 is inside its normal range for a Sunday, 3.1% to
+    4.2%." so a slow weekday reads as one."""
+    limits = f"{_in_unit(band['lo'], unit)} to {_in_unit(band['hi'], unit)}"
+    weekday = ""
+    if method == "same_weekday_4w":
+        weekday = f" for a {at:%A}"
+        if bucket == "hour":
+            weekday += f" at {at:%H}:00 UTC"
+    name = f"{metric[:1].upper()}{metric[1:]}"
+    return f"{name} on {_day(at)} is inside its normal range{weekday}, {limits}."
+
+
 def _verdict(
-    kind, leads, fits, roles, parts, at, delta, metric, band, idle, quiet
+    kind,
+    leads,
+    fits,
+    roles,
+    parts,
+    at,
+    delta,
+    metric,
+    band,
+    idle,
+    quiet,
+    *,
+    unit="",
+    band_method="",
+    bucket="hour",
 ) -> dict:
     """A headline of at most ten words with the numbers, and one sentence.
     Changes that landed together are named run by run. ``idle`` holds the
     changes ruled out because they hold none of the metric; ``quiet`` is the
-    sentence when no change fits by timing."""
+    sentence when no change fits by timing. Normal ups and downs inside a
+    range the run read name the day and the range (``band_method`` says how
+    it was read, ``unit`` writes its limits)."""
     move = "drop" if delta < 0 else "rise"
     # A cause verdict counts only the cause; a partial one every part.
     counted = leads[:1] if kind == CAUSE else leads
@@ -654,6 +686,8 @@ def _verdict(
         headline = "Not a real change"
         sentence = f"{metric[:1].upper()}{metric[1:]} stays within its normal "
         sentence += "ups and downs."
+        if band and band["inside"] and at is not None:
+            sentence = _inside_range(metric, at, band, unit, band_method, bucket)
         if band and not band["inside"]:
             headline = "Not a lasting change"
             sentence = "The last point is outside its normal range, but no "
@@ -691,6 +725,10 @@ def _verdict(
         for run in others:
             sentence += f", as did {_labels(run)}"
         sentence += ", so no sessions ran with one and not the other."
+        # What they did together (the waterfall gives them the whole change
+        # as one step), and the one way to tell them apart.
+        sentence += f" Together they account for the {move}; only a replay "
+        sentence += "could separate them."
     elif kind == EVAL_CHANGED:
         name, landed = str(leads[0]["label"]), lanes.utc(leads[0]["at"])
         headline = f"Eval changed: {_clip(name, HEADLINE_WORDS - 2)}"
@@ -995,7 +1033,20 @@ def explain(
     missing = [lane for lane in unchecked if lane not in unread]
     quiet = _quiet(at, delta, later, unread, missing) if at is not None else ""
     verdict = _verdict(
-        kind, leads, fits, roles, parts, at, delta, metric, band, idle, quiet
+        kind,
+        leads,
+        fits,
+        roles,
+        parts,
+        at,
+        delta,
+        metric,
+        band,
+        idle,
+        quiet,
+        unit=unit,
+        band_method=str((change.get("normal_band") or {}).get("method") or ""),
+        bucket=bucket,
     )
     return {
         "family": family,

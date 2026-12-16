@@ -14,7 +14,6 @@ import ChangeMarkers, {
   MAX_MARKERS,
   allChanges,
   changeMarkers,
-  changeToast,
   placeLabels,
   plotRightGap,
 } from "../ChangeMarkers";
@@ -602,11 +601,8 @@ describe("All changes", () => {
     expect(docs).toHaveAttribute("data-goes", "toast");
     fireEvent.click(docs);
     expect(enqueueSnackbar).toHaveBeenCalledWith(
-      changeToast(allChanges(many())[0]),
+      "Docs index · Nov 19, 00:00 UTC · Knowledge base · span attribute kb",
       { variant: "info" },
-    );
-    expect(changeToast(allChanges(many())[0])).toMatch(
-      /^Docs index · Nov 19, \d\d:\d\d UTC · Knowledge base · span attribute kb$/,
     );
   });
 

@@ -202,6 +202,19 @@ export const GROUP_TITLE = {
   [GROUP.HISTORY]: "Saved history",
 };
 
+/** The empty list's title when the week had no change. */
+export const NO_CHANGES = "No changes found this week";
+
+/** Where changes come from, under "No changes found", as the design says. */
+export const CHANGES_COME_FROM =
+  "Changes come from Prompts, span attributes and markers you send from CI.";
+
+/** "No changes found in Support bot this week", or without a name. */
+export function noChangesTitle(projectName) {
+  const name = typeof projectName === "string" ? projectName.trim() : "";
+  return name ? `No changes found in ${name} this week` : NO_CHANGES;
+}
+
 // The headline the server gives a noise verdict; the noise group's title
 // says it already, no other group's does.
 export const NOISE_HEADLINE = "Not a real change";

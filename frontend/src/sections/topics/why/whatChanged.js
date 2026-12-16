@@ -474,6 +474,18 @@ export function changesLine(events, range, moved) {
   };
 }
 
+/**
+ * What a change is, for a list row with nothing on the page to open: its
+ * name, when it landed, its lane and where it was read, as the design's
+ * toast says it ("Shipping FAQ · Dec 3, 09:00 UTC · Knowledge base · from
+ * marked changes"). Takes a row (`{ label, when, laneLabel, origin }`).
+ */
+export function changeDetails(change) {
+  return [change?.label, change?.when, change?.laneLabel, change?.origin]
+    .filter(isText)
+    .join(" · ");
+}
+
 /** The changes from `since` on that no saved explanation names. */
 export function unnamedChanges(events, roles, since) {
   const from = timeOf(since);

@@ -101,6 +101,7 @@ export default function VerdictAction({
   onAddMarker,
   onRestore,
   onClicked,
+  projectId = null,
 }) {
   if (!action) return null;
   if (action.id === ACTION.RESTORE_PROMPT) {
@@ -108,6 +109,21 @@ export default function VerdictAction({
   }
   if (action.id === ACTION.OPEN_PROMPT) {
     return <PromptLink action={action} onClicked={onClicked} />;
+  }
+  // The new kind of request's topic, where its fix plan is.
+  if (action.id === ACTION.OPEN_TOPIC && projectId && action.topic) {
+    const { lens, topicId } = action.topic;
+    return withTip(
+      action,
+      <Button
+        {...buttonProps(action)}
+        component={RouterLink}
+        to={paths.dashboard.insightsHub.topic(projectId, lens, topicId)}
+        onClick={() => onClicked?.(action.id)}
+      >
+        {action.label}
+      </Button>,
+    );
   }
   if (action.id === ACTION.ADD_MARKER && onAddMarker) {
     return withTip(
@@ -145,4 +161,6 @@ VerdictAction.propTypes = {
   onRestore: PropTypes.func,
   /** Called with the action's id when it is clicked. */
   onClicked: PropTypes.func,
+  /** The explanation's project, for the topic an action opens. */
+  projectId: PropTypes.string,
 };

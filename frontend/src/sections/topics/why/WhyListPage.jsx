@@ -55,12 +55,15 @@ import {
   windowText,
 } from "./whyApi";
 import {
+  CHANGES_COME_FROM,
   GROUP,
   GROUP_ORDER,
   GROUP_TITLE,
   LIST_CAP,
+  NO_CHANGES,
   familyWord,
   groupExplanations,
+  noChangesTitle,
   rowChip,
   rowLine,
   runBadge,
@@ -103,7 +106,6 @@ const PAGE_TITLE = "What changed this week";
 const GONE = "This project doesn't exist or you don't have access";
 const NOT_LICENSED = "Insights is not in your organization's plan or license";
 const LOAD_FAILED = "Could not load change explanations";
-const NO_CHANGES = "No changes found this week";
 // With changes this week, or none known, the empty state says only that
 // nothing is saved.
 const NOTHING_SAVED = "No explanations saved yet";
@@ -963,16 +965,6 @@ MoreMenu.propTypes = {
   /** Opens the Mark a change drawer. */
   onMark: PropTypes.func.isRequired,
 };
-
-// Where changes come from, under "No changes found", as the design says.
-const CHANGES_COME_FROM =
-  "Changes come from Prompts, span attributes and markers you send from CI.";
-
-/** "No changes found in Support bot this week", or without a name. */
-export function noChangesTitle(projectName) {
-  const name = typeof projectName === "string" ? projectName.trim() : "";
-  return name ? `No changes found in ${name} this week` : NO_CHANGES;
-}
 
 function NoChanges({ title = NO_CHANGES, description = null, action }) {
   return (

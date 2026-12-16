@@ -11,6 +11,7 @@ import {
 } from "@mui/material";
 import { enqueueSnackbar } from "notistack";
 import Iconify from "src/components/iconify";
+import { changeDetails } from "./whatChanged";
 import {
   LANES,
   LANE_ICON,
@@ -441,20 +442,6 @@ Detail.propTypes = { events: PropTypes.array.isRequired };
 const scrollToRow = (row) =>
   row?.scrollIntoView?.({ behavior: "smooth", block: "center" });
 
-// What a change is, for a row with no cause row on the page to go to: its
-// name, when it landed, its lane and where it was read, as the design's
-// toast says it.
-export function changeToast(change) {
-  return [
-    change?.label,
-    change?.when,
-    LANE_LABEL[change?.kind],
-    change?.origin,
-  ]
-    .filter(isText)
-    .join(" · ");
-}
-
 // One change in the "All changes" list: its lane, label and day, and what
 // the run found about it. A change with a cause row on the page goes there;
 // any other says what it is in a toast.
@@ -528,7 +515,11 @@ function ChangeRow({ change, onOpen = null }) {
       <ButtonBase
         onClick={
           onOpen ??
-          (() => enqueueSnackbar(changeToast(change), { variant: "info" }))
+          (() =>
+            enqueueSnackbar(
+              changeDetails({ ...change, laneLabel: LANE_LABEL[change.kind] }),
+              { variant: "info" },
+            ))
         }
         data-testid="why-all-changes-row"
         data-goes={onOpen ? "row" : "toast"}

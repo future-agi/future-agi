@@ -5,7 +5,7 @@ import { enqueueSnackbar } from "notistack";
 import { Box, IconButton, Popover, Stack, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { paths } from "src/routes/paths";
-import { ALL_CHANGES_DAYS } from "./whatChanged";
+import { ALL_CHANGES_DAYS, changeDetails } from "./whatChanged";
 import { LANE_ICON, windowText } from "./whyApi";
 
 // "All changes": every change of the last two weeks in a popover, each with
@@ -19,13 +19,6 @@ import { LANE_ICON, windowText } from "./whyApi";
 
 const FALLBACK_ICON = "solar:notes-linear";
 const WEEKLY_ORIGIN = { from: "weekly-changes" };
-
-/** What the toast says about a change no row on screen holds. */
-export function changeDetails(change) {
-  return [change?.label, change?.when, change?.laneLabel, change?.origin]
-    .filter((part) => typeof part === "string" && part.trim() !== "")
-    .join(" · ");
-}
 
 const rowSx = {
   display: "flex",

@@ -2,9 +2,10 @@ import { useQuery } from "@tanstack/react-query";
 import axios from "src/utils/axios";
 import { apiPath } from "src/api/contracts/api-surface";
 import { CAPABILITY, useFeatureAllowed } from "src/hooks/useCapabilities";
+import { paths } from "src/routes/paths";
 import { CHANGE_COUNT_STALE_MS } from "./useChangeCount";
 import { allChangesWindow, readRange } from "./whatChanged";
-import { CONFIDENCE_WORD } from "./whyApi";
+import { CONFIDENCE_WORD, formatWhen } from "./whyApi";
 import { useWhyExplainerFlag } from "./whyExplainerFlag";
 
 // The small ways into an explanation from the screens that show a number
@@ -79,6 +80,60 @@ export function causeTip(ref) {
     (ref.confidence === "very_likely" || ref.confidence === "likely");
   if (!single) return line;
   return `Likely cause: ${ref.cause.trim()}${sure ? ` · ${sure}` : ""}`;
+}
+
+/**
+ * The page a change lives on, past Prompts, as a chip's "Open in …": an
+ * eval's in Evals, a new kind of request's topic in Topics (the traffic
+ * lane keeps the topic in the change's `diff`), a gateway change in
+ * Gateway. `[to, words]`, or null for a change no page of ours holds.
+ */
+export function openInPage(event, projectId) {
+  if (event?.kind === "eval") return [paths.dashboard.evals, "Open in Evals"];
+  const diff = event?.diff;
+  if (
+    event?.kind === "traffic" &&
+    isText(projectId) &&
+    isText(diff?.topic_id) &&
+    isText(diff?.lens)
+  ) {
+    return [
+      paths.dashboard.insightsHub.topic(projectId, diff.lens, diff.topic_id),
+      "Open in Topics",
+    ];
+  }
+  if (event?.kind === "gateway") {
+    return [paths.dashboard.gateway.root, "Open in Gateway"];
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------- eval
+
+/**
+ * The body that explains an eval's own number over a view's days, for
+ * "Why did the eval change?", or null without an eval or a window.
+ */
+export function evalChangeRequest({ projectId, evalId, label, start, end }) {
+  if (![projectId, evalId, start, end].every(isText)) return null;
+  return {
+    project_id: projectId,
+    metric: {
+      type: "eval_metric",
+      id: evalId,
+      ...(isText(label) ? { label } : {}),
+    },
+    start,
+    end,
+    bucket: "day",
+  };
+}
+
+/** "Tone v4 started Nov 27. See why the eval changed." */
+export function evalChangeTip(changed) {
+  const day = formatWhen(changed?.at).split(",")[0];
+  const name = isText(changed?.label) ? changed.label.trim() : "A new version";
+  return `${name} started${day ? ` ${day}` : ""}. See why the eval changed.`;
 }
 
 // ---------------------------------------------------------------- pill

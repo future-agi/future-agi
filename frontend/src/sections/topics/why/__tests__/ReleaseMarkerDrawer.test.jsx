@@ -30,10 +30,11 @@ import axios from "src/utils/axios";
 import { enqueueSnackbar } from "notistack";
 import { AuthContext } from "src/auth/context/jwt/auth-context";
 import { setTopicsTabOverride } from "../../topicsTabFlag";
-import ReleaseMarkerDrawer, { addedMessage } from "../ReleaseMarkerDrawer";
+import ReleaseMarkerDrawer from "../ReleaseMarkerDrawer";
 import { releasesText, useReleaseMarkers } from "../releaseMarkers";
 import { setWhyExplainerOverride } from "../whyExplainerFlag";
 import {
+  markerAddedMessage as addedMessage,
   markerPowerShellSnippet,
   markerShellSnippet,
   powerShellQuote,

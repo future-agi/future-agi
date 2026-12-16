@@ -24,9 +24,12 @@ import {
   COMMIT_TIME_SHELL,
   LANE_LABEL,
   LANE_WORD,
+  MARKER_DEPLOYMENT_KINDS,
+  MARKER_KIND_TITLE,
   deleteMarker,
   formatWhen,
   httpLink,
+  markerAddedMessage,
   markerPowerShellSnippet,
   markerShellSnippet,
   recordMarker,
@@ -43,39 +46,12 @@ import {
 // explanations started from then on; a saved explanation keeps the
 // snapshot it was read with.
 
-export const DRAWER_TITLE = "Mark a change";
+const DRAWER_TITLE = "Mark a change";
 
 const NAME_MAX = 128;
 
 // The form's types, in the picker's order.
-const KIND_TITLE = {
-  release: "Release",
-  code: "Code revision",
-  agent: "Agent version",
-  config: "Configuration",
-  prompt: "Prompt",
-  model: "Model",
-  tool: "Tool",
-  kb: "Knowledge base",
-  gateway: "Gateway",
-  eval: "Eval",
-  traffic: "Traffic",
-  other: "Other",
-};
-
-// The kinds that are a deployment of the agent: they are recorded as a
-// release and read in the Agent lane.
-const DEPLOYMENT_KINDS = ["release", "code", "agent", "config"];
-
-/**
- * The toast once a change is added: the lane it shows in, as the Checked
- * strip names it, and when it is checked.
- */
-export function addedMessage(name, kind) {
-  const lane = DEPLOYMENT_KINDS.includes(kind) ? "agent" : kind;
-  const where = LANE_LABEL[lane] ? ` to the ${LANE_LABEL[lane]} lane` : "";
-  return `Marker "${name}" added${where}. Charts show it now, and explanations started from now on check it.`;
-}
+const KIND_TITLE = MARKER_KIND_TITLE;
 
 // Times the CI keeps across re-runs, named per CI system.
 const PIPELINE_TIMES = [
@@ -147,7 +123,7 @@ function ManualForm({ projectId, canEdit }) {
       inputProps={{ maxLength: limit }}
     />
   );
-  const isDeployment = DEPLOYMENT_KINDS.includes(kind);
+  const isDeployment = MARKER_DEPLOYMENT_KINDS.includes(kind);
   const [when, setWhen] = useState(() => localInputValue(new Date()));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -200,7 +176,7 @@ function ManualForm({ projectId, canEdit }) {
       });
       const added = marker?.name || trimmed;
       setRecorded(added);
-      enqueueSnackbar(addedMessage(added, kind), { variant: "success" });
+      enqueueSnackbar(markerAddedMessage(added, kind), { variant: "success" });
       setName("");
       setDetails({});
       queryClient.invalidateQueries({ queryKey: ["why", "explanation"] });

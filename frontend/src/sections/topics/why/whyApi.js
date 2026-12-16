@@ -3615,6 +3615,7 @@ export const BUILT_ACTIONS = Object.freeze([
   ACTION.OPEN_PROMPT,
   ACTION.RESTORE_PROMPT,
   ACTION.ADD_MARKER,
+  ACTION.OPEN_TOPIC,
 ]);
 
 // Verdicts with no measured cause (besides changes that landed together),
@@ -3628,11 +3629,25 @@ const MARK_EXPECTED_ACTION = {
   tip: "",
 };
 const ALERT_ACTION = { id: ACTION.ALERT, label: "Set alert", tip: "" };
-const OPEN_TOPIC_ACTION = {
-  id: ACTION.OPEN_TOPIC,
-  label: "Open topic",
-  tip: "",
-};
+
+/**
+ * "Open Cancel subscription": the new kind of request that leads, opened in
+ * Topics, when the change names its topic (the traffic lane keeps its
+ * `{ topic_id, lens, name }` as the change's `diff`). Null otherwise.
+ */
+export function openTopicAction(result) {
+  const event = eventById(result, leadEventId(result));
+  const diff = event?.diff;
+  if (event?.kind !== "traffic") return null;
+  if (!isText(diff?.topic_id) || !isText(diff?.lens)) return null;
+  const name = isText(diff.name) ? diff.name.trim() : event.label;
+  return {
+    id: ACTION.OPEN_TOPIC,
+    label: isText(name) ? `Open ${name}` : "Open topic",
+    tip: "Opens the topic in Topics, where its fix plan is",
+    topic: { lens: diff.lens, topicId: diff.topic_id },
+  };
+}
 // The way to the prompt behind the cause: it opens in Prompts, where its
 // earlier versions are. Only a version Prompts knows (the change carries
 // its id as `ref`) can be found there. The snapshot does not say which
@@ -3880,7 +3895,7 @@ export function primaryAction(
     candidates = [MARK_EXPECTED_ACTION];
   } else if (NO_CAUSE_VERDICTS.includes(kind)) candidates = findOne;
   else if (worse === false) candidates = [MARK_EXPECTED_ACTION];
-  else if (result.family === "users") candidates = [OPEN_TOPIC_ACTION];
+  else if (result.family === "users") candidates = [openTopicAction(result)];
   else if (kind === "cause" && worse === true) {
     candidates = [
       restorePromptAction(result, restore),
@@ -4053,6 +4068,41 @@ export function useWhyMarkers(
     // toast, also for a 404 while the server's switch is off.
     meta: { errorHandled: true },
   });
+}
+
+/** The kinds a change can be marked as, in the Mark a change form's order. */
+export const MARKER_KIND_TITLE = Object.freeze({
+  release: "Release",
+  code: "Code revision",
+  agent: "Agent version",
+  config: "Configuration",
+  prompt: "Prompt",
+  model: "Model",
+  tool: "Tool",
+  kb: "Knowledge base",
+  gateway: "Gateway",
+  eval: "Eval",
+  traffic: "Traffic",
+  other: "Other",
+});
+
+// The kinds that are a deployment of the agent: they are recorded as a
+// release and read in the Agent lane.
+export const MARKER_DEPLOYMENT_KINDS = Object.freeze([
+  "release",
+  "code",
+  "agent",
+  "config",
+]);
+
+/**
+ * The toast once a change is marked: the lane it shows in, as the Checked
+ * strip names it, and when it is checked.
+ */
+export function markerAddedMessage(name, kind) {
+  const lane = MARKER_DEPLOYMENT_KINDS.includes(kind) ? "agent" : kind;
+  const where = LANE_LABEL[lane] ? ` to the ${LANE_LABEL[lane]} lane` : "";
+  return `Marker "${name}" added${where}. Charts show it now, and explanations started from now on check it.`;
 }
 
 /**

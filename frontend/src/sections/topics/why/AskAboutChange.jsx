@@ -36,7 +36,7 @@ import { askQuestions, askSeed, explainedTopic, reportSeed } from "./whyApi";
 // sessions or traces.
 
 // The most units a report from a topic reads, as the topic page sends.
-export const REPORT_UNITS = 1000;
+const REPORT_UNITS = 1000;
 
 function AskRow({ explanation, projectId, unit = "sessions" }) {
   const navigate = useNavigate();

@@ -16,6 +16,7 @@ import Iconify from "src/components/iconify";
 import { paths } from "src/routes/paths";
 import InteractionGrid from "./InteractionGrid";
 import ToolSpeedProof from "./ToolSpeedProof";
+import { openInPage } from "./whyEntry";
 import {
   LANE_ICON,
   LANE_LABEL,
@@ -465,32 +466,32 @@ OpenPromptLink.propTypes = {
 };
 
 // Where the change itself lives, as the design's "Open in …": a prompt
-// version in Prompts, an eval's change in Evals. Nothing for a change no
-// page of ours holds.
-function OpenIn({ event, onClose }) {
+// version in Prompts, then openInPage. Nothing for a change no page of ours
+// holds.
+function OpenIn({ event, onClose, projectId = null }) {
   if (event?.kind === "prompt" && typeof event.ref === "string" && event.ref) {
     return <OpenPromptLink versionId={event.ref} onClose={onClose} />;
   }
-  if (event?.kind === "eval") {
-    return (
-      <Link
-        component={RouterLink}
-        to={paths.dashboard.evals}
-        onClick={onClose}
-        underline="hover"
-        data-testid="why-chip-open-in"
-        sx={linkSx}
-      >
-        Open in Evals
-      </Link>
-    );
-  }
-  return null;
+  const page = openInPage(event, projectId);
+  if (!page) return null;
+  return (
+    <Link
+      component={RouterLink}
+      to={page[0]}
+      onClick={onClose}
+      underline="hover"
+      data-testid="why-chip-open-in"
+      sx={linkSx}
+    >
+      {page[1]}
+    </Link>
+  );
 }
 
 OpenIn.propTypes = {
   event: PropTypes.object,
   onClose: PropTypes.func,
+  projectId: PropTypes.string,
 };
 
 // Chip states whose change has a row under the waterfall: a cause or part
@@ -598,7 +599,13 @@ export default function ChipPopover({
               ? "No data source is connected for this yet."
               : [source.word, origin].filter(Boolean).join(" · ")}
           </Typography>
-          <OpenIn event={event} onClose={onClose} />
+          <OpenIn
+            event={event}
+            onClose={onClose}
+            projectId={
+              explanation?.project_id ? String(explanation.project_id) : null
+            }
+          />
           {/* The keyboard's way to what a double click on the chip does. */}
           {onShowRow && source.eventId && ROW_STATES.includes(source.state) && (
             <Button

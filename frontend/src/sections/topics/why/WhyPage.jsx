@@ -1458,6 +1458,7 @@ export default function WhyPage() {
         onAddMarker={() => setMarkerFrom("action")}
         onRestore={() => setOpenRestore(shown)}
         onClicked={actionClicked}
+        projectId={projectId ?? undefined}
       />
       {markable && (
         <MarkExpectedButton
