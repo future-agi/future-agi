@@ -17,6 +17,12 @@ import RoleProtection from "../components/role-protection";
 import WorkspaceRoleProtection from "../components/workspace-role-protection";
 import { GatewayProvider } from "src/sections/gateway/context/GatewayContext";
 import GatewayGuard from "src/sections/gateway/components/GatewayGuard";
+import GatewayRedirect from "src/sections/gateway/shell/GatewayRedirect";
+import CapabilitiesRedirect from "src/sections/gateway/shell/CapabilitiesRedirect";
+import {
+  hiddenPageRedirect,
+  isGatewayPageHidden,
+} from "src/sections/gateway/shell/page-status";
 import lazyWithRetry from "src/utils/lazyWithRetry";
 import CapabilityGate from "src/components/capability-gate";
 import { CAPABILITY } from "src/hooks/useCapabilities";
@@ -222,6 +228,24 @@ const GatewayFallbacks = lazyWithRetry(
 const GatewayMCP = lazyWithRetry(
   () => import("src/pages/dashboard/gateway/GatewayMCP"),
 );
+const GatewayModels = lazyWithRetry(
+  () => import("src/pages/dashboard/gateway/GatewayModels"),
+);
+const GatewayCapabilities = lazyWithRetry(
+  () => import("src/pages/dashboard/gateway/GatewayCapabilities"),
+);
+const GatewayRuns = lazyWithRetry(
+  () => import("src/pages/dashboard/gateway/GatewayRuns"),
+);
+const GatewayRunDetail = lazyWithRetry(
+  () => import("src/pages/dashboard/gateway/GatewayRunDetail"),
+);
+const gatewayPage = (pageId, element) =>
+  isGatewayPageHidden(pageId) ? (
+    <GatewayRedirect to={hiddenPageRedirect(pageId)} />
+  ) : (
+    element
+  );
 const ObserveList = lazyWithRetry(
   () => import("src/pages/dashboard/projects/ObserveList"),
 );
@@ -1911,6 +1935,21 @@ export const dashboardRoutes = (
           ),
           children: [
             { index: true, element: <GatewayOverview /> },
+            {
+              path: "overview",
+              element: <Navigate to={paths.dashboard.gateway.root} replace />,
+            },
+            { path: "models", element: <GatewayModels /> },
+            { path: "models/:tab", element: <GatewayModels /> },
+            { path: "models/:provider/:model", element: <GatewayModels /> },
+            {
+              path: "capabilities",
+              element: isGatewayPageHidden("capabilities") ? (
+                <CapabilitiesRedirect />
+              ) : (
+                <GatewayCapabilities />
+              ),
+            },
             { path: "keys", element: <GatewayKeys /> },
             { path: "providers", element: <GatewayProviders /> },
             { path: "providers/:tab", element: <GatewayProviders /> },
@@ -1927,6 +1966,11 @@ export const dashboardRoutes = (
             { path: "webhooks", element: <GatewayWebhooks /> },
             { path: "webhooks/:tab", element: <GatewayWebhooks /> },
             { path: "sessions", element: <GatewaySessions /> },
+            { path: "runs", element: gatewayPage("runs", <GatewayRuns />) },
+            {
+              path: "runs/:runId",
+              element: gatewayPage("runs", <GatewayRunDetail />),
+            },
             { path: "custom-properties", element: <GatewayCustomProperties /> },
             { path: "fallbacks", element: <GatewayFallbacks /> },
             { path: "mcp", element: <GatewayMCP /> },
