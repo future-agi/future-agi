@@ -643,9 +643,12 @@ class TestRequestedAgent:
                 again.agent_version.agent_definition_id
                 == job.agent_version.agent_definition_id
             )
-        assert AgentDefinition.no_workspace_objects.filter(
-            organization=user.organization, assistant_id="asst-1", deleted=False
-        ).count() == 2
+        assert (
+            AgentDefinition.no_workspace_objects.filter(
+                organization=user.organization, assistant_id="asst-1", deleted=False
+            ).count()
+            == 2
+        )
 
     def _older(self, user, workspace, **version):
         older = AgentDefinition.no_workspace_objects.create(
