@@ -40,6 +40,7 @@ from model_hub.serializers.custom_models import (
     CustomAIModelSerializer,
     CustomAIModelsListSerializer,
 )
+from model_hub.services.custom_endpoint import CustomEndpointError
 from model_hub.utils.azure_endpoints import normalize_azure_custom_model_config
 from model_hub.utils.clickhouse import get_model_volume
 from model_hub.utils.credential_encryption import log_credential_write_refused
@@ -47,6 +48,9 @@ from model_hub.utils.custom_model_credentials import (
     BEDROCK_API_KEYS_CONFLICT,
     DISALLOWED_CREDENTIAL_FIELDS,
     MODEL_PROVIDER_MISMATCH,
+    MODEL_VALIDATION_FAILED,
+    CustomModelCredentialError,
+    api_base_url_error,
     bedrock_api_keys,
     custom_model_credential_error,
     disallowed_credential_fields,
@@ -390,6 +394,16 @@ class CustomAIModelCreateView(APIView):
 
             elif str(model_provider).strip().lower() == "azure":
                 normalized = normalize_azure_custom_model_config(config_json)
+                raw_api_base = config_json.get("api_base") or config_json.get("apiBase")
+                if (
+                    not key
+                    and isinstance(raw_api_base, str)
+                    and raw_api_base.strip()
+                    and not normalized.get("api_base")
+                ):
+                    base_error = api_base_url_error(raw_api_base)
+                    if base_error:
+                        return self._gm.bad_request(base_error)
                 required_keys = ["api_base", "api_key"]
                 if normalized.get("azure_endpoint_type") != "foundry":
                     required_keys.append("api_version")
@@ -462,7 +476,9 @@ class CustomAIModelCreateView(APIView):
                 model_name=model_name, api_key=api_key_params, provider=model_provider
             )
             if isinstance(res, Exception):
-                return self._gm.bad_request(str(res))
+                if isinstance(res, (CustomModelCredentialError, CustomEndpointError)):
+                    return self._gm.bad_request(str(res))
+                return self._gm.bad_request(MODEL_VALIDATION_FAILED)
 
             if _org_model_name_exists(request, model_name):
                 return self._gm.bad_request(
@@ -878,11 +894,13 @@ class EditCustomModel(APIView):
                     )
 
                     if isinstance(res, Exception):
-                        return self._gm.bad_request(
-                            "Model_validation Failed. Please enter correct details."
-                        )
+                        if isinstance(
+                            res, (CustomModelCredentialError, CustomEndpointError)
+                        ):
+                            return self._gm.bad_request(str(res))
+                        return self._gm.bad_request(MODEL_VALIDATION_FAILED)
                 except Exception:
-                    return self._gm.bad_request("Model Validation failed.")
+                    return self._gm.bad_request(MODEL_VALIDATION_FAILED)
 
             if model_name != model.user_model_id and _org_model_name_exists(
                 request, model_name, exclude_id=model.id

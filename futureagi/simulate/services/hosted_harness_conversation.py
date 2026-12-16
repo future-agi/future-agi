@@ -42,7 +42,6 @@ from simulate.services.hosted_harness import (
 )
 from simulate.services.hosted_harness_validation import validate_jsonb_strings
 from simulate.services.run_outcome import (
-    graded_receipt_outcome,
     receipt_outcome_expressions,
 )
 from simulate.services.run_results_v3_page import run_outcome_summaries
@@ -2839,9 +2838,7 @@ def conversation_runs(
                 "number": receipt.scenario.number,
                 "name": receipt.scenario.name,
                 "status": receipt.status,
-                "outcome": graded_receipt_outcome(
-                    receipt.outcome, receipt.call_outcome
-                ),
+                "outcome": receipt.outcome,
                 "trial": receipt.execution.trial_index if receipt.execution else 1,
                 "scenario_attempt": body.get("scenario_attempt"),
                 "attempt_number": receipt.attempt_number,
