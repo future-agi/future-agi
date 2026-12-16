@@ -55906,6 +55906,7 @@ export const Saml2AuthAcsCreateBody = zod.object({
 export const Saml2AuthAuthCallbackListQueryParams = zod.object({
   code: zod.string().optional(),
   state: zod.string().optional(),
+  error: zod.string().optional(),
 });
 
 export const Saml2AuthAuthReadParams = zod.object({
@@ -55915,6 +55916,7 @@ export const Saml2AuthAuthReadParams = zod.object({
 export const Saml2AuthAuthReadQueryParams = zod.object({
   code: zod.string().optional(),
   state: zod.string().optional(),
+  error: zod.string().optional(),
 });
 
 export const Saml2AuthCompleteListQueryParams = zod.object({
@@ -58530,7 +58532,7 @@ export const SimulateAgentDefinitionsVersionsCreateCreateBody = zod.object({
     .max(simulateAgentDefinitionsVersionsCreateCreateBodyAgentNameMax)
     .optional(),
   agent_type: zod.enum(["voice", "text"]).optional(),
-  description: zod.union([zod.string(), zod.null()]).optional(),
+  description: zod.string().optional(),
   provider: zod.union([zod.string(), zod.null()]).optional(),
   api_key: zod.union([zod.string(), zod.null()]).optional(),
   assistant_id: zod.union([zod.string(), zod.null()]).optional(),
