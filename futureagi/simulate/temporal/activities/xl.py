@@ -34,6 +34,7 @@ from temporalio import activity
 
 from agentic_eval.core_evals.fi_utils.exceptions import EvalConfigError
 from model_hub.utils.eval_input_validation import MissingEvalInputError
+from simulate.models.eval_config import resolve_eval_config_kb_id
 from simulate.models.test_execution import CallExecution, CallTranscript
 from simulate.selectors.call_transcripts import with_speakers
 from simulate.services.agent_definition import resolve_api_key_for_version
@@ -1144,7 +1145,7 @@ def _run_single_evaluation(eval_config, call_execution, transcript_data):
             template=eval_template,
             org=organization,
             model=eval_config.model,
-            kb_id=eval_config.kb_id,
+            kb_id=resolve_eval_config_kb_id(eval_config),
             error_localizer=eval_config.error_localizer and not check_run,
             workspace=call_execution.test_execution.run_test.workspace,
             source=source,
@@ -1695,11 +1696,34 @@ async def _inject_client_tool_calls(call: CallExecution, client_raw_data: dict) 
             )
 
     if transcript_records:
-        await CallTranscript.objects.abulk_create(transcript_records)
-        activity.logger.info(
-            f"Injected {len(transcript_records)} tool call transcript(s) "
-            f"for call_id={call.id}"
+        tool_roles = (
+            CallTranscript.SpeakerRole.TOOL_CALLS,
+            CallTranscript.SpeakerRole.TOOL_CALL_RESULT,
         )
+
+        def persist_tool_calls() -> bool:
+            with transaction.atomic():
+                # Take the same CallExecution row lock as VapiService persist()
+                # so enrichment retries replace tool-call rows once.
+                locked = list(
+                    CallExecution.objects.select_for_update()
+                    .filter(pk=call.pk)
+                    .values_list("pk", flat=True)
+                )
+                if not locked:
+                    return False
+                CallTranscript.objects.filter(
+                    call_execution_id=call.pk,
+                    speaker_role__in=tool_roles,
+                ).delete()
+                CallTranscript.objects.bulk_create(transcript_records)
+                return True
+
+        if await sync_to_async(persist_tool_calls)():
+            activity.logger.info(
+                f"Injected {len(transcript_records)} tool call transcript(s) "
+                f"for call_id={call.id}"
+            )
 
 
 def _run_tool_evaluation_standalone(call_execution, test_execution):

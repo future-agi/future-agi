@@ -42848,6 +42848,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           404: {
             $ref: "#/definitions/ApiTextErrorResponse",
           },
+          409: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
           500: {
             $ref: "#/definitions/ApiTextErrorResponse",
           },
@@ -42874,6 +42877,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/ApiTextErrorResponse",
           },
           404: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          409: {
             $ref: "#/definitions/ApiTextErrorResponse",
           },
           500: {
@@ -90008,6 +90014,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
             additionalProperties: false,
           },
           default: [],
+        },
+        search: {
+          title: "Search",
+          type: "object",
+          default: {},
+          additionalProperties: true,
         },
         sort: {
           type: "array",
@@ -150273,6 +150285,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "boolean",
           "x-nullable": true,
         },
+        oauth_providers: {
+          $ref: "#/definitions/OAuthProviders",
+        },
       },
     },
     TelemetryUser: {
@@ -196796,6 +196811,20 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Description",
           type: "string",
           minLength: 1,
+        },
+      },
+    },
+    OAuthProviders: {
+      required: ["google", "github"],
+      type: "object",
+      properties: {
+        google: {
+          title: "Google",
+          type: "boolean",
+        },
+        github: {
+          title: "Github",
+          type: "boolean",
         },
       },
     },

@@ -452,9 +452,7 @@ def test_condition1_and_3_carried_settings_match_run_executor_and_never_copy_who
 
     # Direct call-to-call comparison between the run's executor and the ask.
     assert ask_captured["model"] == run_captured["model"] == "gpt-4o"
-    assert (
-        str(ask_captured["kb_id"]) == str(run_captured["kb_id"]) == "Refund Policy KB"
-    )
+    assert str(ask_captured["kb_id"]) == str(run_captured["kb_id"]) == str(kb.id)
     assert (
         ask_captured["config"]["model"]
         == run_captured["config"]["model"]
@@ -1736,13 +1734,15 @@ def test_nested_shape_init_kwargs_match_between_run_and_ask(
         )
     stored_q = ask.questions[0]
 
+    from simulate.models.eval_config import resolve_eval_config_kb_id
+
     run_instance = evals_module.build_eval_instance(
         copy.deepcopy(eval_config.config),
         template,
         organization,
         model=eval_config.model,
         workspace=workspace,
-        kb_id=eval_config.kb_id,
+        kb_id=resolve_eval_config_kb_id(eval_config),
     )
     ask_instance = evals_module.build_eval_instance(
         copy.deepcopy(stored_q["runtime_config"]),

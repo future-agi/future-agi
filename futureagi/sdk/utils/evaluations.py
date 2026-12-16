@@ -105,17 +105,17 @@ def _mark_log_row_error(api_call_log_row, reason):
 def _evaluation_organization(user, organization=None):
     """The organization an evaluation reads, runs and is billed in.
 
-    The one the caller passes (the Temporal activity passes the stored
-    evaluation's), else the one authentication resolved for this request:
-    the SDK views that call in here authenticate only with
-    APIKeyAuthentication, which sets it for every request it lets through
-    outside /accounts/. The legacy ``User.organization`` FK, which can name an
-    organization the user does not work in, is left only for a caller with
-    neither, which no production path is.
+    Uses the explicit ``organization`` the caller passes (such as the stored
+    evaluation's organization in the Temporal activity), else the request
+    organization resolved by authentication. Never falls back to the legacy
+    ``User.organization`` FK; raises ``ValueError`` when neither is present.
     """
     from tfc.middleware.workspace_context import get_current_organization
 
-    return organization or get_current_organization() or user.organization
+    resolved = organization or get_current_organization()
+    if resolved is None:
+        raise ValueError("An explicit or request organization is required.")
+    return resolved
 
 
 def _log_and_deduct_cost_for_standalone_eval(
@@ -453,6 +453,27 @@ def _run_eval(
     else:
         _engine_runtime_config = eval_config
 
+    from model_hub.services.knowledge_base_scope import (
+        KnowledgeBaseUnavailable,
+        validate_scoped_knowledge_bases,
+    )
+
+    try:
+        validate_scoped_knowledge_bases(
+            _engine_runtime_config,
+            organization_id=organization,
+            workspace_id=workspace,
+            kb_id=kb_id,
+            inputs=inputs,
+            detect_uuid_inputs=eval_type_id == "DeterministicEvaluator",
+        )
+    except KnowledgeBaseUnavailable as exc:
+        raise StandaloneEvalRequestError(
+            400,
+            "knowledge_base_not_found",
+            str(exc),
+        ) from exc
+
     futureagi_eval = eval_type_id in FUTUREAGI_EVAL_TYPES
 
     # --- Shared empty-input validation (must happen before cost
@@ -745,8 +766,6 @@ def _create_evaluation(
     ``on_created`` is called with the row as soon as it exists (the
     Idempotency-Key claim records the id before anything later can fail).
     """
-    from tfc.middleware.workspace_context import get_current_organization
-
     status = (
         StatusChoices.COMPLETED if not result.get("failure") else StatusChoices.FAILED
     )
@@ -760,7 +779,7 @@ def _create_evaluation(
     # span check, result lookup and inline eval all use them.
     evaluation = Evaluation.objects.create(
         user=user,
-        organization=get_current_organization() or user.organization,
+        organization=_evaluation_organization(user),
         workspace=workspace,
         eval_template=eval_template,
         input_data=inputs,
