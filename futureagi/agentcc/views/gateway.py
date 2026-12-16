@@ -20,9 +20,12 @@ from rest_framework.viewsets import ViewSet
 
 from accounts.permissions import RefusesSupportSession
 from agentcc.guardrail_config_validation import (
+    GuardrailSecretNotKept,
     canonical_check_name,
     check_collision_error,
+    guardrail_check_config_error,
     guardrails_remediation_error,
+    restore_guardrail_config_secrets,
 )
 from agentcc.guardrail_settings import (
     canonical_setting_keys,
@@ -1233,10 +1236,20 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                             value = normalize_guardrail_settings(value)
                         except ValueError:
                             raise SettingsRefused(GUARDRAIL_SETTINGS_REFUSED) from None
+                        # A read shows each guardrail secret as the placeholder;
+                        # one sent back keeps the stored value.
+                        if unresolved := restore_guardrail_config_secrets(
+                            value, existing
+                        ):
+                            raise SettingsRefused(
+                                str(GuardrailSecretNotKept(unresolved))
+                            )
                     if field == "guardrails":
                         # The merged section, so a patch that removes one of
                         # two spellings (a null value) repairs a stored config.
                         reason = check_collision_error(value)
+                        if not reason:
+                            reason = guardrail_check_config_error(value)
                         if reason:
                             raise SettingsRefused(reason)
                         reason = guardrails_remediation_error(value)
@@ -1944,6 +1957,9 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             invalid = _invalid_threshold_field(guardrail_config)
             if invalid:
                 return self._gm.bad_request(f"{invalid} must be a number from 0 to 1")
+            inner_config = guardrail_config.get("config")
+            if inner_config is not None and not isinstance(inner_config, dict):
+                return self._gm.bad_request("config.config must be a JSON object.")
             # Each host is looked up once across the payload and the merged
             # entry.
             lookups = Lookups(org, request.user)
