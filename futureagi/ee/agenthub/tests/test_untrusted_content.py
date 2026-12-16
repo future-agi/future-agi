@@ -6,7 +6,7 @@ import asyncio
 import json
 import re
 import uuid
-from enum import Enum
+from enum import StrEnum
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -39,7 +39,7 @@ _COST_HELPER_PATH = (
 )
 
 
-class _SampleStatus(str, Enum):
+class _SampleStatus(StrEnum):
     READY = "ready_value"
 
 
