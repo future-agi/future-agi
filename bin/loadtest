@@ -90,11 +90,19 @@ parallel=$execute
 many=$((${#child_ids[@]} > 1))
 failed=0
 # A process that ran load writes its result and exits 1 when anything was
-# rejected; that run is still reported. Only a process with no result stops.
+# rejected; that run is still reported. A process with no result, or whose
+# preflight failed (it writes a result but sends nothing), stops.
+ran_load() { [[ -s "$1" ]] && ! grep -q '"status": *"preflight-failed"' "$1"; }
 child_failed() { # <child id> <message>
   printf 'loadtest: %s\n' "$2" >&2
   failed=1
-  ((execute)) && [[ -s "$dir/collector-$1.json" ]] || exit 1
+  local result="$dir/collector-$1.json" reason=""
+  if ((execute)) && ran_load "$result"; then return; fi
+  if ((execute)) && [[ -s "$result" ]]; then
+    if ((many)); then reason="$(grep -m1 '^otlpbench:' "$dir/collector-$1.log" 2>/dev/null || true)"; fi
+    printf 'loadtest: process %s failed its preflight and sent no load%s\n' "$1" "${reason:+: ${reason#otlpbench: }}" >&2
+  fi
+  exit 1
 }
 if ((parallel)); then set -m; fi
 for i in "${!child_ids[@]}"; do
@@ -134,7 +142,7 @@ if ((${#pids[@]} > 1)); then
     running=0
     for i in "${!pids[@]}"; do
       if kill -0 "${pids[$i]}" 2>/dev/null; then running=1
-      elif [[ ! -s "$dir/collector-${child_ids[$i]}.json" ]]; then signal_children; break 2; fi
+      elif ! ran_load "$dir/collector-${child_ids[$i]}.json"; then signal_children; break 2; fi
     done
     ((running)) || break
     sleep 1 || true

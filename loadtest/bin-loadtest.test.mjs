@@ -33,6 +33,11 @@ if (process.env.FAKE_GO_REFUSE_GRPC && grpc && argv.includes('--run-id')) {
 } else if (process.env.FAKE_GO_REFUSE && argv.includes('--run-id')) {
   console.error('error: load above smoke limits requires --confirm-load matching --run-id');
   process.exit(2);
+} else if (process.env.FAKE_GO_PREFLIGHT && argv.includes('--out')) {
+  // Like otlpbench: a result is written, but nothing was sent.
+  fs.writeFileSync(argv[argv.indexOf('--out') + 1], JSON.stringify({ status: 'preflight-failed' }, null, 2));
+  console.error('otlpbench: verification preflight: ClickHouse request failed (URL/credentials omitted)');
+  process.exit(1);
 } else if (process.env.FAKE_GO_SATURATE && argv.includes('--out')) {
   fs.writeFileSync(argv[argv.indexOf('--out') + 1], JSON.stringify({ status: 'measured-with-errors' }));
   process.exit(1);
@@ -132,6 +137,19 @@ test('a parallel refusal names the failing process and its log', () => {
   assert.equal(r.status, 1);
   assert.match(r.stderr, /collector process [0-9a-f]{16} failed \(log: .*collector-[0-9a-f]{16}\.log\)/);
   assert.ok(!existsSync(join(root, 'results', RUN_ID, 'report.json')));
+});
+
+test('a failed preflight (result written, nothing sent) names the refusal and writes no report', () => {
+  for (const profile of ['launch20k', 'launch20k-req']) {
+    const root = setup();
+    const r = run(root, [profile, '--run-id', RUN_ID, '--execute', '--confirm-load', RUN_ID], { FAKE_GO_PREFLIGHT: '1' });
+    assert.equal(r.status, 1, profile);
+    assert.match(r.stderr, /failed its preflight and sent no load/, profile);
+    assert.match(r.stderr, /verification preflight: ClickHouse request failed/, profile);
+    assert.doesNotMatch(r.stderr, /run window is unknown/, profile);
+    assert.ok(!r.calls.some((c) => c.argv.includes('publish')), profile);
+    assert.ok(!existsSync(join(root, 'results', RUN_ID, 'report.json')), profile);
+  }
 });
 
 test('a saturated run (result written, exit 1) is still published and reported, then exits 1', () => {
