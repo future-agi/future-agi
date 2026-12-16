@@ -1460,7 +1460,10 @@ first-account step:
 `Opt in once to supported automatic updates? [y/N]`. `-y` alone never opts in.
 Answering `y` there is your consent: setup then prints the disclosure below and
 goes ahead without asking again. To read the disclosure before you agree, answer
-`N` and run `./bin/update setup --mode apply`. For an unattended opt-in,
+`N` and run `./bin/update setup --mode apply`. Updates need a signed update
+manifest on the GitHub release: while no recent release has one, setup prints a
+warning and the scheduled runs report it and update nothing, so upgrade
+manually as [Upgrading](#upgrading) describes. For an unattended opt-in,
 `./bin/update setup --mode apply --yes` acknowledges the same text:
 
 > Automatic updates stop Future AGI, take a cold backup, and start the new

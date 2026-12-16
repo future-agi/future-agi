@@ -1702,6 +1702,7 @@ if [[ -z "$AUTO_UPDATE_MODE" ]] && (( NON_INTERACTIVE == 0 && DISTRIBUTED == 0 &
   say "Apply includes cold-backup downtime and container replacement. Private backups under HOME are retained."
   say "Uses the current Docker context and your host user; requires Python 3.9+, Compose v2, cosign v3+ and running cron."
   say "No packages/global permissions/migrations are installed. Disable later with ./bin/update disable."
+  say "Only releases with a signed update manifest are installed; setup warns if none has one yet (the schedule then updates nothing)."
   read -r -p "Opt in once to supported automatic updates? [y/N] " auto_update_answer || auto_update_answer=""
   case "$auto_update_answer" in y|Y|yes|YES) AUTO_UPDATE_MODE=apply ;; esac
 fi
