@@ -810,6 +810,16 @@ def store_trace_input_embeddings(
                 """,
                 rows,
             )
+            try:
+                from tracer.services.embedding_projection import (
+                    invalidate_projection,
+                )
+
+                for project_id in {str(row["project_id"]) for row in rows}:
+                    invalidate_projection(project_id)
+            except Exception:
+                # The insert already succeeded; a cache error must not fail it.
+                logger.warning("embedding_projection_invalidate_failed", exc_info=True)
 
         return len(rows)
     finally:

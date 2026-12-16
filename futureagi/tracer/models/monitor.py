@@ -316,6 +316,8 @@ class UserAlertMonitor(BaseModel):
         default=60 * 24 * 7,  # 1 week
         help_text="For auto-thresholding. The time window in minutes to calculate the historical mean",
     )
+    # Rows saved before this column existed read the database default; a row
+    # the server saves now gets the Python default. Set by the server only.
     threshold_rule = models.CharField(
         max_length=16,
         choices=ThresholdRuleChoices,
@@ -323,6 +325,9 @@ class UserAlertMonitor(BaseModel):
         db_default=ThresholdRuleChoices.EARLIER.value,
         help_text="How the saved thresholds are judged: earlier for monitors saved before the threshold update and not edited since, current otherwise.",
     )
+    # Anomaly detection only: alert when the value is outside mean +/- k * std
+    # of the last ``anomaly_history_periods`` evaluation periods.
+    # db_default as well: pods from before the migration insert without them.
     anomaly_std_multiplier = models.FloatField(
         default=3.0,
         db_default=3.0,

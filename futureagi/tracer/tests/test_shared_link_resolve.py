@@ -66,6 +66,14 @@ def test_trace_shared_link_lifecycle_resolves_valid_token(
         == observation_span.id
     )
 
+    # A trace has one active link at a time: revoke before reissuing.
+    revoke_response = auth_client.delete(f"/tracer/shared-links/{public_link['id']}/")
+    assert revoke_response.status_code == status.HTTP_200_OK
+
+    revoked = api_client.get(f"/tracer/shared/{public_link['token']}/")
+    assert revoked.status_code == status.HTTP_410_GONE
+    assert revoked.data["code"] == "gone"
+
     restricted_response = auth_client.post(
         "/tracer/shared-links/",
         data={
@@ -135,13 +143,6 @@ def test_trace_shared_link_lifecycle_resolves_valid_token(
     viewer_resolved = api_client.get(f"/tracer/shared/{restricted_link['token']}/")
     assert viewer_resolved.status_code == status.HTTP_200_OK
     assert viewer_resolved.json()["data"]["trace"]["id"] == str(trace.id)
-
-    revoke_response = auth_client.delete(f"/tracer/shared-links/{public_link['id']}/")
-    assert revoke_response.status_code == status.HTTP_200_OK
-
-    revoked = api_client.get(f"/tracer/shared/{public_link['token']}/")
-    assert revoked.status_code == status.HTTP_410_GONE
-    assert revoked.data["code"] == "gone"
 
     expired_link = SharedLink.objects.create(
         resource_type="trace",

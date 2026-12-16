@@ -9,6 +9,8 @@ Tasks are organized by domain:
 - dataset: Dataset creation from spans
 """
 
+from tracer.tasks.bulk_export import process_bulk_export
+
 # Dataset Tasks
 from tracer.tasks.dataset import (
     CHUNK_SIZE,
@@ -39,13 +41,19 @@ from tracer.tasks.eval_clustering import (
 
 # Exact aggregation refreshes
 from tracer.tasks.exact_aggregation import refresh_exact_aggregation_snapshot
+from tracer.tasks.export_schedule import dispatch_export_schedules
 
 # External Eval Tasks
 from tracer.tasks.external_eval import (
     process_external_evals,
 )
+from tracer.tasks.media_purge import purge_observe_media
+from tracer.tasks.trace_delete_cascade import retire_ch_only_dependents_task
 
 __all__ = [
+    "process_bulk_export",
+    "dispatch_export_schedules",
+    "purge_observe_media",
     # Error Analysis
     "analyze_single_trace",
     "cluster_project_errors",

@@ -1,0 +1,109 @@
+"""Raising a task's weekly spend limit puts the entries the cap skipped back
+to pending; entries skipped for any other reason stay skipped."""
+
+import uuid
+from decimal import Decimal
+
+import pytest
+
+import tracer.services.eval_tasks.reconciler as reconciler_module
+from tracer.models.eval_task import EvalTask, EvalTaskCost
+from tracer.models.observation_span import EvalEntryStatus, EvalLogger
+from tracer.selectors.eval_tasks.row_resolver import ResolvedRowSet
+from tracer.services.eval_tasks.gates import SPEND_REASON
+from tracer.services.eval_tasks.reconciler import reconcile
+from tracer.tests.eval_task_factories import make_fresh_span, make_row, make_task
+
+OTHER_REASON = "upstream condition not met"
+
+
+def _live(task, **f):
+    return EvalLogger.objects.filter(eval_task_id=str(task.id), **f)
+
+
+@pytest.fixture
+def capped(monkeypatch, observation_span, custom_eval_config):
+    """A task with four entries the cap skipped, 1.50 USD recorded this week,
+    and a reconcile pass that resolves exactly those rows (no ClickHouse)."""
+    task = make_task(project=observation_span.project)
+    task.evals.add(custom_eval_config)
+    spans = [make_fresh_span(observation_span) for _ in range(4)]
+    for span in spans:
+        make_row(
+            span=span,
+            cfg=custom_eval_config,
+            task=task,
+            status=EvalEntryStatus.SKIPPED,
+            skipped_reason=SPEND_REASON,
+        )
+    EvalTaskCost.objects.create(
+        task_id=task.id,
+        entry_id=uuid.uuid4(),
+        billable_run_id=uuid.uuid4(),
+        cost=Decimal("1.50"),
+    )
+    EvalTask.objects.filter(id=task.id).update(weekly_spend_limit_usd=Decimal("1.00"))
+    ids = tuple(s.id for s in spans)
+    monkeypatch.setattr(
+        reconciler_module,
+        "resolve_desired_rows",
+        lambda _task, *, ceiling: ResolvedRowSet((), ids, False),
+    )
+    monkeypatch.setattr(reconciler_module, "materialize_pending", lambda *a, **k: 0)
+    return task
+
+
+def _set_limit(task, limit):
+    EvalTask.objects.filter(id=task.id).update(weekly_spend_limit_usd=limit)
+
+
+@pytest.mark.django_db
+class TestSpendLimitRequeue:
+    def test_raised_limit_requeues_cap_skipped_entries(self, capped):
+        _set_limit(capped, Decimal("5.00"))
+        result = reconcile(capped)
+        assert result.requeued == 4
+        assert _live(capped, status=EvalEntryStatus.PENDING).count() == 4
+        assert _live(capped, skipped_reason__isnull=False).count() == 0
+
+    def test_removed_limit_requeues_cap_skipped_entries(self, capped):
+        _set_limit(capped, None)
+        reconcile(capped)
+        assert _live(capped, status=EvalEntryStatus.PENDING).count() == 4
+
+    def test_limit_still_below_spend_keeps_entries_skipped(self, capped):
+        _set_limit(capped, Decimal("1.20"))
+        result = reconcile(capped)
+        assert result.requeued == 0
+        assert _live(capped, status=EvalEntryStatus.SKIPPED).count() == 4
+
+    def test_other_skip_reasons_stay_skipped(self, capped):
+        first = _live(capped).order_by("id").first()
+        _live(capped, id=first.id).update(skipped_reason=OTHER_REASON)
+        _set_limit(capped, Decimal("5.00"))
+        reconcile(capped)
+        assert _live(capped, status=EvalEntryStatus.PENDING).count() == 3
+        kept = _live(capped, status=EvalEntryStatus.SKIPPED)
+        assert [e.skipped_reason for e in kept] == [OTHER_REASON]
+
+    def test_entries_of_a_removed_eval_stay_skipped(self, capped, custom_eval_config):
+        capped.evals.remove(custom_eval_config)
+        _set_limit(capped, None)
+        reconcile(capped)
+        assert _live(capped, status=EvalEntryStatus.PENDING).count() == 0
+        assert _live(capped, skipped_reason=SPEND_REASON).count() == 4
+
+    def test_rows_out_of_scope_stay_skipped(self, capped, monkeypatch):
+        ids = tuple(
+            e.observation_span_id for e in _live(capped).order_by("observation_span_id")
+        )
+        monkeypatch.setattr(
+            reconciler_module,
+            "resolve_desired_rows",
+            lambda _task, *, ceiling: ResolvedRowSet(ids, ids[:2], True),
+        )
+        _set_limit(capped, Decimal("5.00"))
+        reconcile(capped)
+        pending = _live(capped, status=EvalEntryStatus.PENDING)
+        assert sorted(e.observation_span_id for e in pending) == sorted(ids[:2])
+        assert _live(capped, skipped_reason=SPEND_REASON).count() == 2

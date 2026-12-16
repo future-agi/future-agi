@@ -24,6 +24,13 @@ TRACER_SCHEDULES: list[ScheduleConfig] = [
         description="Resume durable metric erasure and queued snapshot captures",
     ),
     ScheduleConfig(
+        schedule_id="dispatch-export-schedules",
+        activity_name="dispatch_export_schedules",
+        interval_seconds=60,
+        queue="tasks_s",
+        description="Queue due project exports to customer S3 destinations",
+    ),
+    ScheduleConfig(
         schedule_id="process-inline-evals",
         activity_name="process_in_line_evals",
         interval_seconds=env_int(
