@@ -1,6 +1,7 @@
 # Removed ThreadPoolExecutor import to avoid gevent conflicts
 import json
 import os
+import re
 import tempfile
 import traceback
 import uuid
@@ -8,9 +9,11 @@ from io import BytesIO
 
 import pandas as pd
 import structlog
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import close_old_connections, transaction
 from django.db.models import Q
 from drf_yasg.utils import swagger_auto_schema
+from rest_framework.exceptions import ValidationError as DRFValidationError
 from rest_framework.generics import CreateAPIView
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.permissions import IsAuthenticated
@@ -40,11 +43,17 @@ from model_hub.serializers.develop_dataset_contracts import (
     LocalFileDatasetCreateStartedResponseSerializer,
 )
 from model_hub.utils.file_reader import FileProcessor
-from model_hub.views.utils.dataset_limit import dataset_add_refusal
+from model_hub.validators import dataset_validators
+from model_hub.views.utils.dataset_limit import (
+    dataset_add_refusal,
+    dataset_row_add_refusal,
+)
+from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 from tfc.settings.settings import UPLOAD_BUCKET_NAME
 from tfc.temporal import temporal_activity
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import DatasetLimitCheckFailedErrorSerializer
+from tfc.utils.base_viewset import no_workspace_q
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.storage import (
@@ -57,7 +66,6 @@ from tfc.utils.storage_client import (
     extract_object_key,
     get_storage_client,
 )
-from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 
 try:
     from ee.usage.utils.usage_entries import (
@@ -78,7 +86,8 @@ def _request_organization(request):
 def _request_workspace_filter(request, field_name="workspace"):
     workspace = getattr(request, "workspace", None)
     if not workspace:
-        return Q()
+        # Every workspace for an organization Admin or Owner, else none.
+        return no_workspace_q(request)
 
     if getattr(workspace, "is_default", False):
         return (
@@ -131,6 +140,23 @@ def normalize_cell_value(value):
             return None
         # Convert to string for non-empty values
         return str(value)
+
+
+# What a stored dataset file's name keeps of the uploaded one.
+_KEY_NAME_UNSAFE = re.compile(r"[^A-Za-z0-9._-]")
+
+
+def dataset_file_key(organization_id, file_name: str) -> str:
+    """The key an uploaded dataset file is stored under:
+    ``datasets/<organization>/<uuid>/<name>``. The name is the uploaded one
+    with each character other than an ASCII letter, a digit, ``.``, ``-`` or
+    ``_`` written as ``_``, so the stored URL gives the same key back
+    (``tfc.utils.storage_client.extract_object_key`` reads no ``?``, ``%``
+    or backslash). The uploaded name itself is kept on the dataset."""
+    name: str = _KEY_NAME_UNSAFE.sub("_", str(file_name or ""))
+    if not name.strip("."):
+        name = "file"
+    return f"datasets/{organization_id}/{uuid.uuid4()}/{name}"
 
 
 def upload_file_to_minio(file_obj, object_key, org_id=None):
@@ -195,14 +221,69 @@ def upload_file_to_minio(file_obj, object_key, org_id=None):
         raise
 
 
-def download_file_from_minio(file_url, original_filename=None):
-    """Download file from Minio URL to a temporary file"""
+def queued_import_key(
+    file_url: str, original_filename: str | None, bucket_name: str
+) -> str | None:
+    """The key of a dataset file an earlier release stored under its uploaded
+    name as it was (``datasets/<organization>/<uuid>/<name>``) and queued for
+    import by that URL, when the name holds a ``?``: the URL's path ends
+    there, so ``extract_object_key`` gives no key for it.
+
+    Only the name's ``?`` is accounted for. The same URL with each ``?`` of
+    the name written ``%3F`` must give a key under the rules every stored URL
+    is read with (``extract_object_key``: our storage, the bucket, no user
+    name, no query, no encoded separator or dot segment), in that layout and
+    ending in the name. The key is then the stored one, with the name's ``?``
+    back. None otherwise."""
+    name: str = str(original_filename or "")
+    if "?" not in name or "/" in name or not str(file_url).endswith(f"/{name}"):
+        return None
+    encoded: str = name.replace("?", "%3F")
+    url: str = str(file_url)[: -len(name)] + encoded
+    key: str | None = extract_object_key(url, bucket_name)
+    if key is None or not key.endswith(f"/{encoded}"):
+        return None
+    folder: str = key[: -len(encoded)]
+    parts: list[str] = folder.split("/")
+    if len(parts) != 4 or parts[0] != "datasets" or parts[3] != "":
+        return None
+    return folder + name
+
+
+def dataset_file_of_organization(object_key: str, organization_id) -> bool:
+    """Whether ``object_key`` is a dataset file uploaded for
+    ``organization_id``: exactly ``datasets/<organization>/<folder>/<name>``
+    (dataset_file_key) under that organization's id as written. False when
+    no organization is given."""
+    if not isinstance(organization_id, str | uuid.UUID) or not str(organization_id):
+        return False
+    parts: list[str] = str(object_key or "").split("/")
+    return (
+        len(parts) == 4
+        and parts[0] == "datasets"
+        and parts[1] == str(organization_id)
+        and all(parts[2:])
+    )
+
+
+def download_file_from_minio(file_url, original_filename=None, *, organization_id):
+    """Download a dataset file of ``organization_id`` from its storage URL to
+    a temporary file. The key, read from the URL or from an import an earlier
+    release queued (queued_import_key), must be a dataset file of that
+    organization (dataset_file_of_organization); nothing is read otherwise."""
     try:
         bucket_name = UPLOAD_BUCKET_NAME
         minio_client = get_storage_client()
 
-        # Extract object key from URL (supports S3, GCS, and local formats)
-        object_key = extract_object_key(file_url, bucket_name)
+        # Extract object key from URL (supports S3, GCS, and local formats). An
+        # import queued by an earlier release may name a file with a "?".
+        object_key = extract_object_key(file_url, bucket_name) or queued_import_key(
+            file_url, original_filename, bucket_name
+        )
+        if not object_key:
+            raise ValueError("Storage URL does not contain an object key")
+        if not dataset_file_of_organization(object_key, organization_id):
+            raise ValueError("Dataset file is not available to this organization")
 
         # Preserve file extension from original filename
         file_extension = ""
@@ -416,7 +497,9 @@ def process_dataset_from_file(dataset_id, file_url, original_filename):
         dataset.save()
 
         # Download file from Minio to temporary location
-        temp_file_path = download_file_from_minio(file_url, original_filename)
+        temp_file_path = download_file_from_minio(
+            file_url, original_filename, organization_id=dataset.organization_id
+        )
 
         try:
             # Process the file
@@ -1008,35 +1091,44 @@ class CreateDatasetFromLocalFileView(CreateAPIView):
             if not file:
                 return self._gm.bad_request(get_error_message("NO_FILE_UPLOADED"))
 
-            # Enforce file size limit (aligned with UI: max 25 MB)
-            if file:
-                from model_hub.validators.dataset_validators import validate_file_size
-
-                try:
-                    validate_file_size(file)
-                except Exception as validation_err:
-                    return self._gm.bad_request(str(validation_err.detail[0]))
-
-            # Quick file validation and row count check
-            data, error = FileProcessor.process_file(file_obj=file)
-            if error:
-                return self._gm.bad_request(error)
-
-            organization = _request_organization(request)
-            new_dataset_name = new_dataset_name if new_dataset_name else file.name
-
-            from model_hub.validators.dataset_validators import (
-                validate_dataset_name_unique,
-            )
+            organization = getattr(request, "organization", None)
+            workspace = getattr(request, "workspace", None)
+            if (
+                organization is None
+                or workspace is None
+                or workspace.organization_id != organization.id
+            ):
+                return self._gm.bad_request("An active workspace is required.")
 
             try:
-                validate_dataset_name_unique(new_dataset_name, organization)
-            except Exception as validation_err:
-                return self._gm.bad_request(str(validation_err.detail[0]))
+                dataset_validators.validate_file_size(file)
+                data, error = FileProcessor.process_file(file_obj=file)
+                if error:
+                    return self._gm.bad_request(error)
+
+                new_dataset_name = new_dataset_name or file.name
+                dataset = Dataset(
+                    name=new_dataset_name,
+                    organization=organization,
+                    workspace=workspace,
+                    model_type=model_type,
+                    source=source,
+                    user=request.user,
+                )
+                dataset.full_clean()
+                dataset_validators.validate_dataset_name_unique(
+                    new_dataset_name, organization
+                )
+            except DRFValidationError as exc:
+                return self._gm.bad_request(exc.detail)
+            except DjangoValidationError as exc:
+                return self._gm.bad_request(getattr(exc, "message_dict", exc.messages))
 
             rows_in_dataset = data.shape[0]
 
             # Check usage limits after validation so failed requests do not consume quota.
+            call_log_row_entry = None
+            call_log_row = None
             if log_and_deduct_cost_for_resource_request is not None:
                 call_log_row_entry = log_and_deduct_cost_for_resource_request(
                     organization=organization,
@@ -1044,7 +1136,7 @@ class CreateDatasetFromLocalFileView(CreateAPIView):
                     sdk_source=True
                     if source == DatasetSourceChoices.SDK.value
                     else False,
-                    workspace=request.workspace,
+                    workspace=workspace,
                 )
                 refusal = dataset_add_refusal(
                     call_log_row_entry,
@@ -1052,49 +1144,47 @@ class CreateDatasetFromLocalFileView(CreateAPIView):
                 )
                 if refusal is not None:
                     return refusal
-                call_log_row_entry.status = APICallStatusChoices.SUCCESS.value
-                call_log_row_entry.save()
 
-            if log_and_deduct_cost_for_resource_request is not None:
                 call_log_row = log_and_deduct_cost_for_resource_request(
                     organization,
                     api_call_type=APICallTypeChoices.ROW_ADD.value,
                     config={"total_rows": rows_in_dataset},
-                    workspace=request.workspace,
+                    workspace=workspace,
                 )
-                if (
-                    call_log_row is None
-                    or call_log_row.status == APICallStatusChoices.RESOURCE_LIMIT.value
-                ):
-                    return self._gm.too_many_requests(ROW_LIMIT_REACHED_MESSAGE)
-                call_log_row.status = APICallStatusChoices.SUCCESS.value
-                call_log_row.save()
+                row_refusal = dataset_row_add_refusal(
+                    call_log_row, ROW_LIMIT_REACHED_MESSAGE
+                )
+                if row_refusal is not None:
+                    return row_refusal
 
             # Upload file to Minio immediately
             _org = organization
-            file_key = f"datasets/{_org.id}/{uuid.uuid4()}/{file.name}"
+            file_key = dataset_file_key(_org.id, file.name)
             file_url = upload_file_to_minio(file, file_key, org_id=str(_org.id))
             logger.info(f"File uploaded to Minio: {file_url}")
             logger.info(f"File key: {file_key}")
 
             # Create dataset with initial metadata
-            dataset = Dataset.objects.create(
-                name=new_dataset_name,
-                organization=organization,
-                workspace=getattr(request, "workspace", None),
-                model_type=model_type,
-                source=source,
-                dataset_config={
-                    "dataset_source_local": True,
-                    "file_processing_status": "queued",
-                    "file_processing_queued_at": pd.Timestamp.now().isoformat(),
-                    "original_filename": file.name,
-                    "file_url": file_url,
-                    "estimated_rows": rows_in_dataset,
-                    "estimated_columns": data.shape[1],
-                },
-                user=request.user,
-            )
+            dataset.dataset_config = {
+                "dataset_source_local": True,
+                "file_processing_status": "queued",
+                "file_processing_queued_at": pd.Timestamp.now().isoformat(),
+                "original_filename": file.name,
+                "file_url": file_url,
+                "estimated_rows": rows_in_dataset,
+                "estimated_columns": data.shape[1],
+            }
+            try:
+                dataset.save(force_insert=True)
+            except DjangoValidationError as exc:
+                return self._gm.bad_request(getattr(exc, "message_dict", exc.messages))
+
+            if call_log_row_entry is not None:
+                call_log_row_entry.status = APICallStatusChoices.SUCCESS.value
+                call_log_row_entry.save()
+            if call_log_row is not None:
+                call_log_row.status = APICallStatusChoices.SUCCESS.value
+                call_log_row.save()
 
             # Start background processing
             process_dataset_from_file.delay(str(dataset.id), file_url, file.name)

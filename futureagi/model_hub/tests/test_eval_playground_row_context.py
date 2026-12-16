@@ -208,6 +208,15 @@ def preview(monkeypatch):
 
     monkeypatch.setattr(Trace.objects, "filter", traces)
     monkeypatch.setattr("tfc.ee_gates.turing_oss_gate_for_template", lambda *_: None)
+    monkeypatch.setattr(
+        playground, "read_trace_context_evidence", lambda *_args, **_kwargs: None
+    )
+    monkeypatch.setattr(
+        playground, "trace_context_for_run", lambda ctx, *_args, **_kwargs: ctx
+    )
+    monkeypatch.setattr(
+        playground, "session_context_for_run", lambda ctx, *_args, **_kwargs: ctx
+    )
 
     template = SimpleNamespace(config={}, model=None, criteria=None)
     monkeypatch.setattr(

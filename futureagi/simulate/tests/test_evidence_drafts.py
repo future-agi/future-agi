@@ -37,7 +37,7 @@ from simulate.services.evidence_import import (
     create_transcript_import,
     discard_evidence_import,
 )
-from simulate.services.harness_versioning import archives, drafts
+from simulate.services.harness_versioning import archives, drafts, review
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.hosted_harness_conversation import (
     enqueue_message,
@@ -124,10 +124,12 @@ def _command(environment, cases, sequence):
     return conversation, command
 
 
-def _save(conversation, command, storage, names, *, contract=None, **files):
+def _save(
+    conversation, command, storage, names, *, contract=None, kept=NAMES[:2], **files
+):
     """The builder's save of its workspace, as the sandbox makes it."""
     body = with_authoring_basis(
-        _authoring([*NAMES[:2], *names], contract=contract, **files),
+        _authoring([*kept, *names], contract=contract, **files),
         command.payload["_environment_revision"],
     )
     key, digest = _put_conversation_checkpoint(conversation, storage, body)
@@ -354,6 +356,85 @@ def test_a_turn_queued_before_the_count_was_kept_still_lands(
         None,
     )
     assert counted["scenarios"] == 3
+
+
+def test_the_start_is_the_workspace_the_sandbox_composed(
+    environment, cases, storage, user
+):
+    """Someone's edit after the turn was queued and before its sandbox composed its
+    workspace (a scenario dropped) is in the workspace the builder starts from, so
+    the turn starts from 1 scenario and adds only the case's."""
+    conversation, command = _command(environment, cases, 18)
+    _other_edit(environment, user)
+    drafts.compose_workspace(environment, conversation)
+    key_one = evidence_drafts.scenario_key_for(cases[0])
+    key, digest = _save(conversation, command, storage, [key_one], kept=NAMES[:1])
+    _end_turn(conversation, command)
+
+    with capture_logs() as logs:
+        _promote(conversation, command, key, digest, 18)
+
+    assert {
+        k: v
+        for k, v in _counted(logs).items()
+        if k in ("started", "scenarios", "added", "unmatched")
+    } == {"started": 1, "scenarios": 2, "added": 1, "unmatched": 0}
+
+
+def test_an_edit_after_the_sandbox_composed_never_moves_the_start(
+    environment, cases, storage, user
+):
+    """A sandbox composed again after someone's edit (a restart) keeps the start
+    its first composition took."""
+    conversation, command = _command(environment, cases, 19)
+    drafts.compose_workspace(environment, conversation)
+    _other_edit(environment, user)
+    drafts.compose_workspace(environment, conversation)
+    key, digest = _save(conversation, command, storage, ["cancel_far_ahead_fee"])
+    _end_turn(conversation, command)
+
+    with capture_logs() as logs:
+        _promote(conversation, command, key, digest, 19)
+
+    assert {k: v for k, v in _counted(logs).items() if k in ("started", "added")} == {
+        "started": 2,
+        "added": 1,
+    }
+
+
+def test_a_scenario_replaced_under_another_name_counts_as_added(
+    environment, cases, storage
+):
+    """The turn dropped one scenario it started from and wrote one under a name no
+    case asked for: one added, and no case took it, though the count is unchanged."""
+    conversation, command = _command(environment, cases, 20)
+    drafts.compose_workspace(environment, conversation)
+    key, digest = _save(
+        conversation, command, storage, ["cancel_far_ahead_fee"], kept=NAMES[:1]
+    )
+    _end_turn(conversation, command)
+
+    with capture_logs() as logs:
+        _promote(conversation, command, key, digest, 20)
+
+    assert {
+        k: v
+        for k, v in _counted(logs).items()
+        if k in ("started", "scenarios", "added", "unmatched", "drafted")
+    } == {"started": 2, "scenarios": 2, "added": 1, "unmatched": 1, "drafted": 0}
+
+
+def test_folders_differing_only_in_spelling_are_two_scenarios_at_the_start():
+    """The start counts ``refund-a`` and ``refund_a`` as two scenarios, so a turn that
+    replaces one never reads as having added nothing."""
+    identity = evidence_drafts._identity
+
+    assert identity({"folder": "scenarios/refund-a"}) != identity(
+        {"folder": "scenarios/refund_a"}
+    )
+    assert identity({"folder": "refund_a"}) == identity(
+        {"folder": "scenarios/refund_a"}
+    )
 
 
 @pytest.mark.parametrize("analyzer", ["missing", "finds nothing"])
@@ -1267,3 +1348,64 @@ def test_a_case_whose_suite_change_was_discarded_is_imported_again_as_new(
     after = again("after the change is discarded")
 
     assert (after.status, after.duplicate_of_id) == ("pending", None)
+
+
+def test_evidence_draft_with_human_name_passes_draft_review_and_check_review(
+    environment, storage, user
+):
+    """An evidence draft whose display name differs from its evidence-<hex> scenario_key
+    must review as one scenario change without triggering scenario_index_mismatch."""
+    chat = "User: Refund my cancelled booking twice\nAgent: Issued two refunds."
+    made = create_transcript_import(
+        environment=environment,
+        transcripts=[TranscriptInput("double refund", "text", chat)],
+        production=True,
+        user=user,
+    )
+    [case] = made.cases.all()
+    scenario_key = evidence_drafts.scenario_key_for(case)
+    display_name = "Double refund on cancelled booking"
+    suite = archives.split_authoring(
+        archives.read_archive(_authoring([*NAMES[:2], scenario_key]))
+    ).suite
+    raw_doc = json.loads(suite[f"scenarios/{scenario_key}/scenario.json"])
+    raw_doc["name"] = display_name
+    suite[f"scenarios/{scenario_key}/scenario.json"] = json.dumps(raw_doc).encode()
+    proposal = evidence_drafts._proposal(suite, raw_doc, scenario_key)
+    assert proposal is not None
+    object_key = archives.suite_key(
+        environment.organization_id, environment.id, proposal
+    )
+    archives.put_archive(object_key, proposal)
+    EvidenceImportCase.objects.filter(id=case.id).update(
+        status="drafted",
+        scenario_key=scenario_key,
+        scenario_name=display_name,
+        proposal_object_key=object_key,
+        environment_hash=environment.environment_version.hash,
+    )
+    seen = _other_edit(environment, user)
+    assert (
+        add_to_suite(
+            made, [str(case.id)], expected=seen, idempotency_key="add-human", user=user
+        )
+        is False
+    )
+
+    reviewed = review.draft_review(environment)
+    added = [
+        one for one in reviewed["changes"] if one["id"] == f"scenario:{scenario_key}"
+    ]
+    assert len(added) == 1
+    assert added[0]["action"] == "added"
+    assert not any(
+        one["id"] == f"scenario:{display_name}" for one in reviewed["changes"]
+    )
+
+    decisions = [{**one, "decision": "accepted"} for one in reviewed["changes"]]
+    review.check_review(
+        {"changes": decisions, "review_digest": reviewed["review_digest"]},
+        reviewed["review_digest"],
+        digest_required=True,
+        environment=environment,
+    )

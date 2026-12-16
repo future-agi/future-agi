@@ -236,7 +236,7 @@ export default function CompareCard({
           {!same && compare.isLoading && <LineSkeleton width={180} />}
           {!same &&
             compare.isError &&
-            (errorMessage(compare.error) || "Couldn't compare these versions.")}
+            errorMessage(compare.error, "Couldn't compare these versions.")}
           {!same && compare.data && (
             <Summary
               data={compare.data}
@@ -251,7 +251,7 @@ export default function CompareCard({
         <Typography
           sx={{ px: 1.5, py: 1, typography: "s2", color: "status.danger.fg" }}
         >
-          {errorMessage(failed.error) || "Some diffs couldn't be loaded."}
+          {errorMessage(failed.error, "Some diffs couldn't be loaded.")}
         </Typography>
       )}
       {!same && files.length > 0 && (

@@ -50,8 +50,8 @@ class TestAgentccProviderCredentialModelDiscovery:
         )
         safe_session.get.assert_called_once_with(
             "https://models.example.com/v1beta/models",
-            params={"key": "custom-api-key"},
-            timeout=15,
+            headers={"x-goog-api-key": "custom-api-key"},
+            timeout=(3.05, 15),
         )
 
     @pytest.mark.parametrize(
@@ -89,8 +89,8 @@ class TestAgentccProviderCredentialModelDiscovery:
 
         safe_session.get.assert_called_once_with(
             expected,
-            params={"key": "custom-api-key"},
-            timeout=15,
+            headers={"x-goog-api-key": "custom-api-key"},
+            timeout=(3.05, 15),
         )
 
     def test_google_preset_without_base_url_uses_official_endpoint(self):
@@ -109,8 +109,8 @@ class TestAgentccProviderCredentialModelDiscovery:
 
         mock_get.assert_called_once_with(
             "https://generativelanguage.googleapis.com/v1beta/models",
-            params={"key": "google-api-key"},
-            timeout=15,
+            headers={"x-goog-api-key": "google-api-key"},
+            timeout=(3.05, 15),
         )
 
     def test_google_preset_with_official_base_url_uses_official_endpoint(self):
@@ -133,8 +133,8 @@ class TestAgentccProviderCredentialModelDiscovery:
 
         safe_session.get.assert_called_once_with(
             "https://generativelanguage.googleapis.com/v1beta/models",
-            params={"key": "google-api-key"},
-            timeout=15,
+            headers={"x-goog-api-key": "google-api-key"},
+            timeout=(3.05, 15),
         )
 
     def test_google_preset_on_openai_format_lists_models_at_google(self):
@@ -163,6 +163,6 @@ class TestAgentccProviderCredentialModelDiscovery:
         assert models == ["gemini-2.5-flash"]
         safe_session.get.assert_called_once_with(
             "https://generativelanguage.googleapis.com/v1beta/models",
-            params={"key": "google-api-key"},
-            timeout=15,
+            headers={"x-goog-api-key": "google-api-key"},
+            timeout=(3.05, 15),
         )

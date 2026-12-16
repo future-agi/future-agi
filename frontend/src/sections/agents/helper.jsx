@@ -14,7 +14,12 @@ import axios, { readQuery, endpoints } from "src/utils/axios";
 import { Box, Skeleton } from "@mui/material";
 import EvaluationCell from "src/sections/projects/LLMTracing/Renderers/EvaluationCell";
 import { evalColumnMinWidth } from "src/sections/projects/LLMTracing/evalCellModel";
-import { AGENT_TYPES, isLiveKitProvider, VOICE_TRANSPORT } from "./constants";
+import {
+  AGENT_TYPES,
+  connectPromptError,
+  isLiveKitProvider,
+  VOICE_TRANSPORT,
+} from "./constants";
 import AnnotationHeaderCellRenderer from "./CallLogs/AnnotationHeaderCellRenderer";
 import NewAnnotationCellRenderer from "./NewAnnotationCellRenderer";
 import {
@@ -97,7 +102,7 @@ export const createAgentDefinitionSchema = (options) => {
     .object({
       // Basic Information
       agentType: z.string().min(1, "Agent type is required"),
-      agentName: z.string().min(1, "Agent name is required"),
+      agentName: z.string().trim().min(1, "Agent name is required"),
       languages: z
         .array(z.string())
         .min(1, "At least one language is required"),
@@ -109,6 +114,10 @@ export const createAgentDefinitionSchema = (options) => {
       // apiEndpoint: z.string().optional(),
       authenticationMethod: z.string().optional(),
       apiKey: z.string().optional(),
+      // Write-only Vapi public key: blank keeps the saved key, removing sends null.
+      vapiPublicKey: z.string().optional(),
+      removeVapiPublicKey: z.boolean().optional(),
+      hasVapiPublicKey: z.boolean().optional(),
       observabilityEnabled: z.boolean().default(false),
       username: z.string().optional(),
       password: z.string().optional(),
@@ -125,8 +134,8 @@ export const createAgentDefinitionSchema = (options) => {
       // Behaviour
       // A code agent keeps its instructions in its stored Agent, so its description can be empty.
       description: isSourceAgent
-        ? z.string()
-        : z.string().min(1, "Description is required"),
+        ? z.string().trim()
+        : z.string().trim().min(1, "Description is required"),
       knowledgeBase: z.string().optional(),
       countryCode: z.string().optional(),
       contactNumber: z.string().optional(),
@@ -224,6 +233,32 @@ export const createAgentDefinitionSchema = (options) => {
             });
           }
         }
+      }
+
+      // A new LiveKit or phone agent's prompt is never read from the agent
+      // itself: its builds are written from this one. An empty one is refused
+      // above. An "others" agent is a phone agent only when it is reached by
+      // its number, with no assistant ID, as the server reads it. Saving an
+      // existing agent (one with an id) is checked as before.
+      const phoneTarget =
+        data.provider === "others" &&
+        data.voiceTransport === VOICE_TRANSPORT.TELEPHONY &&
+        !!data.contactNumber?.trim() &&
+        !data.assistantId?.trim();
+      const promptError =
+        !agentDefinitionId &&
+        !isSourceAgent &&
+        data.agentType === AGENT_TYPES.VOICE &&
+        (isLiveKitProvider(data.provider) || phoneTarget) &&
+        data.description
+          ? connectPromptError(data.description)
+          : null;
+      if (promptError) {
+        ctx.addIssue({
+          path: ["description"],
+          message: promptError,
+          code: z.ZodIssueCode.custom,
+        });
       }
 
       if (isLiveKitProvider(data.provider)) {
@@ -378,6 +413,9 @@ export const defaultAgentDefinitionValues = {
   agentName: "",
   provider: "",
   apiKey: "",
+  vapiPublicKey: "",
+  removeVapiPublicKey: false,
+  hasVapiPublicKey: false,
   assistantId: "",
   description: "",
   languages: ["en"],
@@ -399,6 +437,8 @@ export const defaultAgentDefinitionValues = {
   livekitConfigJson: "",
   livekitMaxConcurrency: 5,
   _livekitCredentialsValid: false,
+  // Future AGI Cloud skipped the check: not verified, but the step may go on.
+  _livekitCredentialsSkipped: false,
 };
 
 export const icon = (name) => (

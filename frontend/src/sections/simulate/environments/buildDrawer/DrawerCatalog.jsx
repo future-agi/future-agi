@@ -6,7 +6,7 @@ import { useConnectedAgents } from "src/api/agents/connectedAgents";
 import ContentSkeleton from "src/components/content-skeleton";
 import ErrorState from "src/components/error-state";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
-import UiOnlyFlag from "../components/UiOnlyFlag";
+import { resolveContainerImageWorldsEnabled } from "src/config-global";
 import ConnectSection from "./ConnectSection";
 import DrawerUploadZone from "./forms/DrawerUploadZone";
 import { useReadyEnvironments } from "./readyEnvironments";
@@ -23,7 +23,12 @@ import {
 import { SectionHead } from "./starts/startBits";
 import ReadyEnvironmentCard from "./starts/ReadyEnvironmentCard";
 import BuildEnvironmentDialog from "src/sections/agent-playground/connected/detail/BuildEnvironmentDialog";
-import { FROM_CODE_ITEM, MCP_ITEM, worldItem } from "./starts/startItems";
+import {
+  CONTAINER_IMAGE_ITEM,
+  FROM_CODE_ITEM,
+  MCP_ITEM,
+  worldItem,
+} from "./starts/startItems";
 import { agentIconOf, agentMetaOf } from "./starts/startUtils";
 
 const AGENTS_LIMIT = 100;
@@ -36,7 +41,12 @@ function BuildFromCode({ onOpen }) {
       direction="row"
       alignItems="center"
       spacing={1.5}
-      sx={{ ...ROW_BOX_SX, px: 2, py: 1.5 }}
+      sx={{
+        ...ROW_BOX_SX,
+        px: 2,
+        py: 1.5,
+        flexWrap: { xs: "wrap", sm: "nowrap" },
+      }}
     >
       <Iconify
         icon="solar:code-linear"
@@ -52,13 +62,11 @@ function BuildFromCode({ onOpen }) {
           way show up here, managed in code.
         </Typography>
       </Box>
-      <UiOnlyFlag />
       <Button
         size="small"
-        variant="contained"
-        color="primary"
+        variant="outlined"
         onClick={onOpen}
-        sx={{ ...BTN_SX, flexShrink: 0 }}
+        sx={{ ...OUTLINED_BTN_SX, flexShrink: 0 }}
       >
         Open setup
       </Button>
@@ -66,6 +74,43 @@ function BuildFromCode({ onOpen }) {
   );
 }
 BuildFromCode.propTypes = { onOpen: PropTypes.func.isRequired };
+
+function FromContainerImage({ onOpen }) {
+  return (
+    <Stack
+      component="li"
+      aria-label="From your container image"
+      direction="row"
+      alignItems="center"
+      spacing={1.5}
+      sx={{ ...ROW_BOX_SX, px: 2, py: 1.5 }}
+    >
+      <Iconify
+        icon="solar:box-minimalistic-linear"
+        width={16}
+        sx={{ color: "text.secondary", flexShrink: 0 }}
+      />
+      <Box flex={1} minWidth={0}>
+        <Typography sx={{ ...T13, fontWeight: 500 }}>
+          From your container image
+        </Typography>
+        <Typography sx={{ ...T13, color: "text.secondary" }}>
+          A pinned image on a supported runtime. We inspect it, you review what
+          we found, and it becomes a private world.
+        </Typography>
+      </Box>
+      <Button
+        size="small"
+        variant="outlined"
+        onClick={onOpen}
+        sx={{ ...OUTLINED_BTN_SX, flexShrink: 0 }}
+      >
+        Inspect an image
+      </Button>
+    </Stack>
+  );
+}
+FromContainerImage.propTypes = { onOpen: PropTypes.func.isRequired };
 
 function PrebuiltSection({ onPick, onBrowse }) {
   const { worlds, isLoading, error, refetch } = useReadyEnvironments();
@@ -76,16 +121,14 @@ function PrebuiltSection({ onPick, onBrowse }) {
         title="Start from a ready environment"
         subtitle="Tables, tools, rules and scenarios, ready made. Use one with your agent, or customize a copy."
         action={
-          worlds.length > 3 && (
-            <Button
-              size="small"
-              variant="outlined"
-              onClick={onBrowse}
-              sx={OUTLINED_BTN_SX}
-            >
-              {`Browse all ${worlds.length}`}
-            </Button>
-          )
+          <Button
+            size="small"
+            variant="outlined"
+            onClick={onBrowse}
+            sx={OUTLINED_BTN_SX}
+          >
+            {worlds.length > 3 ? `Browse all ${worlds.length}` : "Browse all"}
+          </Button>
         }
       />
       {isLoading ? (
@@ -110,7 +153,7 @@ function PrebuiltSection({ onPick, onBrowse }) {
             p: 0,
             display: "grid",
             gap: 1.5,
-            gridTemplateColumns: "repeat(3, 1fr)",
+            gridTemplateColumns: { xs: "1fr", sm: "repeat(3, minmax(0, 1fr))" },
           }}
         >
           {featured.map((w) => (
@@ -288,7 +331,10 @@ function YourAgentsSection({ resumeAgentId, onAgentDialog }) {
               m: 0,
               p: 1,
               display: "grid",
-              gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
+              gridTemplateColumns: {
+                xs: "1fr",
+                sm: "repeat(3, minmax(0, 1fr))",
+              },
               gap: 0.5,
             }}
           >
@@ -317,7 +363,6 @@ function YourAgentsSection({ resumeAgentId, onAgentDialog }) {
  * The Build environment drawer's first screen, as in the design: every way
  * in. `onPick(item)` opens an item's setup; `onBrowseWorlds` every world.
  */
-const SHOW_BUILD_FROM_CODE = false;
 // Ready environments read the release API, so they are live wherever releases are published.
 const SHOW_PREBUILT_WORLDS = true;
 const SHOW_MCP_WORLD = false;
@@ -331,13 +376,19 @@ export default function DrawerCatalog({
   resumeAgentId = null,
   onAgentDialog,
 }) {
+  const showContainerImageWorlds = resolveContainerImageWorldsEnabled();
   return (
     <Stack spacing={4} sx={{ pb: 4 }}>
-      {SHOW_BUILD_FROM_CODE && (
-        <Box component="ul" sx={{ listStyle: "none", m: 0, p: 0 }}>
-          <BuildFromCode onOpen={() => onPick(FROM_CODE_ITEM)} />
-        </Box>
-      )}
+      <Stack
+        component="ul"
+        spacing={1.25}
+        sx={{ listStyle: "none", m: 0, p: 0 }}
+      >
+        <BuildFromCode onOpen={() => onPick(FROM_CODE_ITEM)} />
+        {showContainerImageWorlds && (
+          <FromContainerImage onOpen={() => onPick(CONTAINER_IMAGE_ITEM)} />
+        )}
+      </Stack>
       {SHOW_PREBUILT_WORLDS && (
         <PrebuiltSection onPick={onPick} onBrowse={onBrowseWorlds} />
       )}

@@ -1,11 +1,14 @@
+from django.db import transaction
 from django.db.models import Q
 from django.utils.text import slugify
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import status
+from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from ee.falcon_ai._permissions import FalconAILicenseRequired
 from ee.falcon_ai.models import Skill
 from ee.falcon_ai.serializers_contracts import (
     FalconErrorResponseSerializer,
@@ -18,10 +21,54 @@ from ee.falcon_ai.serializers_skills import (
     SkillDetailSerializer,
     SkillListSerializer,
 )
+from ee.falcon_ai.workspace_scope import scoped_workspace
+from tfc.constants.levels import Level
+from tfc.constants.roles import OrganizationRoles
 from tfc.utils.api_contracts import validated_request
+from tfc.utils.base_viewset import reads_every_workspace
 from tfc.utils.general_methods import GeneralMethods
 
 _gm = GeneralMethods()
+
+SKILL_MANAGE_DENIED = (
+    "Only the skill creator or an organization admin can update or delete it."
+)
+
+# Organization roles that count as organization admin when a membership has
+# no numeric level. Workspace role names stored there never count as
+# organization admin.
+_ORG_ADMIN_ROLES = (OrganizationRoles.OWNER, OrganizationRoles.ADMIN)
+
+
+def _is_org_admin(user, organization) -> bool:
+    """Whether ``user`` is an active admin or owner of ``organization``."""
+    if user is None or not user.is_authenticated or organization is None:
+        return False
+    membership = user.get_membership(organization)
+    if membership is not None and membership.level is not None:
+        return bool(membership.level >= Level.ADMIN)
+    return user.get_organization_role(organization) in _ORG_ADMIN_ROLES
+
+
+def _can_manage_skill(request, skill) -> bool:
+    """Whether the requester may update or delete a custom ``skill``.
+
+    Allowed only for the skill's creator (with active access to the skill's
+    organization and workspace) or an organization Admin/Owner.
+    """
+    user = getattr(request, "user", None)
+    organization = skill.organization or getattr(request, "organization", None)
+    if user is None or not user.is_authenticated or organization is None:
+        return False
+    if _is_org_admin(user, organization):
+        return True
+    if not user.can_access_organization(organization):
+        return False
+    if skill.created_by_id is None or skill.created_by_id != user.id:
+        return False
+    if skill.workspace_id is None:
+        return True
+    return bool(user.can_access_workspace(skill.workspace))
 
 
 def visible_skills_q(organization):
@@ -29,7 +76,44 @@ def visible_skills_q(organization):
     return Q(organization=organization) | Q(organization__isnull=True, is_builtin=True)
 
 
-class SkillListView(APIView):
+def _foreign_workspace(request, workspace):
+    """True when the request names a workspace outside its organization."""
+    return workspace is None and getattr(request, "workspace", None) is not None
+
+
+@transaction.atomic
+def _create_custom_skill(organization, workspace, slug, data, user):
+    # Retired (inactive) built-ins are hidden from lists and slash lookup, so
+    # they must not reserve their slug.
+    if Skill.no_workspace_objects.filter(
+        organization__isnull=True, is_builtin=True, is_active=True, slug=slug
+    ).exists():
+        return None
+
+    fields = {**data, "created_by": user}
+    # The slug is reserved across the organization. Only read the conflicting
+    # ID here; replacement is limited to a deleted custom skill in this workspace.
+    skill, created = Skill._base_manager.only("id").get_or_create(
+        organization=organization,
+        slug=slug,
+        defaults={"workspace": workspace, **fields},
+    )
+    if created:
+        return skill
+
+    local = Skill.all_objects.filter(
+        id=skill.id, organization=organization, workspace=workspace, is_builtin=False
+    )
+    # Keep references to the deleted skill on its old ID. A leading hyphen
+    # keeps the archived slug outside the names produced by slugify().
+    if local.filter(slug=slug, deleted=True).update(slug=f"-deleted-{skill.id}"):
+        return Skill.objects.create(
+            organization=organization, workspace=workspace, slug=slug, **fields
+        )
+    return None
+
+
+class SkillListView(FalconAILicenseRequired, APIView):
     """List and create skills."""
 
     permission_classes = [IsAuthenticated]
@@ -42,10 +126,10 @@ class SkillListView(APIView):
     )
     def get(self, request):
         organization = getattr(request, "organization", None)
-        workspace = getattr(request, "workspace", None)
+        workspace = scoped_workspace(request)
 
-        if not organization:
-            return _gm.forbidden_response("No organization context")
+        if not organization or _foreign_workspace(request, workspace):
+            return _gm.forbidden_response("Organization and workspace context required")
 
         # Visible skills = this org's custom skills + global builtins (org IS NULL).
         # Bypass BaseModelManager's auto-workspace scoping — it excludes rows
@@ -57,6 +141,9 @@ class SkillListView(APIView):
 
         if workspace:
             skills = skills.filter(models_workspace_filter(workspace))
+        elif not reads_every_workspace(request):
+            # Without a workspace: builtins and organization-level skills only.
+            skills = skills.filter(workspace__isnull=True)
 
         serializer = SkillListSerializer(skills, many=True)
         return Response({"status": True, "results": serializer.data})
@@ -71,40 +158,27 @@ class SkillListView(APIView):
     )
     def post(self, request):
         organization = getattr(request, "organization", None)
-        workspace = getattr(request, "workspace", None)
+        workspace = scoped_workspace(request)
 
-        if not organization:
-            return _gm.forbidden_response("No organization context")
+        if not workspace:
+            return _gm.forbidden_response("Organization and workspace context required")
 
         serializer = SkillCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
         data = serializer.validated_data
         slug = slugify(data["name"])
+        if not slug:
+            raise ValidationError(
+                {"name": ["Add an ASCII letter or digit to form a slash command."]}
+            )
 
-        # Slug must be unique among both this org's skills and global builtins —
-        # otherwise the user's new skill would shadow a system skill by slug.
-        if Skill.no_workspace_objects.filter(
-            visible_skills_q(organization), slug=slug
-        ).exists():
+        skill = _create_custom_skill(organization, workspace, slug, data, request.user)
+        if skill is None:
             return _gm.custom_error_response(
                 status.HTTP_409_CONFLICT,
                 f"Skill with slug '{slug}' already exists",
             )
-
-        skill = Skill.objects.create(
-            organization=organization,
-            workspace=workspace,
-            name=data["name"],
-            slug=slug,
-            description=data["description"],
-            icon=data.get("icon", "mdi:star"),
-            instructions=data["instructions"],
-            tool_names=data.get("tool_names", []),
-            trigger_phrases=data.get("trigger_phrases", []),
-            is_builtin=False,
-            created_by=request.user,
-        )
 
         result_serializer = SkillDetailSerializer(skill)
         return Response(
@@ -113,23 +187,35 @@ class SkillListView(APIView):
         )
 
 
-class SkillDetailView(APIView):
+class SkillDetailView(FalconAILicenseRequired, APIView):
     """Get, update, or delete a skill."""
 
     permission_classes = [IsAuthenticated]
 
-    def _get_skill(self, request, skill_id):
+    def _get_skill(self, request, skill_id, *, write=False):
         organization = getattr(request, "organization", None)
-        workspace = getattr(request, "workspace", None)
-        if not organization:
-            return None, _gm.forbidden_response("No organization context")
+        workspace = scoped_workspace(request)
+        # Changing a skill needs a workspace in the organization; reading one
+        # without a workspace stays in the workspaces the caller may read.
+        if (
+            not organization
+            or _foreign_workspace(request, workspace)
+            or (write and not workspace)
+        ):
+            return None, _gm.forbidden_response(
+                "Organization and workspace context required"
+            )
 
         filters = visible_skills_q(organization) & Q(id=skill_id)
         if workspace:
             filters &= models_workspace_filter(workspace)
+        elif not reads_every_workspace(request):
+            filters &= Q(workspace__isnull=True)
 
         try:
-            skill = Skill.no_workspace_objects.select_related("created_by").get(
+            skill = Skill.no_workspace_objects.select_related(
+                "created_by", "organization", "workspace"
+            ).get(
                 filters,
             )
             return skill, None
@@ -160,7 +246,7 @@ class SkillDetailView(APIView):
         },
     )
     def patch(self, request, skill_id):
-        skill, error = self._get_skill(request, skill_id)
+        skill, error = self._get_skill(request, skill_id, write=True)
         if error:
             return error
 
@@ -169,6 +255,8 @@ class SkillDetailView(APIView):
             return _gm.forbidden_response(
                 "Cannot edit builtin skills",
             )
+        if not _can_manage_skill(request, skill):
+            return _gm.forbidden_response(SKILL_MANAGE_DENIED)
 
         updatable_fields = [
             "name",
@@ -200,7 +288,7 @@ class SkillDetailView(APIView):
         }
     )
     def delete(self, request, skill_id):
-        skill, error = self._get_skill(request, skill_id)
+        skill, error = self._get_skill(request, skill_id, write=True)
         if error:
             return error
 
@@ -208,6 +296,8 @@ class SkillDetailView(APIView):
             return _gm.forbidden_response(
                 "Cannot delete builtin skills",
             )
+        if not _can_manage_skill(request, skill):
+            return _gm.forbidden_response(SKILL_MANAGE_DENIED)
 
         skill.delete()
         return Response({"status": True}, status=status.HTTP_204_NO_CONTENT)

@@ -1,23 +1,24 @@
 import binascii
+import hashlib
 import ipaddress
 import os
+import uuid
 from datetime import timedelta
+from functools import partial
 
 import requests
 import structlog
 from django.conf import settings
 from django.contrib.auth.hashers import check_password, make_password
 from django.contrib.auth.password_validation import validate_password
-from django.contrib.auth.tokens import (
-    PasswordResetTokenGenerator,
-    default_token_generator,
-)
+from django.contrib.auth.tokens import PasswordResetTokenGenerator
 from django.core.cache import cache
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
-from django.utils.encoding import force_bytes, force_str
-from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
+from django.utils.encoding import force_str
+from django.utils.http import urlsafe_base64_decode
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes
@@ -26,23 +27,25 @@ from rest_framework.exceptions import ValidationError as DRFValidationError
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 
+from accounts import key_cache
 from accounts.authentication import (
     _CACHE_UNAVAILABLE_ERRORS,
     _cache_transport_category,
     _cache_unavailable_metadata,
     decrypt_message,
-    generate_encrypted_message,
     login_service_unavailable_result,
 )
+from accounts.invite_tokens import invite_token_generator
 from accounts.models import OrgApiKey, User
 from accounts.models.auth_token import (
-    AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES,
-    PASSWORD_RESET_ORIGIN,
     PASSWORD_RESET_PURPOSE,
+    PASSWORD_RESET_TOKEN_EXPIRATION_MINUTES,
+    SOS_ORIGIN,
     AuthToken,
     AuthTokenType,
 )
 from accounts.models.organization import Organization
+from accounts.permissions import RefuseOrgApiKeyChanges
 from accounts.serializers.contracts import (
     ACCOUNTS_ERROR_RESPONSES,
     AcceptInvitationPreviewResponseSerializer,
@@ -54,6 +57,8 @@ from accounts.serializers.contracts import (
     AccountsStringResultResponseSerializer,
     AccountsTokenPairResponseSerializer,
     AccountsUserProfileResponseSerializer,
+    ChangePasswordRequestSerializer,
+    ChangePasswordResponseSerializer,
     LogoutRequestSerializer,
     PasswordResetConfirmRequestSerializer,
     PasswordResetInitiateRequestSerializer,
@@ -64,6 +69,20 @@ from accounts.serializers.contracts import (
     UserIdsRequestSerializer,
 )
 from accounts.serializers.user import UpdateUserSerializer
+from accounts.services.auth_security_rate import (
+    account_attempt_keys,
+    clear_signin_pair,
+    login_attempt_keys,
+)
+from accounts.services.invite_grants import InviteGrantRefused
+from accounts.services.password_reset import (
+    PasswordResetUnavailable,
+    enqueue_password_reset,
+    issue_password_reset,
+)
+from accounts.services.password_reset import (
+    signs_in_with_sso as _signs_in_with_sso,
+)
 from accounts.services.token_service import issue_tokens
 from accounts.services.two_factor_challenge import (
     clear_account_limits,
@@ -73,18 +92,19 @@ from accounts.utils import (
     WorkEmailRequired,
     build_password_reset_link,
     first_signup,
+    invite_resend_skip_event,
     refresh_pending_invite_expiration,
 )
 from accounts.views.workspace_management import (
     clear_user_redis_cache,
     is_last_active_owner,
 )
-from analytics.utils import (
-    MixpanelEvents,
-    get_mixpanel_properties,
-    track_mixpanel_event,
+from analytics.utils import track_mixpanel_event as track_mixpanel_event
+from tfc.constants.email import (
+    EmailDomainKind,
+    classify_email_domain,
+    normalize_email_domain,
 )
-from saml2_auth.models import SAMLMetadataModel
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tfc.ee_gating import is_oss
@@ -92,10 +112,11 @@ from tfc.permissions.rbac import IsOrganizationAdmin
 from tfc.permissions.utils import get_org_membership
 from tfc.settings.settings import RECAPTCHA_ENABLED, RECAPTCHA_SECRET_KEY, ssl
 from tfc.utils.api_contracts import validated_api_request
-from tfc.utils.client_ip import get_client_ip, trusted_proxies_configured
+from tfc.utils.client_ip import get_auth_peer, get_client_ip
 from tfc.utils.email import email_delivery_configured, email_helper
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.install_setup import manage_py_command
+from tfc.utils.signup_mode import is_oss_public_signup_open
 
 try:
     from ee.usage.utils.usage_entries import (
@@ -267,14 +288,41 @@ SIGNUP_CAP_MESSAGES = {
 }
 
 
+SIGNUP_UNCONFIRMED_WINDOW_SECONDS = 3600
+SIGNUP_PENDING_CONFIRM_PREFIX = "signup_pending_domain_confirm:"
+
+
+def _signup_domain_limit(domain: str) -> int:
+    return (
+        settings.SIGNUP_MAX_PER_FREE_MAIL_DOMAIN_PER_DAY
+        if classify_email_domain(domain) is EmailDomainKind.SHARED_PROVIDER
+        else getattr(settings, "SIGNUP_MAX_PER_EMAIL_DOMAIN_PER_DAY", 5)
+    )
+
+
+def _unconfirmed_domain_limit(domain_limit: int) -> int:
+    if domain_limit <= 0:
+        return 0
+    return getattr(
+        settings,
+        "SIGNUP_UNCONFIRMED_MAX_PER_EMAIL_DOMAIN",
+        max(domain_limit * 5, 25),
+    )
+
+
 def _take_signup_slot(key):
     """Atomically count one signup against ``key``; returns the new count."""
-    cache.add(key, 0, SIGNUP_RATE_LIMIT_WINDOW_SECONDS)
+    timeout = (
+        SIGNUP_UNCONFIRMED_WINDOW_SECONDS
+        if key.startswith("signup_unconfirmed_domain_")
+        else SIGNUP_RATE_LIMIT_WINDOW_SECONDS
+    )
+    cache.add(key, 0, timeout)
     try:
         return cache.incr(key)
     except ValueError:
         # The window expired between add and incr: start a new one.
-        cache.add(key, 0, SIGNUP_RATE_LIMIT_WINDOW_SECONDS)
+        cache.add(key, 0, timeout)
         return cache.incr(key)
 
 
@@ -319,29 +367,42 @@ def _signup_ip_bucket(client_ip):
     return str(address)
 
 
-def _signup_email_domain(email):
-    """The lowercased domain of ``email``; internationalised names as punycode."""
-    domain = email.rsplit("@", 1)[-1].lower()
-    try:
-        return domain.encode("idna").decode("ascii")
-    except UnicodeError:
-        return domain
+def _signup_email_domain(email: str) -> str:
+    return normalize_email_domain(email.rsplit("@", 1)[-1])
 
 
-def _reserve_signup_slots(request, email):
-    """Count this signup against the caps on its client IP and email domain.
+def _domain_rate_limited_response():
+    return _gm.custom_error_response(
+        status.HTTP_403_FORBIDDEN,
+        {
+            "error": SIGNUP_CAP_MESSAGES["SIGNUP_DOMAIN_RATE_LIMITED"],
+            "error_code": "SIGNUP_DOMAIN_RATE_LIMITED",
+        },
+    )
 
-    Returns ``(refusal, reserved_keys)``. ``refusal`` is the response to send
-    when a cap is already reached, and then nothing stays reserved. Otherwise
-    it is None, and the caller refunds ``reserved_keys`` if no account is
-    created, so only successful signups use up the caps.
 
-    Without the cache the caps cannot be enforced, so signup answers 503, as
-    the sign-up limit in ``AuthMonitoringMiddleware`` does.
+def _reserve_signup_slots(
+    request,
+    email,
+    *,
+    recaptcha_verified: bool,
+    count_confirmed_domain: bool = False,
+):
+    """Count this signup against the client IP cap and email domain caps.
+
+    The confirmed per-domain bucket (``signup_created_domain_<domain>``) is only
+    incremented when an account confirms control of its address (or on an
+    immediately activated self-hosted owner signup). Unconfirmed signups still
+    check whether the confirmed cap is already exhausted, and count against a
+    separate higher, shorter-lived unconfirmed bucket so unverified requests
+    cannot lock out a domain for 24 hours.
     """
     client_ip, routable = get_client_ip(request)
     domain = _signup_email_domain(email)
     ip_limit = getattr(settings, "SIGNUP_MAX_PER_IP_PER_DAY", 3)
+    if recaptcha_verified and ip_limit > 0:
+        ip_limit = settings.SIGNUP_VERIFIED_MAX_PER_IP_PER_DAY
+    domain_limit = _signup_domain_limit(domain)
     # A private address (10/8, 172.16/12, 192.168/16) is what resolution falls
     # back to when it ends on a proxy inside the deployment, such as the
     # ingress pod. Counting it would put every sign-up in one bucket.
@@ -356,43 +417,72 @@ def _reserve_signup_slots(request, email):
             reason = "unreadable_client_ip"
         logger.warning("signup_ip_cap_skipped", reason=reason, domain=domain)
         ip_limit = 0
-    caps = (
-        (
-            "ip",
-            f"signup_created_ip_{ip_bucket}",
-            ip_limit,
-            "SIGNUP_IP_RATE_LIMITED",
-        ),
-        (
-            "domain",
-            f"signup_created_domain_{domain}",
-            getattr(settings, "SIGNUP_MAX_PER_EMAIL_DOMAIN_PER_DAY", 5),
-            "SIGNUP_DOMAIN_RATE_LIMITED",
-        ),
-    )
+
+    confirmed_domain_key = f"signup_created_domain_{domain}"
     reserved = []
     try:
-        for reason, key, limit, error_code in caps:
-            if limit <= 0:
-                continue
-            count = _take_signup_slot(key)
-            reserved.append(key)
-            if count > limit:
-                # Hand the keys over first so the handler below never gives
-                # them back a second time.
+        if ip_limit > 0:
+            ip_key = f"signup_created_ip_{ip_bucket}"
+            ip_count = _take_signup_slot(ip_key)
+            reserved.append(ip_key)
+            if ip_count > ip_limit:
                 taken, reserved = reserved, []
                 _refund_signup_slots(taken)
                 logger.warning(
-                    "signup_rate_limited", reason=reason, domain=domain, ip=client_ip
+                    "signup_rate_limited", reason="ip", domain=domain, ip=client_ip
                 )
-                message = SIGNUP_CAP_MESSAGES[error_code]
                 return (
                     _gm.custom_error_response(
                         status.HTTP_403_FORBIDDEN,
-                        {"error": message, "error_code": error_code},
+                        {
+                            "error": SIGNUP_CAP_MESSAGES["SIGNUP_IP_RATE_LIMITED"],
+                            "error_code": "SIGNUP_IP_RATE_LIMITED",
+                        },
                     ),
                     [],
                 )
+
+        if domain_limit > 0:
+            if count_confirmed_domain:
+                domain_count = _take_signup_slot(confirmed_domain_key)
+                reserved.append(confirmed_domain_key)
+                if domain_count > domain_limit:
+                    taken, reserved = reserved, []
+                    _refund_signup_slots(taken)
+                    logger.warning(
+                        "signup_rate_limited",
+                        reason="domain",
+                        domain=domain,
+                        ip=client_ip,
+                    )
+                    return _domain_rate_limited_response(), []
+            else:
+                confirmed_count = cache.get(confirmed_domain_key)
+                if isinstance(confirmed_count, int) and confirmed_count >= domain_limit:
+                    taken, reserved = reserved, []
+                    _refund_signup_slots(taken)
+                    logger.warning(
+                        "signup_rate_limited",
+                        reason="domain",
+                        domain=domain,
+                        ip=client_ip,
+                    )
+                    return _domain_rate_limited_response(), []
+                unconfirmed_limit = _unconfirmed_domain_limit(domain_limit)
+                if unconfirmed_limit > 0:
+                    unconfirmed_key = f"signup_unconfirmed_domain_{domain}"
+                    unconfirmed_count = _take_signup_slot(unconfirmed_key)
+                    reserved.append(unconfirmed_key)
+                    if unconfirmed_count > unconfirmed_limit:
+                        taken, reserved = reserved, []
+                        _refund_signup_slots(taken)
+                        logger.warning(
+                            "signup_rate_limited",
+                            reason="domain_unconfirmed",
+                            domain=domain,
+                            ip=client_ip,
+                        )
+                        return _domain_rate_limited_response(), []
     except _CACHE_UNAVAILABLE_ERRORS as exc:
         if _cache_transport_category(exc) is None:
             # No account is created on this path either.
@@ -415,6 +505,34 @@ def _reserve_signup_slots(request, email):
     return None, reserved
 
 
+def record_confirmed_signup_domain(user) -> None:
+    """Move a newly confirmed self-serve signup into the per-domain confirmed bucket."""
+    if (
+        user is None
+        or not getattr(user, "pk", None)
+        or not getattr(user, "email", None)
+    ):
+        return
+    pending_key = f"{SIGNUP_PENDING_CONFIRM_PREFIX}{user.pk}"
+    try:
+        domain = cache.get(pending_key)
+        if not domain:
+            return
+        if not cache.delete(pending_key):
+            return
+        if _signup_rate_limit_enabled() and _signup_domain_limit(domain) > 0:
+            _take_signup_slot(f"signup_created_domain_{domain}")
+    except _CACHE_UNAVAILABLE_ERRORS as exc:
+        if _cache_transport_category(exc) is None:
+            raise
+        logger.warning(
+            "auth_rate_limit_cache_unavailable",
+            component="signup_rate_limit",
+            fallback="confirm_skipped",
+            **_cache_unavailable_metadata(exc),
+        )
+
+
 def _login_payload(user):
     """The body ``POST /accounts/token/`` returns on a successful login, built for
     a user who has just signed up.
@@ -432,14 +550,63 @@ def _login_payload(user):
             currentOrganizationId=str(org.id),
         )
     membership = get_org_membership(user)
+    from accounts.utils import is_owner_membership
+
     new_org = bool(
-        org
-        and org.is_new
-        and membership
-        and membership.role == OrganizationRoles.OWNER.value
+        org and org.is_new and membership and is_owner_membership(membership)
     )
 
     return {**issue_tokens(user), "new_org": new_org}
+
+
+_UNIFORM_OPEN_SIGNUP_MESSAGE = (
+    "User Created Successfully, Please Check your email to proceed"
+)
+
+
+def _oss_public_signup_open() -> bool:
+    """Return whether self-hosted OSS public sign-up is explicitly kept open."""
+    return is_oss_public_signup_open()
+
+
+def _signup_rate_limit_enabled() -> bool:
+    """Apply sign-up IP/domain caps outside local dev (and OSS test fixtures)."""
+    env_type = os.getenv("ENV_TYPE", "").strip().lower()
+    if env_type == "local":
+        return False
+    if is_oss() and env_type == "test":
+        return False
+    return True
+
+
+def _is_sos_access_session(request) -> bool:
+    """Return True when the bearer token belongs to an SOS support session."""
+    raw_header = request.META.get("HTTP_AUTHORIZATION", "")
+    if not raw_header.startswith("Bearer "):
+        return False
+    token = raw_header[len("Bearer ") :].strip()
+    if not token:
+        return False
+    try:
+        decrypted = decrypt_message(token)
+    except (AuthenticationFailed, ValueError, TypeError):
+        return False
+    token_id = decrypted.get("id")
+    if not token_id:
+        return False
+    return AuthToken.objects.filter(
+        id=token_id,
+        auth_type=AuthTokenType.ACCESS.value,
+        auth_origin=SOS_ORIGIN,
+    ).exists()
+
+
+CHANGE_PASSWORD_MAX_ATTEMPTS = 5
+CHANGE_PASSWORD_WINDOW_SECONDS = 15 * 60
+
+
+def _change_password_attempt_key(user_id) -> str:
+    return f"change_password_failures:{user_id}"
 
 
 @swagger_auto_schema(
@@ -468,42 +635,79 @@ def user_signup(request):
         )
 
         email = data.get("email", "")
+        local_part, sep, _domain = email.partition("@")
+        if not sep or not local_part or not local_part.isascii():
+            return _gm.bad_request("Please enter a valid email address.")
         email = email.lower()
 
         # Log and reject deprecated account-update parameters (security hardening)
         if request.data.get("update_true") or request.data.get("old_email"):
             logger.warning(
                 "signup_blocked_update_attempt",
-                ip=(
-                    get_client_ip(request)[0]
-                    if trusted_proxies_configured()
-                    else request.META.get(
-                        "HTTP_X_FORWARDED_FOR", request.META.get("REMOTE_ADDR")
-                    )
-                ),
+                ip=get_client_ip(request)[0],
                 email=email,
                 old_email=bool(request.data.get("old_email")),
             )
 
-        is_local = os.getenv("ENV_TYPE") == "local"
-
-        if is_local or is_oss():
-            logger.debug(
-                "recaptcha verification skipped",
-                reason="local environment" if is_local else "oss deployment",
-            )
-        elif not verify_recaptcha(recaptcha_token, action="signup"):
-            logger.error("recaptcha verification failed")
+        if not verify_recaptcha(recaptcha_token, action="signup"):
+            logger.warning("signup_recaptcha_failed")
             return _gm.bad_request("reCAPTCHA verification failed")
-        else:
+        recaptcha_verified = bool(RECAPTCHA_ENABLED)
+        if recaptcha_verified:
             logger.info("recaptcha verification passed")
 
-        # Check if a user with the provided email already exists
-        if User.objects.filter(email=email).exists():
-            return _gm.bad_request("User with this email already exists.")
+        oss_mode = is_oss()
+        oss_open_mode = oss_mode and _oss_public_signup_open()
+        any_user_exists = User.objects.using("default").exists() if oss_mode else False
+
+        # Self-hosted OSS closes public sign-up once the first owner exists
+        # unless an operator explicitly opts into SIGNUP_MODE=open or
+        # OSS_ALLOW_PUBLIC_SIGNUP=true. Checked before any email lookup so
+        # closed installs never enumerate registered addresses.
+        if oss_mode and not oss_open_mode and any_user_exists:
+            logger.warning(
+                "oss_signup_closed_after_owner",
+                ip=get_client_ip(request)[0],
+            )
+            return _gm.custom_error_response(
+                status.HTTP_403_FORBIDDEN,
+                {
+                    "error": (
+                        "Sign-up is closed on this instance. "
+                        "Ask an administrator for an invitation."
+                    ),
+                    "error_code": "SIGNUP_CLOSED",
+                },
+            )
+
+        reserved_slots = []
+        count_confirmed_domain = bool(
+            oss_mode and not (oss_open_mode and any_user_exists)
+        )
+        if _signup_rate_limit_enabled():
+            refused, reserved_slots = _reserve_signup_slots(
+                request,
+                email,
+                recaptcha_verified=recaptcha_verified,
+                count_confirmed_domain=count_confirmed_domain,
+            )
+            if refused is not None:
+                return refused
+
+        # An existing account reserves its mailbox, including a legacy spelling.
+        # Return a uniform response without confirming account existence.
+        if User.objects.using("default").filter(email__iexact=email).exists():
+            _refund_signup_slots(reserved_slots)
+            if oss_open_mode or not oss_mode:
+                # Open-mode OSS and Cloud return the exact same response for known
+                # and unknown emails so public sign-up cannot enumerate accounts.
+                return _gm.success_response({"message": _UNIFORM_OPEN_SIGNUP_MESSAGE})
+            return _gm.bad_request(
+                "Unable to complete sign-up with the provided details."
+            )
 
         # Allowlist fields to prevent hidden-parameter attacks
-        if is_oss():
+        if oss_mode:
             allowed_fields = {
                 "email",
                 "full_name",
@@ -520,14 +724,6 @@ def user_signup(request):
 
         sanitized_data = {k: v for k, v in data.items() if k in allowed_fields}
 
-        # Cap the accounts one client IP or one email domain can create, under
-        # the same condition as reCAPTCHA: an OSS or local install serves its
-        # own users, often from one address, so it is never capped.
-        reserved_slots = []
-        if not (is_local or is_oss()):
-            refused, reserved_slots = _reserve_signup_slots(request, email)
-            if refused is not None:
-                return refused
         try:
             user = first_signup(sanitized_data)
         except Exception:
@@ -535,7 +731,28 @@ def user_signup(request):
             _refund_signup_slots(reserved_slots)
             raise
 
-        if is_oss():
+        if not count_confirmed_domain and _signup_rate_limit_enabled():
+            try:
+                cache.set(
+                    f"{SIGNUP_PENDING_CONFIRM_PREFIX}{user.pk}",
+                    _signup_email_domain(user.email),
+                    SIGNUP_RATE_LIMIT_WINDOW_SECONDS,
+                )
+            except _CACHE_UNAVAILABLE_ERRORS as exc:
+                if _cache_transport_category(exc) is None:
+                    raise
+                logger.warning(
+                    "auth_rate_limit_cache_unavailable",
+                    component="signup_rate_limit",
+                    fallback="pending_marker_skipped",
+                    **_cache_unavailable_metadata(exc),
+                )
+
+        if oss_mode:
+            if oss_open_mode and any_user_exists:
+                # Open-mode OSS after first owner returns the exact same
+                # uniform envelope for both known and unknown emails.
+                return _gm.success_response({"message": _UNIFORM_OPEN_SIGNUP_MESSAGE})
             logger.info("signup_auto_login", email=email, user_id=str(user.id))
             try:
                 from tfc.deployment_telemetry.events import record_event
@@ -553,9 +770,7 @@ def user_signup(request):
                 )
             return _gm.success_response(_login_payload(user), status=status.HTTP_200_OK)
 
-        return _gm.success_response(
-            {"message": "User Created Successfully, Please Check your email to proceed"}
-        )
+        return _gm.success_response({"message": _UNIFORM_OPEN_SIGNUP_MESSAGE})
 
     except WorkEmailRequired as exc:
         logger.info(
@@ -619,24 +834,25 @@ def user_logout(request):
         except AuthToken.DoesNotExist:
             return _gm.bad_request("Invalid token id.")
 
-        auth_token_obj.is_active = False
-        auth_token_obj.save()
-        cache.delete(f"access_token_{token_id}")
+        from sockets.membership import close_sockets_for_tokens
 
-        # The session's refresh credential, when the client sends it, ends with
-        # it. Only a refresh row of this same account is retired, so other
-        # sessions keep working; anything unreadable is ignored.
+        retired_access_ids = {auth_token_obj.id}
+        retired_refresh_ids = set()
+
+        # Retire the session's refresh credential whether or not the client
+        # sent it in the body. Collect both an explicit refresh token and the
+        # refresh_id bound into the access token at issuance/refresh time.
+        refresh_ids_to_retire: list[str] = []
+        paired_refresh_id = decrypted_token_obj.get("refresh_id")
+        if paired_refresh_id:
+            refresh_ids_to_retire.append(str(paired_refresh_id))
+
         encrypted_refresh = request.validated_data.get("refresh")
         if encrypted_refresh:
             try:
-                refresh_id = decrypt_message(encrypted_refresh).get("id")
-                if refresh_id and AuthToken.objects.filter(
-                    id=refresh_id,
-                    auth_type=AuthTokenType.REFRESH.value,
-                    user_id=auth_token_obj.user_id,
-                    is_active=True,
-                ).update(is_active=False):
-                    cache.delete(f"refresh_token_{refresh_id}")
+                explicit_refresh_id = decrypt_message(encrypted_refresh).get("id")
+                if explicit_refresh_id:
+                    refresh_ids_to_retire.append(str(explicit_refresh_id))
             except (
                 AuthenticationFailed,
                 AttributeError,
@@ -648,33 +864,137 @@ def user_logout(request):
                 # not a UUID): nothing to retire.
                 logger.warning("logout_refresh_not_retired", error=type(e).__name__)
 
+        with transaction.atomic():
+            # Match refresh and pair issuance lock order: user first, then tokens.
+            User.objects.select_for_update(no_key=True).filter(
+                pk=auth_token_obj.user_id
+            ).first()
+            family_ids = set()
+            if auth_token_obj.refresh_family is not None:
+                family_ids.add(auth_token_obj.refresh_family)
+
+            AuthToken.objects.filter(id=auth_token_obj.id, is_active=True).update(
+                is_active=False
+            )
+
+            # Only a refresh row of this same account is retired, so other
+            # sessions keep working; anything unreadable is ignored.
+            for refresh_id in dict.fromkeys(refresh_ids_to_retire):
+                try:
+                    refresh_row = (
+                        AuthToken.objects.select_for_update()
+                        .filter(
+                            id=refresh_id,
+                            auth_type=AuthTokenType.REFRESH.value,
+                            user_id=auth_token_obj.user_id,
+                        )
+                        .first()
+                    )
+                except (TypeError, ValueError, ValidationError) as e:
+                    logger.warning("logout_refresh_not_retired", error=type(e).__name__)
+                    continue
+                if refresh_row is None:
+                    continue
+                family_ids.add(refresh_row.refresh_family or refresh_row.id)
+                if refresh_row.is_active:
+                    AuthToken.objects.filter(id=refresh_row.id, is_active=True).update(
+                        is_active=False
+                    )
+                    retired_refresh_ids.add(refresh_row.id)
+
+            # Legacy non-SOS access tokens issued before refresh_id binding still
+            # retire the account's active regular refresh row when refresh is
+            # omitted, without touching independent support (SOS) sessions.
+            if not refresh_ids_to_retire and auth_token_obj.auth_origin != SOS_ORIGIN:
+                stale_refresh_ids = list(
+                    AuthToken.objects.filter(
+                        user_id=auth_token_obj.user_id,
+                        auth_type=AuthTokenType.REFRESH.value,
+                        is_active=True,
+                    )
+                    .exclude(auth_origin=SOS_ORIGIN)
+                    .values_list("id", flat=True)
+                )
+                if stale_refresh_ids:
+                    AuthToken.objects.filter(
+                        id__in=stale_refresh_ids, is_active=True
+                    ).update(is_active=False)
+                    retired_refresh_ids.update(stale_refresh_ids)
+
+            if family_ids:
+                sibling_access_ids = list(
+                    AuthToken.objects.filter(
+                        user_id=auth_token_obj.user_id,
+                        auth_type=AuthTokenType.ACCESS.value,
+                        refresh_family__in=family_ids,
+                        is_active=True,
+                    ).values_list("id", flat=True)
+                )
+                if sibling_access_ids:
+                    AuthToken.objects.filter(id__in=sibling_access_ids).update(
+                        is_active=False
+                    )
+                    retired_access_ids.update(sibling_access_ids)
+
+            close_sockets_for_tokens(auth_token_obj.user_id, retired_access_ids)
+
+        for rid in retired_access_ids:
+            cache.delete(f"access_token_{rid}")
+        for rid in retired_refresh_ids:
+            cache.delete(f"refresh_token_{rid}")
+
         return _gm.success_response({"message": "User logged out successfully."})
     except Exception:
         logger.exception("Error in user logout")
         return _gm.bad_request("Error in user logout.")
 
 
+ACTIVATION_ATTEMPTS_PER_WINDOW = 10
+ACTIVATION_WINDOW_SECONDS = 60
+
+
+def _admit_activation_attempt(rate_key) -> bool:
+    """Count one activation attempt under ``rate_key``; False once over the limit.
+
+    The add and the increment are each a single cache operation, so attempts
+    that arrive at the same time each get their own count and only the ones
+    within the limit are admitted. A refused attempt is given back, so the
+    count stays at the limit; an admitted one keeps the count for another
+    ``ACTIVATION_WINDOW_SECONDS``.
+    """
+    cache.add(rate_key, 0, ACTIVATION_WINDOW_SECONDS)
+    try:
+        attempts = cache.incr(rate_key)
+    except ValueError:
+        # The count expired between the two calls: start a new one.
+        cache.add(rate_key, 0, ACTIVATION_WINDOW_SECONDS)
+        attempts = cache.incr(rate_key)
+    if attempts > ACTIVATION_ATTEMPTS_PER_WINDOW:
+        try:
+            cache.decr(rate_key)
+        except ValueError:
+            # The count already expired; nothing to give back.
+            pass
+        return False
+    cache.touch(rate_key, ACTIVATION_WINDOW_SECONDS)
+    return True
+
+
 @api_view(["GET"])
 @permission_classes([AllowAny])
 def activate_account(request, uidb64, token):
     # Rate-limit by IP: 10 requests per minute. Skipped in OSS mode where all
-    # traffic shares a single IP (localhost / Docker gateway).
+    # traffic shares a single IP (localhost / Docker gateway). The address is
+    # the connection's, or the client's behind a proxy listed in
+    # AUTH_TRUSTED_PROXY_CIDRS.
     if not is_oss():
-        if trusted_proxies_configured():
-            ip = get_client_ip(request)[0]
-        else:
-            ip = request.META.get(
-                "HTTP_X_FORWARDED_FOR", request.META.get("REMOTE_ADDR", "")
-            )
-            if ip:
-                ip = ip.split(",")[0].strip()
+        ip = get_client_ip(request)[0]
         rate_key = f"activate_account_rate:{ip}"
-        attempts = cache.get(rate_key, 0)
-        if attempts >= 10:
+        # Admitted or refused before the account is looked up.
+        if not _admit_activation_attempt(rate_key):
             return _gm.too_many_requests(
                 "Too many activation attempts. Please try again later."
             )
-        cache.set(rate_key, attempts + 1, timeout=60)
 
     try:
         # Malformed base64, UTF-8 or UUID identifiers are an invalid link.
@@ -702,6 +1022,23 @@ def activate_account(request, uidb64, token):
                 if user.is_active or user.ever_activated:
                     return _gm.bad_request("Activation link is invalid or has expired.")
 
+                if _signup_rate_limit_enabled():
+                    act_domain = _signup_email_domain(user.email)
+                    act_limit = _signup_domain_limit(act_domain)
+                    if act_limit > 0:
+                        act_key = f"signup_created_domain_{act_domain}"
+                        act_count = _take_signup_slot(act_key)
+                        if act_count > act_limit:
+                            _refund_signup_slots([act_key])
+                            logger.warning(
+                                "signup_rate_limited",
+                                reason="domain",
+                                domain=act_domain,
+                                ip=get_client_ip(request)[0],
+                            )
+                            return _domain_rate_limited_response()
+                        cache.delete(f"{SIGNUP_PENDING_CONFIRM_PREFIX}{user.pk}")
+
                 # Activate the user and save the new status
                 user.is_active = True
 
@@ -716,6 +1053,12 @@ def activate_account(request, uidb64, token):
 
                 user.organization = organization
                 user.organization_role = OrganizationRoles.OWNER.value
+                try:
+                    from omega_rollout.service import seed_selfhost_defaults
+
+                    seed_selfhost_defaults()
+                except Exception:  # noqa: BLE001 - rollout seeding must not block signup
+                    logger.warning("omega_rollout_signup_seed_failed", exc_info=True)
                 user.save()
 
                 # Create OrganizationMembership for RBAC (1-user-1-org invariant)
@@ -761,16 +1104,57 @@ def activate_account(request, uidb64, token):
         )
 
 
-def _signs_in_with_sso(user) -> bool:
-    """Whether any organization the user is a live member of has an enabled IdP."""
-    from accounts.models.organization_membership import OrganizationMembership
+PASSWORD_RESET_ACCOUNT_COOLDOWN_SECONDS = 60
+PASSWORD_RESET_ACCOUNT_DAILY_WINDOW_SECONDS = 86400
+PASSWORD_RESET_ACCOUNT_DAILY_LIMIT = 5
 
-    organization_ids = OrganizationMembership.no_workspace_objects.filter(
-        user=user, is_active=True
-    ).values_list("organization_id", flat=True)
-    return SAMLMetadataModel.no_workspace_objects.filter(
-        deleted=False, is_enabled=True, organization_id__in=organization_ids
-    ).exists()
+
+def _password_reset_email_hash(email: str) -> str:
+    return hashlib.sha256(email.strip().lower().encode("utf-8")).hexdigest()[:16]
+
+
+def _check_and_record_password_reset_rate_limit(email: str) -> tuple[str | None, str]:
+    """Enforce address-independent per-account cooldown and daily cap for
+    password-reset emails. Returns ``(reason, email_hash)`` where ``reason`` is
+    ``None`` when allowed, or one of ``'cooldown'``, ``'daily_limit'``, or
+    ``'cache_unavailable'`` when suppressed."""
+    email_hash = _password_reset_email_hash(email)
+    cooldown_seconds = int(
+        getattr(
+            settings,
+            "PASSWORD_RESET_ACCOUNT_COOLDOWN_SECONDS",
+            PASSWORD_RESET_ACCOUNT_COOLDOWN_SECONDS,
+        )
+    )
+    daily_limit = int(
+        getattr(
+            settings,
+            "PASSWORD_RESET_ACCOUNT_DAILY_LIMIT",
+            PASSWORD_RESET_ACCOUNT_DAILY_LIMIT,
+        )
+    )
+    cooldown_key = f"pw_reset:cooldown:{email_hash}"
+    daily_key = f"pw_reset:daily:{email_hash}"
+    try:
+        if cooldown_seconds > 0 and not cache.add(cooldown_key, 1, cooldown_seconds):
+            return "cooldown", email_hash
+        if daily_limit > 0:
+            cache.add(daily_key, 0, PASSWORD_RESET_ACCOUNT_DAILY_WINDOW_SECONDS)
+            try:
+                count = cache.incr(daily_key)
+            except ValueError:
+                cache.add(daily_key, 0, PASSWORD_RESET_ACCOUNT_DAILY_WINDOW_SECONDS)
+                count = cache.incr(daily_key)
+            if count > daily_limit:
+                return "daily_limit", email_hash
+    except Exception as exc:
+        logger.exception(
+            "password_reset_rate_limit_cache_unavailable",
+            email_hash=email_hash,
+            error_type=type(exc).__name__,
+        )
+        return "cache_unavailable", email_hash
+    return None, email_hash
 
 
 @swagger_auto_schema(
@@ -792,111 +1176,62 @@ def _signs_in_with_sso(user) -> bool:
     reject_unknown_fields=True,
 )
 def initiate_password_reset(request):
-    email = request.validated_data.get("email", None)
+    email = request.validated_data.get("email")
     if not email:
         return _gm.bad_request("Email is required.")
     email = email.lower()
-    if email:
-        try:
-            # Use select_related to avoid N+1 query when accessing user.organization
-            user = User.objects.select_related("organization").get(email=email)
-            if user:
-                # A deactivated account, or one that signs in through SSO (an
-                # enabled IdP in any organization it is a live member of), has
-                # no password to reset here. It gets the same response as any
-                # other address, and no email is sent.
-                if not user.is_active or _signs_in_with_sso(user):
-                    raise User.DoesNotExist
-
-                properties = get_mixpanel_properties(user=user)
-                track_mixpanel_event(MixpanelEvents.RESET_PASS.value, properties)
-
-                # A self-hosted install mails the link like Cloud does once
-                # email delivery is configured; without it there is no way to
-                # hand the link over short of the opt-in below.
-                if (
-                    is_oss()
-                    and not oss_reset_link_in_response()
-                    and not email_delivery_configured()
-                ):
-                    return _gm.success_response(
-                        {"message": oss_reset_unavailable_message()}
-                    )
-
-                # Send reset password email
-                # Generate a token
-                access_token = AuthToken.objects.create(
-                    user=user,
-                    auth_type=AuthTokenType.ACCESS.value,
-                    is_active=True,
-                    last_used_at=timezone.now(),
-                    auth_origin=PASSWORD_RESET_ORIGIN,
-                )
-                token = generate_encrypted_message(
-                    {
-                        "user_id": str(user.id),
-                        "id": str(access_token.id),
-                        "purpose": PASSWORD_RESET_PURPOSE,
-                    }
-                )
-
-                # Generate uidb64
-                uidb64 = urlsafe_base64_encode(force_bytes(user.id))
-
-                reset_link = build_password_reset_link(str(uidb64), token)
-
-                # The link sets the account's password, so it is never logged;
-                # the row id correlates this event with the confirmation.
-                logger.info(
-                    "password_reset_link_issued",
-                    user_id=str(user.id),
-                    reset_token_id=str(access_token.id),
-                )
-                if is_oss() and oss_reset_link_in_response():
-                    return _gm.success_response(
-                        {
-                            "message": "Use the link below to reset your password.",
-                            "reset_link": reset_link,
-                        }
-                    )
-
-                email_helper(
-                    "Reset Password",
-                    "reset_password.html",
-                    {
-                        "uid": str(uidb64),
-                        "token": token,
-                        "app_url": settings.APP_URL,
-                        "ssl": ssl,
-                    },
-                    [user.email],
-                )
-
-                return _gm.success_response(
-                    {
-                        "message": f"If an account matches {email}, you will receive an email with instructions on how to reset your password shortly."
-                    }
-                )
-        except User.DoesNotExist:
-            if is_oss():
-                # Naming the address only helps where the caller can act on the
-                # answer. With the link withheld the response is identical for
-                # every address, so the endpoint tells an anonymous caller
-                # nothing about who has an account here.
-                if oss_reset_link_in_response():
-                    return _gm.bad_request(f"No account found for {email}.")
-                if not email_delivery_configured():
-                    return _gm.success_response(
-                        {"message": oss_reset_unavailable_message()}
-                    )
-            # Don't disclose that the user doesn't exist ,we just send a sucess response
+    address = "this address"
+    if is_oss():
+        if oss_reset_link_in_response():
+            # The self-hosted opt-in needs the actual link in this response.
+            issued = issue_password_reset(email)
+            if issued is None:
+                return _gm.bad_request(f"No account found for {email}.")
             return _gm.success_response(
                 {
-                    "message": f"If an account matches {email}, you will receive an email with instructions on how to reset your password shortly."
+                    "message": "Use the link below to reset your password.",
+                    "reset_link": build_password_reset_link(issued.uid, issued.token),
                 }
             )
+        if not email_delivery_configured():
+            return _gm.success_response({"message": oss_reset_unavailable_message()})
+        address = email
 
-    return _gm.bad_request("An error occurred, please try again.")
+    # Enforce an address-independent per-account cooldown and daily cap before
+    # enqueueing mail. When suppressed, return the identical generic response so
+    # account status is never disclosed.
+    limit_reason, email_hash = _check_and_record_password_reset_rate_limit(email)
+    if limit_reason is not None:
+        logger.warning(
+            "password_reset_account_rate_limited",
+            reason=limit_reason,
+            email_hash=email_hash,
+        )
+        return _gm.success_response(
+            {
+                "message": (
+                    f"If an account matches {address}, you will receive an email with "
+                    "instructions on how to reset your password shortly."
+                )
+            }
+        )
+
+    # Do not look up the account here. The worker decides whether to send.
+    try:
+        enqueue_password_reset(email)
+    except PasswordResetUnavailable:
+        return _gm.custom_error_response(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            "Password reset is temporarily unavailable. Please try again later.",
+        )
+    return _gm.success_response(
+        {
+            "message": (
+                f"If an account matches {address}, you will receive an email with "
+                "instructions on how to reset your password shortly."
+            )
+        }
+    )
 
 
 @swagger_auto_schema(
@@ -960,27 +1295,20 @@ def reset_password_confirm(request, uidb64, token):
         if new_password != repeat_password:
             return _gm.bad_request("Passwords do not match.")
 
+        lifetime = timedelta(minutes=PASSWORD_RESET_TOKEN_EXPIRATION_MINUTES)
         if (
             not auth_token_obj.is_active
-            or auth_token_obj.last_used_at
-            < timezone.now() - timedelta(minutes=AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES)
+            or auth_token_obj.last_used_at is None
+            or auth_token_obj.last_used_at <= timezone.now() - lifetime
         ):
             return _gm.forbidden_response("Token has expired.")
 
         if str(user_id) != str(user.id):
             return _gm.forbidden_response("Invalid token.")
 
-        # Set the new password and save the user object
-        try:
-            validate_password(new_password)
-        except ValidationError as e:
-            return _gm.bad_request("\n".join(e.messages))
-
         with transaction.atomic():
-            # Re-read the account under a lock so a deactivation or an SSO
-            # change since the link was issued is seen here. ``no_key`` still
-            # orders this against other updates of the account, but does not
-            # block a concurrent refresh from inserting an access row for it.
+            # Recheck the account under the same user-first lock used by pair
+            # issuance and refresh before consuming the link or retiring sessions.
             user = User.objects.select_for_update(no_key=True).get(pk=user.pk)
 
             # A deactivated account, or one that now signs in through SSO, has
@@ -990,6 +1318,11 @@ def reset_password_confirm(request, uidb64, token):
                 AuthToken.objects.filter(id=auth_token_obj.id).update(is_active=False)
                 return _gm.forbidden_response("Invalid token.")
 
+            try:
+                validate_password(new_password, user=user)
+            except ValidationError as e:
+                return _gm.bad_request("\n".join(e.messages))
+
             if check_password(new_password, user.password):
                 return _gm.bad_request(
                     "New password cannot be the same as the old password."
@@ -998,7 +1331,10 @@ def reset_password_confirm(request, uidb64, token):
             # The link sets a password once. Two uses of it are ordered by the
             # account lock above; only the first still finds its row active.
             consumed: int = AuthToken.objects.filter(
-                id=auth_token_obj.id, is_active=True
+                id=auth_token_obj.id,
+                user=user,
+                is_active=True,
+                last_used_at__gt=timezone.now() - lifetime,
             ).update(is_active=False)
             if consumed != 1:
                 return _gm.forbidden_response("Token has expired.")
@@ -1031,16 +1367,40 @@ def reset_password_confirm(request, uidb64, token):
             )
             AuthToken.objects.filter(id__in=access_ids).update(is_active=False)
 
+            # Close the sessions' open sockets once this commits.
+            from sockets.membership import revalidate_user_sockets
+
+            revalidate_user_sockets(user.pk)
+
+            # Once the reset commits, this peer signs in to the account again
+            # at once: its admission sign-in pair for the email is cleared.
+            # Other peers' pairs and every peer budget keep their counts.
+            transaction.on_commit(
+                partial(clear_signin_pair, user.email, get_auth_peer(request))
+            )
+
         for refresh_id in refresh_ids:
             cache.delete(f"refresh_token_{refresh_id}")
         for access_id in access_ids:
             cache.delete(f"access_token_{access_id}")
         # Verification attempts counted before the reset no longer count
-        # against the account's second-factor limits.
-        clear_account_limits(user)
-        # A sign-in that passed the old password and still waits for its
-        # second factor cannot finish now (marked again, after the commit).
-        invalidate_challenges(user)
+        # against the account's second-factor limits. Always invalidate open
+        # challenges even if cache cleanup raises.
+        try:
+            clear_account_limits(user)
+            # It also clears the account's sign-in count and block, and those of
+            # this peer for the account, so the owner signs in with the new
+            # password at once, from this peer as from any other.
+            cache.delete_many(
+                [
+                    *account_attempt_keys(user.email),
+                    *login_attempt_keys(user.email, get_auth_peer(request)),
+                ]
+            )
+        finally:
+            # A sign-in that passed the old password and still waits for its
+            # second factor cannot finish now (marked again, after the commit).
+            invalidate_challenges(user)
 
         return _gm.success_response(
             {"message": "Password has been reset with the new password."}
@@ -1059,23 +1419,158 @@ def reset_password_confirm(request, uidb64, token):
         return _gm.internal_server_error_response("An unexpected error occurred.")
 
 
-def _activate_memberships(user):
-    """Activate org & workspace memberships for *user* (fallback when invite is
-    missing or expired)."""
-    from accounts.models.organization_membership import OrganizationMembership
-    from accounts.models.workspace import WorkspaceMembership
+@swagger_auto_schema(
+    method="post",
+    request_body=ChangePasswordRequestSerializer,
+    responses={
+        200: ChangePasswordResponseSerializer,
+        **_THROTTLED_ERROR_RESPONSES,
+        429: AccountsErrorResponseSerializer,
+    },
+)
+@api_view(["POST"])
+@permission_classes([IsAuthenticated, RefuseOrgApiKeyChanges])
+@validated_api_request(
+    request_serializer=ChangePasswordRequestSerializer,
+    responses={
+        200: ChangePasswordResponseSerializer,
+        **_THROTTLED_ERROR_RESPONSES,
+        429: AccountsErrorResponseSerializer,
+    },
+    document=False,
+    reject_unknown_fields=True,
+)
+def change_password(request):
+    """Change the signed-in user's password after verifying their current password."""
+    current_password = request.validated_data.get("current_password")
+    new_password = request.validated_data.get("new_password")
+    repeat_password = request.validated_data.get("repeat_password")
 
-    OrganizationMembership.all_objects.filter(
-        user=user,
-        organization=user.organization,
-        is_active=False,
-    ).update(is_active=True)
+    if _is_sos_access_session(request):
+        return _gm.forbidden_response(
+            "Password cannot be changed during a support session."
+        )
 
-    WorkspaceMembership.no_workspace_objects.filter(
-        user=user,
-        workspace__organization=user.organization,
-        is_active=False,
-    ).update(is_active=True)
+    if new_password != repeat_password:
+        return _gm.bad_request("Passwords do not match.")
+
+    attempt_key = _change_password_attempt_key(request.user.pk)
+    try:
+        failures = cache.get(attempt_key) or 0
+    except _CACHE_UNAVAILABLE_ERRORS as exc:
+        if _cache_transport_category(exc) is None:
+            raise
+        logger.warning(
+            "auth_rate_limit_cache_unavailable",
+            component="change_password_rate_limit",
+            fallback="service_unavailable",
+            **_cache_unavailable_metadata(exc),
+        )
+        return _gm.custom_error_response(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            login_service_unavailable_result(),
+        )
+
+    if failures >= CHANGE_PASSWORD_MAX_ATTEMPTS:
+        return _gm.custom_error_response(
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            {
+                "error": (
+                    "Too many incorrect password attempts. Please try again later."
+                ),
+                "error_code": "CHANGE_PASSWORD_RATE_LIMITED",
+            },
+        )
+
+    try:
+        with transaction.atomic():
+            user = User.objects.select_for_update(no_key=True).get(pk=request.user.pk)
+
+            if (
+                not user.is_active
+                or _signs_in_with_sso(user)
+                or not user.has_usable_password()
+            ):
+                return _gm.forbidden_response(
+                    "Password cannot be changed for this account."
+                )
+
+            if not check_password(current_password, user.password):
+                try:
+                    cache.add(attempt_key, 0, CHANGE_PASSWORD_WINDOW_SECONDS)
+                    cache.incr(attempt_key)
+                except ValueError:
+                    cache.set(attempt_key, 1, CHANGE_PASSWORD_WINDOW_SECONDS)
+                except _CACHE_UNAVAILABLE_ERRORS as exc:
+                    if _cache_transport_category(exc) is None:
+                        raise
+                return _gm.bad_request("Current password is incorrect.")
+
+            try:
+                validate_password(new_password, user=user)
+            except ValidationError as exc:
+                return _gm.bad_request("\n".join(exc.messages))
+
+            if check_password(new_password, user.password):
+                return _gm.bad_request(
+                    "New password cannot be the same as the old password."
+                )
+
+            invalidate_challenges(user)
+
+            user.password = make_password(new_password)
+            user.save(update_fields=["password"])
+
+            # Retire all existing sessions (refresh first, then access) before
+            # minting a fresh pair for this caller.
+            refresh_ids = list(
+                AuthToken.objects.filter(
+                    user=user, is_active=True, auth_type=AuthTokenType.REFRESH.value
+                ).values_list("id", flat=True)
+            )
+            AuthToken.objects.filter(id__in=refresh_ids).update(is_active=False)
+
+            access_ids = list(
+                AuthToken.objects.filter(
+                    user=user, is_active=True, auth_type=AuthTokenType.ACCESS.value
+                ).values_list("id", flat=True)
+            )
+            AuthToken.objects.filter(id__in=access_ids).update(is_active=False)
+
+            tokens = issue_tokens(user, accept_invites=False)
+
+            transaction.on_commit(
+                partial(clear_signin_pair, user.email, get_auth_peer(request))
+            )
+
+        for refresh_id in refresh_ids:
+            cache.delete(f"refresh_token_{refresh_id}")
+        for access_id in access_ids:
+            cache.delete(f"access_token_{access_id}")
+        cache.delete(attempt_key)
+        try:
+            clear_account_limits(user)
+            cache.delete_many(
+                [
+                    *account_attempt_keys(user.email),
+                    *login_attempt_keys(user.email, get_auth_peer(request)),
+                ]
+            )
+        finally:
+            invalidate_challenges(user)
+
+        return _gm.success_response(
+            {
+                "message": "Password changed successfully.",
+                "access": tokens["access"],
+                "refresh": tokens["refresh"],
+            }
+        )
+    except User.DoesNotExist:
+        return _gm.bad_request("User does not exist.")
+    except Exception:
+        logger.exception("Error during password change")
+        return _gm.internal_server_error_response("An unexpected error occurred.")
 
 
 @swagger_auto_schema(
@@ -1110,7 +1605,7 @@ def accept_invitation_mail(request, uidb64, token):
         uid = force_str(urlsafe_base64_decode(uidb64))
         user = User.objects.select_related("organization").get(pk=uid)
 
-        if not default_token_generator.check_token(user, token):
+        if not invite_token_generator.check_token(user, token):
             return _gm.bad_request("Invitation link is invalid or has expired.")
 
         # A deactivated account stays inactive. Its link gets the same answer
@@ -1118,22 +1613,24 @@ def accept_invitation_mail(request, uidb64, token):
         if user.is_deactivated:
             return _gm.bad_request("Invitation link is invalid or has expired.")
 
+        # An active account already has a password, and an invite link never
+        # sets it. Only the account itself, signed in, may still accept its
+        # pending invite here; any other caller gets the invalid link answer.
+        caller = request.user
+        is_invitee = caller.is_authenticated and str(caller.pk) == str(user.pk)
+        if user.is_active and not is_invitee:
+            return _gm.bad_request("Invitation link is invalid or has expired.")
+
         # ------------------------------------------------------------------
         # Check if invite was cancelled - OrganizationInvite must be pending
         # ------------------------------------------------------------------
-        from accounts.models.organization_invite import InviteStatus, OrganizationInvite
+        from accounts.models.organization_invite import OrganizationInvite
 
         org = user.organization
         if not org:
             return _gm.bad_request("Invitation link is invalid or has expired.")
 
-        invite_exists = OrganizationInvite.objects.filter(
-            target_email__iexact=user.email,
-            organization=org,
-            status=InviteStatus.PENDING,
-        ).exists()
-
-        if not invite_exists:
+        if not OrganizationInvite.pending_for(user).filter(organization=org).exists():
             return _gm.bad_request("This invitation has been cancelled or expired.")
 
         # ------------------------------------------------------------------
@@ -1185,8 +1682,10 @@ def accept_invitation_mail(request, uidb64, token):
         if new_password != repeat_password:
             return _gm.bad_request("Passwords do not match.")
 
+        # The chosen password is checked against the invited account the link
+        # names, as one of the checks the locked re-read below comes after.
         try:
-            validate_password(new_password)
+            validate_password(new_password, user=user)
         except ValidationError as e:
             return _gm.bad_request("\n".join(e.messages))
 
@@ -1195,75 +1694,96 @@ def accept_invitation_mail(request, uidb64, token):
             # accept of this link, since the checks above is seen here. Every
             # refusal comes before anything is written.
             user = User.objects.select_for_update(no_key=True).get(pk=user.pk)
-            link_still_valid = default_token_generator.check_token(user, token)
-            if user.is_deactivated or not link_still_valid:
+            if user.is_deactivated or (user.is_active and not is_invitee):
                 return _gm.bad_request("Invitation link is invalid or has expired.")
 
-            user.password = make_password(new_password)
-            user.is_active = True
-            user.save()  # this consumes the token
+            invite = (
+                OrganizationInvite.pending_for(user)
+                .select_for_update()
+                .filter(organization_id=user.organization_id)
+                .first()
+            )
+            if invite is None or org is None or user.organization_id != org.pk:
+                return _gm.bad_request("This invitation has been cancelled or expired.")
+            if not invite_token_generator.check_token(user, token, offer=invite):
+                return _gm.bad_request("Invitation link is invalid or has expired.")
 
-            # Accept the invite — activates OrganizationMembership and
-            # WorkspaceMembership records created during dual-write.
-            invite = OrganizationInvite.objects.filter(
-                target_email__iexact=user.email,
-                organization=org,
-                status=InviteStatus.PENDING,
-            ).first()
-            if invite:
-                try:
-                    invite.accept(user)
-                except ValueError:
-                    # accept() re-reads the invite under its lock. Only one
-                    # still pending has expired; a cancel or another accept
-                    # committed meanwhile keeps its status and grants nothing.
-                    if invite.status == InviteStatus.PENDING:
-                        invite.status = InviteStatus.EXPIRED
-                        invite.save(update_fields=["status"])
-                        _activate_memberships(user)
-            else:
-                _activate_memberships(user)
+            # Only a pending invite inside its validity window is accepted. An
+            # expired one activates and creates no membership and issues no
+            # tokens: it gets the invalid link answer. The invite is the
+            # offer bound to this account, found above.
+            if invite.is_expired:
+                return _gm.bad_request("Invitation link is invalid or has expired.")
 
-        # Set selected org so the auth layer picks it up on first request.
-        user.update_config(
-            selected_organization_id=str(org.id),
-            currentOrganizationId=str(org.id),
-        )
+            # Accept the invite before activating the account so accept() sees
+            # whether the account has ever been active before this link.
+            try:
+                invite.accept(user)
+            except ValueError:
+                # accept() re-reads the invite under its lock. One that expired,
+                # left Pending, or targets a removed membership grants nothing.
+                transaction.set_rollback(True)
+                return _gm.bad_request("Invitation link is invalid or has expired.")
 
-        # Generate JWT tokens (same pattern as CustomTokenObtainPairView).
-        AuthToken.objects.filter(
-            user=user, auth_type=AuthTokenType.REFRESH.value, is_active=True
-        ).update(is_active=False)
+            # accept() stored the invited workspace in config with its own
+            # UPDATE; re-read so the save below does not put the old config back.
+            # An account that is already active (the signed-in invitee) keeps
+            # its password; only a first activation sets it.
+            retired_refresh_ids: list = []
+            retired_access_ids: list = []
+            activated_password = False
+            user.refresh_from_db()
+            if not user.is_active:
+                invalidate_challenges(user)
+                user.password = make_password(new_password)
+                user.is_active = True
+                user.save()  # this consumes the token
+                activated_password = True
 
-        refresh_obj = AuthToken.objects.create(
-            user=user,
-            auth_type=AuthTokenType.REFRESH.value,
-            last_used_at=timezone.now(),
-            is_active=True,
-        )
-        refresh_encrypted = generate_encrypted_message(
-            {"user_id": str(user.id), "id": str(refresh_obj.id)}
-        )
-        cache.set(
-            f"refresh_token_{refresh_obj.id}",
-            {"token": refresh_encrypted, "user": user},
-            timeout=7 * 24 * 60 * 60,  # 7 days in seconds
-        )
+                retired_refresh_ids = list(
+                    AuthToken.objects.filter(
+                        user=user,
+                        is_active=True,
+                        auth_type=AuthTokenType.REFRESH.value,
+                    ).values_list("id", flat=True)
+                )
+                AuthToken.objects.filter(id__in=retired_refresh_ids).update(
+                    is_active=False
+                )
 
-        access_obj = AuthToken.objects.create(
-            user=user,
-            auth_type=AuthTokenType.ACCESS.value,
-            last_used_at=timezone.now(),
-            is_active=True,
-        )
-        access_encrypted = generate_encrypted_message(
-            {"user_id": str(user.id), "id": str(access_obj.id)}
-        )
-        cache.set(
-            f"access_token_{access_obj.id}",
-            {"token": access_encrypted, "user": user},
-            timeout=AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES * 60,
-        )
+                retired_access_ids = list(
+                    AuthToken.objects.filter(
+                        user=user,
+                        is_active=True,
+                        auth_type=AuthTokenType.ACCESS.value,
+                    ).values_list("id", flat=True)
+                )
+                AuthToken.objects.filter(id__in=retired_access_ids).update(
+                    is_active=False
+                )
+
+                from sockets.membership import revalidate_user_sockets
+
+                revalidate_user_sockets(user.pk)
+
+            user.update_config(
+                selected_organization_id=str(org.id),
+                currentOrganizationId=str(org.id),
+            )
+            tokens = issue_tokens(user, accept_invites=False)
+
+        if activated_password:
+            try:
+                for refresh_id in retired_refresh_ids:
+                    cache.delete(f"refresh_token_{refresh_id}")
+                for access_id in retired_access_ids:
+                    cache.delete(f"access_token_{access_id}")
+                invalidate_challenges(user)
+            except (OSError, RuntimeError):
+                logger.warning(
+                    "invite_password_set_cache_cleanup_failed",
+                    user_id=str(user.pk),
+                )
 
         # Determine if user has completed onboarding (role questionnaire).
         # Invited users who haven't set a role yet should be shown the
@@ -1272,8 +1792,7 @@ def accept_invitation_mail(request, uidb64, token):
 
         return Response(
             {
-                "access": access_encrypted,
-                "refresh": refresh_encrypted,
+                **tokens,
                 "org_name": org_name,
                 "message": f"Welcome to {org_name}!",
                 "is_first_login": not onboarding_completed,
@@ -1281,12 +1800,15 @@ def accept_invitation_mail(request, uidb64, token):
             status=status.HTTP_200_OK,
         )
 
-    except (binascii.Error, TypeError, UnicodeDecodeError, ValueError, ValidationError):
+    except (
+        binascii.Error,
+        TypeError,
+        UnicodeDecodeError,
+        ValueError,
+        ValidationError,
+        User.DoesNotExist,
+    ):
         return _gm.bad_request("Invitation link is invalid or has expired.")
-    except User.DoesNotExist:
-        return _gm.bad_request(
-            "An Error Occured! Please ask your Administrator to Resend Invitation Link"
-        )
     except Exception:
         logger.exception("Error processing invitation acceptance")
         return _gm.internal_server_error_response(
@@ -1303,7 +1825,7 @@ def accept_invitation_mail(request, uidb64, token):
     },
 )
 @api_view(["POST"])
-@permission_classes([IsAuthenticated, IsOrganizationAdmin])
+@permission_classes([IsAuthenticated, RefuseOrgApiKeyChanges, IsOrganizationAdmin])
 @validated_api_request(
     request_serializer=UserIdsRequestSerializer,
     responses={
@@ -1319,65 +1841,293 @@ def resend_invitation_emails(request):
 
     # Resolve the actor's current organization for scoping
     organization = getattr(request, "organization", None) or request.user.organization
+    from accounts.models.organization_invite import OrganizationInvite
+    from accounts.models.organization_membership import OrganizationMembership
 
     for user_id in user_ids:
         try:
-            # Org-scoping: only allow resending for users in the actor's organization
-            user = User.objects.select_related("organization").get(
-                pk=user_id, organization=organization
+            # Org-scoping: look up targets by membership or pending invite in
+            # the actor's organization rather than the legacy User.organization FK.
+            membership = (
+                OrganizationMembership.no_workspace_objects.select_related(
+                    "user", "organization"
+                )
+                .filter(
+                    user_id=user_id,
+                    organization=organization,
+                    deleted=False,
+                )
+                .order_by("-is_active", "-updated_at")
+                .first()
+            )
+            if membership is not None:
+                user = membership.user
+            else:
+                candidate = (
+                    User.objects.select_related("organization")
+                    .filter(pk=user_id)
+                    .first()
+                )
+                if (
+                    candidate is None
+                    or not OrganizationInvite.pending_for(candidate)
+                    .filter(organization=organization)
+                    .exists()
+                ):
+                    raise User.DoesNotExist
+                user = candidate
+
+            # Same rule as the per-member resend: only an account still
+            # waiting on a pending invite gets a link. A deactivated or active
+            # account, or one without a pending invitation, gets no email and
+            # the usual answer.
+            skip_event = invite_resend_skip_event(user, organization)
+            if skip_event:
+                logger.info(skip_event, user_id=user_id)
+                responses.append(
+                    {"user_id": user_id, "message": "Invitation email has been resent."}
+                )
+                continue
+
+            # Refresh the matching OrganizationInvite's expiry too, so this
+            # bulk path behaves the same as the other resend endpoints (#2437).
+            # An invite the caller may not resend is refused here, per user,
+            # before any email goes out.
+            pending_invite = refresh_pending_invite_expiration(
+                organization, user.email, actor=request.user, user=user
+            )
+            if pending_invite is None:
+                logger.info(
+                    "invite_email_skipped_no_pending_invite",
+                    user_id=user_id,
+                )
+                responses.append(
+                    {"user_id": user_id, "message": "Invitation email has been resent."}
+                )
+                continue
+
+            logger.info("invite_email_resending", user_id=user_id)
+
+            from accounts.utils import build_invite_accept_link
+
+            invite_link = build_invite_accept_link(user, offer=pending_invite)
+            uidb64, token = invite_link.rsplit("/", 2)[1:]
+
+            org_name = organization.display_name or organization.name
+            email_helper(
+                f"You are invited by {org_name} - Future AGI",
+                "member_invite.html",
+                {
+                    "email": user.email,
+                    "uid": str(uidb64),
+                    "token": token,
+                    "invite_link": invite_link,
+                    "app_url": settings.APP_URL,
+                    "ssl": ssl,
+                },
+                [user.email],
             )
 
-            if user and user.is_deactivated:
-                # A deactivated account gets no new link: it comes back only
-                # through Reactivate. The answer is the usual one.
-                logger.info("invite_email_skipped_deactivated_account", user_id=user_id)
-                responses.append(
-                    {"user_id": user_id, "message": "Invitation email has been resent."}
-                )
-            elif user:
-                logger.info(f"Resending invitation email to {user.email}")
+            if settings.DEBUG:
+                logger.info("invite_email_resent", user_id=user_id)
 
-                # Refresh the matching OrganizationInvite's expiry too, so
-                # this bulk path behaves the same as the other resend
-                # endpoints (#2437).
-                refresh_pending_invite_expiration(organization, user.email)
-
-                # Generate a token
-                token = default_token_generator.make_token(user)
-
-                # Generate uidb64
-                uidb64 = urlsafe_base64_encode(force_bytes(user.pk))
-
-                email_helper(
-                    f"You are invited by {user.organization.display_name if user.organization.display_name else user.organization.name} - Future AGI",
-                    "member_invite.html",
-                    {
-                        "email": user.email,
-                        "uid": str(uidb64),
-                        "token": token,
-                        "app_url": settings.APP_URL,
-                        "ssl": ssl,
-                    },
-                    [user.email],
-                )
-
-                if settings.DEBUG:
-                    logger.info(f"Invitation email resent to {user.email}")
-
-                responses.append(
-                    {"user_id": user_id, "message": "Invitation email has been resent."}
-                )
+            responses.append(
+                {"user_id": user_id, "message": "Invitation email has been resent."}
+            )
         except User.DoesNotExist:
             responses.append({"user_id": user_id, "error": "User does not exist."})
-        except Exception:
-            logger.exception(
-                "Failed to resend invitation email for user_id=%s", user_id
+        except InviteGrantRefused as refused:
+            responses.append({"user_id": user_id, "error": refused.message})
+        except Exception as e:  # noqa: BLE001 - per-user resend boundary
+            # Mail errors can repeat the address or the link, so log the
+            # failure class only, without the exception text or traceback.
+            logger.error(
+                "invite_email_resend_failed",
+                user_id=user_id,
+                error_type=type(e).__name__,
             )
             responses.append(
                 {"user_id": user_id, "error": "Failed to send invitation."}
             )
 
     return Response(responses, status=status.HTTP_200_OK)
+
+
+def _account_deletion_error(
+    actor: User,
+    target: User,
+    organization: Organization,
+    *,
+    check_dependents: bool = True,
+) -> str | None:
+    from django.db.models import Exists
+    from django.db.models.functions import Collate, Lower
+
+    from accounts.models.organization_invite import InviteStatus, OrganizationInvite
+    from accounts.models.organization_membership import OrganizationMembership
+
+    # The caller holds both account locks. Take invite locks before membership
+    # locks, in the same order as organization role changes.
+    pending = OrganizationInvite.objects.select_for_update().filter(
+        organization=organization,
+        status=InviteStatus.PENDING,
+    )
+    if target.email.isascii():
+        mailbox = target.email.lower()
+        siblings = (
+            User.objects.alias(mailbox=Lower(Collate("email", "C")))
+            .filter(mailbox=mailbox)
+            .exclude(pk=target.pk)
+        )
+        target_levels: list[int] = list(
+            pending.alias(mailbox=Lower(Collate("target_email", "C")))
+            .filter(
+                Q(accepted_by_id=target.pk)
+                | (
+                    Q(accepted_by__isnull=True)
+                    & (
+                        Q(target_email=target.email)
+                        | (Q(mailbox=mailbox) & ~Exists(siblings))
+                    )
+                )
+            )
+            .order_by("pk")
+            .values_list("level", flat=True)
+        )
+    else:
+        target_levels = list(
+            pending.filter(
+                Q(accepted_by_id=target.pk)
+                | Q(accepted_by__isnull=True, target_email=target.email)
+            )
+            .order_by("pk")
+            .values_list("level", flat=True)
+        )
+    # Rank and organization scope are decided from the same locked history,
+    # including rows that can be restored in place.
+    actor_membership = Q(user=actor, organization=organization, deleted=False)
+    rows = (
+        OrganizationMembership.all_objects.select_for_update()
+        .filter(actor_membership | Q(user=target))
+        .order_by("pk")
+    )
+    actor_level = 0
+    has_local_history = False
+    has_other_membership = False
+    for row in rows:
+        if row.user_id == actor.pk:
+            if row.is_active:
+                actor_level = row.level_or_legacy
+        elif row.organization_id == organization.pk:
+            has_local_history = True
+            if not row.deleted:
+                target_levels.append(row.level_or_legacy)
+        elif not row.deleted:
+            has_other_membership = True
+
+    if not has_local_history and target.organization_role:
+        legacy_level = Level.ORG_STRING_TO_LEVEL.get(target.organization_role)
+        if legacy_level is not None:
+            target_levels.append(legacy_level)
+
+    if (
+        actor_level < Level.ADMIN
+        or not target_levels
+        or min(target_levels) <= 0
+        or (actor_level < Level.OWNER and actor_level <= max(target_levels))
+    ):
+        return "You cannot delete a user at or above your own level."
+    if has_other_membership or (
+        check_dependents and _account_has_deletion_dependents(target)
+    ):
+        return "This account cannot be deleted from this organization."
+    return None
+
+
+def _account_has_deletion_dependents(target: User) -> bool:
+    from accounts.models.organization_membership import OrganizationMembership
+    from accounts.models.workspace import Workspace, WorkspaceMembership
+
+    # Check dependents on the same database that holds the target's row lock.
+    db = target._state.db
+    if User.objects.using(db).filter(invited_by=target).exclude(pk=target.pk).exists():
+        return True
+    if (
+        OrganizationMembership.all_objects.using(db)
+        .filter(invited_by=target)
+        .exclude(user=target)
+        .exists()
+    ):
+        return True
+    if Workspace._base_manager.using(db).filter(created_by=target).exists():
+        return True
+    return (
+        WorkspaceMembership._base_manager.using(db)
+        .filter(invited_by=target)
+        .exclude(user=target)
+        .exists()
+    )
+
+
+@transaction.atomic
+def _delete_organization_user(
+    actor_id: str, user_id: str, organization: Organization
+) -> tuple[str | None, list[dict[str, str]]]:
+    from accounts.services.gateway_key_refs import list_member_created_gateway_keys
+
+    try:
+        actor_uuid = uuid.UUID(str(actor_id))
+        target_uuid = uuid.UUID(str(user_id))
+    except (TypeError, ValueError):
+        return "User does not exist.", []
+    if actor_uuid == target_uuid:
+        return "Cannot delete your own account. Please try again.", []
+
+    # Acquire User row locks in ascending pk order so concurrent mutual deletes
+    # serialize without deadlocking: actor is only read (FOR NO KEY UPDATE),
+    # while target will be deleted (FOR UPDATE).
+    if actor_uuid < target_uuid:
+        actor = User.objects.select_for_update(no_key=True).filter(pk=actor_id).first()
+        target = (
+            User.objects.select_for_update()
+            .filter(pk=user_id, organization=organization)
+            .first()
+        )
+    else:
+        target = (
+            User.objects.select_for_update()
+            .filter(pk=user_id, organization=organization)
+            .first()
+        )
+        actor = User.objects.select_for_update(no_key=True).filter(pk=actor_id).first()
+
+    if actor is None or not actor.is_active:
+        return IsOrganizationAdmin.message, []
+    if target is None:
+        return "User does not exist.", []
+    error = _account_deletion_error(actor, target, organization)
+    if error:
+        return error, []
+
+    # Gateway keys are organization-owned and intentionally survive member
+    # deletion with AgentccAPIKey.user cleared via SET_NULL (not revoked on
+    # commit). Capture them before target.delete() so the response reports them.
+    created_gateway_keys = list_member_created_gateway_keys(organization, target.pk)
+
+    # Account deletion includes keys in every workspace, whether held directly
+    # by the user or minted on their authority.
+    keys = list(
+        OrgApiKey._base_manager.select_for_update()
+        .filter(Q(user=target) | Q(minted_by=target))
+        .order_by("pk")
+        .values_list("api_key", "secret_key")
+    )
+    clear_user_redis_cache(user_id)
+    target.delete()
+    for api_key, secret_key in keys:
+        revoke = partial(key_cache.publish_key_revocation, api_key, secret_key)
+        transaction.on_commit(revoke)
+    return None, created_gateway_keys
 
 
 @swagger_auto_schema(
@@ -1389,7 +2139,7 @@ def resend_invitation_emails(request):
     },
 )
 @api_view(["DELETE"])
-@permission_classes([IsAuthenticated, IsOrganizationAdmin])
+@permission_classes([IsAuthenticated, RefuseOrgApiKeyChanges, IsOrganizationAdmin])
 @validated_api_request(
     request_serializer=UserIdsRequestSerializer,
     responses={
@@ -1400,55 +2150,34 @@ def resend_invitation_emails(request):
     reject_unknown_fields=True,
 )
 def delete_users(request):
-    from accounts.models.organization_membership import OrganizationMembership
-    from tfc.constants.levels import Level
-    from tfc.permissions.utils import get_org_membership
-
     user_ids = [str(user_id) for user_id in request.validated_data.get("user_ids", [])]
-    responses = []
+    responses: list[dict[str, object]] = []
 
     # Validate that user is not trying to delete themselves
+    actor_id = str(request.user.pk)
     for user_id in user_ids:
-        if user_id == str(request.user.id):
+        if user_id == actor_id:
             return _gm.bad_request("Cannot delete your own account. Please try again.")
 
     organization = getattr(request, "organization", None) or request.user.organization
-    actor_membership = get_org_membership(request.user)
-    actor_level = actor_membership.level_or_legacy if actor_membership else 0
+    if organization is None:
+        return _gm.forbidden_response(IsOrganizationAdmin.message)
 
     for user_id in user_ids:
         try:
-            # Only allow deleting users from the same organization
-            user = User.objects.get(pk=user_id, organization=organization)
-
-            # Level check: actor must be strictly above target's level
-            # (Owners can delete other Owners)
-            try:
-                target_membership = OrganizationMembership.objects.get(
-                    user=user, organization=organization, is_active=True
-                )
-                target_level = target_membership.level_or_legacy
-            except OrganizationMembership.DoesNotExist:
-                target_level = 0  # no membership — actor can manage
-
-            if actor_level < Level.OWNER and actor_level <= target_level:
-                responses.append(
-                    {
-                        "user_id": user_id,
-                        "error": "You cannot delete a user at or above your own level.",
-                    }
-                )
-                continue
-
-            # Clear Redis cache for immediate logout before deleting user
-            clear_user_redis_cache(user_id)
-
-            user.delete()
-            responses.append(
-                {"user_id": user_id, "message": "User deleted successfully."}
+            error, created_gateway_keys = _delete_organization_user(
+                actor_id, user_id, organization
             )
-        except User.DoesNotExist:
-            responses.append({"user_id": user_id, "error": "User does not exist."})
+            if error:
+                responses.append({"user_id": user_id, "error": error})
+            else:
+                item: dict[str, object] = {
+                    "user_id": user_id,
+                    "message": "User deleted successfully.",
+                }
+                if created_gateway_keys:
+                    item["created_gateway_keys"] = created_gateway_keys
+                responses.append(item)
         except Exception:
             logger.exception("Failed to delete user_id=%s", user_id)
             responses.append({"user_id": user_id, "error": "Failed to delete user."})
@@ -1465,7 +2194,7 @@ def delete_users(request):
     },
 )
 @api_view(["POST"])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAuthenticated, RefuseOrgApiKeyChanges])
 @validated_api_request(
     request_serializer=UpdateUserSerializer,
     responses={
@@ -1476,70 +2205,81 @@ def delete_users(request):
     reject_unknown_fields=True,
 )
 def update_user(request):
+    from accounts.models.organization_membership import OrganizationMembership
+    from accounts.services.member_role_service import (
+        lock_member_role_rows,
+        locked_org_level,
+    )
+    from tfc.utils.error_codes import get_error_message
+    from tracer.services.derived_metrics.pg_response_hooks import (
+        cooperative_pg_response_writer,
+    )
+
     _gm = GeneralMethods()
     data = request.validated_data
+    current_org = getattr(request, "organization", None) or request.user.organization
 
     try:
         user = User.objects.get(
             pk=data["user_id"],
-            organization=getattr(request, "organization", None)
-            or request.user.organization,
+            organization=current_org,
         )
     except User.DoesNotExist:
         return _gm.bad_request("User does not exist.")
 
-    update_fields = []
-
-    if "name" in data:
-        # Issue 2 fix: only allow name change if actor is the target user
-        # or actor is Admin+ in the org.
-        actor_membership = get_org_membership(request.user)
-        actor_level = actor_membership.level_or_legacy if actor_membership else 0
-        if request.user.pk != user.pk and actor_level < Level.ADMIN:
-            return _gm.bad_request(
-                "You can only change your own name, or you must be an admin."
-            )
-        user.name = data["name"]
-        update_fields.append("name")
-
-    if "organization_role" in data:
-        # Check if the REQUEST USER is an owner in the current org
-        current_org = (
-            getattr(request, "organization", None) or request.user.organization
+    # Enter cooperative_pg_response_writer() before taking row locks so
+    # User.save() never acquires the revision writer while holding DB locks.
+    with cooperative_pg_response_writer(), transaction.atomic():
+        locked = lock_member_role_rows(
+            organization=current_org,
+            actor_id=request.user.pk,
+            target_user_id=user.pk,
+            lock_invites=False,
+            lock_seats=False,
+            include_owner_rows="organization_role" in data,
         )
-        _membership = None
-        if current_org:
-            from accounts.models.organization_membership import OrganizationMembership
+        if not locked.active_by_id.get(request.user.pk):
+            return _gm.forbidden_response(get_error_message("UNAUTHORIZED_ACCESS"))
 
-            _membership = OrganizationMembership.no_workspace_objects.filter(
-                user=request.user, organization=current_org, is_active=True
-            ).first()
-        _org_role = _membership.role if _membership else request.user.organization_role
-        if _org_role != OrganizationRoles.OWNER:
-            return _gm.bad_request("Only owners can change roles in organization")
+        actor_level = locked_org_level(
+            request.user, current_org, locked.org_memberships
+        )
+        if actor_level <= 0:
+            return _gm.forbidden_response(get_error_message("UNAUTHORIZED_ACCESS"))
 
-        # ``user`` is looked up in this organization above, so
-        # User.organization_role here describes this organization.
-        user.organization_role = data["organization_role"]
-        update_fields.append("organization_role")
+        update_fields = []
 
-    with transaction.atomic():
-        # Prevent demoting the last owner, read from the database under the
-        # locks before anything is written (the role set on ``user`` above is
-        # not saved yet and is not what the check reads).
-        if (
-            "organization_role" in data
-            and data["organization_role"] != OrganizationRoles.OWNER
-            and is_last_active_owner(user, user.organization)
-        ):
-            return _gm.bad_request("Cannot demote the last owner.")
+        if "name" in data:
+            # Only allow name change if actor is the target user or actor is Admin+ in the org.
+            if request.user.pk != user.pk and actor_level < Level.ADMIN:
+                return _gm.bad_request(
+                    "You can only change your own name, or you must be an admin."
+                )
+            user.name = data["name"]
+            update_fields.append("name")
+
+        if "organization_role" in data:
+            if actor_level < Level.OWNER:
+                return _gm.bad_request("Only owners can change roles in organization")
+
+            # Prevent demoting the last owner, read from the database under the
+            # locks before anything is written.
+            if data[
+                "organization_role"
+            ] != OrganizationRoles.OWNER and is_last_active_owner(
+                user, user.organization
+            ):
+                return _gm.bad_request("Cannot demote the last owner.")
+
+            # ``user`` is looked up in this organization above, so
+            # User.organization_role here describes this organization.
+            user.organization_role = data["organization_role"]
+            update_fields.append("organization_role")
 
         if update_fields:
             user.save(update_fields=update_fields)
 
         if "organization_role" in data:
-            from accounts.models.organization_membership import OrganizationMembership
-
             # Organization-scope mapping, and the role moves with the level, so
             # a workspace role string never sets organization Admin here.
             new_level = Level.ORG_STRING_TO_LEVEL.get(data["organization_role"])

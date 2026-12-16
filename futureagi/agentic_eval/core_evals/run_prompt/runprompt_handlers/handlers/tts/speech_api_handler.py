@@ -75,12 +75,15 @@ class SpeechAPIHandler(BaseModelHandler):
         credential = audio_credential_kwargs(
             self.context.api_key, self.context.provider, self.context.model
         )
+        has_api_key = "api_key" in credential
         params = AudioProcessor.build_speech_params(
             model=self.context.model,
             input_text=input_text,
-            api_key=credential.pop("api_key"),
+            api_key=credential.pop("api_key", None),
             run_prompt_config=self.context.run_prompt_config,
         )
+        if not has_api_key:
+            params.pop("api_key", None)
         # A saved credential goes only to its own provider.
         params.update(credential)
         return params
@@ -184,7 +187,7 @@ class SpeechAPIHandler(BaseModelHandler):
                 metadata=value_info.get("metadata", {}),
             )
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - the failure becomes this run's response
             # Check if we should fallback to completion endpoint
             if self._should_fallback_to_completion(e):
                 self.logger.warning(
@@ -194,11 +197,17 @@ class SpeechAPIHandler(BaseModelHandler):
                 )
                 return self._fallback_to_completion_sync(start_time)
 
-            self.logger.exception(f"Speech API TTS execution failed: {str(e)}")
+            # The provider's error text can quote the credentials it rejected.
+            self.logger.error(
+                "Speech API TTS execution failed",
+                error_type=type(e).__name__,
+                status_code=getattr(e, "status_code", None),
+            )
             return self._build_handler_response(
                 response=None,
                 start_time=start_time,
                 failure=str(e),
+                error=e,
             )
 
     async def execute_async(self, streaming: bool = False) -> HandlerResponse:
@@ -264,7 +273,7 @@ class SpeechAPIHandler(BaseModelHandler):
                 metadata=value_info.get("metadata", {}),
             )
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - the failure becomes this run's response
             # Check if we should fallback to completion endpoint
             if self._should_fallback_to_completion(e):
                 self.logger.warning(
@@ -274,11 +283,17 @@ class SpeechAPIHandler(BaseModelHandler):
                 )
                 return await self._fallback_to_completion_async(start_time)
 
-            self.logger.exception(f"Speech API TTS async execution failed: {str(e)}")
+            # The provider's error text can quote the credentials it rejected.
+            self.logger.error(
+                "Speech API TTS async execution failed",
+                error_type=type(e).__name__,
+                status_code=getattr(e, "status_code", None),
+            )
             return self._build_handler_response(
                 response=None,
                 start_time=start_time,
                 failure=str(e),
+                error=e,
             )
 
     def _fallback_to_completion_sync(self, start_time: float) -> HandlerResponse:

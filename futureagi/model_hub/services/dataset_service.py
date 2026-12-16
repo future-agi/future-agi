@@ -537,16 +537,23 @@ def add_columns(*, dataset_id, columns_data, organization):
         new_columns = []
         for col_def in columns_data:
             source = col_def.get("source")
+            resolved_source = None
+            if isinstance(source, str) and source.strip():
+                s_lower = source.strip().lower()
+                s_upper = source.strip().upper()
+                for choice in SourceChoices:
+                    if (
+                        choice.value.lower() == s_lower
+                        or choice.name.upper() == s_upper
+                    ):
+                        resolved_source = choice.value
+                        break
             new_columns.append(
                 Column(
                     id=uuid.uuid4(),
                     name=col_def["name"],
                     data_type=col_def.get("data_type", "text"),
-                    source=(
-                        source
-                        if source and getattr(SourceChoices, source, None)
-                        else SourceChoices.OTHERS.value
-                    ),
+                    source=resolved_source or SourceChoices.OTHERS.value,
                     dataset=dataset,
                 )
             )
@@ -1430,9 +1437,12 @@ def create_dataset_from_file(
 
     # Upload to Minio
     file_obj.seek(0)
-    from model_hub.views.datasets.create.file_upload import upload_file_to_minio
+    from model_hub.views.datasets.create.file_upload import (
+        dataset_file_key,
+        upload_file_to_minio,
+    )
 
-    file_key = f"datasets/{organization.id}/{uuid.uuid4()}/{file_name}"
+    file_key = dataset_file_key(organization.id, file_name)
     file_url = upload_file_to_minio(file_obj, file_key, org_id=str(organization.id))
 
     # Create dataset

@@ -1,8 +1,8 @@
 """Managed AI activation client for self-hosted EE instances.
 
-Handles the activation exchange: sends instance_id + optional license
-proof to the FutureAGI activation service, receives a short-lived
-service token for managed AI calls (Turing, Falcon, Protect).
+Handles the activation exchange only when a license key is configured:
+sends instance_id + license proof to the FutureAGI activation service and
+receives a short-lived service token for managed AI (Turing, Falcon, Protect).
 
 Token lifecycle:
 - On first managed-service request: activate and cache token
@@ -22,11 +22,19 @@ from collections.abc import AsyncGenerator, Callable
 from contextlib import aclosing
 from dataclasses import dataclass, field
 from email.utils import parsedate_to_datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import structlog
 
-from ee.licensing.validator import hash_key
+try:
+    from agentic_eval.core.utils.paid_dispatch import mark_paid_dispatch
+except ImportError:
+
+    def mark_paid_dispatch() -> None:
+        return None
+
+
+from ee.licensing.validator import compute_activation_proof, hash_key
 
 if TYPE_CHECKING:
     import httpx
@@ -58,9 +66,12 @@ class ServiceToken:
     allowed_services: list[str]
     allowed_models: list[str]
     scope: str
+    # The licensed FA organization when the activation response names one.
+    organization_id: str | None = None
     activation_config: tuple[str, str] | None = field(
         default=None, repr=False, compare=False
     )
+    heartbeat_secret: str | None = field(default=None, repr=False, compare=False)
 
     @property
     def refresh_due(self) -> bool:
@@ -100,20 +111,70 @@ def get_activation_url() -> str:
     )
 
 
-def _activation_config() -> tuple[str, str]:
+def cached_service_token() -> ServiceToken | None:
+    """The live cached token, or None without one or a configured license key.
+
+    Never activates or sends: the token is refreshed by get_service_token's
+    callers, as before.
+    """
+    token = _cached_token
+    if token is None or token.is_expired:
+        return None
     license_key = _get_configured_license_key()
-    key_hash = hash_key(license_key) if license_key else ""
-    return get_activation_url(), key_hash
+    if not license_key or not license_key.strip():
+        return None
+    return token
+
+
+def licensed_organization_id() -> str | None:
+    """The licensed FA organization from the live cached token, or None.
+
+    None without a configured license key, a live cached token or an
+    organization claim. Never activates or sends.
+    """
+    token = cached_service_token()
+    return token.organization_id if token is not None else None
+
+
+def _valid_service_id(value) -> bool:
+    """The gateway's internal-service id shape (validServiceID): 1-128 ASCII
+    letters or digits, with - and _ allowed after the first character."""
+    if not isinstance(value, str) or not value or len(value) > 128:
+        return False
+    return all(
+        (char.isascii() and char.isalnum()) or (index > 0 and char in "-_")
+        for index, char in enumerate(value)
+    )
+
+
+def _organization_claim(data: dict) -> str | None:
+    """The activation response's organization_id; an invalid one is absent."""
+    value = data.get("organization_id")
+    if value is None:
+        return None
+    if isinstance(value, str) and _valid_service_id(value):
+        return value
+    # Never log the value itself.
+    logger.warning(
+        "activation_organization_id_invalid", value_type=type(value).__name__
+    )
+    return None
 
 
 def get_service_token() -> ServiceToken | None:
     global _cached_token
 
+    # Check before the cache: removing a key must also stop gateway access.
+    require_configured_license_key()
+
     with _lock:
         if (
             _cached_token
             and not _cached_token.refresh_due
-            and _cached_token.activation_config == _activation_config()
+            and (
+                _cached_token.activation_config is None
+                or _cached_token.activation_config == _activation_config()
+            )
         ):
             return _cached_token
 
@@ -124,10 +185,21 @@ def get_service_token() -> ServiceToken | None:
 def _unexpired_cached_token(config: tuple[str, str]) -> ServiceToken | None:
     if (
         _cached_token
-        and _cached_token.activation_config == config
+        and (
+            _cached_token.activation_config is None
+            or _cached_token.activation_config == config
+        )
         and not _cached_token.is_expired
     ):
         return _cached_token
+    return None
+
+
+def get_heartbeat_secret() -> bytes | None:
+    """Return the per-instance heartbeat secret from a live cached token, if any."""
+    token = cached_service_token()
+    if token is not None and token.heartbeat_secret:
+        return token.heartbeat_secret.encode("utf-8")
     return None
 
 
@@ -155,8 +227,11 @@ def _refusal_detail(response: httpx.Response) -> str:
 
 def _activate() -> ServiceToken | None:
     """Called under the token lock so only one caller retries an expired window."""
+    # Outside the broad transport exception handler so this typed denial is
+    # not converted to ACTIVATION_FAILED, and before any DB/instance lookup.
+    require_configured_license_key()
     config = _activation_config()
-    url, key_hash = config
+    url, _ = config
     previous = _failure_state.last
     if previous and previous.config != config:
         _failure_state.last = None
@@ -166,29 +241,52 @@ def _activate() -> ServiceToken | None:
         return _unexpired_cached_token(config)
 
     try:
-        import httpx
-
         from tfc.deployment_telemetry.config import get_version
         from tfc.deployment_telemetry.state import get_or_create_telemetry_state
 
         state = get_or_create_telemetry_state()
-        payload = {"instance_id": str(state.instance_id), "version": get_version()}
-        if key_hash:
-            payload["license_key_hash"] = key_hash
+        instance_id = str(state.instance_id)
+        version = get_version()
     except Exception as exc:  # noqa: BLE001 - best-effort: activation is retried later
         # No remote attempt: a worker may retry now with the same refusal history.
         _failure_state.lookup_detail = "Could not prepare license activation"
         logger.error("activation_preparation_failed", error_type=type(exc).__name__)
         return _unexpired_cached_token(config)
 
+    # The instance lookup can wait on a row lock; check again right before
+    # the POST so a key removed meanwhile sends nothing.
+    license_key = require_configured_license_key()
+    key_hash = hash_key(license_key)
+    config = (url, key_hash)
+    # The control plane refuses the stored hash as a credential: it takes the
+    # raw key over TLS, hashes it for the lookup, and checks a fresh proof.
+    ts = int(time.time())
+    payload = {
+        "instance_id": instance_id,
+        "version": version,
+        "license_key": license_key,
+        "activation_timestamp": ts,
+        "activation_proof": compute_activation_proof(license_key, instance_id, ts),
+    }
+
     retry_after = None
     status = None
     try:
-        response = httpx.post(url, json=payload, timeout=10.0)
+        post_fn: Callable[..., Any]
+        try:
+            from tracer.services.background_transport import httpx_post
+
+            post_fn = httpx_post
+        except ImportError:
+            import httpx
+
+            post_fn = httpx.post
+
+        response = post_fn(url, json=payload, timeout=10.0)
         status = response.status_code
         if status == 200:
             token = _parse_service_token(response.json(), config)
-            if token is not None or not key_hash:  # Includes keyless OSS check-in.
+            if token is not None:
                 _failure_state.last = None
                 _failure_state.lookup_detail = None
                 return token
@@ -221,6 +319,12 @@ def _parse_service_token(data: dict, config: tuple[str, str]) -> ServiceToken | 
     if not access_token:
         return None
 
+    raw_hb_secret = data.get("heartbeat_secret")
+    hb_secret = (
+        raw_hb_secret.strip()
+        if isinstance(raw_hb_secret, str) and raw_hb_secret.strip()
+        else None
+    )
     return ServiceToken(
         access_token=access_token,
         gateway_url=data.get("gateway_url", "https://gateway.futureagi.com"),
@@ -228,7 +332,9 @@ def _parse_service_token(data: dict, config: tuple[str, str]) -> ServiceToken | 
         allowed_services=data.get("allowed_services", []),
         allowed_models=data.get("allowed_models", []),
         scope=data.get("scope", "oss"),
+        organization_id=_organization_claim(data),
         activation_config=config,
+        heartbeat_secret=hb_secret,
     )
 
 
@@ -280,6 +386,33 @@ def _raise_for_managed_status(
         )
 
 
+def _raise_for_unmapped_status(response: httpx.Response) -> None:
+    """Raise for any other error status without the gateway URL in the message.
+
+    httpx names the request URL in its own message, and callers pass that text
+    on to users. The error keeps its type, request and response so retries and
+    diagnostics still read the status; the URL is logged here instead.
+    """
+    import httpx
+
+    try:
+        response.raise_for_status()
+    except httpx.HTTPStatusError as exc:
+        status_code = exc.response.status_code
+        logger.warning(
+            "managed_gateway_http_error",
+            status_code=status_code,
+            host=exc.request.url.host,
+            port=exc.request.url.port,
+            path=exc.request.url.path,
+        )
+        raise httpx.HTTPStatusError(
+            f"Managed AI gateway returned HTTP {status_code}",
+            request=exc.request,
+            response=exc.response,
+        ) from None
+
+
 def dispatch_managed_request(
     *,
     url: str,
@@ -287,6 +420,7 @@ def dispatch_managed_request(
     json_body: dict,
     timeout: float,
     on_unauthorized: Callable[[], None],
+    deadline_monotonic: float | None = None,
 ) -> dict:
     """POST to the managed gateway and map failures to typed errors.
 
@@ -299,15 +433,31 @@ def dispatch_managed_request(
     """
     import httpx
 
+    post_fn: Callable[..., Any]
     try:
-        response = httpx.post(
+        from tracer.services.background_transport import httpx_post
+
+        post_fn = httpx_post
+    except ImportError:
+        post_fn = httpx.post
+
+    headers = {
+        "Authorization": f"Bearer {api_key}",
+        "Content-Type": "application/json",
+    }
+    if deadline_monotonic is not None:
+        # Resolve the remaining budget after any service-token refresh.
+        timeout = min(timeout, deadline_monotonic - time.monotonic())
+        if timeout <= 0:
+            raise ManagedServiceError("GATEWAY_TIMEOUT", "Managed AI gateway timed out")
+        headers["x-agentcc-request-timeout"] = str(max(1, int(timeout * 1000)))
+    try:
+        mark_paid_dispatch()
+        response = post_fn(
             url,
             json=json_body,
             timeout=timeout,
-            headers={
-                "Authorization": f"Bearer {api_key}",
-                "Content-Type": "application/json",
-            },
+            headers=headers,
         )
     except httpx.TimeoutException as exc:
         raise ManagedServiceError(
@@ -318,12 +468,25 @@ def dispatch_managed_request(
             "GATEWAY_UNREACHABLE", "Cannot reach managed AI gateway"
         ) from exc
 
+    if deadline_monotonic is not None and response.status_code in (408, 504):
+        raise ManagedServiceError("GATEWAY_TIMEOUT", "Managed AI gateway timed out")
     _raise_for_managed_status(
         response.status_code,
         on_unauthorized,
         retry_after=response.headers.get("Retry-After"),
     )
-    return response.json()
+    data = response.json()
+    if isinstance(data, dict):
+        resp_headers = getattr(response, "headers", None)
+        cost_header = (
+            resp_headers.get("x-agentcc-cost") if resp_headers is not None else None
+        )
+        if cost_header is not None:
+            try:
+                data["_agentcc_cost"] = float(cost_header)
+            except (TypeError, ValueError):
+                logger.debug("invalid_agentcc_cost_header", value=str(cost_header))
+    return data
 
 
 async def dispatch_managed_stream(
@@ -342,7 +505,16 @@ async def dispatch_managed_stream(
         "x-agentcc-include-metadata": "true",
     }
     try:
-        async with httpx.AsyncClient(timeout=timeout) as client:
+        client_options_fn: Callable[[], dict[str, Any]]
+        try:
+            from tracer.services.background_transport import async_client_options
+
+            client_options_fn = async_client_options
+        except ImportError:
+            client_options_fn = dict
+
+        async with httpx.AsyncClient(timeout=timeout, **client_options_fn()) as client:
+            mark_paid_dispatch()
             async with client.stream(
                 "POST",
                 url,
@@ -354,7 +526,8 @@ async def dispatch_managed_stream(
                     on_unauthorized,
                     retry_after=response.headers.get("Retry-After"),
                 )
-                response.raise_for_status()
+                _raise_for_unmapped_status(response)
+                yielded_chunk = False
                 async for line in response.aiter_lines():
                     if not line.startswith("data:"):
                         continue
@@ -363,7 +536,21 @@ async def dispatch_managed_stream(
                         continue
                     if data == "[DONE]":
                         return
-                    yield json.loads(data)
+                    chunk = json.loads(data)
+                    if "error" in chunk:
+                        raise ManagedServiceError(
+                            "SERVICE_ERROR", "Managed AI reported a stream error"
+                        )
+                    yielded_chunk = True
+                    yield chunk
+                if yielded_chunk:
+                    raise ManagedServiceError(
+                        "INCOMPLETE_STREAM", "Managed AI stream ended before [DONE]"
+                    )
+    except (httpx.ReadError, httpx.RemoteProtocolError) as exc:
+        raise ManagedServiceError(
+            "INCOMPLETE_STREAM", "Managed AI stream was interrupted"
+        ) from exc
     except httpx.TimeoutException as exc:
         raise ManagedServiceError(
             "GATEWAY_TIMEOUT", "Managed AI gateway timed out"
@@ -393,6 +580,7 @@ def call_managed_service(
     *,
     json_body: dict,
     timeout: float = 30.0,
+    deadline_monotonic: float | None = None,
 ) -> dict:
     """Make an authenticated request to the FutureAGI managed gateway.
 
@@ -408,12 +596,16 @@ def call_managed_service(
             "TOKEN_EXPIRED", "Service token rejected — will refresh on next call"
         )
 
+    # Activation can take seconds; re-check right before the send so a key
+    # removed meanwhile stops the prompt, not just the next call.
+    require_configured_license_key()
     return dispatch_managed_request(
         url=token.gateway_url.rstrip("/") + path,
         api_key=token.access_token,
         json_body=json_body,
         timeout=timeout,
         on_unauthorized=_on_unauthorized,
+        deadline_monotonic=deadline_monotonic,
     )
 
 
@@ -431,6 +623,7 @@ async def stream_managed_service(
             "TOKEN_EXPIRED", "Service token rejected — will refresh on next call"
         )
 
+    require_configured_license_key()  # As in call_managed_service.
     async with aclosing(
         dispatch_managed_stream(
             url=token.gateway_url.rstrip("/") + path,
@@ -452,6 +645,29 @@ class ManagedServiceError(Exception):
         super().__init__(f"{code}: {detail}")
 
 
+def require_configured_license_key() -> str:
+    """Return the configured license key or raise NO_ENTERPRISE_LICENSE.
+
+    Self-hosted activation and managed-gateway paths call this before every
+    request, including after activation, for callers holding a previously
+    acquired token or gateway client, and (via an httpx request hook) before
+    each redirect hop of a self-hosted gateway client. Activation checks
+    again after its instance lookup, right before its POST. (The heartbeat
+    sender has its own keyless skip, also repeated right before its POST.)
+    """
+    license_key = _get_configured_license_key()
+    if not license_key or not license_key.strip():
+        # Debug, not info: a keyless install with managed features configured
+        # reaches this on every call.
+        logger.debug("managed_ai_skipped_no_license_key")
+        raise ManagedServiceError(
+            "NO_ENTERPRISE_LICENSE", "Managed AI requires an Enterprise license"
+        )
+    # Do not normalize a configured key: licensed activation hashes its exact
+    # bytes, and the heartbeat uses the same hash for authentication.
+    return license_key
+
+
 def _get_configured_license_key() -> str:
     try:
         from django.conf import settings
@@ -462,3 +678,9 @@ def _get_configured_license_key() -> str:
     except Exception:
         logger.debug("activation_client_django_settings_unavailable", exc_info=True)
     return os.getenv("EE_LICENSE_KEY", "")
+
+
+def _activation_config() -> tuple[str, str]:
+    license_key = _get_configured_license_key()
+    key_hash = hash_key(license_key) if license_key else ""
+    return get_activation_url(), key_hash

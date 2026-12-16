@@ -1,3 +1,4 @@
+/* eslint-env node */
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -120,12 +121,16 @@ Object.keys(swagger.paths || {})
   });
 
 const definitions = {};
+const danglingDefinitions = [];
 const pending = [...neededDefinitionNames].sort();
 while (pending.length) {
   const name = pending.shift();
   if (definitions[name]) continue;
   const definition = swagger.definitions?.[name];
-  if (!definition) continue;
+  if (!definition) {
+    danglingDefinitions.push(name);
+    continue;
+  }
   definitions[name] = definition;
 
   const before = neededDefinitionNames.size;
@@ -140,10 +145,16 @@ while (pending.length) {
   }
 }
 
+if (danglingDefinitions.length > 0) {
+  console.error(
+    `api_contracts/openapi/swagger.json contains ${danglingDefinitions.length} dangling #/definitions/ reference(s): ${danglingDefinitions.sort().join(", ")}`,
+  );
+  process.exit(1);
+}
+
 const contract = {
   generatedFrom: "api_contracts/openapi/swagger.json",
   swaggerVersion: swagger.swagger || swagger.openapi || null,
-  endpointCount: Object.keys(endpoints).length,
   endpoints,
   definitions,
 };

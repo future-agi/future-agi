@@ -1050,7 +1050,9 @@ def test_composite_child_hands_the_setting_to_run_eval_func(monkeypatch, evidenc
         raise RuntimeError("stop after the call")
 
     monkeypatch.setattr(
-        composite_execution, "resolve_child_binding", lambda *_args: ({}, None)
+        composite_execution,
+        "resolve_child_binding",
+        lambda *_args, **_kwargs: ({}, None),
     )
     monkeypatch.setattr("model_hub.views.utils.evals.run_eval_func", run_eval_func)
 

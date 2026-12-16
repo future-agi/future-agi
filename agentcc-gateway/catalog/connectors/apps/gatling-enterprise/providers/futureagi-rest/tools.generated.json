@@ -1,0 +1,649 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.gatling.io/reference/execute/cloud/user/api/",
+    "sha256": "bf5ac36f0a971a3b49df7bab168cb3d89d6f83c9eb6481f40ebd1f38a0aadbba"
+  },
+  "tools": [
+    {
+      "name": "list_gat_simulations",
+      "title": "List Gatling Enterprise gat simulations",
+      "description": "Retrieve a paginated list of gat simulations from Gatling Enterprise.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/public/v2/simulations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gat simulations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gatling.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gat_simulation",
+      "title": "Get Gatling Enterprise gat simulation",
+      "description": "Fetch full details for one Gatling Enterprise gat simulation by simulation_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/public/v2/simulations/{simulation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "simulation_id": {
+            "type": "string",
+            "description": "Gatling Enterprise gat simulation identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gatling.io",
+        "required": [
+          "simulation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_gat_simulation",
+      "title": "Create Gatling Enterprise gat simulation",
+      "description": "Create a new gat simulation record in Gatling Enterprise.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/public/v2/simulations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Simulation name"
+          },
+          "teamId": {
+            "type": "string",
+            "description": "Team UUID"
+          },
+          "className": {
+            "type": "string",
+            "description": "Simulation class name"
+          },
+          "pkgId": {
+            "type": "string",
+            "description": "Uploaded package UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gatling.io",
+        "required": [
+          "name",
+          "teamId",
+          "className",
+          "pkgId"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_gat_simulation",
+      "title": "Update Gatling Enterprise gat simulation",
+      "description": "Update fields on an existing Gatling Enterprise gat simulation.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/public/v2/simulations/{simulation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "simulation_id": {
+            "type": "string",
+            "description": "Gatling Enterprise gat simulation identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Simulation name"
+          },
+          "teamId": {
+            "type": "string",
+            "description": "Team UUID"
+          },
+          "className": {
+            "type": "string",
+            "description": "Simulation class name"
+          },
+          "pkgId": {
+            "type": "string",
+            "description": "Uploaded package UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gatling.io",
+        "required": [
+          "simulation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_gat_simulation",
+      "title": "Delete Gatling Enterprise gat simulation",
+      "description": "Permanently delete a gat simulation from Gatling Enterprise.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/public/v2/simulations/{simulation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "simulation_id": {
+            "type": "string",
+            "description": "Gatling Enterprise gat simulation identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gatling.io",
+        "required": [
+          "simulation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_gat_packages",
+      "title": "List Gatling Enterprise gat packages",
+      "description": "Retrieve a paginated list of gat packages from Gatling Enterprise.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/public/v2/packages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gat packages per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gatling.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gat_package",
+      "title": "Get Gatling Enterprise gat package",
+      "description": "Fetch full details for one Gatling Enterprise gat package by pkg_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/public/v2/packages/{pkg_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pkg_id": {
+            "type": "string",
+            "description": "Gatling Enterprise gat package identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gatling.io",
+        "required": [
+          "pkg_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_gat_package",
+      "title": "Create Gatling Enterprise gat package",
+      "description": "Create a new gat package record in Gatling Enterprise.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/public/v2/packages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Package name"
+          },
+          "teamId": {
+            "type": "string",
+            "description": "Team UUID"
+          },
+          "storageType": {
+            "type": "string",
+            "description": "AWS or GCP"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gatling.io",
+        "required": [
+          "name",
+          "teamId",
+          "storageType"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_gat_package",
+      "title": "Delete Gatling Enterprise gat package",
+      "description": "Permanently delete a gat package from Gatling Enterprise.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/public/v2/packages/{pkg_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pkg_id": {
+            "type": "string",
+            "description": "Gatling Enterprise gat package identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gatling.io",
+        "required": [
+          "pkg_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_gat_runs",
+      "title": "List Gatling Enterprise gat runs",
+      "description": "Retrieve a paginated list of gat runs from Gatling Enterprise.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/public/v2/runs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gat runs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gatling.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gat_run",
+      "title": "Get Gatling Enterprise gat run",
+      "description": "Fetch full details for one Gatling Enterprise gat run by run_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/public/v2/runs/{run_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "description": "Gatling Enterprise gat run identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gatling.io",
+        "required": [
+          "run_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_gat_pools",
+      "title": "List Gatling Enterprise gat pools",
+      "description": "Retrieve a paginated list of gat pools from Gatling Enterprise.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/public/v2/pools"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gat pools per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gatling.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gat_pool",
+      "title": "Get Gatling Enterprise gat pool",
+      "description": "Fetch full details for one Gatling Enterprise gat pool by pool_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/public/v2/pools/{pool_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pool_id": {
+            "type": "string",
+            "description": "Gatling Enterprise gat pool identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gatling.io",
+        "required": [
+          "pool_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_gat_pool",
+      "title": "Create Gatling Enterprise gat pool",
+      "description": "Create a new gat pool record in Gatling Enterprise.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/public/v2/pools"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Load injector pool name"
+          },
+          "cloudProvider": {
+            "type": "string",
+            "description": "aws, azure, or gcp"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gatling.io",
+        "required": [
+          "name",
+          "cloudProvider"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_gat_pool",
+      "title": "Delete Gatling Enterprise gat pool",
+      "description": "Permanently delete a gat pool from Gatling Enterprise.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/public/v2/pools/{pool_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pool_id": {
+            "type": "string",
+            "description": "Gatling Enterprise gat pool identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gatling.io",
+        "required": [
+          "pool_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "start_gat_simulation",
+      "title": "Start Gatling simulation run",
+      "description": "Launch a distributed Gatling Enterprise load-testing simulation.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/public/v2/simulations/start"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "simulation": {
+            "type": "string",
+            "description": "Simulation UUID"
+          },
+          "overrideSystemProperties": {
+            "type": "object",
+            "description": "Runtime system properties"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gatling.io",
+        "required": [
+          "simulation"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "abort_gat_run",
+      "title": "Abort Gatling simulation run",
+      "description": "Terminate a currently executing Gatling Enterprise load test.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/api/public/v2/runs/abort"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "run": {
+            "type": "string",
+            "description": "Run UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gatling.io",
+        "required": [
+          "run"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_gat_assertions",
+      "title": "Fetch Gatling SLA assertions",
+      "description": "Inspect SLA assertion pass/fail results for a completed Gatling run.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/public/v2/runs/{run_id}/assertions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "description": "Run UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gatling.io",
+        "required": [
+          "run_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

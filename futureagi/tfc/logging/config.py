@@ -13,7 +13,14 @@ from .processors import (
     add_otel_context_from_record,
     add_pid_and_tid,
     add_region_context,
+    drop_user_email,
     scrub_saml_event,
+)
+from .ws_privacy import (
+    WebSocketURLRedactFilter,
+    install_websocket_redaction,
+    scrub_ws_arguments,
+    scrub_ws_event,
 )
 
 
@@ -54,11 +61,14 @@ def get_processors():
         scrub_saml_event,
         add_pid_and_tid,  # Add process/thread IDs
         add_region_context,
+        scrub_ws_arguments,
         structlog.stdlib.PositionalArgumentsFormatter(),
         structlog.processors.StackInfoRenderer(),
         structlog.processors.format_exc_info,
         structlog.processors.UnicodeDecoder(),
+        scrub_ws_event,
         add_otel_context,  # FutureAGI addition: OpenTelemetry context
+        drop_user_email,
     ]
     embedded_worker = os.getenv("FI_EMBEDDED_TEMPORAL_WORKER", "").strip().lower()
     if embedded_worker in ("1", "true", "yes", "on"):
@@ -77,6 +87,7 @@ def get_renderer():
 
 def configure_structlog(cache_logger_on_first_use: bool = True):
     """Configure structlog with proper processors."""
+    install_websocket_redaction()
     structlog.configure(
         processors=get_processors()
         + [
@@ -98,6 +109,7 @@ def get_logging_config(base_dir: str) -> dict:
     Returns:
         Django LOGGING dict
     """
+    install_websocket_redaction()
     log_level = os.getenv("LOG_LEVEL", "INFO")
     # stdout, where every service's logs are collected. LOG_STREAM=stderr is for
     # a one-off manage.py command whose stdout is its output (./bin/dev manage).
@@ -127,11 +139,14 @@ def get_logging_config(base_dir: str) -> dict:
         scrub_saml_event,
         add_pid_and_tid,
         add_region_context,
+        scrub_ws_arguments,
         structlog.stdlib.PositionalArgumentsFormatter(),
         structlog.processors.StackInfoRenderer(),
         structlog.processors.format_exc_info,
         structlog.processors.UnicodeDecoder(),
+        scrub_ws_event,
         add_otel_context_from_record,  # Reads from LogRecord AND current span
+        drop_user_email,
     ]
 
     config = {
@@ -153,6 +168,7 @@ def get_logging_config(base_dir: str) -> dict:
                 "class": "logging.StreamHandler",
                 "formatter": "structured",
                 "stream": f"ext://sys.{log_stream}",
+                "filters": ["websocket_url_redact"],
             },
             "file": {
                 "class": "logging.handlers.RotatingFileHandler",
@@ -160,15 +176,17 @@ def get_logging_config(base_dir: str) -> dict:
                 "maxBytes": 1024 * 1024 * 10,  # 10MB
                 "backupCount": 10,
                 "formatter": "structured",
+                "filters": ["websocket_url_redact"],
             },
             "saml_console": {
                 "class": "logging.StreamHandler",
                 "formatter": "structured",
                 "stream": f"ext://sys.{log_stream}",
-                "filters": ["saml_dependency_redact"],
+                "filters": ["saml_dependency_redact", "websocket_url_redact"],
             },
         },
         "filters": {
+            "websocket_url_redact": {"()": WebSocketURLRedactFilter},
             "saml_dependency_redact": {
                 "()": "tfc.logging.processors.SamlDependencyRedactFilter",
             },
@@ -215,7 +233,14 @@ def get_logging_config(base_dir: str) -> dict:
             "httpx": {"level": "WARNING", "propagate": False},
             "httpcore": {"level": "WARNING", "propagate": False},
             "urllib3": {"level": "WARNING", "propagate": False},
-            "opentelemetry": {"level": "WARNING", "propagate": False},
+            # Its warnings and errors (e.g. a context it failed to detach) go
+            # to the structured console, not Python's plain last-resort
+            # stderr. No propagation, so a root log exporter cannot loop.
+            "opentelemetry": {
+                "handlers": ["console"],
+                "level": "WARNING",
+                "propagate": False,
+            },
             "openai": {"level": "WARNING", "propagate": False},
             "anthropic": {"level": "WARNING", "propagate": False},
             "LiteLLM": {"level": "WARNING", "propagate": False},
