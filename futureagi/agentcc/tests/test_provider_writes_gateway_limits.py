@@ -28,6 +28,7 @@ from agentcc.services.config_push import (
     OrgConfigRejected,
     OrgPayloadUnbuildable,
     _assemble_providers,
+    clear_last_bulk_sync,
     measure_org_payload,
     org_left_out_of_last_bulk,
     push_org_config,
@@ -44,7 +45,7 @@ UPDATE_CONFIG_URL = "/agentcc/gateways/default/update-config/"
 ORG_CONFIGS_URL = "/agentcc/org-configs/"
 ROUTING_URL = "/agentcc/routing-policies/"
 BULK_URL = "/agentcc/org-configs/bulk/"
-ADMIN_TOKEN = "agentcc-admin-synthetic"
+ADMIN_TOKEN = "0123456789abcdef0123456789abcdef"
 
 SAVED_URL = "https://api.provider.example/v1"
 SAVED_KEY = "sk-synthetic-saved-0001"
@@ -89,9 +90,9 @@ def dns(provider_dns):
 def no_bulk_record():
     # The record of the last bulk sync is kept in the cache, which outlives
     # one test.
-    remember_last_bulk_unbuilt([])
+    clear_last_bulk_sync()
     yield
-    remember_last_bulk_unbuilt([])
+    clear_last_bulk_sync()
 
 
 def _credential(org, credentials=None, **fields):
@@ -399,6 +400,7 @@ class TestNumbersTheGatewayCannotDecode:
         push.assert_not_called()
 
     @pytest.mark.parametrize("value", [2**63, -(2**63) - 1])
+    @pytest.mark.usefixtures("empty_metadata_properties")
     @patch("agentcc.services.config_push._load_routing_policies", return_value=[])
     @patch("agentcc.services.config_push._load_guardrail_policies", return_value=[])
     @patch("agentcc.services.config_push._assemble_providers", return_value={})
@@ -415,6 +417,7 @@ class TestNumbersTheGatewayCannotDecode:
         assert "rate_limiting.global_rpm" in str(rejected.value)
         assert str(value) not in str(rejected.value)
 
+    @pytest.mark.usefixtures("empty_metadata_properties")
     @patch("agentcc.services.config_push._load_routing_policies", return_value=[])
     @patch("agentcc.services.config_push._load_guardrail_policies", return_value=[])
     @patch("agentcc.services.config_push._assemble_providers", return_value={})
@@ -1132,6 +1135,32 @@ class TestMoveCheckFollowsTheGatewayUrl:
             # No base_url: the gateway may build it from the operator's entry,
             # in another format, and still applies the stated prefix.
             (_row(base_url="", api_format="cohere"), {"api_path_prefix": "/x"}),
+            # Blank api_format with a base_url: the gateway infers openai (or
+            # systemone for typesafe) and applies the prefix.
+            (_row(api_format=""), {"api_path_prefix": "/other"}),
+            (_row(api_format=""), {"api_path_prefix": ""}),
+            (
+                _row(api_format="", extra_config={"api_path_prefix": "/v2"}),
+                {},
+            ),
+            (
+                _row(
+                    provider_name="typesafe",
+                    base_url="https://openrouter.ai",
+                    api_format="",
+                ),
+                {"api_path_prefix": "/v1"},
+            ),
+            # Case-sensitive gateway inference defaults capitalized IDs to openai.
+            (
+                _row(provider_name="Anthropic", api_format=""),
+                {"api_path_prefix": "/other"},
+            ),
+            # Model listing falls back to openai when api_format is blank.
+            (
+                _row(provider_name="deepgram", api_format=""),
+                {"api_path_prefix": "/other"},
+            ),
         ],
     )
     def test_a_prefix_change_the_gateway_applies_is_a_move(self, row, sent):
@@ -1153,8 +1182,17 @@ class TestMoveCheckFollowsTheGatewayUrl:
             # the dialog.
             (_row(base_url=""), {"api_path_prefix": "/v1"}),
             (_row(base_url="", api_format="cohere"), {}),
+            (_row(api_format=""), {"api_path_prefix": "/v1"}),
             # A format that ignores the prefix, on its own base_url.
             (_row(api_format="anthropic"), {"api_path_prefix": "/x"}),
+            (
+                _row(provider_name="anthropic", api_format=""),
+                {"api_path_prefix": "/x"},
+            ),
+            (
+                _row(provider_name="cohere", api_format=""),
+                {"api_path_prefix": "/x"},
+            ),
         ],
     )
     def test_the_same_gateway_url_is_not_a_move(self, row, sent):
@@ -1193,6 +1231,75 @@ class TestMoveCheckFollowsTheGatewayUrl:
         cred.refresh_from_db()
         assert cred.extra_config == {}
 
+    def test_patch_asks_for_the_key_to_change_a_blank_format_prefix(
+        self, auth_client, organization
+    ):
+        cred = _credential(
+            organization,
+            provider_name="custom",
+            base_url=SAVED_URL,
+            api_format="",
+        )
+
+        with patch(PUSH, return_value=True) as push:
+            response = auth_client.patch(
+                f"{CREDENTIALS_URL}{cred.id}/",
+                {"extra_config": {"api_path_prefix": "/other"}},
+                format="json",
+            )
+
+        assert response.status_code == 400, response.json()
+        assert "Re-enter the API key" in response.json()["message"]
+        push.assert_not_called()
+        cred.refresh_from_db()
+        assert cred.extra_config == {}
+
+    def test_update_provider_asks_for_the_key_to_change_a_blank_format_prefix(
+        self, auth_client, organization
+    ):
+        cred = _credential(
+            organization,
+            provider_name="custom",
+            base_url=SAVED_URL,
+            api_format="",
+        )
+
+        with patch(GATEWAY_PUSH, return_value=True) as push:
+            rejected = _update(auth_client, api_format="", api_path_prefix="/other")
+            same_prefix = _update(auth_client, api_format="", api_path_prefix="/v1")
+
+        assert rejected.status_code == 400, rejected.json()
+        assert "Re-enter the API key" in rejected.json()["message"]
+        assert same_prefix.status_code == 200, same_prefix.json()
+        push.assert_called_once()
+        cred.refresh_from_db()
+        assert cred.extra_config == {"api_path_prefix": "/v1"}
+        assert cred.models_list == ["model-b"]
+
+    @pytest.mark.parametrize("provider_name", ["custom", "deepgram"])
+    def test_fetch_models_asks_for_the_key_to_change_a_blank_format_prefix(
+        self, auth_client, organization, provider_name
+    ):
+        _credential(
+            organization,
+            provider_name=provider_name,
+            base_url="https://api.provider.example",
+            api_format="",
+        )
+
+        with patch(
+            "agentcc.views.provider_credential.build_ssrf_safe_session"
+        ) as build_session:
+            response = auth_client.post(
+                "/agentcc/provider-credentials/fetch_models/",
+                {"provider_name": provider_name, "api_path_prefix": "/other"},
+                format="json",
+            )
+
+        assert response.status_code == 400, response.json()
+        assert "Re-enter the API key" in response.json()["message"]
+        build_session.assert_not_called()
+
 
 @pytest.mark.integration
 @pytest.mark.api
@@ -1215,6 +1322,7 @@ def test_patch_asks_for_the_key_for_a_query_mark_on_the_saved_url(
     assert cred.base_url == "https://api.provider.example"
 
 
+@pytest.mark.usefixtures("empty_metadata_properties")
 @patch("agentcc.services.config_push._load_routing_policies", return_value=[])
 @patch("agentcc.services.config_push._load_guardrail_policies", return_value=[])
 @patch("agentcc.services.config_push._assemble_providers", return_value={})

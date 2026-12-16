@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "zoho-bookings"
+version: "1.0.0"
+name: "Zoho Bookings"
+description: "Customer appointment scheduling platform for sales consultations and service bookings."
+vendor:
+  name: "Zoho"
+  domains:
+    - "zoho.com"
+    - "zohoapis.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "scheduling"
+  - "sales"
+  - "appointments"
+tags:
+  - "bookings"
+  - "zoho"
+  - "consultations"
+  - "crm"
+docsUrl: "https://www.zoho.com/bookings/help/api/v1/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.zoho.com/bookings/help/api/v1/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

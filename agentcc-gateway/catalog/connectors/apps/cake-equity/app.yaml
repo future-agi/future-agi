@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "cake-equity"
+version: "1.0.0"
+name: "Cake Equity"
+description: "Global startup equity platform automating cap tables, SAFEs, ESOP offers, and vesting."
+vendor:
+  name: "Cake Equity"
+  domains:
+    - "cakeequity.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "equity"
+  - "cap-table"
+  - "startups"
+tags:
+  - "cake-equity"
+  - "safes"
+  - "esop"
+  - "vesting"
+docsUrl: "https://docs.cakeequity.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.cakeequity.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

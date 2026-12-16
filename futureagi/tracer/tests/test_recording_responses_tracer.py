@@ -1055,10 +1055,19 @@ def scored_span_detail(auth_client, observe_project, monkeypatch):
                 "status": "errored",
             },
         ]
+        detail = TraceDetailRead(
+            project_id=str(observe_project.id),
+            spans=(row,),
+            eval_config_ids=(),
+            evals=tuple(evals),
+            annotations=(),
+            query_count=1,
+            elapsed_ms=1.0,
+        )
         monkeypatch.setattr(
             trace_detail_reads,
             "read_span_detail",
-            lambda **_: SimpleNamespace(spans=[row], evals=evals),
+            lambda **_: detail,
         )
         return auth_client.get(f"/tracer/observation-span/{row['id']}/")
 
@@ -1257,6 +1266,11 @@ def shared_trace(observe_project, organization, workspace, monkeypatch):
 
     monkeypatch.setattr(
         shared_link, "_get_shared_trace_project_id", lambda *_: str(observe_project.id)
+    )
+    # The evidence read of every stored row of the trace, run for each link,
+    # is stood in as naming nothing: the rows served decide.
+    monkeypatch.setattr(
+        shared_link, "_shared_trace_version_evidence", lambda *_: ((), False)
     )
     monkeypatch.setattr(CHSpanReader, "to_django_dict", staticmethod(lambda s: s))
 

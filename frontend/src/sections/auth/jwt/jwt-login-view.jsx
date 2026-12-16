@@ -12,7 +12,7 @@ import { paths } from "src/routes/paths";
 import { useRouter } from "src/routes/hooks";
 
 import { useAuthContext } from "src/auth/hooks";
-import { setSession, setRefreshToken } from "src/auth/context/jwt/utils";
+import { adoptRefreshCookie, setSession } from "src/auth/context/jwt/utils";
 
 import FormProvider from "src/components/hook-form";
 import { useSearchParams, useNavigate, useLocation } from "react-router-dom";
@@ -51,21 +51,25 @@ import { consumePasswordSuccessNotice } from "./password-success-notice";
 import { redirectHostForLog } from "./sso-redirect";
 import { isValidUtm } from "src/utils/utmUtils";
 import { safeInAppPath } from "src/utils/safeInAppPath";
+import { SS_KEY_USER_ID } from "src/utils/sessionKeys";
 import {
   useDeploymentMode,
   usePostLoginPath,
 } from "src/hooks/useDeploymentMode";
 import {
   CONTACT_US_URL,
+  GITHUB_WORK_EMAIL_HINT,
   MARKETPLACE_LINK_NOTICE,
   OAUTH_DENIAL,
   RETRYABLE_DENIALS,
+  WORK_ACCOUNT_SOCIAL_NOTICE,
   decodeReason,
   getOAuthDenial,
   lastSocialProvider,
   marketplaceSignInLink,
   marketplaceSignupStarted,
   rememberSocialProvider,
+  stripDenialParams,
 } from "./social-signup";
 import RecaptchaAlert from "./recaptcha-alert";
 
@@ -113,8 +117,18 @@ export default function JwtLoginView() {
 
   // Only apply OSS treatment on a confirmed "oss" response; a failed
   // deployment-info read falls back to the full login (social/SSO shown).
-  const { isOSS, isSuccess: modeConfirmed } = useDeploymentMode();
+  const {
+    isOSS,
+    isCloud,
+    accountExists,
+    publicSignupOpen,
+    oauthProviders = { google: true, github: true },
+    isSuccess: modeConfirmed,
+  } = useDeploymentMode();
   const showSocial = !(modeConfirmed && isOSS);
+  const requireWorkEmail = modeConfirmed && isCloud;
+  const selfHostedSignupClosed =
+    modeConfirmed && isOSS && accountExists && !publicSignupOpen;
 
   const [inviteFailed, setInviteFailed] = useState(false);
   // No reCAPTCHA token could be obtained for the last submit.
@@ -215,6 +229,18 @@ export default function JwtLoginView() {
     if (oauthDenial || isDenied === "true") {
       // Back from a denied Google, GitHub or SSO sign-in.
       clearPendingAuthMethod();
+      const provider = lastSocialProvider();
+      trackEvent(Events.authDeniedShown, {
+        reason_code: oauthDenial?.kind || "generic",
+        ...(provider ? { provider } : {}),
+      });
+      const cleanedSearch = stripDenialParams(window.location.search);
+      if (cleanedSearch !== window.location.search) {
+        navigate(
+          `${window.location.pathname}${cleanedSearch}${window.location.hash}`,
+          { replace: true },
+        );
+      }
     }
     if (oauthDenial) {
       setDenial(oauthDenial);
@@ -299,7 +325,11 @@ export default function JwtLoginView() {
         // User was removed from their org — redirect to org-removed page
         if (response.data.requires_org_setup) {
           setSession(response.data.access, null);
-          if (response.data.refresh) setRefreshToken(response.data.refresh);
+          // The API keeps the refresh token in its HttpOnly cookie.
+          if (!response.data.refresh) adoptRefreshCookie();
+          // This sign-in's account is read on the next page load; an id the
+          // tab kept from an earlier account must not name it until then.
+          sessionStorage.removeItem(SS_KEY_USER_ID);
           navigateAfterSignIn(paths.auth.jwt.org_removed);
           return;
         }
@@ -487,7 +517,7 @@ export default function JwtLoginView() {
     navigate(paths.auth.jwt.sso);
   };
 
-  const handleServiceProvider = async (provider) => {
+  const handleServiceProvider = async (provider, options) => {
     if (socialLoading) return;
     setSocialLoading(provider);
     persistReturnTo();
@@ -499,7 +529,7 @@ export default function JwtLoginView() {
       // withCredentials keeps the cookie that ties the provider's callback to
       // this browser.
       const response = await axiosInstance.get(
-        endpoints.auth.service(provider),
+        endpoints.auth.service(provider, undefined, options),
         { withCredentials: true },
       );
       // The URL's query carries the sign-in's state, so log the host only.
@@ -554,6 +584,12 @@ export default function JwtLoginView() {
     handleServiceProvider(retryProvider);
   };
 
+  const handleUseDifferentGoogleAccount = () => {
+    setDenial(null);
+    setErrorMsg("");
+    handleServiceProvider("google", { selectAccount: true });
+  };
+
   // The banner offers a next step only while it shows the refusal itself.
   const shownDenial =
     denial && errorMsg === denial.message ? denial.kind : null;
@@ -578,9 +614,12 @@ export default function JwtLoginView() {
 
   const noAccount = errorMsg === NO_ACCOUNT;
   const showPasskey = showSocial && browserSupportsWebAuthn();
-  // Google and GitHub go when a Marketplace refusal is held; the rest fill
-  // the row.
-  const providerCount = (showSocialSignIn ? 2 : 0) + 1 + (showPasskey ? 1 : 0);
+  const showGoogle = showSocialSignIn && oauthProviders.google;
+  const showGithub = showSocialSignIn && oauthProviders.github;
+  // Google and GitHub go when unconfigured or a Marketplace refusal is held;
+  // the remaining providers fill the row.
+  const providerCount =
+    (showGoogle ? 1 : 0) + (showGithub ? 1 : 0) + 1 + (showPasskey ? 1 : 0);
   const providerGrid =
     providerCount === 3
       ? "sg-grid3"
@@ -591,7 +630,7 @@ export default function JwtLoginView() {
   const renderProviders = showSocial && (
     <>
       <div className={providerGrid}>
-        {showSocialSignIn && (
+        {showGoogle && (
           <Provider
             icon={Ic.google(16)}
             label="Google"
@@ -602,7 +641,7 @@ export default function JwtLoginView() {
             onClick={() => handleServiceProvider("google")}
           />
         )}
-        {showSocialSignIn && (
+        {showGithub && (
           <Provider
             icon={Ic.github(16)}
             label="GitHub"
@@ -633,6 +672,9 @@ export default function JwtLoginView() {
           />
         )}
       </div>
+      {showSocialSignIn && requireWorkEmail && (
+        <p className="sg-foot">{WORK_ACCOUNT_SOCIAL_NOTICE}</p>
+      )}
       <Or />
     </>
   );
@@ -669,25 +711,40 @@ export default function JwtLoginView() {
             </span>
           )}
           {nextStep === OAUTH_DENIAL.workEmailRequired && (
-            <span className="sg-alert-line">
-              <LinkBtn to={paths.auth.jwt.register}>
-                Sign up with your work email
-              </LinkBtn>{" "}
-              or{" "}
-              <a
-                className="sg-link"
-                href={CONTACT_US_URL}
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                contact us
-              </a>
-              .
-            </span>
+            <>
+              {retryProvider === "github" && (
+                <span className="sg-alert-line">{GITHUB_WORK_EMAIL_HINT}</span>
+              )}
+              <span className="sg-alert-line">
+                <LinkBtn
+                  disabled={!!socialLoading || passkeyLoading}
+                  onClick={handleUseDifferentGoogleAccount}
+                >
+                  Use a different Google account
+                </LinkBtn>
+                ,{" "}
+                <LinkBtn to={paths.auth.jwt.register}>
+                  Sign up with your work email
+                </LinkBtn>{" "}
+                or{" "}
+                <a
+                  className="sg-link"
+                  href={CONTACT_US_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  contact us
+                </a>
+                .
+              </span>
+            </>
           )}
-          {nextStep === OAUTH_DENIAL.accountInactive && (
+          {(nextStep === OAUTH_DENIAL.accountInactive ||
+            nextStep === OAUTH_DENIAL.accountAmbiguous) && (
             <span className="sg-alert-line">
-              If you are the administrator,{" "}
+              {nextStep === OAUTH_DENIAL.accountInactive
+                ? "If you are the administrator, "
+                : "For help resolving this, "}
               <a
                 className="sg-link"
                 href={CONTACT_US_URL}
@@ -732,11 +789,15 @@ export default function JwtLoginView() {
         autoComplete="email"
         error={
           noAccount ? (
-            <>
-              No account found with this email. Please{" "}
-              <LinkBtn to={paths.auth.jwt.register + search}>sign up</LinkBtn>{" "}
-              to create one.
-            </>
+            selfHostedSignupClosed ? (
+              "No account found with this email. Ask your workspace admin for an invite."
+            ) : (
+              <>
+                No account found with this email. Please{" "}
+                <LinkBtn to={paths.auth.jwt.register + search}>sign up</LinkBtn>{" "}
+                to create one.
+              </>
+            )
           ) : undefined
         }
       />
@@ -765,14 +826,19 @@ export default function JwtLoginView() {
       <Button type="submit" busy={isSubmitting} busyLabel="Logging in">
         Log in
       </Button>
-      {!marketplaceRefusal && (
-        <p className="sg-foot">
-          New to Future AGI?{" "}
-          <LinkBtn to={paths.auth.jwt.register + search}>
-            Create an account
-          </LinkBtn>
-        </p>
-      )}
+      {!marketplaceRefusal &&
+        (selfHostedSignupClosed ? (
+          <p className="sg-foot">
+            Need an account? Ask your workspace admin for an invite.
+          </p>
+        ) : (
+          <p className="sg-foot">
+            New to Future AGI?{" "}
+            <LinkBtn to={paths.auth.jwt.register + search}>
+              Create an account
+            </LinkBtn>
+          </p>
+        ))}
     </>
   );
 

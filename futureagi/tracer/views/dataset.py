@@ -640,7 +640,13 @@ def create_new_columns(dataset, mapping_config):
             column = Column.objects.get(
                 name=new_col_name, dataset=dataset, deleted=False
             )
-            column_span_mapping.append({"column": column, "span_field": span_col_name})
+            column_span_mapping.append(
+                {
+                    "column": column,
+                    "span_field": span_col_name,
+                    "created_by_export": False,
+                }
+            )
         except Column.DoesNotExist:
             column = Column(
                 id=uuid.uuid4(),
@@ -662,6 +668,7 @@ def create_new_columns(dataset, mapping_config):
             {
                 "column": column,
                 "span_field": column_span_mapping_dict.get(column.name, None),
+                "created_by_export": True,
             }
         )
 
@@ -760,6 +767,11 @@ def create_new_cells(
             "column_id": str(item["column"].id),
             "column_name": item["column"].name,
             "span_field": item["span_field"],
+            **(
+                {"created_by_export": bool(item["created_by_export"])}
+                if "created_by_export" in item
+                else {}
+            ),
         }
         for item in column_span_mapping
     ]

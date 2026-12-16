@@ -1,0 +1,713 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.elabnext.com/api-documentation/",
+    "sha256": "5cc62adc7ea81b2b1241f26d137dd35a70b720086ea6417af4f25afbce946b44"
+  },
+  "tools": [
+    {
+      "name": "list_elab_samples",
+      "title": "List eLabNext elab samples",
+      "description": "Retrieve a paginated list of elab samples from eLabNext.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/samples"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum elab samples per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.elabjournal.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_elab_sample",
+      "title": "Get eLabNext elab sample",
+      "description": "Fetch full details for one eLabNext elab sample by sample_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/samples/{sample_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sample_id": {
+            "type": "string",
+            "description": "eLabNext elab sample identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.elabjournal.com",
+        "required": [
+          "sample_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_elab_samples",
+      "title": "Search eLabNext elab samples",
+      "description": "Search and filter eLabNext elab samples by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/samples/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for elab samples"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.elabjournal.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_elab_sample",
+      "title": "Create eLabNext elab sample",
+      "description": "Create a new elab sample record in eLabNext.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/samples"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Biosample identifier"
+          },
+          "sample_type_id": {
+            "type": "integer",
+            "description": "Sample category ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.elabjournal.com",
+        "required": [
+          "name",
+          "sample_type_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_elab_sample",
+      "title": "Update eLabNext elab sample",
+      "description": "Update fields on an existing eLabNext elab sample.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/samples/{sample_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sample_id": {
+            "type": "string",
+            "description": "eLabNext elab sample identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Biosample identifier"
+          },
+          "sample_type_id": {
+            "type": "integer",
+            "description": "Sample category ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.elabjournal.com",
+        "required": [
+          "sample_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_elab_sample",
+      "title": "Delete eLabNext elab sample",
+      "description": "Permanently delete a elab sample from eLabNext.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/samples/{sample_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sample_id": {
+            "type": "string",
+            "description": "eLabNext elab sample identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.elabjournal.com",
+        "required": [
+          "sample_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_storage_layers",
+      "title": "List eLabNext storage layers",
+      "description": "Retrieve a paginated list of storage layers from eLabNext.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/storageLayers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum storage layers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.elabjournal.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_storage_layer",
+      "title": "Get eLabNext storage layer",
+      "description": "Fetch full details for one eLabNext storage layer by layer_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/storageLayers/{layer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "layer_id": {
+            "type": "string",
+            "description": "eLabNext storage layer identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.elabjournal.com",
+        "required": [
+          "layer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_storage_layer",
+      "title": "Create eLabNext storage layer",
+      "description": "Create a new storage layer record in eLabNext.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/storageLayers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Freezer tower or shelf name"
+          },
+          "storage_id": {
+            "type": "integer",
+            "description": "Parent storage unit ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.elabjournal.com",
+        "required": [
+          "name",
+          "storage_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_storage_layer",
+      "title": "Update eLabNext storage layer",
+      "description": "Update fields on an existing eLabNext storage layer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/storageLayers/{layer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "layer_id": {
+            "type": "string",
+            "description": "eLabNext storage layer identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Freezer tower or shelf name"
+          },
+          "storage_id": {
+            "type": "integer",
+            "description": "Parent storage unit ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.elabjournal.com",
+        "required": [
+          "layer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sample_series",
+      "title": "List eLabNext sample series",
+      "description": "Retrieve a paginated list of sample series from eLabNext.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/sampleSeries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sample series per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.elabjournal.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sample_series_item",
+      "title": "Get eLabNext sample series item",
+      "description": "Fetch full details for one eLabNext sample series item by series_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/sampleSeries/{series_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "series_id": {
+            "type": "string",
+            "description": "eLabNext sample series item identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.elabjournal.com",
+        "required": [
+          "series_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sample_series_item",
+      "title": "Create eLabNext sample series item",
+      "description": "Create a new sample series item record in eLabNext.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/sampleSeries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Aliquot series batch name"
+          },
+          "quantity": {
+            "type": "integer",
+            "description": "Number of aliquots"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.elabjournal.com",
+        "required": [
+          "name",
+          "quantity"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sample_series_item",
+      "title": "Delete eLabNext sample series item",
+      "description": "Permanently delete a sample series item from eLabNext.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/sampleSeries/{series_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "series_id": {
+            "type": "string",
+            "description": "eLabNext sample series item identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.elabjournal.com",
+        "required": [
+          "series_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_elab_studies",
+      "title": "List eLabNext elab studies",
+      "description": "Retrieve a paginated list of elab studies from eLabNext.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/studies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum elab studies per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.elabjournal.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_elab_study",
+      "title": "Get eLabNext elab study",
+      "description": "Fetch full details for one eLabNext elab study by study_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/studies/{study_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "study_id": {
+            "type": "string",
+            "description": "eLabNext elab study identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.elabjournal.com",
+        "required": [
+          "study_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_elab_study",
+      "title": "Create eLabNext elab study",
+      "description": "Create a new elab study record in eLabNext.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/studies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Preclinical study title"
+          },
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.elabjournal.com",
+        "required": [
+          "name",
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_elab_study",
+      "title": "Update eLabNext elab study",
+      "description": "Update fields on an existing eLabNext elab study.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/studies/{study_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "study_id": {
+            "type": "string",
+            "description": "eLabNext elab study identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Preclinical study title"
+          },
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.elabjournal.com",
+        "required": [
+          "study_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "checkout_elab_sample",
+      "title": "Check out eLabNext sample",
+      "description": "Log custody checkout of a frozen vial from a monitored storage compartment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/samples/{sample_id}/checkout"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sample_id": {
+            "type": "string",
+            "description": "Sample ID"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Assay usage note"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.elabjournal.com",
+        "required": [
+          "sample_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "scan_elab_barcode",
+      "title": "Resolve eLabNext 2D barcode",
+      "description": "Look up sample metadata and storage lineage from a tube barcode string.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/samples/barcode/{barcode}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "barcode": {
+            "type": "string",
+            "description": "Scanned 2D DataMatrix tube barcode"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.elabjournal.com",
+        "required": [
+          "barcode"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

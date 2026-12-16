@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "health-gorilla"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/health-gorilla/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Health Gorilla API key"
+      help: "API credential from your Health Gorilla developer settings."
+      helpUrl: "https://developer.healthgorilla.com/docs"
+  verify:
+    tool: "list_diagnostic_orders"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developer.healthgorilla.com/docs"
+    format: "openapi-3"
+    sha256: "7a8e6c0de5b3a380dcb040559196617759d836f720b008e76280b2925f8d8de4"
+    licence: "Vendor API specification at healthgorilla.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developer.healthgorilla.com/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

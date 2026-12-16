@@ -167,8 +167,8 @@ class TestLogoutInvalidatesTokens:
         assert cache.get(f"refresh_token_{refresh_row.id}") is None
 
     def test_logout_without_refresh_keeps_legacy_behaviour(self, api_client, user):
-        """A client that sends no refresh token gets the old logout: only the
-        access token ends, and the refresh token still issues access."""
+        """OME-1716: Logout without a refresh token in the body still retires
+        the paired refresh token so the ended session cannot mint new access."""
         tokens = _login(api_client, user.email).json()
 
         logout_resp = api_client.post(
@@ -177,8 +177,10 @@ class TestLogoutInvalidatesTokens:
         assert logout_resp.status_code == status.HTTP_200_OK
 
         refresh_resp = _refresh(api_client, tokens["refresh"])
-        assert refresh_resp.status_code == status.HTTP_200_OK
-        assert "access" in refresh_resp.json()
+        assert refresh_resp.status_code == status.HTTP_400_BAD_REQUEST
+        refresh_row = AuthToken.objects.get(id=_token_id(tokens["refresh"]))
+        assert refresh_row.is_active is False
+        assert cache.get(f"refresh_token_{refresh_row.id}") is None
 
     def test_logout_ignores_refresh_of_another_user(self, api_client, user):
         """A refresh token of another account in the body is left alone."""
@@ -1110,6 +1112,7 @@ class TestLoginRateLimiting:
             assert resp.status_code == status.HTTP_400_BAD_REQUEST
             data = resp.json()
             result = data.get("result", data)
-            # Should contain error, remaining_attempts, and structured error_code
-            assert "error" in result or "remaining_attempts" in result
+            # Should contain error and structured error_code without remaining_attempts
+            assert "error" in result
+            assert "remaining_attempts" not in result
             assert result.get("error_code") == "LOGIN_INVALID_CREDENTIALS"
