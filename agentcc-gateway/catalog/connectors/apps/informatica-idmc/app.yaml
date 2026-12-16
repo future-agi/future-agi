@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "informatica-idmc"
+version: "1.0.0"
+name: "Informatica IDMC"
+description: "Enterprise cloud data integration, master data management, and data quality MCP."
+vendor:
+  name: "Informatica"
+  domains:
+    - "informatica.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "data-integration"
+  - "mdm"
+  - "data-governance"
+tags:
+  - "informatica"
+  - "idmc"
+  - "etl"
+  - "mdm"
+docsUrl: "https://docs.informatica.com"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.informatica.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

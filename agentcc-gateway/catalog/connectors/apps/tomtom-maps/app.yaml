@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "tomtom-maps"
+version: "1.0.0"
+name: "TomTom"
+description: "Access live traffic flow incidents, EV charger availability, and geofencing APIs from TomTom."
+vendor:
+  name: "TomTom"
+  domains:
+    - "tomtom.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "geospatial"
+  - "traffic"
+  - "ev-routing"
+tags:
+  - "tomtom"
+  - "ev-chargers"
+  - "traffic-flow"
+  - "geofencing"
+docsUrl: "https://developer.tomtom.com/documentation"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.tomtom.com/documentation"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

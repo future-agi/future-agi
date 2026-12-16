@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "swiftlane"
+version: "1.0.0"
+name: "Swiftlane"
+description: "Manage facial recognition door access, mobile unlock credentials, and intercoms in Swiftlane."
+vendor:
+  name: "Swiftlane"
+  domains:
+    - "swiftlane.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "physical-security"
+  - "biometric-access"
+  - "intercom"
+tags:
+  - "swiftlane"
+  - "face-unlock"
+  - "access-control"
+  - "pins"
+docsUrl: "https://docs.swiftlane.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.swiftlane.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

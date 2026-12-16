@@ -518,7 +518,11 @@ FILES = {"manifest.json": b"{}", "scenarios.json": b"[]"}
 
 
 @pytest.fixture
-def writer(monkeypatch):
+def writer(monkeypatch, db):
+    from accounts.models.organization import Organization
+
+    # The writer's sandbox slot is held for the owner's organization.
+    Organization.objects.get_or_create(id=ORG, defaults={"name": "Reading model org"})
     sandbox = _WriterSandbox()
     client = _WriterClient(sandbox)
     monkeypatch.setattr(

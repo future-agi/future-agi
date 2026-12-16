@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "aligned-rooms"
+version: "1.0.0"
+name: "Aligned"
+description: "Collaborative B2B buyer deal rooms organizing mutual action plans, proposals, and onboarding."
+vendor:
+  name: "Aligned"
+  domains:
+    - "alignedup.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "digital-sales-rooms"
+  - "closing"
+  - "sales"
+tags:
+  - "buyer-rooms"
+  - "maps"
+  - "deals"
+  - "enablement"
+docsUrl: "https://docs.alignedup.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.alignedup.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "triple-whale"
+version: "1.0.0"
+name: "Triple Whale"
+description: "E-commerce attribution, first-party pixel analytics, and Moby AI metrics."
+vendor:
+  name: "Triple Whale"
+  domains:
+    - "triplewhale.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "ecommerce-analytics"
+  - "marketing-attribution"
+  - "bi"
+tags:
+  - "triple-whale"
+  - "pixel"
+  - "attribution"
+  - "ltv"
+docsUrl: "https://developers.triplewhale.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.triplewhale.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

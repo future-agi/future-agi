@@ -35,10 +35,9 @@ func (b *KeyRevocationBroadcaster) Publish(ctx context.Context, keyID string) {
 	_ = b.PublishWithError(ctx, keyID)
 }
 
-// PublishWithError broadcasts a key revocation to all replicas and returns a
-// sanitized error when it could not be sent (the periodic sync stays the
-// fallback). A nil error means only that Redis accepted the message, not that
-// any replica received it.
+// PublishWithError preserves legacy ID-only notification and sanitized errors.
+// It never persists an ID: configuration slots can be reused. Production admin
+// revocation uses PublishCredentialWithError for durable credential delivery.
 func (b *KeyRevocationBroadcaster) PublishWithError(ctx context.Context, keyID string) error {
 	if b != nil && b.client != nil {
 		if err := b.client.Do(func(rdb redis.UniversalClient) error {

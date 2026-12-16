@@ -357,7 +357,10 @@ def test_admitted_parallelism_uses_clamped_e2b_capacity_for_voice_job(settings):
     assert _composition_width(payload)[0] == 4
 
 
-def test_author_additions_clamps_stored_runtime_to_e2b_template(settings, monkeypatch):
+@pytest.mark.django_db
+def test_author_additions_clamps_stored_runtime_to_e2b_template(
+    settings, monkeypatch, organization
+):
     from types import SimpleNamespace
     from unittest.mock import Mock
 
@@ -392,7 +395,7 @@ def test_author_additions_clamps_stored_runtime_to_e2b_template(settings, monkey
     monkeypatch.setattr(writer.gateway, "_alk_source_overlay", lambda: None)
     owner = SimpleNamespace(
         pk="legacy-8cpu",
-        organization_id="org-1",
+        organization_id=organization.id,
         payload={"runtime": {"cpu_units": 8, "memory_mb": 16384, "disk_gb": 20}},
     )
 

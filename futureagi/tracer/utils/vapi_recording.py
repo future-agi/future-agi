@@ -6,18 +6,21 @@ import gzip
 import io
 import json
 import logging
+import math
 import os
 import uuid
 from contextlib import nullcontext
 from datetime import datetime
 from datetime import timezone as dt_timezone
 from typing import Any, Iterable, Optional
+from urllib.parse import urlparse
 
 import httpx
-import requests
 import structlog
 
 from simulate.temporal.utils.async_storage import MAX_AUDIO_FILE_SIZE
+from tfc.utils.ssrf_guard import SsrfBlocked, safe_fetch
+from tfc.utils.ssrf_httpx import refuse_internal_name
 
 logger = structlog.get_logger(__name__)
 
@@ -51,6 +54,26 @@ _URL_TYPE_TO_ARTIFACT: dict[str, str] = {
 
 
 DEFAULT_TIMEOUT_SECONDS = 60.0
+VAPI_RETRY_AFTER_CAP_SECONDS = 300.0
+
+
+def _parse_retry_after_seconds(
+    response, *, cap_seconds: float = VAPI_RETRY_AFTER_CAP_SECONDS
+) -> float | None:
+    """Parse numeric ``Retry-After`` seconds from a 429 response, capped."""
+    headers = getattr(response, "headers", None)
+    if not headers:
+        return None
+    raw = headers.get("Retry-After")
+    if raw is None:
+        return None
+    try:
+        seconds = float(raw)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(seconds) or seconds < 0:
+        return None
+    return min(seconds, cap_seconds)
 
 
 class VapiAuthError(Exception):
@@ -63,6 +86,10 @@ class VapiArtifactNotReadyError(Exception):
 
 class VapiRateLimitError(Exception):
     """429 from Vapi."""
+
+    def __init__(self, message: str, *, retry_after: float | None = None):
+        super().__init__(message)
+        self.retry_after = retry_after
 
 
 class VapiRecordingService:
@@ -320,8 +347,10 @@ class VapiRecordingService:
                 f"Vapi returned 404 for {artifact_type} on {call_id}"
             )
         if status == 429:
+            retry_after = _parse_retry_after_seconds(response)
             raise VapiRateLimitError(
-                f"Vapi returned 429 for {artifact_type} on {call_id}"
+                f"Vapi returned 429 for {artifact_type} on {call_id}",
+                retry_after=retry_after,
             )
         response.raise_for_status()
 
@@ -574,16 +603,18 @@ class VapiRecordingService:
         timeout_seconds: float,
         verify_ssl: bool,
     ) -> Optional[bytes]:
+        del verify_ssl  # TLS certificate verification is always enforced.
         if call_id and api_key:
             try:
                 url = cls.build_artifact_url(call_id, VapiArtifactType.CALL_LOGS)
                 headers = {"Authorization": f"Bearer {api_key}"}
-                response = requests.get(
+                response = safe_fetch(
                     url,
+                    method="GET",
                     headers=headers,
                     timeout=timeout_seconds,
-                    verify=True,
-                    allow_redirects=True,
+                    max_bytes=MAX_AUDIO_FILE_SIZE,
+                    follow_redirects=True,
                 )
                 if response.status_code in (401, 403):
                     logger.warning(
@@ -593,7 +624,7 @@ class VapiRecordingService:
                     )
                 else:
                     response.raise_for_status()
-                    return response.content
+                    return bytes(response.content)
             except Exception:
                 logger.warning(
                     "vapi_call_logs_tier1_failed_falling_back",
@@ -603,19 +634,22 @@ class VapiRecordingService:
 
         if legacy_url:
             try:
-                response = requests.get(
+                refuse_internal_name(urlparse(legacy_url).hostname or "")
+                response = safe_fetch(
                     legacy_url,
+                    method="GET",
                     timeout=timeout_seconds,
-                    verify=verify_ssl,
-                    stream=True,
+                    max_bytes=MAX_AUDIO_FILE_SIZE,
+                    follow_redirects=True,
                 )
                 response.raise_for_status()
-                return response.content
+                return bytes(response.content)
+            except SsrfBlocked:
+                logger.warning("vapi_call_logs_tier2_blocked", call_id=call_id)
             except Exception:
                 logger.warning(
                     "vapi_call_logs_tier2_failed",
                     call_id=call_id,
-                    legacy_url=legacy_url,
                     exc_info=True,
                 )
         return None

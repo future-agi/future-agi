@@ -2325,15 +2325,15 @@ class TestUserRoleUpdateSetsLevel:
         )
         assert response.status_code == status.HTTP_200_OK
 
-        # Current cancel behaviour for an account active elsewhere: the org
-        # row is soft-deleted and the workspace rows are left in place,
-        # inactive. A separate change will tighten the cancel path; until
-        # then, the rows this endpoint wrote must not be active.
+        # For an account active elsewhere that is not a member here, cancel
+        # soft-deletes the org row and this organization's workspace rows,
+        # including the one this endpoint wrote. Its rows in the other
+        # organization are kept.
         assert not OrganizationMembership._base_manager.filter(
             user=target, organization=organization, deleted=False
         ).exists()
         remaining = _ws_membership(target, second_workspace)
-        assert remaining.deleted is False
+        assert remaining.deleted is True
         assert remaining.is_active is False
         assert not WorkspaceMembership._base_manager.filter(
             user=target, workspace__organization=organization, is_active=True
@@ -2698,8 +2698,16 @@ class TestDeleteUserAPIView:
 
         assert_unknown_field(response, "userId")
 
-    def test_delete_user_as_owner(self, auth_client, member_user):
-        """Owner can delete users."""
+    def test_delete_user_as_owner(self, auth_client, member_user, organization):
+        """Owner can remove a member from one workspace when another remains."""
+        from accounts.models.workspace import Workspace, WorkspaceMembership
+
+        second_ws = Workspace.objects.create(
+            name="Backup Workspace", organization=organization
+        )
+        WorkspaceMembership.no_workspace_objects.create(
+            user=member_user, workspace=second_ws, is_active=True
+        )
         response = auth_client.post(
             "/accounts/user/delete/",
             {"user_id": str(member_user.id)},
@@ -3428,13 +3436,31 @@ class TestManageTeamViewDelete:
         )
         assert response.status_code == status.HTTP_404_NOT_FOUND
 
-    def test_delete_from_specific_workspace(self, auth_client, member_user, workspace):
-        """Can remove member from specific workspace only."""
-        response = auth_client.delete(
-            f"/accounts/team/users/{member_user.id}/",
-            {"workspace_id": str(workspace.id)},
+    def test_delete_from_specific_workspace(
+        self, auth_client, member_user, workspace, organization
+    ):
+        """Can remove member from specific workspace only via query param."""
+        from accounts.models.workspace import Workspace, WorkspaceMembership
+
+        WorkspaceMembership.no_workspace_objects.get_or_create(
+            user=member_user,
+            workspace=workspace,
+            defaults={"is_active": True},
         )
-        assert response.status_code in [
-            status.HTTP_200_OK,
-            status.HTTP_400_BAD_REQUEST,  # If not in workspace
-        ]
+        second_ws = Workspace.objects.create(
+            name="Retained Workspace", organization=organization
+        )
+        WorkspaceMembership.no_workspace_objects.create(
+            user=member_user,
+            workspace=second_ws,
+            is_active=True,
+        )
+        response = auth_client.delete(
+            f"/accounts/team/users/{member_user.id}/?workspace_id={workspace.id}"
+        )
+        assert response.status_code == status.HTTP_200_OK
+        assert response.json()["result"]["removed_from"] == "workspace_only"
+        ws_membership = WorkspaceMembership.no_workspace_objects.get(
+            user=member_user, workspace=workspace
+        )
+        assert ws_membership.is_active is False

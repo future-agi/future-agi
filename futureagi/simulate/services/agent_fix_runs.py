@@ -31,9 +31,11 @@ from simulate.pydantic_schemas.agent_fix import (
     FixRequest,
     Surface,
     model_key,
+    variations_per_case_for,
 )
 from simulate.selectors.agent_fix import (
     FINISHED_RUN_STATES,
+    UNVERIFIED_SOURCE_MESSAGE,
     SplitHistory,
     active_fix_blocker,
     candidate_display_number,
@@ -59,8 +61,9 @@ from simulate.selectors.agent_fix import (
     recent_lost_models,
     resume_segment,
     retries_taking_the_retry,
-    scenario_results,
+    source_run_scan,
     source_run_usage,
+    suite_excused_sub_goals,
     variations_blocker,
     was_the_retry,
     with_spend,
@@ -99,9 +102,11 @@ from simulate.services.hosted_harness import (
     request_cancellation,
 )
 from simulate.services.hosted_harness_conversation import CHAT_CHECKPOINT_MAX_SCENARIOS
+from simulate.services.hosted_harness_gateway import HostedHarnessGateway
 from simulate.temporal.client import (
     cancel_agent_fix_workflow,
     cancel_hosted_harness_gateway_workflow,
+    signal_agent_fix_ended,
     start_agent_fix_workflow,
 )
 from simulate.utils.websocket_notifications import (
@@ -160,6 +165,37 @@ def all_held_back(cases: int) -> HostedHarnessError:
     )
 
 
+def _refuse_unverified_scenarios(
+    chosen: Sequence[str],
+    unverified_only: Collection[str],
+    *,
+    for_retry: bool = False,
+) -> None:
+    """Refuse chosen scenarios whose checks are all excused by the suite proof before
+    spending credits or baseline check-run sandboxes."""
+    if unverified_chosen := list(
+        dict.fromkeys(key for key in chosen if key in unverified_only)
+    ):
+        sample = ", ".join(unverified_chosen[:5])
+        extra = (
+            f" (+{len(unverified_chosen) - 5} more)"
+            if len(unverified_chosen) > 5
+            else ""
+        )
+        action = (
+            "Validate the suite's checks and start a new epoch from a fresh run."
+            if for_retry
+            else "Validate the suite's checks or exclude them before starting an epoch."
+        )
+        raise HostedHarnessError(
+            "fix_scenarios_unverified",
+            "All checks on these scenarios are unverified by the suite proof, so an"
+            f" epoch cannot grade them: {sample}{extra}. {action}",
+            status_code=422,
+            details={"scenario_keys": unverified_chosen},
+        )
+
+
 def launch_fix_run(
     source_run: HostedHarnessJob,
     *,
@@ -205,7 +241,8 @@ def launch_fix_run(
     base_version_id = kind.base_version_id(source_run)
     agent = agent_for_version(base_version_id) or agent_for_environment(environment)
     constraints = read_epoch_constraints(agent)
-    ran = {one.key: one for one in scenario_results(source_run)}
+    scan = source_run_scan(source_run, agent_version_id=base_version_id)
+    ran = {one.key: one for one in scan.scenarios}
     chosen = [*target_scenario_keys, *protected_scenario_keys]
     if readable is not None:
         # Treat unreadable keys identically to absent ones so a coding-agent
@@ -228,6 +265,7 @@ def launch_fix_run(
             f"a scenario to fix cannot also be protected: {', '.join(both)}",
             status_code=400,
         )
+    _refuse_unverified_scenarios(chosen, scan.all_excused_keys)
     # A protected case is the behavior to keep, so it must have been judged and held.
     if unproven := [key for key in protected_scenario_keys if not ran[key].passed]:
         raise HostedHarnessError(
@@ -288,26 +326,26 @@ def launch_fix_run(
     ):
         raise all_held_back(failing_cases)
     # Below the floor the fix first writes variations of each failing case.
-    variations = failing_cases < settings.AGENT_FIX_MIN_FAILING_CASES
-    if failing_cases < fewest_failing_cases():
+    floor = settings.AGENT_FIX_MIN_FAILING_CASES
+    variations = failing_cases < floor
+    if failing_cases < (fewest := fewest_failing_cases()):
         raise HostedHarnessError(
             "fix_targets_too_few",
-            f"an epoch needs at least {settings.AGENT_FIX_MIN_FAILING_CASES} failing cases "
-            f"to be proven; these have {failing_cases}, too few to reach it even with "
-            f"{VARIATIONS_PER_CASE} variations of each",
+            f"an epoch needs at least {floor} failing cases "
+            f"to be proven; these have {failing_cases}, and it starts from at least "
+            f"{fewest} failing cases",
             status_code=422,
         )
+    per_case = variations_per_case_for(failing_cases, floor)
     if variations:
         if blocked := variations_blocker(source_run):
             raise blocked
-        _require_variation_room(source_run, failing_cases)
+        _require_variation_room(source_run, failing_cases, per_case=per_case)
     if max_minutes is None:
         max_minutes = (
             constraints.max_minutes
             if constraints.max_minutes is not None
-            else default_max_minutes(
-                len(ran) + (VARIATIONS_PER_CASE * failing_cases if variations else 0)
-            )
+            else default_max_minutes(len(ran) + failing_cases * per_case)
         )
     usage = source_run_usage(source_run)
     seen = models_called(usage)
@@ -359,6 +397,7 @@ def launch_fix_run(
         max_minutes=max_minutes,
         evidence=evidence_origins(environment, target_scenario_keys),
         variations_pending=variations,
+        variations_per_case=per_case or VARIATIONS_PER_CASE,
         allowed_models=allowed,
         proposer_model=resolved_proposer,
         reply_latency_margin_pct=(
@@ -377,6 +416,9 @@ def launch_fix_run(
         measured_automatically=bool(usage) and measured_automatically(source_run),
         diagnosis_override=(diagnosis_override or "").strip() or None,
         rca_synthesis=(rca_synthesis or "").strip() or None,
+        excused_sub_goals=suite_excused_sub_goals(
+            source_run, base_agent_version_id=base_version_id, scan=scan
+        ),
     )
     # The engine's model calls bill AI credits. Each check run checks its call rail when it starts.
     require_agent_fix_usage(str(environment.organization_id))
@@ -397,7 +439,12 @@ def launch_fix_run(
     )
 
 
-def _require_variation_room(source_run: HostedHarnessJob, failing_cases: int) -> None:
+def _require_variation_room(
+    source_run: HostedHarnessJob,
+    failing_cases: int,
+    *,
+    per_case: int | None = None,
+) -> None:
     """Refuse variations that would not fit: the builder saves the environment's suite with
     them, the fix's suite holds the run's suite with them, and one run plays every failing
     case and its variations once."""
@@ -411,13 +458,23 @@ def _require_variation_room(source_run: HostedHarnessJob, failing_cases: int) ->
         HarnessSuiteMember.no_workspace_objects.filter(suite_version_id=one).count()
         for one in suites
     )
-    require_variation_room(largest, failing_cases)
+    require_variation_room(largest, failing_cases, per_case=per_case)
 
 
-def require_variation_room(largest: int, failing_cases: int) -> None:
+def require_variation_room(
+    largest: int, failing_cases: int, *, per_case: int | None = None
+) -> None:
     """Refuse variations of ``failing_cases`` that would not fit a suite of ``largest``
     scenarios, or one run of the cases and their variations."""
-    added = VARIATIONS_PER_CASE * failing_cases
+    resolved = (
+        per_case
+        if per_case is not None
+        else (
+            variations_per_case_for(failing_cases, settings.AGENT_FIX_MIN_FAILING_CASES)
+            or (VARIATIONS_PER_CASE if failing_cases > 0 else 0)
+        )
+    )
+    added = failing_cases * resolved
     if largest + added > CHAT_CHECKPOINT_MAX_SCENARIOS:
         raise HostedHarnessError(
             "scenario_limit_exceeded",
@@ -439,6 +496,14 @@ def _is_verify_change(fix_run: AgentFixRun) -> bool:
     return bool((getattr(fix_run, "request", None) or {}).get("verify_change"))
 
 
+def _source_gone(source_run: HostedHarnessJob | None) -> bool:
+    # Deleting a run is a soft delete, so the link stays; the epoch read hides it the same way.
+    if source_run is None or bool(getattr(source_run, "deleted", False)):
+        return True
+    execution = getattr(source_run, "test_execution", None)
+    return execution is not None and bool(getattr(execution, "deleted", False))
+
+
 def retry_fix_run(failed: AgentFixRun, *, user: Any) -> AgentFixRun:
     """Start a failed fix again: a new fix with its request, linked to it, so the check runs
     it finished are reused instead of paid for twice. Retry on a retry that never started
@@ -448,7 +513,7 @@ def retry_fix_run(failed: AgentFixRun, *, user: Any) -> AgentFixRun:
         raise _retry_refused(failed)
     original = failed.retried_from or failed
     source_run = original.source_run
-    if source_run is None:
+    if source_run is None or _source_gone(source_run):
         raise HostedHarnessError(
             "fix_source_deleted",
             "the run this epoch started from was deleted",
@@ -456,18 +521,63 @@ def retry_fix_run(failed: AgentFixRun, *, user: Any) -> AgentFixRun:
         )
     if blocked := launch_blocker(source_run, usage=False, defer_tree=True):
         raise blocked
+    original_request = FixRequest.model_validate(original.request)
+    retry_chosen = [
+        *original_request.target_scenario_keys,
+        *original_request.protected_scenario_keys,
+    ]
+    source_scan = source_run_scan(
+        source_run, agent_version_id=original.base_agent_version_id
+    )
+    all_excused = set(source_scan.all_excused_keys)
+    for var_key, parent_key in original_request.variation_parents.items():
+        if parent_key in all_excused:
+            all_excused.add(var_key)
+    _refuse_unverified_scenarios(retry_chosen, all_excused, for_retry=True)
+    current_excused = suite_excused_sub_goals(
+        source_run,
+        base_agent_version_id=original.base_agent_version_id,
+        scan=source_scan,
+    )
+    # A retry keeps the original frozen excused_sub_goals so reused check runs and new
+    # runs compare like for like. Refuse upfront if the live proof now excuses any check
+    # required by this epoch beyond the frozen set.
+    if original_request.excused_sub_goals is not None:
+        frozen = original_request.excused_sub_goals
+        has_new_excusal = any(
+            set(names) - set(frozen.get(key, ()))
+            for key, names in current_excused.items()
+        )
+    else:
+        required_targets = set(original_request.failing_sub_goals)
+        has_new_excusal = any(
+            set(
+                current_excused.get(
+                    original_request.variation_parents.get(key, key), ()
+                )
+            )
+            & required_targets
+            for key in original_request.target_scenario_keys
+        )
+    if has_new_excusal:
+        raise HostedHarnessError(
+            "fix_source_unverified_checks",
+            UNVERIFIED_SOURCE_MESSAGE,
+            status_code=422,
+        )
     require_agent_fix_usage(str(original.organization_id))
-    if (
-        FixRequest.model_validate(original.request).variations_pending
-        and original.suite_version_id is None
-    ):
+    if original_request.variations_pending and original.suite_version_id is None:
         # Imported here: the variations step imports this module.
         from simulate.services.agent_fix_variations import failing_targets
 
         # The retry asks the builder again, so the launch's checks for that hold again.
         if blocked := variations_blocker(source_run):
             raise blocked
-        _require_variation_room(source_run, len(failing_targets(original)))
+        _require_variation_room(
+            source_run,
+            len(failing_targets(original)),
+            per_case=original_request.variations_per_case,
+        )
         require_harness_authoring(str(original.organization_id))
     require_tree_within_limits(source_run)
     # The models the failed fix lost recently, with when: the retry's first launch starts
@@ -549,7 +659,7 @@ def continue_fix_run(
                 status_code=400,
             )
     source_run = original.source_run
-    if source_run is None or source_run.deleted:
+    if source_run is None or _source_gone(source_run):
         raise HostedHarnessError(
             "fix_source_deleted",
             "the run this epoch started from was deleted",
@@ -559,15 +669,17 @@ def continue_fix_run(
         raise blocked
     # Outside the transaction: checks org AI credits against billing at call time.
     require_agent_fix_usage(str(original.organization_id))
-    if (
-        FixRequest.model_validate(original.request).variations_pending
-        and original.suite_version_id is None
-    ):
+    original_request = FixRequest.model_validate(original.request)
+    if original_request.variations_pending and original.suite_version_id is None:
         from simulate.services.agent_fix_variations import failing_targets
 
         if blocked := variations_blocker(source_run):
             raise blocked
-        _require_variation_room(source_run, len(failing_targets(original)))
+        _require_variation_room(
+            source_run,
+            len(failing_targets(original)),
+            per_case=original_request.variations_per_case,
+        )
         require_harness_authoring(str(original.organization_id))
     require_tree_within_limits(source_run)
 
@@ -931,6 +1043,10 @@ def create_fix_run(
         seen_models=resolved_seen,
     )
     snapshot = deepcopy(request)
+    if parsed.excused_sub_goals is None and retried_from is None:
+        snapshot["excused_sub_goals"] = suite_excused_sub_goals(
+            source_run, base_agent_version_id=base_version_id
+        )
     is_continuation = parsed.continued_from_budget_usd is not None
     is_retry = retried_from is not None and not is_continuation
     requested_budget_usd = Decimal(str(parsed.budget_usd))
@@ -1109,6 +1225,8 @@ def close_fix_run(
     check runs are canceled, rejected candidates are set aside (never deleted), and the
     dataset rows its variations' runs added are removed. The cleanup runs on every call,
     so a close that failed halfway finishes on the next."""
+    should_signal_ended = False
+    closed_segment = 0
     with transaction.atomic():
         locked = AgentFixRun.no_workspace_objects.select_for_update().get(id=fix_run_id)
         if expected_segment is not None and resume_segment(locked) != expected_segment:
@@ -1138,17 +1256,44 @@ def close_fix_run(
             schedule_epoch_update(locked, event="state_changed")
             schedule_org_queue_changed(locked.organization_id)
             if not _is_verify_change(locked) and not is_recheck(locked):
+                should_signal_ended = True
+                closed_segment = resume_segment(locked)
                 transaction.on_commit(_promote_queued_after_close)
-    _cancel_open_check_runs(locked)
-    _set_aside_rejected(locked)
-    if locked.state not in AgentFixRun.PAUSE_STATES:
-        drop_variation_rows(locked)
-    # Imported here: the variations step imports this module.
-    from simulate.services.agent_fix_variations import stop_writing
+    try:
+        _cancel_open_check_runs(locked)
+        _set_aside_rejected(locked)
+        if locked.state not in AgentFixRun.PAUSE_STATES:
+            drop_variation_rows(locked)
+        # Imported here: the variations step imports this module.
+        from simulate.services.agent_fix_variations import stop_writing
 
-    stop_writing(locked)
-    notify_fix_run_completed(locked.id)
+        stop_writing(locked)
+        notify_fix_run_completed(locked.id)
+    finally:
+        if should_signal_ended:
+            transaction.on_commit(
+                partial(
+                    _signal_ended_after_close,
+                    locked.id,
+                    segment=closed_segment,
+                    state=str(state),
+                ),
+                robust=True,
+            )
     return locked
+
+
+def _signal_ended_after_close(fix_run_id: Any, *, segment: int, state: str) -> None:
+    try:
+        signal_agent_fix_ended(str(fix_run_id), segment=segment, state=state)
+    except Exception:  # noqa: BLE001 - wake signal is fail-open; fallback watch recovers
+        logger.warning(
+            "agent_fix_ended_signal_failed",
+            fix_run=str(fix_run_id),
+            segment=segment,
+            state=state,
+            exc_info=True,
+        )
 
 
 def _promote_queued_after_close() -> None:
@@ -1161,16 +1306,33 @@ def _promote_queued_after_close() -> None:
         logger.exception("agent_fix_close_promote_failed")
 
 
+def cancel_check_run_workflow(run_id: Any, *, reason: str = "fix_ended") -> None:
+    """Cancel a check run's workflow, falling back to direct gateway cancellation."""
+    try:
+        cancel_hosted_harness_gateway_workflow(str(run_id))
+    except Exception:  # noqa: BLE001 - fall back to direct gateway cancel below
+        logger.exception("agent_fix_check_run_cancel_failed", run=str(run_id))
+        try:
+            job = (
+                HostedHarnessJob.no_workspace_objects.filter(id=run_id)
+                .exclude(state__in=FINISHED_RUN_STATES)
+                .first()
+            )
+            if job is not None:
+                HostedHarnessGateway().cancel(job, reason=reason)
+        except Exception:  # noqa: BLE001 - best-effort cleanup for remaining runs
+            logger.exception(
+                "agent_fix_check_run_gateway_cancel_failed", run=str(run_id)
+            )
+
+
 def _cancel_open_check_runs(fix_run: AgentFixRun) -> None:
     open_runs = HostedHarnessJob.no_workspace_objects.filter(fix_run=fix_run).exclude(
         state__in=FINISHED_RUN_STATES
     )
     for run in open_runs:
         request_cancellation(run, "fix_ended")
-        try:
-            cancel_hosted_harness_gateway_workflow(str(run.id))
-        except Exception:  # noqa: BLE001 - the run's own deadline still ends it
-            logger.exception("agent_fix_check_run_cancel_failed", run=str(run.id))
+        cancel_check_run_workflow(run.id)
 
 
 def _set_aside_rejected(fix_run: AgentFixRun) -> None:

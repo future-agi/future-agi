@@ -57,6 +57,7 @@ from tracer.services.clickhouse.query_builders.filters import (
     resolve_annotation_label_output_type,
     resolve_boolean_meta_value,
     resolve_eval_filter_metadata,
+    thumbs_vote_sql_expr,
 )
 from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
     _validate_attribute_key,
@@ -2313,10 +2314,14 @@ class DashboardQueryBuilder:
             "true_rate": f"countIf({_is_pass}) / nullIf(count(), 0)",
         }
 
-        if aggregation in _EVAL_AGGREGATIONS:
+        if output_type in ("CHOICE", "CHOICES"):
+            agg_expr = (
+                "uniqExactIf(e.eval_output_str, e.eval_output_str != '')"
+                if aggregation == "count_distinct"
+                else "count()"
+            )
+        elif aggregation in _EVAL_AGGREGATIONS:
             agg_expr = _EVAL_AGGREGATIONS[aggregation]
-        elif output_type in ("CHOICE", "CHOICES"):
-            agg_expr = "count()"
         else:
             if output_type == "PASS_FAIL":
                 col_expr = _unified_score
@@ -2877,10 +2882,10 @@ class DashboardQueryBuilder:
             # Categorical: count rows (each row = one annotation)
             agg_expr = "count()"
         elif output_type == "thumbs_up_down":
-            # Stored as {"value": "up"|"down"} — percentage of "up".
-            # countIf already skips NULL/missing rows, but we still want
-            # the denominator to exclude rows where the key is absent.
-            col_expr = "JSONExtract(a.value, 'value', 'Nullable(String)')"
+            # Stored as {"value": "up"|"down"|true|false} or bare true|false —
+            # percentage of "up". Reuse the shared filter vote expression so
+            # JSON-boolean votes count the same way as dashboard/trace filters.
+            col_expr = thumbs_vote_sql_expr("a.value")
             agg_expr = (
                 f"countIf({col_expr} = 'up') * 100.0 / "
                 f"greatest(countIf({col_expr} IS NOT NULL), 1)"

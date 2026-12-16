@@ -1,0 +1,886 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://api-docs.yugabyte.com/docs/yugabyte-cloud/",
+    "sha256": "fba031244e36e95e20e87f2e27da5054cadd41bfba84d88d88a05d6b0f84437c"
+  },
+  "tools": [
+    {
+      "name": "list_yb_clusters",
+      "title": "List YugabyteDB Aeon yb clusters",
+      "description": "Retrieve a paginated list of yb clusters from YugabyteDB Aeon.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/public/v1/accounts/{account_id}/projects/{project_id}/clusters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Yugabyte account UUID"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum yb clusters per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.yugabyte.com",
+        "required": [
+          "account_id",
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_yb_cluster",
+      "title": "Get YugabyteDB Aeon yb cluster",
+      "description": "Fetch full details for one YugabyteDB Aeon yb cluster by cluster_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/public/v1/accounts/{account_id}/projects/{project_id}/clusters/{cluster_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Yugabyte account UUID"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "cluster_id": {
+            "type": "string",
+            "description": "YugabyteDB Aeon yb cluster identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.yugabyte.com",
+        "required": [
+          "account_id",
+          "project_id",
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_yb_cluster",
+      "title": "Create YugabyteDB Aeon yb cluster",
+      "description": "Create a new yb cluster record in YugabyteDB Aeon.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/public/v1/accounts/{account_id}/projects/{project_id}/clusters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Yugabyte account UUID"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Cluster name"
+          },
+          "cloud": {
+            "type": "string",
+            "description": "AWS, GCP, or AZURE"
+          },
+          "num_nodes": {
+            "type": "integer",
+            "description": "Cluster node count"
+          },
+          "fault_tolerance": {
+            "type": "string",
+            "description": "ZONE or REGION"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.yugabyte.com",
+        "required": [
+          "account_id",
+          "project_id",
+          "name",
+          "cloud",
+          "num_nodes"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_yb_cluster",
+      "title": "Update YugabyteDB Aeon yb cluster",
+      "description": "Update fields on an existing YugabyteDB Aeon yb cluster.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/public/v1/accounts/{account_id}/projects/{project_id}/clusters/{cluster_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Yugabyte account UUID"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "cluster_id": {
+            "type": "string",
+            "description": "YugabyteDB Aeon yb cluster identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Cluster name"
+          },
+          "cloud": {
+            "type": "string",
+            "description": "AWS, GCP, or AZURE"
+          },
+          "num_nodes": {
+            "type": "integer",
+            "description": "Cluster node count"
+          },
+          "fault_tolerance": {
+            "type": "string",
+            "description": "ZONE or REGION"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.yugabyte.com",
+        "required": [
+          "account_id",
+          "project_id",
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_yb_cluster",
+      "title": "Delete YugabyteDB Aeon yb cluster",
+      "description": "Permanently delete a yb cluster from YugabyteDB Aeon.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/public/v1/accounts/{account_id}/projects/{project_id}/clusters/{cluster_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Yugabyte account UUID"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "cluster_id": {
+            "type": "string",
+            "description": "YugabyteDB Aeon yb cluster identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.yugabyte.com",
+        "required": [
+          "account_id",
+          "project_id",
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_yb_allow_lists",
+      "title": "List YugabyteDB Aeon yb allow lists",
+      "description": "Retrieve a paginated list of yb allow lists from YugabyteDB Aeon.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/public/v1/accounts/{account_id}/projects/{project_id}/allow-lists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account UUID"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum yb allow lists per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.yugabyte.com",
+        "required": [
+          "account_id",
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_yb_allow_list",
+      "title": "Get YugabyteDB Aeon yb allow list",
+      "description": "Fetch full details for one YugabyteDB Aeon yb allow list by allow_list_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/public/v1/accounts/{account_id}/projects/{project_id}/allow-lists/{allow_list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account UUID"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "allow_list_id": {
+            "type": "string",
+            "description": "YugabyteDB Aeon yb allow list identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.yugabyte.com",
+        "required": [
+          "account_id",
+          "project_id",
+          "allow_list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_yb_allow_list",
+      "title": "Create YugabyteDB Aeon yb allow list",
+      "description": "Create a new yb allow list record in YugabyteDB Aeon.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/public/v1/accounts/{account_id}/projects/{project_id}/allow-lists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account UUID"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Allow list label"
+          },
+          "cidr_list": {
+            "type": "array",
+            "description": "Permitted CIDR ranges",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.yugabyte.com",
+        "required": [
+          "account_id",
+          "project_id",
+          "name",
+          "cidr_list"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_yb_allow_list",
+      "title": "Delete YugabyteDB Aeon yb allow list",
+      "description": "Permanently delete a yb allow list from YugabyteDB Aeon.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/public/v1/accounts/{account_id}/projects/{project_id}/allow-lists/{allow_list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account UUID"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "allow_list_id": {
+            "type": "string",
+            "description": "YugabyteDB Aeon yb allow list identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.yugabyte.com",
+        "required": [
+          "account_id",
+          "project_id",
+          "allow_list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_yb_backups",
+      "title": "List YugabyteDB Aeon yb backups",
+      "description": "Retrieve a paginated list of yb backups from YugabyteDB Aeon.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/public/v1/accounts/{account_id}/projects/{project_id}/backups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account UUID"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum yb backups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.yugabyte.com",
+        "required": [
+          "account_id",
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_yb_backup",
+      "title": "Get YugabyteDB Aeon yb backup",
+      "description": "Fetch full details for one YugabyteDB Aeon yb backup by backup_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/public/v1/accounts/{account_id}/projects/{project_id}/backups/{backup_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account UUID"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "backup_id": {
+            "type": "string",
+            "description": "YugabyteDB Aeon yb backup identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.yugabyte.com",
+        "required": [
+          "account_id",
+          "project_id",
+          "backup_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_yb_backup",
+      "title": "Create YugabyteDB Aeon yb backup",
+      "description": "Create a new yb backup record in YugabyteDB Aeon.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/public/v1/accounts/{account_id}/projects/{project_id}/backups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account UUID"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "cluster_id": {
+            "type": "string",
+            "description": "Source cluster UUID"
+          },
+          "retention_period_in_days": {
+            "type": "integer",
+            "description": "Retention days"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.yugabyte.com",
+        "required": [
+          "account_id",
+          "project_id",
+          "cluster_id",
+          "retention_period_in_days"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_yb_backup",
+      "title": "Delete YugabyteDB Aeon yb backup",
+      "description": "Permanently delete a yb backup from YugabyteDB Aeon.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/public/v1/accounts/{account_id}/projects/{project_id}/backups/{backup_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account UUID"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "backup_id": {
+            "type": "string",
+            "description": "YugabyteDB Aeon yb backup identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.yugabyte.com",
+        "required": [
+          "account_id",
+          "project_id",
+          "backup_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_yb_vpcs",
+      "title": "List YugabyteDB Aeon yb vpcs",
+      "description": "Retrieve a paginated list of yb vpcs from YugabyteDB Aeon.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/public/v1/accounts/{account_id}/projects/{project_id}/vpcs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account UUID"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum yb vpcs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.yugabyte.com",
+        "required": [
+          "account_id",
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_yb_vpc",
+      "title": "Get YugabyteDB Aeon yb vpc",
+      "description": "Fetch full details for one YugabyteDB Aeon yb vpc by vpc_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/public/v1/accounts/{account_id}/projects/{project_id}/vpcs/{vpc_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account UUID"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "vpc_id": {
+            "type": "string",
+            "description": "YugabyteDB Aeon yb vpc identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.yugabyte.com",
+        "required": [
+          "account_id",
+          "project_id",
+          "vpc_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_yb_vpc",
+      "title": "Create YugabyteDB Aeon yb vpc",
+      "description": "Create a new yb vpc record in YugabyteDB Aeon.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/public/v1/accounts/{account_id}/projects/{project_id}/vpcs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account UUID"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "VPC name"
+          },
+          "cloud": {
+            "type": "string",
+            "description": "Cloud provider"
+          },
+          "region_cidr_info": {
+            "type": "array",
+            "description": "Regional CIDR blocks",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.yugabyte.com",
+        "required": [
+          "account_id",
+          "project_id",
+          "name",
+          "cloud",
+          "region_cidr_info"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_yb_vpc",
+      "title": "Delete YugabyteDB Aeon yb vpc",
+      "description": "Permanently delete a yb vpc from YugabyteDB Aeon.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/public/v1/accounts/{account_id}/projects/{project_id}/vpcs/{vpc_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account UUID"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "vpc_id": {
+            "type": "string",
+            "description": "YugabyteDB Aeon yb vpc identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.yugabyte.com",
+        "required": [
+          "account_id",
+          "project_id",
+          "vpc_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "pause_yb_cluster",
+      "title": "Pause YugabyteDB cluster",
+      "description": "Suspend compute nodes on a YugabyteDB Aeon cluster.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/public/v1/accounts/{account_id}/projects/{project_id}/clusters/{cluster_id}/pause"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account UUID"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "cluster_id": {
+            "type": "string",
+            "description": "Cluster UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.yugabyte.com",
+        "required": [
+          "account_id",
+          "project_id",
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "resume_yb_cluster",
+      "title": "Resume YugabyteDB cluster",
+      "description": "Resume a paused YugabyteDB Aeon distributed SQL cluster.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/public/v1/accounts/{account_id}/projects/{project_id}/clusters/{cluster_id}/resume"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account UUID"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "cluster_id": {
+            "type": "string",
+            "description": "Cluster UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.yugabyte.com",
+        "required": [
+          "account_id",
+          "project_id",
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}
