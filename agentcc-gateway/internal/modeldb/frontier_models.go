@@ -815,6 +815,14 @@ func FrontierCatalog() []*ModelInfo {
 				info.DeprecationDate = existing.DeprecationDate
 			}
 		}
+		// The vendored table keys some vendors' models only under their
+		// provider prefix ("xai/grok-4"), so a retirement it records there
+		// must reach the catalog entry too.
+		if info.DeprecationDate == "" && spec.Provider != "" {
+			if qualified, ok := base[spec.Provider+"/"+spec.ID]; ok && qualified != nil && qualified.DeprecationDate != "" {
+				info.DeprecationDate = qualified.DeprecationDate
+			}
+		}
 		out = append(out, info)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })

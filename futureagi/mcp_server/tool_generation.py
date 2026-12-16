@@ -15,6 +15,7 @@ from typing import Any
 
 import yaml
 
+from mcp_server.constants import TOOL_GROUPS, validate_tool_group_consent
 from mcp_server.request_headers import ALLOWED_REQUEST_HEADERS
 
 HTTP_METHODS = {"get", "post", "put", "patch", "delete"}
@@ -511,6 +512,10 @@ def generate_tool_manifest(contract_path: Path, catalog_path: Path) -> dict[str,
             if entry["requires_api_key"]:
                 tool["requires_api_key"] = True
         generated_tools.append(tool)
+
+    consent_errors = validate_tool_group_consent(generated_tools, TOOL_GROUPS)
+    if consent_errors:
+        raise ToolGenerationError("; ".join(consent_errors))
 
     # A fingerprint of the tool NAMES, not of the whole contract. The manifest
     # used to carry a hash of all of swagger.json, so any two pull requests

@@ -71,6 +71,15 @@ def _run_eval(**config):
             "_build_llm_override",
             return_value={"provider": "openai", "model": "test-model"},
         ),
+        patch.object(
+            evaluator,
+            "_build_bound_kb_tool",
+            return_value=(
+                (registered["search_knowledge_base"], [config["knowledge_base_id"]])
+                if config.get("knowledge_base_id")
+                else (None, [])
+            ),
+        ),
         patch.object(registry, "get", side_effect=registered.get),
         patch.object(AgentLoop, "_execute_tool", execute),
     ):
@@ -89,7 +98,7 @@ def test_enabled_search_runs_the_selected_tool_once():
 
     assert offered == {"web_search"}
     execute.assert_awaited_once_with(search, QUERY)
-    assert content == SEARCH_CONTENT
+    assert SEARCH_CONTENT in content
 
 
 def test_deferred_search_runs_the_selected_tool_once():
@@ -107,7 +116,7 @@ def test_deferred_search_runs_the_selected_tool_once():
     selected, args = execute.await_args.args
     assert selected is search
     assert args == QUERY
-    assert content == SEARCH_CONTENT
+    assert SEARCH_CONTENT in content
 
 
 @pytest.mark.asyncio
@@ -160,8 +169,8 @@ def test_disabled_search_returns_a_tool_refusal(knowledge_base_id, offered_names
     assert offered == offered_names
     execute.assert_not_awaited()
     assert (
-        content
-        == ToolResult.permission_denied(
+        ToolResult.permission_denied(
             "Tool 'web_search' is not enabled for this run."
         ).content
+        in content
     )

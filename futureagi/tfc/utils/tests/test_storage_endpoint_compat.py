@@ -147,6 +147,179 @@ def test_dataset_upload_returns_object_url(
 
 
 @pytest.mark.parametrize(
+    "file_name",
+    ["forecast?.csv", "notes 2026 #1.csv", "50%2f.csv", "a\\b.csv", "..", "é.csv"],
+)
+def test_an_uploaded_dataset_file_is_read_back_from_its_url(
+    minio_storage, monkeypatch, file_name
+):
+    from model_hub.views.datasets.create import file_upload
+
+    payload: bytes = b"a,b\n1,2\n"
+    stored: dict[str, bytes] = {}
+    fetched: list[tuple[str, str]] = []
+
+    class Client:
+        def put_object(self, bucket_name, object_name, data, length, content_type):
+            stored[object_name] = data.read()
+
+        def fget_object(self, bucket_name, object_name, file_path):
+            fetched.append((bucket_name, object_name))
+            with open(file_path, "wb") as copy:
+                copy.write(stored[object_name])
+
+    client: Client = Client()
+    monkeypatch.setenv("MINIO_URL", "http://localhost:29005")
+    monkeypatch.setattr(file_upload, "UPLOAD_BUCKET_NAME", "uploads")
+    monkeypatch.setattr(file_upload, "get_storage_client", lambda: client)
+    monkeypatch.setattr(file_upload, "ensure_bucket", lambda *args: None)
+
+    key: str = file_upload.dataset_file_key("org-1", file_name)
+    url: str = file_upload.upload_file_to_minio(BytesIO(payload), key)
+    path: str = file_upload.download_file_from_minio(
+        url, file_name, organization_id="org-1"
+    )
+    try:
+        with open(path, "rb") as copy:
+            assert copy.read() == payload
+    finally:
+        os.remove(path)
+
+    assert fetched == [("uploads", key)]
+    assert list(stored) == [key]
+    assert key.startswith("datasets/org-1/")
+
+
+class _DatasetFiles:
+    """A stand-in storage client holding dataset files by key."""
+
+    def __init__(self, stored: dict[str, bytes]):
+        self.stored = stored
+        self.fetched: list[tuple[str, str]] = []
+
+    def fget_object(self, bucket_name, object_name, file_path):
+        self.fetched.append((bucket_name, object_name))
+        with open(file_path, "wb") as copy:
+            copy.write(self.stored[object_name])
+
+
+@pytest.mark.parametrize(
+    "file_name", ["forecast?.csv", "q?a?.csv", "?.csv", "notes#1?.csv", "é?.csv"]
+)
+def test_an_import_queued_by_an_earlier_release_reads_its_file(
+    minio_storage, monkeypatch, file_name
+):
+    """An earlier release kept the uploaded name in the key as it was and
+    queued the import with the URL get_object_url built for it."""
+    from model_hub.views.datasets.create import file_upload
+
+    payload: bytes = b"a,b\n1,2\n"
+    key: str = f"datasets/org-1/{uuid.uuid4()}/{file_name}"
+    client: _DatasetFiles = _DatasetFiles({key: payload})
+    monkeypatch.setenv("MINIO_URL", "http://localhost:29005")
+    monkeypatch.setattr(file_upload, "UPLOAD_BUCKET_NAME", "uploads")
+    monkeypatch.setattr(file_upload, "get_storage_client", lambda: client)
+    queued_url: str = minio_storage.get_object_url("uploads", key)
+    assert file_upload.extract_object_key(queued_url, "uploads") is None
+
+    path: str = file_upload.download_file_from_minio(
+        queued_url, file_name, organization_id="org-1"
+    )
+    try:
+        with open(path, "rb") as copy:
+            assert copy.read() == payload
+    finally:
+        os.remove(path)
+    assert client.fetched == [("uploads", key)]
+
+
+@pytest.mark.parametrize(
+    ("queued_url", "file_name"),
+    [
+        # Another host, and a bucket named later in the path.
+        ("http://files.example.test/uploads/datasets/org-1/u/a?.csv", "a?.csv"),
+        ("http://localhost:29005/other/uploads/datasets/org-1/u/a?.csv", "a?.csv"),
+        # A user name.
+        ("http://user@localhost:29005/uploads/datasets/org-1/u/a?.csv", "a?.csv"),
+        # A query string that is not part of the stored name.
+        ("http://localhost:29005/uploads/datasets/org-1/u/a.csv?x=1", "a.csv"),
+        ("http://localhost:29005/uploads/datasets/org-1/u/a.csv?x=1", "b?x=1"),
+        # A name with a separator or a dot segment, plain or encoded.
+        ("http://localhost:29005/uploads/datasets/org-1/u/../b?.csv", "../b?.csv"),
+        ("http://localhost:29005/uploads/datasets/org-1/u/a%2f?.csv", "a%2f?.csv"),
+        ("http://localhost:29005/uploads/datasets/org-1/%2e%2e/a?.csv", "a?.csv"),
+        ("http://localhost:29005/uploads/datasets/org-1/u/a\\?.csv", "a\\?.csv"),
+        # Another layout or namespace.
+        ("http://localhost:29005/uploads/datasets/org-1/a?.csv", "a?.csv"),
+        ("http://localhost:29005/uploads/datasets/org-1/u/v/a?.csv", "a?.csv"),
+        ("http://localhost:29005/uploads/tempcust/org-1/u/a?.csv", "a?.csv"),
+    ],
+)
+def test_a_queued_import_is_read_under_the_same_rules(
+    minio_storage, monkeypatch, queued_url, file_name
+):
+    # Only the name's "?" is read differently; nothing else of the URL is.
+    from model_hub.views.datasets.create import file_upload
+
+    client: _DatasetFiles = _DatasetFiles({})
+    monkeypatch.setenv("MINIO_URL", "http://localhost:29005")
+    monkeypatch.setattr(file_upload, "UPLOAD_BUCKET_NAME", "uploads")
+    monkeypatch.setattr(file_upload, "get_storage_client", lambda: client)
+
+    assert file_upload.queued_import_key(queued_url, file_name, "uploads") is None
+    with pytest.raises(ValueError, match="does not contain an object key"):
+        file_upload.download_file_from_minio(
+            queued_url, file_name, organization_id="org-1"
+        )
+    assert client.fetched == []
+
+
+@pytest.mark.parametrize("queued", [False, True])
+def test_a_dataset_file_is_read_only_for_its_own_organization(
+    minio_storage, monkeypatch, queued
+):
+    """The import reads its file only as a dataset file of the dataset's
+    organization, on the URL's own key and on a queued "?" name alike."""
+    from model_hub.views.datasets.create import file_upload
+
+    file_name: str = "forecast?.csv" if queued else "forecast.csv"
+    folder: str = f"datasets/org-1/{uuid.uuid4()}"
+    stored: dict[str, bytes] = {
+        f"{folder}/{file_name}": b"a,b\n1,2\n",
+        f"tempcust/org-1/{file_name}": b"a,b\n1,2\n",
+        f"datasets/org-1/{file_name}": b"a,b\n1,2\n",
+    }
+    client: _DatasetFiles = _DatasetFiles(stored)
+    monkeypatch.setenv("MINIO_URL", "http://localhost:29005")
+    monkeypatch.setattr(file_upload, "UPLOAD_BUCKET_NAME", "uploads")
+    monkeypatch.setattr(file_upload, "get_storage_client", lambda: client)
+    own_url: str = minio_storage.get_object_url("uploads", f"{folder}/{file_name}")
+    assert (file_upload.extract_object_key(own_url, "uploads") is None) is queued
+
+    # Another organization's dataset, no organization, and an id that is not
+    # one: nothing is read.
+    for organization_id in ("org-2", "ORG-1", "", None, 1):
+        with pytest.raises(ValueError, match="not available to this organization"):
+            file_upload.download_file_from_minio(
+                own_url, file_name, organization_id=organization_id
+            )
+    # Keys outside the dataset file layout are not read for any organization.
+    for key in (f"tempcust/org-1/{file_name}", f"datasets/org-1/{file_name}"):
+        url: str = minio_storage.get_object_url("uploads", key)
+        with pytest.raises(ValueError):
+            file_upload.download_file_from_minio(
+                url, file_name, organization_id="org-1"
+            )
+    assert client.fetched == []
+
+    path: str = file_upload.download_file_from_minio(
+        own_url, file_name, organization_id="org-1"
+    )
+    os.remove(path)
+    assert client.fetched == [("uploads", f"{folder}/{file_name}")]
+
+
+@pytest.mark.parametrize(
     ("public_url", "internal_url"),
     [
         ("http://localhost:29005", "http://minio:9000"),
