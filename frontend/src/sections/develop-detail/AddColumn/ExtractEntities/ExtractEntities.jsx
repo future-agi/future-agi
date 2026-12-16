@@ -1,4 +1,4 @@
-import { Box, IconButton, Typography } from "@mui/material";
+import { Box, Drawer, IconButton, Typography } from "@mui/material";
 import React, { useState, useEffect } from "react";
 import { useForm } from "react-hook-form";
 import Iconify from "src/components/iconify";
@@ -23,7 +23,7 @@ import { useDatasetColumnConfig } from "src/api/develop/develop-detail";
 import DynamicColumnSkeleton from "../DynamicColumnSkeleton";
 import { ShowComponent } from "../../../../components/show";
 import { rerunResultToast } from "../rerunResult";
-import SideDrawer from "src/components/side-drawer";
+import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
 
 const getDefaultValue = () => {
   return {
@@ -320,10 +320,12 @@ const ExtractEntities = ({ initialData, onFormSubmit }) => {
     select: (data) => data?.data?.result?.metadata,
   });
 
+  const covered = useDrawerCovered(openExtractEntities);
   return (
-    <SideDrawer
-      size="md"
+    <Drawer
+      anchor="right"
       open={openExtractEntities}
+      sx={coveredDrawerSx(covered)}
       onClose={onClose}
       variant="temporary"
       PaperProps={{
@@ -334,6 +336,8 @@ const ExtractEntities = ({ initialData, onFormSubmit }) => {
           height: "100vh",
           position: "fixed",
           zIndex: 2,
+          borderRadius: "8px",
+          backgroundColor: "background.paper",
         },
       }}
       ModalProps={{
@@ -355,7 +359,7 @@ const ExtractEntities = ({ initialData, onFormSubmit }) => {
           editId={editId}
         />
       </ShowComponent>
-    </SideDrawer>
+    </Drawer>
   );
 };
 

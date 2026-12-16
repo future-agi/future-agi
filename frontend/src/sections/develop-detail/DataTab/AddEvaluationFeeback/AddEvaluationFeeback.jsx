@@ -3,6 +3,7 @@ import {
   Box,
   Button,
   Checkbox,
+  Drawer,
   FormControl,
   FormControlLabel,
   FormHelperText,
@@ -36,7 +37,7 @@ import {
   serializeFeedbackValue,
   toArray,
 } from "./feedback_value";
-import SideDrawer from "src/components/side-drawer";
+import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
 
 // Subtle grey tint used behind the eval explanation / value panels.
 const PANEL_TINT_BG = "background.neutral";
@@ -85,16 +86,20 @@ const AddEvaluationFeeback = ({ module = "dataset", onRefreshGrid }) => {
     select: (d) => d.data?.result?.feedback?.[0],
   });
 
+  const covered = useDrawerCovered(Boolean(data));
   return (
-    <SideDrawer
-      size="md"
+    <Drawer
+      anchor="right"
       open={Boolean(data)}
+      sx={coveredDrawerSx(covered)}
       onClose={onClose}
       PaperProps={{
         sx: {
           height: "100vh",
           position: "fixed",
           zIndex: 9999,
+          borderRadius: "8px",
+          backgroundColor: "background.paper",
         },
       }}
       ModalProps={{
@@ -117,7 +122,7 @@ const AddEvaluationFeeback = ({ module = "dataset", onRefreshGrid }) => {
           isExperimentModule={isExperimentModule}
         />
       )}
-    </SideDrawer>
+    </Drawer>
   );
 };
 

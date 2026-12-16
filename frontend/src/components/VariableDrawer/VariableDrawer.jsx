@@ -798,6 +798,7 @@ const VariableDrawer = ({
       onClose={handleDrawerClose}
       PaperProps={{
         sx: {
+          width: "85vw",
           height: "100vh",
           position: "fixed",
           zIndex: 9999,

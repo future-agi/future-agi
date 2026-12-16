@@ -313,6 +313,7 @@ const EvaluationSelectionDialog = ({
         onClose={onClose}
         PaperProps={{
           sx: {
+            width: "auto",
             padding: 2,
             height: "100vh",
           },

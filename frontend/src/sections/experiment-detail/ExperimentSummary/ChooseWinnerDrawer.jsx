@@ -2,6 +2,7 @@ import { LoadingButton } from "@mui/lab";
 import {
   Box,
   Button,
+  Drawer,
   IconButton,
   Stack,
   Typography,
@@ -21,7 +22,7 @@ import ChooseWinnerSkeleton from "./ChooseWinnerSkeleton";
 import { trackEvent, Events } from "src/utils/Mixpanel";
 import { weightSliderMarks } from "src/sections/project/ChooseWinner/common";
 import { useExperimentDetail } from "src/api/develop/runs";
-import SideDrawer from "src/components/side-drawer";
+import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
 import { opsWeightsAvailable, weightsToSend } from "./chooseWinnerOps";
 
 // With no saved weights, the dataset's default evals (`Use in new
@@ -294,16 +295,21 @@ const ChooseWinnerDrawer = ({
     return formattedOldData;
   }, [data]);
 
+  const covered = useDrawerCovered(Boolean(open && oldData));
   return (
-    <SideDrawer
-      size="md"
+    <Drawer
+      anchor="right"
       open={Boolean(open && oldData)}
+      sx={coveredDrawerSx(covered)}
       onClose={onClose}
       PaperProps={{
         sx: {
           height: "100vh",
           position: "fixed",
           zIndex: 9999,
+          borderRadius: "8px",
+          backgroundColor: "background.paper",
+          minWidth: "640px",
         },
       }}
       ModalProps={{
@@ -327,7 +333,7 @@ const ChooseWinnerDrawer = ({
       ) : (
         <ChooseWinnerSkeleton />
       )}
-    </SideDrawer>
+    </Drawer>
   );
 };
 

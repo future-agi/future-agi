@@ -1,6 +1,7 @@
 import {
   Box,
   Button,
+  Drawer,
   IconButton,
   Typography,
   Select,
@@ -35,7 +36,7 @@ import { useConditionalNodeStore } from "../../states";
 import { useDevelopDetailContext } from "../../Context/DevelopDetailContext";
 import { useDatasetColumnConfig } from "src/api/develop/develop-detail";
 import PropTypes from "prop-types";
-import SideDrawer from "src/components/side-drawer";
+import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
 
 export const buildColumnTypeOptions = (executeCodeOffered) => [
   { label: "Run Prompt", value: "run_prompt" },
@@ -375,6 +376,7 @@ const ConditionalNodeChild = ({ editId }) => {
     }
   };
 
+  const covered = useDrawerCovered(Boolean(selectedFormType));
   const renderFormDrawer = () => {
     if (!selectedFormType) return null;
 
@@ -382,15 +384,19 @@ const ConditionalNodeChild = ({ editId }) => {
     if (!FormComponent) return null;
     const branchData = fields[selectedBranchIndex]?.branch_node_config?.config;
     return (
-      <SideDrawer
-        size="sm"
+      <Drawer
+        anchor="right"
         open={Boolean(selectedFormType)}
+        sx={coveredDrawerSx(covered)}
         onClose={handleCloseDirty}
         PaperProps={{
           sx: {
+            width: "480px",
             height: "100vh",
             position: "fixed",
             zIndex: 9999,
+            borderRadius: "8px",
+            backgroundColor: "divider",
           },
         }}
         ModalProps={{
@@ -408,7 +414,7 @@ const ConditionalNodeChild = ({ editId }) => {
           setConfirmationModalOpen={setConfirmationModalOpen}
           ref={formRef}
         />
-      </SideDrawer>
+      </Drawer>
     );
   };
 
@@ -809,10 +815,12 @@ const ConditionalNode = () => {
 
   const editId = openConditionalNode?.editId;
 
+  const coveredSecond = useDrawerCovered(openConditionalNode);
   return (
-    <SideDrawer
-      size="md"
+    <Drawer
+      anchor="right"
       open={openConditionalNode}
+      sx={coveredDrawerSx(coveredSecond)}
       onClose={onClose}
       variant="persistent"
       PaperProps={{
@@ -820,6 +828,8 @@ const ConditionalNode = () => {
           height: "100vh",
           position: "fixed",
           zIndex: 2,
+          borderRadius: "8px",
+          backgroundColor: "background.paper",
         },
       }}
       ModalProps={{
@@ -829,7 +839,7 @@ const ConditionalNode = () => {
       }}
     >
       <ConditionalNodeChild editId={editId} />
-    </SideDrawer>
+    </Drawer>
   );
 };
 

@@ -1,4 +1,4 @@
-import { Alert, Box, Button } from "@mui/material";
+import { Alert, Box, Button, Drawer } from "@mui/material";
 import PropTypes from "prop-types";
 import React, { useEffect, useState } from "react";
 import ExperimentDetailDrawerContent from "./ExperimentDetailDrawerContent";
@@ -8,7 +8,7 @@ import { useParams } from "react-router";
 import { enqueueSnackbar } from "notistack";
 import { readLegacyExperimentRow } from "./legacy_experiment_row_read";
 import { getInlineLoadErrorMessage } from "src/utils/errorUtils";
-import SideDrawer from "src/components/side-drawer";
+import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
 
 // const ExperimentDetailSection = ({ col, individualCols, row, columnConfigs, index, refreshGrid }) => {
 //   const evalsData = useMemo(() => {
@@ -829,17 +829,20 @@ const ExperimentDetailDrawer = ({
   const nextRowId = row?.index >= totalCount - 1;
   const prevRowId = row?.index <= 0;
 
+  const covered = useDrawerCovered(open);
   return (
-    <SideDrawer
-      size="lg"
+    <Drawer
+      anchor="right"
       open={open}
+      sx={coveredDrawerSx(covered)}
       onClose={onClose}
       PaperProps={{
         sx: {
-          width: "100vw",
           height: "100vh",
           position: "fixed",
           zIndex: 9999,
+          borderRadius: "8px",
+          backgroundColor: "background.paper",
           overflowX: "hidden",
         },
       }}
@@ -893,7 +896,7 @@ const ExperimentDetailDrawer = ({
         refreshGrid={refreshGrid}
         showDiffModeButton={showDiffModeButton}
       />
-    </SideDrawer>
+    </Drawer>
   );
 };
 
