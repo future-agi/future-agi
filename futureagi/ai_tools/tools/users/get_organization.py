@@ -17,12 +17,14 @@ class GetOrganizationTool(BaseTool):
 
         from accounts.models.user import User
         from accounts.models.workspace import Workspace
+        from ai_tools.tools.users._membership import org_member_user_ids
 
         org = context.organization
 
-        # Count members
-        member_count = User.objects.filter(organization=org, is_active=True).count()
-        total_member_count = User.objects.filter(organization=org).count()
+        # Count current members, as User.get_membership_level
+        members = User.objects.filter(id__in=org_member_user_ids(org))
+        member_count = members.filter(is_active=True).count()
+        total_member_count = members.count()
 
         # Count workspaces
         workspace_count = Workspace.objects.filter(

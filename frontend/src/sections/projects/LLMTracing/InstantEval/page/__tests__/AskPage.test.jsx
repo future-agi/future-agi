@@ -660,6 +660,16 @@ describe("the example questions", () => {
   });
 });
 
+describe("Session Replay", () => {
+  it("records the Ask page as a blocked box", async () => {
+    renderAt(askLink(PROJECT, { unit: "sessions" }));
+    await screen.findByText(/104,233 sessions in the Sessions view/);
+    expect(
+      screen.getByTestId("ask-actions").closest("[data-sentry-block]"),
+    ).not.toBeNull();
+  });
+});
+
 describe("the composer's layout", () => {
   it("keeps Ask Jev in a row pinned below the questions as they grow", async () => {
     renderAt(askLink(PROJECT, { unit: "sessions" }));
@@ -2894,7 +2904,7 @@ describe("a sample size typed in", () => {
       // by side.
       const card = own(
         screen.getByRole("radio", { name: /Every one of the 42/ })
-          .parentElement,
+          .parentElement.parentElement,
       ).join("|");
       const base = css.match(new RegExp(`(^|[}\\s])\\.(${card})\\{[^}]*\\}`));
       expect(base?.[0]).toMatch(/(\{|;)flex:none/);

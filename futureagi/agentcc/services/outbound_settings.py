@@ -90,15 +90,25 @@ _NAMED_PROVIDERS = {
     "zscaler-guard": "zscaler",
 }
 # The gateway's outbound address check refuses the local-use NAT64 prefix
-# (RFC 8215) even where private addresses are allowed; classify_ip counts it
-# as private.
+# (RFC 8215) even where private addresses are allowed. classify_ip refuses it
+# too; it stays listed here so this module states the gateway's rule itself.
 _NEVER_NETWORKS = (ipaddress.ip_network("64:ff9b:1::/48"),)
 # The guardrail policy API stores a check config's values under these keys
 # encrypted and keeps this value in their place
 # (serializers/guardrail_policy.py _extract_secrets). A push replaces it with
 # the secret saved under the check's name (services/config_push.py), so a
 # check left on can send a secret saved in another entry of the same name.
-SENSITIVE_KEYS = frozenset({"api_key", "secret_key", "access_key", "password"})
+SENSITIVE_KEYS = frozenset(
+    {
+        "api_key",
+        "secret_key",
+        "access_key",
+        "password",
+        "token",
+        "client_id",
+        "client_secret",
+    }
+)
 ENCRYPTED_SENTINEL = "__encrypted__"
 
 

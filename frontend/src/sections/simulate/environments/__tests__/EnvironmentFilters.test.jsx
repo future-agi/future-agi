@@ -48,7 +48,7 @@ describe("EnvironmentFilters", () => {
   it("shows search, status, agent type and agent, none disabled", () => {
     renderBar();
     const search = screen.getByPlaceholderText(
-      "Search by name, agent or status",
+      "Search by environment name, repository or exact ID",
     );
     expect(search).not.toBeDisabled();
     for (const name of ["Status", "Agent type", "Agent"]) {
@@ -87,6 +87,11 @@ describe("EnvironmentFilters", () => {
     openMenu("Status");
     for (const label of [
       "Reading the agent",
+      "Reading sources",
+      "Applying changes",
+      "Source failed",
+      "Needs review",
+      "Needs input",
       "Awaiting approval",
       "Building",
       "Running",
@@ -94,6 +99,35 @@ describe("EnvironmentFilters", () => {
       "Failed",
     ])
       expect(option(label)).toHaveTextContent(new RegExp(`^${label}$`));
+  });
+
+  it("shows source statuses with their counts and filters by the chosen source status", () => {
+    const onChange = renderBar({
+      statusCounts: {
+        reading: 1,
+        reading_sources: 2,
+        applying_sources: 1,
+        source_failed: 3,
+        needs_review: 4,
+        needs_input: 0,
+        awaiting_approval: 1,
+        building: 0,
+        running: 0,
+        completed: 5,
+        failed: 0,
+      },
+    });
+    openMenu("Status");
+    expect(option("All statuses")).toHaveTextContent("17");
+    expect(option("Reading sources")).toHaveTextContent("2");
+    expect(option("Applying changes")).toHaveTextContent("1");
+    expect(option("Source failed")).toHaveTextContent("3");
+    expect(option("Needs review")).toHaveTextContent("4");
+    fireEvent.click(option("Applying changes"));
+    expect(onChange).toHaveBeenCalledWith({
+      ...EMPTY_ENV_FILTERS,
+      status: "applying_sources",
+    });
   });
 
   it("sends Ready as the completed status", () => {
@@ -165,7 +199,7 @@ describe("EnvironmentFilters", () => {
     it("sends the search once typing stops, not per keystroke", () => {
       const onChange = renderBar();
       const input = screen.getByPlaceholderText(
-        "Search by name, agent or status",
+        "Search by environment name, repository or exact ID",
       );
       for (const text of ["r", "re", "ref", "refund"]) {
         fireEvent.change(input, { target: { value: text } });
@@ -184,7 +218,7 @@ describe("EnvironmentFilters", () => {
         value: { ...EMPTY_ENV_FILTERS, status: "failed" },
       });
       const input = screen.getByPlaceholderText(
-        "Search by name, agent or status",
+        "Search by environment name, repository or exact ID",
       );
       fireEvent.change(input, { target: { value: "ab" } });
       fireEvent.click(screen.getByRole("button", { name: /^Clear/ }));

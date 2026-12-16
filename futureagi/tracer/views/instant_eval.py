@@ -20,8 +20,8 @@ from tfc.utils.api_serializers import ApiErrorResponseSerializer
 from tfc.utils.general_methods import GeneralMethods
 from tracer.models.eval_task import EvalTask, RunType
 from tracer.models.instant_eval import InstantEvalRun
-from tracer.models.project import Project
 from tracer.services.instant_eval_run import _iso, _task_ids, asked_order
+from tracer.utils.workspace_scope import request_project_queryset
 from tracer.views._license import InstantEvalLicenseRequired
 
 ERROR_RESPONSES = {
@@ -42,9 +42,13 @@ def _org(request):
 
 
 def _project(request, project_id):
-    return Project.objects.filter(
-        id=project_id, organization=_org(request), deleted=False
-    ).first()
+    return (
+        request_project_queryset(
+            request, organization=getattr(request, "organization", None)
+        )
+        .filter(id=project_id)
+        .first()
+    )
 
 
 # ─── History ────────────────────────────────────────────────────────────────

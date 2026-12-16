@@ -100,7 +100,9 @@ def _fake_span(project, span_id, output):
         "parent_span_id": None,
         "span_attributes": {},
     }
-    return SimpleNamespace(project_id=project.id, full=full)
+    return SimpleNamespace(
+        project_id=project.id, trace_id=full["trace"], resource_attrs={}, full=full
+    )
 
 
 class _FakeReader:
@@ -174,7 +176,7 @@ def test_session_span_detail_reads_spans_in_the_run_workspace_only(
         # never the whole organization.
         workspace_id=str(workspace.id) if run_passes_workspace else None,
     )
-    ctx = AgentEvaluator(**config)._build_tool_context()
+    ctx = AgentEvaluator(**config, user_id=str(user.id))._build_tool_context()
     assert ctx.organization == organization
     assert ctx.workspace == workspace
 
@@ -199,6 +201,13 @@ def test_session_span_detail_reads_spans_in_the_run_workspace_only(
                 return_value=_FakeReader(spans),
             ),
             patch.object(CHSpanReader, "to_django_dict", new=lambda span: span.full),
+            patch(
+                "ai_tools.tools.web.trace_explorer._explorer_trace_recording_gate",
+                return_value=(
+                    SimpleNamespace(payload=lambda full, attributes, key: full),
+                    [None],
+                ),
+            ),
         ):
             same_session = span_detail("span-two")
             other_team = span_detail("span-other")

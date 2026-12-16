@@ -708,7 +708,8 @@ class SpanListQueryBuilder(BaseQueryBuilder):
         ):
             return False
         if any(
-            fragment in predicate for fragment in (" != ", " NOT IN ", " NOT BETWEEN ")
+            fragment in predicate
+            for fragment in (" != ", " NOT IN ", " NOT BETWEEN ", " = ''")
         ) or re.search(r"\bIS\s+(?:NOT\s+)?NULL\b", predicate):
             return False
         return any(
@@ -2099,6 +2100,7 @@ class SpanListQueryBuilder(BaseQueryBuilder):
         created_at_ceiling: datetime | None = None,
         resolved_candidate_spans_table: str | None = None,
         observation_types: tuple[str, ...] = (),
+        project_eval_config_ids: tuple[str, ...] | None = None,
     ) -> tuple[str, dict[str, Any]]:
         """Filtered span ids only — same filter/time window as build(), no pivots.
 
@@ -2137,6 +2139,8 @@ class SpanListQueryBuilder(BaseQueryBuilder):
             project_id=self.project_id,
             project_ids=self.project_ids,
             resolved_candidate_spans_table=resolved_candidate_spans_table,
+            strict_trace_project_correlation=project_eval_config_ids is not None,
+            trace_project_eval_config_ids=project_eval_config_ids,
         )
         extra_where, extra_params = fb.translate(self.filters)
         self.params.update(extra_params)

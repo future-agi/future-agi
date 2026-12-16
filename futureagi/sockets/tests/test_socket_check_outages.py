@@ -11,6 +11,7 @@ application frame is sent. A refused credential still closes with 4001.
 
 import asyncio
 import types
+from itertools import chain, repeat
 from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
@@ -159,6 +160,44 @@ def test_unavailable_credential_check_at_connect_closes_with_a_retryable_code():
             await socket.disconnect()
 
     with credential.patch():
+        asyncio.run(run())
+
+
+def test_join_time_workspace_access_outage_refuses_connection_without_joining_group():
+    from sockets.consumer import DataConsumer
+
+    org, _, workspace, _ = create_organization()
+    member = create_member(org, workspace)
+    credential = Credential()
+
+    async def run():
+        socket = WebsocketCommunicator(
+            DataConsumer.as_asgi(),
+            f"/ws/connect/?organization_id={org.pk}&workspace_id={workspace.pk}",
+        )
+        socket.scope["user"] = member
+        socket.scope["auth_scope"] = types.SimpleNamespace(org_id=org.pk)
+        socket.scope["auth_token_id"] = uuid4()
+        try:
+            await socket.send_input({"type": "websocket.connect"})
+            events = [await socket.receive_output(timeout=10)]
+            events.extend(await outputs(socket, settle=0.3))
+            assert [(event["type"], event.get("code")) for event in events] == [
+                ("websocket.close", 4000),
+            ]
+            await broadcast(org, {"marker": uuid4().hex})
+            assert await outputs(socket, settle=0.2) == []
+        finally:
+            await socket.disconnect()
+
+    with (
+        credential.patch(),
+        patch(
+            "sockets.consumer.WorkspaceAccessGate.resolve",
+            new_callable=AsyncMock,
+            side_effect=OperationalError("synthetic database outage"),
+        ),
+    ):
         asyncio.run(run())
 
 
@@ -839,59 +878,70 @@ def test_window_recovery_stops_answering_when_a_new_check_is_pending(settings):
     answering kept frames: frames kept after it are answered only once a
     check succeeds again."""
 
+    from sockets.consumer import DataConsumer
+
     settings.SAML_SOCKET_UNAVAILABLE_CLOSE_SECONDS = 0.6
     org, _, workspace, _ = create_organization()
     member = create_member(org, workspace)
-    credential = Credential()
+    # Connect succeeds, the first subscribe fails, then the window check and
+    # subsequent credential checks succeed regardless of runner scheduling.
+    validate = AsyncMock(
+        side_effect=chain([None, OperationalError("synthetic outage")], repeat(None))
+    )
     database, membership = membership_outage()
     first, second = str(uuid4()), str(uuid4())
     blocked = _BlockedGroupAdd(f"ws2.{org.pk}.{first}")
+    changed = _Finished(DataConsumer, "membership_changed")
+    received = _Finished(DataConsumer, "receive")
+    recovered = _recovery_finished()
 
     async def run():
         socket = await open_direct_socket(member, org, saml=True)
         try:
-            credential.failure = OperationalError("synthetic database outage")
-            checks = credential.checks
             await socket.send_json_to({"type": "subscribe", "uuid": first})
-            await _until(lambda: credential.checks > checks, "a failed check")
-            credential.failure = None
-            # The window check succeeds and answers the kept subscribe; its
-            # group_add is held open.
-            await asyncio.wait_for(blocked.entered.wait(), timeout=5)
+            await asyncio.wait_for(blocked.entered.wait(), timeout=10)
 
             database["available"] = False
             await notify_membership_changed(member, org)
-            await until_failed_checks(database, 1)
+            await changed.wait()
+            received.event.clear()
             await socket.send_json_to({"type": "subscribe", "uuid": second})
-            await until_failed_checks(database, 2)
+            await received.wait()
+            assert database["failed_checks"] == 2
             blocked.released.set()
+            await recovered.wait()
 
-            events = await outputs(socket, settle=0.5)
-            assert closed(events) == []
-            # Only the frame kept before the new check is answered.
-            assert frames(events) == [
-                {
-                    "type": "subscription_confirmed",
-                    "uuid": first,
-                    "current_subscription": f"ws2.{org.pk}.{first}",
-                }
-            ]
+            # Recovery has finished; only the first confirmation can be queued.
+            assert await socket.receive_json_from(timeout=10) == {
+                "type": "subscription_confirmed",
+                "uuid": first,
+                "current_subscription": f"ws2.{org.pk}.{first}",
+            }
+            assert socket.output_queue.empty()
 
             database["available"] = True
+            received.event.clear()
             await socket.send_json_to({"type": "ping"})
-            assert frames(await outputs(socket, settle=0.5)) == [
-                {
-                    "type": "subscription_confirmed",
-                    "uuid": second,
-                    "current_subscription": f"ws2.{org.pk}.{second}",
-                },
-                {"type": "pong"},
-            ]
+            await received.wait()
+            assert await socket.receive_json_from(timeout=10) == {
+                "type": "subscription_confirmed",
+                "uuid": second,
+                "current_subscription": f"ws2.{org.pk}.{second}",
+            }
+            assert await socket.receive_json_from(timeout=10) == {"type": "pong"}
+            assert socket.output_queue.empty()
         finally:
             blocked.released.set()
             await socket.disconnect()
 
-    with credential.patch(), membership, blocked.patch():
+    with (
+        patch.object(SamlSocketGuard, "_validate", validate),
+        membership,
+        blocked.patch(),
+        changed.patch(),
+        received.patch(),
+        recovered.patch(),
+    ):
         asyncio.run(run())
 
 

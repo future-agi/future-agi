@@ -11,7 +11,7 @@ from typing import Any
 from rest_framework.permissions import BasePermission
 
 from tfc.constants.levels import Level
-from tfc.permissions.utils import get_effective_workspace_level
+from tfc.permissions.utils import get_effective_workspace_level, is_workspace_admin
 
 
 def can_read_workspace_settings(user: Any, workspace: Any) -> bool:
@@ -30,12 +30,7 @@ def can_apply_workspace_settings(user: Any, workspace: Any) -> bool:
     """Return True if ``user`` is Workspace Admin in ``workspace`` or Org Admin+."""
     if not user or not user.is_authenticated or workspace is None:
         return False
-    level = get_effective_workspace_level(
-        user,
-        workspace.id,
-        organization=workspace.organization,
-    )
-    return level is not None and level >= Level.WORKSPACE_ADMIN
+    return is_workspace_admin(user, workspace)
 
 
 class HasWorkspaceContext(BasePermission):

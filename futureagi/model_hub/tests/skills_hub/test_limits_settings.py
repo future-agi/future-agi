@@ -383,11 +383,12 @@ def test_a_lowered_bound_reads_then_shrinks_an_over_limit_context_draft(
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize("root", ["# Standing policy\n", ""])
 def test_the_draft_route_reports_an_over_limit_context_draft(
-    monkeypatch, admin, context_factory
+    monkeypatch, admin, context_factory, root
 ):
     files = [
-        {"path": "AGENTS.md", "content": "# Standing policy\n"},
+        {"path": "AGENTS.md", "content": root},
         {"path": "notes.md", "content": "Notes\n"},
         {"path": "extra.md", "content": "Extra\n"},
     ]
@@ -408,6 +409,49 @@ def test_the_draft_route_reports_an_over_limit_context_draft(
     )
     assert blocker in read["checks"]["items"]
     assert read["checks"]["summary"]["errors"] >= 1
+    if root:
+        assert read["digest"] is not None
+    else:
+        assert read["digest"] is None
+        assert "root_missing" in {item["code"] for item in read["checks"]["items"]}
+        assert read["checks"]["summary"]["errors"] >= 2
+
+
+@pytest.mark.django_db
+def test_draft_at_owned_file_limit_can_be_read_and_repaired(
+    monkeypatch, admin, context_factory
+):
+    # The descriptor takes a slot in the compiled tree, not in the owned files.
+    monkeypatch.setattr(drafts, "MAX_FILES", 2)
+    monkeypatch.setattr(checks, "MAX_FILES", 2)
+    monkeypatch.setattr(checks, "STORED_MAX_FILES", 2)
+    context = context_factory()
+    path = f"/model-hub/skills/contexts/{context.pk}/draft/"
+    files = [
+        {"path": "AGENTS.md", "content": "Standing instructions"},
+        {"path": "notes.md", "content": "Notes"},
+    ]
+    body = {
+        "revision": 1,
+        "base_version": None,
+        "description": "Purpose",
+        "note": "",
+        "files": files,
+    }
+    saved = admin.put(path, body, format="json")
+    for response in (saved, admin.get(path)):
+        assert response.status_code == 200, response.data
+        draft = response.data["result"]
+        assert draft["revision"] == 2 and draft["digest"] is None
+        assert draft["files"] == files
+        assert "too_many_files" in {item["code"] for item in draft["checks"]["items"]}
+    review = admin.post(path + "head-review/", {"revision": 2}, format="json")
+    assert review.status_code == 422, review.data
+    assert review.data["code"] == "context_closure_too_large"
+    fixed = admin.put(path, {**body, "revision": 2, "files": files[:1]}, format="json")
+    assert fixed.status_code == 200, fixed.data
+    assert fixed.data["result"]["revision"] == 3
+    assert fixed.data["result"]["digest"] is not None
 
 
 @pytest.mark.django_db

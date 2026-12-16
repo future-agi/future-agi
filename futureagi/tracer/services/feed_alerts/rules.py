@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import html
 import uuid
 
+from django.conf import settings
+from django.core.exceptions import ValidationError as DjangoValidationError
+from django.core.validators import validate_email
 from django.db import transaction
 from django.db.models import OuterRef, Subquery
 from rest_framework import serializers
@@ -32,6 +36,8 @@ class FeedAlertError(Exception):
 
 
 _SEVERITIES = {"low", "medium", "high", "critical"}
+MAX_EMAIL_RECIPIENTS = 10
+MIN_EMAIL_COOLDOWN_SECONDS = 300
 _FILTER_CHOICES = {
     "sources": {"scanner", "eval"},
     "severities": _SEVERITIES,
@@ -46,8 +52,11 @@ _WRITE_KEYS = {
     "severity_threshold",
     "occurrence_threshold",
     "filters",
+    "slack_enabled",
     "slack_connection_id",
     "slack_channel_id",
+    "email_enabled",
+    "email_recipients",
     "cooldown_seconds",
 }
 
@@ -105,6 +114,13 @@ def _connection(connection_id, organization, workspace):
             "Connect an active Slack workspace first.", 400, "slack_connection_id"
         )
     return connection
+
+
+def _same_id(value, stored) -> bool:
+    """Whether a submitted reference ID names the one the rule already stores."""
+    if value in (None, ""):
+        return stored is None
+    return str(value) == str(stored)
 
 
 def _channel(connection, channel_id: str, *, join_public: bool = False) -> str:
@@ -189,6 +205,41 @@ def _validate_trigger(trigger_type, trigger_value):
         )
 
 
+def _validate_email_recipients(value) -> list[str]:
+    if value is None:
+        return []
+    if not isinstance(value, list) or len(value) > MAX_EMAIL_RECIPIENTS:
+        raise FeedAlertError(
+            f"Provide up to {MAX_EMAIL_RECIPIENTS} email recipients.",
+            field="email_recipients",
+        )
+    cleaned: list[str] = []
+    seen: set[str] = set()
+    for raw in value:
+        if not isinstance(raw, str):
+            raise FeedAlertError(
+                "Enter valid email addresses.", field="email_recipients"
+            )
+        addr = raw.strip().lower()
+        if not addr:
+            continue
+        try:
+            validate_email(addr)
+        except DjangoValidationError as exc:
+            raise FeedAlertError(
+                f"Invalid email address: {addr}", field="email_recipients"
+            ) from exc
+        if addr not in seen:
+            seen.add(addr)
+            cleaned.append(addr)
+    if len(cleaned) > MAX_EMAIL_RECIPIENTS:
+        raise FeedAlertError(
+            f"Provide up to {MAX_EMAIL_RECIPIENTS} email recipients.",
+            field="email_recipients",
+        )
+    return cleaned
+
+
 class FeedAlertRuleSerializer(serializers.Serializer):
     """The one Error Feed rule contract used for writes and representations."""
 
@@ -203,8 +254,17 @@ class FeedAlertRuleSerializer(serializers.Serializer):
         required=False, min_value=1, max_value=1_000_000
     )
     filters = serializers.JSONField(required=False)
-    slack_connection_id = serializers.UUIDField()
-    slack_channel_id = serializers.CharField(max_length=80)
+    slack_enabled = serializers.BooleanField(required=False)
+    slack_connection_id = serializers.UUIDField(required=False, allow_null=True)
+    slack_channel_id = serializers.CharField(
+        max_length=80, required=False, allow_blank=True, allow_null=True
+    )
+    email_enabled = serializers.BooleanField(required=False)
+    email_recipients = serializers.ListField(
+        child=serializers.CharField(max_length=254),
+        required=False,
+        max_length=MAX_EMAIL_RECIPIENTS,
+    )
     cooldown_seconds = serializers.IntegerField(
         required=False, min_value=0, max_value=86400
     )
@@ -224,6 +284,12 @@ class FeedAlertRuleSerializer(serializers.Serializer):
     def to_representation(self, rule):
         latest_status = getattr(rule, "latest_delivery_status", None)
         latest_error = getattr(rule, "latest_delivery_error", None)
+        slack_connection_id = (
+            str(rule.slack_connection_id) if rule.slack_connection_id else None
+        )
+        slack_enabled = getattr(rule, "slack_enabled", bool(slack_connection_id))
+        email_enabled = getattr(rule, "email_enabled", False)
+        email_recipients = list(getattr(rule, "email_recipients", None) or [])
         data = {
             "id": str(rule.id),
             "kind": "error_feed",
@@ -232,9 +298,12 @@ class FeedAlertRuleSerializer(serializers.Serializer):
             "project_id": str(rule.project_id) if rule.project_id else None,
             "trigger_type": rule.trigger_type,
             "filters": rule.filters,
-            "slack_connection_id": str(rule.slack_connection_id),
-            "slack_channel_id": rule.slack_channel_id,
-            "slack_channel_name": rule.slack_channel_name,
+            "slack_enabled": slack_enabled,
+            "slack_connection_id": slack_connection_id,
+            "slack_channel_id": rule.slack_channel_id or "",
+            "slack_channel_name": rule.slack_channel_name or "",
+            "email_enabled": email_enabled,
+            "email_recipients": email_recipients,
             "cooldown_seconds": rule.cooldown_seconds,
             "last_triggered_at": rule.last_triggered_at,
             "health": "failed" if latest_status == "failed" else "healthy",
@@ -280,21 +349,101 @@ class FeedAlertRuleSerializer(serializers.Serializer):
             if trigger_type == FeedAlertTrigger.OCCURRENCES_CROSSED
             else None
         )
+        enabled = bool(merged.get("enabled", True))
+        email_enabled = bool(merged.get("email_enabled", False))
+        if "slack_enabled" in merged and merged["slack_enabled"] is not None:
+            slack_enabled = bool(merged["slack_enabled"])
+        elif (
+            email_enabled
+            and not merged.get("slack_connection_id")
+            and not merged.get("slack_channel_id")
+        ):
+            slack_enabled = False
+        else:
+            slack_enabled = True
         try:
             _validate_trigger(trigger_type, trigger_value)
             filters = _validate_filters(merged.get("filters", {}))
-            project = _project(merged.get("project_id"), organization, workspace)
-            connection = _connection(
-                merged.get("slack_connection_id"), organization, workspace
+            # An edit that keeps a rule's project, or its Slack connection and
+            # channel, does not look them up again, so a paused connection or a
+            # deleted project does not lock the rule. Creating a rule, turning
+            # one back on or changing a reference checks each one.
+            recheck = current is None or (enabled and not current.enabled)
+            if (
+                current is not None
+                and not recheck
+                and _same_id(merged.get("project_id"), current.project_id)
+            ):
+                project = current.project
+            else:
+                project = _project(merged.get("project_id"), organization, workspace)
+            email_recipients = _validate_email_recipients(
+                merged.get("email_recipients")
             )
-            channel_id = merged.get("slack_channel_id")
-            channel_name = (
-                current.slack_channel_name
-                if current is not None
-                and current.slack_connection_id == connection.id
-                and current.slack_channel_id == channel_id
-                else _channel(connection, channel_id, join_public=True)
-            )
+            if (
+                not slack_enabled
+                and not email_enabled
+                and (
+                    current is None
+                    or enabled
+                    or "slack_enabled" in attrs
+                    or "email_enabled" in attrs
+                )
+            ):
+                raise FeedAlertError(
+                    "Enable at least one notification destination (Slack or Email).",
+                    field="non_field_errors",
+                )
+            if (
+                email_enabled
+                and not email_recipients
+                and (
+                    current is None
+                    or enabled
+                    or "email_enabled" in attrs
+                    or "email_recipients" in attrs
+                )
+            ):
+                raise FeedAlertError(
+                    "Add at least one email recipient.", field="email_recipients"
+                )
+            cooldown_seconds = merged.get("cooldown_seconds", 3600)
+            if email_enabled and cooldown_seconds < MIN_EMAIL_COOLDOWN_SECONDS:
+                raise FeedAlertError(
+                    f"Email alerts require a cooldown of at least {MIN_EMAIL_COOLDOWN_SECONDS // 60} minutes.",
+                    field="cooldown_seconds",
+                )
+            if slack_enabled:
+                channel_id = merged.get("slack_channel_id") or ""
+                if (
+                    current is not None
+                    and not recheck
+                    and current.slack_enabled
+                    and current.slack_connection_id is not None
+                    and current.slack_channel_name
+                    and _same_id(
+                        merged.get("slack_connection_id"), current.slack_connection_id
+                    )
+                    and channel_id == current.slack_channel_id
+                ):
+                    connection = current.slack_connection
+                    channel_name = current.slack_channel_name
+                else:
+                    connection = _connection(
+                        merged.get("slack_connection_id"), organization, workspace
+                    )
+                    channel_name = (
+                        current.slack_channel_name
+                        if current is not None
+                        and current.slack_connection_id == connection.id
+                        and current.slack_channel_id == channel_id
+                        and current.slack_channel_name
+                        else _channel(connection, channel_id, join_public=True)
+                    )
+            else:
+                connection = None
+                channel_id = ""
+                channel_name = ""
         except FeedAlertError as exc:
             self._status_code = exc.status_code
             raise serializers.ValidationError(
@@ -302,15 +451,18 @@ class FeedAlertRuleSerializer(serializers.Serializer):
             ) from exc
         return {
             "name": merged["name"],
-            "enabled": merged.get("enabled", True),
+            "enabled": enabled,
             "project": project,
             "trigger_type": merged["trigger_type"],
             "trigger_value": trigger_value,
             "filters": filters,
+            "slack_enabled": slack_enabled,
             "slack_connection": connection,
             "slack_channel_id": channel_id,
             "slack_channel_name": channel_name,
-            "cooldown_seconds": merged.get("cooldown_seconds", 3600),
+            "email_enabled": email_enabled,
+            "email_recipients": email_recipients,
+            "cooldown_seconds": cooldown_seconds,
         }
 
 
@@ -426,17 +578,53 @@ def test_rule(*, rule_id, organization, workspace, user) -> dict:
     ).first()
     if rule is None:
         raise FeedAlertError("Alert rule not found.", 404)
-    connection = _connection(rule.slack_connection_id, organization, workspace)
-    _channel(connection, rule.slack_channel_id)
-    from integrations.services.slack_service import SlackService
+    slack_enabled = getattr(rule, "slack_enabled", bool(rule.slack_connection_id))
+    email_enabled = getattr(rule, "email_enabled", False)
+    email_recipients = list(getattr(rule, "email_recipients", None) or [])
+    if not slack_enabled and not (email_enabled and email_recipients):
+        raise FeedAlertError("Enable Slack or Email notifications before testing.", 400)
+    slack_ts = ""
+    if slack_enabled:
+        connection = _connection(rule.slack_connection_id, organization, workspace)
+        _channel(connection, rule.slack_channel_id)
+        from integrations.services.slack_service import SlackService
 
-    credentials = CredentialManager.decrypt(bytes(connection.encrypted_credentials))
-    try:
-        result = SlackService().post_message(
-            credentials,
-            rule.slack_channel_id,
-            f"[Test] Error Feed alert: {rule.name}",
-        )
-    except Exception as exc:
-        raise FeedAlertError("Slack test notification failed.", 502) from exc
-    return {"sent": True, "slack_ts": result.get("ts", "")}
+        credentials = CredentialManager.decrypt(bytes(connection.encrypted_credentials))
+        try:
+            result = SlackService().post_message(
+                credentials,
+                rule.slack_channel_id,
+                f"[Test] Error Feed alert: {html.escape(rule.name, quote=False)}",
+            )
+            slack_ts = result.get("ts", "")
+        except Exception as exc:
+            raise FeedAlertError("Slack test notification failed.", 502) from exc
+    if email_enabled and email_recipients:
+        from tfc.utils.email import email_helper
+        from tfc.utils.email_unsubscribe import ERROR_FEED_ALERTS
+
+        frontend_base = (
+            getattr(settings, "FRONTEND_BASE_URL", "")
+            or getattr(settings, "APP_BASE_URL", "")
+        ).rstrip("/")
+        template_data = {
+            "alert_name": rule.name,
+            "alert_message": (
+                f"This is a test notification for Error Feed alert rule '{rule.name}'."
+            ),
+            "alert_type": "Error Feed",
+        }
+        if frontend_base:
+            template_data["base_url"] = frontend_base
+        try:
+            email_helper(
+                mail_subject=f"[Test] Error Feed alert: {rule.name}",
+                template_name="alert_user.html",
+                template_data=template_data,
+                to_email_list=email_recipients,
+                notification_category=ERROR_FEED_ALERTS,
+                unsubscribe_scope=str(rule.id),
+            )
+        except Exception as exc:
+            raise FeedAlertError("Email test notification failed.", 502) from exc
+    return {"sent": True, "slack_ts": slack_ts}

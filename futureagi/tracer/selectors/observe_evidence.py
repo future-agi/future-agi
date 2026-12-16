@@ -127,26 +127,54 @@ def observe_evidence(
 ) -> dict[str, SourceEvidence]:
     """Evidence for each id asked that the project still holds, keyed by that
     id as given. An id is absent when nothing of it is retained in the project,
-    or when it names a trace of the other kind (a call has a conversation root,
-    a trace has none): a trace is never read as another kind of source."""
+    or when a call read names a non-conversation trace. A trace read accepts
+    standalone traces (including conversation roots and wrapper roots whose I/O
+    lives on child LLM or agent spans)."""
     from tracer.services.clickhouse.v2 import get_reader
 
     project_id = str(project.id)
     asked = {_canonical(source_id): source_id for source_id in source_ids}
+    if not asked:
+        return {}
     with get_reader() as reader:
         if source_kind == "session":
             roots = reader.roots_by_session_ids(
                 list(asked.values()), project_id=project_id
             )
-        else:
-            call = source_kind == "call"
+        elif source_kind == "call":
             roots = [
                 root
                 for root in reader.roots_by_trace_ids(
-                    list(asked.values()), project_id=project_id, include_heavy=call
+                    list(asked.values()), project_id=project_id, include_heavy=True
                 )
-                if (root.observation_type == "conversation") == call
+                if root.observation_type == "conversation"
             ]
+        else:
+            roots = list(
+                reader.roots_by_trace_ids(
+                    list(asked.values()), project_id=project_id, include_heavy=False
+                )
+            )
+            # Conversation-typed traces hold provider_transcript in heavy columns;
+            # re-read only those roots with include_heavy=True so regular traces stay lean.
+            conv_ids = sorted(
+                {
+                    str(root.trace_id)
+                    for root in roots
+                    if root.observation_type == "conversation"
+                }
+            )
+            if conv_ids:
+                heavy = {
+                    (str(span.trace_id), getattr(span, "id", None)): span
+                    for span in reader.roots_by_trace_ids(
+                        conv_ids, project_id=project_id, include_heavy=True
+                    )
+                }
+                roots = [
+                    heavy.get((str(root.trace_id), getattr(root, "id", None)), root)
+                    for root in roots
+                ]
         roots = retained_spans(project_id, roots)
         activity = _activity(reader, project_id, roots)
 
@@ -157,6 +185,7 @@ def observe_evidence(
             if source_id is not None:
                 # Roots come oldest version first; a later version of a root wins.
                 by_source[source_id][str(root.trace_id)] = root
+        child_fallback = _child_turn_fallback(reader, project_id, by_source)
         labels = _labels(reader, project, source_kind, by_source)
     return {
         source_id: _evidence(
@@ -165,6 +194,7 @@ def observe_evidence(
             sorted(spans.values(), key=lambda span: span.start_time),
             activity,
             labels.get(source_id, ()),
+            child_fallback,
         )
         for source_id, spans in by_source.items()
     }
@@ -244,11 +274,19 @@ def _evidence(
     roots: list[CHSpan],
     activity: dict[str, list[dict]] | None,
     labels: tuple[Label, ...],
+    child_fallback: dict[str, list[Turn]] | None = None,
 ) -> SourceEvidence:
-    if source_kind in ("session", "trace"):
-        turns, unreadable = _session_turns(roots), False
-    else:
-        turns, unreadable = _call_turns(roots)
+    turns: list[Turn] = []
+    unreadable = False
+    for root in roots:
+        if source_kind == "call" or root.observation_type == "conversation":
+            found, bad = _call_turns([root])
+            unreadable = unreadable or bad
+        else:
+            found = _session_turns([root])
+            if not found and child_fallback:
+                found = list(child_fallback.get(str(root.trace_id), ()))
+        turns.extend(found)
     calls, calls_truncated = _tool_calls(roots, activity)
     return SourceEvidence(
         source_id=source_id,
@@ -263,6 +301,66 @@ def _evidence(
         tool_calls_truncated=calls_truncated,
         labels=labels,
     )
+
+
+_CHILD_SPAN_TYPES = frozenset({"llm", "agent", "chain"})
+_CHILD_SPAN_CAP_PER_TRACE = 40
+
+
+def _child_turn_fallback(
+    reader,
+    project_id: str,
+    by_source: dict[str, dict[str, CHSpan]],
+) -> dict[str, list[Turn]]:
+    """For non-conversation traces whose wrapper root span carries no input or
+    output text, fall back to child LLM/agent/chain spans in bounded order."""
+    empty_trace_ids = sorted(
+        {
+            str(root.trace_id)
+            for spans in by_source.values()
+            for root in spans.values()
+            if root.observation_type != "conversation" and not _session_turns([root])
+        }
+    )
+    if not empty_trace_ids:
+        return {}
+    try:
+        spans = reader.list_by_trace_ids(
+            empty_trace_ids,
+            project_id=project_id,
+            include_heavy=False,
+            limit=len(empty_trace_ids) * _CHILD_SPAN_CAP_PER_TRACE,
+        )
+    except Exception:
+        logger.exception(
+            "observe_evidence_child_fallback_failed", traces=len(empty_trace_ids)
+        )
+        return {}
+    by_trace: dict[str, list[CHSpan]] = defaultdict(list)
+    for span in spans:
+        if not span.parent_span_id:
+            continue
+        obs_type = str(span.observation_type or "").lower()
+        if obs_type and obs_type not in _CHILD_SPAN_TYPES:
+            continue
+        by_trace[str(span.trace_id)].append(span)
+    extracted: dict[str, list[Turn]] = {}
+    for trace_id, children in by_trace.items():
+        # Prefer agent/chain spans when they hold I/O; else fall back to llm spans.
+        agent_spans = [
+            s
+            for s in children
+            if str(s.observation_type or "").lower() in ("agent", "chain")
+        ]
+        turns = _session_turns(agent_spans) if agent_spans else []
+        if not turns:
+            llm_spans = [
+                s for s in children if str(s.observation_type or "").lower() == "llm"
+            ]
+            turns = _session_turns(llm_spans)
+        if turns:
+            extracted[trace_id] = turns
+    return extracted
 
 
 def head_and_tail(turns: list[Turn], keep: int) -> tuple[Turn, ...]:
