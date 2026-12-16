@@ -234,8 +234,10 @@ test(
       await expect(page).toHaveURL(new RegExp(`/environments/${env}\\b`), {
         timeout: UI_READY,
       });
+      // The tab's accessible name carries the scenario count badge
+      // (WorkspaceTabLabel), e.g. "Scenarios 2", so match the label prefix.
       await page
-        .getByRole('tab', { name: 'Scenarios', exact: true })
+        .getByRole('tab', { name: /^Scenarios\b/ })
         .click({ timeout: UI_READY });
     }, { timeout: 2 * UI_READY });
 

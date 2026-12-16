@@ -1514,7 +1514,11 @@ class RunCallsV3View(APIView):
             "count": count,
             "page": page,
             "page_size": page_size,
-            "total_pages": max(1, (count + page_size - 1) // page_size),
+            "total_pages": (
+                max(1, (count + page_size - 1) // page_size)
+                if scenarios is not None
+                else calls_page["total_pages"]
+            ),
             "results": page_rows,
             "groups": (
                 scenarios["groups"]

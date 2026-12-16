@@ -1,7 +1,9 @@
 package guardrails
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -163,7 +165,7 @@ func (e *Engine) run(ctx context.Context, stage Stage, rules []resolvedRule, inp
 
 		// Sync execution with per-guardrail timeout. On the request, a rule
 		// that rewrites it and did not finish refuses it (isolate).
-		checkResult, unapplied := e.runSync(ctx, rule, in, stage == StagePre)
+		checkResult, unapplied := e.runSync(ctx, rule, effectiveAction, effectiveThreshold, in, stage == StagePre)
 		if unapplied != "" {
 			result.Triggered = append(result.Triggered, TriggeredGuardrail{
 				Name:      rule.guardrail.Name(),
@@ -193,12 +195,14 @@ func (e *Engine) run(ctx context.Context, stage Stage, rules []resolvedRule, inp
 			continue
 		}
 
+		outcome := engineOutcome(in, checkResult, effectiveAction)
 		tg := TriggeredGuardrail{
 			Name:      rule.guardrail.Name(),
 			Score:     checkResult.Score,
 			Threshold: effectiveThreshold,
 			Action:    effectiveAction,
 			Message:   checkResult.Message,
+			Outcome:   outcome,
 		}
 		result.Triggered = append(result.Triggered, tg)
 
@@ -210,6 +214,14 @@ func (e *Engine) run(ctx context.Context, stage Stage, rules []resolvedRule, inp
 			return result // Short-circuit on block.
 		case ActionWarn:
 			result.Warnings = append(result.Warnings, fmt.Sprintf("%s: %s", rule.guardrail.Name(), checkResult.Message))
+		case ActionRedact:
+			slog.Info("guardrail triggered (redact mode)",
+				"guardrail", rule.guardrail.Name(),
+				"score", checkResult.Score,
+				"threshold", effectiveThreshold,
+				"outcome", outcome,
+				"message", checkResult.Message,
+			)
 		case ActionLog:
 			slog.Info("guardrail triggered (log mode)",
 				"guardrail", rule.guardrail.Name(),
@@ -221,6 +233,22 @@ func (e *Engine) run(ctx context.Context, stage Stage, rules []resolvedRule, inp
 	}
 
 	return result
+}
+
+func engineOutcome(input *CheckInput, cr *CheckResult, action Action) string {
+	if action == ActionBlock {
+		return "blocked"
+	}
+	if cr != nil && cr.InputRewritten {
+		if input != nil && input.Request != nil && !input.InspectionOnly {
+			return "redacted"
+		}
+		return "logged"
+	}
+	if action == ActionWarn {
+		return "warned"
+	}
+	return "logged"
 }
 
 // effectiveRule is how rule runs for a request: its action and threshold
@@ -312,11 +340,13 @@ func blocking(rules []resolvedRule, p *policy.Policy, rp policy.RequestPolicy) [
 // back when the check returns in time. unapplied, when it is not "", says
 // why such a check's rewrite was not applied: it timed out or panicked. The
 // copy it may still write is its own, and fail_open does not apply to it.
-func (e *Engine) runSync(ctx context.Context, rule resolvedRule, input *CheckInput, request bool) (cr *CheckResult, unapplied string) {
-	mutates := mutatesInput(rule.guardrail)
+func (e *Engine) runSync(ctx context.Context, rule resolvedRule, effectiveAction Action, effectiveThreshold float64, input *CheckInput, request bool) (cr *CheckResult, unapplied string) {
+	inspectionOnly := input != nil && input.InspectionOnly
+	mutates := willMutateInput(rule.guardrail, effectiveAction)
 	checkInput, commit := input, (func())(nil)
 	cloned := false
-	if input != nil && input.InspectionOnly {
+	var beforeRequest, beforeResponse []byte
+	if inspectionOnly {
 		// Static remediators and inspection-only checks must not modify the
 		// shared projection: org and key policies run after them against the
 		// same actual wire input.
@@ -324,9 +354,25 @@ func (e *Engine) runSync(ctx context.Context, rule resolvedRule, input *CheckInp
 		if err != nil {
 			return e.handleError(rule, err), ""
 		}
+		owned.Action = effectiveAction
+		if mutates {
+			if owned.Request != nil {
+				beforeRequest, _ = json.Marshal(owned.Request.Messages)
+			}
+			if owned.Response != nil {
+				beforeResponse, _ = json.Marshal(owned.Response.Choices)
+			}
+		}
 		checkInput = owned
+		cloned = true
 	} else if request && rewritesRequest(rule.guardrail) {
 		checkInput, commit = isolate(rule.guardrail, input)
+		if checkInput != nil {
+			checkInput.Action = effectiveAction
+			if checkInput.Request != nil {
+				beforeRequest, _ = json.Marshal(checkInput.Request.Messages)
+			}
+		}
 	} else if mutates && input != nil {
 		// Run content-rewriting static checks on a private snapshot so failed
 		// or timed-out checks never leave partial edits.
@@ -334,10 +380,24 @@ func (e *Engine) runSync(ctx context.Context, rule resolvedRule, input *CheckInp
 		if err != nil {
 			return e.handleError(rule, err), ""
 		}
+		owned.Action = effectiveAction
+		if owned.Request != nil {
+			beforeRequest, _ = json.Marshal(owned.Request.Messages)
+		}
+		if owned.Response != nil {
+			beforeResponse, _ = json.Marshal(owned.Response.Choices)
+		}
 		checkInput = owned
 		cloned = true
 	} else if request {
 		checkInput, commit = isolate(rule.guardrail, input)
+		if checkInput != nil {
+			checkInput.Action = effectiveAction
+		}
+	} else if input != nil {
+		copied := *input
+		copied.Action = effectiveAction
+		checkInput = &copied
 	}
 
 	checkCtx, cancel := context.WithTimeout(ctx, rule.timeout)
@@ -397,16 +457,28 @@ func (e *Engine) runSync(ctx context.Context, rule resolvedRule, input *CheckInp
 		return e.handleError(rule, res.err), ""
 	}
 	if commit != nil {
-		commit()
-	} else if cloned {
-		if input.Request != nil && checkInput.Request != nil {
-			input.Request.Messages = checkInput.Request.Messages
+		if mutates && res.cr != nil && checkInput != nil && checkInput.Request != nil {
+			after, _ := json.Marshal(checkInput.Request.Messages)
+			res.cr.InputRewritten = res.cr.InputRewritten || !bytes.Equal(beforeRequest, after)
 		}
-		if input.Response != nil && checkInput.Response != nil {
-			input.Response.Choices = checkInput.Response.Choices
+		commit()
+	} else if cloned && mutates && shouldPublishRewrite(rule.guardrail, res.cr, true, effectiveThreshold) {
+		if input != nil && input.Request != nil && checkInput.Request != nil {
+			after, _ := json.Marshal(checkInput.Request.Messages)
+			res.cr.InputRewritten = res.cr.InputRewritten || !bytes.Equal(beforeRequest, after)
+			if !inspectionOnly {
+				input.Request.Messages = checkInput.Request.Messages
+			}
+		}
+		if input != nil && input.Response != nil && checkInput.Response != nil {
+			after, _ := json.Marshal(checkInput.Response.Choices)
+			res.cr.InputRewritten = res.cr.InputRewritten || !bytes.Equal(beforeResponse, after)
+			if !inspectionOnly {
+				input.Response.Choices = checkInput.Response.Choices
+			}
 		}
 	}
-	if input != nil && input.InspectionOnly && mutates && res.cr != nil && !res.cr.Pass {
+	if inspectionOnly && mutates && res.cr != nil && !res.cr.Pass {
 		res.cr.Message += passThroughNote
 	}
 	return res.cr, ""
@@ -427,16 +499,6 @@ func (e *Engine) runAsync(ctx context.Context, rule resolvedRule, input *CheckIn
 		if err != nil {
 			e.handleError(rule, err)
 			return
-		}
-		if mutatesInput(rule.guardrail) && !input.InspectionOnly {
-			cloned, err := cloneCheckInput(owned)
-			if err != nil {
-				e.handleError(rule, err)
-				return
-			}
-			cloned.Metadata = owned.Metadata
-			cloned.CallerMetadataKeys = owned.CallerMetadataKeys
-			owned = cloned
 		}
 		input = owned
 	}
@@ -499,6 +561,8 @@ func parseAction(s string) Action {
 		return ActionWarn
 	case "log":
 		return ActionLog
+	case "redact":
+		return ActionRedact
 	default:
 		return ActionLog
 	}

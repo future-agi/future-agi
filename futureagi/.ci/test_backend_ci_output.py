@@ -78,6 +78,9 @@ class ShardRetryTest(unittest.TestCase):
         "matrix.suite == 'metrics' && 1500 || 600": "600",
         "github.event_name == 'push' && github.ref == 'refs/heads/dev' && "
         "'--store-durations' || ''": "",
+        "github.workflow == 'Backend CI' && github.event_name == 'push' && "
+        "github.ref == 'refs/heads/dev' && "
+        "'--ci-contract-record=\"$RUNNER_TEMP/contract-record/contract-responses-$SUITE-$GROUP.jsonl\"' || ''": "",
     }
 
     @classmethod
