@@ -472,3 +472,84 @@ def test_the_operator_status_command_resumes_paused_uploads(world):
     call_command("omega_hub_storage", "status", stdout=io.StringIO())
     assert cache.get(storage_provision.STATUS_CACHE_KEY) is True
     assert storage_provision.known_unready() is False
+
+
+def test_reconcile_warns_once_per_cooldown_and_resets_after_recovery(
+    s3, settings, monkeypatch
+):
+    from unittest.mock import Mock
+
+    from django.core.cache import cache
+
+    cache.clear()
+    settings.OMEGA_HUB_STORAGE = "object"
+    settings.OMEGA_HUB_BUCKET = "omega-hub"
+    s3.buckets = ready_bucket(lock=False)
+    warn = Mock()
+    err = Mock()
+    monkeypatch.setattr(storage_provision.logger, "warning", warn)
+    monkeypatch.setattr(storage_provision.logger, "error", err)
+
+    first = storage_provision.reconcile(client=s3)
+    second = storage_provision.reconcile(client=s3)
+    assert first["ready"] is False
+    assert second["ready"] is False
+    assert err.call_count == 0
+    assert warn.call_count == 1
+    assert warn.call_args.args == ("omega_hub_storage_not_ready",)
+    assert warn.call_args.kwargs["bucket"] == "omega-hub"
+
+    settings.OMEGA_HUB_BUCKET = "omega-hub-eu"
+    s3.buckets["omega-hub-eu"] = {"lock": False, "versioning": True, "rules": []}
+    other = storage_provision.reconcile(client=s3)
+    assert other["ready"] is False
+    assert warn.call_count == 2
+
+    settings.OMEGA_HUB_BUCKET = "omega-hub"
+    s3.buckets = ready_bucket()
+    recovered = storage_provision.reconcile(client=s3)
+    assert recovered["ready"] is True
+
+    s3.buckets = ready_bucket(lock=False)
+    regressed = storage_provision.reconcile(client=s3)
+    assert regressed["ready"] is False
+    assert err.call_count == 0
+    assert warn.call_count == 3
+
+
+def test_reconcile_still_warns_when_cache_is_unreachable(s3, settings, monkeypatch):
+    from unittest.mock import Mock
+
+    from django.core.cache import cache
+
+    settings.OMEGA_HUB_STORAGE = "object"
+    s3.buckets = ready_bucket(lock=False)
+
+    def down(*args, **kwargs):
+        raise ConnectionError("cache is down")
+
+    warn = Mock()
+    err = Mock()
+    monkeypatch.setattr(cache, "add", down)
+    monkeypatch.setattr(storage_provision.logger, "warning", warn)
+    monkeypatch.setattr(storage_provision.logger, "error", err)
+
+    result = storage_provision.reconcile(client=s3)
+    assert result["ready"] is False
+    assert err.call_count == 0
+    assert warn.call_count == 1
+
+
+def test_post_migrate_skips_when_hub_profile_is_disabled(s3, settings, monkeypatch):
+    settings.OMEGA_HUB_STORAGE = "object"
+    settings.OMEGA_HUB_COMPOSE_PROFILES = ""
+    settings.TESTING = False
+    monkeypatch.setattr("tfc.utils.storage_client.get_storage_client", lambda: s3)
+    out = io.StringIO()
+    assert (
+        storage_provision.provision_after_migrate(sender=None, stdout=out, verbosity=1)
+        is None
+    )
+    assert s3.writes == []
+    assert out.getvalue() == ""
+
