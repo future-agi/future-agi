@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "klipfolio"
-version: "1.0.0"
+version: "1.0.1"
 name: "Klipfolio"
 description: "Real-time KPI dashboards, Klip visualizations, and PowerMetrics metric catalog."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://apidocs.klipfolio.com"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://apidocs.klipfolio.com"

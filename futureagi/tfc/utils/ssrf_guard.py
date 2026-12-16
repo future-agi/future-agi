@@ -233,13 +233,21 @@ def _reject_unsafe_ip(ip_str: str, host: str, allow_private: bool = False) -> No
     raise SsrfBlocked(f"URL host '{host}' resolves to a private/internal address.")
 
 
-def _validated_ips(host: str, ips: Iterable[str], allow_private: bool) -> list[str]:
-    """Return the entire answer only if every address is allowed."""
+def _validated_ips(
+    host: str,
+    ips: Iterable[str],
+    allow_private: bool,
+    refused: Callable[[str], bool] | None = None,
+) -> list[str]:
+    """Return the entire answer only if every address is allowed.
+    ``refused`` names addresses that no record may be, whatever their class."""
     resolved_ips = sorted(set(ips))
     if not resolved_ips:
         raise HostNotResolved(f"Cannot resolve URL host '{host}'.")
     for ip_str in resolved_ips:
         _reject_unsafe_ip(ip_str, host, allow_private)
+        if refused is not None and refused(ip_str):
+            raise SsrfBlocked(f"URL host '{host}' resolves to a refused address.")
     return resolved_ips
 
 
@@ -257,9 +265,14 @@ def checked_addresses(address: str) -> tuple[str, ...]:
     return (address,)
 
 
-def _resolve_pinned_ip(host: str, allow_private: bool = False) -> str:
+def _resolve_pinned_ip(
+    host: str,
+    allow_private: bool = False,
+    refused: Callable[[str], bool] | None = None,
+) -> str:
     """Resolve `host` and validate every A/AAAA record. Returns one pinned IP.
-    ``allow_private`` also lets private/LAN addresses through, never the others."""
+    ``allow_private`` also lets private/LAN addresses through, never the others.
+    ``refused`` names addresses that no record may be, whatever their class."""
     try:
         infos = socket.getaddrinfo(host, None)
     except UnicodeError:
@@ -267,7 +280,7 @@ def _resolve_pinned_ip(host: str, allow_private: bool = False) -> str:
     except socket.gaierror as e:
         raise HostNotResolved(f"Cannot resolve URL host '{host}': {e}") from None
     resolved_ips = _validated_ips(
-        host, (str(info[4][0]) for info in infos), allow_private
+        host, (str(info[4][0]) for info in infos), allow_private, refused
     )
     pinned = CheckedAddress(resolved_ips[0])
     pinned.addresses = tuple(resolved_ips)
@@ -318,9 +331,23 @@ def _remaining(deadline):
     return remaining
 
 
-def _resolving(host: str, allow_private: bool) -> tuple:
-    """``_resolve_pinned_ip``'s arguments, passing the opt-in only when it is on."""
+def _resolving(
+    host: str, allow_private: bool, refused: Callable[[str], bool] | None = None
+) -> tuple:
+    """``_resolve_pinned_ip``'s arguments, passing the opt-in only when it is on
+    and ``refused`` only when there is one."""
+    if refused is not None:
+        return (host, allow_private, refused)
     return (host, True) if allow_private else (host,)
+
+
+def _refusing(
+    refuse_address: Callable[[str, int], bool] | None, port: int
+) -> Callable[[str], bool] | None:
+    """``refuse_address`` for one port, or None when there is none."""
+    if refuse_address is None:
+        return None
+    return lambda address: refuse_address(address, port)
 
 
 def run_before_deadline(function, args, deadline, pool=None, slots=None):
@@ -353,9 +380,9 @@ def run_before_deadline(function, args, deadline, pool=None, slots=None):
         raise TimeoutError("URL fetch deadline exceeded.") from None
 
 
-def _resolve_before_deadline(host, deadline, allow_private=False):
+def _resolve_before_deadline(host, deadline, allow_private=False, refused=None):
     return run_before_deadline(
-        _resolve_pinned_ip, _resolving(host, allow_private), deadline
+        _resolve_pinned_ip, _resolving(host, allow_private, refused), deadline
     )
 
 
@@ -694,6 +721,7 @@ def safe_fetch(
     allow_private: bool = False,
     body: bytes | None = None,
     ca_cert_data: str | None = None,
+    refuse_address: Callable[[str, int], bool] | None = None,
     truncate_at_max_bytes: bool = False,
 ) -> SsrfResponse:
     """Fetch `url` with SSRF protection.
@@ -707,6 +735,9 @@ def safe_fetch(
     address that was checked, never to a second lookup. `allow_private` also
     allows private/LAN addresses (an operator's opt-in), never the others.
     `ca_cert_data` (PEM) replaces the default CA bundle for HTTPS hops.
+    A port that is not one (0, above 65535, not a number) is refused.
+    `refuse_address(address, port)` refuses a hop when it is true for any
+    address the host resolves to, on the port the hop connects to.
     Raises ValueError when the URL or response is rejected. Optional total_timeout
     bounds DNS waiting, connection setup, headers and body across all hops;
     None preserves the existing per-operation inactivity timeout. A deadline
@@ -747,7 +778,6 @@ def safe_fetch(
         try:
             parsed = urlparse(current_url)
             host = parsed.hostname
-            raw_port = parsed.port
         except ValueError:
             raise SsrfBlocked("Invalid URL.") from None
         if parsed.username is not None or parsed.password is not None:
@@ -760,15 +790,23 @@ def safe_fetch(
             raise SsrfBlocked("Invalid URL: missing host.")
         if host.rstrip(".").lower() in METADATA_HOSTNAMES:
             raise SsrfBlocked("URL host resolves to a private/internal address.")
+        try:
+            raw_port = parsed.port
+        except ValueError:
+            raise SsrfBlocked("URL port is not valid.") from None
+        if raw_port == 0:
+            # Not "no port": an HTTP client would connect to the default one.
+            raise SsrfBlocked("URL port is not valid.")
         port = raw_port or (443 if parsed.scheme == "https" else 80)
         if allowed_hosts is not None and host not in allowed_hosts:
             raise SsrfBlocked("URL host is not allowed.")
         if allowed_ports is not None and port not in allowed_ports:
             raise SsrfBlocked("URL port is not allowed.")
+        refused = _refusing(refuse_address, port)
         pinned_ip = (
-            _resolve_pinned_ip(*_resolving(host, allow_private))
+            _resolve_pinned_ip(*_resolving(host, allow_private, refused))
             if deadline is None
-            else _resolve_before_deadline(host, deadline, allow_private)
+            else _resolve_before_deadline(host, deadline, allow_private, refused)
         )
 
         # urlsplit keeps ";params" in the path as given; urlparse splits them

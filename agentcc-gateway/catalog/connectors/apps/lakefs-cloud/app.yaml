@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "lakefs-cloud"
-version: "1.0.0"
+version: "1.0.1"
 name: "lakeFS"
 description: "Git-like branching, zero-copy commits, and CI hooks for object data lakes."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://docs.lakefs.io"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.lakefs.io"
