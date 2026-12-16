@@ -25,6 +25,7 @@ import { create } from "src/utils/zustand";
 import { useAuthContext } from "src/auth/hooks";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import useDatasetAccess from "src/sections/common/Access/useDatasetAccess";
+import { runAllowed } from "src/sections/common/Access/accessModel";
 import AuditDrawer from "src/sections/common/Audit/AuditDrawer";
 import { useDatasetRuns, useExperimentDetail } from "src/api/develop/runs";
 import {
@@ -224,8 +225,11 @@ const ExperimentRow = () => {
   const runIds = runs.map((r) => r.run_id);
   const datasetId = experiment?.dataset_id;
   // the interface contract §9 (M6): Stop, Resume and Rerun need run access on the dataset.
+  // When the access read is unavailable (no route in this build, or a
+  // failure that is not a refusal) the role decides; the server still
+  // checks every run.
   const access = useDatasetAccess(datasetId);
-  const canEdit = roleEdit && access.can.run;
+  const canEdit = runAllowed(access, roleEdit);
   const { data: datasetRuns } = useDatasetRuns(datasetId);
   const pinnedId = datasetRuns?.pinned_run_id ?? null;
   const pinned = (datasetRuns?.results ?? []).find(

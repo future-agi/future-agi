@@ -332,7 +332,8 @@ class ReleaseProofTests(unittest.TestCase):
                 sql_worker = merged(services["worker-sql-workbench"])
                 queue_worker = merged(services["worker-default"])
                 self.assertEqual(sql_worker["profiles"], [])
-                self.assertEqual(sql_worker["image"], "futureagi/future-agi:${FUTURE_AGI_VERSION:-latest}")
+                release = json.loads((ROOT / ".release-please-manifest.json").read_text())["."]
+                self.assertEqual(sql_worker["image"], f"futureagi/future-agi:${{FUTURE_AGI_VERSION:-v{release}}}")
                 self.assertEqual(sql_worker["image"], queue_worker["image"])
                 self.assertEqual(sql_worker["depends_on"], queue_worker["depends_on"])
                 self.assertEqual(sql_worker["depends_on"]["clickhouse-cdc-bootstrap"],

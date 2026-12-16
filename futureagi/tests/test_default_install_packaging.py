@@ -403,10 +403,10 @@ def test_the_gateway_loads_keys_from_the_app_and_sends_it_request_logs() -> None
     # And every minute, so a gateway that started before the app catches up.
     assert app["AGENTCC_SYNC_INTERVAL"] == "${AGENTCC_SYNC_INTERVAL:-60s}"
     assert app["AGENTCC_WEBHOOK_SECRET"] == "${AGENTCC_WEBHOOK_SECRET:-}"
-    # It loads the keys once the API is up, not during a long bootstrap.
-    assert _programs()["gateway"]["command"].startswith(
-        "/opt/futureagi/bin/after-bootstrap agentcc-gateway "
-    )
+    # It starts at once, not after the bootstrap, so its port answers 503 with
+    # Retry-After instead of resetting connections while the app starts; the
+    # startup key sync retries until the API answers (OME-1643).
+    assert _programs()["gateway"]["command"].startswith("agentcc-gateway ")
 
     distributed = _compose(DISTRIBUTED_COMPOSE)
     gateway = distributed["services"]["agentcc-gateway"]["environment"]
@@ -1543,3 +1543,24 @@ def test_a_javascript_eval_without_node_says_how_to_run_it(
         encoding="utf-8"
     )
     assert "nodejs" in base
+
+
+def test_the_boot_banner_names_the_trace_collector_fi_traces_url(
+    monkeypatch,
+) -> None:
+    """FI_BASE_URL is the API's address; the SDKs send traces to FI_TRACES_URL
+    (README Quickstart, INSTALLATION.md). The banner's Traces row must name
+    the variable that takes the collector's URL (OME-1711 item 3)."""
+    spec = importlib.util.spec_from_file_location(
+        "standalone_bootstrap_banner", STANDALONE / "bin" / "bootstrap.py"
+    )
+    bootstrap = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(bootstrap)
+    monkeypatch.setenv("FI_COLLECTOR_PUBLIC_URL", "http://traces.example:4318")
+
+    traces = [line for line in bootstrap.boot_summary() if "Traces" in line]
+
+    assert len(traces) == 1, traces
+    assert "http://traces.example:4318" in traces[0]
+    assert "FI_TRACES_URL" in traces[0]
+    assert "FI_BASE_URL" not in traces[0]
