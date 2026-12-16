@@ -20,6 +20,7 @@ from temporalio.client import (
     ScheduleAlreadyRunningError,
     ScheduleIntervalSpec,
     ScheduleListSchedule,
+    ScheduleListState,
     ScheduleOverlapPolicy,
     SchedulePolicy,
     ScheduleSpec,
@@ -46,7 +47,7 @@ def _stale_pause_note(activity_name: str) -> str:
     )
 
 
-def _is_marker_paused(state: ScheduleState | None) -> bool:
+def _is_marker_paused(state: ScheduleState | ScheduleListState | None) -> bool:
     return bool(
         state is not None
         and state.paused is True
@@ -838,12 +839,15 @@ async def _task_runner_activity_name(client: Client, action: object) -> str | No
     if not args:
         return None
     payload = args[0]
-    if isinstance(payload, TaskRunnerInput) or isinstance(
-        getattr(payload, "activity_name", None), str
-    ):
+    if isinstance(payload, TaskRunnerInput):
         return payload.activity_name
-    if isinstance(payload, dict) and isinstance(payload.get("activity_name"), str):
-        return payload["activity_name"]
+    payload_activity = getattr(payload, "activity_name", None)
+    if isinstance(payload_activity, str):
+        return payload_activity
+    if isinstance(payload, dict):
+        raw_activity = payload.get("activity_name")
+        if isinstance(raw_activity, str):
+            return raw_activity
     from temporalio.api.common.v1 import Payload
     from temporalio.converter import DataConverter
 
@@ -854,10 +858,13 @@ async def _task_runner_activity_name(client: Client, action: object) -> str | No
         else:
             decoded = [DataConverter.default.payload_converter.from_payload(payload)]
         first = decoded[0] if decoded else None
-        if isinstance(first, dict) and isinstance(first.get("activity_name"), str):
-            return first["activity_name"]
-        if isinstance(getattr(first, "activity_name", None), str):
-            return first.activity_name
+        if isinstance(first, dict):
+            decoded_activity = first.get("activity_name")
+            if isinstance(decoded_activity, str):
+                return decoded_activity
+        first_activity = getattr(first, "activity_name", None)
+        if isinstance(first_activity, str):
+            return first_activity
     return None
 
 
