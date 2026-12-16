@@ -50,3 +50,15 @@ def test_filters_request_logs_by_billing_mode(
     )
     assert resp.status_code == 200, resp.content
     assert {row["request_id"] for row in resp.json()["results"]} == exp
+
+
+@pytest.mark.integration
+@pytest.mark.api
+def test_rejects_invalid_billing_mode(auth_client):
+    for bad in ("bogus", "managed,bogus", "MANAGED", ",", "managed,"):
+        ser = GatewayRequestLogQuerySerializer(data={"billing_mode": bad})
+        assert not ser.is_valid(), f"Expected serializer error for {bad!r}"
+        assert "billing_mode" in ser.errors
+
+        resp = auth_client.get(f"/agentcc/request-logs/?billing_mode={bad}")
+        assert resp.status_code == 400, f"{bad!r}: {resp.status_code} {resp.content}"
