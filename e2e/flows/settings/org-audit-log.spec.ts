@@ -132,7 +132,7 @@ test('SET-E2E-010: org admin views gateway key audit history via deep link, filt
       /\/dashboard\/settings\/audit-log\?tab=organization&category=gateway_keys/,
     );
     await ui(page.getByTestId('organization-audit-log-panel')).toBeVisible();
-    await ui(page.getByTestId('org-audit-category-select')).toHaveValue('gateway_keys');
+    await ui(page.getByTestId('org-audit-category-select').locator('input')).toHaveValue('gateway_keys');
 
     const list = page.getByTestId('org-audit-list');
     await ui(list.getByText('Created gateway API key').first()).toBeVisible();
