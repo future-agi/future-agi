@@ -4288,7 +4288,8 @@ def acquire_source_archive(
         if archive.tell() > max_bytes:
             raise HostedHarnessError(
                 "source_archive_too_large",
-                "compressed source exceeds the hosted source limit",
+                "The GitHub repository exceeds the hosted source size limit."
+                " Upload only the agent's folder as an archive.",
                 status_code=413,
             )
         body = archive.getvalue()
@@ -5617,6 +5618,11 @@ def _connector_egress_domains(
             endpoint_host = _hostname_from_url(source.get("endpoint"))
             if endpoint_host:
                 domains.add(endpoint_host)
+    elif connector == "http":
+        endpoint_url = _config_value(config, "url", "endpoint", "endpoint_url")
+        endpoint_host = _hostname_from_url(endpoint_url)
+        if endpoint_host:
+            domains.add(endpoint_host)
     return domains
 
 

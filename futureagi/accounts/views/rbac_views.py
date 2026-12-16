@@ -71,7 +71,6 @@ from accounts.services.workspace_members import list_workspace_members
 from accounts.utils import (
     build_invite_links,
     existing_member_access_will_change,
-    generate_password,
     lock_account_and_membership,
     removed_membership_refusal,
     resolve_org,
@@ -598,7 +597,7 @@ class InviteCreateAPIView(APIView):
             )
             if not address.isascii() and address != email:
                 recipient.config["original_invite_address"] = address
-            recipient.set_password(generate_password())
+            recipient.set_unusable_password()
             recipient.save(force_insert=True, using="default")
         allow_active_grant = recipient.email in (address, address.lower())
         offers = OrganizationInvite.objects.select_for_update()
