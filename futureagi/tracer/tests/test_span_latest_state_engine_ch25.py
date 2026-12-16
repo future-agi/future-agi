@@ -30,7 +30,7 @@ Two engines, tried in this order:
     throwaway ``test_*`` one, which this module creates and drops.
 
 ``docker``
-    A fresh ``clickhouse/clickhouse-server:25.3-alpine`` container started with
+    A fresh container of the ClickHouse 25.3 image (by digest) started with
     ``--network none``, driven by ``docker exec clickhouse-client``. The image
     is never pulled — when it is not already present there is no engine. It is
     the image ``docker-compose.test.yml`` pins for the test ClickHouse, so on a
@@ -62,7 +62,10 @@ from tracer.services.clickhouse.v2.query_builders.span_list import (
 
 pytestmark = pytest.mark.integration
 
-DOCKER_IMAGE = "clickhouse/clickhouse-server:25.3-alpine"
+DOCKER_IMAGE = (
+    "clickhouse/clickhouse-server"
+    "@sha256:a4e8cf46e526a06f4f52d22f7fa8d07472b55d3c896d7ca3f159e249be38ae62"
+)
 DDL_DEVIATIONS = ("storage_policy = 'tiered'", "TTL ... TO VOLUME 'cold'")
 SCHEMA_FILES = ("002_spans_v2.sql", "019_id_remap.sql")
 SCHEMA_DIR = (
@@ -663,6 +666,16 @@ def bind(sql, params):
 
 
 STATEMENT_NAMES = sorted(statements())
+
+
+def test_docker_image_is_the_test_compose_pin():
+    """The engine image is the one docker-compose.test.yml pins, so a machine
+    that brought the test services up has it and the module does not skip."""
+    compose = Path(__file__).resolve().parents[2] / "docker-compose.test.yml"
+    digest = DOCKER_IMAGE.split("@", 1)[1]
+    assert f"clickhouse/clickhouse-server:25.3.14.14-alpine@{digest}" in (
+        compose.read_text(encoding="utf-8")
+    )
 
 
 @pytest.mark.parametrize("name", STATEMENT_NAMES)
