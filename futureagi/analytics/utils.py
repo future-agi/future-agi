@@ -37,12 +37,15 @@ def mixpanel_slack_notfy(msg):
         logger.error(f"Failed to send Slack notification: {str(e)}")
 
 
-def track_mixpanel_event(event_name, properties):
+def track_mixpanel_event(event_name, properties, raise_on_error=False):
     """Send a server-side product event (to PostHog; see analytics.product_events)."""
     try:
-        mixpanel_tracker.track_event(
-            event_name,
-            properties,
+        return bool(
+            mixpanel_tracker.track_event(
+                event_name,
+                properties,
+                raise_on_error=raise_on_error,
+            )
         )
     except Exception as e:
         error_message = f"""
@@ -52,6 +55,9 @@ def track_mixpanel_event(event_name, properties):
             """
         mixpanel_slack_notfy(error_message.strip())
         logger.error("product_event_track_failed", event_name=event_name, error=str(e))
+        if raise_on_error:
+            raise
+        return False
 
 
 # Request paths that must not wait on analytics hand the event to this small
