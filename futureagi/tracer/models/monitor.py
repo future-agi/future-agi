@@ -141,7 +141,7 @@ def backfill_encrypted_monitor_webhooks(
     updated = 0
     last_id: uuid.UUID | None = None
     while True:
-        params: list[object] = [prefix_like] * len(columns)
+        params: list[str | uuid.UUID | int] = [prefix_like] * len(columns)
         where_sql = f"({plaintext_predicates})"
         if last_id is not None:
             where_sql = f"id > %s AND {where_sql}"
