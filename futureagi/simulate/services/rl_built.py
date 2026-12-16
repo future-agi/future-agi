@@ -384,12 +384,58 @@ def pair_unserved(
     if not isinstance(unserved, dict):
         # A report is about one bundle: a row without a digest has none to match it with.
         digest = row["bundle_digest"]
-        unserved = (
+        reported = (
             _reported_unserved(job, environment_version, suite_version, digest)
             if digest
             else {}
         )
+        from_validation = _validation_unserved(job, environment_version, suite_version)
+        unserved = {**from_validation, **reported}
     return frozenset(map(str, unserved))
+
+
+def _validation_unserved(
+    job: Any, environment_version: Any, suite_version: Any
+) -> dict[str, str]:
+    """Scenarios not ``runnable`` according to ``scenario_lifecycle`` when a
+    ``HarnessSuiteValidation`` row exists for the pair.
+
+    Proved scenarios (``active``), judged-only scenarios (``kept_as_written``), and
+    ``validation_unavailable`` stay servable. Temporary ``storage_unreadable``
+    failures raise a retryable 503 instead of dropping scenarios into unserved.
+    ``proofs_unread`` falls through to ``not runnable(view)`` with its own reason.
+    """
+    from simulate.models.harness_versioning import HarnessSuiteValidation
+
+    if not HarnessSuiteValidation.no_workspace_objects.filter(
+        suite_version_id=suite_version.id,
+        environment_version_id=environment_version.id,
+        deleted=False,
+    ).exists():
+        return {}
+
+    from simulate.services.harness_scenario_lifecycle import (
+        runnable,
+        scenario_lifecycle,
+    )
+
+    views = scenario_lifecycle(
+        job,
+        suite_version=suite_version,
+        environment_version=environment_version,
+    )
+    unserved: dict[str, str] = {}
+    for key, view in views.items():
+        if view.get("reason") == "storage_unreadable":
+            raise HostedHarnessError(
+                "environment_unavailable",
+                "Could not read validation state right now; retry.",
+                status_code=503,
+                retryable=True,
+            )
+        if not runnable(view):
+            unserved[str(key)] = str(view.get("reason") or "not_proved")
+    return unserved
 
 
 def _reported_unserved(
