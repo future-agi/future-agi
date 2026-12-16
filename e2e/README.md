@@ -632,6 +632,12 @@ yourself — the `feat`-in-an-uncovered-area signal reads it, and nothing else p
 yarn coverage --base origin/<base> --title "<branch or PR title>" --body <file>
 ```
 
+CI runs the same classifier on every non-draft PR into `dev` and `main`
+(`.github/workflows/e2e-coverage.yml`). When the verdict is UNDETERMINED, the output names the
+behaviour files that caused it. The workflow re-runs on `edited`, so correcting the `E2E:` line
+in the PR body re-checks it without a push. Release-please PRs and PRs whose head is `dev` or
+`main` are skipped.
+
 ---
 
 ## Quarantine and the flake policy

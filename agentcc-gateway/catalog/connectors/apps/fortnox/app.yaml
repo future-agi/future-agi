@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "fortnox"
-version: "1.0.0"
+version: "1.0.1"
 name: "Fortnox"
 description: "Sweden's leading cloud accounting platform for invoices, vouchers, supplier bills, and SIE exports."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://api.fortnox.se/apidocs"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://api.fortnox.se/apidocs"

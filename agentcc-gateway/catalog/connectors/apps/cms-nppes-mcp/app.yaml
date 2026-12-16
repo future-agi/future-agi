@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "cms-nppes-mcp"
-version: "1.0.0"
+version: "1.0.1"
 name: "CMS NPPES Registry MCP"
 description: "Verify US healthcare provider NPI numbers, taxonomy codes, and practice sites via CMS NPPES MCP."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://npiregistry.cms.hhs.gov/api-page"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://npiregistry.cms.hhs.gov/api-page"

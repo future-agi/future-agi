@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "sp-global-market"
-version: "1.0.0"
+version: "1.0.1"
 name: "S&P Global Market Intel"
 description: "S&P Capital IQ and Credit Ratings API serving corporate financials, M&A deals, and ratings."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developer.marketplace.spglobal.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.marketplace.spglobal.com/"
