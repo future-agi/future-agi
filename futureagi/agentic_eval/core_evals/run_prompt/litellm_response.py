@@ -799,7 +799,7 @@ class RunPrompt:
 
         # Normalize audio input using shared utility
         audio_bytes = audio_bytes_from_url_or_base64(
-            audio_input, organization_id=self.organization_id
+            audio_input, organization_id=getattr(self, "organization_id", None)
         )
 
         try:

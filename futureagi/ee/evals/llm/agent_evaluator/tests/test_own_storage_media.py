@@ -134,13 +134,31 @@ def test_a_system_voice_template_reads_the_requesting_orgs_recording(storage):
     organization's own recording and still turns another's away; with no
     request organization there is none to read for."""
     from accounts.models.organization import Organization
+    from accounts.models.user import User
+    from accounts.models.workspace import Workspace
     from evaluations.engine.instance import create_eval_instance
     from model_hub.models.choices import OwnerChoices
     from model_hub.models.evals_metric import EvalTemplate
+    from tfc.constants.roles import OrganizationRoles
 
-    Organization.objects.create(id=ORG, name=f"voice-org-{uuid.uuid4().hex[:8]}")
+    tag = uuid.uuid4().hex[:8]
+    org = Organization.objects.create(id=ORG, name=f"voice-org-{tag}")
+    user = User.objects.create_user(
+        email=f"voice-{tag}@example.invalid",
+        password="testpassword123",
+        name="Voice tester",
+        organization=org,
+        organization_role=OrganizationRoles.OWNER,
+    )
+    Workspace.objects.create(
+        name=f"voice-ws-{tag}",
+        organization=org,
+        is_default=True,
+        is_active=True,
+        created_by=user,
+    )
     template = EvalTemplate.no_workspace_objects.create(
-        name=f"voice-system-{uuid.uuid4().hex[:8]}",
+        name=f"voice-system-{tag}",
         organization=None,
         workspace=None,
         owner=OwnerChoices.SYSTEM.value,
