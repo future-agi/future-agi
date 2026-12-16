@@ -80,17 +80,17 @@ class SkipDatabaseIfLegacyApplied(Operation):
         self.operations = list(operations)
 
     @property
-    def reversible(self):
+    def reversible(self):  # type: ignore[override]
         return all(operation.reversible for operation in self.operations)
 
     @property
-    def reduces_to_sql(self):
+    def reduces_to_sql(self):  # type: ignore[override]
         # Never execute a RunPython while collecting SQL. A mixed wrapper is
         # represented by Django's non-SQL comment, not incomplete runnable SQL.
         return all(operation.reduces_to_sql for operation in self.operations)
 
     @property
-    def atomic(self):
+    def atomic(self):  # type: ignore[override]
         if len(self.operations) == 1:
             return self.operations[0].atomic
         return False

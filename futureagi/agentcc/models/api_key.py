@@ -1,4 +1,5 @@
 import uuid
+from typing import ClassVar
 
 from django.db import models
 
@@ -87,9 +88,11 @@ class AgentccAPIKey(BaseModel):
     # BaseModel's managers, redeclared so objects stays the default manager,
     # plus an unfiltered base manager (Meta.base_manager_name) for related
     # object and deletion access, including soft-deleted rows.
-    objects = BaseModelManager()
-    all_objects = AllObjectsManager()
-    no_workspace_objects = NoWorkspaceFilterManager()
+    objects: ClassVar[BaseModelManager] = BaseModelManager()
+    all_objects: ClassVar[AllObjectsManager] = AllObjectsManager()
+    no_workspace_objects: ClassVar[NoWorkspaceFilterManager] = (
+        NoWorkspaceFilterManager()
+    )
     unscoped_objects = models.Manager()
 
     class Meta:
