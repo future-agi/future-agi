@@ -36,6 +36,10 @@ export default function ScalingControlsSection({
   dirty = false,
   savedNotice = "",
   saveError = "",
+  saveConflict = false,
+  saveDisabled = false,
+  scaleMissing = false,
+  onRefresh = undefined,
   disabled = false,
   testId = "scaling-controls-section",
   editableReplicaPolicy = true,
@@ -266,7 +270,7 @@ export default function ScalingControlsSection({
               {DEFAULT_SCALING.concurrencyPerReplica} concurrent calls / replica
             </Typography>
             <Typography typography="s3" color="text.secondary">
-              Managed by the deployment runtime; replica min/max is submitted on create.
+              Managed by the deployment runtime.
             </Typography>
           </Box>
         )}
@@ -377,7 +381,36 @@ export default function ScalingControlsSection({
         </Typography>
       </Box>
 
-      {saveError && <Alert severity="error">{saveError}</Alert>}
+      {scaleMissing && (
+        <Typography
+          typography="s3"
+          color="text.secondary"
+          data-testid="scaling-unavailable-note"
+        >
+          Current scaling policy was not reported; saving is disabled.
+        </Typography>
+      )}
+
+      {saveError && (
+        <Alert
+          severity="error"
+          data-testid="scaling-save-error"
+          action={
+            saveConflict && onRefresh ? (
+              <Button
+                color="inherit"
+                size="small"
+                onClick={onRefresh}
+                data-testid="scaling-refresh-btn"
+              >
+                Refresh
+              </Button>
+            ) : undefined
+          }
+        >
+          {saveError}
+        </Alert>
+      )}
       {savedNotice && <Alert severity="success">{savedNotice}</Alert>}
 
       {onSave && (
@@ -386,7 +419,7 @@ export default function ScalingControlsSection({
             size="small"
             variant="contained"
             loading={saving}
-            disabled={disabled || !dirty || hasProblems}
+            disabled={disabled || saveDisabled || !dirty || hasProblems}
             onClick={() => onSave(scaling)}
             data-testid="scaling-save-btn"
           >
@@ -413,6 +446,10 @@ ScalingControlsSection.propTypes = {
   dirty: PropTypes.bool,
   savedNotice: PropTypes.string,
   saveError: PropTypes.string,
+  saveConflict: PropTypes.bool,
+  saveDisabled: PropTypes.bool,
+  scaleMissing: PropTypes.bool,
+  onRefresh: PropTypes.func,
   disabled: PropTypes.bool,
   testId: PropTypes.string,
   editableReplicaPolicy: PropTypes.bool,

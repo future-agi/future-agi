@@ -94,12 +94,36 @@ export function sampleRateEnvValue(rate) {
   return found ? found.envValue : "1.0";
 }
 
+export function readScaleContract(deployment) {
+  const scale = deployment?.scale;
+  if (
+    !scale ||
+    typeof scale !== "object" ||
+    !Number.isSafeInteger(scale.min) ||
+    scale.min < 0 ||
+    !Number.isSafeInteger(scale.max) ||
+    scale.max < 1 ||
+    scale.max < scale.min ||
+    !Number.isSafeInteger(scale.generation) ||
+    scale.generation < 0
+  ) {
+    return null;
+  }
+  return {
+    min: scale.min,
+    max: scale.max,
+    generation: scale.generation,
+  };
+}
+
 export function normalizeScaling(raw = {}) {
   const src = raw && typeof raw === "object" ? raw : {};
-  const minReplicas = Math.max(0, toInt(src.minReplicas, DEFAULT_SCALING.minReplicas));
+  const minInput = src.minReplicas !== undefined ? src.minReplicas : src.min;
+  const maxInput = src.maxReplicas !== undefined ? src.maxReplicas : src.max;
+  const minReplicas = Math.max(0, toInt(minInput, DEFAULT_SCALING.minReplicas));
   const maxReplicas = Math.max(
     Math.max(1, minReplicas),
-    toInt(src.maxReplicas, DEFAULT_SCALING.maxReplicas),
+    toInt(maxInput, DEFAULT_SCALING.maxReplicas),
   );
   const concurrencyPerReplica = Math.min(
     100,

@@ -32,7 +32,6 @@ export const deploymentRoutes = {
   logs: (id) => `${ROOT}/${segment(id)}/logs`,
   revisions: (id) => `${ROOT}/${segment(id)}/revisions`,
   invoke: (id) => `${ROOT}/${segment(id)}/invoke`,
-  rollbackLive: (id) => `${ROOT}/${segment(id)}/rollback`,
   token: (id) => `${ROOT}/${segment(id)}/access-token`,
   rollback: (id, revision) => {
     if (!Number.isSafeInteger(revision) || revision < 1)
@@ -194,21 +193,31 @@ export function createDeploymentsApi({
         method: "POST",
         json: payload,
       }).then((body) => body?.deployment || body),
-    redeployLive: (id, payload = {}) =>
-      omegaJson(deploymentRoutes.redeploy(id), {
-        method: "POST",
-        json: payload,
-      }).then((body) => body?.deployment || body),
-    rollbackLive: (id, revision, reason) =>
-      omegaJson(deploymentRoutes.rollbackLive(id), {
-        method: "POST",
-        json: { revision, ...(reason ? { reason } : {}) },
-      }).then((body) => body?.deployment || body),
-    updateScaling: (id, scaling) =>
-      omegaJson(deploymentRoutes.scaling(id), {
+    updateScaling: (
+      id,
+      { min, max, expectedGeneration } = {},
+      { idempotencyKey } = {},
+    ) => {
+      if (
+        !Number.isSafeInteger(min) ||
+        min < 0 ||
+        !Number.isSafeInteger(max) ||
+        max < 1 ||
+        max < min
+      ) {
+        throw new TypeError(
+          "Scaling bounds require non-negative integer min and max >= max(1, min).",
+        );
+      }
+      if (!Number.isSafeInteger(expectedGeneration) || expectedGeneration < 0) {
+        throw new TypeError("expectedGeneration must be a non-negative integer.");
+      }
+      return omegaJson(deploymentRoutes.scaling(id), {
         method: "PUT",
-        json: scaling,
-      }).then((body) => body?.deployment || body),
+        json: { min, max, expectedGeneration },
+        headers: keyed(idempotencyKey),
+      }).then((body) => body?.deployment || body);
+    },
     updateTracing: (id, tracing) =>
       omegaJson(deploymentRoutes.tracing(id), {
         method: "PATCH",
@@ -217,14 +226,16 @@ export function createDeploymentsApi({
     rollback: (
       id,
       revision,
-      { expectedRevision, reason },
-      { idempotencyKey },
-    ) =>
-      omegaJson(deploymentRoutes.rollback(id, revision), {
+      { expectedRevision, reason } = {},
+      { idempotencyKey } = {},
+    ) => {
+      const text = typeof reason === "string" ? reason.trim() : "";
+      return omegaJson(deploymentRoutes.rollback(id, revision), {
         method: "POST",
-        json: reason ? { expectedRevision, reason } : { expectedRevision },
+        json: text ? { expectedRevision, reason: text } : { expectedRevision },
         headers: keyed(idempotencyKey),
-      }),
+      });
+    },
     /** -> detail (status "stopped", `stopped` {at, by, reason}) */
     stop: (id, { reason } = {}, { idempotencyKey }) =>
       omegaJson(deploymentRoutes.stop(id), {

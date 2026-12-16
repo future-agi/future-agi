@@ -391,9 +391,9 @@ describe("Deployment Detail — Traces & Runs + Overview + Settings", () => {
     );
   });
 
-  it("renders live-editable Scaling and Tracing cards in Settings tab and saves via PATCH", async () => {
+  it("renders Scaling and Tracing cards in Settings tab and saves keyed scale bounds", async () => {
     const dep = detailView({
-      scaling: { ...DEFAULT_SCALING },
+      scale: { min: 0, max: 5, generation: 1 },
       tracing: {
         enabled: true,
         projectId: "proj-prod",
@@ -404,7 +404,11 @@ describe("Deployment Detail — Traces & Runs + Overview + Settings", () => {
     const api = fakeApi({
       updateScaling: vi.fn(async (_id, payload) => ({
         ...dep,
-        scaling: payload,
+        scale: {
+          min: payload.min,
+          max: payload.max,
+          generation: payload.expectedGeneration + 1,
+        },
       })),
       updateTracing: vi.fn(async (_id, payload) => ({
         ...dep,
@@ -418,6 +422,8 @@ describe("Deployment Detail — Traces & Runs + Overview + Settings", () => {
     expect(screen.getByTestId("settings-tracing-card")).toBeInTheDocument();
     // Auto-injected OTLP env vars shown in Environment Variables card
     expect(screen.getAllByText("FI_TRACING_ENABLED").length).toBeGreaterThanOrEqual(1);
+    expect(screen.queryByTestId("scaling-concurrency")).toBeNull();
+    expect(screen.queryByTestId("scaling-idle-seconds")).toBeNull();
 
     // Edit maxReplicas -> 12 and save
     fireEvent.change(screen.getByTestId("scaling-max-replicas"), {
@@ -427,7 +433,8 @@ describe("Deployment Detail — Traces & Runs + Overview + Settings", () => {
     await waitFor(() =>
       expect(api.updateScaling).toHaveBeenCalledWith(
         dep.id,
-        expect.objectContaining({ maxReplicas: 12 }),
+        { min: 0, max: 12, expectedGeneration: 1 },
+        { idempotencyKey: expect.stringMatching(/^fa-dep-scaling-/) },
       ),
     );
   });
