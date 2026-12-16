@@ -29,6 +29,10 @@ import AgGridLoadingOverlay from "src/components/ag-grid/AgGridLoadingOverlay";
 import { AG_GRID_LICENSE_KEY } from "src/config-global";
 import { isAgGridEnterpriseEnabled } from "src/utils/ag-grid-license";
 
+// Server-side grids (traces, spans, sessions, users, annotations, Error Feed,
+// alerts, knowledge bases, datasets) still render without a key: the wrapper
+// runs them on the Community infinite row model. With a key every build
+// registers the Enterprise modules below and sets the licence.
 const ENTERPRISE_MODULES = [
   ServerSideRowModelModule,
   ServerSideRowModelApiModule,

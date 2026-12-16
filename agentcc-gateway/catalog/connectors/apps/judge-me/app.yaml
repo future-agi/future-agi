@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "judge-me"
-version: "1.0.0"
+version: "1.0.1"
 name: "Judge.me"
 description: "High-volume ecommerce product review platform with verified buyer badges and review widgets."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://judge.me/api/docs"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://judge.me/api/docs"

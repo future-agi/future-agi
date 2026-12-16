@@ -84,6 +84,11 @@ describe("AG Grid licence mode", () => {
     expect((await loadLicense()).isAgGridEnterpriseEnabled()).toBe(true);
   });
 
+  // Without a key the server-side grids (traces, spans, sessions, users,
+  // annotations, Error Feed, alerts, knowledge bases, datasets) still render:
+  // src/components/ag-grid/AgGridReact.jsx runs them on the Community infinite
+  // row model (AgGridReact.community.test.jsx), and the inventory below fails if
+  // a grid bypasses that wrapper.
   it("registers AG Grid Community only, and no licence, without a key", async () => {
     vi.stubEnv("VITE_AG_GRID_LICENSE_KEY", "");
     const setup = await import("src/utils/ag-grid-setup");

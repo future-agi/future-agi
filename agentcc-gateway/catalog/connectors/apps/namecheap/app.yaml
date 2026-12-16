@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "namecheap"
-version: "1.0.0"
+version: "1.0.1"
 name: "Namecheap"
 description: "Manage Namecheap domain registrations, host DNS records, SSL certificates, and domain transfers."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://www.namecheap.com/support/api/intro/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://www.namecheap.com/support/api/intro/"
