@@ -1132,6 +1132,12 @@ func TestPIIEffectiveQueryUsesTheSharedPIIRedactionExpr(t *testing.T) {
 	if n := strings.Count(piiEffectiveQuery, "workspace_id IS NOT DISTINCT FROM"); n != 2 {
 		t.Errorf("piiEffectiveQuery matches workspaces %d times with IS NOT DISTINCT FROM, want 2", n)
 	}
+	if n := strings.Count(piiEffectiveQuery, "accounts_workspace"); n != 2 {
+		t.Errorf("piiEffectiveQuery checks accounts_workspace %d times for NULL-workspace default inheritance, want 2", n)
+	}
+	if n := strings.Count(piiNameWideQuery, "accounts_workspace"); n != 1 {
+		t.Errorf("piiNameWideQuery checks accounts_workspace %d times for NULL-workspace default inheritance, want 1", n)
+	}
 	for name, q := range map[string]string{"piiEffectiveQuery": piiEffectiveQuery, "piiNameWideQuery": piiNameWideQuery} {
 		if strings.Count(q, "$1") != 1 || strings.Contains(q, "$2") || strings.Contains(q, "%") {
 			t.Errorf("%s must use $1 once, no other parameter and no percent sign", name)

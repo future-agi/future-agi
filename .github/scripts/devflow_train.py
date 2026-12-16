@@ -1320,14 +1320,18 @@ def is_cache_buster(path: str) -> bool:
 
 
 def pr_lane(m: dict) -> str:
-    """Group pull requests by CI cost and cache profile: pure frontend PRs ride
-    together (fast FE-only CI), cache-busters ride together, and backend/mixed
-    PRs ride together."""
+    """Group pull requests by CI cost and cache profile: pure frontend,
+    gateway, and collector PRs ride in their own fast path-disjoint lanes,
+    cache-busters ride together, and backend/mixed PRs ride together."""
     files = m.get("files") or ()
     if any(is_cache_buster(p) for p in files):
         return "cache_buster"
     if files and all(p.startswith("frontend/") for p in files):
         return "frontend"
+    if files and all(p.startswith("agentcc-gateway/") for p in files):
+        return "gateway"
+    if files and all(p.startswith("fi-collector/") for p in files):
+        return "collector"
     return "backend"
 
 

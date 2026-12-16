@@ -33,7 +33,8 @@ DELIVERY_STATUSES = (
 
 class SubscriptionInput(StrictInputSerializer):
     event_type = serializers.CharField(
-        max_length=100, help_text="A catalog type or prompt.* / deployment.run.*"
+        max_length=100,
+        help_text="A catalog type or prompt.* / deployment.run.* / epoch.*",
     )
     filters = serializers.DictField(required=False, default=dict)
 

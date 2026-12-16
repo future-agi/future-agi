@@ -659,9 +659,9 @@ def operation_risks(operation, app, state, registry, fresh=None):
             f"unclassified custom migration operation {module}.{kind}", "the migration and scripts/check_update_safety.py (explicit classifier)")
     risks = []
 
-    def add(table, risk, **detail):
+    def add(table, risk, *, any_table=False, **detail):
         row = {"table": "postgres:" + table, "risk_class": risk, "operation": kind, **detail}
-        if table in pg and table not in fresh and row not in risks:
+        if (any_table or table in pg) and table not in fresh and row not in risks:
             risks.append(row)
 
     if isinstance(operation, migrations.SeparateDatabaseAndState):
@@ -818,7 +818,7 @@ def operation_risks(operation, app, state, registry, fresh=None):
         if getattr(field, "generated", False):
             add(table, "table_rewrite")
         if not field.null and getattr(field, "db_default", NOT_PROVIDED) is NOT_PROVIDED:
-            add(table, "not_null")
+            add(table, "not_null", any_table=True)
     elif kind in ("AddIndex", "AddIndexConcurrently", "RemoveIndex", "RemoveIndexConcurrently", "RenameIndex"):
         add(table, "index")
     elif kind in ("AlterIndexTogether", "AlterUniqueTogether"):
