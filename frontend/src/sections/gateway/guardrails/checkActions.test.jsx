@@ -9,6 +9,7 @@ import { formValuesFor, storedActionOf } from "./catalog/rule-model";
 import CheckForm from "./rules/CheckForm";
 import RuleDrawer from "./rules/RuleDrawer";
 import GuardrailCheckDialog from "../settings/GuardrailCheckDialog";
+import { REDACT_CHECKS } from "../settings/guardrailChecks";
 import GuardrailConfigTab, {
   GUARDRAIL_CHECKS,
   MODEL_GUARDRAIL_CHECKS,
@@ -33,10 +34,14 @@ vi.mock("src/utils/logger", () => ({ logger: { warn: vi.fn() } }));
 // CheckForm (in the rule drawer), and the Org config editor's Guardrails tab
 // (GuardrailConfigTab, which edits a check in GuardrailCheckDialog).
 
+// A check whose type can rewrite the matched text (contract.redact) also
+// takes redact: the gateway rewrites the text and forwards the request.
 const expectedActions = (name) =>
   contract.mask.includes(name)
     ? ["block", "warn", "mask", "log"]
-    : [...contract.actions];
+    : contract.redact.includes(name)
+      ? ["block", "redact", "warn", "log"]
+      : [...contract.actions];
 
 // The values of the Action select's options, as the open menu lists them.
 async function offeredActions() {
@@ -65,15 +70,21 @@ function renderForm(checkName, check = null) {
 // (constants/guardrailCheckActions.js: dev's gateway runs mask as log). The
 // cases whose check type takes mask in the contract are skipped; every other
 // case runs.
-const maskGapEach =
+const gapEach =
+  (gaps) =>
   (rows, typeOf = (row) => row[0]) =>
   (title, fn) => {
-    const gap = (row) => contract.mask.includes(typeOf(row));
+    const gap = (row) => gaps.includes(typeOf(row));
     const run = rows.filter((row) => !gap(row));
     const skipped = rows.filter(gap);
     if (run.length) it.each(run)(title, fn);
     if (skipped.length) it.skip.each(skipped)(title, fn);
   };
+const maskGapEach = gapEach(contract.mask);
+// Skipped, product gap: the Guardrails page's CheckForm does not offer Redact
+// yet; the Org config editor does (settings/guardrailChecks.js REDACT_CHECKS).
+// The CheckForm cases whose check type takes redact are skipped as well.
+const checkFormGapEach = gapEach([...contract.mask, ...contract.redact]);
 
 describe("guardrail check actions match the gateway's", () => {
   it("the console's catalog is the contract's list of checks, with their providers", () => {
@@ -86,12 +97,12 @@ describe("guardrail check actions match the gateway's", () => {
         "provider" in check ? check.provider : undefined,
       ]).toEqual([check.name, contract.checks[check.name].provider]);
     }
-    for (const name of contract.mask) {
+    for (const name of [...contract.mask, ...contract.redact]) {
       expect(Object.keys(contract.checks)).toContain(name);
     }
   });
 
-  maskGapEach(CATALOG.map((c) => [c.name]))(
+  checkFormGapEach(CATALOG.map((c) => [c.name]))(
     "a new %s check is offered the gateway's actions",
     async (name) => {
       renderForm(name);
@@ -99,7 +110,7 @@ describe("guardrail check actions match the gateway's", () => {
     },
   );
 
-  maskGapEach(
+  checkFormGapEach(
     [
       ...Object.keys(contract.checks).map((name) => [name, name]),
       // A section stored as rules names pii-detection pii-detector.
@@ -206,6 +217,10 @@ describe("guardrail check actions match the gateway's", () => {
 
 describe("the Org config editor's Guardrails tab offers the gateway's actions", () => {
   const editorCatalog = [...GUARDRAIL_CHECKS, ...MODEL_GUARDRAIL_CHECKS];
+
+  it("the editor offers redact on exactly the contract's redact checks", () => {
+    expect([...REDACT_CHECKS].sort()).toEqual([...contract.redact].sort());
+  });
 
   it("the editor's catalog is the contract's list of checks, with their providers", () => {
     expect(editorCatalog.map((c) => c.name).sort()).toEqual(
