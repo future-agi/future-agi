@@ -26,19 +26,33 @@ def owned_connections(user, organization):
     return queryset.filter(user=user, organization=organization, deleted=False)
 
 
+class MCPConnectionOrganizationConflictError(ValueError):
+    """Raised when a (user, workspace) MCPConnection belongs to another organization."""
+
+
 def get_or_create_connection(user, organization, workspace, *, connection_mode="stdio"):
-    """Get or create an MCPConnection for the given user, organization, and workspace."""
+    """Get or create an MCPConnection for the given user, organization, and workspace.
+
+    When ``workspace`` is set, looks up by the same ``(user, workspace)`` key as
+    ``unique_mcp_connection_per_user_workspace`` so a row belonging to another
+    organization raises ``MCPConnectionOrganizationConflictError`` rather than
+    colliding with an unhandled ``IntegrityError``.
+    """
     from django.db import IntegrityError, transaction
 
-    lookup = {
-        "user": user,
-        "organization": organization,
-        "deleted": False,
-    }
     if workspace is None:
-        lookup["workspace__isnull"] = True
+        lookup = {
+            "user": user,
+            "organization": organization,
+            "workspace__isnull": True,
+            "deleted": False,
+        }
     else:
-        lookup["workspace"] = workspace
+        lookup = {
+            "user": user,
+            "workspace": workspace,
+            "deleted": False,
+        }
 
     connection = (
         MCPConnection.no_workspace_objects.filter(**lookup)
@@ -62,6 +76,10 @@ def get_or_create_connection(user, organization, workspace, *, connection_mode="
             )
             if connection is None:
                 raise
+    if workspace is not None and connection.organization_id != organization.id:
+        raise MCPConnectionOrganizationConflictError(
+            "MCPConnection for this user and workspace belongs to another organization"
+        )
     try:
         with transaction.atomic():
             MCPToolGroupConfig.no_workspace_objects.get_or_create(connection=connection)
