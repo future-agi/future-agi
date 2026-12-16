@@ -239,7 +239,16 @@ test(
     }, { timeout: UI_READY });
     // Step 7.
     await test.step('show the run\'s calls', async () => {
-      await page.getByLabel(EXPAND_ALL, { exact: true }).check({ timeout: UI_READY });
+      const expandAll = page.getByLabel(EXPAND_ALL, { exact: true });
+      await expect(page.getByRole('tab', { name: TEST_RUNS_TAB })).toBeVisible({ timeout: UI_READY });
+      await expect(expandAll).toBeVisible({ timeout: UI_READY });
+      await expect(expandAll).toBeEnabled({ timeout: UI_READY });
+      await expect(async () => {
+        if (!(await expandAll.isChecked())) {
+          await expandAll.click();
+        }
+        await expect(expandAll).toBeChecked();
+      }).toPass({ timeout: UI_READY });
     }, { timeout: UI_READY });
     // Step 8.
     await test.step('tick a and c', async () => {

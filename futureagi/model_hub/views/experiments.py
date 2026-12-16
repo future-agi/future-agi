@@ -1646,12 +1646,9 @@ class DatasetExperimentsView(APIView):
 
             if column_config_only:
                 # Determine experiment-level output format (uniform across all prompt configs)
-                try:
-                    experiment_output_format = (experiment.prompt_config or [{}])[
-                        0
-                    ].get("output_format", "text")
-                except Exception:
-                    experiment_output_format = "text"
+                experiment_output_format = _rows_output_format(
+                    experiment, is_v2, deadline
+                )
 
                 response_data = {
                     "column_config": column_config,
@@ -1666,12 +1663,7 @@ class DatasetExperimentsView(APIView):
             table_data = [cells_by_row[rid] for rid in row_ids_list]
 
             # Determine experiment-level output format (uniform across all prompt configs)
-            try:
-                experiment_output_format = (experiment.prompt_config or [{}])[0].get(
-                    "output_format", "text"
-                )
-            except Exception:
-                experiment_output_format = "text"
+            experiment_output_format = _rows_output_format(experiment, is_v2, deadline)
 
             deadline.before_query()
             descriptions = {
@@ -3585,6 +3577,15 @@ class AddExperimentEvalView(APIView):
             raw_mapping = (
                 raw_config.get("mapping") if isinstance(raw_config, dict) else None
             )
+            # The experiment's Add evaluations drawer maps the source dataset's
+            # columns. As experiment create and update do, point each one the
+            # snapshot copied at its copy; ids with no copy are still refused.
+            if experiment.snapshot_dataset_id and isinstance(raw_mapping, dict):
+                raw_mapping = _translate_eval_mapping(
+                    raw_mapping,
+                    _build_column_mapping_from_snapshot(experiment.snapshot_dataset),
+                )
+                raw_config = {**raw_config, "mapping": raw_mapping}
             try:
                 _validate_experiment_eval_mapping_columns(
                     raw_mapping,
@@ -3645,7 +3646,7 @@ class AddExperimentEvalView(APIView):
             selected_template = template
             try:
                 normalized_config = normalize_eval_runtime_config(
-                    selected_template.config, validated_data.get("config", {})
+                    selected_template.config, raw_config
                 )
                 _validate_eval_metric_mapping(selected_template, normalized_config)
             except ValueError as e:
@@ -5889,6 +5890,22 @@ def get_v2_output_format(experiment):
         experiment_dataset__deleted=False,
     ).first()
     return epc.output_format if epc else "string"
+
+
+def _rows_output_format(experiment, is_v2, deadline):
+    """Experiment-level output format reported by the rows view.
+
+    V2 experiments keep their configs in ExperimentPromptConfig and save the
+    deprecated ``prompt_config`` JSON as ``[]``, so reading that JSON reported
+    "text" for every V2 experiment and the Data tab never offered Show Diff.
+    """
+    if is_v2:
+        deadline.before_query()
+        return get_v2_output_format(experiment)
+    try:
+        return (experiment.prompt_config or [{}])[0].get("output_format", "text")
+    except Exception:
+        return "text"
 
 
 def get_working_dataset(experiment):

@@ -106,9 +106,10 @@ func (h *Handlers) keyProviderAllowed(rc *models.RequestContext, id string) bool
 
 // requestedKeyProviderAllowed is keyProviderAllowed for a provider serving the
 // requested model itself, whether resolved or chosen by failover. Internal
-// service keys are not held to a provider list there.
+// keys with an explicit provider list are held to it; unrestricted internal
+// keys pass because CanAccessProvider allows all providers when the list is empty.
 func (h *Handlers) requestedKeyProviderAllowed(rc *models.RequestContext, id string) bool {
-	return rc.Metadata["key_type"] == "internal" || h.keyProviderAllowed(rc, id)
+	return h.keyProviderAllowed(rc, id)
 }
 
 // fallbackCandidates lists the fallback models after the one chosen while the

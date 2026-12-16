@@ -1,6 +1,10 @@
 from rest_framework import serializers
 
-from simulate.credential_validation import check_credential_values
+from simulate.credential_validation import (
+    STORED_PREFIX_ERROR,
+    check_credential_values,
+    has_encrypted_prefix,
+)
 from simulate.models.agent_definition import (
     AgentDefinition,
     AgentDefinitionAuthenticationChoices,
@@ -30,9 +34,9 @@ class AgentVersionCreateRequestSerializer(serializers.Serializer):
     agent_type = serializers.ChoiceField(
         choices=AgentTypeChoices.choices, required=False
     )
-    description = serializers.CharField(
-        required=False, allow_blank=True, allow_null=True
-    )
+    # The agent's description column is required, so null is refused here; send
+    # an empty string or omit the field instead.
+    description = serializers.CharField(required=False, allow_blank=True)
     provider = serializers.CharField(required=False, allow_blank=True, allow_null=True)
     api_key = serializers.CharField(required=False, allow_blank=True, allow_null=True)
     assistant_id = serializers.CharField(
@@ -105,6 +109,21 @@ class AgentVersionCreateRequestSerializer(serializers.Serializer):
         """Ensure agent_name is not empty or whitespace-only."""
         if value is not None and not value.strip():
             raise serializers.ValidationError("Agent name cannot be empty")
+        return value
+
+    def validate_api_key(self, value):
+        if has_encrypted_prefix(value):
+            raise serializers.ValidationError(STORED_PREFIX_ERROR)
+        return value
+
+    def validate_livekit_api_key(self, value):
+        if has_encrypted_prefix(value):
+            raise serializers.ValidationError(STORED_PREFIX_ERROR)
+        return value
+
+    def validate_livekit_api_secret(self, value):
+        if has_encrypted_prefix(value):
+            raise serializers.ValidationError(STORED_PREFIX_ERROR)
         return value
 
     def validate_language(self, value):
