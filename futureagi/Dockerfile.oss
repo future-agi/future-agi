@@ -58,8 +58,8 @@
 #   * HEALTHCHECK: docker/healthcheck.py, which probes only the roles that
 #     listen (backend: GET /health/ on :80).
 #   * Runs as root by default: the published cloud deployment binds :80 and
-#     mounts root-owned volumes into this image. /app/backend and the
-#     directories the app writes to are owned by appuser (uid 1000), so
+#     mounts root-owned volumes into this image. Only the directories the app
+#     writes to are owned by appuser (uid 1000); the code stays root's. So
 #     `--user 1000:1000` (compose `user:`, Helm runAsUser) works; Docker lets
 #     that uid bind :80 (Docker >= 20.10).
 # ============================================================================
@@ -306,11 +306,12 @@ RUN . /usr/local/lib/futureagi/image-variant.sh \
 COPY docker/healthcheck.py /usr/local/lib/futureagi/healthcheck.py
 
 WORKDIR $PROJECT_ROOT
-RUN mkdir -p media logs static && chown -R appuser:appuser /app
+RUN mkdir -p media logs static
 
 COPY . .
-# The source stays root-owned; the directories the app writes to belong to
-# appuser, so the image also runs as `--user 1000:1000`: logs, media and
+# The source, /app and the project root stay root-owned (code runs from here
+# as root too); the directories the app writes to belong to appuser, so the
+# image also runs as `--user 1000:1000`: logs, media and
 # collected static files under the project root, and under tfc/ (Django's
 # BASE_DIR) the log directory the settings create on import, SAML metadata
 # and logs, and dataset-compare scratch files. Helm mounts an emptyDir on
@@ -333,7 +334,7 @@ RUN test -f agentcc/connector_catalog/catalog.json.gz \
     fi \
     && find tfc/logs logs -mindepth 1 -delete \
     && chown -R appuser:appuser static \
-    && chown appuser:appuser . logs media static \
+    && chown appuser:appuser logs media static \
         tfc/logs tfc/saml_logs tfc/metadata tfc/compare
 
 EXPOSE 80 5555 50051

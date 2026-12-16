@@ -54,6 +54,7 @@ import hashlib
 import json
 import os
 import socket
+import stat
 import sys
 import threading
 import time
@@ -659,7 +660,15 @@ def collect_static() -> None:
 
 
 def _handoff_logs_to_appuser(logs_dir: Path | None = None) -> None:
-    """Ensure backend log directory and wsgi.log are writable by appuser after root bootstrap."""
+    """Make the backend log directory, and the regular files and directories
+    directly in it, appuser's after the root bootstrap.
+
+    This runs as root while appuser programs already run, so it never follows
+    a symbolic link: the directory and each entry are opened without following
+    one, checked on what was opened and changed through that handle, so a link
+    in it, a link in place of it, or a name swapped meanwhile changes nothing
+    outside it. A regular file with more than one hard link is left as it is,
+    since it is also a name elsewhere."""
     try:
         import pwd
 
@@ -667,17 +676,52 @@ def _handoff_logs_to_appuser(logs_dir: Path | None = None) -> None:
     except (ImportError, KeyError):
         return
     target = logs_dir or Path("/app/backend/tfc/logs")
-    if not target.exists():
+    try:
+        dir_fd = os.open(target, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError:
         return
     try:
-        os.chown(target, pw.pw_uid, pw.pw_gid)
-    except OSError:
-        pass
-    for entry in target.iterdir():
         try:
-            os.chown(entry, pw.pw_uid, pw.pw_gid)
+            os.fchown(dir_fd, pw.pw_uid, pw.pw_gid)
         except OSError:
             pass
+        try:
+            names = os.listdir(dir_fd)
+        except OSError:
+            names = []
+        for name in names:
+            _handoff_entry(dir_fd, name, pw.pw_uid, pw.pw_gid)
+    finally:
+        os.close(dir_fd)
+
+
+def _handoff_entry(dir_fd: int, name: str, uid: int, gid: int) -> None:
+    """Give one entry of the log directory to uid:gid when, as opened, it is a
+    directory or a regular file with a single link; anything else is left."""
+    try:
+        mode = os.stat(name, dir_fd=dir_fd, follow_symlinks=False).st_mode
+    except OSError:
+        return
+    if stat.S_ISDIR(mode):
+        flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    elif stat.S_ISREG(mode):
+        flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+    else:
+        return
+    try:
+        fd = os.open(name, flags, dir_fd=dir_fd)
+    except OSError:
+        return
+    try:
+        st = os.fstat(fd)
+        if stat.S_ISDIR(st.st_mode) or (
+            stat.S_ISREG(st.st_mode) and st.st_nlink == 1
+        ):
+            os.fchown(fd, uid, gid)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
 
 
 def main() -> None:

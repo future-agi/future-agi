@@ -255,9 +255,8 @@ fi
 # object storage runs as its own unprivileged `objects` user: /data is 0710
 # root:objects (objects can traverse into /data/objects without listing /data,
 # and sandbox has no access at all).
-mkdir -p /data/temporal /data/objects /data/collector /data/telemetry /app/backend/tfc/logs
-touch /app/backend/tfc/logs/wsgi.log
-chown -R appuser:appuser /data/temporal /data/collector /data/telemetry /app/backend/tfc/logs 2>/dev/null || true
+mkdir -p /data/temporal /data/objects /data/collector /data/telemetry
+chown -R appuser:appuser /data/temporal /data/collector /data/telemetry 2>/dev/null || true
 chmod 700 /data/temporal /data/collector /data/telemetry
 if id -u objects >/dev/null 2>&1; then
   if ! chown root:objects /data 2>/dev/null; then
@@ -279,9 +278,15 @@ else
 fi
 # Ensure API/worker log directory and wsgi.log belong to appuser before bootstrap writes logs as root.
 if [ -d /app/backend/tfc ]; then
+  # This runs as root: a link in place of the directory or of wsgi.log is
+  # removed rather than followed.
+  if [ -L /app/backend/tfc/logs ]; then rm -f /app/backend/tfc/logs; fi
   install -d -m 0755 /app/backend/tfc/logs
+  if [ -L /app/backend/tfc/logs/wsgi.log ]; then rm -f /app/backend/tfc/logs/wsgi.log; fi
   touch /app/backend/tfc/logs/wsgi.log
-  chown -R appuser:appuser /app/backend/tfc/logs 2>/dev/null || true
+  # Directories and single-link regular files only, as bootstrap.py hands over.
+  find /app/backend/tfc/logs -xdev \( -type d -o \( -type f -links 1 \) \) \
+    -exec chown -h appuser:appuser {} + 2>/dev/null || true
 fi
 # api and collector start only after this boot's bootstrap succeeds.
 rm -f /data/.bootstrap-ok
