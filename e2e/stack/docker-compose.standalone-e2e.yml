@@ -79,8 +79,8 @@ services:
       FALCON_AI_LLM_URL: http://mock-llm:8080
       FALCON_AI_API_KEY: ${AGENTCC_INTERNAL_API_KEY:-local-dev-only-shared-secret-replace-me}
       # E2E throughput & latency tuning (production defaults stay unchanged).
-      GRANIAN_WORKERS: "2"
-      GRANIAN_THREADS: "2"
+      GRANIAN_WORKERS: ${E2E_GRANIAN_WORKERS:-2}
+      GRANIAN_THREADS: ${E2E_GRANIAN_THREADS:-2}
       FI_EMBEDDED_TEMPORAL_WORKER: "false"
       CH_POOL_SIZE: "16"
       FI_BATCH_MAX_AGE: "200ms"
