@@ -1844,8 +1844,8 @@ def prepare_launch(job: HostedHarnessJob) -> LaunchAssembly | None:
                 object_key = key_for(bundle if hit else None)
                 built = archives.archive_exists(object_key)
         if not built:
-            if not hit and provider_manifest() is not None:
-                cached = {SEALED_MANIFEST: provider_manifest()}
+            if not hit and (manifest := provider_manifest()) is not None:
+                cached = {SEALED_MANIFEST: manifest}
             tree = archives.compose(
                 archives.read_archive(
                     archives.get_archive(environment_version.archive_object_key)
