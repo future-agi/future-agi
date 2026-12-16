@@ -8434,6 +8434,7 @@ export const QueueItemApiSourceType = {
   prototype_run: "prototype_run",
   call_execution: "call_execution",
   trace_session: "trace_session",
+  pairwise: "pairwise",
 } as const;
 
 export type QueueItemApiStatus =
@@ -14459,6 +14460,67 @@ export interface ExperimentTableRowsResponseApi {
   result: ExperimentTableRowsResultApi;
 }
 
+export type ExperimentScheduleApiFrequency =
+  (typeof ExperimentScheduleApiFrequency)[keyof typeof ExperimentScheduleApiFrequency];
+
+export const ExperimentScheduleApiFrequency = {
+  off: "off",
+  daily: "daily",
+  weekly: "weekly",
+} as const;
+
+export interface ExperimentScheduleApi {
+  frequency: ExperimentScheduleApiFrequency;
+  /** @minLength 1 */
+  time: string;
+  /**
+   * @minimum 0
+   * @maximum 6
+   */
+  weekday: number;
+  /** @minLength 1 */
+  timezone: string;
+  /** @minimum 0 */
+  threshold: number;
+  notification_emails: string[];
+  /** @minLength 1 */
+  webhook_url: string;
+  next_run_at: string;
+  last_run_at: string;
+}
+
+export interface ExperimentScheduleResponseApi {
+  status: boolean;
+  result: ExperimentScheduleApi;
+}
+
+export type ExperimentScheduleWriteApiFrequency =
+  (typeof ExperimentScheduleWriteApiFrequency)[keyof typeof ExperimentScheduleWriteApiFrequency];
+
+export const ExperimentScheduleWriteApiFrequency = {
+  off: "off",
+  daily: "daily",
+  weekly: "weekly",
+} as const;
+
+export interface ExperimentScheduleWriteApi {
+  frequency: ExperimentScheduleWriteApiFrequency;
+  /** @minLength 1 */
+  time?: string;
+  /**
+   * @minimum 0
+   * @maximum 6
+   */
+  weekday?: number;
+  /** @minLength 1 */
+  timezone?: string;
+  /** @minimum 0 */
+  threshold?: number;
+  /** @maxItems 10 */
+  notification_emails?: string[];
+  webhook_url?: string;
+}
+
 export interface ExperimentStatsColumnConfigApi {
   status?: string;
   /** @minLength 1 */
@@ -16787,7 +16849,6 @@ export interface SecretApi {
   secret_type?: SecretApiSecretType;
   /** @minLength 1 */
   readonly secret_type_display?: string;
-  /** @maxLength 2500 */
   key?: string;
   readonly created_at?: string;
   readonly updated_at?: string;

@@ -17889,6 +17889,7 @@ export const ModelHubAnnotationQueuesItemsListResponse = zod.object({
         "prototype_run",
         "call_execution",
         "trace_session",
+        "pairwise",
       ]),
       source_id: zod.string().min(1).optional(),
       status: zod
@@ -17962,6 +17963,7 @@ export const ModelHubAnnotationQueuesItemsCreateBody = zod.object({
     "prototype_run",
     "call_execution",
     "trace_session",
+    "pairwise",
   ]),
   source_id: zod.string().min(1).optional(),
   status: zod
@@ -18331,6 +18333,7 @@ export const ModelHubAnnotationQueuesItemsReadResponse = zod.object({
     "prototype_run",
     "call_execution",
     "trace_session",
+    "pairwise",
   ]),
   source_id: zod.string().min(1).optional(),
   status: zod
@@ -18401,6 +18404,7 @@ export const ModelHubAnnotationQueuesItemsUpdateBody = zod.object({
     "prototype_run",
     "call_execution",
     "trace_session",
+    "pairwise",
   ]),
   source_id: zod.string().min(1).optional(),
   status: zod
@@ -18448,6 +18452,7 @@ export const ModelHubAnnotationQueuesItemsUpdateResponse = zod.object({
     "prototype_run",
     "call_execution",
     "trace_session",
+    "pairwise",
   ]),
   source_id: zod.string().min(1).optional(),
   status: zod
@@ -18520,6 +18525,7 @@ export const ModelHubAnnotationQueuesItemsPartialUpdateBody = zod.object({
     "prototype_run",
     "call_execution",
     "trace_session",
+    "pairwise",
   ]),
   source_id: zod.string().min(1).optional(),
   status: zod
@@ -18568,6 +18574,7 @@ export const ModelHubAnnotationQueuesItemsPartialUpdateResponse = zod.object({
     "prototype_run",
     "call_execution",
     "trace_session",
+    "pairwise",
   ]),
   source_id: zod.string().min(1).optional(),
   status: zod
@@ -27741,6 +27748,102 @@ export const ModelHubExperimentsV2RowsReadResponse = zod.object({
 });
 
 /**
+ * Read the experiment's schedule: how often it re-runs, when next, and where regression alerts go. An experiment with no schedule reads as frequency off. An experiment outside the caller's organization or workspace is a 404.
+ */
+export const ExperimentScheduleReadParams = zod.object({
+  experiment_id: zod.string(),
+});
+
+export const experimentScheduleReadResponseResultWeekdayMin = 0;
+export const experimentScheduleReadResponseResultWeekdayMax = 6;
+
+export const experimentScheduleReadResponseResultThresholdMin = 0;
+
+export const ExperimentScheduleReadResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    frequency: zod.enum(["off", "daily", "weekly"]),
+    time: zod.string().min(1),
+    weekday: zod
+      .number()
+      .min(experimentScheduleReadResponseResultWeekdayMin)
+      .max(experimentScheduleReadResponseResultWeekdayMax),
+    timezone: zod.string().min(1),
+    threshold: zod
+      .number()
+      .min(experimentScheduleReadResponseResultThresholdMin),
+    notification_emails: zod.array(zod.email().min(1)),
+    webhook_url: zod.string().min(1),
+    next_run_at: zod.iso.datetime({ offset: true }),
+    last_run_at: zod.iso.datetime({ offset: true }),
+  }),
+});
+
+/**
+ * Replace the experiment's schedule. frequency off clears it. When due, one new run starts against the newest saved dataset version, and a finished run with more regressed cases than threshold versus the baseline alerts the listed emails and the https webhook once. Requires a workspace Owner, Admin or workspace admin.
+ */
+export const ExperimentScheduleWriteParams = zod.object({
+  experiment_id: zod.string(),
+});
+
+export const experimentScheduleWriteBodyTimeDefault = `09:00`;
+
+export const experimentScheduleWriteBodyWeekdayDefault = 0;
+export const experimentScheduleWriteBodyWeekdayMin = 0;
+export const experimentScheduleWriteBodyWeekdayMax = 6;
+
+export const experimentScheduleWriteBodyThresholdDefault = 0;
+export const experimentScheduleWriteBodyThresholdMin = 0;
+
+export const experimentScheduleWriteBodyNotificationEmailsDefault = [];
+export const experimentScheduleWriteBodyNotificationEmailsMax = 10;
+
+export const ExperimentScheduleWriteBody = zod.object({
+  frequency: zod.enum(["off", "daily", "weekly"]),
+  time: zod.string().min(1).default(experimentScheduleWriteBodyTimeDefault),
+  weekday: zod
+    .number()
+    .min(experimentScheduleWriteBodyWeekdayMin)
+    .max(experimentScheduleWriteBodyWeekdayMax)
+    .default(experimentScheduleWriteBodyWeekdayDefault),
+  timezone: zod.string().min(1).optional(),
+  threshold: zod
+    .number()
+    .min(experimentScheduleWriteBodyThresholdMin)
+    .default(experimentScheduleWriteBodyThresholdDefault),
+  notification_emails: zod
+    .array(zod.email().min(1))
+    .max(experimentScheduleWriteBodyNotificationEmailsMax)
+    .default(experimentScheduleWriteBodyNotificationEmailsDefault),
+  webhook_url: zod.string().optional(),
+});
+
+export const experimentScheduleWriteResponseResultWeekdayMin = 0;
+export const experimentScheduleWriteResponseResultWeekdayMax = 6;
+
+export const experimentScheduleWriteResponseResultThresholdMin = 0;
+
+export const ExperimentScheduleWriteResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    frequency: zod.enum(["off", "daily", "weekly"]),
+    time: zod.string().min(1),
+    weekday: zod
+      .number()
+      .min(experimentScheduleWriteResponseResultWeekdayMin)
+      .max(experimentScheduleWriteResponseResultWeekdayMax),
+    timezone: zod.string().min(1),
+    threshold: zod
+      .number()
+      .min(experimentScheduleWriteResponseResultThresholdMin),
+    notification_emails: zod.array(zod.email().min(1)),
+    webhook_url: zod.string().min(1),
+    next_run_at: zod.iso.datetime({ offset: true }),
+    last_run_at: zod.iso.datetime({ offset: true }),
+  }),
+});
+
+/**
  * Stats view for V2 experiments that read from snapshot_dataset.
  */
 export const ModelHubExperimentsV2StatsListParams = zod.object({
@@ -33430,8 +33533,6 @@ export const ModelHubSecretsListQueryParams = zod.object({
 
 export const modelHubSecretsListResponseResultsItemNameMax = 255;
 
-export const modelHubSecretsListResponseResultsItemKeyMax = 2500;
-
 export const ModelHubSecretsListResponse = zod.object({
   count: zod.number(),
   next: zod.url().optional(),
@@ -33448,10 +33549,7 @@ export const ModelHubSecretsListResponse = zod.object({
         .enum(["API_KEY", "PASSWORD", "TOKEN", "OTHER"])
         .optional(),
       secret_type_display: zod.string().min(1).optional(),
-      key: zod
-        .string()
-        .max(modelHubSecretsListResponseResultsItemKeyMax)
-        .optional(),
+      key: zod.string().optional(),
       created_at: zod.iso.datetime({ offset: true }).optional(),
       updated_at: zod.iso.datetime({ offset: true }).optional(),
     }),
@@ -33464,13 +33562,11 @@ Provides CRUD operations with organization-level isolation.
  */
 export const modelHubSecretsCreateBodyNameMax = 255;
 
-export const modelHubSecretsCreateBodyKeyMax = 2500;
-
 export const ModelHubSecretsCreateBody = zod.object({
   name: zod.string().min(1).max(modelHubSecretsCreateBodyNameMax),
   description: zod.string().optional(),
   secret_type: zod.enum(["API_KEY", "PASSWORD", "TOKEN", "OTHER"]).optional(),
-  key: zod.string().max(modelHubSecretsCreateBodyKeyMax).optional(),
+  key: zod.string().optional(),
 });
 
 /**
@@ -33483,15 +33579,13 @@ export const ModelHubSecretsReadParams = zod.object({
 
 export const modelHubSecretsReadResponseNameMax = 255;
 
-export const modelHubSecretsReadResponseKeyMax = 2500;
-
 export const ModelHubSecretsReadResponse = zod.object({
   id: zod.guid().optional(),
   name: zod.string().min(1).max(modelHubSecretsReadResponseNameMax),
   description: zod.string().optional(),
   secret_type: zod.enum(["API_KEY", "PASSWORD", "TOKEN", "OTHER"]).optional(),
   secret_type_display: zod.string().min(1).optional(),
-  key: zod.string().max(modelHubSecretsReadResponseKeyMax).optional(),
+  key: zod.string().optional(),
   created_at: zod.iso.datetime({ offset: true }).optional(),
   updated_at: zod.iso.datetime({ offset: true }).optional(),
 });
@@ -33506,18 +33600,14 @@ export const ModelHubSecretsUpdateParams = zod.object({
 
 export const modelHubSecretsUpdateBodyNameMax = 255;
 
-export const modelHubSecretsUpdateBodyKeyMax = 2500;
-
 export const ModelHubSecretsUpdateBody = zod.object({
   name: zod.string().min(1).max(modelHubSecretsUpdateBodyNameMax),
   description: zod.string().optional(),
   secret_type: zod.enum(["API_KEY", "PASSWORD", "TOKEN", "OTHER"]).optional(),
-  key: zod.string().max(modelHubSecretsUpdateBodyKeyMax).optional(),
+  key: zod.string().optional(),
 });
 
 export const modelHubSecretsUpdateResponseNameMax = 255;
-
-export const modelHubSecretsUpdateResponseKeyMax = 2500;
 
 export const ModelHubSecretsUpdateResponse = zod.object({
   id: zod.guid().optional(),
@@ -33525,7 +33615,7 @@ export const ModelHubSecretsUpdateResponse = zod.object({
   description: zod.string().optional(),
   secret_type: zod.enum(["API_KEY", "PASSWORD", "TOKEN", "OTHER"]).optional(),
   secret_type_display: zod.string().min(1).optional(),
-  key: zod.string().max(modelHubSecretsUpdateResponseKeyMax).optional(),
+  key: zod.string().optional(),
   created_at: zod.iso.datetime({ offset: true }).optional(),
   updated_at: zod.iso.datetime({ offset: true }).optional(),
 });
@@ -33540,18 +33630,14 @@ export const ModelHubSecretsPartialUpdateParams = zod.object({
 
 export const modelHubSecretsPartialUpdateBodyNameMax = 255;
 
-export const modelHubSecretsPartialUpdateBodyKeyMax = 2500;
-
 export const ModelHubSecretsPartialUpdateBody = zod.object({
   name: zod.string().min(1).max(modelHubSecretsPartialUpdateBodyNameMax),
   description: zod.string().optional(),
   secret_type: zod.enum(["API_KEY", "PASSWORD", "TOKEN", "OTHER"]).optional(),
-  key: zod.string().max(modelHubSecretsPartialUpdateBodyKeyMax).optional(),
+  key: zod.string().optional(),
 });
 
 export const modelHubSecretsPartialUpdateResponseNameMax = 255;
-
-export const modelHubSecretsPartialUpdateResponseKeyMax = 2500;
 
 export const ModelHubSecretsPartialUpdateResponse = zod.object({
   id: zod.guid().optional(),
@@ -33559,7 +33645,7 @@ export const ModelHubSecretsPartialUpdateResponse = zod.object({
   description: zod.string().optional(),
   secret_type: zod.enum(["API_KEY", "PASSWORD", "TOKEN", "OTHER"]).optional(),
   secret_type_display: zod.string().min(1).optional(),
-  key: zod.string().max(modelHubSecretsPartialUpdateResponseKeyMax).optional(),
+  key: zod.string().optional(),
   created_at: zod.iso.datetime({ offset: true }).optional(),
   updated_at: zod.iso.datetime({ offset: true }).optional(),
 });

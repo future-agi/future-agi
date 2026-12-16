@@ -20918,6 +20918,70 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/model-hub/experiments/v2/{experiment_id}/schedule/": {
+      get: {
+        operationId: "experiment_schedule_read",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/ExperimentScheduleResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      put: {
+        operationId: "experiment_schedule_write",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/ExperimentScheduleWrite",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/ExperimentScheduleResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/model-hub/experiments/v2/{experiment_id}/stats/": {
       get: {
         operationId: "model-hub_experiments_v2_stats_list",
@@ -96159,6 +96223,70 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    ExperimentScheduleResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/ExperimentSchedule",
+        },
+      },
+    },
+    ExperimentScheduleWrite: {
+      required: ["frequency"],
+      type: "object",
+      properties: {
+        frequency: {
+          title: "Frequency",
+          type: "string",
+          enum: ["off", "daily", "weekly"],
+        },
+        time: {
+          title: "Time",
+          type: "string",
+          default: "09:00",
+          minLength: 1,
+        },
+        weekday: {
+          title: "Weekday",
+          type: "integer",
+          default: 0,
+          maximum: 6,
+          minimum: 0,
+        },
+        timezone: {
+          title: "Timezone",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        threshold: {
+          title: "Threshold",
+          type: "integer",
+          default: 0,
+          minimum: 0,
+        },
+        notification_emails: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "email",
+            minLength: 1,
+          },
+          default: [],
+          maxItems: 10,
+        },
+        webhook_url: {
+          title: "Webhook url",
+          type: "string",
+          "x-nullable": true,
+        },
+      },
+    },
     ExperimentStatsResponse: {
       required: ["status", "result"],
       type: "object",
@@ -119369,6 +119497,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
             "prototype_run",
             "call_execution",
             "trace_session",
+            "pairwise",
           ],
         },
         source_id: {
@@ -124984,7 +125113,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
         key: {
           title: "Key",
           type: "string",
-          maxLength: 2500,
           "x-nullable": true,
         },
         created_at: {
@@ -155219,6 +155347,74 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Message",
           type: "string",
           minLength: 1,
+        },
+      },
+    },
+    ExperimentSchedule: {
+      required: [
+        "frequency",
+        "time",
+        "weekday",
+        "timezone",
+        "threshold",
+        "notification_emails",
+        "webhook_url",
+        "next_run_at",
+        "last_run_at",
+      ],
+      type: "object",
+      properties: {
+        frequency: {
+          title: "Frequency",
+          type: "string",
+          enum: ["off", "daily", "weekly"],
+        },
+        time: {
+          title: "Time",
+          type: "string",
+          minLength: 1,
+        },
+        weekday: {
+          title: "Weekday",
+          type: "integer",
+          maximum: 6,
+          minimum: 0,
+        },
+        timezone: {
+          title: "Timezone",
+          type: "string",
+          minLength: 1,
+        },
+        threshold: {
+          title: "Threshold",
+          type: "integer",
+          minimum: 0,
+        },
+        notification_emails: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "email",
+            minLength: 1,
+          },
+        },
+        webhook_url: {
+          title: "Webhook url",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        next_run_at: {
+          title: "Next run at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        last_run_at: {
+          title: "Last run at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
         },
       },
     },
