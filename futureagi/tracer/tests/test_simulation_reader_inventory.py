@@ -3357,6 +3357,8 @@ def operator_tooling(module):
         or last == "oss_native_bootstrap"
         or module == "tracer.services.clickhouse.v2.backfill"
         or module == "tracer.services.clickhouse.v2.validate"
+        # Run only by manage.py ch_trace_retention.
+        or module == "tracer.services.clickhouse.v2.retention"
         or last.startswith("migrate_")
         # Enterprise operator scripts, run by hand inside the backend container.
         or module.startswith("ee.cloud.internal.scripts.")
