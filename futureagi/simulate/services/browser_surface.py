@@ -1771,7 +1771,7 @@ def _normalize_forbidden_key(key: str) -> str:
     """Normalize arbitrary key casing/separators (camelCase, kebab-case, UPPER) to snake_case."""
     snake = _CAMEL_BOUNDARY_1_RE.sub(r"\1_\2", key)
     snake = _CAMEL_BOUNDARY_2_RE.sub(r"\1_\2", snake)
-    return snake.lower().replace("-", "_").strip()
+    return re.sub(r"[^a-z0-9]+", "_", snake.lower()).strip("_")
 
 
 def _strip_forbidden_keys(value: Any, forbidden: frozenset[str]) -> Any:
