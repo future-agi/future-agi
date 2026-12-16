@@ -422,7 +422,7 @@ class TestPush:
             assert job.state == "failed"
             assert job.terminal_at is not None
             assert job.failure["code"] == "public_base_url_missing"
-            assert "HARNESS_PUBLIC_BASE_URL" in job.failure["message"]
+            assert "callback URL" in job.failure["message"]
 
     def test_a_moved_head_makes_a_draft_that_becomes_the_default(
         self,

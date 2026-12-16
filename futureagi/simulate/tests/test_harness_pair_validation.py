@@ -1212,7 +1212,7 @@ class TestRetriedMoves:
             assert retry.state == "failed"
             assert retry.terminal_at is not None
             assert retry.failure["code"] == error
-            assert "HARNESS_PUBLIC_BASE_URL" in retry.failure["message"]
+            assert "callback URL" in retry.failure["message"]
         else:
             start.assert_called_once()
             assert start.call_args.args[:2] == (
