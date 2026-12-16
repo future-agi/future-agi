@@ -1377,7 +1377,9 @@ def test_oauth_start_with_a_blank_scope_reaches_the_gateway_as_personal():
     assert sent["scope"] == "personal"
 
 
-def test_patch_with_a_blank_scope_reaches_the_gateway_as_personal():
+def test_patch_with_a_blank_scope_keeps_the_stored_scope():
+    """A blank scope on update is not a scope change: it reaches the gateway
+    and the persisted record as sent, and both keep the stored scope."""
     gw = MagicMock()
     gw.account_pools_request.return_value = (200, {"account": {"id": "acc_1"}})
     req = factory.patch("/agentcc/account-pools/acc_1", {"scope": ""}, format="json")
@@ -1389,5 +1391,5 @@ def test_patch_with_a_blank_scope_reaches_the_gateway_as_personal():
 
     assert resp.status_code == 200
     sent = gw.account_pools_request.call_args.kwargs["json_body"]
-    assert sent["scope"] == "personal"
-    update_record.assert_called_once_with("org-1", "acc_1", {"scope": "personal"})
+    assert sent["scope"] == ""
+    update_record.assert_called_once_with("org-1", "acc_1", {"scope": ""})

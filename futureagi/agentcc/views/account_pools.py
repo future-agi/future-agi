@@ -490,7 +490,6 @@ class AccountPoolsDetailView(APIView):
         if invalid is not None:
             return invalid
         if "scope" in patch_data:
-            patch_data = {**patch_data, "scope": _account_scope(patch_data["scope"])}
             existing = next(
                 (
                     a
