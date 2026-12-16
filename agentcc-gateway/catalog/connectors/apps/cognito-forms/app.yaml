@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "cognito-forms"
-version: "1.0.0"
+version: "1.0.1"
 name: "Cognito Forms"
 description: "Conditional online forms, repeating sections, calculated entries, and workflows."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://www.cognitoforms.com/support/api"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://www.cognitoforms.com/support/api"
