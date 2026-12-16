@@ -404,6 +404,7 @@ def test_linear_link_protects_f6_before_mocked_external_call(
         # force_authenticate skips the authentication class that resolves
         # the request's organization; the view reads only that organization.
         request.organization = cluster.project.organization
+        request.workspace = cluster.project.workspace
         response = CreateLinearIssueView.as_view()(
             request, cluster_id=cluster.cluster_id
         )
