@@ -129,6 +129,7 @@ export default function JwtRegisterView() {
     isCloud: cloudMode,
     accountExists,
     publicSignupOpen,
+    oauthProviders = { google: true, github: true },
     isSuccess: modeConfirmed,
   } = useDeploymentMode();
   const isOSS = modeConfirmed && ossMode;
@@ -520,43 +521,61 @@ export default function JwtRegisterView() {
       <RegionSelect />
       {/* Self-hosted has no OAuth apps and no IdP, so social and SSO sign-up
           are hidden entirely — only local email/password auth works. */}
-      {!isOSS && (
-        <>
-          {/* A Google Marketplace sign-up joins the purchasing organization
-              and has no work-email rule, so the notice would be wrong. */}
-          {requireWorkEmail && !onboarding_gcp_token && (
-            <p className="sg-foot">{WORK_ACCOUNT_SOCIAL_NOTICE}</p>
-          )}
-          <div className={onboarding_gcp_token ? "sg-grid2" : "sg-grid3"}>
-            <Provider
-              icon={Ic.google(16)}
-              label="Google"
-              ariaLabel="Continue with Google"
-              busy={socialLoading === "google"}
-              disabled={!!socialLoading}
-              onClick={() => handleServiceProvider("google")}
-            />
-            <Provider
-              icon={Ic.github(16)}
-              label="GitHub"
-              ariaLabel="Continue with GitHub"
-              busy={socialLoading === "github"}
-              disabled={!!socialLoading}
-              onClick={() => handleServiceProvider("github")}
-            />
-            {!onboarding_gcp_token && (
-              <Provider
-                icon={Ic.sso(16)}
-                label="SSO"
-                ariaLabel="Continue with SSO/SAML"
-                disabled={!!socialLoading}
-                onClick={handleSsoLogin}
-              />
-            )}
-          </div>
-          <Or />
-        </>
-      )}
+      {!isOSS &&
+        (oauthProviders.google ||
+          oauthProviders.github ||
+          !onboarding_gcp_token) && (
+          <>
+            {/* A Google Marketplace sign-up joins the purchasing organization
+                and has no work-email rule, so the notice would be wrong. */}
+            {requireWorkEmail &&
+              !onboarding_gcp_token &&
+              (oauthProviders.google || oauthProviders.github) && (
+                <p className="sg-foot">{WORK_ACCOUNT_SOCIAL_NOTICE}</p>
+              )}
+            <div
+              className={(() => {
+                const count =
+                  (oauthProviders.google ? 1 : 0) +
+                  (oauthProviders.github ? 1 : 0) +
+                  (onboarding_gcp_token ? 0 : 1);
+                if (count === 3) return "sg-grid3";
+                return count > 1 ? "sg-grid2" : undefined;
+              })()}
+            >
+              {oauthProviders.google && (
+                <Provider
+                  icon={Ic.google(16)}
+                  label="Google"
+                  ariaLabel="Continue with Google"
+                  busy={socialLoading === "google"}
+                  disabled={!!socialLoading}
+                  onClick={() => handleServiceProvider("google")}
+                />
+              )}
+              {oauthProviders.github && (
+                <Provider
+                  icon={Ic.github(16)}
+                  label="GitHub"
+                  ariaLabel="Continue with GitHub"
+                  busy={socialLoading === "github"}
+                  disabled={!!socialLoading}
+                  onClick={() => handleServiceProvider("github")}
+                />
+              )}
+              {!onboarding_gcp_token && (
+                <Provider
+                  icon={Ic.sso(16)}
+                  label="SSO"
+                  ariaLabel="Continue with SSO/SAML"
+                  disabled={!!socialLoading}
+                  onClick={handleSsoLogin}
+                />
+              )}
+            </div>
+            <Or />
+          </>
+        )}
       <RHFField
         name="fullName"
         label="Full name"
