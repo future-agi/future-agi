@@ -9,10 +9,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from simulate.views.run_test import (
-    TestExecutionCancelView as _CancelView,
-    _is_temporal_workflow_not_found,
-)
+from simulate.views import run_test
 
 
 def _mock_hosted_job():
@@ -38,7 +35,7 @@ def test_hosted_cancel_signal_not_found_logs_info_without_traceback_and_falls_ba
     execution = SimpleNamespace(id=uuid.uuid4(), metadata={})
     not_found_exc = RPCError("workflow not found", RPCStatusCode.NOT_FOUND, b"")
 
-    assert _is_temporal_workflow_not_found(not_found_exc) is True
+    assert run_test._is_temporal_workflow_not_found(not_found_exc) is True
 
     qs = MagicMock()
     qs.first.return_value = hosted_job
@@ -61,7 +58,7 @@ def test_hosted_cancel_signal_not_found_logs_info_without_traceback_and_falls_ba
         ) as fallback_cancel,
         caplog.at_level(logging.INFO, logger="simulate.views.run_test"),
     ):
-        result = _CancelView()._cancel_with_temporal(execution)
+        result = run_test.TestExecutionCancelView()._cancel_with_temporal(execution)
 
     assert result["success"] is True
     fallback_cancel.assert_called_once_with(hosted_job, reason="user_canceled")
@@ -110,7 +107,7 @@ def test_hosted_cancel_signal_other_error_logs_warning_without_error_and_falls_b
         ) as fallback_cancel,
         caplog.at_level(logging.WARNING, logger="simulate.views.run_test"),
     ):
-        result = _CancelView()._cancel_with_temporal(execution)
+        result = run_test.TestExecutionCancelView()._cancel_with_temporal(execution)
 
     assert result["success"] is True
     fallback_cancel.assert_called_once_with(hosted_job, reason="user_canceled")
