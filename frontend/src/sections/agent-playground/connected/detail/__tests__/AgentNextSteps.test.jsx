@@ -481,6 +481,42 @@ describe("AgentNextSteps", () => {
     );
   });
 
+  it("does not mark simulation done while every environment is awaiting approval", async () => {
+    environments.current = {
+      results: ["e1", "e2", "e3"].map((id) => ({
+        id,
+        name: id,
+        stage: "awaiting_approval",
+        status: "awaiting_approval",
+        agent_version: null,
+        last_run: null,
+      })),
+    };
+    const { container } = renderCard(
+      codeAgent({ environment_count: 3, observe_project: PRODUCTION }),
+    );
+    expect(
+      await within(environment()).findByText("3 environments not ready yet"),
+    ).toBeInTheDocument();
+    expect(environment()).not.toHaveTextContent("Done");
+    expect(
+      within(environment()).queryByRole("button", {
+        name: "Build environment",
+      }),
+    ).toBeNull();
+    expect(
+      container.querySelectorAll("button.MuiButton-contained"),
+    ).toHaveLength(0);
+    fireEvent.click(
+      within(environment()).getByRole("button", {
+        name: "Review environments",
+      }),
+    );
+    expect(currentLocation.pathname).toBe(
+      `/dashboard/agents/connected/${CODE_AGENT_DETAIL.id}/environments`,
+    );
+  });
+
   it("blocks viewers from linking, changing, unlinking, or building while still letting them read Set up tracing", () => {
     auth.role = "workspace_viewer";
     const first = renderCard(
