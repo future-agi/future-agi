@@ -5,6 +5,8 @@ import re
 from typing import Any
 
 import structlog
+from django.core.exceptions import ValidationError as DjangoValidationError
+from django.db import DatabaseError
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -33,6 +35,7 @@ from agentcc.services.account_pool_persistence import (
     gateway_policy_payload,
     get_persisted_pool_policy,
     list_persisted_accounts,
+    list_persisted_oauth_client_configs,
     persist_account_record,
     persist_oauth_client_config,
     persist_pool_policy,
@@ -272,33 +275,118 @@ def _codex_workspace_sharing_error(org_id, provider, scope):
     )
 
 
+def _strip_raw_gateway_prefix(message):
+    text = str(message or "").strip()
+    lowered = text.lower()
+    for prefix in ("invalid input:", "unsupported provider:"):
+        if lowered.startswith(prefix):
+            cleaned = text[len(prefix) :].strip()
+            if cleaned:
+                return cleaned[0].upper() + cleaned[1:]
+    return text
+
+
 def _friendly_oauth_start_error(gw_status, body):
     """Replace raw gateway sign-in errors with actionable, coded messages."""
+    code = ""
     message = ""
     if isinstance(body, dict):
         err = body.get("error")
-        message = str(err.get("message") if isinstance(err, dict) else err or "")
+        if isinstance(err, dict):
+            code = str(err.get("code") or "").strip().lower()
+            message = str(err.get("message") or "")
+        else:
+            message = str(err or "")
     lowered = message.lower()
-    if "redirect_uri" in lowered and "https" in lowered:
+    if code == "oauth_redirect_requires_https" or (
+        "redirect_uri" in lowered and ("https" in lowered or "public host" in lowered)
+    ):
         return _pool_error(
             status.HTTP_400_BAD_REQUEST,
             "oauth_redirect_requires_https",
             "Browser sign-in needs this app to be served over HTTPS on a public "
-            "hostname. Open the dashboard through its HTTPS URL, or use the "
-            "workspace OAuth client settings to register an HTTPS redirect URI.",
+            "hostname (or localhost). Open the dashboard through its HTTPS URL, "
+            "or use the workspace OAuth client settings to register an HTTPS redirect URI.",
         )
-    if "client" in lowered and (
-        "not configured" in lowered
-        or "no oauth client" in lowered
-        or "missing" in lowered
+    if code == "oauth_client_not_configured" or (
+        "client" in lowered
+        and (
+            "not configured" in lowered
+            or "no oauth client" in lowered
+            or "missing" in lowered
+        )
     ):
         return _pool_error(
             status.HTTP_400_BAD_REQUEST,
             "oauth_client_not_configured",
             "No OAuth client app is configured for this provider yet. An admin "
-            "needs to add a client ID and secret first.",
+            "needs to register an OAuth app and add its client ID and secret below.",
+        )
+    if lowered.startswith("invalid input:") or lowered.startswith(
+        "unsupported provider:"
+    ):
+        return _pool_error(
+            status.HTTP_400_BAD_REQUEST,
+            code or "invalid_request",
+            _strip_raw_gateway_prefix(message),
         )
     return None
+
+
+def _friendly_oauth_exchange_error(gw_status, body):
+    """Translate raw gateway OAuth callback/exchange errors into user-readable copy."""
+    code = ""
+    message = ""
+    if isinstance(body, dict):
+        err = body.get("error")
+        if isinstance(err, dict):
+            code = str(err.get("code") or "").strip().lower()
+            message = str(err.get("message") or "")
+        else:
+            message = str(err or "")
+    lowered = message.lower()
+    if (
+        "invalid_oauth_state" in code
+        or "state" in lowered
+        and ("expired" in lowered or "invalid" in lowered or "mismatch" in lowered)
+    ):
+        return _pool_error(
+            status.HTTP_400_BAD_REQUEST,
+            "invalid_oauth_state",
+            "This sign-in session expired or did not match. Start Connect OAuth Account again.",
+        )
+    if lowered.startswith("invalid input:") or lowered.startswith(
+        "unsupported provider:"
+    ):
+        return _pool_error(
+            status.HTTP_400_BAD_REQUEST,
+            code or "invalid_request",
+            _strip_raw_gateway_prefix(message),
+        )
+    return None
+
+
+def _merge_oauth_client_configs(gateway_configs, persisted_configs):
+    """Merge gateway and durable Postgres OAuth client configs without exposing secrets."""
+    merged = {}
+    for src in (persisted_configs or (), gateway_configs or ()):
+        if not isinstance(src, list):
+            continue
+        for item in src:
+            if not isinstance(item, dict):
+                continue
+            prov = str(item.get("provider") or "").strip().lower()
+            client_id = str(item.get("client_id") or "").strip()
+            if not prov or not client_id:
+                continue
+            merged[prov] = {
+                "provider": prov,
+                "client_id": client_id,
+                "redirect_uri": str(item.get("redirect_uri") or "").strip(),
+                "configured": True,
+                "has_secret": bool(item.get("has_secret")),
+            }
+    return list(merged.values())
 
 
 def _reconnect_required_error(gw_status, body):
@@ -347,7 +435,21 @@ class AccountPoolsCollectionView(APIView):
         org_id, user_id, role = caller
         gw_status, body = _forward_gateway("GET", "/-/account-pools", caller)
         persisted = list_persisted_accounts(org_id, caller_user_id=user_id, role=role)
+        try:
+            persisted_oauth_configs = list_persisted_oauth_client_configs(org_id)
+        except (
+            DatabaseError,
+            DjangoValidationError,
+            RuntimeError,
+            ValueError,
+            TypeError,
+        ):
+            logger.warning("account_pool_oauth_configs_read_failed", org_id=org_id)
+            persisted_oauth_configs = []
         if gw_status == status.HTTP_200_OK and isinstance(body, dict):
+            merged_oauth_configs = _merge_oauth_client_configs(
+                body.get("oauth_client_configs"), persisted_oauth_configs
+            )
             raw_accounts = body.get("accounts")
             gateway_accounts = _oauth_only(
                 raw_accounts if isinstance(raw_accounts, list) else []
@@ -377,6 +479,7 @@ class AccountPoolsCollectionView(APIView):
                             ),
                             persisted,
                         ),
+                        "oauth_client_configs": merged_oauth_configs,
                         "rehydrated": role in ("admin", "owner"),
                     }
                 )
@@ -387,6 +490,7 @@ class AccountPoolsCollectionView(APIView):
                         _enrich_owner_names(org_id, gateway_accounts),
                         persisted,
                     ),
+                    "oauth_client_configs": merged_oauth_configs,
                 },
                 status=gw_status,
             )
@@ -396,6 +500,7 @@ class AccountPoolsCollectionView(APIView):
                     _enrich_owner_names(org_id, _oauth_only(persisted)),
                     persisted,
                 ),
+                "oauth_client_configs": persisted_oauth_configs,
                 "source": "persisted",
             }
         )
@@ -682,6 +787,10 @@ class AccountPoolOAuthExchangeView(APIView):
         gw_status, body = _forward_gateway(
             "POST", "/-/account-pools/oauth/exchange", caller, json_body=data
         )
+        if gw_status >= status.HTTP_400_BAD_REQUEST:
+            friendly = _friendly_oauth_exchange_error(gw_status, body)
+            if friendly is not None:
+                return friendly
         if 200 <= gw_status < 300 and isinstance(body, dict):
             raw_acc = body.get("account")
             acc: dict[str, Any] = raw_acc if isinstance(raw_acc, dict) else body
