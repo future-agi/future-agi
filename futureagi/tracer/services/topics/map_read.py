@@ -4,7 +4,11 @@ Each dot stands for about ``sessions_per_point`` units of the 14 days ending
 at ``end``. Positions come from the nightly layout (``TopicMapLayout`` and
 ``TopicMapPoint``, written by ``ee.agenthub.topics.map_job``), so groups stay
 put from one night to the next; units read since then are drawn hollow
-(``placed``).
+(``placed``: placed by neighbours and read after the layout ran).
+
+The catch-all topic (a top-level topic named "Other", which the overview also
+lists last) is not a kind of request: its units draw with the units that fit
+no topic, as the map's Other, and suggestions are carved out of both.
 
 Sizes and outcome mixes are exact counts over the store's assignments for the
 7 days ending at ``end`` (``prev_size`` for the 7 days before). Dots are a
@@ -108,7 +112,9 @@ POINT_FIELDS = (
     "fact__summary",
     "fact__attrs",
     "fact__no_tool",
+    "fact__read_at",
 )
+OTHER_NAME = "other"
 DID_FIELDS = (
     "fact__signals",
     "fact__silent_failure",
@@ -231,6 +237,43 @@ def _resolver(topics: Mapping[str, object]):
         return current
 
     return resolve
+
+
+def _catch_all(topic) -> bool:
+    """The catch-all topic: top level and named "Other" (any case)."""
+    name = str(getattr(topic, "name", "") or "").strip().casefold()
+    return getattr(topic, "parent_id", None) is None and name == OTHER_NAME
+
+
+def _folding(resolve, catch_all: set[str]):
+    """``resolve``, with the catch-all topics (and what counts under them)
+    read as Other."""
+
+    def folded(topic_id: str | None) -> str | None:
+        target = resolve(topic_id)
+        return OTHER if target in catch_all else target
+
+    return folded
+
+
+def _recent(position: dict, read_at, layout) -> bool:
+    """Drawn hollow: placed next to its neighbours and read after the layout
+    ran, so the nightly run's own placements never are."""
+    if not position.get("placed"):
+        return False
+    computed = getattr(layout, "computed_at", None)
+    if read_at is None or computed is None:
+        return True
+    if isinstance(read_at, str):
+        try:
+            read_at = datetime.fromisoformat(read_at.replace("Z", "+00:00"))
+        except ValueError:
+            return True
+    if timezone.is_naive(read_at):
+        read_at = read_at.replace(tzinfo=UTC)
+    if timezone.is_naive(computed):
+        computed = computed.replace(tzinfo=UTC)
+    return bool(read_at >= computed)
 
 
 def _min_sim(embed_model: str) -> float:
@@ -464,17 +507,30 @@ def _week_counts(base, this_start, resolve) -> dict[str, dict]:
 
 
 def _sample(
-    base, project, lens, layout_version, members, week, limit, fields, vector_lens=None
+    base,
+    project,
+    lens,
+    layout_version,
+    members,
+    week,
+    limit,
+    fields,
+    vector_lens=None,
+    other_ids=(),
 ):
     """Up to ``limit`` assignments of the cluster (``members`` topic ids, or
-    None for Other) in ``week`` that have a map position, in md5 order."""
+    None for Other: no topic, or one of ``other_ids``) in ``week`` that have a
+    map position, in md5 order."""
     from tracer.models.topics import TopicMapPoint
 
     if limit <= 0:
         return []
     rows = base.filter(started_at__gte=week[0], started_at__lt=week[1])
     if members is None:
-        rows = rows.filter(topic_id__isnull=True)
+        other = Q(topic_id__isnull=True)
+        if other_ids:
+            other |= Q(topic_id__in=list(other_ids))
+        rows = rows.filter(other)
     else:
         rows = rows.filter(topic_id__in=list(members))
     has_point = TopicMapPoint.no_workspace_objects.filter(
@@ -789,7 +845,7 @@ def _build(
 
     every = list(Topic.no_workspace_objects.filter(project=project, lens=lens))
     by_id = {str(t.id): t for t in every}
-    resolve = _resolver(by_id)
+    base_resolve = _resolver(by_id)
     shown = {
         str(s) for s in (TopicStatus.ACTIVE, TopicStatus.CANDIDATE, TopicStatus.HIDDEN)
     }
@@ -799,12 +855,18 @@ def _build(
         meta["state"] = "sorting"
         meta["sorting_pct"] = _sorting_pct(project)
         return _empty(meta, layout)
+    catch_all = {str(t.id) for t in tops if _catch_all(t)}
+    resolve = _folding(base_resolve, catch_all)
+    tops = [t for t in tops if str(t.id) not in catch_all]
+    # Every topic that counts under a catch-all one draws as Other.
+    other_ids = sorted(str(t.id) for t in every if base_resolve(str(t.id)) in catch_all)
     merged = [
         t
         for t in every
         if t.parent_id is None
         and str(t.status) == str(TopicStatus.MERGED)
         and t.merged_into_id
+        and resolve(str(t.id)) != OTHER
     ]
     members: dict[str, list[str]] = {str(t.id): [str(t.id)] for t in tops}
     for t in every:
@@ -857,6 +919,7 @@ def _build(
                 weeks[week],
                 quotas.get(key, 0),
                 fields,
+                other_ids=other_ids,
             )
             sampled.extend((key, week, row) for row in rows)
     if islands:
@@ -872,6 +935,7 @@ def _build(
             2 * sum(island_quota.values()),
             fields,
             vector_lens=lens,
+            other_ids=other_ids,
         )
         carved = _carve_other(
             candidates, islands, island_quota, _min_sim(config.embed_model)
@@ -887,6 +951,7 @@ def _build(
             weeks["last"],
             q_last.get(OTHER, 0),
             fields,
+            other_ids=other_ids,
         )
         sampled.extend((OTHER, "last", row) for row in rows)
 
@@ -921,7 +986,7 @@ def _build(
             "outcome": OUTCOME_BUCKET.get(row.get("fact__outcome") or "", "unclear"),
             "feeling": row.get("fact__feeling") or "",
             "day": _day_index(row["started_at"], day0),
-            "placed": bool(position["placed"]),
+            "placed": _recent(position, row.get("fact__read_at"), layout),
             "attrs": dict(row.get("fact__attrs") or {}),
             "summary": (row.get("fact__summary") or "")[:SUMMARY_CHARS],
             "sessions": round(size / dots, 1),
