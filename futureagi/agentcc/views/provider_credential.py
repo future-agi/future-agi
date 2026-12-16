@@ -1,3 +1,4 @@
+import re
 from http import HTTPStatus
 from typing import Any
 
@@ -83,11 +84,31 @@ _BLOCKED_CONNECTION_ERROR = "Connection to private address blocked"
 
 _RAW_KEY_NEEDS_BASE_URL = "base_url is required to fetch models with an api_key."
 
-# The listing errors whose text is shown: the URL checks' fixed messages,
-# which carry no part of the URL or key.
+_INVALID_CREDENTIAL_FORMAT_ERROR = "Invalid credential format."
+_HEADER_CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+
+# The listing errors whose text is shown: fixed messages that carry no part of
+# the URL or credential value.
 _LISTING_URL_ERRORS = frozenset(
-    {PROVIDER_URL_ERROR, PROVIDER_PRIVATE_URL_ERROR, _BLOCKED_CONNECTION_ERROR}
+    {
+        PROVIDER_URL_ERROR,
+        PROVIDER_PRIVATE_URL_ERROR,
+        _BLOCKED_CONNECTION_ERROR,
+        _INVALID_CREDENTIAL_FORMAT_ERROR,
+    }
 )
+
+
+def _validate_header_api_key(api_key: object) -> None:
+    """Reject keys unsafe to send in an HTTP header before any network call."""
+    if (
+        not isinstance(api_key, str)
+        or not api_key
+        or api_key != api_key.strip()
+        or _HEADER_CONTROL_CHARS_RE.search(api_key) is not None
+    ):
+        raise ValueError(_INVALID_CREDENTIAL_FORMAT_ERROR)
+
 
 # Google answers an invalid key with 400 and the reason API_KEY_INVALID, not
 # with 401 or 403.
@@ -851,6 +872,8 @@ class AgentccProviderCredentialViewSet(
         # a different protocol or presenting unusable catalogue IDs.
         if api_format == "azure":
             return []
+
+        _validate_header_api_key(api_key)
 
         timeout = (3.05, 15)  # Connect, then read (seconds).
 

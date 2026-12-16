@@ -17,7 +17,7 @@ from temporalio.converter import DataConverter
 from temporalio.testing import ActivityEnvironment
 
 from tfc.logging.config import get_logging_config, get_processors
-from tfc.logging.processors import drop_user_email
+from tfc.logging.processors import drop_user_email, redact_clickhouse_query_sql
 from tfc.logging.signals import bind_user_and_org_context
 from tfc.logging.temporal.logger import bind_context, configure_temporal_logging
 from tfc.telemetry.context import set_user_context
@@ -286,6 +286,76 @@ class TestUserEmailContextDropped:
         finally:
             structlog.contextvars.clear_contextvars()
         assert ctx == {"user_id": USER_ID, "organization_id": ORG_ID}
+
+    def test_clickhouse_query_processor_replaces_sql_with_fingerprint_and_tables(
+        self, tmp_path
+    ):
+        q1 = (
+            "/* fetch */ SELECT span_id FROM default.spans "
+            "JOIN trace_evals ON spans.id = trace_evals.span_id "
+            "WHERE user_email = 'alice@example.com' AND latency_ms > 250"
+        )
+        q2 = (
+            "SELECT span_id\nFROM default.spans\n"
+            "JOIN trace_evals ON spans.id = trace_evals.span_id\n"
+            "WHERE user_email = 'bob@other.org' AND latency_ms > 9999 -- note"
+        )
+        ev1 = redact_clickhouse_query_sql(
+            None,
+            "info",
+            {
+                "event": "ClickHouse read query completed",
+                "query": q1,
+                "backend": "clickhouse",
+            },
+        )
+        ev2 = redact_clickhouse_query_sql(
+            None,
+            "info",
+            {
+                "event": "ClickHouse read query completed",
+                "query": q2,
+                "backend": "clickhouse",
+            },
+        )
+
+        assert "query" not in ev1 and "query" not in ev2
+        assert ev1["query_fingerprint"] == ev2["query_fingerprint"]
+        assert len(ev1["query_fingerprint"]) == 16
+        assert ev1["query_tables"] == ["default.spans", "trace_evals"]
+        assert "alice@example.com" not in str(ev1)
+        assert "bob@other.org" not in str(ev2)
+
+        # Single-pass tokenization: comment markers inside string literals do not
+        # eat closing quotes or leak subsequent literal text into query_tables.
+        quoted_comment = (
+            "SELECT span_id FROM spans "
+            "WHERE body = 'a -- b' AND note = 'from secret_table /* x */'"
+        )
+        ev3 = redact_clickhouse_query_sql(
+            None,
+            "info",
+            {"event": "ClickHouse query completed", "query": quoted_comment},
+        )
+        assert "query" not in ev3
+        assert ev3["query_tables"] == ["spans"]
+        assert "secret_table" not in str(ev3)
+
+        # Non-ClickHouse events keep their own query field untouched.
+        other = redact_clickhouse_query_sql(
+            None, "info", {"event": "search_performed", "query": "hello"}
+        )
+        assert other == {"event": "search_performed", "query": "hello"}
+
+        assert redact_clickhouse_query_sql in get_processors()
+        logging_cfg = get_logging_config(str(tmp_path))
+        foreign_chain = logging_cfg["formatters"]["structured"]["foreign_pre_chain"]
+        assert redact_clickhouse_query_sql in foreign_chain
+
+        with patch.object(structlog, "configure") as configure_mock:
+            configure_temporal_logging()
+        temporal_processors = configure_mock.call_args.kwargs["processors"]
+        assert redact_clickhouse_query_sql in temporal_processors
 
 
 class TestSmtpRefusedRecipientSanitization:
