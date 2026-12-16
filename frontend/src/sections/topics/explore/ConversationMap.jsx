@@ -11,6 +11,7 @@ import {
   Box,
   Button,
   ButtonBase,
+  Chip,
   IconButton,
   MenuItem,
   Select,
@@ -266,11 +267,14 @@ function ClusterPanel({
   onOpenTopic,
   onOpenExample,
   canFollow = true,
+  facts = null,
 }) {
-  const { sessions, outcomes, subtopics } = useMemo(
-    () => summarizePoints(points),
-    [points],
-  );
+  const drawn = useMemo(() => summarizePoints(points), [points]);
+  const { subtopics } = drawn;
+  // The live map's groups carry their exact size and outcome mix (the dots
+  // are a sample), so the panel's numbers equal Topics'.
+  const sessions = facts ? facts.size : drawn.sessions;
+  const outcomes = facts?.mix ? { unclear: 0, ...facts.mix } : drawn.outcomes;
   const versions = useMemo(() => mapVersions(points, fields), [points, fields]);
   const failing = useMemo(() => points.filter(isTroubled), [points]);
   const contrast = useMemo(
@@ -332,29 +336,44 @@ function ClusterPanel({
         justifyContent="space-between"
         gap={1}
       >
-        <Typography
-          variant="m3"
-          sx={{ fontWeight: 600, overflowWrap: "anywhere" }}
-        >
-          {topic.name}
-        </Typography>
+        <Stack direction="row" alignItems="center" gap={0.75} flexWrap="wrap">
+          <Typography
+            variant="m3"
+            sx={{ fontWeight: 600, overflowWrap: "anywhere" }}
+          >
+            {topic.name}
+          </Typography>
+          {/* Groups of What the AI did exist only on the map. */}
+          {topic.lens === "did" && (
+            <Chip size="small" variant="outlined" label="Map only" />
+          )}
+        </Stack>
         <IconButton size="small" aria-label="Close cluster" onClick={onClose}>
           <Iconify icon="solar:close-linear" width={16} />
         </IconButton>
       </Stack>
       <Stack {...row} justifyContent="space-between">
-        <Typography variant="s1">
-          {formatCount(sessions)}{" "}
-          {topic.sampled
-            ? sessions === 1
-              ? "example"
-              : "examples"
-            : sessions === 1
-              ? "session"
-              : "sessions"}
-          {" · "}
-          {formatPercent(sessions / total)} of map
-        </Typography>
+        {facts ? (
+          <Typography variant="s1">
+            {formatCount(sessions)} {facts.unit}
+            {Number.isFinite(facts.share)
+              ? ` · ${formatPercent(facts.share)} of all`
+              : ""}
+          </Typography>
+        ) : (
+          <Typography variant="s1">
+            {formatCount(sessions)}{" "}
+            {topic.sampled
+              ? sessions === 1
+                ? "example"
+                : "examples"
+              : sessions === 1
+                ? "session"
+                : "sessions"}
+            {" · "}
+            {formatPercent(sessions / total)} of map
+          </Typography>
+        )}
         {measured && (
           <Typography variant="s1" color="text.secondary">
             {formatPercent(outcomes.resolved / sessions)} resolved
@@ -467,8 +486,7 @@ function ClusterPanel({
             </>
           ) : (
             <Typography variant="s1" color="text.secondary">
-              {formatCount(failing.length)} of {formatCount(sessions)} in this
-              group
+              {`${formatCount(failing.length)} of ${formatCount(drawn.sessions)}${facts ? " dots" : ""} in this group`}
             </Typography>
           )}
           <Button
@@ -498,7 +516,7 @@ function ClusterPanel({
                 {name}
               </Typography>
               <Typography variant="s1" color="text.secondary">
-                {formatPercent(n / sessions)}
+                {formatPercent(n / drawn.sessions)}
               </Typography>
             </Stack>
           ))}
@@ -537,7 +555,7 @@ function ClusterPanel({
               </Typography>
               <Typography variant="s1" color="text.secondary">
                 {formatCount(child.count)} ·{" "}
-                {formatPercent(child.count / sessions)}
+                {formatPercent(child.count / drawn.sessions)}
               </Typography>
             </Stack>
           ))}
@@ -619,6 +637,8 @@ ClusterPanel.propTypes = {
   onOpenExample: PropTypes.func,
   // The live map keeps its groupings in Group by: no regrouping by a field.
   canFollow: PropTypes.bool,
+  // The live map's exact numbers for the group: {size, mix, share, unit}.
+  facts: PropTypes.object,
 };
 
 const COLOR_NAMES = {
@@ -682,7 +702,11 @@ export function MapView({
   const [is3d, setIs3d] = useState(saved?.is3d ?? full);
   // Dots that land on the same pixel are spread apart, keeping their ids.
   const spread = true;
-  const [camera, setCamera] = useState(saved?.camera ?? (full ? HOME : FLAT));
+  // A view left mid-flight into 2D comes back flat.
+  const [camera, setCamera] = useState(() => {
+    if (!saved?.camera) return full ? HOME : FLAT;
+    return saved.is3d ? saved.camera : { ...saved.camera, tilt: 0, yaw: 0 };
+  });
   useEffect(() => {
     if (!saved) return;
     saved.camera = camera;
@@ -908,6 +932,13 @@ export function MapView({
     fly({ ...camera, tilt: next ? TILT_3D : 0, yaw: next ? camera.yaw : 0 });
   };
   const unitMany = meta.unit_label?.many ?? "sessions";
+  // A group's exact numbers, while the whole week is drawn unselected.
+  const groupFacts = (topic) => {
+    if (!Number.isFinite(topic.size)) return null;
+    let share = Number.isFinite(topic.share) ? topic.share : null;
+    if (share == null && meta.total > 0) share = topic.size / meta.total;
+    return { size: topic.size, mix: topic.outcomeMix, share, unit: unitMany };
+  };
   // The map's name for a screen reader: the server's answer line, else
   // which grouping it draws.
   let plotLabel = "Conversation map";
@@ -1299,6 +1330,7 @@ export function MapView({
                 onOpenTopic={onOpenTopic}
                 onOpenExample={onOpenExample}
                 canFollow={!spatial}
+                facts={spatial && exact ? groupFacts(selected) : null}
               />
             )}
           </Stack>

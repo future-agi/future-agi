@@ -104,7 +104,15 @@ const payload = {
       neighbors: ["Promo code"],
       subtopics: [{ id: "late", name: "Late refund", sessions: 7000 }],
     }),
-    cluster("Promo code", { size: 9000 }),
+    cluster("Promo code", {
+      size: 9000,
+      outcome_mix: {
+        resolved: 5400,
+        partial: 0,
+        escalated: 900,
+        unresolved: 2700,
+      },
+    }),
     cluster("sug:1", {
       name: "Price match request",
       kind: "emerging",
@@ -228,6 +236,20 @@ describe("live conversation map", () => {
     ).toBeNull();
   });
 
+  it("gives a group's panel its exact size, share and outcomes", () => {
+    view();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Promo code, 9,000 sessions" }),
+    );
+    const panel = screen.getByRole("complementary", {
+      name: "Cluster details",
+    });
+    // 9,000 of the map's 12,480; 60% of the server's mix resolved.
+    expect(panel).toHaveTextContent("9,000 sessions · 72% of all");
+    expect(panel).toHaveTextContent("60% resolved");
+    expect(within(panel).queryByText("Map only")).toBeNull();
+  });
+
   it("offers no topic page for a group of What the AI did", () => {
     const meta = { ...payload.meta, lens: "did" };
     const did = semanticCloud({ ...payload, meta }, 7);
@@ -250,6 +272,7 @@ describe("live conversation map", () => {
     expect(
       within(panel).queryByRole("button", { name: "Open topic" }),
     ).toBeNull();
+    expect(within(panel).getByText("Map only")).toBeInTheDocument();
   });
 
   it("says how the map is made, with a way to the group settings", () => {

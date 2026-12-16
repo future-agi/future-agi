@@ -3,6 +3,7 @@ import PropTypes from "prop-types";
 import { useLocation, useNavigate } from "react-router-dom";
 import { Box, Skeleton, Stack, Tooltip, Typography } from "@mui/material";
 import { paths } from "src/routes/paths";
+import { formatCount } from "src/sections/projects/Insights/insightsFormat";
 import { useLiveRead } from "../live/liveApi";
 import { MapView } from "../ConversationMap";
 import { semanticCloud } from "../conversationLayout";
@@ -58,6 +59,10 @@ export default function TopicMap({
   // does a topic the map has no dots for unless it is still being sorted.
   if (!read.isLoading && !["ok", "sorting"].includes(meta.state)) return null;
   const one = meta.unit_label?.one ?? "session";
+  const many = meta.unit_label?.many ?? "sessions";
+  const spp = meta.sessions_per_point ?? 1;
+  let dot = `Each dot is a ${one}`;
+  if (spp > 1) dot = `Each dot ≈ ${formatCount(spp)} ${many}`;
   const drawn = model.groups.some(
     (g) => g.topic.topic_id === topicId || g.topic.id === topicId,
   );
@@ -68,7 +73,7 @@ export default function TopicMap({
         arrow
         describeChild
         placement="top-start"
-        title={`Each dot is a ${one}; similar ones sit together. Click a dot to read it.`}
+        title={`${dot}; similar ones sit together. Click a dot to read it.`}
       >
         <Typography
           component="h3"
