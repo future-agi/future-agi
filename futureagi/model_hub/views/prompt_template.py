@@ -153,7 +153,6 @@ from model_hub.services.prompt_placeholder import (
     stored_binding_map,
     validate_placeholder_bindings,
 )
-from model_hub.utils.run_prompt_errors import RunPromptValidationError
 from model_hub.services.prompt_service import (
     delete_prompt_template,
     set_default_prompt_version,
@@ -162,6 +161,7 @@ from model_hub.utils.function_eval_params import (
     normalize_eval_runtime_config,
     params_with_defaults_for_response,
 )
+from model_hub.utils.run_prompt_errors import RunPromptValidationError
 from model_hub.utils.utils import (
     get_model_mode,
     remove_empty_text_from_messages,
