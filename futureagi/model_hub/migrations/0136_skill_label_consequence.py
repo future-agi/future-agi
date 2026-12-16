@@ -43,6 +43,7 @@ class Migration(migrations.Migration):
                 ("window_complete", models.BooleanField(default=False)),
                 ("trigger", models.JSONField(blank=True, null=True)),
                 ("evidence", models.JSONField(default=dict)),
+                ("scan", models.JSONField(blank=True, default=dict)),
                 ("attempts", models.PositiveSmallIntegerField(default=0)),
                 ("next_attempt_at", models.DateTimeField(blank=True, null=True)),
                 ("last_error_code", models.CharField(blank=True, max_length=64)),
