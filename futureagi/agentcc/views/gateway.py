@@ -20,9 +20,12 @@ from rest_framework.viewsets import ViewSet
 
 from accounts.permissions import RefusesSupportSession
 from agentcc.guardrail_config_validation import (
+    GuardrailSecretNotKept,
     canonical_check_name,
     check_collision_error,
+    guardrail_check_config_error,
     guardrails_remediation_error,
+    restore_guardrail_config_secrets,
 )
 from agentcc.guardrail_settings import (
     canonical_setting_keys,
@@ -82,11 +85,13 @@ from agentcc.serializers.contracts import (
     GatewayToggleGuardrailRequestSerializer,
 )
 from agentcc.serializers.org_config import (
+    InvalidKeyPolicy,
     MissingEvalId,
     futureagi_check_config,
     futureagi_checks,
     prepare_guardrail_eval_ids,
     prepare_inline_policy_eval_ids,
+    validate_inline_key_policies,
 )
 from agentcc.serializers.provider_credential import (
     AWS_ACCESS_KEY_ID_NAMES,
@@ -136,6 +141,10 @@ from agentcc.services.gateway_client import (
     AGENTCC_GATEWAY_URL,
     GatewayClientError,
     get_gateway_client,
+)
+from agentcc.services.guardrail_sync import (
+    lock_active_org_config,
+    org_config_versions,
 )
 from agentcc.services.org_config_secrets import (
     MASKED_SECTIONS,
@@ -1189,6 +1198,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                         reason = guardrail_secret_reference_error(value)
                         if reason:
                             raise SettingsRefused(reason)
+                    submitted = value
                     # The merged section holds everything the request sends,
                     # and is checked whole, as a stored value: an entry it
                     # leaves turned off is not checked, so nothing stored in
@@ -1226,10 +1236,20 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                             value = normalize_guardrail_settings(value)
                         except ValueError:
                             raise SettingsRefused(GUARDRAIL_SETTINGS_REFUSED) from None
+                        # A read shows each guardrail secret as the placeholder;
+                        # one sent back keeps the stored value.
+                        if unresolved := restore_guardrail_config_secrets(
+                            value, existing
+                        ):
+                            raise SettingsRefused(
+                                str(GuardrailSecretNotKept(unresolved))
+                            )
                     if field == "guardrails":
                         # The merged section, so a patch that removes one of
                         # two spellings (a null value) repairs a stored config.
                         reason = check_collision_error(value)
+                        if not reason:
+                            reason = guardrail_check_config_error(value)
                         if reason:
                             raise SettingsRefused(reason)
                         reason = guardrails_remediation_error(value)
@@ -1246,6 +1266,14 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                         reason = None
                     if reason:
                         raise SettingsRefused(reason)
+                    if field == "guardrails":
+                        # The key policies the request sends, checked as the
+                        # key-policy API checks them. After the merged
+                        # section's checks, as on the org-config save, so on
+                        # both routes a section reason comes first.
+                        validate_inline_key_policies(
+                            submitted, organization=org, lookups=lookups
+                        )
                     setattr(cfg, field, value)
 
             new_config, synced = self._update_org_config(
@@ -1258,7 +1286,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             if not synced:
                 data["gateway_warning"] = _GATEWAY_SYNC_WARNING
             return self._gm.success_response(data)
-        except MissingEvalId as e:
+        except (MissingEvalId, InvalidKeyPolicy) as e:
             return self._gm.bad_request(e.detail)
         except (MCPCredentialNotKept, MCPTextRefused) as e:
             # Worded from field paths only, never a value.
@@ -1929,6 +1957,9 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             invalid = _invalid_threshold_field(guardrail_config)
             if invalid:
                 return self._gm.bad_request(f"{invalid} must be a number from 0 to 1")
+            inner_config = guardrail_config.get("config")
+            if inner_config is not None and not isinstance(inner_config, dict):
+                return self._gm.bad_request("config.config must be a JSON object.")
             # Each host is looked up once across the payload and the merged
             # entry.
             lookups = Lookups(org, request.user)
@@ -2067,6 +2098,24 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
     # test-playground
     # ------------------------------------------------------------------
 
+    @staticmethod
+    def _is_guardrail_block(status_code: int, body: object) -> bool:
+        """Return whether a gateway chat response is a guardrail block.
+
+        HTTP 446 is the legacy block status. HTTP 403 is also used for model,
+        key, and permission errors, so a 403 counts as blocked only when the
+        error envelope reports ``error.type == "guardrail_error"``.
+        """
+        if status_code == 446:
+            return True
+        if status_code != 403 or not isinstance(body, dict):
+            return False
+        error = body.get("error")
+        if not isinstance(error, dict):
+            return False
+        error_type = error.get("type")
+        return isinstance(error_type, str) and error_type == "guardrail_error"
+
     @validated_request(
         request_serializer=GatewayPlaygroundTestRequestSerializer,
         responses={
@@ -2136,7 +2185,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                     guardrail_info[key] = val
                 if lk == "x-agentcc-guardrail-triggered":
                     triggered = str(val).lower() == "true"
-            blocked = status_code in (403, 446)
+            blocked = self._is_guardrail_block(status_code, body)
 
             return self._gm.success_response(
                 {
@@ -2769,40 +2818,21 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
 
     def _update_org_config(self, org, updater_fn, user=None, desc=""):
         with transaction.atomic():
-            active_config = (
-                AgentccOrgConfig.no_workspace_objects.select_for_update()
-                .filter(
-                    organization=org,
-                    is_active=True,
-                    deleted=False,
-                )
-                .first()
-            )
+            versions = org_config_versions(org)
+            active_config = lock_active_org_config(org)
+            max_version = versions.aggregate(Max("version"))["version__max"] or 0
+            next_version = max_version + 1
             if not active_config:
                 new_config = AgentccOrgConfig(
                     organization=org,
-                    version=1,
+                    version=next_version,
                     is_active=True,
                     cost_tracking=default_cost_tracking_config(),
                     created_by=user,
-                    change_description=desc or "Config update v1",
+                    change_description=desc or f"Config update v{next_version}",
                 )
             else:
-                # The active version is not always the highest: after a rollback
-                # an older version is active. The lock on the active row
-                # serializes savers, so the max is stable here.
-                next_version = (
-                    AgentccOrgConfig.no_workspace_objects.filter(
-                        organization=org, deleted=False
-                    ).aggregate(Max("version"))["version__max"]
-                    + 1
-                )
-
-                AgentccOrgConfig.no_workspace_objects.filter(
-                    organization=org,
-                    is_active=True,
-                    deleted=False,
-                ).update(is_active=False)
+                versions.filter(is_active=True).update(is_active=False)
 
                 new_config = AgentccOrgConfig(
                     organization=org,

@@ -618,23 +618,42 @@ export function runCallsQueryOptions(executionId, opts = {}) {
 export function useRunCalls(executionId, opts = {}) {
   // `keepPrevious` keeps the last page's facets and columns visible while the next loads.
   const { enabled = true, keepPrevious = false, ...listOpts } = opts;
+  const queryClient = useQueryClient();
+  const wholeRun = countsWholeRun(listOpts);
+  const queryOptions = runCallsQueryOptions(executionId, listOpts);
   const query = useQuery({
-    ...runCallsQueryOptions(executionId, listOpts),
+    ...queryOptions,
     ...(keepPrevious ? { placeholderData: keepPreviousData } : {}),
     enabled: !!executionId && enabled,
     // A finished run can still have calls scoring (an eval added later, a
     // failed run's late verdicts), so keep polling until none are pending.
-    refetchInterval: (query) =>
-      ACTIVE_EXECUTION_STATUSES.has(query.state.data?.execution?.status) ||
-      query.state.data?.summary?.scoring?.pending > 0
-        ? 3000
-        : false,
+    // If clearing a filter restores a cached unfiltered page that predates a
+    // newer active/scoring header snapshot, keep polling until it catches up.
+    refetchInterval: (q) => {
+      if (
+        ACTIVE_EXECUTION_STATUSES.has(q.state.data?.execution?.status) ||
+        q.state.data?.summary?.scoring?.pending > 0
+      ) {
+        return 3000;
+      }
+      if (wholeRun) {
+        const header = queryClient.getQueryData(runSummaryKey(executionId));
+        if (
+          header?.requestedAt != null &&
+          q.state.data?.requestedAt != null &&
+          header.requestedAt > q.state.data.requestedAt &&
+          (ACTIVE_EXECUTION_STATUSES.has(header?.execution?.status) ||
+            header?.summary?.scoring?.pending > 0)
+        ) {
+          return 3000;
+        }
+      }
+      return false;
+    },
   });
 
   const data = query.data;
   const { dataUpdatedAt, isPlaceholderData } = query;
-  const queryClient = useQueryClient();
-  const wholeRun = countsWholeRun(listOpts);
   useEffect(() => {
     // A page kept on screen while the next loads answers the query before
     // this one, whose counts may not be the whole run's.
@@ -643,19 +662,44 @@ export function useRunCalls(executionId, opts = {}) {
     const key = runSummaryKey(executionId);
     const header = queryClient.getQueryData(key);
     // Only a snapshot requested later than the header's replaces it.
-    if (header?.requestedAt != null && header.requestedAt >= data.requestedAt)
+    if (header?.requestedAt != null && header.requestedAt >= data.requestedAt) {
+      // Clearing a filter within staleTime can restore an older cached
+      // unfiltered page that says completed while the header knows the run is
+      // still active or scoring; refetch that page so the header can settle.
+      if (
+        wholeRun &&
+        header.requestedAt > data.requestedAt &&
+        (ACTIVE_EXECUTION_STATUSES.has(header.execution?.status) ||
+          header.summary?.scoring?.pending > 0) &&
+        !ACTIVE_EXECUTION_STATUSES.has(data.execution?.status) &&
+        !(data.summary?.scoring?.pending > 0)
+      ) {
+        queryClient.invalidateQueries({ queryKey: queryOptions.queryKey });
+      }
       return;
+    }
     if (!wholeRun) {
       // A search or filter counts only the calls it matches, so the header
       // reads the run itself. It reads again when this page saw what it
-      // hasn't: the run in another state, or calls still scoring.
+      // hasn't: the run in another state, or calls still scoring. Also
+      // invalidate any active whole-run table query in case the table owns the
+      // header cache (making the header's own query disabled).
       if (
         header &&
         (data.execution.status !== header.execution?.status ||
           (data.summary?.scoring?.pending > 0 &&
             !(header.summary?.scoring?.pending > 0)))
-      )
+      ) {
         queryClient.invalidateQueries({ queryKey: key });
+        queryClient.invalidateQueries({
+          queryKey: ["simulation-run-results-v3", executionId],
+          predicate: (q) =>
+            countsWholeRun({
+              search: q.queryKey[4],
+              filters: q.queryKey[5],
+            }),
+        });
+      }
       return;
     }
     queryClient.setQueryData(
@@ -676,6 +720,7 @@ export function useRunCalls(executionId, opts = {}) {
     executionId,
     isPlaceholderData,
     queryClient,
+    queryOptions.queryKey,
     wholeRun,
   ]);
   const { tasks, columns, count, groups, facets, summary, totalPages } =
