@@ -190,8 +190,7 @@ class TestExperimentDetailAndColumnConfigVisibility:
 
         assert response.status_code == status.HTTP_200_OK
         metrics_by_id = {
-            item["id"]: item
-            for item in response.json()["result"]["user_eval_metrics"]
+            item["id"]: item for item in response.json()["result"]["user_eval_metrics"]
         }
 
         assert metrics_by_id[str(m_sys.id)]["template_details"] is not None
