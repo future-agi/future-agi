@@ -628,9 +628,6 @@ def test_update_member_role_rechecks_org_outrank_when_target_promoted_under_lock
         ws_role=OrganizationRoles.WORKSPACE_MEMBER,
         ws_level=Level.WORKSPACE_MEMBER,
     )
-    target_membership = OrganizationMembership.no_workspace_objects.get(
-        user=target, organization=org
-    )
 
     locked_ready = threading.Event()
     worker_error: dict = {}
@@ -643,7 +640,6 @@ def test_update_member_role_rechecks_org_outrank_when_target_promoted_under_lock
                 organization=org,
                 actor=admin_actor,
                 target_user_id=target.id,
-                target_membership=target_membership,
                 org_level=Level.VIEWER,
             )
         except MemberRoleUpdateError as exc:
@@ -672,7 +668,7 @@ def test_update_member_role_rechecks_org_outrank_when_target_promoted_under_lock
     thread.join(timeout=10)
     assert not thread.is_alive()
     exc = worker_error["exc"]
-    assert exc.error_code == "ROLE_ASSIGN_FORBIDDEN"
+    assert exc.code == "ROLE_ASSIGN_FORBIDDEN"
     assert exc.status_code == 403
     assert (
         OrganizationMembership.no_workspace_objects.get(
@@ -719,9 +715,6 @@ def test_update_member_role_rechecks_workspace_write_permission_under_lock(
         ws_role=OrganizationRoles.WORKSPACE_MEMBER,
         ws_level=Level.WORKSPACE_MEMBER,
     )
-    target_membership = OrganizationMembership.no_workspace_objects.get(
-        user=target, organization=org
-    )
 
     locked_ready = threading.Event()
     worker_error: dict = {}
@@ -734,7 +727,6 @@ def test_update_member_role_rechecks_workspace_write_permission_under_lock(
                 organization=org,
                 actor=actor,
                 target_user_id=target.id,
-                target_membership=target_membership,
                 ws_level=requested_ws_level,
                 workspace_id=ws1.id,
             )
@@ -772,7 +764,7 @@ def test_update_member_role_rechecks_workspace_write_permission_under_lock(
     thread.join(timeout=10)
     assert not thread.is_alive()
     exc = worker_error["exc"]
-    assert exc.error_code == expected_code
+    assert exc.code == expected_code
     assert exc.status_code == 403
     assert (
         WorkspaceMembership.no_workspace_objects.get(user=target, workspace=ws1).level
