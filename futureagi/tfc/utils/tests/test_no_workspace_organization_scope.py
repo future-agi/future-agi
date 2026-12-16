@@ -360,6 +360,11 @@ def test_alk_start_test_execution_rejects_foreign_simulator_for_no_ws_admin():
     url = f"{ALK_BASE}/run-tests/{run_test.id}/test-executions/"
 
     with (
+        patch(
+            "accounts.authentication.APIKeyAuthentication."
+            "_get_or_create_default_workspace",
+            return_value=None,
+        ),
         patch("simulate.services.alk_simulate_ingestion.notify_simulation_update"),
         patch("simulate.tasks.chat_sim.monitor_test_execution_for_chat.apply_async"),
     ):
@@ -488,7 +493,13 @@ def test_no_workspace_scoped_model_uses_class_level_objects_queryset():
 
     offenders: list[str] = []
     for path in sorted(FUTUREAGI_ROOT.rglob("*.py")):
-        rel = path.relative_to(FUTUREAGI_ROOT).as_posix()
+        rel_path = path.relative_to(FUTUREAGI_ROOT)
+        if any(
+            part.startswith(".") or part in ("node_modules", "__pycache__")
+            for part in rel_path.parts
+        ):
+            continue
+        rel = rel_path.as_posix()
         if (
             "/migrations/" in rel
             or "/tests/" in rel
