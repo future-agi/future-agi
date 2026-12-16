@@ -75,7 +75,11 @@ const SSO_SEARCH = "?sso_token=token-value";
 let assigned;
 let origin;
 
-function stubLocation(pathname = CURRENT_PATH, search = SSO_SEARCH) {
+function stubLocation(
+  pathname = CURRENT_PATH,
+  search = SSO_SEARCH,
+  hash = "",
+) {
   assigned = [];
   const stub = {
     origin,
@@ -83,9 +87,9 @@ function stubLocation(pathname = CURRENT_PATH, search = SSO_SEARCH) {
     host: new URL(origin).host,
     pathname,
     search,
-    hash: "",
+    hash,
     get href() {
-      return `${origin}${pathname}${search}`;
+      return `${origin}${pathname}${search}${hash}`;
     },
     set href(value) {
       assigned.push(value);
@@ -180,6 +184,55 @@ describe("auth guard stored return path after single sign-on", () => {
     expect(assigned).toEqual(["/dashboard/falcon-ai"]);
     expect(localStorage.getItem("initial-render")).toBe("done");
     expect(localStorage.getItem("redirectUrl")).toBeNull();
+  });
+
+  it("accepts sso_token and is_new_user from the URL fragment", () => {
+    const replaceStateSpy = vi.spyOn(window.history, "replaceState");
+    stubLocation(CURRENT_PATH, "", "#sso_token=fragment-token&is_new_user=true");
+
+    renderGuard();
+
+    expect(localStorage.getItem("accessToken")).toBe("fragment-token");
+    expect(localStorage.getItem("isNewOAuthSignup")).toBe("1");
+    expect(replaceStateSpy).toHaveBeenCalledWith(null, "", CURRENT_PATH);
+    expect(assigned).toEqual([CURRENT_PATH]);
+    replaceStateSpy.mockRestore();
+  });
+
+  it("prefers fragment sso_token over query and strips both while keeping other params", () => {
+    const replaceStateSpy = vi.spyOn(window.history, "replaceState");
+    stubLocation(
+      CURRENT_PATH,
+      "?sso_token=query-token&tab=runs",
+      "#sso_token=fragment-token",
+    );
+
+    renderGuard();
+
+    expect(localStorage.getItem("accessToken")).toBe("fragment-token");
+    expect(replaceStateSpy).toHaveBeenCalledWith(
+      null,
+      "",
+      `${CURRENT_PATH}?tab=runs`,
+    );
+    expect(assigned).toEqual([CURRENT_PATH]);
+    replaceStateSpy.mockRestore();
+  });
+
+  it("strips fragment sso_token when already authenticated", () => {
+    const replaceStateSpy = vi.spyOn(window.history, "replaceState");
+    mocks.auth.authenticated = true;
+    stubLocation(CURRENT_PATH, "?tab=runs", "#sso_token=fragment-token");
+
+    renderGuard();
+
+    expect(replaceStateSpy).toHaveBeenCalledWith(
+      null,
+      "",
+      `${CURRENT_PATH}?tab=runs`,
+    );
+    expect(assigned).toEqual([]);
+    replaceStateSpy.mockRestore();
   });
 });
 
