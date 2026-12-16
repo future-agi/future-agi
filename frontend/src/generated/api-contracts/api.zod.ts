@@ -5556,6 +5556,22 @@ export const AgentccConnectorsCatalogReadResponse = zod.object({
 });
 
 /**
+ * The org's Console model list.
+ */
+export const agentccConsoleModelsListResponseStatusDefault = true;
+
+export const AgentccConsoleModelsListResponse = zod.object({
+  status: zod.boolean().default(agentccConsoleModelsListResponseStatusDefault),
+  result: zod.object({
+    sources: zod.record(zod.string(), zod.string()),
+    models: zod.array(zod.looseObject({})),
+    total: zod.number(),
+    truncated: zod.boolean(),
+    attestation: zod.looseObject({}),
+  }),
+});
+
+/**
  * CRUD for custom property schemas. Org-scoped.
  */
 export const AgentccCustomPropertiesListQueryParams = zod.object({

@@ -169,7 +169,7 @@ def _org_settings(organization):
     ).first()
     if active is None:
         return False, {}
-    credits_on = bool((active.managed_models or {}).get("enabled"))
+    credits_on = bool((getattr(active, "managed_models", None) or {}).get("enabled"))
     model_map = active.model_map if isinstance(active.model_map, dict) else {}
     return credits_on, model_map
 

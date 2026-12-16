@@ -5981,6 +5981,32 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/agentcc/console-models/": {
+      get: {
+        operationId: "agentcc_console-models_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/ConsoleModelsResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          502: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/agentcc/custom-properties/": {
       get: {
         operationId: "agentcc_custom-properties_list",
@@ -87523,6 +87549,20 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    ConsoleModelsResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/_ConsoleModelsResult",
+        },
+      },
+    },
     ConversationCreateRequest: {
       type: "object",
       properties: {
@@ -148254,6 +148294,39 @@ export const OPENAPI_CONTRACT = Object.freeze({
         source_commit: {
           title: "Source commit",
           type: "string",
+        },
+      },
+    },
+    _ConsoleModelsResult: {
+      required: ["sources", "models", "total", "truncated", "attestation"],
+      type: "object",
+      properties: {
+        sources: {
+          title: "Sources",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+        },
+        models: {
+          type: "array",
+          items: {
+            type: "object",
+          },
+        },
+        total: {
+          title: "Total",
+          type: "integer",
+        },
+        truncated: {
+          title: "Truncated",
+          type: "boolean",
+        },
+        attestation: {
+          title: "Attestation",
+          type: "object",
+          "x-nullable": true,
         },
       },
     },

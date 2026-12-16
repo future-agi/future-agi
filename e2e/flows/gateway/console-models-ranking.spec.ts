@@ -1,5 +1,5 @@
-import { request } from '@playwright/test';
 import { test, expect } from '../../lib/fixtures';
+import { newBackendRequest } from '../../lib/backend-request';
 import { E2E } from '../../lib/env';
 import { flowAnnotation } from '../../lib/flow-meta';
 import { provisionActor } from '../../lib/provisioning';
@@ -52,7 +52,7 @@ test(
     }),
   },
   async ({}, testInfo) => {
-    const anon = await request.newContext({ baseURL: E2E.apiUrl });
+    const anon = await newBackendRequest({ baseURL: E2E.apiUrl });
     const unauthResp = await anon.get(CONSOLE_MODELS);
     expect([401, 403]).toContain(unauthResp.status());
 

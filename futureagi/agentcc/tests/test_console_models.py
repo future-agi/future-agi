@@ -2,7 +2,7 @@
 
 import datetime
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from rest_framework import status as http_status
 from rest_framework.test import APIRequestFactory, force_authenticate
@@ -462,3 +462,40 @@ def test_top_models_against_bundled_openrouter_snapshot():
     )
     if "x-ai/grok-4.20" in order:
         assert order.index("x-ai/grok-4.7") < order.index("x-ai/grok-4.20")
+
+
+def test_list_console_models_exercises_real_org_settings_with_org_config_row():
+    from agentcc.models.org_config import AgentccOrgConfig
+
+    org = SimpleNamespace(id="org-1")
+    active_cfg = AgentccOrgConfig(model_map={}, is_active=True)
+    mock_qs = MagicMock()
+    mock_qs.first.return_value = active_cfg
+
+    mock_client = MagicMock()
+    mock_client.get_org_credits.return_value = {
+        "balance_usd": 0,
+        "markup_percent": 0,
+    }
+    mock_client.get_catalog.return_value = {"available": False, "models": []}
+
+    with (
+        patch(
+            "agentcc.models.org_config.AgentccOrgConfig.no_workspace_objects"
+        ) as mock_mgr,
+        patch(
+            "agentcc.services.console_models.get_gateway_client",
+            return_value=mock_client,
+        ),
+        patch(
+            "agentcc.services.console_models._usable_org_providers",
+            return_value=({"openai": ["gpt-6.2-sol", "gpt-5.4-mini"]}, set()),
+        ),
+        patch("agentcc.services.console_models.cache.get", return_value=None),
+        patch("agentcc.services.console_models.cache.set"),
+    ):
+        mock_mgr.filter.return_value = mock_qs
+        result = list_console_models(org)
+
+    assert result["sources"]["managed"]["enabled"] is False
+    assert [r["model"] for r in result["models"]] == ["gpt-6.2-sol", "gpt-5.4-mini"]
