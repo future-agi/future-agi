@@ -74,24 +74,14 @@ def get_logs_endpoint() -> str:
 
 def _create_log_exporter():
     """Create the OTLP log exporter based on protocol."""
+    from .checkout_output import log_exporter
+
     protocol = os.getenv("OTEL_EXPORTER_OTLP_PROTOCOL", "grpc")
     endpoint = get_logs_endpoint()
 
     if protocol == "http/protobuf":
-        from opentelemetry.exporter.otlp.proto.http._log_exporter import (
-            OTLPLogExporter,
-        )
-
-        return OTLPLogExporter(endpoint=endpoint)
-    else:  # grpc (default)
-        from opentelemetry.exporter.otlp.proto.grpc._log_exporter import (
-            OTLPLogExporter,
-        )
-
-        return OTLPLogExporter(
-            endpoint=endpoint,
-            insecure=True,  # Use insecure for internal cluster communication
-        )
+        return log_exporter(protocol, endpoint=endpoint)
+    return log_exporter(protocol, endpoint=endpoint, insecure=True)
 
 
 def init_otel_logging(

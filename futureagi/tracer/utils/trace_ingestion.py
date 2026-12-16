@@ -1560,6 +1560,11 @@ def _retry_unscrubbed_batch(
     The task runs once and its payload is deleted on read, so the retry stores the
     payload again. This logs at WARNING and never raises: Sentry attaches the local
     variables of every frame, the raw batch among them, to each error event.
+
+    Rolling-deploy note: a retry delayed up to 15 minutes that lands on an older
+    worker lacking a newly added keyword parameter drops the batch rather than
+    storing it unredacted. ``bulk_create_observation_span_task`` accepts unknown
+    keyword arguments so future added retry parameters remain forward-compatible.
     """
     dropped = attempt >= len(PII_SCRUB_RETRY_DELAYS)
     if not dropped:
@@ -1590,6 +1595,7 @@ def bulk_create_observation_span_task(
     workspace_id=None,
     payload_format="json",
     pii_scrub_attempt: int = 0,
+    **_extra_kwargs,
 ):
     """
     Temporal activity to create ObservationSpans from a batch of OTEL data using bulk operations.
@@ -1602,7 +1608,14 @@ def bulk_create_observation_span_task(
         payload_format: Format of the stored payload — "json" or "protobuf".
             Defaults to "json" for backward compatibility with in-flight tasks.
         pii_scrub_attempt: How many times this batch's PII scrub failed before.
+        **_extra_kwargs: Ignored unknown keyword arguments from newer producers
+            during rolling deploys or rollbacks.
     """
+    if _extra_kwargs:
+        logger.debug(
+            "trace_ingestion_ignored_unknown_kwargs",
+            keys=sorted(_extra_kwargs),
+        )
     try:
         payload_bytes = payload_storage.retrieve(payload_key)
 
