@@ -127,7 +127,7 @@ class TestServingClientAndClipCaptionGuards:
                 client, "_make_request", return_value={"embeddings": [1.0]}
             ) as mock_req,
         ):
-            client.get_image_text_embedding("HTTPS://example.com/pic.png")
+            client.embed_image_text("HTTPS://example.com/pic.png")
 
         mock_fetch.assert_called_once()
         kwargs = mock_fetch.call_args.kwargs
