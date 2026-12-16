@@ -2,6 +2,9 @@ import django.db.models.deletion
 from django.db import migrations, models
 
 
+UPDATE_SCOPE = ("postgres:agentcc_request_log",)
+
+
 class Migration(migrations.Migration):
     dependencies = [
         ("accounts", "0025_gcpmarketplaceprocessedevent_gcpmarketplaceaccount_and_more"),

@@ -3,6 +3,9 @@
 from django.db import migrations, models
 
 
+UPDATE_SCOPE = ("postgres:agentcc_request_log",)
+
+
 class Migration(migrations.Migration):
     """Log entry v2 columns on the request log.
 

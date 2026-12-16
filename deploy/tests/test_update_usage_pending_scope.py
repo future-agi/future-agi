@@ -284,7 +284,9 @@ def scope_environment(state):
         if remote=='self': return app,model_name.lower()
         if '.' in remote:
             app,remote=remote.split('.',1)
-        return app,remote.lower()
+        # Models live under their migration directory here: a "prism.*"
+        # relation (agentcc's app label) is the agentcc/ directory's model.
+        return ('agentcc' if app=='prism' else app),remote.lower()
     env=dict(ast=ast,re=re,migrations=operation_types(),models=SimpleNamespace(CharField=CharField),
         schemas={'postgres':'public','clickhouse':'default'},
         resolve_relation=resolve,strip_quotes=lambda s:s.replace('"',''),truncate_name=lambda s,length:s[:length])
