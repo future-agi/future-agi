@@ -57,13 +57,25 @@ class InstallationFixture:
         return InstallationFixture(self.f)
 
     def futureagi_services(self):
-        return [{'service': 'app', 'component': 'standalone', 'image': 'docker.io/futureagi/standalone:' +
-                 (self.env.get('FUTURE_AGI_VERSION') or 'latest'), 'buildable': self.f.source_build}]
+        services = [{'service': 'app', 'component': 'standalone', 'image': 'docker.io/futureagi/standalone:' +
+                     (self.env.get('FUTURE_AGI_VERSION') or 'latest'), 'buildable': self.f.source_build}]
+        if getattr(self.f, 'include_code_executor', False):
+            services.append({'service': 'code-executor', 'component': 'code_executor',
+                             'image': 'docker.io/futureagi/code-executor:' +
+                             (self.env.get('CODE_EXECUTOR_VERSION') or 'latest'), 'buildable': self.f.source_build})
+        return services
 
     def containers(self):
-        return [{'id': 'a' * 64, 'service': 'app', 'status': 'running', 'image_id': 'sha256:' + 'd' * 64}]
+        rows = [{'id': 'a' * 64, 'service': 'app', 'status': 'running', 'image_id': 'sha256:' + 'd' * 64}]
+        if getattr(self.f, 'include_code_executor', False):
+            rows.append({'id': 'b' * 64, 'service': 'code-executor', 'status': 'running',
+                         'image_id': 'sha256:' + 'e' * 64})
+        return rows
 
     def image(self, ref):
+        extra = getattr(self.f, 'extra_images', {})
+        if ref in extra:
+            return dict(extra[ref])
         if ref in self.f.aliases or ref.startswith('sha256:') or ref.endswith(':latest'):
             return dict(self.f.image_data, id=self.f.aliases.get(ref, 'sha256:' + 'd' * 64))
         return None
@@ -71,7 +83,7 @@ class InstallationFixture:
     def docker_run(self, *args, **kwargs):
         if args[0] == 'inspect':
             return SimpleNamespace(returncode=0, stdout=json.dumps([{
-                'Id': 'a' * 64, 'HostConfig': {'RestartPolicy': {'Name': self.f.restart_policy}},
+                'Id': args[1], 'HostConfig': {'RestartPolicy': {'Name': self.f.restart_policy}},
             }]))
         self.f.assertEqual(args[:2], ('image', 'tag'))
         self.f.tags.append(args)
@@ -319,17 +331,52 @@ class EnrollmentTests(unittest.TestCase):
 
     def test_a_service_automatic_updates_do_not_cover_yet_refuses_with_its_own_reason(self):
         self.model['services']['code-executor'] = {'restart': 'unless-stopped'}
-        with self.assertRaises(GuardRefused) as caught:
-            en.qualify_restart_policies(InstallationFixture(self))
-        self.assertEqual(caught.exception.reason_code, ReasonCode.UNSUPPORTED_INSTALLATION)
-        self.assertEqual(caught.exception.not_covered, ('code-executor',))
-        with self.assertRaises(GuardRefused) as caught:
-            self.setup()
-        self.assertEqual(caught.exception.reason_code, ReasonCode.UNSUPPORTED_INSTALLATION)
-        self.assertEqual(caught.exception.not_covered, ('code-executor',))
-        self.assertEqual(self.tags, [])
+        en.qualify_restart_policies(InstallationFixture(self))
+        real_decode = en.decode_document
+        def with_unsupported(raw, *args, **kwargs):
+            doc = real_decode(raw, *args, **kwargs)
+            if isinstance(doc, dict) and 'automatic_unsupported' in doc:
+                doc = copy.deepcopy(doc)
+                doc['automatic_unsupported']['services']['code-executor'] = 'Synthetic unsupported entry'
+            return doc
+        with mock.patch.object(en, 'decode_document', side_effect=with_unsupported):
+            with self.assertRaises(GuardRefused) as caught:
+                en.qualify_restart_policies(InstallationFixture(self))
+            self.assertEqual(caught.exception.reason_code, ReasonCode.UNSUPPORTED_INSTALLATION)
+            self.assertEqual(caught.exception.not_covered, ('code-executor',))
+            with self.assertRaises(GuardRefused) as caught:
+                self.setup()
+            self.assertEqual(caught.exception.reason_code, ReasonCode.UNSUPPORTED_INSTALLATION)
+            self.assertEqual(caught.exception.not_covered, ('code-executor',))
+            self.assertEqual(self.tags, [])
         del self.model['services']['code-executor']
         en.qualify_restart_policies(InstallationFixture(self))
+
+    def test_default_four_service_standalone_with_code_executor_enrolls_and_pins_both(self):
+        from deploy.update.compatibility import topology_profile
+        from deploy.tests.test_update_compatibility import runtime_images
+        self.include_code_executor = True
+        self.model['services']['code-executor'] = {'restart': 'unless-stopped'}
+        ce_comp = self.a.manifest['components']['code_executor']
+        ce_id = 'sha256:' + 'e' * 64
+        self.aliases[ce_comp['image']] = ce_id
+        self.extra_images = {
+            ce_id: {'version': 'v1.51.0', 'repo_digests': ['docker.io/futureagi/code-executor@' + ce_comp['digest']], 'id': ce_id},
+            ce_comp['image']: {'version': 'v1.51.0', 'repo_digests': ['docker.io/futureagi/code-executor@' + ce_comp['digest']], 'id': ce_id},
+        }
+        orig_obs = self.observation
+        def obs4(release, env):
+            base = orig_obs(release, env)
+            layout4 = topology_profile('standalone', (), has_code_executor=True)
+            pimgs = runtime_images(release.manifest['components'], layout4)
+            rt = replace(base.facts.runtime_observation, product_images=pimgs)
+            return replace(base, facts=replace(base.facts, product_images=pimgs, runtime_observation=rt))
+        self.observation = obs4
+        result = self.setup()
+        self.assertEqual((result.state, result.scheduler, result.policy_state), ('active', 'active', 'enabled'))
+        written = read_env(self.root / '.env')
+        self.assertEqual(written.get('FUTURE_AGI_VERSION'), 'v1.51.0')
+        self.assertEqual(written.get('CODE_EXECUTOR_VERSION'), 'v1.51.0')
 
     def test_deactivation_disables_forward_but_retains_safety_launcher_when_pending(self):
         self.setup()
@@ -774,8 +821,7 @@ class SetupRefusalTextTests(unittest.TestCase):
         text = '\n'.join(setup_refusal_lines('unsupported_installation', ('code-executor',)))
         self.assertIn('Setup incomplete: unsupported_installation.', text)
         for needle in ('Automatic updates are not available for this install in this release: it runs code-executor,',
-                       '(every default Standalone install runs code-executor)', './bin/update',
-                       './bin/install', '--from-source', 'The install and its .env were not changed.'):
+                       './bin/update', './bin/install', '--from-source', 'The install and its .env were not changed.'):
             self.assertIn(needle, text)
         other = '\n'.join(setup_refusal_lines('unsupported_installation'))
         self.assertIn('Setup incomplete: unsupported_installation.', other)

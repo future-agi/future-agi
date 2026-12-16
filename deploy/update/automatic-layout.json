@@ -99,9 +99,7 @@
     "postgres-data": {}
   },
   "automatic_unsupported": {
-    "services": {
-      "code-executor": "Runs by default and holds only tmpfs scratch, but the automatic updater's runtime, backup and restore still observe exactly app, postgres and clickhouse, each with one named volume; until they cover a service without a named volume, an install that runs it is refused instead of updated without it."
-    },
+    "services": {},
     "volumes": {}
   },
   "backup_coverage": {

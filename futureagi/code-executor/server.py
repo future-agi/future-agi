@@ -3,82 +3,63 @@ Code Executor HTTP API Server.
 
 Provides a simple HTTP endpoint for executing untrusted code in nsjail sandboxes.
 Falls back to subprocess isolation when nsjail is not available, but only on a
-server with no API token configured, which answers every request 503 (so never in
-a deployment): the fallback shares the server's uid and pid namespace, and init's
-and gunicorn's /proc/<pid>/environ keep the token after this module pops it.
-Init (executor_init.py) refuses to start without nsjail when a token is set. A
-fallback run is a child in its own session and private temp dir, with an empty environment and
-CPU, address-space, process, file-size and open-file limits; the session is
-killed when the run ends or times out. Both modes require the kernel egress
-policy: public destinations on CODE_EXECUTOR_EGRESS_PORTS (80 and 443), with
-internal destinations refused. A policy setup failure refuses execution.
-Fallback evals use a dedicated unprivileged uid; the fallback does not isolate
-the filesystem beyond what that uid can reach.
-Concurrent runs share that user, and a process that starts a session of its
-own outlives its run (RLIMIT_NPROC caps how many can).
+server with no API token configured, which refuses every execution request with
+503 executor_token_unconfigured (so never in a deployment): the fallback shares
+the server's uid and pid namespace, and init's and gunicorn's
+/proc/<pid>/environ keep the token after this module pops it. Init
+(executor_init.py) refuses to start without nsjail when a token is set. A
+fallback run is a child in its own session and private temp dir, with an empty
+environment and CPU, address-space, process, file-size and open-file limits; the
+session is killed when the run ends or times out. Both modes require the kernel
+egress policy: public destinations on CODE_EXECUTOR_EGRESS_PORTS (80 and 443),
+with internal destinations refused. By default, each nsjail run uses an
+isolated empty network namespace (no outbound network) unless
+CODE_EXECUTOR_ALLOW_NETWORK=true enables container-network sharing under the
+nftables policy. A policy setup failure refuses execution. Fallback evals use a
+dedicated unprivileged uid; the fallback does not isolate the filesystem beyond
+what that uid can reach.
 
 Every POST /execute must send "Authorization: Bearer <CODE_EXECUTOR_API_TOKEN>", the
-deployment's own token; anything else answers 401 UNAUTHORIZED. A server without a
-token of at least 32 characters answers every request, /health and /ready included,
-503 API_TOKEN_UNSET. Health probes from inside the container use the Unix socket
-/tmp/fa-code-executor.sock (executor_health.py): eval code cannot open Unix sockets, and the
-nftables policy gives the shared eval uid no TCP path to this server's port.
+deployment's own non-empty token; anything else answers 401
+(executor_token_invalid). A server without a token answers POST /execute and
+GET /readyz with 503 (executor_token_unconfigured); GET /health and GET /healthz
+still report token_configured: false after verifying the egress policy. Health
+probes from inside the container use the Unix socket /tmp/fa-code-executor.sock
+(executor_health.py): eval code cannot open Unix sockets, and the nftables
+policy gives the shared eval uid no TCP path to this server's port.
 
 POST /execute
 {
     "code": "def evaluate(...):\n    ...",
     "input_data": {"key": "value"},
     "language": "python",   # or "javascript"
-    "timeout": 30,
-    "network": "egress",         # optional; "egress" (default) or "none"
-    "require_sandbox": false,    # optional; true never falls back to the shared-user subprocess
-    "max_output_bytes": 65536,   # optional; only lowers this run's output limit
-    "memory_mb": 512             # optional; only lowers this run's address-space limit
+    "timeout": 30
 }
-
-"network": "none" runs the jail with an empty network namespace and no nftables egress
-policy; like every other run it still execs through egress_guard's inner seccomp filter.
-Either "none" or require_sandbox makes the run an isolated run: Python only, nsjail only
-(a missing or failing nsjail answers error_code SANDBOX_REQUIRED), and customer code
-defines main(**inputs) whose value comes back as text in {"result": <text>}. Such a run's
-result is written by the runner's parent process after the customer's code has ended and is
-framed by a per-run nonce read from stdin; nothing the code prints counts.
 
 Returns:
 {
     "status": "success" | "error",
     "data": <result> | <error message>
 }
-
-GET /ready
-200 {"status": "ok"} once the egress policy is in place and this container's
-latest self-test, a trivial Python eval run the way customer evals run, has
-passed; 503 {"status": "error", "data": <why>} otherwise. /health checks only
-the egress policy.
 """
 
 import contextlib
 import ctypes
-import fcntl
 import hmac
-import ipaddress
 import json
 import logging
 import os
-import re
 import secrets
 import selectors
 import shutil
 import signal
-import socket
 import subprocess
 import sys
 import tempfile
-import threading
 import time
 
 import falcon
-from egress_guard import EVAL_UID, allows_destination, policy_rules
+from egress_guard import EVAL_UID
 from egress_guard import verify_egress as prepare_egress
 
 EGRESS_GUARD = os.path.join(
@@ -90,8 +71,8 @@ EGRESS_GUARD = os.path.join(
 # "Authorization: Bearer <token>". The token is read once, here, and removed from
 # this process's environment, so no run (nsjail clears a jail's environment; the
 # fallback passes FALLBACK_ENV only) and no process this server starts inherits it.
-# Without a token of at least API_TOKEN_MIN_LENGTH characters every request is
-# refused: /execute, /health and /ready answer 503 with API_TOKEN_UNSET_MESSAGE.
+# Without a non-empty token, /execute and /readyz answer 503 with
+# executor_token_unconfigured.
 def _load_api_token() -> str:
     """Load the bearer token once and strip both env vars from child environments."""
     token = os.environ.pop("CODE_EXECUTOR_API_TOKEN", "") or ""
@@ -290,130 +271,6 @@ def _egress_ports() -> list:
     return list(FALLBACK_EGRESS_PORTS)
 
 
-# Which network failure an eval hit. DECISION: the runner classifies it (the smaller
-# safe change: it has the eval's error text and can resolve the host itself), against
-# egress_guard's own policy (policy_rules / allows_destination over DENIED_CIDRS plus
-# CODE_EXECUTOR_INTERNAL_CIDRS, and FALLBACK_EGRESS_PORTS), never a copy of the ranges;
-# the nft policy is unchanged. The answer gets a typed field, NETWORK_FAILURE_KEY, set
-# here and nowhere else: _with_network_failure drops whatever the eval printed under
-# that key. It is {"case": "private" | "port" | "resolve" | "unreachable",
-# "host": cleaned host or None, "port": int or None}.
-NETWORK_FAILURE_KEY = "network_failure"
-_CODE_ERROR_PREFIXES = ("Runtime error: ", "Compilation error: ")
-_RESOLVE_FAILURE = re.compile(
-    r"Temporary failure in name resolution|Name or service not known"
-    r"|Non-recoverable failure in name resolution"
-    r"|\bgetaddrinfo (?:EAI_AGAIN|EAI_FAIL|EAI_NONAME|ENOTFOUND)\b"
-)
-_CONNECT_FAILURE = re.compile(
-    r"Network is unreachable"
-    r"|\[Errno \d+\] (?:Connection refused|No route to host|Connect call failed"
-    r"|Operation not permitted|Permission denied)"
-    r"|Tunnel connection failed: \d{3}|Unable to connect to proxy"
-    r"|\bconnect (?:ENETUNREACH|ECONNREFUSED|EHOSTUNREACH|EACCES|EPERM)\b"
-)
-_HOST_PORT_PATTERNS = (
-    # urllib3 / requests: HTTPConnectionPool(host='h', port=80)
-    re.compile(r"host='(?P<host>[^']*)', port=(?P<port>\d+)"),
-    # Node: connect ECONNREFUSED 10.0.0.1:80 ; getaddrinfo ENOTFOUND name
-    re.compile(
-        r"\b(?:connect|getaddrinfo) E[A-Z]+ (?P<host>[^\s:]+)(?::(?P<port>\d+))?(?=\s|$)"
-    ),
-    # A URL in the text.
-    re.compile(r"https?://\[?(?P<host>[^\s/\]:'\"]+)\]?(?::(?P<port>\d+))?"),
-)
-_HOST_MAX_CHARS = 100
-_HOST_DROPPED = re.compile(r"[^A-Za-z0-9.:_%\[\]-]")
-_RESOLVE_WAIT_SECONDS = 2
-
-
-def _clean_host(host: str | None) -> str | None:
-    """A host from the eval's own text, safe to show: only host characters, capped."""
-    cleaned = _HOST_DROPPED.sub("", host or "")[:_HOST_MAX_CHARS]
-    return cleaned or None
-
-
-def _resolve_addresses(host: str) -> list:
-    """The addresses a name resolves to here, [] when it does not (in time)."""
-    found: list = []
-
-    def lookup():
-        with contextlib.suppress(OSError, UnicodeError):
-            found.extend(info[4][0] for info in socket.getaddrinfo(host, None))
-
-    worker = threading.Thread(target=lookup, daemon=True)
-    worker.start()
-    worker.join(_RESOLVE_WAIT_SECONDS)
-    return list(found)
-
-
-def _internal_cidrs() -> tuple:
-    raw = os.environ.get("CODE_EXECUTOR_INTERNAL_CIDRS", "")
-    return tuple(part.strip() for part in raw.split(",")) if raw else ()
-
-
-def _is_rejected_destination(host: str) -> bool:
-    """True when the host, or an address it resolves to, is in the ranges the egress
-    policy rejects (egress_guard.allows_destination)."""
-    try:
-        rules = policy_rules(FALLBACK_EGRESS_PORTS, _internal_cidrs())
-    except Exception:  # noqa: BLE001 - invalid policy settings fail closed on destination probe
-        return False
-    if not rules["ports"]:
-        return False
-    bare = host.split("%", 1)[0].strip("[]")
-    try:
-        addresses = [str(ipaddress.ip_address(bare))]
-    except ValueError:
-        addresses = _resolve_addresses(bare)
-    probe = rules["ports"][0]
-    for address in addresses:
-        try:
-            if not allows_destination(rules, address, probe):
-                return True
-        except ValueError:
-            continue
-    return False
-
-
-def _network_failure(data) -> dict | None:
-    """The network failure an eval's error text shows, or None when it shows none."""
-    if not isinstance(data, str) or not data.startswith(_CODE_ERROR_PREFIXES):
-        return None
-    text = data[:2000]
-    resolve = bool(_RESOLVE_FAILURE.search(text))
-    if not resolve and not _CONNECT_FAILURE.search(text):
-        return None
-    host = port = None
-    for pattern in _HOST_PORT_PATTERNS:
-        found = pattern.search(text)
-        if found:
-            host = _clean_host(found.group("host"))
-            if found.group("port"):
-                port = int(found.group("port"))
-            break
-    if resolve:
-        case = "resolve"
-    elif host and _is_rejected_destination(host):
-        case = "private"
-    elif port is not None and port not in FALLBACK_EGRESS_PORTS:
-        case = "port"
-    else:
-        case = "unreachable"
-    return {"case": case, "host": host, "port": port}
-
-
-def _with_network_failure(result: dict) -> dict:
-    """``result`` with NETWORK_FAILURE_KEY set by this server: the key an eval printed
-    is always dropped, and only an error answer that shows a network failure gets one."""
-    result.pop(NETWORK_FAILURE_KEY, None)
-    if result.get("status") == "error":
-        failure = _network_failure(result.get("data"))
-        if failure is not None:
-            result[NETWORK_FAILURE_KEY] = failure
-    return result
-
-
 def _prepare_network() -> dict | None:
     try:
         prepare_egress(FALLBACK_EGRESS_PORTS)
@@ -497,7 +354,7 @@ def _write_run_script(script: str, suffix: str) -> str:
 
 
 def _allow_network_setting() -> bool:
-    """Whether non-isolated nsjail runs may attach to the container network (-N).
+    """Whether nsjail runs may attach to the container network (-N).
 
     Disabled by default (preserving network namespace isolation) unless
     CODE_EXECUTOR_ALLOW_NETWORK is explicitly enabled.
@@ -618,178 +475,8 @@ def _execute_python_nsjail(code: str, input_data: dict, timeout: int) -> dict:
                 os.remove(script_path)
 
 
-NETWORKS = ("egress", "none")
-SANDBOX_REQUIRED_MESSAGE = (
-    "This run needs the code sandbox (nsjail), and it is not available on this host. "
-    "See INSTALLATION.md, Code evals and the sandbox."
-)
-
-
-def _error(code: str, message: str) -> dict:
-    return {"status": "error", "error_code": code, "data": message}
-
-
-def _sandbox_required(message: str = SANDBOX_REQUIRED_MESSAGE) -> dict:
-    return _error("SANDBOX_REQUIRED", message)
-
-
-def _lowered(requested, server_limit: int) -> int:
-    """A request may only lower a server limit. Anything that is not a positive whole number is
-    ignored, so the server's own limit stands."""
-    if isinstance(requested, bool) or not isinstance(requested, int) or requested <= 0:
-        return server_limit
-    return int(min(requested, server_limit))
-
-
-class RunOptions:
-    """What one request asks beyond the eval contract."""
-
-    def __init__(self, network, require_sandbox, output_limit, memory_mb):
-        self.network = network
-        self.require_sandbox = require_sandbox
-        self.output_limit = output_limit
-        self.memory_mb = memory_mb
-
-    @property
-    def isolated(self) -> bool:
-        # No network is a property of the jail, so it cannot be had without one.
-        return bool(self.require_sandbox or self.network == "none")
-
-
-def _run_options(data: dict) -> tuple:
-    """(RunOptions, None), or (None, the error answer) for a value that is not allowed."""
-    network = data.get("network")
-    if network is None:
-        network = "egress"
-    if not isinstance(network, str) or network not in NETWORKS:
-        return None, _error("INVALID_REQUEST", 'network must be "egress" or "none"')
-    require_sandbox = data.get("require_sandbox")
-    if require_sandbox is None:
-        require_sandbox = False
-    if not isinstance(require_sandbox, bool):
-        return None, _error("INVALID_REQUEST", "require_sandbox must be true or false")
-    return (
-        RunOptions(
-            network,
-            require_sandbox,
-            _lowered(data.get("max_output_bytes"), MAX_OUTPUT_BYTES),
-            _lowered(data.get("memory_mb"), FALLBACK_PYTHON_AS_MB),
-        ),
-        None,
-    )
-
-
-def _whole_mb(size: int) -> int:
-    return max(1, (size + MB - 1) // MB)
-
-
-def _isolated_jail_flags(
-    timeout: int, options: RunOptions, script_path: str, jail_script: str
-) -> list:
-    """nsjail flags for an isolated run. nsjail gives every jail its own pid, mount, ipc, uts,
-    user and cgroup namespaces unless a --disable_clone_new* flag says otherwise, and none is set
-    here. Without -N the jail also has its own, empty network namespace."""
-    flags = [
-        NSJAIL_PATH,
-        "-Mo",
-        "-Q",
-        "--rlimit_as",
-        str(options.memory_mb),
-        "--rlimit_cpu",
-        str(timeout),
-        "--rlimit_fsize",
-        str(_whole_mb(options.output_limit)),
-        "--rlimit_nofile",
-        "64",
-        "--rlimit_nproc",
-        str(FALLBACK_MAX_PROCESSES),
-        "--time_limit",
-        str(timeout),
-    ]
-    if options.network == "egress":
-        flags.append("-N")  # Share ONLY the network protected by prepare_egress.
-    flags += ["--user", str(EVAL_UID), "--group", str(EVAL_UID)]
-    flags += _jail_mounts(script_path, jail_script)
-    return flags + ["--"]
-
-
-def _execute_python_isolated(
-    code: str, input_data: dict, timeout: int, options: RunOptions
-) -> dict:
-    """Run customer Python in its own nsjail jail, never in the subprocess fallback."""
-    if not NSJAIL_AVAILABLE:
-        return _sandbox_required()
-    if options.network == "egress":
-        refusal = _prepare_network()
-        if refusal is not None:
-            return refusal
-    script_path = None
-    try:
-        script_path = _write_run_script(_build_strict_script(code, input_data), ".py")
-        jail_script = f"{JAIL_SCRIPTS_DIR}/run.py"
-        # Every jail, whatever its network, execs through the inner filter
-        # (egress_guard.restrict_child): no new user namespaces, no non-IP sockets.
-        command = _network_command([PYTHON_PATH, "-I", jail_script])
-        cmd = _isolated_jail_flags(timeout, options, script_path, jail_script) + command
-        return _run_isolated_jail(cmd, timeout, options.output_limit)
-    except subprocess.TimeoutExpired:
-        return {"status": "error", "data": f"Timed out ({timeout}s)"}
-    except OSError:
-        # The script could not be written or nsjail could not be started: no sandbox.
-        # No exception text: it can carry host paths.
-        return _sandbox_required()
-    finally:
-        if script_path is not None:
-            try:
-                os.remove(script_path)
-            except OSError:
-                pass
-
-
-def _run_isolated_jail(cmd: list, timeout: int, output_limit: int) -> dict:
-    """Run the jail and read the one result line the runner's parent frames with this run's
-    nonce. The nonce goes in on stdin: the runner's child, which runs the customer's code, has
-    no stdin, and the script file does not hold it."""
-    nonce = secrets.token_hex(16)
-    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
-        subprocess.run(
-            cmd,
-            input=nonce.encode(),
-            stdout=out,
-            stderr=err,
-            timeout=timeout + 5,
-        )
-        stdout = _read_capped(out, output_limit + 1)
-        stderr = _read_capped(err, 4096)
-        printed_bytes = os.fstat(out.fileno()).st_size
-    if any(marker in stderr for marker in NSJAIL_LAUNCH_FAILURES):
-        return _sandbox_required(_sandbox_unavailable())
-    if printed_bytes >= output_limit:
-        return {"status": "error", "data": "Output too large"}
-    return _parse_strict_output(stdout, nonce)
-
-
-def _parse_strict_output(stdout: str, nonce: str) -> dict:
-    """The result of an isolated run: the one line that starts with this run's nonce. Any other
-    line is something the code (or the jail) printed, and is ignored."""
-    no_result = {"status": "error", "data": "The code ended without a result."}
-    prefix = f"{nonce}:"
-    lines = [line for line in stdout.splitlines() if line.startswith(prefix)]
-    if len(lines) != 1:
-        return no_result
-    try:
-        result = json.loads(lines[0][len(prefix) :])
-    except ValueError:
-        return no_result
-    if not isinstance(result, dict):
-        return no_result
-    if result.get("status") == "success":
-        data = result.get("data")
-        if isinstance(data, dict) and isinstance(data.get("result"), str):
-            return {"status": "success", "data": {"result": data["result"]}}
-    elif result.get("status") == "error" and isinstance(result.get("data"), str):
-        return {"status": "error", "data": result["data"]}
-    return no_result
+def _sandbox_required(message: str) -> dict:
+    return {"status": "error", "error_code": "SANDBOX_REQUIRED", "data": message}
 
 
 def _kill_session(pid: int) -> None:
@@ -1074,20 +761,7 @@ def _build_python_script(code: str, input_data: dict) -> str:
     """Build self-contained Python eval script."""
     input_json = json.dumps(input_data, default=str)
     return f"""
-import json, sys, inspect, numbers
-
-def plain_number(value):
-    # The scorer reads Python's own bool, int and float. Other numbers (numpy's,
-    # Decimal, Fraction) become a plain float, and numpy's bool a plain bool.
-    if isinstance(value, (bool, int, float)):
-        return value
-    numpy = sys.modules.get("numpy")
-    if numpy is not None and isinstance(value, numpy.bool_):
-        return bool(value)
-    decimal = sys.modules.get("decimal")
-    if isinstance(value, numbers.Real) or (decimal is not None and isinstance(value, decimal.Decimal)):
-        return float(value)
-    return value
+import json, sys, inspect
 
 def main():
     input_data = json.loads({repr(input_json)})
@@ -1113,8 +787,7 @@ def main():
         print(json.dumps({{"status": "error", "data": f"Compilation error: {{e}}"}}))
         return
 
-    name = "evaluate" if exec_globals.get("evaluate") else "main"
-    fn = exec_globals.get(name)
+    fn = exec_globals.get("evaluate") or exec_globals.get("main")
     if not callable(fn):
         print(json.dumps({{"status": "error", "data": "Must define evaluate() or main()"}}))
         return
@@ -1133,144 +806,22 @@ def main():
             if k not in call_args:
                 call_args[k] = v
 
-        result = plain_number(fn(**call_args))
+        result = fn(**call_args)
 
-        if inspect.iscoroutine(result) or inspect.isasyncgen(result):
-            # An async generator has no sync close, and one never started needs none.
-            if inspect.iscoroutine(result):
-                result.close()
-            print(json.dumps({{"status": "error", "data": f"Code evals call {{name}}() without awaiting it. Define {{name}}() with def, not async def."}}))
-        elif isinstance(result, dict):
-            for key in ("result", "score"):
-                if key in result:
-                    result[key] = plain_number(result[key])
+        if isinstance(result, dict):
             if "score" in result:
                 result["result"] = result.pop("score")
             print(json.dumps({{"status": "success", "data": result}}, default=str))
-        elif isinstance(result, (bool, int, float)):
-            # As it is: the scorer clamps a number and words the reason.
-            print(json.dumps({{"status": "success", "data": result}}))
+        elif isinstance(result, bool):
+            print(json.dumps({{"status": "success", "data": {{"result": float(result), "reason": "bool"}}}}))
+        elif isinstance(result, (int, float)):
+            print(json.dumps({{"status": "success", "data": {{"result": float(min(max(result, 0), 1)), "reason": "numeric"}}}}))
         elif result is None:
             print(json.dumps({{"status": "skip", "data": None}}))
         else:
             print(json.dumps({{"status": "success", "data": {{"result": float(bool(result)), "reason": str(result)[:200]}}}}))
     except Exception as e:
         print(json.dumps({{"status": "error", "data": f"Runtime error: {{e}}"}}))
-
-if __name__ == "__main__":
-    main()
-"""
-
-
-def _build_strict_script(code: str, input_data: dict) -> str:
-    """The runner of an isolated run. It holds no per-run secret.
-
-    The parent forks the child first. The child drops stdin, stdout and stderr, runs the
-    customer's code, calls main(**inputs) and sends one JSON result to the parent over a pipe.
-    Only after the child has ended does the parent read the nonce from its stdin and print the
-    result as one nonce-framed line. Customer code cannot write that line: it never sees the
-    nonce, its output goes nowhere, and a run that ends any other way (os._exit, a signal,
-    sys.exit) has no result and reads as an error. What runs the code and shapes the cell text
-    is local to the child's function scopes, not to the namespace the customer's code defines
-    names in, so no definition of theirs can replace it.
-    """
-    input_json = json.dumps(input_data, default=str)
-    return f"""
-import json, os, sys
-
-NO_RESULT = "The code ended without a result."
-PIPE_LIMIT = 4 * 1024 * 1024
-
-
-def run_code(input_json, user_code):
-    import inspect, typing, math, re, collections, datetime, itertools, functools
-    dumps = json.dumps
-    input_data = json.loads(input_json)
-    namespace = {{
-        "__builtins__": __builtins__,
-        **vars(typing),
-        "math": math,
-        "re": re,
-        "collections": collections,
-        "datetime": datetime,
-        "itertools": itertools,
-        "functools": functools,
-    }}
-    try:
-        exec(user_code, namespace)
-    except BaseException as e:
-        return {{"status": "error", "data": f"Compilation error: {{e}}"}}
-    fn = namespace.get("main")
-    if not callable(fn):
-        return {{"status": "error", "data": "Code must define a callable 'main' function."}}
-    try:
-        value = fn(**input_data)
-        if inspect.iscoroutine(value):
-            value.close()
-            return {{"status": "error", "data": "main() must be defined with def, not async def."}}
-        text = dumps(value, default=str) if isinstance(value, (dict, list)) else str(value)
-        return {{"status": "success", "data": {{"result": text}}}}
-    except Exception as e:
-        return {{"status": "error", "data": f"Runtime error: {{e}}"}}
-    except BaseException as e:
-        return {{"status": "error", "data": f"Runtime error: {{type(e).__name__}}"}}
-
-
-def child(write_fd):
-    devnull = os.open(os.devnull, os.O_RDWR)
-    for fd in (0, 1, 2):
-        os.dup2(devnull, fd)
-    os.close(devnull)
-    try:
-        payload = json.dumps(run_code({input_json!r}, {code!r})).encode()
-        while payload:
-            payload = payload[os.write(write_fd, payload):]
-    finally:
-        os._exit(0)
-
-
-def parent(read_fd):
-    try:
-        import ctypes
-        ctypes.CDLL(None).prctl(4, 0, 0, 0, 0)  # PR_SET_DUMPABLE 0: no ptrace, no /proc/pid/mem
-    except Exception:
-        pass
-    chunks, size = [], 0
-    while size <= PIPE_LIMIT:
-        chunk = os.read(read_fd, 65536)
-        if not chunk:
-            break
-        chunks.append(chunk)
-        size += len(chunk)
-    return b"".join(chunks), size > PIPE_LIMIT
-
-
-def main():
-    read_fd, write_fd = os.pipe()
-    pid = os.fork()
-    if pid == 0:
-        os.close(read_fd)
-        child(write_fd)
-    os.close(write_fd)
-    payload, too_large = parent(read_fd)
-    try:
-        os.waitpid(pid, 0)
-    except OSError:
-        pass
-    result = {{"status": "error", "data": NO_RESULT}}
-    if too_large:
-        result = {{"status": "error", "data": "Output too large"}}
-    elif payload:
-        try:
-            answer = json.loads(payload)
-            if answer.get("status") in ("success", "error"):
-                result = answer
-        except Exception:
-            pass
-    nonce = sys.stdin.readline().strip()
-    sys.stdout.write("\\n" + nonce + ":" + json.dumps(result) + "\\n")
-    sys.stdout.flush()
-
 
 if __name__ == "__main__":
     main()
@@ -1301,127 +852,6 @@ try {{
     console.log(JSON.stringify({{status: "error", data: "Runtime error: " + e.message}}));
 }}
 """
-
-
-# GET /ready reads the result of a self-test: SELF_TEST_CODE run the way a Python
-# eval runs, by a background thread, every SELF_TEST_INTERVAL seconds. The gunicorn
-# workers share one self-test per interval through two files in the container's
-# /tmp (a tmpfs in Compose, an emptyDir in Helm). A flock picks the worker that
-# runs it; the kernel releases it if that worker dies mid-run, where an O_EXCL
-# lock file would stay behind. Times are time.monotonic(), CLOCK_MONOTONIC on
-# Linux: one clock for every process on the host, so the workers can compare them.
-SELF_TEST_CODE = "def evaluate():\n    return True\n"
-SELF_TEST_INTERVAL = 10  # seconds, about a readiness probe's period
-SELF_TEST_DIR = "/tmp"
-SELF_TEST_LOCK = "fa-executor-self-test.lock"
-SELF_TEST_STATE = "fa-executor-self-test.json"
-SELF_TEST_PENDING = "The code sandbox's self-test has not finished yet."
-INIT_STAT_PATH = "/proc/1/stat"
-
-
-def _container() -> str:
-    """When this container's PID 1 started, in clock ticks since the host booted
-    (field 22 of its stat; execve keeps it, and it never repeats within a boot). A
-    restarted container can keep the old one's /tmp (a Kubernetes emptyDir does),
-    and the old one's result must not count. Containers that share their pod's
-    process namespace keep PID 1 across restarts, so there it cannot tell them apart."""
-    try:
-        with open(INIT_STAT_PATH, encoding="utf-8", errors="replace") as handle:
-            return handle.read().rsplit(")", 1)[1].split()[19]
-    except OSError:
-        return ""
-
-
-def _read_self_test() -> dict | None:
-    path = os.path.join(SELF_TEST_DIR, SELF_TEST_STATE)
-    try:
-        with open(path, encoding="utf-8") as handle:
-            state = json.load(handle)
-    except (FileNotFoundError, ValueError):
-        return None
-    if not isinstance(state, dict) or state.get("container") != _container():
-        return None
-    return state
-
-
-def _write_self_test(state: dict) -> None:
-    """Replace the shared result in one step, so a reader never sees half of it."""
-    fd, path = tempfile.mkstemp(prefix=".fa-executor-self-test-", dir=SELF_TEST_DIR)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            json.dump({**state, "container": _container()}, handle)
-        os.replace(path, os.path.join(SELF_TEST_DIR, SELF_TEST_STATE))
-    finally:
-        with contextlib.suppress(FileNotFoundError):
-            os.unlink(path)
-
-
-def _self_test() -> str | None:
-    """None when SELF_TEST_CODE runs, otherwise the run's own sentence. Its limit is
-    the customer run's default: a shorter one would end a slow run as a failure,
-    which reads not ready at once, before that patience."""
-    run = _execute_python_nsjail if NSJAIL_AVAILABLE else _execute_python_fallback
-    result = run(SELF_TEST_CODE, {}, DEFAULT_TIMEOUT)
-    if result.get("status") == "success":
-        return None
-    return str(result.get("data"))
-
-
-def _run_self_test_when_due() -> float:
-    """Run the self-test unless another worker is running it or the last one
-    finished less than SELF_TEST_INTERVAL ago; return the seconds to wait."""
-    lock = os.open(
-        os.path.join(SELF_TEST_DIR, SELF_TEST_LOCK),
-        os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW,
-        0o600,
-    )
-    try:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            return SELF_TEST_INTERVAL
-        state = _read_self_test() or {}
-        finished_at = state.get("finished_at")
-        if finished_at is not None and state.get("running_since") is None:
-            wait = finished_at + SELF_TEST_INTERVAL - time.monotonic()
-            if wait > 0:
-                return float(wait)
-        _write_self_test({**state, "running_since": time.monotonic()})
-        failure = _self_test()
-        _write_self_test({"failure": failure, "finished_at": time.monotonic()})
-        return SELF_TEST_INTERVAL
-    finally:
-        os.close(lock)
-
-
-def _self_test_loop() -> None:
-    while True:
-        try:
-            wait = _run_self_test_when_due()
-        except Exception:
-            # Logged, then tried again. /ready reads not ready once the result is
-            # overdue, so a loop that keeps failing fails closed.
-            logging.getLogger(__name__).exception("SELF_TEST_FAILED")
-            wait = SELF_TEST_INTERVAL
-        time.sleep(wait)
-
-
-def _not_ready_reason(state: dict | None, now: float) -> str | None:
-    """Why /ready answers 503, or None for 200. A failed self-test counts at once.
-    Otherwise the last result stands until the next one is DEFAULT_TIMEOUT overdue,
-    counted from the running self-test's start or, when none runs, from when it was
-    due: a slow host reads not ready only after the patience a customer run gets."""
-    if state is None or state.get("finished_at") is None:
-        return SELF_TEST_PENDING
-    failure = state.get("failure")
-    if failure is not None:
-        return str(failure)
-    awaited_since = state.get("running_since")
-    if awaited_since is None:
-        awaited_since = state["finished_at"] + SELF_TEST_INTERVAL
-    if now - awaited_since > DEFAULT_TIMEOUT:
-        return SELF_TEST_PENDING
-    return None
 
 
 # ── Falcon HTTP API ──
@@ -1500,26 +930,9 @@ class ExecuteResource:
             resp.media = {"status": "error", "data": "No code provided"}
             return
 
-        options, refusal = _run_options(data)
-        if refusal is not None:
-            resp.media = refusal
-            return
-        if options.isolated and language != "python":
-            resp.media = _error(
-                "INVALID_REQUEST",
-                "Isolated runs (network none or require_sandbox) are Python only",
-            )
-            return
-
-        if options.isolated and not isinstance(input_data, dict):
-            resp.media = _error("INVALID_REQUEST", "input_data must be an object")
-            return
-
         start = time.time()
 
-        if options.isolated:
-            result = _execute_python_isolated(code, input_data, timeout, options)
-        elif language == "javascript":
+        if language == "javascript":
             result = _execute_javascript(code, input_data, timeout)
         elif NSJAIL_AVAILABLE:
             result = _execute_python_nsjail(code, input_data, timeout)
@@ -1529,7 +942,6 @@ class ExecuteResource:
             # The run's stdout parsed as JSON, but not as a result object.
             result = {"status": "error", "data": "Invalid result"}
 
-        result = _with_network_failure(result)
         elapsed = time.time() - start
         result["execution_time"] = round(elapsed, 3)
 
@@ -1540,7 +952,7 @@ class HealthResource:
     def on_get(self, req, resp):
         refusal = _prepare_network()
         if refusal is not None:
-            resp.status = falcon.HTTP_503
+            resp.status = getattr(falcon, "HTTP_503", "503 Service Unavailable")
             resp.media = refusal
             return
         resp.media = {
@@ -1556,14 +968,9 @@ class HealthResource:
 
 
 class ReadyResource:
-    """Each worker starts the self-test loop on its first /readyz, so an executor
-    that nothing probes this way runs no self-tests."""
-
-    def __init__(self):
-        self._self_tests = None
+    """Ready to run code: token is configured and egress policy verifies."""
 
     def on_get(self, req, resp):
-        # A server without a token runs nothing, its own self-test included.
         if not API_TOKEN:
             resp.status = "503 Service Unavailable"
             resp.media = {
@@ -1571,20 +978,10 @@ class ReadyResource:
                 "token_configured": False,
             }
             return
-        if self._self_tests is None:
-            self._self_tests = threading.Thread(
-                target=_self_test_loop, name="self-test", daemon=True
-            )
-            self._self_tests.start()
         refusal = _prepare_network()
         if refusal is not None:
-            resp.status = falcon.HTTP_503
+            resp.status = getattr(falcon, "HTTP_503", "503 Service Unavailable")
             resp.media = refusal
-            return
-        reason = _not_ready_reason(_read_self_test(), time.monotonic())
-        if reason is not None:
-            resp.status = falcon.HTTP_503
-            resp.media = {"status": "error", "data": reason}
             return
         resp.media = {"status": "ok", "token_configured": True}
 

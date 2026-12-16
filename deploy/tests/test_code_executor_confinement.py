@@ -28,7 +28,10 @@ SECCOMP = ROOT / "deploy/seccomp/fa-code-executor.json"
 CHART = ROOT / "deploy/helm/futureagi"
 CHART_SECCOMP = CHART / "files/seccomp/fa-code-executor.json"
 APPARMOR = ROOT / "deploy/apparmor/fa-code-executor"
+APPARMOR_ABI3 = ROOT / "deploy/apparmor/fa-code-executor-abi3"
 APPARMOR_RELAXED = ROOT / "deploy/apparmor/fa-code-executor-relaxed"
+APPARMOR_RELAXED_ABI3 = ROOT / "deploy/apparmor/fa-code-executor-relaxed-abi3"
+APPARMOR_SUMS = ROOT / "deploy/apparmor/SHA256SUMS"
 
 # Compose files whose code-executor service a host runs, with the path from
 # the compose file's directory to the seccomp profile.
@@ -339,10 +342,40 @@ class AppArmorProfileTest(unittest.TestCase):
         for forbidden in ("change_profile", "change_hat"):
             self.assertFalse(any(r.startswith(forbidden) for r in self.rules), forbidden)
 
+    def test_abi3_variant_targets_apparmor_3_without_bare_remount_or_userns(self) -> None:
+        text = APPARMOR_ABI3.read_text(encoding="utf-8")
+        rules = apparmor_rules(text)
+        self.assertIn("abi <abi/3.0>", rules)
+        self.assertNotIn("abi <abi/4.0>", rules)
+        self.assertNotIn("userns", rules)
+        self.assertNotIn("remount", rules)
+        self.assertTrue(any(r.startswith("remount options in (") and "rbind" in r for r in rules))
+        for required in ("pivot_root", "umount", "capability sys_admin", "capability net_admin"):
+            self.assertIn(required, rules)
+
     def test_relaxed_opt_out_is_a_separate_named_profile(self) -> None:
         text = APPARMOR_RELAXED.read_text(encoding="utf-8")
         self.assertRegex(text, r"(?m)^profile fa-code-executor-relaxed flags=\(unconfined\) \{")
         self.assertIn("userns", apparmor_rules(text))
+
+        text_abi3 = APPARMOR_RELAXED_ABI3.read_text(encoding="utf-8")
+        self.assertRegex(text_abi3, r"(?m)^profile fa-code-executor-relaxed flags=\(unconfined\) \{")
+        rules_abi3 = apparmor_rules(text_abi3)
+        self.assertIn("abi <abi/3.0>", rules_abi3)
+        self.assertNotIn("userns", rules_abi3)
+
+    def test_apparmor_sha256sums_cover_all_profiles(self) -> None:
+        lines = APPARMOR_SUMS.read_text(encoding="utf-8").splitlines()
+        listed = {line.split()[-1]: line.split()[0] for line in lines if line.strip()}
+        expected = {
+            "fa-code-executor": APPARMOR,
+            "fa-code-executor-abi3": APPARMOR_ABI3,
+            "fa-code-executor-relaxed": APPARMOR_RELAXED,
+            "fa-code-executor-relaxed-abi3": APPARMOR_RELAXED_ABI3,
+        }
+        self.assertEqual(set(listed), set(expected))
+        for name, path in expected.items():
+            self.assertEqual(listed[name], hashlib.sha256(path.read_bytes()).hexdigest())
 
 
 

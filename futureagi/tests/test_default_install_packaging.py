@@ -450,7 +450,7 @@ def test_start_makes_a_webhook_secret_only_when_none_is_set(
 
 
 @pytest.mark.parametrize("configured", ["", "from-dot-env"])
-def test_start_makes_a_code_executor_token_only_when_none_is_set(
+def test_start_warns_when_code_executor_token_is_unset_without_writing_token_file(
     tmp_path, configured
 ) -> None:
     import subprocess
@@ -458,36 +458,24 @@ def test_start_makes_a_code_executor_token_only_when_none_is_set(
     section = _start_section('if [ -z "${CODE_EXECUTOR_API_TOKEN:-}" ]; then', "\nfi\n")
     script = tmp_path / "token.sh"
     script.write_text(
-        f'set -euo pipefail\n{section}\nprintf %s "$CODE_EXECUTOR_API_TOKEN"\n',
+        f'set -euo pipefail\n{section}\n',
         encoding="utf-8",
     )
     env = {
         "PATH": os.environ["PATH"],
         "CODE_EXECUTOR_API_TOKEN": configured,
-        "COMPOSE_PROFILES": "sandbox",
     }
     result = subprocess.run(
         ["bash", str(script)], env=env, capture_output=True, text=True, check=True
     )
     if configured:
-        assert result.stdout == configured
         assert result.stderr == ""
     else:
-        assert re.fullmatch(r"[0-9a-f]{64}", result.stdout)
-        # The nsjail sandbox is another container: it cannot get this one.
         assert "needs CODE_EXECUTOR_API_TOKEN in .env" in result.stderr
-
-
-def test_start_hands_the_sandbox_its_token_in_a_private_file() -> None:
     start = (STANDALONE / "bin" / "start").read_text(encoding="utf-8")
-    write = start.index("> /run/futureagi/code-executor-token")
-    # After the directory is made afresh, after the token is settled, before
-    # supervisord starts the sandbox; owner-only, owned by its user.
-    assert start.index("install -d -m 0755 /run/futureagi") < write
-    assert start.index('if [ -z "${CODE_EXECUTOR_API_TOKEN:-}" ]; then') < write
-    assert write < start.index("exec supervisord")
-    assert "umask 077" in start[start.rindex("(", 0, write) : write]
-    assert "chown sandbox:sandbox /run/futureagi/code-executor-token" in start
+    assert "/run/futureagi/code-executor-token" not in start
+    assert "chown sandbox:sandbox" not in start
+    assert "COMPOSE_PROFILES" not in start or "code-executor-nsjail" not in start
 
 
 def test_code_evals_share_one_executor_token() -> None:
@@ -684,37 +672,6 @@ def _start_section(first_line: str, last_line: str) -> str:
     start = (STANDALONE / "bin" / "start").read_text(encoding="utf-8")
     begin = start.index(first_line)
     return start[begin : start.index(last_line, begin) + len(last_line)]
-
-
-@pytest.mark.parametrize(
-    "profiles, configured, expected",
-    [
-        ("", "http://code-executor:8060", "http://code-executor:8060"),
-        ("ml", "http://code-executor:8060", "http://code-executor:8060"),
-        ("ml,sandbox", "http://code-executor:8060", "http://code-executor-nsjail:8060"),
-        ("sandbox", "http://other:8060", "http://other:8060"),
-    ],
-)
-def test_sandbox_profile_routes_code_evals_to_nsjail(
-    tmp_path, profiles, configured, expected
-) -> None:
-    import subprocess
-
-    section = _start_section('case ",${COMPOSE_PROFILES', "esac\n")
-    script = tmp_path / "route.sh"
-    script.write_text(
-        f'set -euo pipefail\n{section}\nprintf %s "$CODE_EXECUTOR_URL"\n',
-        encoding="utf-8",
-    )
-    env = {
-        "PATH": os.environ["PATH"],
-        "COMPOSE_PROFILES": profiles,
-        "CODE_EXECUTOR_URL": configured,
-    }
-    result = subprocess.run(
-        ["bash", str(script)], env=env, capture_output=True, text=True, check=True
-    )
-    assert result.stdout.splitlines()[-1] == expected
 
 
 @pytest.mark.parametrize(
@@ -1479,8 +1436,8 @@ def evaluate(ports, **kwargs):
     _landlock_abi() < 4, reason="needs Landlock's TCP rules (Linux 6.7+)"
 )
 def test_fallback_connects_only_to_the_egress_ports(monkeypatch) -> None:
-    """Temporal (7233, no auth), ClickHouse, Postgres and Redis listen next to
-    the Standalone sandbox: a run may reach only the listed ports."""
+    """Temporal (7233, no auth), ClickHouse, Postgres and Redis may listen on
+    host/fallback tests: a guarded fallback run may reach only the listed ports."""
     with _listening() as allowed, _listening() as internal:
         ports = [allowed.getsockname()[1], internal.getsockname()[1]]
         monkeypatch.setenv("CODE_EXECUTOR_EGRESS_PORTS", str(ports[0]))
@@ -1569,8 +1526,8 @@ def test_execute_clamps_the_requested_timeout(executor, monkeypatch, timeout, ex
 def test_a_javascript_eval_without_node_says_how_to_run_it(
     executor, monkeypatch
 ) -> None:
-    """The standalone image ships no Node.js; the `sandbox` profile's nsjail
-    executor has it (futureagi/code-executor/Dockerfile.base)."""
+    """An executor without Node.js surfaces EXECUTOR_NO_NODE_MESSAGE; the
+    code-executor image ships Node.js (futureagi/code-executor/Dockerfile.base)."""
     monkeypatch.setattr(executor, "NODE_PATH", None)
 
     result = executor._execute_javascript("function evaluate() {}", {}, 5)

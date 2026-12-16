@@ -1,28 +1,18 @@
 """
-Production-grade sandboxed code execution.
+Fail-closed client for the dedicated `code-executor` service.
 
-Multi-layer defense for executing untrusted user code:
-
-Layer 1: RestrictedPython v8+ (AST-level restrictions for Python)
-Layer 2: Subprocess isolation — code runs in a forked child process
-Layer 3: OS-level limits — rlimits for CPU, memory, file size, processes
-Layer 4: Minimal environment — no env vars, restricted PATH, no network indicators
-Layer 5: Timeout enforcement — hard kill after deadline
-
-For JavaScript: subprocess with Node.js --experimental-permission flag
-(blocks fs, network, child_process at V8 engine level)
-
-Architecture:
-  Parent (API server) → fork subprocess → apply rlimits → exec sandbox → return JSON result
-
-The sandboxed process communicates results via stdout JSON.
-If it crashes, times out, or produces invalid output, the parent returns an error.
+Python and JavaScript evaluation code is sent over HTTP (with bearer auth
+`CODE_EXECUTOR_API_TOKEN`) to `CODE_EXECUTOR_URL`, where each run executes in its
+own non-privileged nsjail jail. When `code-executor` is unreachable, refuses
+authentication, or cannot start a jail, execution fails closed with an explicit
+setup error and never falls back to running untrusted code inside backend or
+worker processes.
 """
 
 import errno
+import http.client
 import json
 import os
-import re
 import signal
 import socket
 import subprocess
@@ -34,8 +24,6 @@ import urllib.request
 
 import structlog
 
-from agentic_eval.core_evals.fi_utils.exceptions import validated_network_failure
-
 logger = structlog.get_logger(__name__)
 
 # Code executor service URL (nsjail-based sandbox container)
@@ -43,17 +31,6 @@ CODE_EXECUTOR_URL = os.environ.get("CODE_EXECUTOR_URL", "http://code-executor:80
 # The executor runs nothing without this bearer token (code-executor/server.py).
 CODE_EXECUTOR_TOKEN_ENV = "CODE_EXECUTOR_API_TOKEN"
 CODE_EXECUTOR_API_TOKEN_ENV = CODE_EXECUTOR_TOKEN_ENV
-EXECUTOR_TOKEN_INVALID_MESSAGE = (
-    "Code executor refused the request: CODE_EXECUTOR_API_TOKEN is missing "
-    "here or differs from the code executor's. Set the same value for the "
-    "backend, the workers and code-executor, then restart them."
-)
-EXECUTOR_TOKEN_UNCONFIGURED_MESSAGE = (
-    "Code executor refused the request: CODE_EXECUTOR_API_TOKEN is not set on "
-    "the code executor, so it runs nothing. Set the same value for the "
-    "backend, the workers and code-executor (./bin/install writes one), then "
-    "restart them."
-)
 
 
 # Connection errors that mean the executor was never reached.
@@ -118,6 +95,19 @@ EXECUTOR_SANDBOX_RESTRICT_MESSAGE = _executor_sandbox_sentence(
 )
 # The local JavaScript runner's (CODE_EXECUTOR_LOCAL_FALLBACK) without Node.js.
 LOCAL_NO_NODE_MESSAGE = "Node.js is not available for JavaScript execution"
+# The executor refused the call: 401 executor_token_invalid, or 503
+# executor_token_unconfigured (code-executor/server.py).
+EXECUTOR_TOKEN_INVALID_MESSAGE = (
+    "Code executor refused the request: CODE_EXECUTOR_API_TOKEN is missing "
+    "here or differs from the code executor's. Set the same value for the "
+    "backend, the workers and code-executor, then restart them."
+)
+EXECUTOR_TOKEN_UNCONFIGURED_MESSAGE = (
+    "Code executor refused the request: CODE_EXECUTOR_API_TOKEN is not set on "
+    "the code executor, so it runs nothing. Set the same value for the "
+    "backend, the workers and code-executor (./bin/install writes one), then "
+    "restart them."
+)
 
 SETUP_ERROR_MESSAGES = frozenset(
     {
@@ -131,154 +121,6 @@ SETUP_ERROR_MESSAGES = frozenset(
         EXECUTOR_TOKEN_UNCONFIGURED_MESSAGE,
     }
 )
-
-# ---------------------------------------------------------------------------
-# Sandbox policy refusals
-# ---------------------------------------------------------------------------
-# What the code sandbox enforces on a code eval (custom_code_eval sends no
-# "network", so it runs with code-executor/server.py's default, "egress"):
-# - files: nsjail binds the container's root read only and gives the run its
-#   own empty, size-capped tmpfs mounts (server.py _jail_mounts): /tmp and
-#   /dev/shm (16 MB each), /sandbox/scripts (64 KB, the run's script bound
-#   read only in it) and /proc (4 KB), so a write anywhere else fails with
-#   EROFS;
-# - file permissions: the run is the unprivileged uid 65534 (egress_guard.py
-#   EVAL_UID), under the default AppArmor profile
-#   deploy/apparmor/fa-code-executor (the fa-code-executor-relaxed opt-out
-#   leaves the executor unconfined), so opening a file that uid may not open
-#   fails with EACCES or EPERM, for a read as for a write; the error text does
-#   not say which, so it is "file_access", never "file_write";
-# - network: egress_guard.py nft_script allows name resolution through the
-#   container's resolvers and connections to public addresses on
-#   CODE_EXECUTOR_EGRESS_PORTS (80 and 443 by default) and rejects private,
-#   local and other non-public destinations; its seccomp filter refuses
-#   non-IP sockets.
-# The executor has no typed field for a refusal: it returns the error the code
-# raised, after one of these prefixes (code-executor/server.py's Python and
-# JavaScript runners). Only such a result is classified, so the executor's own
-# failures (timeouts, no output, an unusable answer) and this client's (an
-# unreachable executor) never are. exceptions.SANDBOX_POLICY_MESSAGES says what
-# each kind means.
-SANDBOX_POLICY_FILE_WRITE = "file_write"
-SANDBOX_POLICY_FILE_ACCESS = "file_access"
-SANDBOX_POLICY_NETWORK = "network"
-_CODE_ERROR_PREFIXES = ("Runtime error: ", "Compilation error: ")
-# Only the start of the text is read.
-_POLICY_DETAIL_CHARS = 2000
-# Read first: a network error can quote a host or URL, which the file patterns
-# would otherwise take for a path.
-_NETWORK_REFUSAL = re.compile(
-    # Name resolution (socket.gaierror EAI_AGAIN, EAI_NONAME, EAI_FAIL).
-    r"Temporary failure in name resolution"
-    r"|Name or service not known"
-    r"|Non-recoverable failure in name resolution"
-    # ENETUNREACH on connect.
-    r"|Network is unreachable"
-    # ECONNREFUSED or EHOSTUNREACH on connect: the egress rules reject a
-    # private or local destination, or a port they do not allow. Python's
-    # OSError text, with its errno, as urllib, urllib3 and asyncio word it.
-    r"|\[Errno \d+\] (?:Connection refused|No route to host|Connect call failed)"
-    # A proxy that refused the CONNECT (http.client; requests' ProxyError).
-    r"|Tunnel connection failed: \d{3}"
-    r"|Unable to connect to proxy"
-    # EPERM or EACCES on connect, as urllib and urllib3 word it.
-    r"|(?:urlopen error|Failed to establish a new connection)[^\n]*?"
-    r"(?:Operation not permitted|Permission denied)"
-    # Node.js.
-    r"|\bgetaddrinfo (?:EAI_AGAIN|EAI_FAIL|EAI_NONAME|ENOTFOUND)\b"
-    r"|\bconnect (?:ENETUNREACH|ECONNREFUSED|EHOSTUNREACH|EACCES|EPERM)\b"
-)
-# EROFS is only ever a write: the file system is read only.
-_FILE_WRITE_REFUSAL = re.compile(r"Read-only file system|\bEROFS\b")
-_FILE_ACCESS_REFUSAL = re.compile(
-    # EPERM or EACCES on a path: Python's OSError text names the file.
-    r"(?:Permission denied|Operation not permitted): '"
-    # Node.js fs errors: "EACCES: permission denied, open '/x'".
-    r"|\bE(?:ACCES|PERM): [^,\n]*, \w+ '"
-)
-
-
-# The key under which this client types what the code sandbox refused on an
-# executor answer (_typed_policy_refusal): one of the kinds above, or None.
-# An executor answer carries an eval script's own result as is, so the key is
-# removed from every answer first: only this module ever sets it.
-SANDBOX_POLICY_KEY = "sandbox_policy"
-# The executor's own typed field: which network failure (private address, port,
-# unresolved host, unreachable host) the run hit. Kept only as validated above.
-NETWORK_FAILURE_KEY = "network_failure"
-_SANDBOX_POLICY_KINDS = frozenset(
-    {SANDBOX_POLICY_FILE_WRITE, SANDBOX_POLICY_FILE_ACCESS, SANDBOX_POLICY_NETWORK}
-)
-
-
-def _typed_policy_refusal(result: dict) -> dict:
-    """``result``, an executor answer, with SANDBOX_POLICY_KEY set by this
-    client: the kind of refusal its error shows for an error answer (None when
-    none), and no key on any other answer. Whatever the answer typed itself is
-    dropped."""
-    result.pop(SANDBOX_POLICY_KEY, None)
-    claimed = result.pop(NETWORK_FAILURE_KEY, None)
-    if result.get("status") == "error":
-        result[SANDBOX_POLICY_KEY] = _policy_refusal_in_error(result)
-        if result[SANDBOX_POLICY_KEY] == SANDBOX_POLICY_NETWORK:
-            # The runner's classification of a network failure
-            # (code-executor/server.py), kept only on a network refusal and only
-            # as validated, cleaned data. An executor that predates it sends none.
-            failure = validated_network_failure(claimed)
-            if failure is not None:
-                result[NETWORK_FAILURE_KEY] = failure
-    return result
-
-
-def sandbox_network_failure(result: object) -> dict | None:
-    """The runner's classification of a network failure on an executor answer
-    this client typed, or None."""
-    if not isinstance(result, dict):
-        return None
-    return validated_network_failure(result.get(NETWORK_FAILURE_KEY))
-
-
-def sandbox_policy_refusal(result: object) -> str | None:
-    """What the code sandbox refused, from an executor result: "file_write",
-    "file_access", "network", or None when the result is not such a refusal.
-
-    An answer this client relayed carries the kind it typed
-    (SANDBOX_POLICY_KEY), which is used as is; a result that did not pass
-    through it (one built by a caller) is read the same way the client reads
-    an answer.
-    """
-    if not isinstance(result, dict) or result.get("status") != "error":
-        return None
-    if SANDBOX_POLICY_KEY in result:
-        kind = result[SANDBOX_POLICY_KEY]
-        return kind if kind in _SANDBOX_POLICY_KINDS else None
-    return _policy_refusal_in_error(result)
-
-
-def _policy_refusal_in_error(result: dict) -> str | None:
-    """The kind of refusal an error result's text shows, or None.
-
-    Read from the error the eval's code raised as the executor returns it,
-    never from timing: a read-only file system is a blocked file write;
-    EPERM/EACCES on a path is a denied file access, read or write (the text
-    does not say which); a failed name resolution, an unreachable network or
-    host, a refused connection (ECONNREFUSED), a proxy that refused the
-    CONNECT, or EPERM/EACCES on a connection is a failed or refused network
-    call. The caller says so with a fixed sentence; nothing of the error text
-    reaches users.
-    """
-    data = result.get("data")
-    if not isinstance(data, str) or not data.startswith(_CODE_ERROR_PREFIXES):
-        return None
-    detail = data[:_POLICY_DETAIL_CHARS]
-    if _NETWORK_REFUSAL.search(detail):
-        return SANDBOX_POLICY_NETWORK
-    if _FILE_WRITE_REFUSAL.search(detail):
-        return SANDBOX_POLICY_FILE_WRITE
-    if _FILE_ACCESS_REFUSAL.search(detail):
-        return SANDBOX_POLICY_FILE_ACCESS
-    return None
-
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -1501,13 +1343,18 @@ def _executor_refusal(error: urllib.error.HTTPError) -> str | None:
     """The executor's own error code for a refused call, if it sent one."""
     try:
         body = json.loads(error.read(4096).decode("utf-8"))
-    except Exception:  # noqa: BLE001 - unreadable/malformed error body falls back to generic status refusal
+    except (OSError, ValueError, RecursionError, http.client.HTTPException):
+        # Unreadable, not UTF-8, or not JSON: not the executor's own refusal.
         return None
     return body.get("error") if isinstance(body, dict) else None
 
 
 def _token_refusal(language: str, error: urllib.error.HTTPError) -> dict | None:
-    """A setup error for an executor that refused the call over its token."""
+    """A setup error for an executor that refused the call over its token.
+
+    401 is always the token; a 503 only when the executor says so, since a
+    proxy in front of it may answer 503 for other reasons.
+    """
     if error.code == 401:
         message = EXECUTOR_TOKEN_INVALID_MESSAGE
     elif (
@@ -1526,28 +1373,15 @@ def _token_refusal(language: str, error: urllib.error.HTTPError) -> dict | None:
 
 
 def _call_executor_service(
-    code: str,
-    input_data: dict,
-    language: str,
-    timeout: int,
-    *,
-    response_timeout: float | None = None,
-    request_options: dict | None = None,
+    code: str, input_data: dict, language: str, timeout: int
 ) -> dict | None:
     """Call the nsjail code-executor service via HTTP.
 
     Returns None only when the executor cannot be reached (DNS failure,
     connection refused, no route) or none is configured (empty
     CODE_EXECUTOR_URL). Any answer from it, including an HTTP error, a timeout
-    or an unusable body, is returned as a result.
-
-    ``timeout`` is the run's own limit, which the executor enforces. The wait
-    for its answer is that plus 10 s, unless ``response_timeout`` sets it
-    (the setup screen's test evaluation, which must answer quickly).
-
-    ``request_options`` adds request-level fields the executor understands
-    (``network``, ``require_sandbox``, ``max_output_bytes``, ``memory_mb``).
-    They never replace the four fields above.
+    or an unusable body, is returned as a result. Sends CODE_EXECUTOR_API_TOKEN
+    as a bearer token; a refusal over it comes back as a setup error.
     """
     if not CODE_EXECUTOR_URL.strip():
         # Not deployed (the Helm chart with codeExecutor.enabled=false): the
@@ -1565,7 +1399,6 @@ def _call_executor_service(
         # matches what `str(kwargs.get(...))` already expects in every system eval.
         payload = json.dumps(
             {
-                **(request_options or {}),
                 "code": code,
                 "input_data": input_data,
                 "language": language,
@@ -1584,8 +1417,7 @@ def _call_executor_service(
             headers=headers,
             method="POST",
         )
-        wait = timeout + 10 if response_timeout is None else response_timeout
-        with urllib.request.urlopen(req, timeout=wait) as resp:
+        with urllib.request.urlopen(req, timeout=timeout + 10) as resp:
             body = resp.read(MAX_EXECUTOR_RESPONSE_BYTES + 1)
     except urllib.error.HTTPError as e:
         refused = _token_refusal(language, e)
@@ -1620,9 +1452,7 @@ def _call_executor_service(
     logger.info(
         "code_executor_service_used", language=language, status=result.get("status")
     )
-    # What the sandbox refused is typed here, by this client, from the error
-    # the executor relayed; the answer's own key is never kept.
-    return _typed_policy_refusal(result)
+    return result
 
 
 def _local_fallback_allowed(language: str) -> bool:
@@ -1641,23 +1471,16 @@ def _local_fallback_allowed(language: str) -> bool:
 
 
 def execute_sandboxed_python(
-    code: str,
-    input_data: dict,
-    timeout: int = DEFAULT_TIMEOUT_SECONDS,
-    *,
-    response_timeout: float | None = None,
+    code: str, input_data: dict, timeout: int = DEFAULT_TIMEOUT_SECONDS
 ) -> dict:
     """
     Execute Python code in a production-grade sandbox.
 
     Runs on the nsjail code-executor service (Tier 1: full namespace isolation).
     Uses the RestrictedPython subprocess sandbox (Tier 2) only when the executor
-    is unreachable and the local fallback is enabled. ``response_timeout``
-    bounds the wait for the executor's answer (see _call_executor_service).
+    is unreachable and the local fallback is enabled.
     """
-    result = _call_executor_service(
-        code, input_data, "python", timeout, response_timeout=response_timeout
-    )
+    result = _call_executor_service(code, input_data, "python", timeout)
     if result is not None:
         return result
     if not _local_fallback_allowed("python"):

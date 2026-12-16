@@ -7,8 +7,8 @@ are kept in this repository:
 | Profile | File | Where it has to be |
 | --- | --- | --- |
 | seccomp `fa-code-executor` | `deploy/seccomp/fa-code-executor.json`, with a byte-identical copy at `deploy/helm/futureagi/files/seccomp/fa-code-executor.json` for the Helm chart | Docker Compose: nowhere else. Compose reads the file when it creates the container. Kubernetes: on every node that can run the executor |
-| AppArmor `fa-code-executor` (enforcing, the default) | `deploy/apparmor/fa-code-executor` | Loaded into the kernel of the Docker host, or of every Kubernetes node, before the container starts |
-| AppArmor `fa-code-executor-relaxed` (opt-out) | `deploy/apparmor/fa-code-executor-relaxed` | The same, when you choose it |
+| AppArmor `fa-code-executor` (enforcing, the default) | `deploy/apparmor/fa-code-executor` (AppArmor 4.x, `abi <abi/4.0>`) / `deploy/apparmor/fa-code-executor-abi3` (AppArmor 3.x, `abi <abi/3.0>`) | Loaded into the kernel of the Docker host (`./bin/install` selects the right file by `apparmor_parser` version), or of every Kubernetes node, before the container starts |
+| AppArmor `fa-code-executor-relaxed` (opt-out) | `deploy/apparmor/fa-code-executor-relaxed` (AppArmor 4.x) / `deploy/apparmor/fa-code-executor-relaxed-abi3` (AppArmor 3.x) | The same, when you choose it |
 
 A test (`deploy/tests/test_code_executor_confinement.py`) checks both copies
 of the seccomp file, the rules listed below and the compose and chart
@@ -41,10 +41,14 @@ Desktop on macOS and Windows, most RHEL and Fedora hosts), Docker ignores the
 setting. `./bin/install` checks this before it pulls or starts anything. If the
 configured profile is not loaded, it stops and names the profile.
 
-An administrator of the Docker host loads the profile once. Profiles in
+An administrator of the Docker host loads the profile once (`./bin/install`
+handles this automatically on Ubuntu/Debian Docker hosts, choosing `-abi3`
+when `apparmor_parser` is 3.x and the `4.0` file on 4.x). Profiles in
 `/etc/apparmor.d` load again at every boot:
 
 ```bash
+# On AppArmor 4.x (Ubuntu 24.04+): use deploy/apparmor/fa-code-executor
+# On AppArmor 3.x (Debian 12 / Ubuntu 22.04): use deploy/apparmor/fa-code-executor-abi3
 sudo install -m 0644 deploy/apparmor/fa-code-executor /etc/apparmor.d/fa-code-executor
 sudo apparmor_parser -r /etc/apparmor.d/fa-code-executor
 ```
@@ -240,17 +244,13 @@ gives a reason for every rule.
   logs a shorter line for that run, without the syscall number.
 - **`change_profile` and `change_hat`.** No rule grants either one.
 
-**Not yet qualified on a live host.** This profile has been written and
-reviewed against the nsjail and executor sources. It has not been parsed
-with `apparmor_parser` or run on a host with AppArmor on. Running it on a
-real host remains to be qualified. Until that is
-done:
-
-- the mount, Unix-socket, signal and ptrace rules are unproven;
-- a host where it refuses something nsjail needs fails code evaluations, and
-  the reason is in `docker compose logs code-executor` and the kernel audit
-  log;
-- use the relaxed profile on such a host and report the denial.
+Both AppArmor 4 (`abi <abi/4.0>`) and AppArmor 3 (`abi <abi/3.0>`, `-abi3`
+omitting the AppArmor 4-only `userns` rule while keeping identical file, mount,
+capability, signal, ptrace and network confinement) variants are verified against
+`apparmor_parser`, and Python + JavaScript evals run end-to-end under the
+enforcing profile. If a stricter host kernel blocks an unexpected operation,
+check `docker compose logs code-executor` and kernel audit logs (or switch
+temporarily to the `-relaxed` opt-out).
 
 ### `fa-code-executor-relaxed` (opt-out)
 

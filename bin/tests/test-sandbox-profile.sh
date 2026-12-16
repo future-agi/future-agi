@@ -111,6 +111,12 @@ STUB
 # mode (PARSER_MODE overrides; PARSER_NOLIST=1 lists nothing), as the kernel does.
 cat > "$WORK/stub-src/apparmor_parser" <<'EOF'
 #!/bin/sh
+case "${1:-}" in
+  --version|-V)
+    printf 'AppArmor parser version %s\n' "${PARSER_VERSION:-4.0.1}"
+    exit 0
+    ;;
+esac
 printf 'apparmor_parser %s\n' "$*" >> "$STUB_LOG"
 for arg in "$@"; do
   case "$arg" in
@@ -648,12 +654,22 @@ a_missing_sha256sums_without_git_is_refused() {
   run_step 0 0
   expect_refused 'cannot be checked: this is not a git checkout and deploy/apparmor/SHA256SUMS is missing'
 }
+abi3_profile_loads_on_apparmor_3_parser() {
+  PARSER_VERSION=3.0.8
+  export PARSER_VERSION
+  run_step 0 0
+  expect_rc0
+  expect_calls "${CALLS_SUDO_N[@]}"
+  cmp -s "deploy/apparmor/fa-code-executor-abi3" "$T" || fail 'apparmor 3.x parser did not install the -abi3 profile'
+  expect_out_has "deploy/apparmor/fa-code-executor-abi3 matches the release's sha256"
+  unset PARSER_VERSION
+}
 sha256sums_ships_the_profiles_hashes() {
   local dir="$ROOT/deploy/apparmor"
   [[ -f "$dir/SHA256SUMS" ]] || fail 'deploy/apparmor/SHA256SUMS is missing'
   (cd "$dir" && sha256sum -c --strict SHA256SUMS > "$WORK/sums.out" 2>&1) || fail "sha256sum -c: $(cat "$WORK/sums.out")"
   local name
-  for name in fa-code-executor fa-code-executor-relaxed; do
+  for name in fa-code-executor fa-code-executor-abi3 fa-code-executor-relaxed fa-code-executor-relaxed-abi3; do
     grep -Eq "^[0-9a-f]{64}  ${name}\$" "$dir/SHA256SUMS" || fail "SHA256SUMS has no line for $name"
   done
 }
@@ -1250,7 +1266,7 @@ run_test() {
     # one.
     CASE="$WORK/case-$n"
     mkdir -p "$CASE/repo/deploy/apparmor" "$CASE/repo/deploy/seccomp" "$CASE/stubs" "$CASE/sbin" "$CASE/apparmor.d" "$CASE/policy" "$CASE/docker"
-    cp "$ROOT/deploy/apparmor/fa-code-executor" "$ROOT/deploy/apparmor/fa-code-executor-relaxed" "$CASE/repo/deploy/apparmor/"
+    cp "$ROOT/deploy/apparmor/fa-code-executor" "$ROOT/deploy/apparmor/fa-code-executor-abi3" "$ROOT/deploy/apparmor/fa-code-executor-relaxed" "$ROOT/deploy/apparmor/fa-code-executor-relaxed-abi3" "$CASE/repo/deploy/apparmor/"
     cp "$ROOT/deploy/apparmor/SHA256SUMS" "$CASE/repo/deploy/apparmor/" 2> /dev/null || true
     cp "$ROOT/deploy/seccomp/fa-code-executor.json" "$CASE/repo/deploy/seccomp/"
     cp "$ROOT/deploy/seccomp/SHA256SUMS" "$CASE/repo/deploy/seccomp/" 2> /dev/null || true
@@ -1262,7 +1278,7 @@ run_test() {
     SANDBOX_APPARMOR_D="$CASE/apparmor.d" SANDBOX_APPARMOR_POLICY="$CASE/policy" SANDBOX_USERNS_RESTRICT="$CASE/userns"
     UNAME=Linux ID_U=1000 PARSER_RC=0 DOCKER_STATE="$CASE/docker"
     export STUB_LOG SANDBOX_APPARMOR_ENABLED SANDBOX_APPARMOR_SBIN SANDBOX_APPARMOR_D SANDBOX_APPARMOR_POLICY SANDBOX_USERNS_RESTRICT UNAME ID_U PARSER_RC DOCKER_STATE
-    unset SUDO_N_FAIL INSTALL_CORRUPT INSTALL_PARTIAL INSTALL_FAIL RM_FAIL SWAP_TO_LINK INSTALL_SIGNAL PARSER_MODE PARSER_NOLIST RECREATE_RC PROFILE_AFTER STUB_PROJECT DOCKER_PS_RC SWAP_AFTER_CHECK NO_HASH_OBJECT
+    unset SUDO_N_FAIL INSTALL_CORRUPT INSTALL_PARTIAL INSTALL_FAIL RM_FAIL SWAP_TO_LINK INSTALL_SIGNAL PARSER_MODE PARSER_NOLIST RECREATE_RC PROFILE_AFTER STUB_PROJECT DOCKER_PS_RC SWAP_AFTER_CHECK NO_HASH_OBJECT PARSER_VERSION
     PATH="$CASE/stubs:$TOOLS"
     hash -r
     set_expectations
@@ -1307,6 +1323,7 @@ for t in \
   a-wrong-sha256sums-refuses-the-profile \
   an-edited-profile-without-git-is-refused \
   a-missing-sha256sums-without-git-is-refused \
+  abi3-profile-loads-on-apparmor-3-parser \
   sha256sums-ships-the-profiles-hashes \
   the-userns-setting-is-reported-and-never-written \
   a-profile-loaded-in-complain-mode-is-warned-about \

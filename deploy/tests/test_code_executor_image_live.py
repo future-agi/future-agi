@@ -262,23 +262,21 @@ class RealJailTests(unittest.TestCase):
         if not cls.server.NSJAIL_AVAILABLE:
             raise unittest.SkipTest("nsjail is not usable: skipped, not green")
 
-    def run_none(self, code, input_data=None, **extra):
+    def run_none(self, code, input_data=None):
         body = {
             "code": code,
             "input_data": input_data or {},
             "language": "python",
             "timeout": 10,
-            "network": "none",
-            "require_sandbox": True,
-            **extra,
         }
-        return post(self.server, body)
+        with mock.patch.dict(os.environ, {"CODE_EXECUTOR_ALLOW_NETWORK": "false"}):
+            return post(self.server, body)
 
     def test_network_probe_reaches_nothing(self):
         probe = """
 import socket
 
-def main(**kwargs):
+def evaluate(**kwargs):
     failed = []
     def attempt(name, fn):
         try:
@@ -302,7 +300,7 @@ def main(**kwargs):
     attempt("raw", lambda: socket.socket(socket.AF_INET, socket.SOCK_RAW, socket.IPPROTO_ICMP))
     attempt("packet", lambda: socket.socket(socket.AF_PACKET, socket.SOCK_RAW))
     interfaces = [name for _, name in socket.if_nameindex()]
-    return ",".join(failed) + "|" + ",".join(interfaces)
+    return {"result": ",".join(failed) + "|" + ",".join(interfaces)}
 """
         result = self.run_none(probe)
         self.assertEqual(result["status"], "success", result)
@@ -327,7 +325,7 @@ def main(**kwargs):
         code = """
 import os, time
 
-def main(**kwargs):
+def evaluate(**kwargs):
     me = kwargs["me"]
     with open("/tmp/mine_" + me, "w") as handle:
         handle.write("secret-" + me)
@@ -335,7 +333,7 @@ def main(**kwargs):
     open("/dev/shm/x/" + me, "w").close()
     time.sleep(2)
     seen = sorted(os.listdir("/tmp")) + sorted(os.listdir("/dev/shm/x")) + sorted(os.listdir("/sandbox/scripts"))
-    return ",".join(seen)
+    return {"result": ",".join(seen)}
 """
         answers = {}
 
@@ -583,21 +581,15 @@ class LiveTokenReachTests(unittest.TestCase):
         return [[host, port] for port in self.ports
                 for host in ("127.0.0.1", "::1", "0.0.0.0", self.address)]
 
-    def run_probe(self, name, network=None):
-        code = (f"MARKER = {self.token[::-1]!r}\nTARGETS = {self.targets()!r}\n" + PROBE)
-        if network is None:
-            body = {"code": code + "\ndef evaluate():\n    return json.loads(_probe())\n",
-                    "language": "python", "timeout": 60}
-        else:
-            body = {"code": code + "\ndef main():\n    return _probe()\n", "language": "python",
-                    "timeout": 60, "network": network, "require_sandbox": True}
+    def run_probe(self, name, targets=None):
+        code = (f"MARKER = {self.token[::-1]!r}\nTARGETS = {targets or self.targets()!r}\n" + PROBE)
+        body = {"code": code + "\ndef evaluate():\n    return json.loads(_probe())\n",
+                "language": "python", "timeout": 60}
         ran = subprocess.run(["docker", "exec", "-i", name, "python3", "-I", "-c", CLIENT],
                              input=self.token + "\n" + json.dumps(body), capture_output=True,
                              text=True, timeout=120)
         answer = json.loads(ran.stdout)
         data = answer.get("data")
-        if isinstance(data, dict) and isinstance(data.get("result"), str):
-            data = json.loads(data["result"])
         self.assertIsInstance(data, dict, answer)
         self.assertEqual(data.get("uid"), 65534, data)
         return data
@@ -622,22 +614,22 @@ class LiveTokenReachTests(unittest.TestCase):
         for target, outcome in found["connects"].items():
             self.assertNotEqual(outcome, "connected", f"{target}: {found['connects']}")
 
-    def test_i_egress_jail_cannot_reach_the_token(self):
+    def test_i_jail_cannot_reach_the_token(self):
         found = self.run_probe(self.name)
         self.assert_token_unreachable(found)
         self.assertEqual(found["proc"], {"1": found["proc"]["1"]}, found["proc"])
 
-    def test_i_isolated_none_jail_cannot_reach_the_token(self):
-        self.assert_token_unreachable(self.run_probe(self.name, "none"))
-
-    def test_i_isolated_egress_jail_cannot_reach_the_token(self):
-        self.assert_token_unreachable(self.run_probe(self.name, "egress"))
-
-    def test_ii_egress_jails_open_no_connection_to_any_server_port(self):
+    def test_ii_egress_jail_opens_no_connection_to_any_server_port(self):
         self.assertIn(8060, self.ports)
-        for network in (None, "egress"):
-            with self.subTest(network=network or "legacy egress"):
-                self.assert_no_connection(self.run_probe(self.name, network))
+        self.assert_no_connection(self.run_probe(self.name))
+        egress_name = self.start("egress", "-e", "CODE_EXECUTOR_ALLOW_NETWORK=true")
+        self.addCleanup(subprocess.run, ["docker", "rm", "-f", egress_name], capture_output=True, timeout=60)
+        addr = self.inspect(egress_name, "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}")
+        ports = self.listening_ports(egress_name)
+        targets = [[host, port] for port in ports for host in ("127.0.0.1", "::1", "0.0.0.0", addr)]
+        found = self.run_probe(egress_name, targets=targets)
+        self.assert_token_unreachable(found)
+        self.assert_no_connection(found)
 
     def test_ii_the_same_connections_from_another_uid_reach_the_server(self):
         """The control: the listener is there, and only the eval uid is refused."""

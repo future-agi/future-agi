@@ -877,6 +877,12 @@ exec "$stub" "$@"
 # $SANDBOX_APPARMOR_POLICY in enforce mode, as the kernel does, so the
 # installer's preflight sees it loaded.
 STUB_APPARMOR_PARSER = r"""#!/bin/bash
+case "${1:-}" in
+  --version|-V)
+    printf 'AppArmor parser version %s\n' "${FAGI_STUB_APPARMOR_PARSER_VERSION:-4.0.1}"
+    exit 0
+    ;;
+esac
 printf '%s\n' "$*" >> "$FAGI_STUB_STATE/apparmor_parser.argv"
 if [ "${FAGI_STUB_APPARMOR_PARSER:-ok}" = "fail" ]; then
   printf 'apparmor_parser: Access denied. You need policy admin privileges to manage profiles.\n' >&2
@@ -992,7 +998,13 @@ def _installer_sandbox(
     )
     # The code sandbox security profiles the installer may load.
     (repo / "deploy" / "apparmor").mkdir(parents=True)
-    for profile in ("fa-code-executor", "fa-code-executor-relaxed", "SHA256SUMS"):
+    for profile in (
+        "fa-code-executor",
+        "fa-code-executor-abi3",
+        "fa-code-executor-relaxed",
+        "fa-code-executor-relaxed-abi3",
+        "SHA256SUMS",
+    ):
         shutil.copyfile(
             ROOT / "deploy" / "apparmor" / profile,
             repo / "deploy" / "apparmor" / profile,
@@ -3432,6 +3444,26 @@ def test_a_skipped_sandbox_profile_the_host_has_not_loaded_still_stops_the_insta
 
 # The only profile the install loads is the enforcing fa-code-executor: set to
 # run under the relaxed profile, or unconfined, it loads nothing.
+
+def test_install_loads_abi3_sandbox_profile_for_apparmor_3_parser(
+    tmp_path: Path,
+) -> None:
+    script, environment, state = _sandbox_profile_sandbox(
+        tmp_path,
+        CI="1",
+        FAGI_STUB_APPARMOR_PARSER_VERSION="3.0.8",
+    )
+
+    code, _, stderr = _run_installer(script, environment, "--skip-user-creation")
+
+    assert code == 0, stderr
+    target = Path(environment["SANDBOX_APPARMOR_D"]) / "fa-code-executor"
+    assert target.read_bytes() == (
+        ROOT / "deploy" / "apparmor" / "fa-code-executor-abi3"
+    ).read_bytes()
+    assert _lines(state / "apparmor_parser.argv") == [f"-r -W {target}"]
+
+
 @pytest.mark.parametrize("profile", ["fa-code-executor-relaxed", "unconfined"])
 def test_the_install_never_loads_another_sandbox_profile(
     tmp_path: Path, profile: str

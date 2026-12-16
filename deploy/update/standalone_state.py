@@ -26,6 +26,7 @@ from .orchestrator import GuardRefused, NotCovered, check_binding, fingerprints,
 from .host_facts import safe_path
 MOUNTS = {"app": ("/data", "app-data"), "postgres": ("/var/lib/postgresql/data", "postgres-data"),
           "clickhouse": ("/var/lib/clickhouse", "clickhouse-data")}
+EPHEMERAL_SERVICES = frozenset({"code-executor"})
 PIN_KEYS = frozenset(VERSION_VARIABLES)
 MAX_ENV = 1024 * 1024
 PROBE_ENV = ("PG_DB", "PG_USER", "PG_PASSWORD", "PG_HOST", "PG_PORT", "CH_HOST", "CH_HTTP_PORT",
@@ -184,7 +185,8 @@ def _automatic_layout(inst, config):
     # Volumes of uncovered services may be declared but unused; no covered service mounts
     # them (each covered service's mounts are compared exactly below).
     declared = set(config.get("volumes", {}))
-    require(set(config.get("services", {})) == set(active)
+    present_services = set(config.get("services", {}))
+    require(present_services in (set(active), set(active) - EPHEMERAL_SERVICES)
             and declared <= set(contract["volumes"])
             and declared - set(unsupported["volumes"]) == set(contract["volumes"]) - set(unsupported["volumes"])
             and set(contract["backup_coverage"]) == set(VOLUME_ROLES), ReasonCode.UNSUPPORTED_INSTALLATION)
@@ -340,7 +342,7 @@ def _published_ports(definition, host, network, *, stopped=False):
 
 def _runtime(inst, binding, release, layout, *, stopped=False):
     config = inst.config(refresh=True)
-    _automatic_layout(inst, config)
+    contract = _automatic_layout(inst, config)
     wanted = dict(layout.products)
     wanted.update({name: None for name in layout.dependencies})
     require(set(config["services"]) == set(wanted), ReasonCode.UNSUPPORTED_INSTALLATION)
@@ -390,40 +392,60 @@ def _runtime(inst, binding, release, layout, *, stopped=False):
             require(reference.name == parse_image_ref(published["image"]).name and dgst == published["digest"],
                     ReasonCode.IMAGE_DIGEST_MISMATCH)
         images[service] = (RuntimeImage(definition["image"], dgst, local["id"]),)
+        expected_tmpfs = contract["services"][service].get("tmpfs", [])
+        host_tmpfs = host.get("Tmpfs")
+        if host_tmpfs is None:
+            host_tmpfs = {}
+        require(type(host_tmpfs) is dict
+                and all(type(k) is str and type(v) is str for k, v in host_tmpfs.items())
+                and sorted(host_tmpfs) == expected_tmpfs, ReasonCode.UNSUPPORTED_INSTALLATION)
         mounts = _canonical_mounts(record.get("Mounts", []))
-        destination, logical = MOUNTS[service]
-        selected_mounts = [row for row in mounts if row.get("Destination") == destination]
-        require(len(selected_mounts) == 1 and selected_mounts[0].get("Type") == "volume"
-                and selected_mounts[0].get("RW") is True, ReasonCode.UNSUPPORTED_INSTALLATION)
-        mount = selected_mounts[0]
-        declared = config["volumes"][logical]
-        require(mount.get("Name") == declared.get("name") and not declared.get("external"))
-        volume_rows = docker_json(inst, "volume", "inspect", mount["Name"])
-        require(len(volume_rows) == 1)
-        volume = volume_rows[0]
-        labels = volume.get("Labels") or {}
-        require(volume["Name"] == mount["Name"] and volume.get("Mountpoint") == mount.get("Source")
-                and volume.get("Driver") == "local" and not volume.get("Options")
-                and labels.get("com.docker.compose.project") == binding.compose_project
-                and labels.get("com.docker.compose.volume") == logical and bool(volume.get("CreatedAt")),
-                ReasonCode.OWNERSHIP_UNCONFIRMED)
-        binds = {row["target"]: row for row in definition.get("volumes", []) if row.get("type") == "bind" and row.get("read_only") is True}
-        bind_hashes = {}
-        require(len(mounts) == 1 + len(binds), ReasonCode.UNSUPPORTED_INSTALLATION)
-        for other in mounts:
-            if other is mount:
-                continue
-            target = other.get("Destination", "")
-            require(target in binds and other.get("Type") == "bind" and other.get("RW") is False
-                    and other.get("Source") == binds[target]["source"], ReasonCode.UNSUPPORTED_INSTALLATION)
-            bind_hashes[target] = _bind_identity(other["Source"])
-        volumes[service] = manifest_hash({"daemon": binding.daemon_identity, "name": volume["Name"],
-            "mountpoint": volume["Mountpoint"], "created_at": volume["CreatedAt"], "driver": volume["Driver"],
-            "readonly_config": bind_hashes})
-        identities[service] = {"id": record["Id"], "image": record["Image"], "started": state["StartedAt"],
-            "mounts": mounts, "config": record["Config"], "restart_count": record["RestartCount"],
-            "restart_policy": policy["Name"], "bind_hashes": bind_hashes, "volume": _volume_identity(volume),
-            "published_ports": _published_ports(definition, host, record.get('NetworkSettings') or {}, stopped=stopped)}
+        if service in MOUNTS:
+            destination, logical = MOUNTS[service]
+            selected_mounts = [row for row in mounts if row.get("Destination") == destination]
+            require(len(selected_mounts) == 1 and selected_mounts[0].get("Type") == "volume"
+                    and selected_mounts[0].get("RW") is True, ReasonCode.UNSUPPORTED_INSTALLATION)
+            mount = selected_mounts[0]
+            declared = config["volumes"][logical]
+            require(mount.get("Name") == declared.get("name") and not declared.get("external"))
+            volume_rows = docker_json(inst, "volume", "inspect", mount["Name"])
+            require(len(volume_rows) == 1)
+            volume = volume_rows[0]
+            labels = volume.get("Labels") or {}
+            require(volume["Name"] == mount["Name"] and volume.get("Mountpoint") == mount.get("Source")
+                    and volume.get("Driver") == "local" and not volume.get("Options")
+                    and labels.get("com.docker.compose.project") == binding.compose_project
+                    and labels.get("com.docker.compose.volume") == logical and bool(volume.get("CreatedAt")),
+                    ReasonCode.OWNERSHIP_UNCONFIRMED)
+            binds = {row["target"]: row for row in definition.get("volumes", []) if row.get("type") == "bind" and row.get("read_only") is True}
+            bind_hashes = {}
+            require(len(mounts) == 1 + len(binds), ReasonCode.UNSUPPORTED_INSTALLATION)
+            for other in mounts:
+                if other is mount:
+                    continue
+                target = other.get("Destination", "")
+                require(target in binds and other.get("Type") == "bind" and other.get("RW") is False
+                        and other.get("Source") == binds[target]["source"], ReasonCode.UNSUPPORTED_INSTALLATION)
+                bind_hashes[target] = _bind_identity(other["Source"])
+            volumes[service] = manifest_hash({"daemon": binding.daemon_identity, "name": volume["Name"],
+                "mountpoint": volume["Mountpoint"], "created_at": volume["CreatedAt"], "driver": volume["Driver"],
+                "readonly_config": bind_hashes})
+            identities[service] = {"id": record["Id"], "image": record["Image"], "started": state["StartedAt"],
+                "mounts": mounts, "config": record["Config"], "restart_count": record["RestartCount"],
+                "restart_policy": policy["Name"], "bind_hashes": bind_hashes, "volume": _volume_identity(volume),
+                "published_ports": _published_ports(definition, host, record.get('NetworkSettings') or {}, stopped=stopped)}
+        else:
+            require(service in EPHEMERAL_SERVICES and not definition.get("volumes") and not mounts,
+                    ReasonCode.UNSUPPORTED_INSTALLATION)
+            bind_hashes = {}
+            tmpfs_items = dict(sorted(host_tmpfs.items()))
+            volumes[service] = manifest_hash({"daemon": binding.daemon_identity, "ephemeral": True,
+                "tmpfs": sorted(tmpfs_items.items()), "readonly_config": bind_hashes})
+            identities[service] = {"id": record["Id"], "image": record["Image"], "started": state["StartedAt"],
+                "mounts": mounts, "config": record["Config"], "restart_count": record["RestartCount"],
+                "restart_policy": policy["Name"], "bind_hashes": bind_hashes, "volume": None,
+                "tmpfs": tmpfs_items,
+                "published_ports": _published_ports(definition, host, record.get('NetworkSettings') or {}, stopped=stopped)}
         records[service] = record
     observed_volumes = owned_volumes(inst, binding)
     require_owned_consumers(inst, observed_volumes.values(), {row["Id"] for row in records.values()})
@@ -465,7 +487,8 @@ class StandaloneObservation:
                 and type(self.env_bytes) is bytes and len(self.env_bytes) <= MAX_ENV
                 and self.runtime_observation.env_sha256 == _sha(self.env_bytes)
                 and set(self.volumes) == set(topology_profile("standalone", ()).backup_domains)
-                and set(self.containers) == set(MOUNTS)
+                and set(MOUNTS) <= set(self.containers) <= (set(MOUNTS) | EPHEMERAL_SERVICES)
+                and set(self.containers) == set(self.runtime_observation.product_images) | set(self.runtime_observation.dependency_images)
                 and re.fullmatch(r"[0-9a-f]{64}", self.volume_storage_sha256), ReasonCode.INITIALIZATION_REQUIRED)
         for name in ("volumes", "containers"):
             object.__setattr__(self, name, _immutable(getattr(self, name)))
@@ -631,7 +654,9 @@ class StandaloneStateObserver:
         inst = bounded_installation(installation, self.timeout + period)
         check_binding(inst, binding)
         daemon = checked_daemon(inst, binding)
-        layout = topology_profile(binding.topology, binding.profiles)
+        has_ce = (binding.topology == "standalone" and not binding.profiles
+                  and "code-executor" in inst.config(refresh=True).get("services", {}))
+        layout = topology_profile(binding.topology, binding.profiles, has_code_executor=has_ce)
         raw_env = _read_env_bytes(inst)
         config, profile, _ = fingerprints(inst)
         def deployment():
@@ -719,9 +744,21 @@ class StandaloneStateObserver:
                     state = row["State"]
                     mounts = _canonical_mounts(row["Mounts"])
                     binds = {m["Destination"]: _bind_identity(m["Source"]) for m in mounts if m["Type"] == "bind"}
-                    actual_volume = docker_json(inst, "volume", "inspect", expected[service]["volume"]["Name"])
-                    require(len(actual_volume) == 1 and _immutable(_volume_identity(actual_volume[0])) == expected[service]["volume"]
-                            and binds == expected[service]["bind_hashes"], ReasonCode.RECOVERY_REQUIRED)
+                    actual_tmpfs = row.get("HostConfig", {}).get("Tmpfs")
+                    if actual_tmpfs is None:
+                        actual_tmpfs = {}
+                    require(type(actual_tmpfs) is dict
+                            and all(type(k) is str and type(v) is str for k, v in actual_tmpfs.items())
+                            and _immutable(actual_tmpfs) == expected[service].get("tmpfs", _immutable({})),
+                            ReasonCode.RECOVERY_REQUIRED)
+                    expected_volume = expected[service].get("volume")
+                    if expected_volume is not None:
+                        actual_volume = docker_json(inst, "volume", "inspect", expected_volume["Name"])
+                        require(len(actual_volume) == 1 and _immutable(_volume_identity(actual_volume[0])) == expected_volume
+                                and binds == expected[service]["bind_hashes"], ReasonCode.RECOVERY_REQUIRED)
+                    else:
+                        require(service in EPHEMERAL_SERVICES and not mounts and not binds
+                                and not expected[service]["bind_hashes"], ReasonCode.RECOVERY_REQUIRED)
                     require(row["Id"] == container["id"] and row["Image"] == expected[service]["image"]
                             and _immutable(mounts) == expected[service]["mounts"]
                             and _immutable(row["Config"]) == expected[service]["config"]
@@ -767,7 +804,9 @@ class StandaloneStateObserver:
             checked_daemon(inst, binding)
             # This is a fixed current-runtime SIZE observation, not a substitute
             # for the separately authenticated source release observation.
-            layout = topology_profile(binding.topology, binding.profiles)
+            has_ce = (binding.topology == "standalone" and not binding.profiles
+                      and "code-executor" in inst.config(refresh=True).get("services", {}))
+            layout = topology_profile(binding.topology, binding.profiles, has_code_executor=has_ce)
             before = _runtime(inst, binding, None, layout)
             sizes, storage = self._measure_sizes(inst, binding, before[1]["app"], pg, ch, backup_destination)
             require(_runtime(inst, binding, None, layout) == before, ReasonCode.RESTORE_CAPACITY_UNKNOWN)
@@ -814,11 +853,14 @@ class StandaloneStateObserver:
             app = source_observation.containers["app"]
             expected_ids = {r["id"] for r in source_observation.containers.values()}
             require({r["id"] for r in inst.containers()} == expected_ids, ReasonCode.RESTORE_CAPACITY_UNKNOWN)
-            before = _runtime(inst, binding, None, topology_profile(binding.topology, binding.profiles))
+            has_ce = (binding.topology == "standalone" and not binding.profiles
+                      and "code-executor" in inst.config(refresh=True).get("services", {}))
+            layout = topology_profile(binding.topology, binding.profiles, has_code_executor=has_ce)
+            before = _runtime(inst, binding, None, layout)
             require(_immutable(before[1]) == source_observation.containers, ReasonCode.RESTORE_CAPACITY_UNKNOWN)
             sizes, storage = self._measure_sizes(inst, binding, app, pg, ch, backup_destination)
             require(storage.storage_sha256 == source_observation.volume_storage_sha256
-                    and _runtime(inst, binding, None, topology_profile(binding.topology, binding.profiles)) == before,
+                    and _runtime(inst, binding, None, layout) == before,
                     ReasonCode.RESTORE_CAPACITY_UNKNOWN)
             return sizes
         except GuardRefused:

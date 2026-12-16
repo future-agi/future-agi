@@ -11,11 +11,10 @@ What is proven where:
   resources server.py registers.
 - With CODE_EXECUTOR_TEST_IMAGE set to a built code-executor image (needs Docker), this
   checkout's executor files run in that image under the Compose service's options:
-  * from each jail type (nsjail egress, nsjail isolated "none", nsjail isolated egress) eval
-    code reads no server /proc entry (environ, cmdline, mem, fd, cwd, root), holds no inherited
-    descriptor but its own stdio (and the isolated runner's result pipe), reaches no token file
+  * from an nsjail run eval code reads no server /proc entry (environ, cmdline, mem, fd, cwd, root),
+    holds no inherited descriptor but its own stdio, reaches no token file
     and cannot open the server's Unix socket;
-  * from the egress jails no new connection reaches any port the server listens on, at
+  * when CODE_EXECUTOR_ALLOW_NETWORK=true, no new connection from the jail reaches any port the server listens on, at
     127.0.0.1, ::1, 0.0.0.0 or the container's own address (the same connections from root, a
     uid the policy leaves alone, do reach it);
   * the same container with nsjail missing, on a kernel without Landlock TCP rules, never
@@ -280,7 +279,6 @@ class RouteTableTests(unittest.TestCase):
         for name in (
             "_execute_python_nsjail",
             "_execute_python_fallback",
-            "_execute_python_isolated",
             "_execute_javascript",
             "_run_contained",
         ):
@@ -299,14 +297,19 @@ class RouteTableTests(unittest.TestCase):
 
 
 class ReadyWithoutATokenTests(unittest.TestCase):
-    def test_ready_without_a_token_answers_503_and_starts_no_self_test(self):
+    def test_ready_without_a_token_answers_503(self):
         server = load_server(token=None)
-        with mock.patch.object(server.threading, "Thread") as thread:
-            resp = answer(server.ReadyResource(), "on_get", request())
+        resp = answer(server.ReadyResource(), "on_get", request())
         self.assertEqual(resp.status, "503 Service Unavailable")
         self.assertEqual(resp.media["status"], "executor_token_unconfigured")
         self.assertFalse(resp.media["token_configured"])
-        thread.assert_not_called()
+
+    def test_ready_with_token_answers_200_when_egress_policy_ok(self):
+        server = load_server()
+        with mock.patch.object(server, "_prepare_network", return_value=None):
+            resp = answer(server.ReadyResource(), "on_get", request())
+        self.assertEqual(resp.status, "200 OK")
+        self.assertEqual(resp.media, {"status": "ok", "token_configured": True})
 
 
 class ReplyRuleTests(unittest.TestCase):

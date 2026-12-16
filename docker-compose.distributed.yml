@@ -151,8 +151,8 @@ x-backend-env: &backend-env
   DEFAULT_FROM_EMAIL: ${DEFAULT_FROM_EMAIL:-}
   SERVER_EMAIL: ${SERVER_EMAIL:-}
   CODE_EXECUTOR_URL: http://code-executor:8060
-  # Code evals run only on code-executor. true lets them run in the worker when
-  # code-executor cannot be reached; see INSTALLATION.md before enabling.
+  # Deprecated/ignored: code evals run only on code-executor and never fall back
+  # into backend or worker processes.
   CODE_EXECUTOR_LOCAL_FALLBACK: ${CODE_EXECUTOR_LOCAL_FALLBACK:-false}
   # Bearer token code-executor requires on every run (it gets the same value).
   # Empty: code-executor refuses every code eval. ./bin/install writes one.
@@ -692,9 +692,9 @@ services:
       - backend
     restart: unless-stopped
 
-  # Requires privileged: true for nsjail namespaces — won't run on Fargate /
-  # managed platforms that disallow privileged containers. It runs whatever
-  # code it is sent, without authentication, so only this host reaches it.
+  # Non-privileged nsjail executor (uid/gid 65534, read-only root, NET_ADMIN
+  # cleared after egress init before serving, seccomp + AppArmor profiles).
+  # Requires unprivileged user namespaces and CODE_EXECUTOR_API_TOKEN bearer auth.
   # It is on the executor network alone: the backend and Temporal workers join
   # that network to call it, while Temporal, the data stores and every other
   # service are only on default. The executor network is not internal: code

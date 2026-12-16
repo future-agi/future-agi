@@ -122,6 +122,7 @@ class LayoutTests(unittest.TestCase):
         self.assertEqual(self.contract["services"]["code-executor"],
                          {"profiles": [], "restart": "unless-stopped", "mounts": [], "tmpfs": ["/sandbox/scripts", "/tmp"]})
         self.assertEqual(self.contract["service_storage"]["code-executor"]["ephemeral"], True)
+        self.assertEqual(self.contract["automatic_unsupported"]["services"], {})
         gate.check_layout(self.model, self.contract)
 
     def test_tmpfs_options_do_not_change_the_reviewed_target(self):
@@ -148,13 +149,14 @@ class LayoutTests(unittest.TestCase):
         self.fails()
 
     def test_not_covered_entries_need_a_reason_and_a_known_name(self):
-        original = self.contract["automatic_unsupported"]["services"]["code-executor"]
-        self.contract["automatic_unsupported"]["services"]["code-executor"] = "  "
+        self.contract["automatic_unsupported"]["services"]["serving"] = "  "
         self.fails()
-        self.contract["automatic_unsupported"]["services"]["code-executor"] = original
+        self.contract["automatic_unsupported"]["services"]["serving"] = "Optional model-serving service is excluded in this fixture."
+        gate.check_layout(self.model, self.contract)
         self.contract["automatic_unsupported"]["services"]["writer"] = "Not defined by Compose"
         self.fails()
         del self.contract["automatic_unsupported"]["services"]["writer"]
+        del self.contract["automatic_unsupported"]["services"]["serving"]
         del self.contract["automatic_unsupported"]
         self.fails()
 

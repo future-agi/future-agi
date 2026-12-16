@@ -305,7 +305,7 @@ def build(target: dict, policy: dict, evidence: Path, *, run_id: int,
                 fetched = FetchedManifest("retained-predecessor", evidence,
                     evidence / (previous["raw_manifest_sha256"] + ".json"), raw, old, bundle)
                 require(verifier.verify(fetched).verified)
-        layout = topology_profile(previous["mode"], previous["profiles"])
+        layout = topology_profile(previous["mode"], previous["profiles"], has_code_executor=(previous["mode"] == "standalone" and "code_executor" in previous["active_components"]))
         binding = {key: row[key] for key in binding_keys}
         properties = {"inputs_hash": digest, "binding_hash": manifest_hash(binding),
                       "repository": repository, "run_id": str(run_id)}

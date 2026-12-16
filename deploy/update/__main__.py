@@ -851,7 +851,7 @@ def setup_refusal_lines(reason, not_covered=()):
     if not_covered:
         lines.append('Automatic updates are not available for this install in this release: it runs '
                      + ', '.join(not_covered)
-                     + ', which automatic updates do not cover (every default Standalone install runs code-executor). '
+                     + ', which automatic updates do not cover. '
                      'Update it by hand instead: ./bin/update (check, then apply) for a signed release, or git pull '
                      'and ./bin/install (add --from-source if you built from source). The install and its .env were '
                      'not changed.')

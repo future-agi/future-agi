@@ -12,6 +12,7 @@ import os
 import stat
 import subprocess
 import sys
+import tempfile
 import threading
 import types
 from pathlib import Path
@@ -381,22 +382,53 @@ def test_nsjail_mounts_writable_tmpfs_and_sets_tmp_cwd_and_env(
 def test_fallback_eval_writes_temp_files_when_cwd_and_home_are_readonly(
     monkeypatch, tmp_path
 ):
-    executor = load_executor()
-    monkeypatch.setattr(executor, "_prepare_network", lambda: None)
-    monkeypatch.setattr(executor, "_network_command", lambda argv: argv)
-    monkeypatch.setattr(executor, "FALLBACK_ALLOWED", True)
-    monkeypatch.setattr(executor, "EVAL_UID", os.getuid())
-    with mock.patch("tempfile.mkdtemp", return_value=str(tmp_path / "fb-ro")):
-        (tmp_path / "fb-ro").mkdir(exist_ok=True)
+    readonly_dir = tmp_path / "readonly"
+    readonly_dir.mkdir()
+    writable_tmp = tmp_path / "writable-tmp"
+    writable_tmp.mkdir()
+    readonly_dir.chmod(0o555)
+    try:
+        monkeypatch.chdir(readonly_dir)
+        monkeypatch.setenv("HOME", str(readonly_dir))
+        monkeypatch.setenv("TMPDIR", str(writable_tmp))
+        monkeypatch.setattr(tempfile, "tempdir", None)
+
+        executor = load_executor()
+        monkeypatch.setattr(executor, "_prepare_network", lambda: None)
+        monkeypatch.setattr(executor, "_network_command", lambda argv: argv)
+        monkeypatch.setattr(executor, "FALLBACK_ALLOWED", True)
+        monkeypatch.setattr(executor, "EVAL_UID", os.getuid())
         code = (
             "import os, tempfile\n"
             "def evaluate(**kwargs):\n"
-            "    with tempfile.NamedTemporaryFile(mode='w') as fh:\n"
-            "        fh.write('ok')\n"
-            "    return os.getcwd()\n"
+            "    with tempfile.NamedTemporaryFile(mode='w', delete=False) as tmp:\n"
+            "        tmp.write('ok')\n"
+            "        tmp_path = tmp.name\n"
+            "    with open('relative.txt', 'w') as rel:\n"
+            "        rel.write('ok')\n"
+            "    home_file = os.path.expanduser('~/home.txt')\n"
+            "    with open(home_file, 'w') as home:\n"
+            "        home.write('ok')\n"
+            "    return {\n"
+            "        'result': 1.0,\n"
+            "        'paths': [\n"
+            "            os.path.realpath(tmp_path),\n"
+            "            os.path.realpath('relative.txt'),\n"
+            "            os.path.realpath(home_file),\n"
+            "        ],\n"
+            "    }\n"
         )
         result = executor._execute_python_fallback(code, {}, 10)
+    finally:
+        readonly_dir.chmod(0o755)
+
     assert result["status"] == "success", result
+    written = result["data"]["paths"]
+    assert len(written) == 3
+    expected_root = os.path.realpath(writable_tmp)
+    for path in written:
+        assert os.path.commonpath([path, expected_root]) == expected_root
+        assert not os.path.exists(path)
 
 
 def test_fallback_eval_caps_memory_when_run_without_nsjail(monkeypatch):

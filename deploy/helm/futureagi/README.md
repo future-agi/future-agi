@@ -38,7 +38,7 @@ installs the open-source and the Enterprise edition.
 | OTLP collector (traces into ClickHouse) | `<release>-fi-collector` Deployment | `futureagi/fi-collector` |
 | LLM gateway | `<release>-agentcc-gateway` Deployment | `futureagi/agentcc-gateway` |
 | Embedding model server (optional) | `<release>-serving` Deployment | `futureagi/serving` |
-| Code eval sandbox (optional, privileged) | `<release>-code-executor` Deployment | `futureagi/code-executor` |
+| Code eval sandbox (optional, non-privileged) | `<release>-code-executor` Deployment | `futureagi/code-executor` |
 | Schema, seeds, ClickHouse schema, CDC, Temporal schedules | `<release>-bootstrap` Job (Helm hook) | `futureagi/future-agi` |
 
 Every Future AGI image takes one tag, `image.tag`, which defaults to the
@@ -317,7 +317,7 @@ instead, set `FI_OBSERVED_CATALOG_KAFKA_BROKERS` in `fiCollector.extraEnv`;
 
 | | Supported: tested in CI, fixed in patch releases | Community: expected to work, not tested in CI | Not supported today |
 | --- | --- | --- | --- |
-| Cluster | Kubernetes 1.27 to 1.37; kind | GKE, EKS, AKS ([`examples/cloud/`](examples/cloud)); OpenShift (`global.compatibility.openshift`); k3s, Docker Desktop, OrbStack | the code sandbox in a `baseline` or `restricted` Pod Security namespace (it is privileged) |
+| Cluster | Kubernetes 1.27 to 1.37; kind | GKE, EKS, AKS ([`examples/cloud/`](examples/cloud)); OpenShift (`global.compatibility.openshift`); k3s, Docker Desktop, OrbStack | the code sandbox in a `baseline` or `restricted` Pod Security namespace (`NET_ADMIN` cap on init and `allowPrivilegeEscalation` for init file capabilities) |
 | Helm and GitOps | Helm 3.22, Helm 4.3; Argo CD 3.6.1 and Flux 2.10.0 controller acceptance (scope below) | older Helm 3 from 3.10; other Argo CD / Flux versions | |
 | PostgreSQL | 16 (11 or newer works), direct connection, password auth | PgBouncer in transaction mode (`postgres.pooler`); a read replica | IAM database authentication |
 | ClickHouse | 25.3 or newer, single node, with the `tiered` storage policy | an operator-managed single-node server (Altinity) | TLS-only endpoints (ClickHouse Cloud); replicated clusters |
@@ -1055,7 +1055,8 @@ turns on the Enterprise features in the public `futureagi/future-agi` image.
   drops the fixed user, group and seccomp settings on OpenShift so the
   restricted SCC assigns them; `<datastore>.bundled.podSecurityContext` and
   `containerSecurityContext` override the bundled datastores. The code
-  sandbox needs a privileged SCC, or `codeExecutor.localFallback`.
+  sandbox needs an SCC allowing init-time `NET_ADMIN` and
+  `allowPrivilegeEscalation` (non-privileged; `codeExecutor.localFallback` has no effect).
 - **Secrets from a store** and rollouts on rotation: see [Secrets](#secrets).
 
 ## Secrets
@@ -1227,6 +1228,18 @@ From an install made with a git checkout of this chart:
   `AGENTCC_REDIS_PASSWORD` if it has one), or set
   `agentccGateway.redis.enabled=false` with `agentccGateway.replicas: 1` and
   autoscaling off.
+- **Code executor confinement and node prerequisites (`codeExecutor.enabled=true`).**
+  `<release>-code-executor` no longer runs with `privileged: true` (`uid/gid 65534`,
+  read-only root, init-only `CAP_NET_ADMIN`, unprivileged user namespaces). By default
+  (`codeExecutor.confinement: profiles`), the pod requests seccomp
+  `localhostProfile: futureagi/fa-code-executor.json` and AppArmor
+  `localhost/fa-code-executor`. Install `files/seccomp/fa-code-executor.json` under the
+  kubelet seccomp directory (`/var/lib/kubelet/seccomp/futureagi/fa-code-executor.json`)
+  and load `deploy/apparmor/fa-code-executor` (or `-abi3` on AppArmor 3.x) on every node
+  before running `helm upgrade`, or set `codeExecutor.confinement=relaxed`
+  (`Unconfined` seccomp and `unconfined` AppArmor while staying non-privileged). Ensure
+  nodes permit unprivileged user namespaces (`kernel.apparmor_restrict_unprivileged_userns=1`
+  is handled by the loaded `fa-code-executor` / `-relaxed` profile).
 - `secrets.eeLicenseKey` is deprecated in favour of `license.*`.
 
 ## Backup and restore
@@ -1345,14 +1358,14 @@ See [Testing](../../../TESTING.md#helm-gitops-controller-acceptance) to reproduc
   pods have read-only root filesystems (writable emptyDirs for /tmp, logs and
   static files). Override per component with `podSecurityContext` and
   `containerSecurityContext`.
-- The code sandbox (`codeExecutor.enabled`) is the exception: nsjail needs a
-  **privileged** container. Pod Security Admission `baseline` and
-  `restricted` namespaces and some managed clusters refuse it. With the
-  sandbox off, code evals are refused, and that includes the built-in evals
-  that are defined as code (`is_json`, `equals`, `regex`, `bleu_score` and
-  the other deterministic ones). Set `codeExecutor.localFallback` to `true`
-  only when everyone who can create evals is trusted: the code then runs
-  inside the worker pods.
+- The code sandbox (`codeExecutor.enabled`) runs with `privileged: false`,
+  UID/GID `65534`, read-only root filesystem, init-only `NET_ADMIN`, and the
+  seccomp/AppArmor profiles configured by `codeExecutor.confinement`. Pod Security
+  Admission `baseline` and `restricted` namespaces still refuse it (`NET_ADMIN`
+  and `allowPrivilegeEscalation: true` for init file capabilities). With the sandbox
+  off, code evals are refused, including built-in code-backed evals (`is_json`,
+  `equals`, `regex`, `bleu_score`, etc.); `codeExecutor.localFallback` is ignored
+  and eval code never runs inside worker pods.
 - `networkPolicy.enabled` limits the datastores, gateway, serving and the
   sandbox to this release's pods, lets `networkPolicy.ingressFrom` (or anyone)
   reach the UI, API and collector, and blocks the sandbox from every private,
@@ -1404,7 +1417,7 @@ See [Testing](../../../TESTING.md#helm-gitops-controller-acceptance) to reproduc
 | API answers 400 Bad Request | `config.allowedHosts`: the Host header is not an allowed host |
 | The load balancer marks the API or collector unhealthy (`no healthy upstream`, 502, 503) | its own health checks, which skip the readiness probes: GKE `gatewayApi.gke.healthChecks`, EKS the `alb.ingress.kubernetes.io/healthcheck-*` Service annotations ([Gateway API](#gateway-api-recommended)) |
 | WebSockets drop, or long uploads fail after 15 to 60 s | [Timeouts and WebSockets](#timeouts-and-websockets) |
-| Code evals, including built-in function evals such as `is_json`, fail with "Code executor unavailable: the code-executor service could not be reached" | The workers cannot reach a code sandbox. With the defaults (`codeExecutor.enabled=false`, `codeExecutor.localFallback=false`) there is none, so every code eval is refused. Set `codeExecutor.enabled=true` (a privileged pod, see [Security](#security)); where the namespace refuses privileged pods and everyone who can create evals is trusted, set `codeExecutor.localFallback=true` instead. With the sandbox on, check `kubectl get pods` and the `code-executor` pod's logs |
+| Code evals, including built-in function evals such as `is_json`, fail with "Code executor unavailable: the code-executor service could not be reached" | The workers cannot reach `code-executor`. With `codeExecutor.enabled=false` (the default) there is none and every code eval fails closed (`codeExecutor.localFallback` is ignored and never falls back to worker pods). Set `codeExecutor.enabled=true` (non-privileged; prepare node seccomp/AppArmor profiles or set `codeExecutor.confinement=relaxed`, see [Security](#security) and [Upgrading](#upgrading)), then check `kubectl get pods` and the `code-executor` pod's logs |
 | The first-run setup screen marks a service down | `kubectl get pods`, then that service's logs |
 | Filters and widgets suggest no attributes, fi-collector logs `observed catalog replay failed` | the observed-attribute index and its `observed_catalog_writer` user (created by the bootstrap job unless `bootstrap.propertyCatalog=false`) |
 

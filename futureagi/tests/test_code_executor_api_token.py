@@ -45,13 +45,6 @@ def load_executor(monkeypatch, *, token=None, token_file=None):
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
     module._prepare_network = lambda: None
-    module.threading = types.SimpleNamespace(
-        Thread=lambda *a, **k: types.SimpleNamespace(start=lambda: None)
-    )
-    module._read_self_test = lambda: {
-        "failure": None,
-        "finished_at": module.time.monotonic(),
-    }
     return module
 
 

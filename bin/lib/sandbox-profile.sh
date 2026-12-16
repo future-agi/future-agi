@@ -26,6 +26,7 @@
 
 # Relative to the repo root: bin/install has already cd'd there.
 SANDBOX_PROFILE_FILE=deploy/apparmor/fa-code-executor
+SANDBOX_PROFILE_FILE_ABI3=deploy/apparmor/fa-code-executor-abi3
 # The checksums a release ships for deploy/apparmor; required in a git checkout
 # too.
 SANDBOX_PROFILE_SUMS=deploy/apparmor/SHA256SUMS
@@ -44,12 +45,29 @@ sandbox_profile_command() {
   printf '%s\n' "sudo bash bin/lib/sandbox-profile.sh"
 }
 
+# Picks deploy/apparmor/fa-code-executor-abi3 when apparmor_parser is 3.x
+# (or older), and deploy/apparmor/fa-code-executor on 4.x+.
+sandbox_profile_source_for_parser() { # [PARSER]
+  local parser="${1:-}" version major
+  if [[ -n "$parser" ]]; then
+    version="$("$parser" --version 2>/dev/null || true)"
+    if [[ "$version" =~ ([0-9]+)\.[0-9]+ ]]; then
+      major="${BASH_REMATCH[1]}"
+      if (( major < 4 )); then
+        printf '%s\n' "$SANDBOX_PROFILE_FILE_ABI3"
+        return 0
+      fi
+    fi
+  fi
+  printf '%s\n' "$SANDBOX_PROFILE_FILE"
+}
+
 # The privileged commands the step runs, in order, each as typed by hand.
-sandbox_profile_steps() {
-  local target
+sandbox_profile_steps() { # [SOURCE_FILE]
+  local source_file="${1:-$SANDBOX_PROFILE_FILE}" target
   target="$(sandbox_profile_target)"
   printf '%s\n' \
-    "install -m0644 -o root -g root /dev/stdin $target.dpkg-new < $SANDBOX_PROFILE_FILE" \
+    "install -m0644 -o root -g root /dev/stdin $target.dpkg-new < $source_file" \
     "mv -f $target.dpkg-new $target" \
     "apparmor_parser -r -W $target"
 }
@@ -154,8 +172,8 @@ sandbox_profile_verify_file() { # FILE SUMS
   return 1
 }
 
-sandbox_profile_verify_source() {
-  sandbox_profile_verify_file "$SANDBOX_PROFILE_FILE" "$SANDBOX_PROFILE_SUMS"
+sandbox_profile_verify_source() { # [SOURCE_FILE]
+  sandbox_profile_verify_file "${1:-$SANDBOX_PROFILE_FILE}" "$SANDBOX_PROFILE_SUMS"
 }
 
 sandbox_profile_verify_seccomp() {
@@ -304,11 +322,11 @@ sandbox_profile_recreate_executor() {
 # followed a link swapped in after the check has another inode than the path's
 # lstat (the link's own, or the file renamed back over it), so it is refused
 # before anything reads it as root.
-sandbox_profile_opened_is_source() {
-  local opened named
+sandbox_profile_opened_is_source() { # [SOURCE_FILE]
+  local source_file="${1:-$SANDBOX_PROFILE_FILE}" opened named
   [[ -f /dev/stdin ]] || return 1
   opened="$(stat -L -c '%d:%i' /dev/stdin 2>/dev/null || true)"
-  named="$(stat -c '%d:%i:%F' -- "$SANDBOX_PROFILE_FILE" 2>/dev/null || true)"
+  named="$(stat -c '%d:%i:%F' -- "$source_file" 2>/dev/null || true)"
   [[ -n "$opened" && "$named" == "${opened}:regular file" ]]
 }
 
@@ -367,7 +385,7 @@ sandbox_profile_end_staging() {
 # terminal and the install is interactive (no -y). Otherwise sudo -n, and on
 # failure the step prints the command to run by hand and carries on.
 install_sandbox_profile() { # SKIP NON_INTERACTIVE
-  local skip="${1:-0}" non_interactive="${2:-0}" kernel enabled_file enabled profile parser uid
+  local skip="${1:-0}" non_interactive="${2:-0}" kernel enabled_file enabled profile parser source_file uid
   local command target staged verified seccomp_verified reference installed rc=0 runner="" step
   local opened="" removed=""
   local -a sudo_cmd=()
@@ -411,18 +429,20 @@ install_sandbox_profile() { # SKIP NON_INTERACTIVE
       ;;
   esac
 
-  if [[ ! -e "$SANDBOX_PROFILE_FILE" && ! -L "$SANDBOX_PROFILE_FILE" ]]; then
-    warn "${SANDBOX_PROFILE_FILE} is missing from this checkout, so the code sandbox security profile cannot be loaded; code evaluations will not run until it is."
+  parser="$(sandbox_profile_parser)"
+  source_file="$(sandbox_profile_source_for_parser "$parser")"
+
+  if [[ ! -e "$source_file" && ! -L "$source_file" ]]; then
+    warn "${source_file} is missing from this checkout, so the code sandbox security profile cannot be loaded; code evaluations will not run until it is."
     return 0
   fi
 
-  parser="$(sandbox_profile_parser)"
   if [[ -z "$parser" ]]; then
     warn "AppArmor is enabled but apparmor_parser is not installed, so the code sandbox security profile cannot be loaded. Install the apparmor package, then run: ${command} (or re-run ./bin/install)"
     return 0
   fi
 
-  if ! verified="$(sandbox_profile_verify_source)"; then
+  if ! verified="$(sandbox_profile_verify_source "$source_file")"; then
     warn "Not loading the code sandbox security profile: ${verified}. Code evaluations will not run until it is loaded: ${command} (or re-run ./bin/install)"
     return 0
   fi
@@ -479,13 +499,13 @@ install_sandbox_profile() { # SKIP NON_INTERACTIVE
     fi
   fi
   if [[ "$runner" == root ]]; then
-    say "  Running: install -m0644 -o root -g root /dev/stdin ${staged} < ${SANDBOX_PROFILE_FILE}"
+    say "  Running: install -m0644 -o root -g root /dev/stdin ${staged} < ${source_file}"
   else
-    say "  Running: sudo install -m0644 -o root -g root /dev/stdin ${staged} < ${SANDBOX_PROFILE_FILE}"
+    say "  Running: sudo install -m0644 -o root -g root /dev/stdin ${staged} < ${source_file}"
   fi
   opened=""
   sandbox_profile_begin_staging "$staged" ${sudo_cmd[@]+"${sudo_cmd[@]}"}
-  if [[ ! -f "$SANDBOX_PROFILE_FILE" || -L "$SANDBOX_PROFILE_FILE" || -p "$SANDBOX_PROFILE_FILE" ]]; then
+  if [[ ! -f "$source_file" || -L "$source_file" || -p "$source_file" ]]; then
     opened=0
     rc=1
   elif command -v python3 >/dev/null 2>&1; then
@@ -514,7 +534,7 @@ try:
 except OSError:
     sys.exit(66)
 os.execvp(cmd[0], cmd)
-' "$SANDBOX_PROFILE_FILE" ${sudo_cmd[@]+"${sudo_cmd[@]}"} install -m0644 -o root -g root /dev/stdin "$staged"; then
+' "$source_file" ${sudo_cmd[@]+"${sudo_cmd[@]}"} install -m0644 -o root -g root /dev/stdin "$staged"; then
       rc=0
     else
       rc=$?
@@ -532,11 +552,11 @@ os.execvp(cmd[0], cmd)
       else
         opened=0
       fi
-    } < "$SANDBOX_PROFILE_FILE"; then rc=0; else rc=$?; fi
+    } < "$source_file"; then rc=0; else rc=$?; fi
   fi
   if [[ "$opened" != 1 ]]; then
     sandbox_profile_end_staging
-    warn "Not loading the code sandbox security profile: ${SANDBOX_PROFILE_FILE} is no longer the regular file that was checked (it was replaced or linked elsewhere after its check, or cannot be opened), so nothing was installed. Code evaluations will not run until it is loaded: ${command} (or re-run ./bin/install)"
+    warn "Not loading the code sandbox security profile: ${source_file} is no longer the regular file that was checked (it was replaced or linked elsewhere after its check, or cannot be opened), so nothing was installed. Code evaluations will not run until it is loaded: ${command} (or re-run ./bin/install)"
     return 0
   fi
   if (( rc != 0 )) && [[ -e "$staged" || -L "$staged" ]]; then
@@ -553,14 +573,14 @@ os.execvp(cmd[0], cmd)
     fi
     if [[ "$installed" != "$reference" ]]; then
       if removed="$(sandbox_profile_remove_staged "$staged" ${sudo_cmd[@]+"${sudo_cmd[@]}"})"; then
-        warn "The installed copy ${staged} does not match ${SANDBOX_PROFILE_FILE} as checked (sha256 ${reference}), so it was removed and nothing was loaded; ${target} is as it was. Code evaluations will not run until it is loaded: ${command} (or re-run ./bin/install)"
+        warn "The installed copy ${staged} does not match ${source_file} as checked (sha256 ${reference}), so it was removed and nothing was loaded; ${target} is as it was. Code evaluations will not run until it is loaded: ${command} (or re-run ./bin/install)"
       else
-        warn "The installed copy ${staged} does not match ${SANDBOX_PROFILE_FILE} as checked (sha256 ${reference}), and could not remove ${staged}: ${removed}. Nothing was loaded; ${target} is as it was. Remove it by hand: sudo rm -f -- ${staged}. Code evaluations will not run until it is loaded: ${command} (or re-run ./bin/install)"
+        warn "The installed copy ${staged} does not match ${source_file} as checked (sha256 ${reference}), and could not remove ${staged}: ${removed}. Nothing was loaded; ${target} is as it was. Remove it by hand: sudo rm -f -- ${staged}. Code evaluations will not run until it is loaded: ${command} (or re-run ./bin/install)"
       fi
       sandbox_profile_end_staging
       return 0
     fi
-    say "  ${staged} matches ${SANDBOX_PROFILE_FILE} (sha256 ${installed})"
+    say "  ${staged} matches ${source_file} (sha256 ${installed})"
     if [[ "$runner" == root ]]; then
       say "  Running: mv -f ${staged} ${target}"
       if mv -f -- "$staged" "$target"; then rc=0; else rc=$?; fi
@@ -593,7 +613,7 @@ os.execvp(cmd[0], cmd)
       warn "  sudo could not run without a password here (-y, or no terminal). Run by hand, from $(pwd -P):"
       while IFS= read -r step; do
         warn "    sudo ${step}"
-      done < <(sandbox_profile_steps)
+      done < <(sandbox_profile_steps "$source_file")
     fi
     sandbox_profile_report_userns
     return 0

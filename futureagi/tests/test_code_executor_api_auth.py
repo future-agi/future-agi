@@ -7,7 +7,7 @@ What is proven where:
 - The inner filter (egress_guard.restrict_child) is installed for real by the kernel of the
   machine running these tests, in a child process, and is shown to refuse CLONE_NEWUSER,
   unshare, setns and AF_NETLINK sockets.
-- That every nsjail command line (legacy Python, JavaScript, isolated egress, isolated none)
+- That every nsjail command line (Python and JavaScript)
   execs through that filter is proven on the generated argv only: nsjail is not needed.
 - That the eval uid has no TCP path to the executor's port is proven on the generated nftables
   script text and the policy model (allows_destination) only: installing it needs NET_ADMIN.
@@ -79,14 +79,6 @@ BODY = {
     "language": "python",
     "timeout": 5,
 }
-NONE_JAIL = {
-    **BODY,
-    "code": "def main():\n    return 1\n",
-    "network": "none",
-    "require_sandbox": True,
-}
-
-
 class TokenTests(unittest.TestCase):
     def setUp(self):
         self.server = load_server()
@@ -94,7 +86,6 @@ class TokenTests(unittest.TestCase):
         for name in (
             "_execute_python_nsjail",
             "_execute_python_fallback",
-            "_execute_python_isolated",
             "_execute_javascript",
         ):
             patch = mock.patch.object(self.server, name, self.ran)
@@ -105,10 +96,9 @@ class TokenTests(unittest.TestCase):
         return answer(self.server.ExecuteResource(), "on_post", request(body, headers))
 
     def test_no_token_header_is_refused_and_runs_nothing(self):
-        for body in (BODY, NONE_JAIL):
-            resp = self.post({}, body)
-            self.assertEqual(resp.status, "401 Unauthorized")
-            self.assertEqual(resp.media["error_code"], "executor_token_invalid")
+        resp = self.post({}, BODY)
+        self.assertEqual(resp.status, "401 Unauthorized")
+        self.assertEqual(resp.media["error_code"], "executor_token_invalid")
         self.ran.assert_not_called()
 
     def test_a_wrong_token_is_refused_and_runs_nothing(self):
@@ -121,7 +111,7 @@ class TokenTests(unittest.TestCase):
             "Bearer ",
             "Bearer é",
         ):
-            resp = self.post({"Authorization": value}, NONE_JAIL)
+            resp = self.post({"Authorization": value}, BODY)
             self.assertEqual(resp.status, "401 Unauthorized", value)
         self.ran.assert_not_called()
 
@@ -175,11 +165,9 @@ class MissingTokenTests(unittest.TestCase):
     def check_refuses_execution(self, server):
         ran = mock.Mock(side_effect=AssertionError("ran"))
         with (
-            mock.patch.object(server, "_execute_python_isolated", ran),
             mock.patch.object(server, "_execute_python_nsjail", ran),
             mock.patch.object(server, "_execute_python_fallback", ran),
             mock.patch.object(server, "_prepare_network", return_value=None),
-            mock.patch.object(server.threading, "Thread"),
         ):
             for headers in (
                 {},
@@ -190,14 +178,14 @@ class MissingTokenTests(unittest.TestCase):
                     (server.ExecuteResource(), "on_post"),
                     (server.ReadyResource(), "on_get"),
                 ):
-                    resp = answer(resource, method, request(NONE_JAIL, headers))
+                    resp = answer(resource, method, request(BODY, headers))
                     self.assertEqual(resp.status, "503 Service Unavailable", method)
                     error_key = "error_code" if method == "on_post" else "status"
                     self.assertEqual(
                         resp.media[error_key], "executor_token_unconfigured"
                     )
             health_resp = answer(
-                server.HealthResource(), "on_get", request(NONE_JAIL, {})
+                server.HealthResource(), "on_get", request(BODY, {})
             )
             self.assertEqual(health_resp.status, "200 OK")
             self.assertFalse(health_resp.media["token_configured"])
@@ -315,11 +303,6 @@ class EveryJailIsFilteredTests(unittest.TestCase):
             )
         )
 
-    def test_isolated_egress_jail(self):
-        self.assert_filtered(self.jail_command({**NONE_JAIL, "network": "egress"}))
-
-    def test_isolated_none_jail(self):
-        self.assert_filtered(self.jail_command(NONE_JAIL))
 
 
 CLONE_NEWUSER = 0x10000000

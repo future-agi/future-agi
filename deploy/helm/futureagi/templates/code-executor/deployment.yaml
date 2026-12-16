@@ -75,7 +75,10 @@ spec:
             {{- toYaml $e.resources | nindent 12 }}
           # File capabilities enable only the fixed init launcher. It sets
           # no_new_privs and drops ALL capabilities before execing the server.
-          # nsjail creates its mount isolation inside an unprivileged user namespace.
+          # nsjail creates its mount isolation inside an unprivileged user
+          # namespace; by default each run uses an isolated empty network
+          # namespace (CODE_EXECUTOR_ALLOW_NETWORK=false) so user code cannot
+          # reach the pod network, DB proxies, or cloud metadata.
           securityContext:
             privileged: false
             runAsNonRoot: true
