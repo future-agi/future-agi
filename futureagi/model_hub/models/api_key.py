@@ -1,5 +1,6 @@
 import base64
 import uuid
+from typing import Any
 
 from django.core.exceptions import ValidationError
 from django.db import models
@@ -48,6 +49,16 @@ def mask_key(key):
     else:
         # For other types, return as-is
         return key
+
+
+# Server-written model discovery keys kept in ``ApiKey.config_json`` next to
+# any JSON credentials. They are never credentials: ``actual_json``
+# leaves them out, and only ``record_discovered_models`` writes them.
+DISCOVERED_MODELS_KEY = "models_list"
+MODELS_CATALOG_AUTHORITATIVE_KEY = "models_catalog_authoritative"
+DISCOVERY_CONFIG_KEYS = frozenset(
+    {DISCOVERED_MODELS_KEY, MODELS_CATALOG_AUTHORITATIVE_KEY}
+)
 
 
 class ApiKey(BaseModel):
@@ -131,7 +142,36 @@ class ApiKey(BaseModel):
 
     @property
     def actual_json(self):
-        return self._actual_json
+        """The saved JSON credentials, without the server-written model
+        discovery keys (``DISCOVERY_CONFIG_KEYS``), which are not credentials."""
+        # decrypt_json can hand back a non-dict for a malformed row.
+        cfg: Any = self._actual_json
+        if not isinstance(cfg, dict):
+            return cfg
+        return {k: v for k, v in cfg.items() if k not in DISCOVERY_CONFIG_KEYS}
+
+    @property
+    def discovered_models(self):
+        """``(model_ids, authoritative)`` the server last discovered with this key."""
+        cfg = self._actual_json if isinstance(self._actual_json, dict) else {}
+        models_list = cfg.get(DISCOVERED_MODELS_KEY)
+        if not isinstance(models_list, list):
+            return [], False
+        return models_list, bool(cfg.get(MODELS_CATALOG_AUTHORITATIVE_KEY, False))
+
+    def record_discovered_models(self, model_ids, authoritative=True):
+        """Store a successful, non-empty provider listing as this key's
+        authoritative catalog. Written with a single-column update so the key
+        itself, its scope and its auth state are left as they are."""
+        merged = {
+            **(self._actual_json if isinstance(self._actual_json, dict) else {}),
+            DISCOVERED_MODELS_KEY: list(model_ids),
+            MODELS_CATALOG_AUTHORITATIVE_KEY: bool(authoritative),
+        }
+        encrypted = self.encrypt_json(merged)
+        type(self)._base_manager.filter(pk=self.pk).update(config_json=encrypted)
+        self.config_json = encrypted
+        self._actual_json = merged
 
     @property
     def masked_actual_key(self):

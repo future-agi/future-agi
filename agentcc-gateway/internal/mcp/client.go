@@ -1448,3 +1448,11 @@ func progressTokenJSON(s string) json.RawMessage {
 	}
 	return mustJSON(s)
 }
+
+// LogSecrets returns the credentials configured on this MCP client for log redaction.
+func (c *Client) LogSecrets() []string {
+	if c == nil {
+		return nil
+	}
+	return c.cfg.Auth.Secrets()
+}
