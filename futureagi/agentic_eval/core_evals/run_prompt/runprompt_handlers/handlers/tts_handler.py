@@ -165,11 +165,17 @@ class TTSHandler(BaseModelHandler):
             if "Messages are required" in str(e):
                 self.logger.warning(f"TTS sync execution failed: {str(e)}")
             else:
-                self.logger.exception(f"TTS sync execution failed: {str(e)}")
+                self.logger.error(
+                    "TTS sync execution failed",
+                    error_type=type(e).__name__,
+                    status_code=getattr(e, "status_code", None)
+                    or getattr(getattr(e, "response", None), "status_code", None),
+                )
             return self._build_handler_response(
                 response=None,
                 start_time=start_time,
                 failure=str(e),
+                error=e,
             )
 
     async def execute_async(self, streaming: bool = False) -> HandlerResponse:
@@ -201,9 +207,15 @@ class TTSHandler(BaseModelHandler):
             if "Messages are required" in str(e):
                 self.logger.warning(f"TTS async execution failed: {str(e)}")
             else:
-                self.logger.exception(f"TTS async execution failed: {str(e)}")
+                self.logger.error(
+                    "TTS async execution failed",
+                    error_type=type(e).__name__,
+                    status_code=getattr(e, "status_code", None)
+                    or getattr(getattr(e, "response", None), "status_code", None),
+                )
             return self._build_handler_response(
                 response=None,
                 start_time=start_time,
                 failure=str(e),
+                error=e,
             )
