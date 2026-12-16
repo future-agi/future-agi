@@ -17,8 +17,8 @@ from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
-from django.utils.encoding import force_bytes, force_str
-from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
+from django.utils.encoding import force_str
+from django.utils.http import urlsafe_base64_decode
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes
@@ -1486,7 +1486,7 @@ def change_password(request):
 
             if (
                 not user.is_active
-                or _signs_in_with_sso(user)
+                or signs_in_with_sso(user)
                 or not user.has_usable_password()
             ):
                 return _gm.forbidden_response(
