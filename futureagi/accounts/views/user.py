@@ -60,6 +60,7 @@ from accounts.services.auth_security_rate import (
 from accounts.services.simulate_access import restrict_simulate_to_environments
 from accounts.services.token_service import (
     CredentialStateChanged,
+    invalidate_password_reset_tokens,
     issue_tokens,
     lock_current_user,
 )
@@ -350,6 +351,8 @@ class CustomTokenObtainPairView(TokenObtainPairView):
             reserved_for = None
             if tokens.get("requires_two_factor"):
                 return Response(tokens, status=status.HTTP_200_OK)
+
+            invalidate_password_reset_tokens(user)
 
             _first_active_membership = _select_login_membership(user)
 

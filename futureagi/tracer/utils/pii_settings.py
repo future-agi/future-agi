@@ -44,6 +44,9 @@ _TRACE_TYPES = tuple(choice for choice, _label in PROJECT_TYPES)
 # A batch without a workspace is stored in the organization's default workspace.
 _DEFAULT_WORKSPACE = "default"
 _NULL_WORKSPACE_KEY = "null"
+# The workspace fields that decide which workspace is the active default one.
+_WORKSPACE_FLAGS = frozenset({"is_default", "is_active"})
+_INVALIDATION_CHUNK = 1000  # cache keys per delete_many call
 
 
 class _NullWorkspace(Enum):
@@ -179,18 +182,11 @@ def get_pii_settings_for_projects(
     return settings
 
 
-def invalidate_pii_cache(
+def _name_cache_keys(
     org_id: str,
     project_name: str,
     workspace_id: UUID | str | None = None,
-) -> None:
-    """Invalidate cached PII settings for every project with this name.
-
-    Clears the name's entry in *workspace_id*, the default-workspace entry, which
-    batches sent without a workspace use, and the entry for projects without a
-    workspace, which also reads the default workspace, along with the per-type
-    and name-only entries older workers use.
-    """
+) -> list[str]:
     workspaces = [_DEFAULT_WORKSPACE]
     if workspace_id:
         workspaces.append(str(workspace_id))
@@ -204,7 +200,78 @@ def invalidate_pii_cache(
         keys.append(_cache_key(org_id, workspace, project_name))
         for trace_type in _TRACE_TYPES:
             keys.append(_typed_cache_key(org_id, workspace, trace_type, project_name))
-    cache.delete_many(keys)
+    return keys
+
+
+def invalidate_pii_cache(
+    org_id: str,
+    project_name: str,
+    workspace_id: UUID | str | None = None,
+) -> None:
+    """Invalidate cached PII settings for every project with this name.
+
+    Clears the name's entry in *workspace_id*, the default-workspace entry, which
+    batches sent without a workspace use, and the entry for projects without a
+    workspace, which also reads the default workspace, along with the per-type
+    and name-only entries older workers use.
+    """
+    cache.delete_many(_name_cache_keys(org_id, project_name, workspace_id))
+
+
+def invalidate_pii_cache_for_workspace(workspace_id: UUID | str) -> None:
+    """Invalidate the entries that read the default workspace, for each name in it.
+
+    Batches without a workspace and projects without one read the organization's
+    active default workspace, so a workspace that becomes, or stops being, the
+    default or active one changes their setting. Only a name with a live project
+    in that workspace can change, so those names are the ones cleared, each under
+    its project's organization (the one ``_lookup`` filters on).
+    """
+    # Deleting the names' keys keeps the key format, so older workers and
+    # ``invalidate_pii_cache`` still see the same entries. One query, bounded by
+    # the projects in the workspace; deletes go out in chunks.
+    identities = (
+        Project.with_simulation.filter(workspace_id=workspace_id, deleted=False)
+        .order_by()
+        .values_list("organization_id", "name")
+        .distinct()
+    )
+    keys: list[str] = []
+    for org_id, project_name in identities:
+        keys.extend(_name_cache_keys(str(org_id), project_name))
+        if len(keys) >= _INVALIDATION_CHUNK:
+            cache.delete_many(keys)
+            keys = []
+    if keys:
+        cache.delete_many(keys)
+
+
+def invalidate_pii_cache_on_workspace_save(
+    sender, instance, created, raw=False, update_fields=None, **kwargs
+) -> None:
+    """``post_save`` receiver for ``Workspace``: clear its names' entries on commit.
+
+    The previous flags are not known here, so any save that may have changed
+    ``is_default`` or ``is_active`` clears them; clearing too much only costs a
+    re-read, while a missed clear could serve "not redacted" for up to
+    ``_OFF_CACHE_TTL`` after a workspace whose names are redacted became the
+    default one.
+    """
+    # A new workspace holds no projects, so no setting can change yet; a fixture
+    # load is not a live write.
+    if created or raw:
+        return
+    if update_fields is not None and not _WORKSPACE_FLAGS & set(update_fields):
+        return
+    workspace_id = instance.pk
+
+    def invalidate() -> None:
+        try:
+            invalidate_pii_cache_for_workspace(workspace_id)
+        except Exception:  # noqa: BLE001 - cache deletes are best effort
+            logger.warning("pii_cache_invalidation_failed")
+
+    transaction.on_commit(invalidate)
 
 
 def invalidate_pii_cache_on_commit(

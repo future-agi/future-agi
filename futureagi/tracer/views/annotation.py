@@ -3,7 +3,7 @@ import json
 import structlog
 from django.contrib.auth import get_user_model
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import F, Q
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.decorators import action
@@ -33,7 +33,7 @@ from tfc.utils.base_viewset import (
 from tfc.utils.general_methods import GeneralMethods
 from tracer.models.observation_span import ObservationSpan
 from tracer.models.project import Project
-from tracer.models.span_notes import SpanNotes
+from tracer.models.span_notes import SpanNotes, span_notes_readable_in
 from tracer.serializers.annotation import (
     BulkAnnotationRequestSerializer,
     BulkAnnotationResponseSerializer,
@@ -365,6 +365,8 @@ class TraceAnnotationView(ModelViewSet):
 
         queryset = Score.objects.filter(
             _project_workspace_scope_q(request, "observation_span__project__"),
+            Q(tracer_project_id__isnull=True)
+            | Q(tracer_project_id=F("observation_span__project_id")),
             **query_params,
         )
 
@@ -460,6 +462,7 @@ class TraceAnnotationView(ModelViewSet):
         notes = (
             SpanNotes.objects.filter(
                 _project_workspace_scope_q(request, "span__project__"),
+                span_notes_readable_in(_get_request_organization(request)),
                 span_id=observation_span_id,
             )
             .select_related("created_by_user")
@@ -634,6 +637,8 @@ class BulkAnnotationView(APIView):
             # A score on another queue's item belongs to that queue's review.
             existing_duplicates = Score.objects.filter(
                 _project_workspace_scope_q(request, "observation_span__project__"),
+                Q(tracer_project_id__isnull=True)
+                | Q(tracer_project_id=F("observation_span__project_id")),
                 tuple_filter,
                 Q(queue_item__isnull=True) | Q(queue_item__queue__is_default=True),
                 annotator_id=current_user_id,
@@ -660,6 +665,7 @@ class BulkAnnotationView(APIView):
         if note_keys:
             existing_notes = SpanNotes.objects.filter(
                 _project_workspace_scope_q(request, "span__project__"),
+                span_notes_readable_in(organization),
                 span_id__in=[k[0] for k in note_keys],
                 created_by_annotator=current_user_id,
                 notes__in=[k[2] for k in note_keys],
