@@ -73,7 +73,7 @@ const failureEvents = () =>
 const fillAndSubmit = async (user, email) => {
   render(<JwtRegisterView />);
   await user.type(screen.getByLabelText("Full name"), NAME);
-  await user.type(screen.getByLabelText("Work email"), email);
+  await user.type(screen.getByLabelText("Email address"), email);
   const continueButton = screen.getByRole("button", { name: "Create account" });
   await user.click(continueButton);
   return continueButton;
@@ -155,27 +155,24 @@ describe("email sign-up feedback", () => {
     expectNoPersonalData();
   });
 
-  it("explains a personal address next to the field without calling the server", async () => {
+  it("sends a personal address to the server instead of blocking it in the browser", async () => {
     const user = userEvent.setup();
+    mocks.register.mockRejectedValueOnce({
+      statusCode: 500,
+      error: "Synthetic server failure",
+    });
 
     await fillAndSubmit(user, PERSONAL_EMAIL);
 
+    await waitFor(() => expect(mocks.register).toHaveBeenCalledTimes(1));
+    expect(mocks.getRecaptchaToken).toHaveBeenCalled();
     expect(
-      await screen.findByText("Please sign up with your work email address"),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText(/Personal addresses such as Gmail or Outlook/),
-    ).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Contact us" })).toHaveAttribute(
-      "href",
-      "https://futureagi.com/contact-us",
-    );
-    expect(mocks.getRecaptchaToken).not.toHaveBeenCalled();
-    expect(mocks.register).not.toHaveBeenCalled();
-    expect(failureEvents()).toEqual([
-      [Events.signupSubmitFailed, { reason: "work_email_required" }],
+      screen.queryByText(/Personal addresses such as Gmail or Outlook/),
+    ).not.toBeInTheDocument();
+    expect(failureEvents()).not.toContainEqual([
+      Events.signupSubmitFailed,
+      { reason: "work_email_required" },
     ]);
-    expectNoPersonalData();
   });
 
   it("treats the server's work-email refusal the same way", async () => {
