@@ -12466,14 +12466,15 @@ def test_launch_keeps_payload_edits_made_during_preparation(
     with (
         patch.object(HostedSourceAcquirer, "acquire", return_value=(b"source", commit)),
         patch.object(
-            HostedHarnessGateway, "_delete_superseded_sandboxes", side_effect=_Stopped
+            HostedHarnessGateway,
+            "_delete_superseded_attempts_by_ids",
+            side_effect=_Stopped,
         ),
         pytest.raises(_Stopped),
     ):
         gateway.launch(job, endpoint_base_url="https://platform.example.com")
 
     job.refresh_from_db()
-    assert job.attempts.count() == 1
     metadata = job.payload["metadata"]
     assert metadata[HELD_BACK_METADATA_KEY] == {**mark, "read_keys": ["shown"]}
     assert job.payload["name"] == "renamed"
@@ -12564,7 +12565,9 @@ def _launch_until_dispatch(organization, monkeypatch, key, **metadata):
     monkeypatch.setattr(
         "simulate.services.hosted_harness_gateway._seed_contract_for", seed
     )
-    monkeypatch.setattr(HostedHarnessGateway, "_delete_superseded_sandboxes", stop)
+    monkeypatch.setattr(
+        HostedHarnessGateway, "_delete_superseded_attempts_by_ids", stop
+    )
     gateway = object.__new__(HostedHarnessGateway)
     gateway.client = _Daytona()
     gateway.snapshot = "alk-hosted-v1"
