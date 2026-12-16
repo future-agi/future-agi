@@ -4816,21 +4816,20 @@ def provider_agent(
         agent_definition_id=OuterRef("pk"),
         agent_payload__definition_owner=CONNECTED_OWNER,
     )
-    return (
-        AgentDefinition.no_workspace_objects.filter(
-            number,
-            identity,
-            workspace_scope_q(workspace, organization_id),
-            organization_id=organization_id,
-            provider__in=_SHARED_PROVIDER_COLUMNS[provider],
-            agent_type=agent_type,
-            deleted=False,
-            id__in=owned,
-        )
-        .alias(_connected=Exists(connected))
-        .order_by("-_connected", "created_at")
-        .first()
-    )
+    found = AgentDefinition.no_workspace_objects.filter(
+        number,
+        identity,
+        workspace_scope_q(workspace, organization_id),
+        organization_id=organization_id,
+        provider__in=_SHARED_PROVIDER_COLUMNS[provider],
+        agent_type=agent_type,
+        deleted=False,
+        id__in=owned,
+    ).alias(_connected=Exists(connected))
+    if owners is not None and CONNECTED_OWNER not in owners:
+        # An agent also connected on the Agents page is a connected one.
+        found = found.filter(_connected=False)
+    return found.order_by("-_connected", "created_at").first()
 
 
 def _shared_definition(
@@ -6176,7 +6175,11 @@ def ensure_environment_agent(
         definition = _shared_definition(
             job, key, environment_only=requested_id is not None
         )
-        if definition is not None and connected_agent(definition.id):
+        if (
+            definition is not None
+            and requested_id is None
+            and connected_agent(definition.id)
+        ):
             return _bind_connected_agent(job, definition, metadata, reused=True)
     if definition is None and requested_id is None:
         bound = _bind_source_agent(

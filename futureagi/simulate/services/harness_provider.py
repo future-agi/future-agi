@@ -530,7 +530,9 @@ def _unowned_named_version_refusal(
 ) -> Any:
     """The refusal of a build naming a version of an agent that was never connected
     on the Agents page and not made by environments: the bind never builds one, so
-    the preflight and the creation say so before anything is checked or held."""
+    the creation refuses it before it is held, and the preflight reports it. A
+    version that can't be read as one of that agent's is refused as unreadable."""
+    from simulate.models import AgentVersion
     from simulate.services.harness_agent_versions import (
         VERSION_UNOWNED,
         connected_agent,
@@ -541,7 +543,11 @@ def _unowned_named_version_refusal(
     from simulate.services.voice_binding import workspace_scope_q
 
     metadata = payload.get("metadata") or {}
-    if not versioning_enabled() or not metadata.get("agent_version_id"):
+    if (
+        not versioning_enabled()
+        or not metadata.get("agent_version_id")
+        or metadata.get("adaptation")
+    ):
         return None
     try:
         definition_id = uuid.UUID(str(metadata.get("agent_definition_id") or ""))
@@ -558,6 +564,14 @@ def _unowned_named_version_refusal(
         or environment_owned(definition_id)
     ):
         return None
+    try:
+        version_id = uuid.UUID(str(metadata.get("agent_version_id")))
+    except ValueError:
+        return _named_version_unreadable(metadata)
+    if not AgentVersion.no_workspace_objects.filter(
+        id=version_id, agent_definition_id=definition_id, deleted=False
+    ).exists():
+        return _named_version_unreadable(metadata)
     return HostedHarnessError(
         "version_not_buildable",
         "This agent version can't be built from here: its agent is not"
@@ -695,6 +709,18 @@ def _unchecked_version_refusal(
             "agent_version_id": str(metadata.get("agent_version_id") or ""),
         },
     )
+
+
+def _unbuilt_version_fix(refusal: Any) -> str:
+    """What the preflight tells the person to do about a version the creation
+    refuses."""
+    from simulate.services.harness_agent_versions import VERSION_UNOWNED
+
+    if refusal.code == "version_not_readable":
+        return "Pick the version again, or another version, then build again"
+    if (refusal.details or {}).get("reason") == VERSION_UNOWNED:
+        return "Connect the agent on the Agents page, then build a version of it"
+    return "Pick a version that has stored settings, then build again"
 
 
 def _named_version_unreadable(metadata: dict[str, Any]) -> Any:
@@ -4902,8 +4928,8 @@ class HostedHarnessProvider:
             None
             if connected_build or replay is not None
             else (
-                _unowned_named_version_refusal(organization.id, workspace, payload)
-                or _unstored_version_refusal(organization.id, workspace, payload)
+                _unstored_version_refusal(organization.id, workspace, payload)
+                or _unowned_named_version_refusal(organization.id, workspace, payload)
                 or _unstored_agent_refusal(organization.id, workspace, payload)
             )
         )
@@ -5438,8 +5464,8 @@ class HostedHarnessProvider:
         # nothing stored to build it from, when no version of an agent is built.
         unstored = (
             (
-                _unowned_named_version_refusal(org_id, workspace, payload)
-                or _unstored_version_refusal(org_id, workspace, payload)
+                _unstored_version_refusal(org_id, workspace, payload)
+                or _unowned_named_version_refusal(org_id, workspace, payload)
                 or _unstored_agent_refusal(org_id, workspace, payload)
             )
             if connected_runtime is None and named is None
@@ -5535,7 +5561,7 @@ class HostedHarnessProvider:
                     "Agent version is checked",
                     "failed",
                     unstored.message,
-                    fix="Pick a version that has stored settings, then build again",
+                    fix=_unbuilt_version_fix(unstored),
                     reason_code=unstored.code,
                 )
             )
