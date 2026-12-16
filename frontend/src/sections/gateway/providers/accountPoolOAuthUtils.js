@@ -137,6 +137,9 @@ export function extractPoolError(
       err?.message ||
       "",
   ).trim();
+  // With no gateway message there is no raw string to hide, so the caller's
+  // fallback is the right copy for its context.
+  if (!raw) return fallback;
   const lowered = raw.toLowerCase();
   const providerPrefix = providerLabel ? `${providerLabel} ` : "This provider ";
 
