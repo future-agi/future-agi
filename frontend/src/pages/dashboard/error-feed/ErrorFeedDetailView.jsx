@@ -212,9 +212,11 @@ export default function ErrorFeedDetailView() {
       navigate(`/dashboard/error-feed/${resolvedId}`, { replace: true });
     }
   }, [id, navigate, resolvedId, shared]);
+  const requestedProjectId = searchParams.get("project_id") || undefined;
   const { data: fetchedDetail, isLoading } = useErrorFeedDetail(id, {
     enabled: !shared && resolvedId === id,
     retry: false,
+    projectId: requestedProjectId,
   });
   const detail = shared ? shared.issue : fetchedDetail;
   // Epoch on this issue: never on a shared page. Each part checks the org has Epoch
