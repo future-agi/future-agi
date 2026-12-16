@@ -641,6 +641,52 @@ def normalize_filter_op(op: str | None) -> str | None:
     return _LEGACY_OP_ALIAS.get(op, op)
 
 
+# The Observe filter panel's "Tag" field picks values from native trace tags
+# but sends a scalar text leaf. Exact selection is array membership.
+_NATIVE_TRACE_TAG_ALIAS_OPS = {
+    "equals": "contains",
+    "in": "contains",
+    "contains": "contains",
+    "not_equals": "not_contains",
+    "not_in": "not_contains",
+    "not_contains": "not_contains",
+}
+
+
+def canonicalize_native_trace_tag_filter(item: Any) -> Any:
+    """Rewrite a native ``tag`` text leaf as the canonical ``tags`` array leaf.
+
+    An explicit SPAN_ATTRIBUTE ``tag`` keeps naming the raw attribute. Values
+    are not validated here; the ``tags`` compiler rejects empty selections.
+    """
+
+    if not isinstance(item, dict):
+        return item
+    column_key = "column_id" if "column_id" in item else "columnId"
+    config_key = "filter_config" if "filter_config" in item else "filterConfig"
+    config = item.get(config_key)
+    if item.get(column_key) != "tag" or not isinstance(config, dict):
+        return item
+    col_type = str(config.get("col_type") or config.get("colType") or "").upper()
+    if col_type not in {"", "NORMAL", "SYSTEM_METRIC"}:
+        return item
+
+    op_key = "filterOp" if "filterOp" in config else "filter_op"
+    value_key = "filterValue" if "filterValue" in config else "filter_value"
+    type_key = "filterType" if "filterType" in config else "filter_type"
+    operation = normalize_filter_op(config.get(op_key))
+    canonical = {**config, type_key: "array"}
+    canonical[op_key] = _NATIVE_TRACE_TAG_ALIAS_OPS.get(operation, operation)
+    if canonical[op_key] in {"contains", "not_contains"}:
+        value = config.get(value_key)
+        if value is None:
+            value = []
+        elif not isinstance(value, list):
+            value = [value]
+        canonical[value_key] = value
+    return {**item, column_key: "tags", config_key: canonical}
+
+
 def _unsupported_filter_shape(message: str) -> ValueError:
     """Build the shared bad-filter error that public readers map to HTTP 400.
 
@@ -2863,6 +2909,7 @@ class ClickHouseFilterBuilder:
         for f in filters:
             if is_skill_filter(f):
                 continue
+            f = canonicalize_native_trace_tag_filter(f)
             col_id = f.get("column_id") or f.get("columnId")
             config = f.get("filter_config") or f.get("filterConfig") or {}
             col_type = config.get("col_type") or config.get("colType") or self.NORMAL
