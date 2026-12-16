@@ -175,14 +175,18 @@ export function subjectHint(row) {
 
 export const GROUP = Object.freeze({
   MOVED: "moved",
+  NO_EFFECT: "no_effect",
   UNEXPLAINED: "unexplained",
   NOISE: "noise",
   UNFINISHED: "unfinished",
   HISTORY: "history",
 });
 
+// The changes in "No effect found" were checked against a number that
+// moved and ruled out; those in "Not explained" no explanation names yet.
 export const GROUP_ORDER = [
   GROUP.MOVED,
+  GROUP.NO_EFFECT,
   GROUP.UNEXPLAINED,
   GROUP.NOISE,
   GROUP.UNFINISHED,
@@ -191,6 +195,7 @@ export const GROUP_ORDER = [
 
 export const GROUP_TITLE = {
   [GROUP.MOVED]: "Moved your numbers",
+  [GROUP.NO_EFFECT]: "No effect found",
   [GROUP.UNEXPLAINED]: "Not explained",
   [GROUP.NOISE]: "Normal ups and downs",
   [GROUP.UNFINISHED]: "In progress or failed",

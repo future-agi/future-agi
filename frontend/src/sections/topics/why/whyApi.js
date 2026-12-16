@@ -6,6 +6,7 @@ import {
   PROPERTY_CATALOG_LEGACY_PAGE_SIZE,
 } from "src/config/runtime_limits";
 import { errorStatus } from "src/sections/projects/requestErrors";
+import { paths } from "src/routes/paths";
 const WHY_SEED_SOURCE = "Change explanation";
 
 // The saved change explanation the explainer page shows, and the pure
@@ -2798,25 +2799,67 @@ export function versionSplit(result) {
   };
 }
 
-/** The scope in words: "Whole project · Nov 18 – Dec 1". */
+/**
+ * The live topic an explanation is about, as Ask's hand-over takes one:
+ * `{ lens, topicId, name }`, or null for any other number and for a report
+ * sample's topic, which lives in its report run rather than in Topics.
+ */
+export function explainedTopic(explanation) {
+  const metric = explanation?.request?.metric ?? explanation?.metric;
+  if (metric?.type !== "topic_measure" || isText(metric.run_id)) return null;
+  if (!isText(metric.topic_id) || !isText(metric.lens)) return null;
+  return {
+    lens: metric.lens,
+    topicId: metric.topic_id,
+    name: isText(metric.name) ? metric.name.trim() : "",
+  };
+}
+
+/**
+ * The scope in words: "Whole project · Nov 18 – Dec 1", or the topic's
+ * name in its place for a topic ("Refund status · Nov 18 – Dec 1").
+ */
 export function scopeText(explanation) {
-  return ["Whole project", windowLabel(explanation?.request)]
+  const topic = explainedTopic(explanation);
+  return [
+    topic ? topic.name || "This topic" : "Whole project",
+    windowLabel(explanation?.request),
+  ]
     .filter(Boolean)
     .join(" · ");
 }
 
+// The banner Ask shows over a question handed over from an explanation:
+// where it came from, and the way back to it. Null without the ids that
+// make the link.
+function explanationBack(explanation) {
+  const id = explanation?.id;
+  const key = id === undefined || id === null ? "" : String(id);
+  const projectId = explanation?.project_id;
+  if (!isText(key) || !isText(projectId)) return null;
+  return {
+    label: "Back",
+    href: paths.dashboard.insightsHub.why(projectId, key),
+    from: `From the explanation: ${shortQuestionOf(explanation)}`,
+  };
+}
+
 // The seed both hand-offs share: the explanation's scope (the whole
-// project, its window as a custom range), the windows it compares, the
-// split by version, and the page's question without its levels and id, so
-// the page it opens can name the explanation and go back to it.
-function scopeSeed(explanation) {
+// project or its topic, its window as a custom range), the windows it
+// compares, the split by version, the page's question without its levels
+// and id, so the page it opens can name the explanation, and the way back
+// to it. A topic's units are Topics' own (`unit`, sessions unless said).
+function scopeSeed(explanation, { unit = "sessions" } = {}) {
   const windows = changeWindows(explanation);
   const scope = explanation?.request?.scope;
   const id = explanation?.id;
+  const topic = explainedTopic(explanation);
+  const back = explanationBack(explanation);
   return {
-    unit: "traces",
+    unit: topic ? unit : "traces",
     filters: Array.isArray(scope?.filters) ? scope.filters : [],
     ...(windows ? { dateOption: "Custom", window: windows.window } : {}),
+    ...(topic ? { topic } : {}),
     label: scopeText(explanation),
     source: WHY_SEED_SOURCE,
     title: shortQuestionOf(explanation),
@@ -2824,6 +2867,7 @@ function scopeSeed(explanation) {
       id === undefined || id === null || id === "" ? null : String(id),
     windows: windows ? { before: windows.before, after: windows.after } : null,
     split: versionSplit(explanation?.result),
+    ...(back ? { back } : {}),
   };
 }
 
@@ -2837,12 +2881,12 @@ function scopeSeed(explanation) {
  * worse answer carries it as `bad`, so the split can show which side reads
  * worse.
  */
-export function askSeed(explanation, question) {
+export function askSeed(explanation, question, options = {}) {
   const bad = askQuestions(explanation).find(
     (item) => item.question === question,
   )?.bad;
   return {
-    ...scopeSeed(explanation),
+    ...scopeSeed(explanation, options),
     questions: [{ question }],
     ...(bad ? { bad } : {}),
   };
@@ -2954,22 +2998,23 @@ function modelFilter(value) {
  * window alone. The windows and the split ride along; the report reads the
  * scope and the question.
  */
-export function reportSeed(explanation) {
-  const seed = scopeSeed(explanation);
+export function reportSeed(explanation, options = {}) {
+  const seed = scopeSeed(explanation, options);
   const after = seed.windows?.after ?? null;
   const byModel = seed.split?.lane === "model";
   const days = after
     ? windowLabel({ window: { start: after[0], end: after[1] } })
     : windowLabel(explanation?.request);
+  let scope = "Whole project";
+  if (byModel) scope = seed.split.label;
+  else if (seed.topic) scope = seed.topic.name || "This topic";
   return {
     ...seed,
     filters: byModel
       ? [...seed.filters, modelFilter(seed.split.value)]
       : seed.filters,
     ...(after ? { dateOption: "Custom", window: after } : {}),
-    label: [byModel ? seed.split.label : "Whole project", days]
-      .filter(Boolean)
-      .join(" · "),
+    label: [scope, days].filter(Boolean).join(" · "),
     question: reportQuestion(explanation),
   };
 }
@@ -3696,6 +3741,86 @@ export async function revertEval(explanationId) {
     { explanation_id: explanationId, confirm: true },
   );
   return response?.data?.result ?? null;
+}
+
+// The lanes whose runs a guard can split: the prompt version or the model
+// each run used.
+const GUARDED_KINDS = ["prompt", "model"];
+const UUID_TEXT =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+// Whether a saved request reads less than the whole project: scope filters
+// or one topic. The server saves no runs for those yet.
+function scopedRequest(request) {
+  const scope = request?.scope;
+  if (Array.isArray(scope?.filters) && scope.filters.length > 0) return true;
+  if (Number(scope?.filter_count) > 0) return true;
+  if (request?.metric?.type === "topic_measure") return true;
+  const nested = scope?.topic;
+  const topic = nested && typeof nested === "object" ? nested : scope;
+  return isText(topic?.topic_id);
+}
+
+/**
+ * "Guard next version": the failing runs of the change that leads are saved
+ * as a dataset (and a Simulate scenario when the project has an agent), so
+ * the next version is tested on them before release. Offered only where the
+ * server can save them: a whole-project answer whose leading change is a
+ * prompt version Prompts knows, or a model, that ramped up on the spans.
+ * `{ label, tip, lead }`, or null.
+ */
+export function guardOffer(explanation) {
+  if (explanation?.status !== "completed") return null;
+  if (scopedRequest(explanation?.request)) return null;
+  const result = explanation?.result;
+  const lead = eventById(result, leadEventId(result));
+  if (!lead || !GUARDED_KINDS.includes(lead.kind)) return null;
+  if (!isText(lead.ref) || !Array.isArray(lead.ramp) || !lead.ramp.length) {
+    return null;
+  }
+  if (lead.kind === "prompt" && !UUID_TEXT.test(lead.ref.trim())) return null;
+  const name = isText(lead.label) ? lead.label.trim() : lead.ref;
+  return {
+    label: "Guard next version",
+    tip: `Saves the runs that failed with ${name} as a dataset and a Simulate scenario`,
+    lead: name,
+  };
+}
+
+/**
+ * Saves the failing runs of the explanation's leading change:
+ * `{ dataset_id, dataset_url, saved, existing, scenario_id, simulate_url }`.
+ */
+export async function guardNextVersion(explanationId) {
+  const response = await axios.post(apiPath("/tracer/why/actions/guard/"), {
+    explanation_id: explanationId,
+  });
+  return response?.data?.result ?? null;
+}
+
+/**
+ * What the toast says once the runs are saved, as the design words it, and
+ * where its link goes: `{ message, link: { label, to } | null }`. Simulate
+ * when a scenario was made, else the dataset.
+ */
+export function guardSaved(saved) {
+  const n = Number(saved?.saved);
+  const runs =
+    Number.isFinite(n) && n > 0
+      ? `${n.toLocaleString()} failing conversation${n === 1 ? "" : "s"}`
+      : "the failing conversations";
+  const scenario = isText(saved?.simulate_url);
+  const where = scenario ? "a dataset and a Simulate scenario" : "a dataset";
+  const verb = n === 1 ? "is" : "are";
+  const message = saved?.existing
+    ? `Already saved: ${runs} ${verb} in ${where}.`
+    : `Saved ${runs} as ${where}. The next version is tested on them before release.`;
+  let link = null;
+  if (scenario) link = { label: "Open in Simulate", to: saved.simulate_url };
+  else if (isText(saved?.dataset_url)) {
+    link = { label: "Open dataset", to: saved.dataset_url };
+  }
+  return { message, link };
 }
 
 /**

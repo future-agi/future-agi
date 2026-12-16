@@ -63,6 +63,9 @@ import {
   unsaveExplanation,
   verdictCause,
   waterfallModel,
+  guardNextVersion,
+  guardOffer,
+  guardSaved,
 } from "../whyApi";
 import { forkChartModel, tooltipWhen } from "../ForkChart";
 import {
@@ -75,7 +78,117 @@ import {
   comparedExplanation,
   costOverlapExplanation,
   explanation,
+  rampDay,
 } from "./whyFixtures";
+
+// The basic explanation with its prompt cause ramped up on the spans, as
+// the server needs to split runs by it.
+const rampedExplanation = (overrides = {}) => {
+  const base = explanation();
+  return explanation({
+    ...overrides,
+    result: {
+      events: base.result.events.map((event) =>
+        event.id === PROMPT_EVENT
+          ? { ...event, ramp: rampDay("2026-11-25", 0.6) }
+          : event,
+      ),
+      ...(overrides.result ?? {}),
+    },
+  });
+};
+
+describe("Guard next version", () => {
+  it("is offered for a whole-project answer led by a ramped prompt", () => {
+    expect(guardOffer(rampedExplanation())).toEqual({
+      label: "Guard next version",
+      tip: "Saves the runs that failed with Prompt v2.4 as a dataset and a Simulate scenario",
+      lead: "Prompt v2.4",
+    });
+  });
+
+  it("is not offered where the server saves no runs", () => {
+    // No ramp: the runs cannot be split by the version.
+    expect(guardOffer(explanation())).toBeNull();
+    // Inside filters, or one topic.
+    const base = rampedExplanation();
+    const filtered = rampedExplanation({
+      request: {
+        ...base.request,
+        scope: { filters: [{ key: "service_name", op: "eq", value: "x" }] },
+      },
+    });
+    expect(guardOffer(filtered)).toBeNull();
+    const topic = rampedExplanation({
+      request: {
+        ...base.request,
+        metric: { type: "topic_measure", id: "resolution_rate" },
+      },
+    });
+    expect(guardOffer(topic)).toBeNull();
+    // Not finished, or led by no prompt or model.
+    expect(guardOffer({ ...base, status: "running" })).toBeNull();
+    expect(
+      guardOffer(
+        rampedExplanation({ result: { cause_event_id: null, waterfall: [] } }),
+      ),
+    ).toBeNull();
+    const toolLeads = rampedExplanation({
+      result: {
+        events: [{ id: "tool:x", kind: "tool", ref: "x", ramp: [{}] }],
+        cause_event_id: "tool:x",
+      },
+    });
+    expect(guardOffer(toolLeads)).toBeNull();
+  });
+
+  it("posts the explanation to the guard route", async () => {
+    const post = vi.spyOn(axios, "post").mockResolvedValue({
+      data: { status: true, result: { saved: 3 } },
+    });
+    try {
+      await expect(guardNextVersion("e1")).resolves.toEqual({ saved: 3 });
+      expect(post).toHaveBeenCalledWith("/tracer/why/actions/guard/", {
+        explanation_id: "e1",
+      });
+      expect(getContractedApiMethods("/tracer/why/actions/guard/")).toEqual([
+        "post",
+      ]);
+    } finally {
+      post.mockRestore();
+    }
+  });
+
+  it("says what was saved, and opens Simulate or the dataset", () => {
+    expect(
+      guardSaved({
+        saved: 12,
+        existing: false,
+        simulate_url: "/dashboard/simulate/scenarios/s1",
+        dataset_url: "/dashboard/develop/d1?tab=data",
+      }),
+    ).toEqual({
+      message:
+        "Saved 12 failing conversations as a dataset and a Simulate scenario. The next version is tested on them before release.",
+      link: {
+        label: "Open in Simulate",
+        to: "/dashboard/simulate/scenarios/s1",
+      },
+    });
+    // No agent in the project: no scenario, the dataset opens instead.
+    expect(
+      guardSaved({
+        saved: 1,
+        existing: true,
+        simulate_url: null,
+        dataset_url: "/dashboard/develop/d1?tab=data",
+      }),
+    ).toEqual({
+      message: "Already saved: 1 failing conversation is in a dataset.",
+      link: { label: "Open dataset", to: "/dashboard/develop/d1?tab=data" },
+    });
+  });
+});
 
 describe("the API contract", () => {
   // The page reads through apiPath(), which refuses a path the generated

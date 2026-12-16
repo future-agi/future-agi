@@ -3,10 +3,18 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { describe, expect, it, vi } from "vitest";
 import { palette } from "src/theme/palette";
+
+vi.mock("notistack", async (importOriginal) => ({
+  ...(await importOriginal()),
+  enqueueSnackbar: vi.fn(),
+}));
+
+import { enqueueSnackbar } from "notistack";
 import ChangeMarkers, {
   MAX_MARKERS,
   allChanges,
   changeMarkers,
+  changeToast,
   placeLabels,
   plotRightGap,
 } from "../ChangeMarkers";
@@ -586,6 +594,22 @@ describe("All changes", () => {
     expect(rows[0]).toHaveTextContent(/^Docs indexKBNov 19$/);
   });
 
+  it("says what a change with no row on the page is, in a toast", () => {
+    renderMarkers(many());
+    fireEvent.click(screen.getByRole("button", { name: "All changes (5)" }));
+    const dialog = screen.getByRole("dialog", { name: "All changes" });
+    const [docs] = within(dialog).getAllByTestId("why-all-changes-row");
+    expect(docs).toHaveAttribute("data-goes", "toast");
+    fireEvent.click(docs);
+    expect(enqueueSnackbar).toHaveBeenCalledWith(
+      changeToast(allChanges(many())[0]),
+      { variant: "info" },
+    );
+    expect(changeToast(allChanges(many())[0])).toMatch(
+      /^Docs index · Nov 19, \d\d:\d\d UTC · Knowledge base · span attribute kb$/,
+    );
+  });
+
   it("goes to a change's cause row from the list, and closes it", () => {
     const scrollIntoView = vi.fn();
     const row = document.createElement("div");
@@ -597,11 +621,14 @@ describe("All changes", () => {
       renderMarkers(many());
       fireEvent.click(screen.getByRole("button", { name: "All changes (5)" }));
       const dialog = screen.getByRole("dialog", { name: "All changes" });
-      // Only the change with a row on the page is a button.
-      const buttons = within(dialog).getAllByRole("button");
-      expect(buttons).toHaveLength(1);
-      expect(buttons[0]).toHaveTextContent("Prompt v2.4");
-      fireEvent.click(buttons[0]);
+      // Every row is a button; only the change with a row on the page goes
+      // there.
+      const goes = within(dialog)
+        .getAllByTestId("why-all-changes-row")
+        .filter((item) => item.getAttribute("data-goes") === "row");
+      expect(goes).toHaveLength(1);
+      expect(goes[0]).toHaveTextContent("Prompt v2.4");
+      fireEvent.click(goes[0]);
       expect(scrollIntoView).toHaveBeenCalledTimes(1);
       expect(
         screen.getByRole("button", { name: "All changes (5)" }),

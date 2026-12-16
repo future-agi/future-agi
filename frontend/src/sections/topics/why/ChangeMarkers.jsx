@@ -9,10 +9,12 @@ import {
   Tooltip,
   Typography,
 } from "@mui/material";
+import { enqueueSnackbar } from "notistack";
 import Iconify from "src/components/iconify";
 import {
   LANES,
   LANE_ICON,
+  LANE_LABEL,
   LANE_WORD,
   STATE,
   STATE_ORDER,
@@ -306,6 +308,7 @@ export function allChanges(result) {
       return {
         id: event.id,
         kind: event.kind,
+        origin: isText(event.origin) ? event.origin : "",
         label: isText(event.label)
           ? event.label
           : LANE_WORD[event.kind] ?? "Change",
@@ -438,8 +441,23 @@ Detail.propTypes = { events: PropTypes.array.isRequired };
 const scrollToRow = (row) =>
   row?.scrollIntoView?.({ behavior: "smooth", block: "center" });
 
+// What a change is, for a row with no cause row on the page to go to: its
+// name, when it landed, its lane and where it was read, as the design's
+// toast says it.
+export function changeToast(change) {
+  return [
+    change?.label,
+    change?.when,
+    LANE_LABEL[change?.kind],
+    change?.origin,
+  ]
+    .filter(isText)
+    .join(" · ");
+}
+
 // One change in the "All changes" list: its lane, label and day, and what
-// the run found about it. A change with a cause row on the page goes there.
+// the run found about it. A change with a cause row on the page goes there;
+// any other says what it is in a toast.
 function ChangeRow({ change, onOpen = null }) {
   const lane = LANE_WORD[change.kind];
   const found = change.state === STATE_WORD.cause;
@@ -507,24 +525,24 @@ function ChangeRow({ change, onOpen = null }) {
   );
   return (
     <Box component="li" sx={{ listStyle: "none" }}>
-      {onOpen ? (
-        <ButtonBase
-          onClick={onOpen}
-          data-testid="why-all-changes-row"
-          sx={{
-            width: 1,
-            borderRadius: "4px",
-            "&:hover": { bgcolor: "action.hover" },
-            "&:focus-visible": {
-              outline: (theme) => `2px solid ${theme.palette.border.focus}`,
-            },
-          }}
-        >
-          {body}
-        </ButtonBase>
-      ) : (
-        <Box data-testid="why-all-changes-row">{body}</Box>
-      )}
+      <ButtonBase
+        onClick={
+          onOpen ??
+          (() => enqueueSnackbar(changeToast(change), { variant: "info" }))
+        }
+        data-testid="why-all-changes-row"
+        data-goes={onOpen ? "row" : "toast"}
+        sx={{
+          width: 1,
+          borderRadius: "4px",
+          "&:hover": { bgcolor: "action.hover" },
+          "&:focus-visible": {
+            outline: (theme) => `2px solid ${theme.palette.border.focus}`,
+          },
+        }}
+      >
+        {body}
+      </ButtonBase>
     </Box>
   );
 }

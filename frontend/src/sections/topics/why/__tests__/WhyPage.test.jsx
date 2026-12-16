@@ -79,6 +79,7 @@ vi.mock("../whyApi", async (importOriginal) => ({
   },
   markExpected: vi.fn(),
   saveExplanation: vi.fn(),
+  guardNextVersion: vi.fn(),
 }));
 // Mark as expected reports through the app's snackbar module.
 vi.mock("src/components/snackbar", async (importOriginal) => ({
@@ -115,7 +116,12 @@ import { AuthContext } from "src/auth/context/jwt/auth-context";
 import { Events, trackEvent } from "src/utils/Mixpanel";
 import { setTopicsTabOverride } from "../../topicsTabFlag";
 import { setWhyExplainerOverride } from "../whyExplainerFlag";
-import { countWords, markExpected, saveExplanation } from "../whyApi";
+import {
+  countWords,
+  guardNextVersion,
+  markExpected,
+  saveExplanation,
+} from "../whyApi";
 import {
   CONFIDENCE_MEANING,
   METHOD_STEPS,
@@ -130,6 +136,7 @@ import {
   breakdownExplanation,
   comparedExplanation,
   explanation,
+  rampDay,
   scopedExplanation,
 } from "./whyFixtures";
 import { behaviour } from "./whyBehaviourFixtures";
@@ -1131,26 +1138,86 @@ describe("A chip's popover", () => {
   });
 });
 
+describe("Guard next version", () => {
+  // The prompt cause ramped up on the spans, so its runs can be split.
+  const guarded = () => {
+    const base = explanation();
+    return explanation({
+      result: {
+        events: base.result.events.map((event) =>
+          event.id === PROMPT_EVENT
+            ? { ...event, ramp: rampDay("2026-11-25", 0.6) }
+            : event,
+        ),
+      },
+    });
+  };
+
+  it("saves the failing runs from the ⋯ menu and opens Simulate from the toast", async () => {
+    state.query = loaded(guarded());
+    vi.mocked(guardNextVersion).mockResolvedValue({
+      saved: 4,
+      existing: false,
+      simulate_url: "/dashboard/simulate/scenarios/s1",
+      dataset_url: "/dashboard/develop/d1?tab=data",
+    });
+    renderPage();
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: "Guard next version" }),
+    );
+    await waitFor(() => expect(guardNextVersion).toHaveBeenCalledWith("e1"));
+    await waitFor(() =>
+      expect(enqueueSnackbar).toHaveBeenCalledWith(
+        "Saved 4 failing conversations as a dataset and a Simulate scenario. The next version is tested on them before release.",
+        expect.objectContaining({ variant: "success" }),
+      ),
+    );
+    const { action } = vi.mocked(enqueueSnackbar).mock.calls.at(-1)[1];
+    render(<MemoryRouter>{action()}</MemoryRouter>);
+    expect(
+      screen.getByRole("button", { name: "Open in Simulate" }),
+    ).toBeInTheDocument();
+  });
+
+  it("is not offered to a viewer, nor without a ramped prompt or model", () => {
+    state.query = loaded(guarded());
+    renderPage(URL, { role: "workspace_viewer" });
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    expect(
+      screen.queryByRole("menuitem", { name: "Guard next version" }),
+    ).toBeNull();
+    cleanup();
+    state.query = loaded(explanation());
+    renderPage();
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    expect(
+      screen.queryByRole("menuitem", { name: "Guard next version" }),
+    ).toBeNull();
+  });
+});
+
 describe("Release markers", () => {
   it("opens the release marker drawer from the Agent chip while it shows Connect", () => {
     renderPage();
     fireEvent.click(
       screen.getByRole("button", { name: "Agent versions, Not connected" }),
     );
-    expect(
-      screen.getByRole("dialog", { name: "Add a release marker" }),
-    ).toBeInTheDocument();
+    const drawer = screen.getByRole("dialog", { name: "Mark a change" });
+    // Opened to connect the Agent lane, it starts with the CI call open.
+    expect(within(drawer).getByLabelText("Shell (curl)")).toBeInTheDocument();
     expect(screen.queryByTestId("why-chip-popover")).toBeNull();
   });
 
-  it("opens the drawer from the page's menu too", () => {
+  it("opens the drawer from the page's menu too, as Mark a change", () => {
     renderPage();
     fireEvent.click(screen.getByRole("button", { name: "More actions" }));
-    fireEvent.click(
-      screen.getByRole("menuitem", { name: "Add a release marker" }),
-    );
+    fireEvent.click(screen.getByRole("menuitem", { name: "Mark a change" }));
+    const drawer = screen.getByRole("dialog", { name: "Mark a change" });
+    // From the menu, the form comes first and the CI call is one click away.
+    expect(within(drawer).queryByLabelText("Shell (curl)")).toBeNull();
     expect(
-      screen.getByRole("dialog", { name: "Add a release marker" }),
+      within(drawer).getByRole("button", { name: "Send from CI" }),
     ).toBeInTheDocument();
   });
 
@@ -1182,11 +1249,9 @@ describe("Release markers", () => {
       </QueryClientProvider>,
     );
     fireEvent.click(screen.getByRole("button", { name: "More actions" }));
-    fireEvent.click(
-      screen.getByRole("menuitem", { name: "Add a release marker" }),
-    );
+    fireEvent.click(screen.getByRole("menuitem", { name: "Mark a change" }));
     expect(
-      screen.getByRole("dialog", { name: "Add a release marker" }),
+      screen.getByRole("dialog", { name: "Mark a change" }),
     ).toBeInTheDocument();
 
     state.query = loaded(explanation({ id: "e9", project_id: "p2" }));
@@ -1194,7 +1259,7 @@ describe("Release markers", () => {
     fireEvent.click(screen.getByText("go"));
     await waitFor(() =>
       expect(
-        screen.queryByRole("dialog", { name: "Add a release marker" }),
+        screen.queryByRole("dialog", { name: "Mark a change" }),
       ).toBeNull(),
     );
   });
@@ -1232,7 +1297,7 @@ describe("Release markers", () => {
       </QueryClientProvider>,
     );
     const drawer = () =>
-      screen.queryByRole("dialog", { name: "Add a release marker" });
+      screen.queryByRole("dialog", { name: "Mark a change" });
     // Away to another project's explanation, then Back to this one.
     const roundTrip = async () => {
       state.query = loaded(explanation({ id: "e9", project_id: "p2" }));
@@ -1252,9 +1317,7 @@ describe("Release markers", () => {
     };
 
     fireEvent.click(screen.getByRole("button", { name: "More actions" }));
-    fireEvent.click(
-      screen.getByRole("menuitem", { name: "Add a release marker" }),
-    );
+    fireEvent.click(screen.getByRole("menuitem", { name: "Mark a change" }));
     expect(drawer()).toBeInTheDocument();
     await roundTrip();
     expect(drawer()).toBeNull();
@@ -2046,11 +2109,9 @@ describe("The verdict's action", () => {
       screen.queryByRole("button", { name: "Add release marker" }),
     ).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "More actions" }));
-    fireEvent.click(
-      screen.getByRole("menuitem", { name: "Add a release marker" }),
-    );
+    fireEvent.click(screen.getByRole("menuitem", { name: "Mark a change" }));
     expect(
-      screen.getByRole("dialog", { name: "Add a release marker" }),
+      screen.getByRole("dialog", { name: "Mark a change" }),
     ).toBeInTheDocument();
   });
 

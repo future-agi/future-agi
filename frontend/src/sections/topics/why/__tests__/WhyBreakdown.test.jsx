@@ -1409,14 +1409,85 @@ describe("Ask about this change", () => {
     expect(screen.queryByTestId("why-ask-suggestions")).toBeNull();
   });
 
-  it("does nothing on Enter with nothing typed", () => {
+  it("asks the first suggestion on Enter with nothing typed", () => {
     renderPage();
-    fireEvent.keyDown(input(), { key: "Enter" });
     fireEvent.change(input(), { target: { value: "   " } });
+    fireEvent.keyDown(input(), { key: "Enter" });
+    expect(landing().seed.questions).toEqual([
+      { question: "Did replies change after Prompt v2.4?" },
+    ]);
+  });
+
+  it("does nothing on Enter with nothing typed and nothing to suggest", () => {
+    // Nothing moved and nothing leads: no suggestion to ask.
+    const quiet = explanation({ result: { change: null, cause_event_id: null } });
+    render(
+      <ThemeProvider theme={theme}>
+        <MemoryRouter initialEntries={["/"]}>
+          <Routes>
+            <Route
+              path="/"
+              element={<AskAboutChange explanation={quiet} projectId="p1" />}
+            />
+            <Route path="*" element={<Landed />} />
+          </Routes>
+        </MemoryRouter>
+      </ThemeProvider>,
+    );
     fireEvent.keyDown(input(), { key: "Enter" });
     expect(screen.queryByTestId("landed")).toBeNull();
     expect(input()).toBeInTheDocument();
     expect(handoffs()).toEqual([]);
+  });
+
+  it("hands a live topic over to Ask whole, in Topics' units, with the way back", () => {
+    const base = explanation();
+    const topic = {
+      type: "topic_measure",
+      id: "resolution_rate",
+      topic_id: "refund-status",
+      lens: "want",
+      name: "Refund status",
+    };
+    const topicExplanation = explanation({
+      metric: topic,
+      request: { ...base.request, metric: topic },
+    });
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <ThemeProvider theme={theme}>
+          <MemoryRouter initialEntries={["/"]}>
+            <Routes>
+              <Route
+                path="/"
+                element={
+                  <AskAboutChange
+                    explanation={topicExplanation}
+                    projectId="p1"
+                  />
+                }
+              />
+              <Route path="*" element={<Landed />} />
+            </Routes>
+          </MemoryRouter>
+        </ThemeProvider>
+      </QueryClientProvider>,
+    );
+    fireEvent.change(input(), { target: { value: "Was it resolved?" } });
+    fireEvent.keyDown(input(), { key: "Enter" });
+    const { path, seed } = landing();
+    expect(path).toBe("/dashboard/insights/p1/ask");
+    expect(seed).toMatchObject({
+      unit: "sessions",
+      topic: { lens: "want", topicId: "refund-status", name: "Refund status" },
+      label: "Refund status · Nov 18 – Dec 1",
+      questions: [{ question: "Was it resolved?" }],
+      back: {
+        label: "Back",
+        href: "/dashboard/insights/p1/reports/why/e1",
+        from: "From the explanation: Why did Refund status drop?",
+      },
+    });
   });
 
   it("asks nothing and opens no report without a project", () => {

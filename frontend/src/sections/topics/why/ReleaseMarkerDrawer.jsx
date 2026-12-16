@@ -1,6 +1,7 @@
-import React, { useId, useMemo, useState } from "react";
+import React, { useEffect, useId, useMemo, useState } from "react";
 import PropTypes from "prop-types";
 import { useQueryClient } from "@tanstack/react-query";
+import { enqueueSnackbar } from "notistack";
 import {
   Box,
   Button,
@@ -27,12 +28,48 @@ import {
   whyKeys,
 } from "./whyApi";
 
-// "Add a release marker": how to record each release of the agent from CI
-// with one HTTP call, so it shows in the Agent lane, and a form to add one
-// by hand. The snippets name the key variables and never show a key.
-// Anyone can copy them; only editors can use the form.
+// "Mark a change": a deploy, flag or outage the lanes can't see, added by
+// hand with its name, time and type, and, under "Send from CI", how to
+// record each release of the agent from CI with one HTTP call, so it shows
+// in the Agent lane. The snippets name the key variables and never show a
+// key. Anyone can copy them; only editors can use the form. A change added
+// here shows on the project's charts at once and is checked by the
+// explanations started from then on; a saved explanation keeps the
+// snapshot it was read with.
+
+export const DRAWER_TITLE = "Mark a change";
 
 const NAME_MAX = 128;
+
+// The form's types, in the picker's order.
+const KIND_TITLE = {
+  release: "Release",
+  code: "Code revision",
+  agent: "Agent version",
+  config: "Configuration",
+  prompt: "Prompt",
+  model: "Model",
+  tool: "Tool",
+  kb: "Knowledge base",
+  gateway: "Gateway",
+  eval: "Eval",
+  traffic: "Traffic",
+  other: "Other",
+};
+
+// The kinds that are a deployment of the agent: they are recorded as a
+// release and read in the Agent lane.
+const DEPLOYMENT_KINDS = ["release", "code", "agent", "config"];
+
+/**
+ * The toast once a change is added: the lane it shows in, as the Checked
+ * strip names it, and when it is checked.
+ */
+export function addedMessage(name, kind) {
+  const lane = DEPLOYMENT_KINDS.includes(kind) ? "agent" : kind;
+  const where = LANE_LABEL[lane] ? ` to the ${LANE_LABEL[lane]} lane` : "";
+  return `Marker "${name}" added${where}. Charts show it now, and explanations started from now on check it.`;
+}
 
 // Times the CI keeps across re-runs, named per CI system.
 const PIPELINE_TIMES = [
@@ -104,7 +141,7 @@ function ManualForm({ projectId, canEdit }) {
       inputProps={{ maxLength: limit }}
     />
   );
-  const isDeployment = ["release", "code", "agent", "config"].includes(kind);
+  const isDeployment = DEPLOYMENT_KINDS.includes(kind);
   const [when, setWhen] = useState(() => localInputValue(new Date()));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -155,7 +192,9 @@ function ManualForm({ projectId, canEdit }) {
         ...(isDeployment ? {} : { kind }),
         ...(Object.keys(metadata).length ? { metadata } : {}),
       });
-      setRecorded(marker?.name || trimmed);
+      const added = marker?.name || trimmed;
+      setRecorded(added);
+      enqueueSnackbar(addedMessage(added, kind), { variant: "success" });
       setName("");
       setDetails({});
       queryClient.invalidateQueries({ queryKey: ["why", "explanation"] });
@@ -190,33 +229,6 @@ function ManualForm({ projectId, canEdit }) {
         </Typography>
       )}
       <TextField
-        select
-        size="small"
-        label="Change type"
-        value={kind}
-        disabled={!canEdit || busy}
-        onChange={(event) => setKind(event.target.value)}
-      >
-        {Object.entries({
-          release: "Release",
-          code: "Code revision",
-          agent: "Agent version",
-          config: "Configuration",
-          prompt: "Prompt",
-          model: "Model",
-          tool: "Tool",
-          kb: "Knowledge base",
-          gateway: "Gateway",
-          eval: "Eval",
-          traffic: "Traffic",
-          other: "Other",
-        }).map(([key, title]) => (
-          <MenuItem key={key} value={key}>
-            {title}
-          </MenuItem>
-        ))}
-      </TextField>
-      <TextField
         size="small"
         label={isDeployment ? "Release name" : "Change name"}
         value={name}
@@ -233,6 +245,20 @@ function ManualForm({ projectId, canEdit }) {
         disabled={!canEdit}
         InputLabelProps={{ shrink: true }}
       />
+      <TextField
+        select
+        size="small"
+        label="Change type"
+        value={kind}
+        disabled={!canEdit || busy}
+        onChange={(event) => setKind(event.target.value)}
+      >
+        {Object.entries(KIND_TITLE).map(([key, title]) => (
+          <MenuItem key={key} value={key}>
+            {title}
+          </MenuItem>
+        ))}
+      </TextField>
       <Stack direction={{ xs: "column", sm: "row" }} gap={1}>
         {detailsField(
           "previous",
@@ -289,9 +315,17 @@ export default function ReleaseMarkerDrawer({
   onClose,
   projectId,
   workspaceId,
+  showCi = false,
 }) {
   const titleId = useId();
+  const ciId = useId();
   const canEdit = useCanStartRuns();
+  // The CI call opens on demand; opened from the Agent lane's Connect, it
+  // is what the drawer was opened for, so it starts open.
+  const [ciOpen, setCiOpen] = useState(showCi);
+  useEffect(() => {
+    if (open && showCi) setCiOpen(true);
+  }, [open, showCi]);
   const snippets = useMemo(() => {
     const baseUrl = publicApiOrigin().origin;
     const id = projectId ?? "";
@@ -321,78 +355,121 @@ export default function ReleaseMarkerDrawer({
           gap={1}
         >
           <Typography id={titleId} variant="m1" component="h2">
-            Add a release marker
+            {DRAWER_TITLE}
           </Typography>
           <IconButton aria-label="Close" onClick={onClose}>
             <Iconify icon="solar:close-linear" />
           </IconButton>
         </Stack>
         <Body>
-          {`Record each release of your agent, so it shows in the ${LANE_WORD.agent} lane (${LANE_LABEL.agent}) beside prompt and model changes.`}
+          A deploy, flag or outage we can&apos;t see. It shows on this
+          project&apos;s charts and in its lane.
         </Body>
 
-        <Heading>Send it from CI</Heading>
-        <Body>
-          Use a system or user API key from Settings, not the tracing ingest
-          key. Keep its two halves in CI secrets named FI_API_KEY and
-          FI_SECRET_KEY. The shell example needs curl and jq.
-        </Body>
-        <CodeBlock
-          code={snippets.shell}
-          label="Shell (curl)"
-          ariaLabel="Copy the shell example"
-        />
-        <CodeBlock
-          code={snippets.powershell}
-          label="PowerShell"
-          ariaLabel="Copy the PowerShell example"
-        />
-
-        <Heading>When it went out</Heading>
-        <Body>
-          AT is an ISO-8601 time in UTC, such as 2026-12-05T10:30:00Z. Pass the
-          same AT when a job is retried, so a re-run gets back the marker it
-          already added instead of adding another. Take it from a time your CI
-          keeps across re-runs, not the clock when the job runs:
-        </Body>
-        <Box component="ul" sx={{ m: 0, pl: 2.5 }}>
-          {PIPELINE_TIMES.map(([ci, where]) => (
-            <Typography key={ci} component="li" variant="s1">
-              {`${ci}: ${where}`}
-            </Typography>
-          ))}
-        </Box>
-        <Body>
-          No pipeline time? Use the deploy commit&apos;s committer time instead.
-          It can be days old, so use the pipeline time when you can.
-        </Body>
-        <CodeBlock
-          code={COMMIT_TIME_SHELL}
-          label="Shell: commit time"
-          ariaLabel="Copy the shell commit time"
-        />
-        <CodeBlock
-          code={COMMIT_TIME_POWERSHELL}
-          label="PowerShell: commit time"
-          ariaLabel="Copy the PowerShell commit time"
-        />
-        <Body>
-          A rollback is a new release: add a new marker named for the version
-          you rolled back to, at the rollback&apos;s own pipeline time, with
-          metadata kind_note set to &quot;rollback&quot;.
-        </Body>
-
-        <Heading>Add one by hand</Heading>
         {/* One form per project: another project starts with an empty one. */}
         <ManualForm
           key={projectId ?? ""}
           projectId={projectId}
           canEdit={canEdit}
         />
+
+        <Box>
+          <Button
+            variant="text"
+            size="small"
+            aria-expanded={ciOpen}
+            aria-controls={ciId}
+            onClick={() => setCiOpen((value) => !value)}
+            endIcon={
+              <Iconify
+                icon={
+                  ciOpen
+                    ? "solar:alt-arrow-up-linear"
+                    : "solar:alt-arrow-down-linear"
+                }
+                width={14}
+              />
+            }
+          >
+            {ciOpen ? "Hide CI call" : "Send from CI"}
+          </Button>
+        </Box>
+        {ciOpen && <CiSection id={ciId} snippets={snippets} />}
       </Stack>
     </SideDrawer>
   );
 }
+
+// How to record each release from CI: the call in both shells, and which
+// time to send with it.
+function CiSection({ id, snippets }) {
+  return (
+    <Stack gap={2} id={id}>
+      <Body>
+        {`Record each release of your agent, so it shows in the ${LANE_WORD.agent} lane (${LANE_LABEL.agent}) beside prompt and model changes.`}
+      </Body>
+
+      <Heading>Send it from CI</Heading>
+      <Body>
+        Use a system or user API key from Settings, not the tracing ingest key.
+        Keep its two halves in CI secrets named FI_API_KEY and FI_SECRET_KEY.
+        The shell example needs curl and jq.
+      </Body>
+      <CodeBlock
+        code={snippets.shell}
+        label="Shell (curl)"
+        ariaLabel="Copy the shell example"
+      />
+      <CodeBlock
+        code={snippets.powershell}
+        label="PowerShell"
+        ariaLabel="Copy the PowerShell example"
+      />
+
+      <Heading>When it went out</Heading>
+      <Body>
+        AT is an ISO-8601 time in UTC, such as 2026-12-05T10:30:00Z. Pass the
+        same AT when a job is retried, so a re-run gets back the marker it
+        already added instead of adding another. Take it from a time your CI
+        keeps across re-runs, not the clock when the job runs:
+      </Body>
+      <Box component="ul" sx={{ m: 0, pl: 2.5 }}>
+        {PIPELINE_TIMES.map(([ci, where]) => (
+          <Typography key={ci} component="li" variant="s1">
+            {`${ci}: ${where}`}
+          </Typography>
+        ))}
+      </Box>
+      <Body>
+        No pipeline time? Use the deploy commit&apos;s committer time instead.
+        It can be days old, so use the pipeline time when you can.
+      </Body>
+      <CodeBlock
+        code={COMMIT_TIME_SHELL}
+        label="Shell: commit time"
+        ariaLabel="Copy the shell commit time"
+      />
+      <CodeBlock
+        code={COMMIT_TIME_POWERSHELL}
+        label="PowerShell: commit time"
+        ariaLabel="Copy the PowerShell commit time"
+      />
+      <Body>
+        A rollback is a new release: add a new marker named for the version you
+        rolled back to, at the rollback&apos;s own pipeline time, with metadata
+        kind_note set to &quot;rollback&quot;.
+      </Body>
+    </Stack>
+  );
+}
+
+CiSection.propTypes = {
+  id: PropTypes.string.isRequired,
+  snippets: PropTypes.shape({
+    shell: PropTypes.string.isRequired,
+    powershell: PropTypes.string.isRequired,
+  }).isRequired,
+};
 
 ReleaseMarkerDrawer.propTypes = {
   open: PropTypes.bool.isRequired,
@@ -400,4 +477,6 @@ ReleaseMarkerDrawer.propTypes = {
   projectId: PropTypes.string,
   /** The project's workspace, named in the CI call when known. */
   workspaceId: PropTypes.string,
+  /** Whether the CI call starts open, as when the Agent lane asks for it. */
+  showCi: PropTypes.bool,
 };

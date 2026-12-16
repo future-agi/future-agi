@@ -265,7 +265,7 @@ describe("Alerts from an explanation", () => {
     renderPage();
     openMenu();
     expect(
-      screen.getByRole("menuitem", { name: "Add a release marker" }),
+      screen.getByRole("menuitem", { name: "Mark a change" }),
     ).toBeInTheDocument();
     expect(alertItems()).toHaveLength(0);
     expect(evalReads()).toHaveLength(0);
@@ -364,7 +364,7 @@ describe("Alerts from an explanation", () => {
       openMenu();
       await settle();
       expect(
-        screen.getByRole("menuitem", { name: "Add a release marker" }),
+        screen.getByRole("menuitem", { name: "Mark a change" }),
       ).toBeInTheDocument();
       expect(alertItems()).toHaveLength(0);
     },
@@ -388,7 +388,7 @@ describe("Alerts from an explanation", () => {
     openMenu();
     await waitFor(() => expect(evalReads()).toHaveLength(2));
     expect(
-      screen.getByRole("menuitem", { name: "Add a release marker" }),
+      screen.getByRole("menuitem", { name: "Mark a change" }),
     ).toBeInTheDocument();
     expect(alertItems()).toHaveLength(0);
 
@@ -421,7 +421,7 @@ describe("Alerts from an explanation", () => {
     renderPage();
     openMenu();
     expect(
-      screen.getByRole("menuitem", { name: "Add a release marker" }),
+      screen.getByRole("menuitem", { name: "Mark a change" }),
     ).toBeInTheDocument();
     expect(alertItems()).toHaveLength(0);
     expect(evalReads()).toHaveLength(0);
@@ -505,7 +505,7 @@ describe("Alerts from an explanation", () => {
     renderPage();
     openMenu();
     expect(
-      screen.getByRole("menuitem", { name: "Add a release marker" }),
+      screen.getByRole("menuitem", { name: "Mark a change" }),
     ).toBeInTheDocument();
     expect(alertItems()).toHaveLength(0);
     expect(evalReads()).toHaveLength(0);

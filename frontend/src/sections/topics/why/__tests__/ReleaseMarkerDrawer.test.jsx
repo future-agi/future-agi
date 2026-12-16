@@ -15,11 +15,16 @@ vi.mock("src/utils/axios", () => ({
 vi.mock("src/sections/skills/utils/origin", () => ({
   publicApiOrigin: () => ({ origin: "https://api.example.com", error: null }),
 }));
+vi.mock("notistack", async (importOriginal) => ({
+  ...(await importOriginal()),
+  enqueueSnackbar: vi.fn(),
+}));
 
 import axios from "src/utils/axios";
+import { enqueueSnackbar } from "notistack";
 import { AuthContext } from "src/auth/context/jwt/auth-context";
 import { setTopicsTabOverride } from "../../topicsTabFlag";
-import ReleaseMarkerDrawer from "../ReleaseMarkerDrawer";
+import ReleaseMarkerDrawer, { addedMessage } from "../ReleaseMarkerDrawer";
 import { releasesText, useReleaseMarkers } from "../releaseMarkers";
 import { setWhyExplainerOverride } from "../whyExplainerFlag";
 import {
@@ -99,7 +104,7 @@ function readPowerShellString(word) {
 // One query client per test, kept across rerenders.
 let client;
 
-const drawerTree = ({ role, projectId, workspaceId }) => (
+const drawerTree = ({ role, projectId, workspaceId, showCi = true }) => (
   <QueryClientProvider client={client}>
     <ThemeProvider theme={theme}>
       <AuthContext.Provider value={{ authenticated: true, role }}>
@@ -108,14 +113,20 @@ const drawerTree = ({ role, projectId, workspaceId }) => (
           onClose={vi.fn()}
           projectId={projectId}
           workspaceId={workspaceId}
+          showCi={showCi}
         />
       </AuthContext.Provider>
     </ThemeProvider>
   </QueryClientProvider>
 );
 
-function renderDrawer(role = "Member", { workspaceId = "w1" } = {}) {
-  return render(drawerTree({ role, projectId: "p1", workspaceId }));
+// The CI call starts open here, as the Agent lane's Connect opens it; the
+// first tests open it the way the menu's drawer does.
+function renderDrawer(
+  role = "Member",
+  { workspaceId = "w1", showCi = true } = {},
+) {
+  return render(drawerTree({ role, projectId: "p1", workspaceId, showCi }));
 }
 
 const codeOf = (label) => screen.getByLabelText(label).textContent;
@@ -124,6 +135,7 @@ beforeEach(() => {
   client = new QueryClient();
   vi.mocked(axios.get).mockReset();
   vi.mocked(axios.post).mockReset();
+  vi.mocked(enqueueSnackbar).mockReset();
 });
 
 afterEach(() => {
@@ -132,11 +144,26 @@ afterEach(() => {
 });
 
 describe("The release marker drawer", () => {
+  it("is titled Mark a change, with the CI call one click away", () => {
+    renderDrawer("Member", { showCi: false });
+    expect(
+      screen.getByRole("dialog", { name: "Mark a change" }),
+    ).toBeInTheDocument();
+    // Name, time and type first; the CI call is closed.
+    expect(screen.getByLabelText("Release name")).toBeInTheDocument();
+    expect(screen.getByLabelText("Change type")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Shell (curl)")).toBeNull();
+    const toggle = screen.getByRole("button", { name: "Send from CI" });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(toggle);
+    expect(codeOf("Shell (curl)")).toBe(SHELL_CALL);
+    expect(
+      screen.getByRole("button", { name: "Hide CI call" }),
+    ).toHaveAttribute("aria-expanded", "true");
+  });
+
   it("shows the curl and a PowerShell call with key placeholders", () => {
     renderDrawer();
-    expect(
-      screen.getByRole("dialog", { name: "Add a release marker" }),
-    ).toBeInTheDocument();
     expect(codeOf("Shell (curl)")).toBe(SHELL_CALL);
     const powershell = codeOf("PowerShell");
     expect(powershell).toBe(POWERSHELL_CALL);
@@ -217,6 +244,22 @@ describe("The release marker drawer", () => {
     });
     expect(await screen.findByRole("status")).toHaveTextContent(
       "Added v1.4.2.",
+    );
+    // A toast says where it shows and when it is checked.
+    expect(enqueueSnackbar).toHaveBeenCalledWith(
+      'Marker "v1.4.2" added to the Agent versions lane. Charts show it now, and explanations started from now on check it.',
+      { variant: "success" },
+    );
+  });
+
+  it("names the lane of each kind of change in its toast", () => {
+    expect(addedMessage("Shipping FAQ", "kb")).toBe(
+      'Marker "Shipping FAQ" added to the Knowledge base lane. Charts show it now, and explanations started from now on check it.',
+    );
+    expect(addedMessage("v9", "config")).toContain("Agent versions lane");
+    // Another kind of change has no lane of its own.
+    expect(addedMessage("Outage", "other")).toBe(
+      'Marker "Outage" added. Charts show it now, and explanations started from now on check it.',
     );
   });
 

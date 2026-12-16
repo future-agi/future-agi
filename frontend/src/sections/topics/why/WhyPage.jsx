@@ -41,7 +41,10 @@ import { useDeploymentMode } from "src/hooks/useDeploymentMode";
 import { paths } from "src/routes/paths";
 import { copyToClipboard } from "src/utils/copyToClipboard";
 import { Events, trackEvent } from "src/utils/Mixpanel";
-import { errorStatus } from "src/sections/projects/requestErrors";
+import {
+  actionErrorMessage,
+  errorStatus,
+} from "src/sections/projects/requestErrors";
 import { useCanStartRuns } from "src/sections/projects/runPermission";
 import AlertDrawer from "./AlertDrawer";
 import AskAboutChange from "./AskAboutChange";
@@ -82,9 +85,13 @@ import {
   changeOf,
   deltaTip,
   eventById,
+  explainedTopic,
   filterText,
   formatAmount,
   formatPair,
+  guardNextVersion,
+  guardOffer,
+  guardSaved,
   isFinalError,
   lowerIsWorse,
   metricLabel,
@@ -122,6 +129,9 @@ const NOT_LICENSED = "Insights is not in your organization's plan or license";
 
 // The project's list of saved changes, as its page is titled.
 const CHANGES_TITLE = "What changed this week";
+
+// The ⋯ menu's way to record a change the lanes can't see.
+const MARK_CHANGE = "Mark a change";
 
 const isText = (value) => typeof value === "string" && value.trim() !== "";
 
@@ -515,11 +525,15 @@ const OUTLINED_ICON = { border: "1px solid", borderColor: "divider" };
 // `promptLink` is the cause's template in Prompts while Restore is the
 // primary action, which then takes the place of "Open prompt". `onRevert`
 // opens the confirmation to revert the eval that changed, when it can.
+// `guard` saves the failing runs of the change that leads for the next
+// version's tests (`{ label, tip, busy, onPick }`), where the server can.
+// "Mark a change" is always here, as in the design, never the primary.
 function PageMenu({
   onAddMarker,
   alertOffer = null,
   promptLink = null,
   onRevert = null,
+  guard = null,
 }) {
   const [anchorEl, setAnchorEl] = useState(null);
   // The popover opens from the ⋯ button, which outlives the closed menu.
@@ -543,17 +557,6 @@ function PageMenu({
         anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
         transformOrigin={{ vertical: "top", horizontal: "right" }}
       >
-        <MenuItem
-          onClick={() => {
-            setAnchorEl(null);
-            onAddMarker();
-          }}
-        >
-          <ListItemIcon>
-            <Iconify icon={LANE_ICON.agent} width={16} />
-          </ListItemIcon>
-          Add a release marker
-        </MenuItem>
         {promptLink && (
           <MenuItem
             component={RouterLink}
@@ -579,7 +582,33 @@ function PageMenu({
             Revert eval
           </MenuItem>
         )}
-        {/* After the first item, which takes the menu's focus. */}
+        {guard && (
+          <MenuItem
+            disabled={guard.busy}
+            title={guard.tip}
+            onClick={() => {
+              setAnchorEl(null);
+              guard.onPick();
+            }}
+          >
+            <ListItemIcon>
+              <Iconify icon="solar:shield-check-linear" width={16} />
+            </ListItemIcon>
+            {guard.label}
+          </MenuItem>
+        )}
+        <MenuItem
+          onClick={() => {
+            setAnchorEl(null);
+            onAddMarker();
+          }}
+        >
+          <ListItemIcon>
+            <Iconify icon={LANE_ICON.agent} width={16} />
+          </ListItemIcon>
+          {MARK_CHANGE}
+        </MenuItem>
+        {/* After an item that always shows, which takes the menu's focus. */}
         {alertOffer && (
           <AlertMenuItem
             candidate={alertOffer.candidate}
@@ -619,6 +648,12 @@ PageMenu.propTypes = {
   }),
   promptLink: PropTypes.string,
   onRevert: PropTypes.func,
+  guard: PropTypes.shape({
+    label: PropTypes.string.isRequired,
+    tip: PropTypes.string,
+    busy: PropTypes.bool,
+    onPick: PropTypes.func.isRequired,
+  }),
 };
 
 // Copies the question, the headline with how sure, and the link: three
@@ -1142,6 +1177,9 @@ export default function WhyPage() {
   const restoreOpen = openRestore === shown;
   // The explanation the eval's revert was opened on, or null while closed.
   const [openRevert, setOpenRevert] = useState(null);
+  // Saving the failing runs for the next version's tests, one at a time.
+  const [guarding, setGuarding] = useState(false);
+  const navigate = useNavigate();
   // The change a strip chip was last double-clicked on, `{ shown, eventId,
   // n }`: its row under the waterfall opens and scrolls into view.
   const [leadFocus, setLeadFocus] = useState(null);
@@ -1366,6 +1404,41 @@ export default function WhyPage() {
   // Reverting the eval that changed writes its pin, so it takes the role
   // adding an alert does.
   const revertOffer = canAlert ? revertEvalOffer(result) : null;
+  // Guarding writes a dataset, so it takes the same role.
+  const guardItem = canAlert ? guardOffer(explanation) : null;
+  const runGuard = async () => {
+    if (guarding) return;
+    actionClicked("guard");
+    setGuarding(true);
+    try {
+      const { message, link } = guardSaved(
+        await guardNextVersion(String(explanationId)),
+      );
+      enqueueSnackbar(message, {
+        variant: "success",
+        ...(link && {
+          action: () => (
+            <Button
+              color="inherit"
+              size="small"
+              onClick={() => navigate(link.to)}
+            >
+              {link.label}
+            </Button>
+          ),
+        }),
+      });
+    } catch (err) {
+      enqueueSnackbar(
+        actionErrorMessage(err, {
+          fallback: "Couldn't save the failing conversations.",
+        }),
+        { variant: "error" },
+      );
+    } finally {
+      setGuarding(false);
+    }
+  };
   // The page offers the mark, and the chart notes a saved one, only for a
   // change in the eval itself or a change for the better.
   const markable = canMarkExpected(result, worse);
@@ -1411,6 +1484,9 @@ export default function WhyPage() {
                 setOpenRevert(shown);
               }
             : null
+        }
+        guard={
+          guardItem && { ...guardItem, busy: guarding, onPick: runGuard }
         }
       />
     </Stack>
@@ -1531,7 +1607,9 @@ export default function WhyPage() {
         worse={worse}
         projectId={projectId}
       />
-      {!isTopic(explanation) && (
+      {/* A report sample's topic lives in its report run, which Ask does
+          not read. */}
+      {(!isTopic(explanation) || explainedTopic(explanation)) && (
         <AskAboutChange explanation={explanation} projectId={projectId} />
       )}
       <ReleaseMarkerDrawer
@@ -1539,6 +1617,7 @@ export default function WhyPage() {
         onClose={() => setMarkerFrom(null)}
         projectId={projectId}
         workspaceId={currentWorkspaceId ?? undefined}
+        showCi={markerFrom === "chip"}
       />
       {/* Closing keeps the plan, so the drawer slides shut with it. */}
       <AlertDrawer

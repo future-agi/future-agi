@@ -15,9 +15,12 @@ import {
   cardDelta,
   cardTitle,
   changeRow,
+  changesLine,
   countLine,
   eventRoles,
   fetchRecentChanges,
+  movedCount,
+  noEffectChanges,
   occurrenceOf,
   readRange,
   roleOf,
@@ -577,6 +580,50 @@ describe("unnamedChanges", () => {
   });
 });
 
+describe("No effect found, and the count line", () => {
+  const events = [
+    event("cause", "prompt", "2026-12-02T00:00:00Z"),
+    event("part", "model", "2026-12-02T01:00:00Z"),
+    event("ruled-out", "kb", "2026-12-03T00:00:00Z", "Shipping FAQ"),
+    event("old-ruled-out", "kb", "2026-11-25T00:00:00Z"),
+    event("unnamed", "tool", "2026-12-03T02:00:00Z"),
+  ];
+  // The model is ruled out by one explanation and a part by another: it
+  // keeps the stronger role.
+  const roles = eventRoles([
+    saved("e1", [
+      { source: "prompt", state: "cause", event_id: "cause" },
+      { source: "model", state: "not_it", event_id: "part" },
+      { source: "kb", state: "not_it", event_id: "ruled-out" },
+      { source: "kb", state: "not_it", event_id: "old-ruled-out" },
+    ]),
+    saved("e2", [{ source: "model", state: "partly", event_id: "part" }]),
+  ]);
+
+  it("files only the week's changes every explanation ruled out", () => {
+    expect(
+      noEffectChanges(events, roles, "2026-11-30T00:00:00Z").map((e) => e.id),
+    ).toEqual(["ruled-out"]);
+    expect(noEffectChanges(null, roles, null)).toEqual([]);
+  });
+
+  it("counts the changes named as a cause or a part, once all are read", () => {
+    expect(movedCount(events, roles, true)).toBe(2);
+    expect(movedCount(events, roles, false)).toBeNull();
+  });
+
+  it("reads as the design's line over the same days as All changes", () => {
+    expect(changesLine(events, RANGE, 2)).toEqual({
+      count: "5 changes",
+      tail: ` · ${windowText(RANGE)} · 2 moved your numbers`,
+    });
+    expect(changesLine([events[0]], RANGE, null)).toEqual({
+      count: "1 change",
+      tail: ` · ${windowText(RANGE)}`,
+    });
+  });
+});
+
 describe("changeRow", () => {
   const kb = event("kb:faq", "kb", "2026-12-03T09:00:00Z", "Shipping FAQ");
 
@@ -587,6 +634,7 @@ describe("changeRow", () => {
       label: "Shipping FAQ",
       laneLabel: "Knowledge base",
       day: "Dec 3",
+      when: "Dec 3, 09:00 UTC",
       origin: "kb on spans",
       role: NOT_EXPLAINED,
       lead: false,
