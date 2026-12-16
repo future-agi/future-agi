@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "epic-fhir"
-version: "1.0.0"
+version: "1.0.1"
 name: "Epic FHIR"
 description: "Query and chart clinical encounters, observations, and orders via Epic FHIR R4 APIs."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://fhir.epic.com/Documentation"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://fhir.epic.com/Documentation"

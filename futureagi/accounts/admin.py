@@ -315,6 +315,16 @@ class WorkspaceAdmin(admin.ModelAdmin):
             super().get_queryset(request).select_related("organization", "created_by")
         )
 
+    # Workspaces are deactivated or soft-deleted rather than removed from the
+    # admin, so child datasets, evaluations, and usage rows are not cascaded.
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    def get_actions(self, request):
+        actions = super().get_actions(request)
+        actions.pop("delete_selected", None)
+        return actions
+
 
 @admin.register(WorkspaceMembership)
 class WorkspaceMembershipAdmin(admin.ModelAdmin):
@@ -382,6 +392,20 @@ class OrganizationMembershipAdmin(admin.ModelAdmin):
             .get_queryset(request)
             .select_related("user", "organization", "invited_by")
         )
+
+    def save_model(self, request, obj, form, change):
+        if change and "is_active" in form.changed_data and not obj.is_active:
+            from django.db import transaction
+
+            with transaction.atomic():
+                super().save_model(request, obj, form, change)
+                WorkspaceMembership.no_workspace_objects.filter(
+                    user_id=obj.user_id,
+                    workspace__organization_id=obj.organization_id,
+                    is_active=True,
+                ).update(is_active=False)
+            return
+        super().save_model(request, obj, form, change)
 
 
 DELETED_WHILE_OPEN = (

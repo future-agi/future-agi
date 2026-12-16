@@ -19,6 +19,8 @@ from agentcc.models.provider_credential import AgentccProviderCredential
 from agentcc.services.config_push import (
     OrgConfigRejected,
     _assemble_providers,
+    clear_last_bulk_sync,
+    remember_last_bulk_sync,
     validate_org_config,
 )
 from agentcc.services.credential_manager import (
@@ -3772,24 +3774,28 @@ def test_a_provider_the_contract_refuses_is_left_out_and_logs_no_key(
         api_format="openai",
     )
 
-    with (
-        patch("agentcc.services.config_push.get_gateway_client") as client,
-        patch("agentcc.services.config_push.logger") as push_logger,
-        patch("agentcc.views.gateway.logger") as view_logger,
-    ):
-        response = secondary_org_client.post(
-            "/agentcc/gateways/default/update-provider/",
-            {
-                "name": "custom",
-                "config": {
-                    "base_url": "https://api.next.example/v1",
-                    "api_format": "openai",
-                    "models": ["model-a"],
-                    "api_key": "sk-synthetic-next-0002",
+    remember_last_bulk_sync([org_b.id])
+    try:
+        with (
+            patch("agentcc.services.config_push.get_gateway_client") as client,
+            patch("agentcc.services.config_push.logger") as push_logger,
+            patch("agentcc.views.gateway.logger") as view_logger,
+        ):
+            response = secondary_org_client.post(
+                "/agentcc/gateways/default/update-provider/",
+                {
+                    "name": "custom",
+                    "config": {
+                        "base_url": "https://api.next.example/v1",
+                        "api_format": "openai",
+                        "models": ["model-a"],
+                        "api_key": "sk-synthetic-next-0002",
+                    },
                 },
-            },
-            format="json",
-        )
+                format="json",
+            )
+    finally:
+        clear_last_bulk_sync()
 
     assert response.status_code == 200, response.json()
     assert response.json()["result"]["gateway_synced"] is True
@@ -3840,23 +3846,27 @@ def test_settings_an_old_row_holds_in_its_credentials_are_ignored_by_the_push(
             extra_config={"api_path_prefix": "/openai/v1"},
         )
 
-    with (
-        patch("agentcc.services.config_push.get_gateway_client") as client,
-        patch("agentcc.services.config_push.logger") as push_logger,
-    ):
-        response = secondary_org_client.post(
-            "/agentcc/gateways/default/update-provider/",
-            {
-                "name": "custom",
-                "config": {
-                    "base_url": "https://api.next.example/v1",
-                    "api_format": "openai",
-                    "models": ["model-a"],
-                    "api_key": "sk-synthetic-next-0002",
+    remember_last_bulk_sync([org_b.id])
+    try:
+        with (
+            patch("agentcc.services.config_push.get_gateway_client") as client,
+            patch("agentcc.services.config_push.logger") as push_logger,
+        ):
+            response = secondary_org_client.post(
+                "/agentcc/gateways/default/update-provider/",
+                {
+                    "name": "custom",
+                    "config": {
+                        "base_url": "https://api.next.example/v1",
+                        "api_format": "openai",
+                        "models": ["model-a"],
+                        "api_key": "sk-synthetic-next-0002",
+                    },
                 },
-            },
-            format="json",
-        )
+                format="json",
+            )
+    finally:
+        clear_last_bulk_sync()
 
     assert response.status_code == 200, response.json()
     assert response.json()["result"]["gateway_synced"] is True

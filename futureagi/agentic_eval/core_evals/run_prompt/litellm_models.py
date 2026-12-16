@@ -2,16 +2,23 @@ import os
 from typing import Any
 
 import structlog
-from django.db.models import F, Q
+from django.db.models import BooleanField, Case, F, Q, Value, When
 
 from accounts.models.organization import Organization
 from accounts.models.workspace import Workspace
 from agentic_eval.core_evals.run_prompt.available_models import AVAILABLE_MODELS
 from model_hub.models.api_key import ApiKey
 from model_hub.models.custom_models import CustomAIModel
-from tfc.middleware.workspace_context import get_current_workspace
+from tfc.middleware.workspace_context import (
+    get_current_workspace,
+    no_workspace_access_bound,
+)
 
 logger = structlog.get_logger(__name__)
+
+_CONFIGURED_API_KEY_Q = Q(key__regex=r"^(?!\s*$).+") | Q(
+    config_json__regex=r"^(?!(\s*|{}|null)$).+"
+)
 
 
 class UnavailableModelError(ValueError):
@@ -155,6 +162,18 @@ def resolve_scoped_custom_model(
     return matches[0] if matches else None
 
 
+RETIRED_MODEL_IDS: frozenset[str] = frozenset(
+    {
+        "openrouter/openai/o3",
+        "openrouter/anthropic/claude-3-haiku",
+        "openrouter/google/gemini-pro-1.5",
+    }
+)
+_RETIRED_MODEL_IDS_LOWER: frozenset[str] = frozenset(
+    m.lower() for m in RETIRED_MODEL_IDS
+)
+
+
 class LiteLLMModelManager:
     def __init__(
         self,
@@ -168,7 +187,13 @@ class LiteLLMModelManager:
         self.model_name = model_name
         self.organization_id = organization_id
         self.workspace_id = workspace_id
-        self.models: list[Any] = [m for m in AVAILABLE_MODELS if isinstance(m, dict)]
+        self.models: list[Any] = [
+            m
+            for m in AVAILABLE_MODELS
+            if isinstance(m, dict)
+            and str(m.get("model_name") or "").strip().lower()
+            not in _RETIRED_MODEL_IDS_LOWER
+        ]
         self.exclude_providers = exclude_providers
         # The provider of the credentials get_api_key last returned.
         self.credential_provider: str | None = None
@@ -622,7 +647,8 @@ class LiteLLMModelManager:
 
         raise MissingProviderKeyError(provider)
 
-    def _resolve_default_workspace_id(self, organization_id):
+    @staticmethod
+    def _resolve_default_workspace_id(organization_id):
         try:
             org = Organization.objects.get(id=organization_id)
         except Organization.DoesNotExist:
@@ -633,6 +659,78 @@ class LiteLLMModelManager:
             return Workspace.objects.get(organization=org, is_default=True).id
         except Workspace.DoesNotExist:
             return None
+
+    @classmethod
+    def get_available_providers(cls, organization_id, workspace_id=None) -> set[str]:
+        """Return providers with a configured saved key for this scope.
+
+        Uses the same workspace-first, organization-second precedence and
+        active-workspace checks as ``_find_api_key_entry`` without fetching
+        or exposing key material.
+        """
+        if not organization_id:
+            return set()
+
+        has_key_expr = Case(
+            When(_CONFIGURED_API_KEY_Q, then=Value(True)),
+            default=Value(False),
+            output_field=BooleanField(),
+        )
+
+        if not workspace_id:
+            if no_workspace_access_bound():
+                return set()
+            workspace_id = cls._resolve_default_workspace_id(organization_id)
+
+        if workspace_id:
+            workspace = get_current_workspace()
+            if workspace is not None and (
+                str(workspace.pk) != str(workspace_id)
+                or str(workspace.organization_id) != str(organization_id)
+            ):
+                return set()
+
+            workspace_rows = (
+                ApiKey.objects.filter(
+                    organization_id=organization_id,
+                    workspace_id=workspace_id,
+                    workspace__organization_id=organization_id,
+                    workspace__is_active=True,
+                    workspace__deleted=False,
+                )
+                .annotate(has_key=has_key_expr)
+                .values_list("provider", "has_key")
+            )
+            org_rows = (
+                ApiKey.no_workspace_objects.filter(
+                    organization_id=organization_id,
+                    workspace_id__isnull=True,
+                    organization__workspaces__pk=workspace_id,
+                    organization__workspaces__is_active=True,
+                    organization__workspaces__deleted=False,
+                )
+                .annotate(has_key=has_key_expr)
+                .values_list("provider", "has_key")
+            )
+            resolved: dict[str, bool] = {}
+            for provider, has_key in workspace_rows:
+                resolved.setdefault(provider, bool(has_key))
+            for provider, has_key in org_rows:
+                resolved.setdefault(provider, bool(has_key))
+            return {provider for provider, has_key in resolved.items() if has_key}
+
+        org_rows = (
+            ApiKey.objects.filter(
+                organization_id=organization_id,
+                workspace_id__isnull=True,
+            )
+            .annotate(has_key=has_key_expr)
+            .values_list("provider", "has_key")
+        )
+        resolved = {}
+        for provider, has_key in org_rows:
+            resolved.setdefault(provider, bool(has_key))
+        return {provider for provider, has_key in resolved.items() if has_key}
 
     def _find_api_key_entry(self, organization_id, workspace_id, provider):
         """Workspace-scoped key wins if present; falls back to the

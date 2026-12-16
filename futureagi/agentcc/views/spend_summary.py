@@ -83,6 +83,7 @@ class SpendSummaryView(APIView):
             logs = AgentccRequestLog.no_workspace_objects.filter(
                 started_at__gte=start,
                 deleted=False,
+                cache_hit=False,
             )
 
             cost_sum = Coalesce(Sum("cost"), Value(0), output_field=DecimalField())

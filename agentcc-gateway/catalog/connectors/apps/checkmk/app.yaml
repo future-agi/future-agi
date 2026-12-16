@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "checkmk"
-version: "1.0.0"
+version: "1.0.1"
 name: "Checkmk"
 description: "Operate Checkmk infrastructure hosts, service discovery, host rules, and scheduled downtimes."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.checkmk.com/latest/en/rest_api.html"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.checkmk.com/latest/en/rest_api.html"

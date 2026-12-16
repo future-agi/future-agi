@@ -37,10 +37,9 @@ def own_idn_storage(idn_storage, monkeypatch):
     storage = importlib.import_module("tfc.utils.storage")
 
     def configure(public_url):
-        # get_object_url reads the environment; storage.py bound MINIO_URL
-        # from settings when it was imported.
+        # get_object_url reads the environment; Falcon reads the setting.
         monkeypatch.setenv("MINIO_URL", public_url)
-        monkeypatch.setattr(storage, "MINIO_URL", public_url)
+        monkeypatch.setattr("tfc.settings.settings.MINIO_URL", public_url)
 
     return SimpleNamespace(client=idn_storage, storage=storage, configure=configure)
 
