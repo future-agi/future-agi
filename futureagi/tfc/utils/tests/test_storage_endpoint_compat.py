@@ -244,9 +244,8 @@ def test_an_import_queued_by_an_earlier_release_reads_its_file(
         # A query string that is not part of the stored name.
         ("http://localhost:29005/uploads/datasets/org-1/u/a.csv?x=1", "a.csv"),
         ("http://localhost:29005/uploads/datasets/org-1/u/a.csv?x=1", "b?x=1"),
-        # A name with a separator or a dot segment, plain or encoded.
+        # A name with a separator or a dot segment, or encoded dot in folder.
         ("http://localhost:29005/uploads/datasets/org-1/u/../b?.csv", "../b?.csv"),
-        ("http://localhost:29005/uploads/datasets/org-1/u/a%2f?.csv", "a%2f?.csv"),
         ("http://localhost:29005/uploads/datasets/org-1/%2e%2e/a?.csv", "a?.csv"),
         ("http://localhost:29005/uploads/datasets/org-1/u/a\\?.csv", "a\\?.csv"),
         # Another layout or namespace.
@@ -272,6 +271,40 @@ def test_a_queued_import_is_read_under_the_same_rules(
             queued_url, file_name, organization_id="org-1"
         )
     assert client.fetched == []
+
+
+@pytest.mark.parametrize(
+    "file_name",
+    [
+        "report%2Ecsv",
+        "dir%2ffile.csv",
+        "sales%2F2026%2Ecsv",
+    ],
+)
+def test_queued_import_with_literal_percent_2e_or_2f_is_read(
+    minio_storage, monkeypatch, file_name
+):
+    from model_hub.views.datasets.create import file_upload
+
+    folder: str = f"datasets/org-1/{uuid.uuid4()}"
+    expected_key: str = f"{folder}/{file_name}"
+    queued_url: str = f"http://localhost:29005/uploads/{expected_key}"
+    client: _DatasetFiles = _DatasetFiles({expected_key: b"a,b\n1,2\n"})
+    monkeypatch.setenv("MINIO_URL", "http://localhost:29005")
+    monkeypatch.setattr(file_upload, "UPLOAD_BUCKET_NAME", "uploads")
+    monkeypatch.setattr(file_upload, "get_storage_client", lambda: client)
+
+    assert (
+        file_upload.queued_import_key(queued_url, file_name, "uploads") == expected_key
+    )
+    path: str = file_upload.download_file_from_minio(
+        queued_url, file_name, organization_id="org-1"
+    )
+    try:
+        assert open(path, "rb").read() == b"a,b\n1,2\n"
+    finally:
+        os.unlink(path)
+    assert client.fetched == [("uploads", expected_key)]
 
 
 @pytest.mark.parametrize("queued", [False, True])

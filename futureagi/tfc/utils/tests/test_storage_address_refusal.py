@@ -185,6 +185,24 @@ def test_a_redirect_into_our_bucket_is_not_followed(network, location):
     network.client.get_object.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    "bad_location",
+    [
+        "http://elsewhere.example.test:0/next.wav",
+        "http://elsewhere.example.test:99999/next.wav",
+        "http://elsewhere.example.test:notaport/next.wav",
+    ],
+)
+def test_redirect_second_hop_invalid_port_is_refused(network, bad_location):
+    network.open_pool.return_value.request.side_effect = [
+        _upstream(302, b"", {"Location": bad_location}),
+    ]
+    with pytest.raises(ValueError):
+        _read(START)
+    assert network.open_pool.call_count == 1
+    network.client.get_object.assert_not_called()
+
+
 def test_a_redirect_elsewhere_is_followed_with_the_same_checks(network):
     elsewhere: str = "https://elsewhere.example.test/moved.wav"
     answers: list[SsrfResponse] = [
