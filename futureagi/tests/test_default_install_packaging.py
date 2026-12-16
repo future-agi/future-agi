@@ -53,7 +53,7 @@ def _programs() -> dict[str, dict[str, str]]:
     }
 
 
-def test_standalone_compose_is_three_containers_plus_two_profiles() -> None:
+def test_standalone_compose_is_four_containers_plus_one_profile() -> None:
     services = _compose(STANDALONE_COMPOSE)["services"]
     assert set(services) == {
         "app",
@@ -63,9 +63,12 @@ def test_standalone_compose_is_three_containers_plus_two_profiles() -> None:
         "code-executor",
     }
     assert services["serving"]["profiles"] == ["ml"]
-    assert services["code-executor"]["profiles"] == ["sandbox"]
-    assert services["code-executor"]["privileged"] is True
-    for name in ("app", "postgres", "clickhouse"):
+    assert "profiles" not in services["code-executor"]
+    assert "privileged" not in services["code-executor"]
+    assert services["code-executor"]["user"] == "65534:65534"
+    assert services["code-executor"]["cap_drop"] == ["ALL"]
+    assert services["code-executor"]["cap_add"] == ["NET_ADMIN"]
+    for name in ("app", "postgres", "clickhouse", "code-executor"):
         assert "profiles" not in services[name]
     # Datastores stay on the compose network.
     assert "ports" not in services["postgres"]
@@ -73,11 +76,11 @@ def test_standalone_compose_is_three_containers_plus_two_profiles() -> None:
     assert "rabbitmq" not in STANDALONE_COMPOSE.read_text(encoding="utf-8").lower()
 
 
-def test_no_privileged_service_is_published_beyond_the_host() -> None:
-    """code-executor runs whatever code it is sent, without authentication."""
+def test_code_executor_and_privileged_services_are_host_only() -> None:
+    """code-executor stays loopback-only even without privileged mode."""
     for compose in (STANDALONE_COMPOSE, DISTRIBUTED_COMPOSE):
         for name, service in _compose(compose)["services"].items():
-            if not service.get("privileged"):
+            if name != "code-executor" and not service.get("privileged"):
                 continue
             for mapping in service.get("ports", []):
                 assert mapping.startswith("127.0.0.1:"), (
@@ -172,7 +175,8 @@ def test_standalone_app_service_contract() -> None:
     assert env["TEMPORAL_HOST"] == "127.0.0.1:7233"
     # The worker flag belongs to the API process only, not `compose exec`.
     assert "FI_EMBEDDED_TEMPORAL_WORKER" not in env
-    assert "code-executor:127.0.0.1" in app["extra_hosts"]
+    assert "code-executor:127.0.0.1" not in app.get("extra_hosts", [])
+    assert env["CODE_EXECUTOR_URL"] == "${CODE_EXECUTOR_URL:-http://code-executor:8060}"
     assert app["stop_grace_period"] == "60s"
     # The image's HEALTHCHECK command, with its proxy-free opener.
     assert "test" not in app["healthcheck"]
@@ -1277,10 +1281,22 @@ def _load_executor(monkeypatch):
             pass
 
     falcon.App = App
+    falcon.HTTP_503 = "503 Service Unavailable"
+    guard_spec = importlib.util.spec_from_file_location(
+        "egress_guard", CODE_EXECUTOR.parent / "egress_guard.py"
+    )
+    guard = importlib.util.module_from_spec(guard_spec)
+    guard_spec.loader.exec_module(guard)
     monkeypatch.setitem(sys.modules, "falcon", falcon)
+    monkeypatch.setitem(sys.modules, "egress_guard", guard)
+    monkeypatch.setenv("CODE_EXECUTOR_API_TOKEN", "synthetic-" + "0" * 32)
     spec = importlib.util.spec_from_file_location("code_executor_server", CODE_EXECUTOR)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+    monkeypatch.setattr(module, "_prepare_network", lambda: None)
+    monkeypatch.setattr(module, "_network_command", lambda argv: argv)
+    monkeypatch.setattr(module, "FALLBACK_ALLOWED", True)
+    monkeypatch.setattr(module, "EVAL_UID", os.getuid())
     return module
 
 
@@ -1512,26 +1528,19 @@ def test_fallback_reaches_every_port_where_the_kernel_cannot_restrict_it(
     assert result["data"]["reason"] == "connected listened"
 
 
-@pytest.mark.parametrize(
-    ("nsjail", "landlock", "ports"),
-    [(False, True, [80, 443]), (False, False, None), (True, True, None)],
-)
+@pytest.mark.parametrize("nsjail", [False, True])
 def test_health_says_which_ports_code_evals_can_reach(
-    executor, monkeypatch, capsys, nsjail, landlock, ports
+    executor, monkeypatch, nsjail
 ) -> None:
     monkeypatch.setattr(executor, "NSJAIL_AVAILABLE", nsjail)
-    monkeypatch.setattr(executor, "LANDLOCK_TCP_RULES", landlock)
 
     class Response:
         media = None
 
     executor.HealthResource().on_get(None, Response)
-    assert Response.media["egress_ports"] == ports
-    executor._warn_if_egress_is_open()
-    # The server's log says so once, at start, when runs reach every port.
-    assert ("no Landlock network rules" in capsys.readouterr().err) == (
-        not nsjail and not landlock
-    )
+    assert Response.media["egress_ports"] == [80, 443]
+    assert Response.media["network_isolated"] is nsjail
+    assert Response.media["token_configured"] is True
 
 
 @pytest.mark.parametrize(
@@ -1594,7 +1603,7 @@ def test_a_javascript_eval_without_node_says_how_to_run_it(
     result = executor._execute_javascript("function evaluate() {}", {}, 5)
 
     assert result["status"] == "error"
-    assert "COMPOSE_PROFILES=sandbox" in result["data"]
+    assert "COMPOSE_PROFILES" not in result["data"]
     assert result["setup_error"] is True
     # The eval playground shows it because the backend knows this exact text.
     from agentic_eval.core_evals.fi_utils import sandbox

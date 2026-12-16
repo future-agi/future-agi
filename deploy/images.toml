@@ -99,9 +99,9 @@ architectures = ["amd64"]
 [[image]]
 name = "futureagi/code-executor"
 runs = "nsjail sandbox for untrusted Python and JavaScript code evals"
-setups = "Standalone (optional `COMPOSE_PROFILES=sandbox`; otherwise Standalone uses its built-in Python sandbox), Distributed, Helm; needs `privileged`"
+setups = "Standalone, Distributed, Helm; not privileged: needs `NET_ADMIN`, unprivileged user namespaces and the named `fa-code-executor` seccomp and AppArmor profiles (`deploy/seccomp`, `deploy/apparmor`; opt-outs: `CODE_EXECUTOR_SECCOMP_PROFILE=unconfined`, `CODE_EXECUTOR_APPARMOR_PROFILE=fa-code-executor-relaxed` or `unconfined`, Helm `codeExecutor.confinement=relaxed`)"
 ports = "8060"
-user = "root"
+user = "65534:65534"
 health_check = "`GET /health` on :8060"
 architectures = ["amd64", "arm64"]
 

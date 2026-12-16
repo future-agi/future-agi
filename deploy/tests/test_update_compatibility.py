@@ -356,8 +356,14 @@ class ReleaseProofTests(unittest.TestCase):
                     else:
                         products[name] = component
                 layout = topology_profile(mode, profiles)
+                expected_products = dict(layout.products)
+                if mode == "standalone" and "sandbox" not in profiles:
+                    import json
+                    unsupported = json.loads((ROOT / "deploy/update/automatic-layout.json").read_text())["automatic_unsupported"]["services"]
+                    self.assertIn("code-executor", unsupported)
+                    expected_products["code-executor"] = "code_executor"
                 with self.subTest(mode=mode, profiles=profiles):
-                    self.assertEqual(dict(layout.products), products)
+                    self.assertEqual(expected_products, products)
                     self.assertEqual(set(layout.dependencies), dependencies)
 
     def test_sql_worker_is_always_on_and_runtime_inventory_remains_closed(self):

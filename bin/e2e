@@ -341,6 +341,23 @@ boot_failed() {
 }
 
 cmd="${1:-}"; shift || true
+
+ensure_code_executor_apparmor() {
+  [[ "$(uname -s 2>/dev/null || true)" == Linux ]] || return 0
+  [[ -d /sys/kernel/security/apparmor/policy/profiles ]] || return 0
+  local profile="${CODE_EXECUTOR_APPARMOR_PROFILE:-fa-code-executor}"
+  [[ "$profile" != unconfined ]] || return 0
+  local entry
+  for entry in /sys/kernel/security/apparmor/policy/profiles/*/name; do
+    if [[ -r "$entry" && "$(cat -- "$entry" 2>/dev/null)" == "$profile" ]]; then
+      return 0
+    fi
+  done
+  if [[ "$profile" == fa-code-executor ]] && sudo -n true >/dev/null 2>&1; then
+    (cd "$ROOT" && sudo -n bash "$ROOT/bin/lib/sandbox-profile.sh" -y >/dev/null 2>&1) || true
+  fi
+}
+
 case "$cmd" in
   up|test|ui) prepare_host_update_status ;;
   compose)
@@ -352,7 +369,8 @@ esac
 case "$cmd" in
   # PG migrations and initial snapshots precede backend readiness. No hidden
   # force-recreate/retry loop: failed or uncertain setup must be inspected.
-  up)      "${COMPOSE[@]}" up -d --wait --wait-timeout 1200 "${SERVICES[@]}" || boot_failed $?; wait_ready ;;
+  up)      ensure_code_executor_apparmor
+           "${COMPOSE[@]}" up -d --wait --wait-timeout 1200 "${SERVICES[@]}" || boot_failed $?; wait_ready ;;
   image-plan) image_plan "${1:?tag required}" ;;
   verify-images) verify_images "${1:?image plan required}" "${2:?tag required}" ;;
   down)    "${COMPOSE[@]}" down "$@" ;;

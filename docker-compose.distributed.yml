@@ -706,16 +706,28 @@ services:
     ports:
       - "127.0.0.1:${CODE_EXECUTOR_PORT:-8060}:8060"
     networks: [executor]
-    environment:
-      # The backends send it (x-backend-env); without it every run is refused.
-      CODE_EXECUTOR_API_TOKEN: ${CODE_EXECUTOR_API_TOKEN:-}
     # On Docker Desktop and Colima these names resolve to the host. Pointing
     # them at the container only stops the names resolving to the host; it does
     # not block the host's address. See INSTALLATION.md (code-executor network).
     extra_hosts:
       - "host.docker.internal:127.0.0.1"
       - "gateway.docker.internal:127.0.0.1"
-    privileged: true
+    # Network administration is available only during policy initialization.
+    cap_drop: [ALL]
+    cap_add: [NET_ADMIN]
+    user: "65534:65534"
+    read_only: true
+    security_opt:
+      - seccomp:${CODE_EXECUTOR_SECCOMP_PROFILE:-./deploy/seccomp/fa-code-executor.json}
+      - apparmor:${CODE_EXECUTOR_APPARMOR_PROFILE:-fa-code-executor}
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777
+      - /sandbox/scripts:rw,nosuid,nodev,noexec,uid=65534,gid=65534,mode=0700
+    environment:
+      # The backends send it (x-backend-env); without it every run is refused.
+      CODE_EXECUTOR_API_TOKEN: ${CODE_EXECUTOR_API_TOKEN:-}
+      CODE_EXECUTOR_EGRESS_PORTS: ${CODE_EXECUTOR_EGRESS_PORTS:-80,443}
+      CODE_EXECUTOR_INTERNAL_CIDRS: ${CODE_EXECUTOR_INTERNAL_CIDRS:-}
     deploy:
       resources:
         limits:

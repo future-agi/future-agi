@@ -97,7 +97,7 @@ IMAGES = {
     },
     "futureagi/code-executor/Dockerfile": {
         "licenses": APACHE,
-        "user": "root",
+        "user": "65534:65534",
         "stopsignal": "SIGTERM",
         "healthcheck": True,
         # An immutable version tag, published before the release builds this.

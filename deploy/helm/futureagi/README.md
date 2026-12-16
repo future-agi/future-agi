@@ -1886,8 +1886,8 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `serving.nodeSelector` | `{}` | Node selector. Empty: the top-level `nodeSelector`. |
 | `serving.tolerations` | `[]` | Tolerations. Empty: the top-level `tolerations`. |
 | `serving.affinity` | `{}` | Affinity. Empty: the top-level `affinity`. |
-| `codeExecutor.enabled` | `false` | nsjail sandbox for custom code evals. It needs `privileged: true` (Linux namespaces): Pod Security Admission `restricted`/`baseline` namespaces and some managed clusters (GKE Autopilot, Fargate) refuse it. |
-| `codeExecutor.localFallback` | `false` | [CODE_EXECUTOR_LOCAL_FALLBACK] with the sandbox off (or unreachable), run custom code evals inside the worker pods, next to the platform's secrets (RestrictedPython in a subprocess). `false` (default) refuses them with "Code executor unavailable". Enable only when everyone who can create evals is trusted. |
+| `codeExecutor.enabled` | `false` | nsjail sandbox for custom code evals. Uses `privileged: false`, non-root UID/GID 65534 and a read-only root filesystem. Drops ALL capabilities, then adds NET_ADMIN; `allowPrivilegeEscalation: true` permits the fixed init launcher's file capabilities, dropped before the server starts. nsjail uses an unprivileged user namespace. Baseline and Restricted Pod Security are not supported (NET_ADMIN, seccomp/AppArmor). Use a privileged-level namespace label or equivalent exemption; the cluster must allow unprivileged user namespaces. |
+| `codeExecutor.localFallback` | `false` | [CODE_EXECUTOR_LOCAL_FALLBACK] Has no effect: eval code never runs inside the worker pods. With the sandbox off (or unreachable), code evals fail with "Code executor unavailable"; set `codeExecutor.enabled` to run them. |
 | `codeExecutor.image.registry` | `""` | Registry. Empty: `image.registry`. |
 | `codeExecutor.image.repository` | `"futureagi/code-executor"` | Repository of the code sandbox image. |
 | `codeExecutor.image.tag` | `""` | Tag. Empty: `image.tag`, else the chart's appVersion. |
@@ -1896,6 +1896,7 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `codeExecutor.replicas` | `1` | Replicas. |
 | `codeExecutor.resources` | see values.yaml | Resources of each sandbox pod. |
 | `codeExecutor.allowInternetEgress` | `false` | Let eval code share the pod network and (with `networkPolicy.enabled`) reach the public internet (private, link-local and metadata ranges stay blocked). `false` (default) isolates each nsjail run in its own network namespace and blocks non-DNS egress. |
+| `codeExecutor.confinement` | `"profiles"` | Container confinement profiles (`profiles`: named `futureagi/fa-code-executor.json` seccomp + `localhost/fa-code-executor` AppArmor; `relaxed`: `Unconfined`/`unconfined` opt-out). |
 | `codeExecutor.extraEnv` | `{}` | Extra environment variables, as `NAME: value`. |
 | `codeExecutor.podAnnotations` | `{}` | Pod annotations. |
 | `codeExecutor.podLabels` | `{}` | Extra pod labels. |

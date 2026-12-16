@@ -10,7 +10,7 @@
 #
 # Optional services in this file:
 #   --profile ml        `serving`: embedding-based evals and knowledge bases
-#   --profile sandbox   privileged nsjail `code-executor` for code evals
+#   (code-executor now runs with the default stack without privileged mode)
 #   (The Omega gateway is a separate overlay: deploy/docker-compose.omega.standalone.yml.)
 #
 #   ./bin/install        or        docker compose up -d
@@ -368,8 +368,6 @@ services:
       # set when layering deploy/docker-compose.omega.standalone.yml).
       OMEGA_GATEWAY_UPSTREAM: ${OMEGA_GATEWAY_UPSTREAM:-}
       OMEGA_CONSOLE_UPSTREAM: ${OMEGA_CONSOLE_UPSTREAM:-}
-    extra_hosts:
-      - "code-executor:127.0.0.1"
     security_opt:
       - no-new-privileges:true
     cap_drop:
@@ -511,9 +509,20 @@ services:
   # network access, as in the distributed stack.
   code-executor:
     image: futureagi/code-executor:${CODE_EXECUTOR_VERSION:-latest}
-    profiles: ["sandbox"]
-    privileged: true
+    # Network administration is available only during policy initialization.
+    cap_drop: [ALL]
+    cap_add: [NET_ADMIN]
+    user: "65534:65534"
+    read_only: true
+    security_opt:
+      - seccomp:${CODE_EXECUTOR_SECCOMP_PROFILE:-./deploy/seccomp/fa-code-executor.json}
+      - apparmor:${CODE_EXECUTOR_APPARMOR_PROFILE:-fa-code-executor}
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777
+      - /sandbox/scripts:rw,nosuid,nodev,noexec,uid=65534,gid=65534,mode=0700
     environment:
+      CODE_EXECUTOR_EGRESS_PORTS: ${CODE_EXECUTOR_EGRESS_PORTS:-80,443}
+      CODE_EXECUTOR_INTERNAL_CIDRS: ${CODE_EXECUTOR_INTERNAL_CIDRS:-}
       # The app sends it; without it in .env this executor refuses every run.
       CODE_EXECUTOR_API_TOKEN: ${CODE_EXECUTOR_API_TOKEN:-}
     networks:
