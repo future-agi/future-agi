@@ -2061,7 +2061,6 @@ def test_reconnect_replay_rechecks_workspace_access_from_server(
     conversation = _conversation(member, organization, workspace)
     consumer = _open_socket(member)
     delivered: list[dict] = []
-    clock = [100.0]
 
     async def send_and_revoke_after_first_replay(payload, close=False):
         delivered.append(payload)
@@ -2069,7 +2068,6 @@ def test_reconnect_replay_rechecks_workspace_access_from_server(
             await sync_to_async(_end_access)(
                 "workspace_access_removed", member, organization, workspace
             )
-            clock[0] += 1.5
 
     consumer.send_json = send_and_revoke_after_first_replay
 
@@ -2079,7 +2077,7 @@ def test_reconnect_replay_rechecks_workspace_access_from_server(
     ]
 
     with (
-        patch("ee.falcon_ai.consumers.time.monotonic", side_effect=lambda: clock[0]),
+        patch("ee.falcon_ai.consumers._REPLAY_WORKSPACE_RECHECK_INTERVAL_S", 0.0),
         patch.object(StreamBuffer, "get_status", return_value="done"),
         patch.object(StreamBuffer, "get_all_events", return_value=buffered_events),
     ):

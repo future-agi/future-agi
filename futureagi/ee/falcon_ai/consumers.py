@@ -69,6 +69,7 @@ MAX_IMAGE_BYTES_PER_MESSAGE = 20 * 1024 * 1024
 ATTACHMENT_READ_TIMEOUT_SECONDS = 10
 ATTACHMENT_LOAD_DEADLINE_SECONDS = 20
 _ATTACHMENT_READ_CHUNK_BYTES = 64 * 1024
+_REPLAY_WORKSPACE_RECHECK_INTERVAL_S = 1.0
 # Bounded global pool plus per-organization and per-socket concurrency caps so
 # slow reads for one socket or organization cannot exhaust the pool for others.
 ATTACHMENT_READ_MAX_WORKERS = 16
@@ -1329,12 +1330,11 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
         # work identically for replayed events. Re-check live workspace access
         # from the server on a bounded interval so mid-replay revocations stop
         # delivery without issuing per-frame DB queries on large replays.
-        replay_recheck_interval_s = 1.0
         for event in events:
             if self._access_refused():
                 return
             now = time.monotonic()
-            if now - last_workspace_check >= replay_recheck_interval_s:
+            if now - last_workspace_check >= _REPLAY_WORKSPACE_RECHECK_INTERVAL_S:
                 if await self._close_if_workspace_unavailable():
                     return
                 last_workspace_check = now
