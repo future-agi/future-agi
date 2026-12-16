@@ -596,3 +596,32 @@ describe("Settings AI Providers routes", () => {
     expect(wsLeaf.element?.props?.to).not.toBe("/dashboard/gateway/providers");
   });
 });
+
+describe("Gateway billing redirect route", () => {
+  it("redirects /dashboard/gateway/billing to /dashboard/settings/billing only when billing route is registered", () => {
+    const cloudAdminRoutes = dashboardRoutes(null, null, { isCloud: true });
+    const cloudAdminLeaf = matchRoutes(
+      cloudAdminRoutes,
+      "/dashboard/gateway/billing",
+    )?.at(-1)?.route;
+    expect(cloudAdminLeaf?.element?.props?.to).toBe("/dashboard/settings/billing");
+
+    const standaloneRoutes = dashboardRoutes(null, null, { isCloud: false });
+    const standaloneLeaf = matchRoutes(
+      standaloneRoutes,
+      "/dashboard/gateway/billing",
+    )?.at(-1)?.route;
+    expect(standaloneLeaf?.element?.props?.to).toBe("/dashboard/gateway");
+
+    const cloudMemberRoutes = dashboardRoutes(
+      { organization_role: "Member", default_workspace_role: "workspace_member" },
+      "workspace_member",
+      { isCloud: true },
+    );
+    const cloudMemberLeaf = matchRoutes(
+      cloudMemberRoutes,
+      "/dashboard/gateway/billing",
+    )?.at(-1)?.route;
+    expect(cloudMemberLeaf?.element?.props?.to).toBe("/dashboard/gateway");
+  });
+});

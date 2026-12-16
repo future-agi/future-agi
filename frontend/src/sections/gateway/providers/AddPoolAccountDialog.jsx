@@ -32,6 +32,7 @@ import {
   useSaveOAuthClientConfig,
   useStartPoolOAuth,
 } from "./hooks/useAccountPools";
+import { GATEWAY_MONO } from "../utils/fonts";
 
 const SCOPE_CARDS = [
   {
@@ -671,7 +672,7 @@ export default function AddPoolAccountDialog({
                   variant="s3"
                   sx={{
                     display: "block",
-                    fontFamily: "monospace",
+                    fontFamily: GATEWAY_MONO,
                     wordBreak: "break-all",
                     mb: 1,
                   }}
@@ -772,7 +773,7 @@ export default function AddPoolAccountDialog({
                       variant="s3"
                       data-testid="pool-cli-command"
                       sx={{
-                        fontFamily: "monospace",
+                        fontFamily: GATEWAY_MONO,
                         overflow: "hidden",
                         textOverflow: "ellipsis",
                         whiteSpace: "nowrap",
@@ -880,7 +881,7 @@ export default function AddPoolAccountDialog({
                     <Box
                       component="code"
                       sx={{
-                        fontFamily: "monospace",
+                        fontFamily: GATEWAY_MONO,
                         px: 0.5,
                         py: 0.25,
                         borderRadius: "4px",

@@ -166,4 +166,30 @@ describe("R3-SHELL-DX-07 gateway destination focus", () => {
     expect(screen.getByRole("heading", { name: "Models" })).not.toHaveFocus();
     expect(announcer()).toBeEmptyDOMElement();
   });
+
+  it("positions the polite live region inside the viewport without adding extra document scroll", () => {
+    mount();
+    const live = announcer();
+    expect(live).not.toBeNull();
+    const style = window.getComputedStyle(live);
+    expect(style.position).toBe("absolute");
+    expect(style.top).toBe("0px");
+    expect(style.left).toBe("0px");
+    expect(style.width).toBe("1px");
+    expect(style.height).toBe("1px");
+    expect(style.overflow).toBe("hidden");
+    expect(style.clip).toBe("rect(0px, 0px, 0px, 0px)");
+    const emotionClass = Array.from(live.classList).find((c) =>
+      c.startsWith("css-"),
+    );
+    const cssText = Array.from(document.querySelectorAll("style"))
+      .map((node) => node.textContent)
+      .join("\n");
+    expect(cssText).toMatch(
+      new RegExp(`\\.${emotionClass}\\b[^}]*margin:\\s*-1px`),
+    );
+    expect(document.documentElement.scrollHeight).toBeLessThanOrEqual(
+      document.documentElement.clientHeight,
+    );
+  });
 });
