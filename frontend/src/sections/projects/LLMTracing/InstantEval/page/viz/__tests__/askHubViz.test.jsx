@@ -5,7 +5,8 @@ import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { InsightsHubContext } from "src/sections/insights-hub/hubContext";
 import { palette } from "src/theme/palette";
 import { typography } from "src/theme/typography";
-import { AskHeatmap, AskTimeline } from "../index";
+import { AskHeatmap, AskPatterns, AskTimeline } from "../index";
+import { marginPoints, pointsText } from "../askAnswers";
 import { QUESTIONS, RESOLVED, syntheticRun } from "./fixtures/syntheticRun";
 
 vi.mock("src/components/iconify", () => ({ default: () => null }));
@@ -166,7 +167,7 @@ describe("the heatmap inside the hub", () => {
       within(card).getByRole("combobox", { name: "Colour" }),
     ).toHaveTextContent("Count");
     expect(
-      within(card).getByRole("img", { name: / by day and hour, .+ in all$/ }),
+      within(card).getByRole("img", { name: / by day and hour, .+ in all\./ }),
     ).toBeInTheDocument();
     expect(within(card).queryByText("Few")).toBeNull();
   });
@@ -200,5 +201,51 @@ describe("the timeline legend inside the hub", () => {
       within(card).getByText("Click an answer to focus it."),
     ).toBeInTheDocument();
     expect(card.querySelector('[data-problem="true"]')).toBeNull();
+  });
+});
+
+describe("what stands out inside the hub", () => {
+  it("measures a margin and a gap in points", () => {
+    expect(marginPoints(0.5, 100)).toBeCloseTo(9.8, 1);
+    expect(marginPoints(0.5, 0)).toBe(0);
+    expect(pointsText(0.123)).toBe("+12");
+    expect(pointsText(-0.08)).toBe("−8");
+  });
+
+  it("reads numbers first, with an All tick, delta chips and its test in the ⓘ", async () => {
+    const onSelect = vi.fn();
+    renderViz(AskPatterns, { hub: true, onSelect });
+    const card = screen.getByRole("region", { name: "Patterns" });
+    const list = await within(card).findByRole("list", {
+      name: "Strongest patterns",
+    });
+    const rows = within(list).getAllByRole("button");
+    expect(rows.length).toBeGreaterThan(0);
+    expect(rows[0]).toHaveTextContent(/\d+% No · \d+ of \d+/);
+    expect(rows[0].querySelector("[data-tone]")).not.toBeNull();
+    expect(rows[0].querySelector("[data-overall-tick]")).not.toBeNull();
+    expect(within(card).getByLabelText(/^All: \d+% No$/)).toBeInTheDocument();
+    expect(within(card).queryByText(/^Each holds after correcting/)).toBeNull();
+    fireEvent.mouseOver(within(card).getByLabelText("About What stands out"));
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      /Each holds after correcting for/,
+    );
+    fireEvent.click(rows[0]);
+    expect(onSelect).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps its sentences and Show buttons on Observe", async () => {
+    renderViz(AskPatterns);
+    const card = screen.getByRole("region", { name: "Patterns" });
+    const list = await within(card).findByRole("list", {
+      name: "Strongest patterns",
+    });
+    expect(
+      within(list).getAllByRole("button", { name: /^Show \d+$/ }).length,
+    ).toBeGreaterThan(0);
+    expect(
+      within(card).getByText(/^Each holds after correcting/),
+    ).toBeTruthy();
+    expect(within(card).queryByLabelText(/^All: /)).toBeNull();
   });
 });

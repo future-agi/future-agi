@@ -223,7 +223,7 @@ describe("a hub Ask run's header", () => {
     expect(metaText).not.toHaveTextContent("1,000 traces");
   });
 
-  it("counts a finished sample by the rows it picked, as its banner does", () => {
+  it("counts a finished sample by the rows it picked, as its banner does", async () => {
     render(
       wrapper()(
         runView(
@@ -237,9 +237,31 @@ describe("a hub Ask run's header", () => {
     );
     expect(screen.getByText(/Random 940 of 184,000/)).toBeInTheDocument();
     expect(screen.queryByText(/Random 1,000/)).toBeNull();
-    expect(
-      screen.getByText(/940 of 184,000 traces read, picked at random/),
-    ).toBeInTheDocument();
+    // Inside the hub how the sample reads is the estimate's ⓘ, not a
+    // paragraph under it.
+    expect(screen.queryByText(/traces read, picked at random/)).toBeNull();
+    fireEvent.mouseOver(screen.getByLabelText("How the sample reads"));
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      /940 of 184,000 traces read, picked at random/,
+    );
+  });
+
+  it("puts who started a run in the ⓘ beside its status", async () => {
+    render(
+      wrapper()(
+        runView(
+          doneRun({
+            createdBy: { name: "Maya Chen", email: "maya@example.com" },
+            startedAt: "2026-10-13T14:00:00Z",
+          }),
+        ),
+      ),
+    );
+    expect(screen.queryByText(/^Started by Maya Chen/)).toBeNull();
+    fireEvent.mouseOver(screen.getByLabelText("Who started this run"));
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      /^Started by Maya Chen · /,
+    );
   });
 
   it("names a sample still being picked as the size it is picking", () => {

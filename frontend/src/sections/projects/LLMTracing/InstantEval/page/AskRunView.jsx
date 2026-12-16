@@ -182,6 +182,7 @@ function sampleWords(run) {
 }
 
 function StatusLine({ run, unit, creating }) {
+  const { inHub } = useInsightsHub();
   const meta = unitMeta(unit);
   const live = LIVE_STATES.has(run.status);
   const noun = (n) => (n === 1 ? meta.noun : meta.plural);
@@ -254,52 +255,73 @@ function StatusLine({ run, unit, creating }) {
       : run.summary?.credits_estimate
         ? creditWords(run.summary.credits_estimate)
         : null;
+  // Who started it, when and what it cost: a caption on Observe, the ⓘ
+  // beside the status inside the hub.
+  const startedBy = run.createdBy
+    ? [
+        `Started by ${run.createdBy.name || run.createdBy.email}`,
+        run.startedAt ? formatWhen(run.startedAt) : null,
+        credits,
+      ]
+        .filter(Boolean)
+        .join(" · ")
+    : null;
+  const badge = (
+    <StatusBadge
+      variant="dot"
+      status={
+        run.status === "failed" || nothing
+          ? "failed"
+          : run.status === "stalled"
+            ? "stalled"
+            : live || creating
+              ? "running"
+              : run.status === "done"
+                ? "completed"
+                : run.status
+      }
+      role={run.status === "stalled" ? "warning" : undefined}
+      aria-live="polite"
+      title={[text, failedRows].filter(Boolean).join(" · ")}
+      sx={{ fontVariantNumeric: "tabular-nums" }}
+      label={
+        <>
+          {/* A status label is fg.secondary beside its dot (design
+              system · status dot); red when the run answered nothing. */}
+          <Box
+            component="span"
+            sx={{
+              color:
+                run.status === "failed" || nothing
+                  ? "status.danger.fg"
+                  : "text.secondary",
+            }}
+          >
+            {text}
+          </Box>
+          {failedRows && run.status !== "loading" && (
+            <Box component="span" sx={{ color: "status.danger.fg" }}>
+              {` · ${failedRows}`}
+            </Box>
+          )}
+        </>
+      }
+    />
+  );
   return (
     <Stack spacing={0.75} sx={{ width: "100%" }}>
       {/* The run's state through the one status map; the line beside it
           says where it stands. A finished run is Completed, neutral even
           with rows it couldn't answer; only one that answered nothing is
           failed. */}
-      <StatusBadge
-        variant="dot"
-        status={
-          run.status === "failed" || nothing
-            ? "failed"
-            : run.status === "stalled"
-              ? "stalled"
-              : live || creating
-                ? "running"
-                : run.status === "done"
-                  ? "completed"
-                  : run.status
-        }
-        role={run.status === "stalled" ? "warning" : undefined}
-        aria-live="polite"
-        title={[text, failedRows].filter(Boolean).join(" · ")}
-        sx={{ fontVariantNumeric: "tabular-nums" }}
-        label={
-          <>
-            {/* A status label is fg.secondary beside its dot (design
-                system · status dot); red when the run answered nothing. */}
-            <Box
-              component="span"
-              sx={{
-                color:
-                  run.status === "failed" || nothing
-                    ? "status.danger.fg"
-                    : "text.secondary",
-              }}
-            >
-              {text}
-            </Box>
-            {failedRows && run.status !== "loading" && (
-              <Box component="span" sx={{ color: "status.danger.fg" }}>
-                {` · ${failedRows}`}
-              </Box>
-            )}
-          </>
-        }
-      />
+      {inHub && startedBy ? (
+        <Stack direction="row" spacing={0.75} alignItems="center">
+          {badge}
+          <InfoTip tip={startedBy} name="Who started this run" />
+        </Stack>
+      ) : (
+        badge
+      )}
       {(live || creating || PAUSED_STATES.has(run.status)) && (
         <LinearProgress
           variant={
@@ -321,7 +343,7 @@ function StatusLine({ run, unit, creating }) {
           }}
         />
       )}
-      {run.createdBy && (
+      {run.createdBy && !inHub && (
         <Typography variant="caption" color="text.disabled">
           Started by {run.createdBy.name || run.createdBy.email}
           {run.startedAt ? ` · ${formatWhen(run.startedAt)}` : ""}
@@ -572,6 +594,7 @@ function bannerRetries(run, question, focusAnswer) {
 }
 
 function SampleBanner({ run, unit, question, focusAnswer, onControl, busy }) {
+  const { inHub } = useInsightsHub();
   const meta = unitMeta(unit);
   const sample = run.sample;
   if (!sample?.is_sample) return null;
@@ -589,6 +612,14 @@ function SampleBanner({ run, unit, question, focusAnswer, onControl, busy }) {
     ? unansweredBounds(run, question, estimate.labels)
     : null;
   const wide = bounds && bounds.share > UNANSWERED_BOUND_SHARE;
+  // How the sample reads: a paragraph on Observe, the estimate's ⓘ inside
+  // the hub.
+  const plus = sample.population_is_lower_bound ? "+" : "";
+  const unanswered =
+    bounds && !wide
+      ? ` ${bounds.failed.toLocaleString()} couldn't be answered.`
+      : "";
+  const howRead = `${sample.read.toLocaleString()} of ${sample.population.toLocaleString()}${plus} ${meta.plural} read, picked at random, so shares are estimates for the whole view (ranges are 95% intervals). Counts on the charts are the rows read.${unanswered}`;
   return (
     <Section
       variant="panel"
@@ -623,6 +654,14 @@ function SampleBanner({ run, unit, question, focusAnswer, onControl, busy }) {
                 </React.Fragment>
               ))
             : "A random sample"}
+          {inHub && (
+            <Box
+              component="span"
+              sx={{ display: "inline-flex", ml: 0.75, verticalAlign: "-2px" }}
+            >
+              <InfoTip tip={howRead} name="How the sample reads" />
+            </Box>
+          )}
         </Typography>
         {wide && (
           <Stack
@@ -667,20 +706,17 @@ function SampleBanner({ run, unit, question, focusAnswer, onControl, busy }) {
           flexWrap="wrap"
           sx={{ mt: 0.25 }}
         >
-          <Typography
-            variant="caption"
-            color="text.secondary"
-            sx={{ flex: 1, minWidth: 260 }}
-          >
-            {sample.read.toLocaleString()} of{" "}
-            {sample.population.toLocaleString()}
-            {sample.population_is_lower_bound ? "+" : ""} {meta.plural} read,
-            picked at random, so shares are estimates for the whole view (ranges
-            are 95% intervals). Counts on the charts are the rows read.
-            {bounds && !wide
-              ? ` ${bounds.failed.toLocaleString()} couldn't be answered.`
-              : ""}
-          </Typography>
+          {inHub ? (
+            <Box sx={{ flex: 1 }} />
+          ) : (
+            <Typography
+              variant="caption"
+              color="text.secondary"
+              sx={{ flex: 1, minWidth: 260 }}
+            >
+              {howRead}
+            </Typography>
+          )}
           {remaining > 0 && !cancelled && !resumeFirst && (
             <Stack direction="row" spacing={1}>
               {sample.next_size > 0 && sample.next_size < remaining && (

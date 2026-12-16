@@ -722,6 +722,7 @@ export function findPatterns({
     counted: 0,
     patterns: [],
     more: [],
+    chance: [],
     isSample,
   };
   if (!question) return empty;
@@ -866,6 +867,18 @@ export function findPatterns({
     t.q = qs[i];
   });
   let passing = tests.filter((t) => t.q < Q_MAX && passesEffect(t));
+  // Groups whose gap is big enough to matter but could still be chance: too
+  // few rows to tell. Counted beside the callouts, widest gap first, so a
+  // larger run can settle them.
+  const chance = tests
+    .filter((t) => t.q >= Q_MAX && passesEffect(t))
+    .sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta))
+    .map((t) => ({
+      key: `${t.label}|${t.group.key}`,
+      label: t.label,
+      where: t.group.where,
+      n: t.n,
+    }));
 
   const sameLabel = (a, b) => a.label === b.label;
   // Within a partition, groups where the answer is more common imply the
@@ -1128,7 +1141,7 @@ export function findPatterns({
   const patterns = shown.map(toPattern);
   // Everything else that passed, strongest first.
   const more = rest.map(toPattern);
-  return { ...base, tested: tests.length, counted, patterns, more };
+  return { ...base, tested: tests.length, counted, patterns, more, chance };
 }
 
 /**

@@ -290,7 +290,8 @@ function TimeGrid({
       },
       describe: (c) => {
         const t = stats.colTotals[c];
-        if (byCount) return `${columns[c].title}: ${formatCount(t.n)} ${plural}`;
+        if (byCount)
+          return `${columns[c].title}: ${formatCount(t.n)} ${plural}`;
         return t.answered
           ? `${columns[c].title}: ${formatCount(t.matches)} of ${formatCount(t.answered)} ${quoted(answer)} (${formatShare(t.matches / t.answered)}) vs ${formatShare(overallShare)} overall`
           : `${columns[c].title}: no answers yet`;

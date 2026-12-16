@@ -3,15 +3,24 @@ import PropTypes from "prop-types";
 import {
   Box,
   Button,
+  ButtonBase,
   MenuItem,
   Stack,
   TextField,
   Tooltip,
   Typography,
 } from "@mui/material";
-import { useTheme } from "@mui/material/styles";
+import { alpha, useTheme } from "@mui/material/styles";
 import Iconify from "src/components/iconify";
-import { formatCount, formatShare, isYesNo } from "./askAnswers";
+import { useInsightsHub } from "src/sections/insights-hub/hubContext";
+import { scrollToAnswers } from "../askFormat";
+import {
+  formatCount,
+  formatShare,
+  isYesNo,
+  marginPoints,
+  pointsText,
+} from "./askAnswers";
 import { chartQuestions, runTally } from "./askSummary";
 import {
   MIN_CONSISTENT_SESSIONS,
@@ -24,6 +33,7 @@ import {
   Swatch,
   VizCard,
   quoted,
+  rowsNoun,
   sampleText,
   useAnswerColor,
   useRunData,
@@ -214,6 +224,189 @@ PatternRow.propTypes = {
   dense: PropTypes.bool,
 };
 
+// Where a callout's group is, as a label: "On Tue, Oct 13".
+const groupLabel = (where) =>
+  where ? `${where.charAt(0).toUpperCase()}${where.slice(1)}` : "";
+
+// A change in points as a toned chip: red where the problem answer grows (or
+// another answer shrinks), green the other way, neutral without a problem
+// answer or when the gap could be chance.
+function DeltaChip({ delta, tone, tip }) {
+  const theme = useTheme();
+  const fg = {
+    bad: "status.danger.fg",
+    good: "status.success.fg",
+    flat: "text.secondary",
+  }[tone];
+  const hue = {
+    bad: theme.palette.status.danger.solid,
+    good: theme.palette.status.success.solid,
+    flat: theme.palette.text.secondary,
+  }[tone];
+  return (
+    <Tooltip title={tip} arrow describeChild>
+      <Typography
+        component="span"
+        variant="s3"
+        data-tone={tone}
+        sx={{
+          justifySelf: "end",
+          fontWeight: 500,
+          px: 0.75,
+          py: 0.25,
+          borderRadius: "4px",
+          whiteSpace: "nowrap",
+          fontVariantNumeric: "tabular-nums",
+          color: fg,
+          bgcolor: alpha(hue, 0.08),
+        }}
+      >
+        {pointsText(delta)}
+      </Typography>
+    </Tooltip>
+  );
+}
+
+DeltaChip.propTypes = {
+  delta: PropTypes.number.isRequired,
+  tone: PropTypes.oneOf(["bad", "good", "flat"]).isRequired,
+  tip: PropTypes.string.isRequired,
+};
+
+/**
+ * One callout inside the hub, numbers first: where (with the answer's
+ * swatch when every answer is looked at), the group's share on a bar with a
+ * dashed tick at the whole run's share, "x% No · k of n", and a delta chip
+ * in points against the whole run. The row is the button: it filters the
+ * answers below and scrolls to them; its tooltip gives the margin of error.
+ */
+function HubPatternRow({
+  pattern,
+  color,
+  showSwatch,
+  overall,
+  problem,
+  noun,
+  onSelect,
+}) {
+  const theme = useTheme();
+  const delta = pattern.rate - overall;
+  const margin = marginPoints(overall, pattern.n);
+  const sure = Math.abs(delta) * 100 > margin;
+  const grows = delta > 0;
+  const worse = pattern.label === problem ? grows : !grows;
+  const tone = !problem || !sure ? "flat" : worse ? "bad" : "good";
+  const label = groupLabel(pattern.where);
+  const count = pattern.select.count;
+  return (
+    <Box component="li" data-pattern={pattern.key} sx={{ listStyle: "none" }}>
+      <Tooltip
+        arrow
+        describeChild
+        placement="top-start"
+        title={`Margin of error ±${Math.round(margin)} points · show these ${formatCount(count)} ${noun} in the table below`}
+      >
+        <ButtonBase
+          onClick={() => {
+            onSelect?.(pattern.select.filter, pattern.select.label);
+            scrollToAnswers();
+          }}
+          sx={{
+            width: "100%",
+            display: "grid",
+            gridTemplateColumns: "minmax(0, 240px) minmax(0, 1fr) 150px 56px",
+            alignItems: "center",
+            columnGap: 1.5,
+            textAlign: "left",
+            px: 0.5,
+            py: 0.5,
+            borderRadius: "4px",
+            font: "inherit",
+            "&:hover": { bgcolor: "action.hover" },
+            "&.Mui-focusVisible": {
+              outline: "2px solid",
+              outlineColor: "primary.main",
+            },
+          }}
+        >
+          <Typography
+            component="span"
+            variant="s1"
+            noWrap
+            title={label}
+            sx={{ color: "text.primary", minWidth: 0 }}
+          >
+            {showSwatch && (
+              <Swatch
+                color={color}
+                size={9}
+                sx={{ display: "inline-block", mr: 0.75 }}
+              />
+            )}
+            {label}
+          </Typography>
+          <Box
+            aria-hidden
+            sx={{
+              position: "relative",
+              height: 12,
+              borderRadius: "2px",
+              bgcolor: "action.hover",
+            }}
+          >
+            <Box
+              sx={{
+                position: "absolute",
+                inset: 0,
+                width: `${pattern.rate * 100}%`,
+                borderRadius: "2px",
+                bgcolor: color,
+              }}
+            />
+            <Box
+              data-overall-tick
+              sx={{
+                position: "absolute",
+                top: -4,
+                bottom: -4,
+                left: `${overall * 100}%`,
+                borderLeft: `1.5px dashed ${theme.palette.text.secondary}`,
+              }}
+            />
+          </Box>
+          <Typography
+            component="span"
+            variant="s1"
+            color="text.secondary"
+            noWrap
+            sx={{ fontVariantNumeric: "tabular-nums" }}
+          >
+            {formatShare(pattern.rate)} {pattern.label} ·{" "}
+            {formatCount(pattern.k)} of {formatCount(pattern.n)}
+          </Typography>
+          <DeltaChip
+            delta={delta}
+            tone={tone}
+            tip={`${pointsText(delta)} points vs all (${formatShare(overall)})`}
+          />
+        </ButtonBase>
+      </Tooltip>
+    </Box>
+  );
+}
+
+HubPatternRow.propTypes = {
+  pattern: PropTypes.object.isRequired,
+  color: PropTypes.string,
+  showSwatch: PropTypes.bool,
+  // The whole run's share of the callout's answer: the tick and the delta.
+  overall: PropTypes.number.isRequired,
+  // The answer you want less of, or null for a neutral question.
+  problem: PropTypes.string,
+  noun: PropTypes.string.isRequired,
+  onSelect: PropTypes.func,
+};
+
 // A user question's users who kept getting an answer: how many had it in
 // every session read (and in all but one), against what chance would give.
 function ConsistencyRow({ line, color, showSwatch, onSelect }) {
@@ -321,6 +514,7 @@ export default function AskPatterns({
   unit: unitProp,
 }) {
   const colorOf = useAnswerColor();
+  const { inHub } = useInsightsHub();
   const { summary, questions, sample, unit } = useRunData({
     summary: given,
     records,
@@ -423,6 +617,80 @@ export default function AskPatterns({
     </>
   );
 
+  // Inside the hub: numbers first, a dashed tick at the whole run's share
+  // ("All 29%"), a delta chip per callout, and one line for the groups too
+  // small to tell or for "no big difference".
+  const tally = runTally(counts, question);
+  const overallOf = (label) =>
+    tally.answered ? (tally.byLabel.get(label) || 0) / tally.answered : 0;
+  const problem = isYesNo(question) ? "No" : null;
+  const noun = rowsNoun(unit, sample, 2);
+  const chance = result.chance || [];
+  const chanceNames = chance
+    .slice(0, 3)
+    .map((group) => `${groupLabel(group.where)}, ${formatCount(group.n)}`)
+    .join(" · ");
+  const chanceTip = `${chanceNames}${chance.length > 3 ? " …" : ""}. These differ, but the gap could be chance. A larger run would tell.`;
+  const chanceText = `+${formatCount(chance.length)} ${chance.length === 1 ? "group" : "groups"}: too few to tell`;
+  const chanceLine = inHub && !tooFew && chance.length > 0 && (
+    <Tooltip arrow describeChild placement="top-start" title={chanceTip}>
+      <Typography
+        variant="s1"
+        color="text.secondary"
+        tabIndex={0}
+        component="p"
+        sx={{ m: 0, mt: 1, cursor: "help", width: "fit-content" }}
+      >
+        {chanceText}
+      </Typography>
+    </Tooltip>
+  );
+  const allKey = inHub && found && answer && (
+    <Tooltip title="The tick on each bar · deltas are points vs this" arrow>
+      <Stack
+        direction="row"
+        spacing={0.75}
+        alignItems="center"
+        tabIndex={0}
+        aria-label={`All: ${formatShare(result.rate)} ${answer}`}
+        sx={{ cursor: "help", whiteSpace: "nowrap", mr: 1 }}
+      >
+        <Box
+          aria-hidden
+          sx={{
+            height: 14,
+            borderLeft: "1.5px dashed",
+            borderColor: "text.secondary",
+          }}
+        />
+        <Typography variant="s1" color="text.secondary">
+          All {formatShare(result.rate)}
+        </Typography>
+      </Stack>
+    </Tooltip>
+  );
+  const hubRow = (pattern) => (
+    <HubPatternRow
+      key={pattern.key}
+      pattern={pattern}
+      color={colorOf(question, pattern.label)}
+      showSwatch={everyLabel}
+      overall={overallOf(pattern.label)}
+      problem={problem}
+      noun={noun}
+      onSelect={onSelect}
+    />
+  );
+  // Inside the hub how the callouts were tested sits in the title's ⓘ.
+  const across = everyLabel ? ` across ${question.labels.length} answers` : "";
+  const hubFootnote = [
+    `Each holds after correcting for ${formatCount(result.counted)} comparisons: ${formatCount(result.tested)} checked${across}, less the ones too small to ever stand out (Fisher's exact test, q < ${Q_MAX}).`,
+    sample.isSample ? sampleText(sample, unit) : "",
+    running ? "Rechecked every 10 seconds while answers arrive." : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+
   let body;
   if (tooFew)
     body = (
@@ -431,6 +699,86 @@ export default function AskPatterns({
           ? `Patterns appear once ${MIN_ANSWERED} rows are answered (${formatCount(result.answered)} so far).`
           : `Too few answers to compare groups (${formatCount(result.answered)}).`}
       </Typography>
+    );
+  else if (inHub && !patterns.length)
+    body = chanceLine || (
+      <Tooltip
+        arrow
+        describeChild
+        placement="top-start"
+        title={`No day, time, user, model, turn count, error or other answer has a clearly different share of ${everyLabel ? "any answer" : quoted(answer)}${running ? " yet" : ""}.`}
+      >
+        <Typography
+          variant="s1"
+          tabIndex={0}
+          component="p"
+          sx={{ m: 0, cursor: "help", width: "fit-content" }}
+        >
+          {formatCount(result.tested)} groups: no big difference
+        </Typography>
+      </Tooltip>
+    );
+  else if (inHub)
+    body = (
+      <>
+        <Box
+          component="ol"
+          aria-label="Strongest patterns"
+          sx={{
+            m: 0,
+            p: 0,
+            display: "flex",
+            flexDirection: "column",
+            gap: 0.5,
+          }}
+        >
+          {patterns.map(hubRow)}
+        </Box>
+        {more.length > 0 && moreShown > 0 && (
+          <Box
+            component="ol"
+            aria-label="More patterns"
+            sx={{
+              m: 0,
+              mt: 0.5,
+              p: 0,
+              display: "flex",
+              flexDirection: "column",
+              gap: 0.5,
+            }}
+          >
+            {more.slice(0, moreShown).map(hubRow)}
+          </Box>
+        )}
+        {more.length > 0 && (
+          <Stack direction="row" spacing={1} sx={{ mt: 0.5 }}>
+            {moreShown < more.length && (
+              <Button
+                size="small"
+                color="inherit"
+                aria-expanded={moreShown > 0}
+                onClick={() => setMoreShown((shown) => shown + MORE_PAGE)}
+                sx={{ color: "text.secondary" }}
+              >
+                {moreShown === 0
+                  ? `Show all ${formatCount(patterns.length + more.length)}`
+                  : `Show ${formatCount(Math.min(MORE_PAGE, more.length - moreShown))} more`}
+              </Button>
+            )}
+            {moreShown > 0 && (
+              <Button
+                size="small"
+                color="inherit"
+                onClick={() => setMoreShown(0)}
+                sx={{ color: "text.secondary" }}
+              >
+                Top {formatCount(patterns.length)} only
+              </Button>
+            )}
+          </Stack>
+        )}
+        {chanceLine}
+      </>
     );
   else if (!patterns.length)
     body = (
@@ -516,10 +864,19 @@ export default function AskPatterns({
     <VizCard
       title="What stands out"
       label="Patterns"
-      caption={caption}
+      caption={
+        inHub && found ? (
+          <>
+            {caption} {hubFootnote}
+          </>
+        ) : (
+          caption
+        )
+      }
       action={
         isYesNo(question) ? (
           <Stack direction="row" spacing={0.5} alignItems="center">
+            {allKey}
             {question.labels.map((label) => {
               const active = label === answer;
               return (
@@ -605,7 +962,7 @@ export default function AskPatterns({
         </Box>
       )}
       {body}
-      {!tooFew && patterns.length > 0 && (
+      {!inHub && !tooFew && patterns.length > 0 && (
         <Typography
           variant="caption"
           color="text.disabled"

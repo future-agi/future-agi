@@ -24,23 +24,18 @@ import { answerText, isFailure } from "../instantEvalAnswers";
 import { formatWhen, unitMeta } from "../instantEvalUnits";
 import { answerColor } from "../results/answerColors";
 import { answerState } from "./viz";
-import { facetLine } from "./askFormat";
+import {
+  ANSWERS_ID,
+  HUB_FIRST_ROWS,
+  HUB_MORE_ROWS,
+  answerReason,
+  facetLine,
+} from "./askFormat";
 
 // The table never holds more rows than this; past it, export them.
 const TABLE_MAX_ROWS = 1500;
 // More questions than this share one column.
 const MAX_ANSWER_COLUMNS = 3;
-// Inside the hub the table starts short, then grows 25 rows a click.
-export const HUB_FIRST_ROWS = 10;
-export const HUB_MORE_ROWS = 25;
-
-// Jev's reason for an answer, its first two sentences at most.
-export function answerReason(record, configId) {
-  const text = String(record?.answers?.[configId]?.explanation || "").trim();
-  if (!text) return "";
-  const sentences = text.split(/\n+|(?<=[.!?])\s+/).filter(Boolean);
-  return sentences.slice(0, 2).join(" ");
-}
 
 const pulse = keyframes`
   0%, 100% { opacity: 0.35; }
@@ -272,7 +267,7 @@ export default function AskRowsTable({
     // table container).
     <Box
       component="section"
-      id="ask-answers"
+      id={ANSWERS_ID}
       aria-label={`${meta.title} asked about`}
       sx={{ scrollMarginTop: 16 }}
     >

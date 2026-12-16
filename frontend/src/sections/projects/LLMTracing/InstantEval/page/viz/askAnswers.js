@@ -137,6 +137,17 @@ export function formatShare(value) {
   return `${Math.round(pct)}%`;
 }
 
+// The 95% margin of error, in points, of a share measured on `n` rows when
+// the whole run's share is `rate`.
+export const marginPoints = (rate, n) => {
+  const p = Math.min(0.99, Math.max(0.01, rate ?? 0.5));
+  return n > 0 ? 1.96 * Math.sqrt((p * (1 - p)) / n) * 100 : 0;
+};
+
+// "+12" or "−8": points of a group's share against the whole run's.
+export const pointsText = (delta) =>
+  `${delta > 0 ? "+" : "−"}${Math.round(Math.abs(delta) * 100)}`;
+
 /**
  * Each count's share of `total` in whole percents that add up to what the
  * counts cover together (100 when they are all of `total`): each is rounded

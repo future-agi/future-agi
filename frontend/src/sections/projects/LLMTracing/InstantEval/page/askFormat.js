@@ -73,6 +73,29 @@ export function facetLine(facets = {}) {
     .join(" · ");
 }
 
+// Inside the hub the answers table starts short, then grows 25 rows a click.
+export const HUB_FIRST_ROWS = 10;
+export const HUB_MORE_ROWS = 25;
+
+// Jev's reason for an answer, its first two sentences at most.
+export function answerReason(record, configId) {
+  const text = String(record?.answers?.[configId]?.explanation || "").trim();
+  if (!text) return "";
+  const sentences = text.split(/\n+|(?<=[.!?])\s+/).filter(Boolean);
+  return sentences.slice(0, 2).join(" ");
+}
+
+// Inside the hub the answers table sits below the charts: a group chosen on
+// a chart scrolls to it.
+export const ANSWERS_ID = "ask-answers";
+export function scrollToAnswers() {
+  setTimeout(() => {
+    globalThis.document
+      ?.getElementById(ANSWERS_ID)
+      ?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+  }, 30);
+}
+
 // How long a run has been answering: the time it actually ran, with the time
 // it sat paused or stopped apart ("in 41 min (idle 3 h 33 min)"). Without
 // that split, the wall time since it started.

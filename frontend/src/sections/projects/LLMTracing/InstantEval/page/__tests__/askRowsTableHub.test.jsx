@@ -5,11 +5,8 @@ import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { InsightsHubContext } from "src/sections/insights-hub/hubContext";
 import { palette } from "src/theme/palette";
 import { typography } from "src/theme/typography";
-import AskRowsTable, {
-  HUB_FIRST_ROWS,
-  HUB_MORE_ROWS,
-  answerReason,
-} from "../AskRowsTable";
+import AskRowsTable from "../AskRowsTable";
+import { HUB_FIRST_ROWS, HUB_MORE_ROWS, answerReason } from "../askFormat";
 
 vi.mock("src/components/iconify", () => ({ default: () => null }));
 
