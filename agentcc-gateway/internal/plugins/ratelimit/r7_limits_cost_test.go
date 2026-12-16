@@ -93,17 +93,14 @@ func TestR7OrgTPMAllLimitsOneCallEachWay(t *testing.T) {
 	if spy.allow.Load() != 0 || spy.allowN.Load() != 1 || spy.settle.Load() != 1 {
 		t.Errorf("Allow %d AllowN %d Settle %d, want 0, 1 and 1", spy.allow.Load(), spy.allowN.Load(), spy.settle.Load())
 	}
-	if _, ok := rc.Metadata[metaTPMHold]; ok {
-		t.Errorf("the token hold is still on the request after it settled")
-	}
-	// A second ProcessResponse (no hold left) settles nothing.
+	// A second ProcessResponse settles nothing (idempotent sync.Once).
 	p.ProcessResponse(ctx, rc)
 	if spy.settle.Load() != 1 {
 		t.Errorf("settled twice")
 	}
 }
 
-// keyPart keeps short plain values and hashes the rest, so no two (org, kind,
+// KeyPart keeps short plain values and hashes the rest, so no two (org, kind,
 // value) counters share a key.
 func TestR7PerModelRPMCounterKeysAreUnambiguous(t *testing.T) {
 	long := string(make([]byte, 65))
@@ -114,35 +111,21 @@ func TestR7PerModelRPMCounterKeysAreUnambiguous(t *testing.T) {
 		{"gpt-4o", true}, {"org-a", true}, {"u1", true},
 		{"ft:gpt-4o:acme:x", false}, {"{tag}", false}, {"#abc", false}, {long, false}, {"", false},
 	} {
-		got := keyPart(c.in)
+		got := redisstate.KeyPart(c.in)
 		if (got == c.in) != c.kept {
-			t.Errorf("keyPart(%q) = %q, kept=%v want %v", c.in, got, got == c.in, c.kept)
+			t.Errorf("KeyPart(%q) = %q, kept=%v want %v", c.in, got, got == c.in, c.kept)
 		}
 		if !c.kept && (len(got) != 33 || got[0] != '#') {
-			t.Errorf("keyPart(%q) = %q, want # and 32 hex characters", c.in, got)
+			t.Errorf("KeyPart(%q) = %q, want # and 32 hex characters", c.in, got)
 		}
 	}
-	a := orgCounterFor("a:model:b", "model", "c", "rpm")
-	b := orgCounterFor("a", "model", "b:model:c", "rpm")
+	a := redisstate.OrgEntityKey("a:model:b", "model", "c", "rpm")
+	b := redisstate.OrgEntityKey("a", "model", "b:model:c", "rpm")
 	if a == b {
 		t.Errorf("two (org, model) pairs share the counter %q", a)
 	}
-	if orgCounter("org-a", "rpm") == orgCounter("org-b", "rpm") {
+	if redisstate.OrgScopeKey("org-a", "rpm") == redisstate.OrgScopeKey("org-b", "rpm") {
 		t.Errorf("two orgs share a counter")
-	}
-}
-
-// The token hold survives its round trip through the metadata.
-func TestR7OrgTPMHoldEncoding(t *testing.T) {
-	h := tokenHold{estimate: 512, window: 1729551600, local: true, scope: scopeOrgTPM | scopeKeyTPM, remaining: 9488}
-	got, ok := decodeTokenHold(h.encode())
-	if !ok || got != h {
-		t.Errorf("decode(encode(%+v)) = %+v, %v", h, got, ok)
-	}
-	for _, bad := range []string{"", "1|2|3", "x|1|0|1|1", "1|2|0|1|y"} {
-		if _, ok := decodeTokenHold(bad); ok {
-			t.Errorf("decodeTokenHold(%q) accepted", bad)
-		}
 	}
 }
 

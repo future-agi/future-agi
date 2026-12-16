@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	ratelimitplugin "github.com/futureagi/agentcc-gateway/internal/plugins/ratelimit"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/routing"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
@@ -55,6 +56,21 @@ func (o orgTargetOverride) healthException() func(string) bool {
 // A stream receiver takes ownership only after successful startup.
 func (h *Handlers) executeProviderFailover(ctx context.Context, rc *models.RequestContext, fo *routing.Failover, orgCfg *tenant.OrgConfig, call func(ctx context.Context, providerID string, p providers.Provider, modelOverride string) error, stream ...**routing.ProbeLease) (*routing.FailoverResult, error) {
 	resolved := make(map[string]providers.Provider)
+	holds := make(map[string]*ratelimitplugin.ProviderHold)
+	rollbackPendingHolds := func() {
+		for id, hold := range holds {
+			hold.Rollback()
+			delete(holds, id)
+		}
+	}
+	defer rollbackPendingHolds()
+	type capacityExclusion struct {
+		providerID string
+		err        error
+		orgOwned   bool
+	}
+	var capacityExclusions []capacityExclusion
+	dispatched := false
 	registry := fo.CircuitBreakers()
 	overrides := h.targetOverrides(ctx, rc, rc.Metadata["org_id"], orgCfg)
 	// Honor sticky prompt_cache_key affinity on the primary attempt so
@@ -64,6 +80,9 @@ func (h *Handlers) executeProviderFailover(ctx context.Context, rc *models.Reque
 		ctx = routing.WithPreferredProvider(ctx, preferred)
 	}
 	scoped := fo.WithIndependentHealth(overrides.healthException()).WithTargetAdmission(func(callCtx context.Context, id, modelOverride string) (*routing.ProbeLease, error) {
+		// Release any hold from a previously failed or model-circuit-skipped
+		// candidate before admitting the next target.
+		rollbackPendingHolds()
 		if err := callCtx.Err(); err != nil {
 			return nil, err
 		}
@@ -85,9 +104,34 @@ func (h *Handlers) executeProviderFailover(ctx context.Context, rc *models.Reque
 			return nil, routing.ExcludeTarget(h.unavailableModelError(rc, orgCfg, rc.Model))
 		}
 		resolved[id] = p
-		return h.admitProvider(callCtx, registry, rc, id, p)
+		lease, admitErr := h.admitProvider(callCtx, registry, rc, id, p)
+		if admitErr != nil {
+			return nil, admitErr
+		}
+		targetModel := rc.Model
+		if modelOverride != "" {
+			targetModel = modelOverride
+		}
+		if registry.IsEnabled() && registry.Refuses(id, targetModel) {
+			lease.Abandon()
+			return nil, routing.CircuitOpenError()
+		}
+		orgOwned := p != base
+		hold, rlErr := h.admitProviderRateLimit(callCtx, rc, id, orgOwned)
+		if rlErr != nil {
+			lease.Abandon()
+			capacityExclusions = append(capacityExclusions, capacityExclusion{providerID: id, err: rlErr, orgOwned: orgOwned})
+			return nil, routing.ExcludeTarget(rlErr)
+		}
+		if hold != nil {
+			holds[id] = hold
+		}
+		return lease, nil
 	})
 	invoke := func(callCtx context.Context, id, model string) error {
+		// Keep holds[id] alive across retries on the same target; only roll
+		// back when failover moves to another candidate or exits with an error.
+		dispatched = true
 		return call(callCtx, id, resolved[id], model)
 	}
 	var res *routing.FailoverResult
@@ -101,8 +145,19 @@ func (h *Handlers) executeProviderFailover(ctx context.Context, rc *models.Reque
 	} else {
 		res, err = scoped.Execute(ctx, rc.Model, invoke)
 	}
-	if err == nil && res != nil && res.ProviderID != "" {
-		h.pinPromptCacheProvider(rc, rc.Model, res.ProviderID)
+	if dispatched {
+		for _, ex := range capacityExclusions {
+			h.recordProviderRateLimitFallback(ex.providerID, ex.err, ex.orgOwned)
+		}
+	}
+	if err == nil && res != nil {
+		if hold := holds[res.ProviderID]; hold != nil {
+			delete(holds, res.ProviderID)
+			hold.Attach(rc)
+		}
+		if res.ProviderID != "" {
+			h.pinPromptCacheProvider(rc, rc.Model, res.ProviderID)
+		}
 	}
 	return res, err
 }

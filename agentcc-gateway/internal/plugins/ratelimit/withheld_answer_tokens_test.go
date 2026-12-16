@@ -56,6 +56,8 @@ func TestR7OrgTPMCountsAWithheldAnswer(t *testing.T) {
 	mk := func(key string) *models.RequestContext {
 		rc := r7RC("org-a", key, "m-chat")
 		rc.Metadata["org_rate_limit_tpm"] = "1000"
+		maxTok := 500
+		rc.Request.MaxTokens = &maxTok
 		return rc
 	}
 	rc1 := mk("k1")
