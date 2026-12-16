@@ -1263,7 +1263,13 @@ def _sdk_v1_post(monkeypatch, template, completion_value, *, protect_flash):
             "protect_flash": protect_flash,
         },
     )
-    with patch("agentic_eval.core.llm.llm.LLM") as llm:
+    with (
+        patch(
+            "tfc.middleware.workspace_context.get_current_organization",
+            return_value=request.user.organization,
+        ),
+        patch("agentic_eval.core.llm.llm.LLM") as llm,
+    ):
         completion = llm.return_value._try_gateway_completion
         completion.return_value = completion_value
         response = eval_views.StandaloneEvalView().post(request)
