@@ -879,21 +879,23 @@ _PROVIDER_MANIFEST_METADATA_KEYS = ("provider_import", "provider_lifecycle")
 
 
 def _provider_manifest(job: HostedHarnessJob) -> bytes | None:
-    """The sealed manifest the run's environment keeps, when the run's agent is a provider import and the manifest
-    records one: from the sealed bundle its edits carry, else from its default pair's archive.
+    """The sealed manifest the run's environment keeps, when it records how a provider agent is reached (its
+    import or its lifecycle) and the run is of the environment's default agent: from the sealed bundle the
+    environment's edits carry, else from its default pair's archive.
 
-    A certify seals a new bundle from the pair's own files, and the import a build made of a provider agent is
-    recorded only in a sealed manifest: every certify for such an agent is given this one to carry it over. Read
-    from storage each time, so a certify that failed or a launch that died loses nothing. A storage outage is raised.
+    A certify seals a new bundle from the pair's own files, and those records are made by a build and kept only
+    in a sealed manifest: every certify is given this one to carry them over. What the environment keeps was
+    sealed for its default agent, so a run of another agent version is given none. Read from storage each time,
+    so a certify that failed or a launch that died loses nothing. A storage outage is raised.
     """
-    if ((job.payload or {}).get("agent") or {}).get("mode") != "provider_import":
-        return None
-    payload = (
+    environment = (
         HostedHarnessJob.no_workspace_objects.filter(id=job.environment_id or job.id)
-        .values_list("payload", flat=True)
+        .values_list("payload", "agent_version_id")
         .first()
     )
-    metadata = (payload or {}).get("metadata") or {}
+    if environment is None or environment[1] != job.agent_version_id:
+        return None
+    metadata = (environment[0] or {}).get("metadata") or {}
     for key in (
         archives.own_sealed_key(job, metadata),
         archives.own_key(

@@ -1074,21 +1074,19 @@ class TestCast:
     @pytest.mark.parametrize(
         "cached", [True, False], ids=["a cached bundle", "the default pair's archive"]
     )
-    def test_every_certify_is_given_the_manifest_that_records_the_provider_import(
+    def test_every_certify_is_given_the_manifest_that_records_the_provider_lifecycle(
         self, user, workspace, storage, settings, cached
     ):
         settings.HARNESS_BUNDLE_CERTIFY_ENABLED = True
         provider_manifest = {
             **MANIFEST,
             "digest": BUNDLE_DIGEST,
-            "metadata": {
-                "provider_import": {"type": "vapi", "source_target_id": "asst_123"}
-            },
+            "metadata": {"provider_lifecycle": {"type": "vapi", "scope": "world"}},
         }
         environment = _environment(
             user,
             workspace,
-            f"asm-provider-import-{cached}",
+            f"asm-provider-lifecycle-{cached}",
             storage,
             body=_sealed_authoring(
                 **{
@@ -1101,13 +1099,11 @@ class TestCast:
         if not cached:
             _uncache(environment)
 
-        def assembled_for(key, mode):
+        def assembled_for(key, *, default_agent=True):
             run = _run(environment, key=key)
-            run.payload = {
-                **run.payload,
-                "agent": {**run.payload["agent"], "mode": mode},
-            }
-            run.save(update_fields=["payload"])
+            if not default_agent:
+                run.agent_version = None
+                run.save(update_fields=["agent_version"])
             assert assembly.prepare_launch(run).outcome == "miss"
             # That certify fails: the launch after it certifies again.
             rows.update(state="failed", error={"code": "x"})
@@ -1116,15 +1112,15 @@ class TestCast:
             )
 
         for key in ("r1", "r2"):
-            assembled = assembled_for(key, "provider_import")
+            assembled = assembled_for(key)
             assert json.loads(assembled["environment-bundle/manifest.json"]) == (
                 provider_manifest
             )
             assert "runtime-validation.json" not in assembled
             assert "environment-bundle/actors.json" not in assembled
-        # A run of an agent that is not a provider import is given none.
+        # What the environment keeps was sealed for its default agent: another agent's run is given none.
         assert "environment-bundle/manifest.json" not in assembled_for(
-            "r3", "connect_only"
+            "r3", default_agent=False
         )
 
 
