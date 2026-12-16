@@ -8,7 +8,7 @@ Includes Phase 5.2 tests for advanced filters, search, sessions, and export.
 import json
 from datetime import timedelta
 from decimal import Decimal
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, call, patch
 
 import pytest
 from django.utils import timezone
@@ -435,8 +435,8 @@ class TestAgentccGatewayAPI:
                 format="json",
             )
         # Both lookups passed the ID form check and read the batch's record.
-        assert mock_cache.get.call_count == 2
-        mock_cache.get.assert_called_with(f"agentcc_batch:{BATCH_ID}")
+        record_reads = call(f"agentcc_batch:{BATCH_ID}")
+        assert mock_cache.get.call_args_list.count(record_reads) == 2
         if expected_org is not None:
             assert get.status_code == cancel.status_code == status.HTTP_200_OK
             client.get_batch.assert_called_once_with(BATCH_ID, org_id=expected_org)

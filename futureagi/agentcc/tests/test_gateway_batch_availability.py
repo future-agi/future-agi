@@ -4,7 +4,7 @@ The gateway read reports delegated_batch_available false, submit-batch refuses
 before any gateway call, and a batch is read or cancelled by its ID as the
 caller's organization (org_id) with the admin token. An ID not of a form the
 gateway accepts is not found and never sent. Cancelling takes an organization
-Owner or Admin; reading stays open to the organization's members.
+Owner or Admin; below Admin, a batch is read only by the user who submitted it.
 """
 
 import uuid
@@ -27,8 +27,7 @@ from tfc.constants.roles import OrganizationRoles
 GATEWAY = "/agentcc/gateways/default/"
 UNAVAILABLE_CODE = "feature_unavailable_733"
 UNAVAILABLE_MESSAGE = (
-    "Unavailable in this release: Batch submission is turned off on this "
-    "deployment."
+    "Unavailable in this release: Batch submission is turned off on this deployment."
 )
 
 
@@ -291,8 +290,8 @@ def test_an_id_not_of_the_batch_form_is_not_found_and_never_sent(
     cache.get.assert_not_called()
 
 
-def _client_with_level(organization, workspace, role, level):
-    """A signed-in client for a new user of organization at role and level."""
+def _actor_with_level(organization, workspace, role, level):
+    """A new user of organization at role and level, and a signed-in client."""
     actor = User.objects.create_user(
         email=f"batch-{uuid.uuid4().hex}@futureagi.com",
         name="Batch User",
@@ -317,7 +316,12 @@ def _client_with_level(organization, workspace, role, level):
     client = WorkspaceAwareAPIClient()
     client.force_authenticate(user=actor)
     client.set_workspace(workspace)
-    return client
+    return actor, client
+
+
+def _client_with_level(organization, workspace, role, level):
+    """A signed-in client for a new user of organization at role and level."""
+    return _actor_with_level(organization, workspace, role, level)[1]
 
 
 # (role, level) of organization users below Admin.
@@ -349,14 +353,13 @@ def _own_batch(monkeypatch):
 @pytest.mark.integration
 @pytest.mark.api
 @pytest.mark.django_db
-@pytest.mark.parametrize(
-    ("role", "level"), BELOW_ADMIN, ids=["member", "viewer"]
-)
+@pytest.mark.parametrize(("role", "level"), BELOW_ADMIN, ids=["member", "viewer"])
 def test_cancel_below_admin_is_forbidden_and_never_sent(
     organization, workspace, monkeypatch, role, level
 ):
-    """The batch is the caller's own organization's, so only the role check
-    refuses it: without the check the cancel reaches the gateway and is 200."""
+    """The batch is the caller's own organization's, so only a role check
+    refuses it: without the check the cancel reaches the gateway and is 200.
+    A Viewer is refused first by the gateway write permission."""
     client = _client_with_level(organization, workspace, role, level)
     sent, (gateway, org, cache_patch) = _own_batch(monkeypatch)
     with gateway, org, cache_patch as cache:
@@ -364,7 +367,8 @@ def test_cancel_below_admin_is_forbidden_and_never_sent(
         response = _lookup(client, "cancel", BATCH_ID)
 
     assert response.status_code == status.HTTP_403_FORBIDDEN
-    assert response.json()["message"] == BATCH_CANCEL_ADMIN
+    if role == OrganizationRoles.MEMBER:
+        assert response.json()["message"] == BATCH_CANCEL_ADMIN
     assert sent == []
     cache.get.assert_not_called()
 
@@ -372,19 +376,30 @@ def test_cancel_below_admin_is_forbidden_and_never_sent(
 @pytest.mark.integration
 @pytest.mark.api
 @pytest.mark.django_db
-@pytest.mark.parametrize(
-    ("role", "level"), BELOW_ADMIN, ids=["member", "viewer"]
-)
-def test_get_stays_open_below_admin(
-    organization, workspace, monkeypatch, role, level
+@pytest.mark.parametrize(("role", "level"), BELOW_ADMIN, ids=["member", "viewer"])
+@pytest.mark.parametrize("own", [True, False], ids=["own-batch", "another-users"])
+def test_get_below_admin_reaches_only_a_batch_the_caller_submitted(
+    organization, workspace, monkeypatch, role, level, own
 ):
-    """Guards existing behaviour: passes with or without the cancel role check."""
-    client = _client_with_level(organization, workspace, role, level)
+    """Guards existing behaviour: passes with or without the cancel role check.
+
+    Below Admin, a batch is read only by the user recorded as its submitter;
+    another user's batch is not found and never sent."""
+    actor, client = _actor_with_level(organization, workspace, role, level)
+    records = {
+        f"agentcc_batch:{BATCH_ID}": "org-a",
+        f"agentcc_batch_user:{BATCH_ID}": str(actor.id) if own else str(uuid.uuid4()),
+    }
     sent, (gateway, org, cache_patch) = _own_batch(monkeypatch)
     with gateway, org, cache_patch as cache:
-        cache.get.return_value = "org-a"
+        cache.get.side_effect = records.get
         response = _lookup(client, "get", BATCH_ID)
 
+    if not own:
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+        assert response.json()["message"] == "Batch not found"
+        assert sent == []
+        return
     assert response.status_code == status.HTTP_200_OK
     (request,) = sent
     assert request.method == "GET"
