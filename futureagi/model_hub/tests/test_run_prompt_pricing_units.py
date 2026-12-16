@@ -97,9 +97,35 @@ def test_character_provider_fixture_contract(
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("scenario", ["explicit characters", "tokens only"])
 def test_preview_api_preserves_character_usage_or_labels_estimate(
-    live_server, user, workspace, character_usage_provider, scenario
+    live_server, user, workspace, character_usage_provider, scenario, monkeypatch
 ):
+    import httpx
+
+    from tfc.utils.ssrf_httpx import (
+        check_outbound_url as real_check_outbound_url,
+    )
+
     provider_url, observed_usage = character_usage_provider
+    monkeypatch.setattr(
+        "model_hub.utils.custom_model_credentials.check_outbound_url",
+        lambda url, **kwargs: (
+            None if url == provider_url else real_check_outbound_url(url, **kwargs)
+        ),
+    )
+    monkeypatch.setattr(
+        "model_hub.utils.litellm_client_guard.pinned_client",
+        lambda **kwargs: httpx.Client(
+            follow_redirects=kwargs.get("follow_redirects", False),
+            timeout=kwargs.get("timeout"),
+        ),
+    )
+    monkeypatch.setattr(
+        "model_hub.utils.litellm_client_guard.pinned_async_client",
+        lambda **kwargs: httpx.AsyncClient(
+            follow_redirects=kwargs.get("follow_redirects", False),
+            timeout=kwargs.get("timeout"),
+        ),
+    )
     organization = user.organization
     key = OrgApiKey.objects.create(
         name="Synthetic pricing check",

@@ -1167,6 +1167,52 @@ class TestWarnings:
             one["code"] for one in self._warnings(environment)
         }
 
+    def test_checks_not_measured_warns_when_calls_are_not_seen(
+        self, user, workspace, storage, monkeypatch
+    ):
+        from simulate.models import HarnessSuiteMember
+        from simulate.services import harness_scenario_lifecycle
+
+        environment = _environment(user, workspace, "pk-w-calls-unseen", storage)
+        keys = sorted(
+            HarnessSuiteMember.no_workspace_objects.filter(
+                suite_version=environment.suite_version
+            ).values_list("scenario_key", flat=True)
+        )
+        kept = {
+            "format": 2,
+            "proved": False,
+            "kept_as_written": True,
+            "blocked_reason": "solution_assumed",
+            "assumed": ["post_reply"],
+            "excused": ["reply_posted", "thread_holds_reply"],
+            "evidence": {
+                "reply_posted": ["tool_calls"],
+                "thread_holds_reply": ["world_state"],
+            },
+        }
+        HarnessSuiteValidation.no_workspace_objects.create(
+            suite_version=environment.suite_version,
+            environment_version=environment.environment_version,
+            status="partial",
+            proved_at=timezone.now(),
+            proofs={keys[0]: kept},
+        )
+
+        # The pair's readiness reads the agent's tool calls as not shared with the run.
+        monkeypatch.setattr(
+            harness_scenario_lifecycle, "uncaptured", lambda *a, **k: {"tool_calls"}
+        )
+        (warning,) = [
+            one
+            for one in self._warnings(environment)
+            if one["code"] == "checks_not_measured"
+        ]
+        assert warning["scenario_keys"] == [keys[0]]
+        # The check no call can verify is promised unmeasured first; the one a call's own tool calls score follows.
+        message = warning["message"]
+        assert 0 <= message.index("thread_holds_reply") < message.index("reply_posted")
+
     def test_a_version_without_a_number_is_never_named_none(
         self, user, workspace, storage
     ):

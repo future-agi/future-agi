@@ -131,24 +131,25 @@ func scopeFixture(t *testing.T, allowed ...string) context.Context {
 }
 
 // A routing or conditional model_override rewrites the upstream name of the
-// requested model, and records that where it is applied. The key is checked
-// against the logical model, as on the live path, so a key restricted to gpt-4o
-// still runs a job routed to gpt-4o-prod.
+// requested model, and records that where it is applied. As on the live path,
+// the key must grant both the logical model and the rewritten target model.
 func TestScheduledScopeChecksTheLogicalModelNotTheOverride(t *testing.T) {
-	ctx := scopeFixture(t, "gpt-4o")
 	routed := func() *models.RequestContext {
 		rc := &models.RequestContext{Model: "gpt-4o", Provider: "openai", Request: &models.ChatCompletionRequest{Model: "gpt-4o-prod"}}
 		rc.Flags.UpstreamOverride = models.UpstreamOverride{Logical: "gpt-4o", Upstream: "gpt-4o-prod"}
 		return rc
 	}
+	if refusal := scheduledScopeRefusal(scopeFixture(t, "gpt-4o"), routed()); refusal == nil {
+		t.Fatal("a model_override outside the key's model list was allowed")
+	}
+	ctx := scopeFixture(t, "gpt-4o", "gpt-4o-prod")
 	if refusal := scheduledScopeRefusal(ctx, routed()); refusal != nil {
-		t.Fatalf("a model_override of the requested model was refused: %v", refusal)
+		t.Fatalf("a granted model_override of the requested model was refused: %v", refusal)
 	}
 
-	// Without that record, or with one for another name or for a logical model
-	// the key does not grant, the name sent must be granted itself.
+	// Without a grant for the name sent, or when the recorded override is for a
+	// logical model the key does not grant, dispatch is refused.
 	for name, change := range map[string]func(*models.RequestContext){
-		"no override recorded":         func(rc *models.RequestContext) { rc.Flags.UpstreamOverride = models.UpstreamOverride{} },
 		"another name sent":            func(rc *models.RequestContext) { rc.Request.Model = "other-model" },
 		"override of an ungranted one": func(rc *models.RequestContext) { rc.Flags.UpstreamOverride.Logical = "other-model" },
 	} {
@@ -431,10 +432,9 @@ func TestScheduledFailoverSkipsAnUngrantedTargetForALaterGrantedOne(t *testing.T
 	}
 }
 
-// A key limited to gpt-4o runs a job whose route overrides gpt-4o to the
-// provider's own name for it, gpt-4o-prod, which the key does not list. The job
-// completes and the upstream is sent gpt-4o-prod. The run goes through the
-// real handler and provider failover; no override is set by hand.
+// A key limited to gpt-4o cannot run a job whose route overrides gpt-4o to
+// gpt-4o-prod unless the key also grants gpt-4o-prod. Once the key grants the
+// override target, the job completes and the upstream is sent gpt-4o-prod.
 func TestScheduledJobRunsARouteOverrideOfAGrantedModel(t *testing.T) {
 	routed := newScheduledTargetUpstream(t, http.StatusOK)
 	spare := newScheduledTargetUpstream(t, http.StatusOK)
@@ -442,12 +442,21 @@ func TestScheduledJobRunsARouteOverrideOfAGrantedModel(t *testing.T) {
 		[]config.RoutingTargetConfig{{Provider: "sched-a", ModelOverride: "gpt-4o-prod"}, {Provider: "sched-b", ModelOverride: "gpt-4o-prod"}},
 		map[string]*scheduledTargetUpstream{"sched-a": routed, "sched-b": spare},
 		nil)
-	if k := f.srv.keyStore.Lookup(scheduledCreator); k.CanAccessModel("gpt-4o-prod") {
+	k := f.srv.keyStore.Lookup(scheduledCreator)
+	if k.CanAccessModel("gpt-4o-prod") {
 		t.Fatal("the key grants gpt-4o-prod itself; the test would prove nothing")
 	}
+	if _, err := f.srv.executeScheduled(scheduledCreatorJob(f)); !errors.Is(err, scheduled.ErrNotAuthorized) {
+		t.Fatalf("scheduled run routed to ungranted gpt-4o-prod: err=%v, want not authorized", err)
+	}
+	if a, b := routed.calls.Load(), spare.calls.Load(); a != 0 || b != 0 {
+		t.Fatalf("ungranted model_override reached upstream: sched-a=%d sched-b=%d", a, b)
+	}
+
+	f.srv.keyStore.Update(k.ID, nil, nil, []string{"gpt-4o", "gpt-4o-prod"}, nil, nil)
 	out, err := f.srv.executeScheduled(scheduledCreatorJob(f))
 	if err != nil {
-		t.Fatalf("scheduled run routed to gpt-4o-prod: %v", err)
+		t.Fatalf("scheduled run routed to granted gpt-4o-prod: %v", err)
 	}
 	if !strings.Contains(string(out), "target answer") {
 		t.Fatal("the job's result is not the routed target's answer")
