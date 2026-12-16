@@ -514,3 +514,103 @@ def test_legacy_sse_refuses_encoded_or_oversized_post_reply(
         assert bad_body.pulled == 0
     else:
         assert 0 < bad_body.pulled <= max_pulled
+
+
+def test_iter_bounded_sse_lines_scans_long_unterminated_line_linearly(monkeypatch):
+    import ee.falcon_ai.mcp_proxy as mcp_proxy_mod
+
+    class _CountingBytearray(bytearray):
+        scanned = 0
+
+        def find(self, sub, start=0, end=None):
+            stop = len(self) if end is None else min(end, len(self))
+            idx = (
+                super().find(sub, start, stop)
+                if end is not None
+                else super().find(sub, start)
+            )
+            _CountingBytearray.scanned += (
+                idx - start + 1 if idx != -1 else max(0, stop - start)
+            )
+            return idx
+
+    monkeypatch.setattr(outbound, "MAX_RESPONSE_BYTES", 64 * 1024)
+    monkeypatch.setattr(mcp_proxy_mod, "bytearray", _CountingBytearray, raising=False)
+    chunks = [b"data: "] + [b"abcd"] * 2000
+    total_bytes = sum(len(c) for c in chunks)
+
+    class _Stream:
+        headers = {"content-type": "text/event-stream"}
+
+        def iter_bytes(self):
+            return iter(chunks)
+
+    lines = list(MCPConnectorProxy()._iter_bounded_sse_lines(_Stream(), deadline=1e12))
+
+    assert lines == ["data: " + "abcd" * 2000]
+    assert _CountingBytearray.scanned <= 2 * total_bytes
+
+
+def test_iter_bounded_sse_lines_handles_split_crlf_and_trailing_cr(monkeypatch):
+    monkeypatch.setattr(outbound, "MAX_RESPONSE_BYTES", 4096)
+
+    class _Stream:
+        headers = {"content-type": "text/event-stream"}
+
+        def iter_bytes(self):
+            return iter(
+                [
+                    b"event: message\r",
+                    b"\ndata: one\r",
+                    b"",
+                    b"data: two\r\n",
+                    b"tail\r",
+                ]
+            )
+
+    lines = list(MCPConnectorProxy()._iter_bounded_sse_lines(_Stream(), deadline=1e12))
+
+    assert lines == ["event: message", "data: one", "data: two", "tail"]
+
+
+def test_legacy_sse_async_before_send_respects_exchange_deadline(monkeypatch):
+    monkeypatch.setattr(MCPConnectorProxy, "_session_cache", {})
+    monkeypatch.setattr(
+        "ee.falcon_ai.mcp_proxy.decrypt_token", lambda value: "synthetic-credential"
+    )
+    gate = threading.Event()
+
+    def handler(request):
+        return httpx.Response(405)
+
+    transport = httpx.MockTransport(handler)
+    monkeypatch.setattr(
+        outbound, "client", lambda timeout: httpx.Client(transport=transport)
+    )
+    monkeypatch.setattr(
+        outbound, "async_client", lambda timeout: httpx.AsyncClient(transport=transport)
+    )
+
+    calls = 0
+
+    async def slow_before_send():
+        nonlocal calls
+        calls += 1
+        if calls == 3:
+            while not gate.is_set():
+                await asyncio.sleep(0.01)
+
+    proxy = MCPConnectorProxy()
+    monkeypatch.setattr(proxy, "TIMEOUT", 0.1)
+    try:
+        with pytest.raises(httpx.ReadTimeout):
+            asyncio.run(
+                proxy._async_post_with_fallback(
+                    _connector(auth_type="bearer", auth_header_value="ciphertext"),
+                    {"jsonrpc": "2.0", "id": 1, "method": "tools/call"},
+                    {},
+                    before_send=slow_before_send,
+                )
+            )
+    finally:
+        gate.set()

@@ -672,6 +672,7 @@ class MCPConnectorProxy:
         limit = outbound.MAX_RESPONSE_BYTES
         total_bytes = 0
         buf = bytearray()
+        scan_from = 0
         for chunk in stream.iter_bytes():
             if cancelled is not None and cancelled.is_set():
                 raise AttemptRefused("MCP request cancelled")
@@ -681,20 +682,30 @@ class MCPConnectorProxy:
             total_bytes += len(chunk)
             if total_bytes > limit:
                 raise outbound.ResponseTooLarge()
+            if not chunk:
+                continue
             buf.extend(chunk)
             while True:
-                lf = buf.find(b"\n")
-                cr = buf.find(b"\r")
-                if cr != -1 and (lf == -1 or cr < lf):
+                lf = buf.find(b"\n", scan_from)
+                cr = (
+                    buf.find(b"\r", scan_from, lf)
+                    if lf != -1
+                    else buf.find(b"\r", scan_from)
+                )
+                if cr != -1:
                     if cr + 1 == len(buf):
+                        scan_from = cr
                         break
                     step = 2 if buf[cr + 1 : cr + 2] == b"\n" else 1
                     line = bytes(buf[:cr])
                     del buf[: cr + step]
+                    scan_from = 0
                 elif lf != -1:
                     line = bytes(buf[:lf])
                     del buf[: lf + 1]
+                    scan_from = 0
                 else:
+                    scan_from = len(buf)
                     break
                 yield line.decode("utf-8", errors="replace")
         if buf:
@@ -710,6 +721,7 @@ class MCPConnectorProxy:
         timeout=None,
         before_send=None,
         cancelled=None,
+        deadline=None,
     ):
         """Send ``payload`` over the legacy HTTP+SSE transport and return the
         reply: open the GET event stream at the configured URL, post the
@@ -717,7 +729,8 @@ class MCPConnectorProxy:
         stream advertises (same origin only), and read each reply, matched by
         request id, from the stream."""
         timeout = timeout or self.TIMEOUT
-        deadline = time.monotonic() + self._background_timeout(timeout)
+        if deadline is None:
+            deadline = time.monotonic() + self._background_timeout(timeout)
         url = connector.server_url
 
         def check_send():
@@ -900,6 +913,9 @@ class MCPConnectorProxy:
         if self._legacy_sse_applies(connector, last_error):
             loop = asyncio.get_running_loop()
             cancelled = threading.Event()
+            exchange_deadline = time.monotonic() + self._background_timeout(
+                timeout or self.TIMEOUT
+            )
 
             def legacy_before_send() -> None:
                 if cancelled.is_set() or loop.is_closed():
@@ -922,8 +938,12 @@ class MCPConnectorProxy:
                     if cancelled.is_set():
                         future.cancel()
                         raise AttemptRefused("MCP request cancelled")
+                    remaining = exchange_deadline - time.monotonic()
+                    if remaining <= 0:
+                        future.cancel()
+                        raise httpx.ReadTimeout("event stream deadline passed")
                     try:
-                        future.result(timeout=0.05)
+                        future.result(timeout=min(0.05, remaining))
                         return
                     except concurrent.futures.TimeoutError:
                         continue
@@ -938,6 +958,7 @@ class MCPConnectorProxy:
                     timeout,
                     before_send=legacy_before_send if before_send is not None else None,
                     cancelled=cancelled,
+                    deadline=exchange_deadline,
                 )
             finally:
                 cancelled.set()
