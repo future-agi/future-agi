@@ -5,7 +5,12 @@ from django.db import models
 from accounts.models import Organization, User
 from accounts.models.workspace import Workspace
 from agentcc.models.api_key_ownership import unlink_deleted_key_user
-from tfc.utils.base_model import BaseModel
+from tfc.utils.base_model import (
+    AllObjectsManager,
+    BaseModel,
+    BaseModelManager,
+    NoWorkspaceFilterManager,
+)
 
 
 class AgentccAPIKey(BaseModel):
@@ -79,8 +84,12 @@ class AgentccAPIKey(BaseModel):
     last_used_at = models.DateTimeField(null=True, blank=True)
     expires_at = models.DateTimeField(null=True, blank=True)
 
-    # Unfiltered base manager (Meta.base_manager_name) for related-object and
-    # deletion access, including soft-deleted rows.
+    # BaseModel's managers, redeclared so objects stays the default manager,
+    # plus an unfiltered base manager (Meta.base_manager_name) for related
+    # object and deletion access, including soft-deleted rows.
+    objects = BaseModelManager()
+    all_objects = AllObjectsManager()
+    no_workspace_objects = NoWorkspaceFilterManager()
     unscoped_objects = models.Manager()
 
     class Meta:
