@@ -691,11 +691,7 @@ class MCPConnectorAuthenticateView(FalconAILicenseRequired, FalconCredentialAPIV
                 if status_code == 401:
                     # Server requires auth — check if it supports OAuth
                     save_connector(connector, {"auth_type": "oauth"})
-                    logger.info(
-                        "oauth_auto_detected",
-                        connector=connector.name,
-                        url=connector.server_url,
-                    )
+                    logger.info("oauth_auto_detected", connector=connector.name)
             except FalconCredentialError:
                 return credential_auth_required_response()
             except Exception:

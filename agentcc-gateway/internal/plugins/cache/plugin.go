@@ -123,14 +123,15 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 		return pipeline.ResultContinue()
 	}
 
-	// Streaming requests bypass cache.
-	if rc.IsStream {
+	// Streaming requests, and handlers whose response cannot be rebuilt from a
+	// cached entry, bypass cache.
+	if rc.IsStream || rc.Flags.CacheBypass {
 		setStatus(rc, "skip")
 		return pipeline.ResultContinue()
 	}
 
 	// Cache-Control: no-store skips caching entirely.
-	if cc, ok := rc.Metadata["cache_control"]; ok && strings.Contains(cc, "no-store") {
+	if cc, ok := rc.Metadata["cache_control"]; ok && strings.Contains(strings.ToLower(cc), "no-store") {
 		setStatus(rc, "skip")
 		return pipeline.ResultContinue()
 	}
@@ -169,30 +170,10 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 		rc.Metadata["cache_semantic_partition"] = semanticPartition(scope, namespace, rc.Request)
 	}
 
-	// Edge cache: check conditional request (If-None-Match → 304).
-	if p.edgeHandler != nil && p.edgeHandler.IsEnabled() {
-		if ifNoneMatch, ok := rc.Metadata["if_none_match"]; ok {
-			condAllowed := true
-			if cachedResp, hasCached := p.store.Get(key); hasCached {
-				servedModel, servedProvider := extractServedOrigin(cachedResp)
-				condAllowed = p.servedOriginAllowed(ctx, rc, servedModel, servedProvider)
-			}
-			if condAllowed && p.edgeHandler.CheckConditional(rc, ifNoneMatch) {
-				setStatus(rc, "hit_conditional")
-				rc.Metadata["edge_cache"] = "HIT"
-				rc.Metadata["cost"] = "0.000000"
-				rc.Metadata["cost_source"] = "cache_hit"
-				// Return 304 via short-circuit with nil response (handler checks for 304).
-				rc.Flags.CacheHit = true
-				return pipeline.ResultShortCircuit(nil)
-			}
-		}
-	}
-
-	// Force-refresh: skip cache read but still write later.
+	// Force-refresh: skip cache read (including conditional hits) but still write later.
 	forceRefresh := rc.Metadata["cache_force_refresh"] == "true"
 	noCache := false
-	if cc, ok := rc.Metadata["cache_control"]; ok && strings.Contains(cc, "no-cache") {
+	if cc, ok := rc.Metadata["cache_control"]; ok && strings.Contains(strings.ToLower(cc), "no-cache") {
 		noCache = true
 	}
 
@@ -201,24 +182,50 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 		return pipeline.ResultContinue()
 	}
 
-	// L1: Check exact-match cache.
-	if resp, ok := p.store.Get(key); ok {
-		servedModel, servedProvider := extractServedOrigin(resp)
-		if p.servedOriginAllowed(ctx, rc, servedModel, servedProvider) {
-			resp = stripServedOrigin(restoreCarriage(rc, cacheResponse(rc, resp)))
-			rc.Response = resp
-			rc.Flags.CacheHit = true
-			setStatus(rc, "hit_exact")
-			rc.Metadata["cost"] = "0.000000"
-			rc.Metadata["cost_source"] = "cache_hit"
-
-			// Edge cache headers.
-			if p.edgeHandler != nil {
-				p.edgeHandler.SetHeaders(rc, "HIT")
-			}
-
-			return pipeline.ResultShortCircuit(resp)
+	// Edge cache: check conditional request (If-None-Match → 304) only when
+	// the request is synchronous, eligible, and the entry still exists in the
+	// cache store (never revalidate expired, evicted, or output-blocked entries).
+	// Load the stored response into rc.Response so post-plugins (including output
+	// guardrails) inspect it before the handler answers 304 Not Modified.
+	// The ETag covers the stored entry, so a refill under the same key does not
+	// revalidate a worker's older body.
+	stored, storedOK := p.store.Get(key)
+	if storedOK {
+		servedModel, servedProvider := extractServedOrigin(stored)
+		if !p.servedOriginAllowed(ctx, rc, servedModel, servedProvider) {
+			storedOK = false
 		}
+	}
+	if storedOK && p.edgeHandler != nil && p.edgeHandler.IsEnabled() && rc.Metadata["async_request"] != "true" && p.edgeHandler.IsEligible(rc) {
+		if ifNoneMatch, ok := rc.Metadata["if_none_match"]; ok {
+			if p.edgeHandler.CheckConditional(rc, ifNoneMatch, stored) {
+				resp := stripServedOrigin(restoreCarriage(rc, cacheResponse(rc, stored)))
+				rc.Response = resp
+				rc.Flags.CacheHit = true
+				setStatus(rc, "hit_conditional")
+				rc.Metadata["cost"] = "0.000000"
+				rc.Metadata["cost_source"] = "cache_hit"
+				p.edgeHandler.SetHeaders(rc, "HIT", stored)
+				return pipeline.ResultShortCircuit(resp)
+			}
+		}
+	}
+
+	// L1: Check exact-match cache.
+	if storedOK {
+		resp := stripServedOrigin(restoreCarriage(rc, cacheResponse(rc, stored)))
+		rc.Response = resp
+		rc.Flags.CacheHit = true
+		setStatus(rc, "hit_exact")
+		rc.Metadata["cost"] = "0.000000"
+		rc.Metadata["cost_source"] = "cache_hit"
+
+		// Edge cache headers.
+		if p.edgeHandler != nil {
+			p.edgeHandler.SetHeaders(rc, "HIT", stored)
+		}
+
+		return pipeline.ResultShortCircuit(resp)
 	}
 
 	// L2: Check semantic cache, which agent traffic and caller-chosen keys
@@ -238,8 +245,10 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 					rc.Metadata["cost_source"] = "cache_hit"
 					rc.Metadata["cache_similarity"] = strconv.FormatFloat(result.Similarity, 'f', 4, 64)
 
+					// No ETag: this entry was stored under another request's key,
+					// so it must not be revalidated against this request's key.
 					if p.edgeHandler != nil {
-						p.edgeHandler.SetHeaders(rc, "HIT")
+						p.edgeHandler.SetHeaders(rc, "HIT", nil)
 					}
 
 					return pipeline.ResultShortCircuit(resp)
@@ -261,6 +270,12 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 		skipKeyPolicyCache(rc)
 		return pipeline.ResultContinue()
 	}
+	// Never retain edge cache headers on an errored request (including an output
+	// guardrail blocking a cached hit).
+	if len(rc.Errors) > 0 {
+		clearEdgeCacheMetadata(rc)
+		return pipeline.ResultContinue()
+	}
 	// Post plugins can run without this plugin's request stage. A cache_key
 	// alone is not evidence that lookup initialized a cacheable request.
 	if rc.Metadata[cacheInitializedMetadata] != "true" {
@@ -271,7 +286,7 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 	}
 
 	// Skip if already a cache hit, streaming, or no response.
-	if rc.Flags.CacheHit || rc.IsStream || rc.Response == nil {
+	if rc.Flags.CacheHit || rc.IsStream || rc.Flags.CacheBypass || rc.Response == nil {
 		return pipeline.ResultContinue()
 	}
 
@@ -281,7 +296,7 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 	}
 
 	// Skip if no-store.
-	if cc, ok := rc.Metadata["cache_control"]; ok && strings.Contains(cc, "no-store") {
+	if cc, ok := rc.Metadata["cache_control"]; ok && strings.Contains(strings.ToLower(cc), "no-store") {
 		return pipeline.ResultContinue()
 	}
 
@@ -323,9 +338,10 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 		}
 	}
 
-	// Edge cache headers for fresh responses.
+	// Edge cache headers for fresh responses. The ETag covers the entry as
+	// stored under key, the one a later conditional request is checked against.
 	if p.edgeHandler != nil {
-		p.edgeHandler.SetHeaders(rc, "MISS")
+		p.edgeHandler.SetHeaders(rc, "MISS", resp)
 	}
 
 	return pipeline.ResultContinue()
@@ -433,14 +449,22 @@ const cacheInitializedMetadata = "cache_request_initialized"
 // for, so a response served by another one is not stored under that key.
 const cacheFallbackMetadata = "cache_fallback_model"
 
-func clearCacheMetadata(rc *models.RequestContext) {
+func clearEdgeCacheMetadata(rc *models.RequestContext) {
 	for _, key := range []string{
-		"cache_key", keyPoliciesMetadata, cacheInitializedMetadata, cacheFallbackMetadata,
-		"cache_semantic_partition", "cache_similarity", "cache_status",
 		"edge_cache", "edge_cache_control", "edge_cache_vary", "edge_cache_etag",
 	} {
 		delete(rc.Metadata, key)
 	}
+}
+
+func clearCacheMetadata(rc *models.RequestContext) {
+	for _, key := range []string{
+		"cache_key", keyPoliciesMetadata, cacheInitializedMetadata, cacheFallbackMetadata,
+		"cache_semantic_partition", "cache_similarity", "cache_status",
+	} {
+		delete(rc.Metadata, key)
+	}
+	clearEdgeCacheMetadata(rc)
 }
 
 func skipKeyPolicyCache(rc *models.RequestContext) {
