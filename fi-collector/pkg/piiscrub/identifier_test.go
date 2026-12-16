@@ -130,8 +130,8 @@ func TestEventIdentifierKeyMatchesDemand(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ScrubResourceSpans: %v", err)
 	}
-	if demand <= 0 || cache.byBudget == 0 {
-		t.Logf("demand=%d budget=%d", demand, cache.byBudget)
+	if demand <= 0 {
+		t.Fatalf("demand = %d, want > 0: the walk scans every span event attribute, so the estimate must count it", demand)
 	}
 	if got, _ := ev.Attributes().Get("llm.model_name"); got.Str() != "<PHONE_NUMBER>" {
 		t.Fatalf("event attr llm.model_name = %q, want <PHONE_NUMBER> (scoped to span/resource attributes)", got.Str())
