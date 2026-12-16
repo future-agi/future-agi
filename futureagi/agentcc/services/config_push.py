@@ -39,6 +39,7 @@ from agentcc.guardrail_config_validation import (
     BUILTIN_CONFIG_ALIASES,
     BUILTIN_CONFIG_NAMES,
     colliding_check_names,
+    guardrail_check_config_error,
 )
 from agentcc.guardrail_settings import (
     DESTINATION_FINGERPRINT_KEY,
@@ -492,6 +493,18 @@ def _collapse_colliding_checks(
     return merged
 
 
+def _list_rule_config(rule: dict[str, Any]) -> dict[str, Any]:
+    raw_cfg = rule.get("config")
+    if raw_cfg is None:
+        return {}
+    if not isinstance(raw_cfg, dict):
+        raise OrgConfigRejected(
+            "The gateway cannot accept this config. "
+            "Guardrail check config must be a JSON object."
+        )
+    return dict(raw_cfg)
+
+
 def _transform_guardrails(
     guardrails_data, org_id=None, *, policies=None, refuse_collisions=False
 ):
@@ -503,9 +516,9 @@ def _transform_guardrails(
     alias, or the same name twice) it raises GuardrailCheckCollision if
     ``refuse_collisions`` is set (a save). Otherwise (stored data being pushed
     or served) the colliding entries become one entry copied from one of them:
-    enabled over disabled, then block over warn over log, then the lowest
-    confidence threshold, then the last stored. The rest of the config is
-    built as usual.
+    enabled over disabled, then block over redact over warn over log, then
+    the lowest confidence threshold, then the last stored. The rest of the
+    config is built as usual.
 
     Django stores: {"rules": [{"name": "pii-detector", "action": "block", ...}], "enabled": true}
     Gateway expects: {"checks": {"pii-detection": {"enabled": true, "action": "block", ...}}}
@@ -552,7 +565,7 @@ def _transform_guardrails(
             rule_name = rule.get("name", "")
             registry_name = _RULE_TO_REGISTRY.get(rule_name, rule_name)
             list_spellings.setdefault(registry_name, []).append(rule_name)
-            cfg = dict(rule.get("config") or {})
+            cfg = _list_rule_config(rule)
             if rule_name in _RULE_PROVIDER_DEFAULTS and "provider" not in cfg:
                 cfg["provider"] = _RULE_PROVIDER_DEFAULTS[rule_name]
             _normalize_eval_ids(cfg)
@@ -646,7 +659,7 @@ def _transform_guardrails(
         rule_name = rule.get("name", "")
         registry_name = _RULE_TO_REGISTRY.get(rule_name, rule_name)
         rule_spellings.setdefault(registry_name, []).append(rule_name)
-        cfg = dict(rule.get("config") or {})
+        cfg = _list_rule_config(rule)
         if rule_name in _RULE_PROVIDER_DEFAULTS and "provider" not in cfg:
             cfg["provider"] = _RULE_PROVIDER_DEFAULTS[rule_name]
         _normalize_eval_ids(cfg)
@@ -2096,6 +2109,8 @@ def validate_org_config(config):
     bulk sync would leave it out and running gateways would drop the org's
     providers instead.
     """
+    if reason := guardrail_check_config_error(config.guardrails):
+        raise OrgConfigRejected(f"The gateway cannot accept this config: {reason}")
     try:
         body = _build_payload(
             str(config.organization_id), config, refuse_collisions=True
@@ -2146,8 +2161,8 @@ def push_org_config(org_id, config, *, replica_only=False):
         config: AgentccOrgConfig instance
         replica_only: report whether the one replica the push reaches took
             it, for a caller that then uses that replica only (the
-            playground). By default a push counts as synced only when the
-            bulk sync also serves the org to every other replica.
+            playground). By default a push counts as synced unless the bulk
+            sync leaves the org out of what it sends every other replica.
 
     Returns:
         True on success, False on failure.
@@ -2162,19 +2177,24 @@ def push_org_config(org_id, config, *, replica_only=False):
         logger.info("config_push_success", org_id=org_id, version=config.version)
         # The push reached one replica. Every other one loads the org from
         # the bulk sync, which leaves out an org over the per-org limit or
-        # the shared response budget. Report synced only when the last bulk
-        # sync actually served this org and it still fits the shared budget.
+        # the shared response budget. Report not synced when the last bulk
+        # sync left this org out, or when its entry no longer fits next to
+        # the orgs that sync served. An org the last sync has not seen yet
+        # (a new org, or a save within one sync interval of its first
+        # config) gets this config at the next sync, so it counts as synced
+        # when it fits. With no snapshot (cache miss, expiry or error)
+        # nothing says the org is left out.
         if replica_only:
             return True
         if size > ORG_PAYLOAD_MAX_BYTES:
             log_org_config_unbuilt(org_id, "too_large")
             return False
         record = _read_last_bulk_record()
-        if record is None or not _org_in_record(record, org_id):
+        if record is None:
+            return True
+        if str(org_id) in record.unbuilt:
             return False
-        if not _fits_last_bulk_budget(record, org_id, bulk_entry_size(org_id, size)):
-            return False
-        return True
+        return _fits_last_bulk_budget(record, org_id, bulk_entry_size(org_id, size))
     except GatewayClientError as e:
         logger.warning("config_push_failed", org_id=org_id, **error_log_fields(e))
         return False
@@ -2208,9 +2228,9 @@ def _built_for_push(org_id, config):
 
 # Snapshot of the last bulk sync: the org ids served in the response, the org
 # ids left out, and the rendered entry sizes seen for built orgs. A later
-# write reports synced only when this record confirms the org was served and
-# still fits within the shared response budget; a miss, expiry or cache error
-# reads as unknown rather than synced.
+# write reports not synced when this record names the org left out or the
+# org's entry would not fit next to the orgs it served. A miss, expiry or
+# cache error reads as unknown: it names no org left out.
 _LAST_BULK_SYNC_KEY = "agentcc:org_config_bulk:last_sync"
 _LAST_BULK_SYNC_TTL = 60 * 60
 
