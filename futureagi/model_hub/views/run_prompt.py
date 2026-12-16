@@ -1607,9 +1607,7 @@ def _persist_run_prompt_api_call_status(api_call_log_row, status):
             api_call_id=str(api_call_log_row.pk),
             status=status,
         )
-        raise RuntimeError(
-            "Unable to persist run-prompt API call status"
-        ) from error
+        raise RuntimeError("Unable to persist run-prompt API call status") from error
 
 
 class RunPrompts:
