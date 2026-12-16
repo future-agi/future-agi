@@ -256,9 +256,7 @@ class ReadTraceSpanTool(BaseTool):
         # Output
         if served["output"]:
             formatted = _format_content(served["output"], output_limit)
-            content += (
-                f"\n\n### Output\n\n{_frame_span_payload(formatted, 'output')}"
-            )
+            content += f"\n\n### Output\n\n{_frame_span_payload(formatted, 'output')}"
 
         # Metadata
         if served["metadata"] and str(served["metadata"]) != "{}":
@@ -270,9 +268,7 @@ class ReadTraceSpanTool(BaseTool):
         # Span events (errors, logs, etc.)
         if served["span_events"] and str(served["span_events"]) != "[]":
             formatted = _format_content(served["span_events"], aux_limit)
-            content += (
-                f"\n\n### Events\n\n{_frame_span_payload(formatted, 'events')}"
-            )
+            content += f"\n\n### Events\n\n{_frame_span_payload(formatted, 'events')}"
 
         data = {
             "span_id": str(span.id),
