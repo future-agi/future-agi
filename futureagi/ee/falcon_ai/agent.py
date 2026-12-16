@@ -65,6 +65,23 @@ def _is_destructive_tool(tool: Any) -> bool:
     return getattr(tool, "destructive", False) is True
 
 
+def _is_connector_write_tool(tool: Any) -> bool:
+    """Return True when an external MCP connector tool is not explicitly read-only."""
+    if tool is None or getattr(tool, "category", "") != "mcp_external":
+        return False
+    annotations = getattr(tool, "annotations", None)
+    if isinstance(annotations, dict) and annotations.get("readOnlyHint") is True:
+        return annotations.get("destructiveHint") is True
+    return True
+
+
+def _requires_turn_confirmation(tool: Any, *, outside_content: bool) -> bool:
+    """Return True when a tool call requires explicit user confirmation."""
+    return _is_destructive_tool(tool) or (
+        outside_content and _is_connector_write_tool(tool)
+    )
+
+
 def _canonical_tool_args(args: Any) -> str:
     """Canonical JSON encoding for exact tool argument matching."""
     return json.dumps(args or {}, sort_keys=True, separators=(",", ":"), default=str)
@@ -400,6 +417,7 @@ class AgentLoop:
 
         # Evaluate any pending destructive-tool confirmation strictly from this
         # explicit user message (never from tool-role results appended mid-loop).
+        turn_has_outside_content = bool(file_images or precontent_blocks)
         pending_confirmations = self._read_pending_destructive_confirmations()
         self._confirmed_destructive_calls = set()
         if pending_confirmations:
@@ -1067,12 +1085,15 @@ class AgentLoop:
                     }
                 )
 
-            # Server-side confirmation gate for destructive tools: suspend
+            # Server-side confirmation gate for destructive tools and connector
+            # write tools in turns carrying attached or fetched content: suspend
             # execution and persist the exact proposed call until a subsequent
             # user turn explicitly confirms the same tool and arguments.
             suspended_destructive_calls: list[dict[str, Any]] = []
             for exec_info in tool_executions:
-                if not _is_destructive_tool(exec_info["tool"]):
+                if not _requires_turn_confirmation(
+                    exec_info["tool"], outside_content=turn_has_outside_content
+                ):
                     continue
                 canonical_args = _canonical_tool_args(exec_info["args"])
                 call_key = (exec_info["tool_name"], canonical_args)
@@ -1204,6 +1225,11 @@ class AgentLoop:
                 )
 
             # Process results and send tool_call_result events
+            if any(
+                not ei.get("requires_confirmation") and ei.get("tool") is not None
+                for ei in tool_executions
+            ):
+                turn_has_outside_content = True
             for exec_info, result in zip(tool_executions, results, strict=False):
                 if isinstance(result, Exception):
                     logger.error(

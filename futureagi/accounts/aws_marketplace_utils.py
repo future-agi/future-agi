@@ -21,6 +21,7 @@ from accounts.services.aws_marketplace import (
 from accounts.utils import generate_password, process_post_registration
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
+from tfc.middleware.workspace_context import restored_workspace_context
 
 logger = structlog.get_logger(__name__)
 try:
@@ -104,10 +105,15 @@ def get_or_create_aws_customer(
         customer_aws_account_id, product_code, product_id, agreement_id
     )
 
-    aws_customer, _created = AWSMarketplaceCustomer.objects.get_or_create(
-        customer_identifier=customer_identifier,
-        defaults=defaults,
-    )
+    # Create the customer unlinked regardless of any ambient request
+    # organization/workspace context (e.g., if verify-token is called with a
+    # Bearer session). BaseModel.save and post_save signals would otherwise
+    # auto-fill organization from the caller's context.
+    with restored_workspace_context(workspace=None, organization=None):
+        aws_customer, _created = AWSMarketplaceCustomer.objects.get_or_create(
+            customer_identifier=customer_identifier,
+            defaults=defaults,
+        )
 
     return aws_customer
 
