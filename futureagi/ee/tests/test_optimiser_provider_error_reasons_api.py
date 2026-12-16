@@ -564,17 +564,17 @@ def test_direct_evaluator_fallback_error_persists_neutral_reason_and_serves_http
 
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize(
-    ("stage", "expected_reason", "score"),
+    ("stage", "expected_reason"),
     [
-        ("component", "provider credentials rejected", 0.0),
-        ("batch", "evaluation failed", 0.5),
-        ("scenario", "evaluation failed", 0.0),
-        ("activity", "evaluation failed", 0.0),
-        ("collection", "evaluation failed", 0.0),
+        ("component", "not measured"),
+        ("batch", "not measured"),
+        ("scenario", "evaluation failed"),
+        ("activity", "evaluation failed"),
+        ("collection", "evaluation failed"),
     ],
 )
 def test_temporal_simulation_stores_only_neutral_failure_reasons(
-    monkeypatch, agent_run_case, stage, expected_reason, score
+    monkeypatch, agent_run_case, stage, expected_reason
 ):
     """Run the actual activity and trial writer with in-process dispatch."""
     from structlog.testing import capture_logs
@@ -645,7 +645,8 @@ def test_temporal_simulation_stores_only_neutral_failure_reasons(
     assert len(history) == 2
     assert marker not in repr(history)
     assert marker not in repr(logs)
-    assert result.score == score
+    assert result.measured is False
+    assert result.score == 0.0
     trial = save_trial(
         prompt_optimiser_run=agent_run_case.run,
         trial_data={
@@ -657,16 +658,18 @@ def test_temporal_simulation_stores_only_neutral_failure_reasons(
         stepper_state={},
         is_baseline=True,
     )
-    item = TrialItemResult.objects.get(prompt_trial=trial)
-    assert marker not in (item.reason or "")
-    assert marker not in repr(item.metadata)
+    assert not TrialItemResult.objects.filter(prompt_trial=trial).exists()
+    assert not ComponentEvaluation.objects.filter(
+        trial_item_result__prompt_trial=trial
+    ).exists()
+    assert marker not in repr(trial.metadata)
     activity = history[agent_run_case.call_id]
     if stage in ("component", "batch"):
-        component = activity["component_evals"][str(agent_run_case.eval_config.id)]
-        assert component == {"score": score, "reason": expected_reason}
-        stored = ComponentEvaluation.objects.get(trial_item_result=item)
-        assert stored.reason == expected_reason
+        assert activity["measured"] is False
+        assert activity["component_evals"] == {}
+        assert expected_reason in activity["reason"]
     else:
         if stage != "collection":
+            assert activity["measured"] is False
             assert activity["reason"] == expected_reason
-        assert item.reason == expected_reason
+        assert expected_reason in result.reason
