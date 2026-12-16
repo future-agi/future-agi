@@ -1710,12 +1710,10 @@ def _apply_receipt_to_call(
         update_fields.append("provider_call_data")
     # Checks the case's proof never verified on these versions are graded unmeasured; the receipt stays as sealed.
     # Read after the tool calls are stored: a call that captured some grades the checks that read only them.
-    unverified = unverified_checks(
-        job,
-        metadata[SCENARIO_KEY],
-        calls_captured=has_stored_tool_calls_data(
-            getattr(call, "provider_call_data", None)
-        ),
+    unverified = (
+        unverified_checks(job, metadata[SCENARIO_KEY], calls_captured=True)
+        if has_stored_tool_calls_data(getattr(call, "provider_call_data", None))
+        else unverified_checks(job, metadata[SCENARIO_KEY])
     )
     if unverified:
         metadata[UNVERIFIED_KEY] = unverified
