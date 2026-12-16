@@ -2,9 +2,6 @@
 
 from django.db import migrations, models
 
-# `reviewer` and `review` are left out until a reviewer has reviewed this file: they must
-# name that person's GitHub login and their review-comment URL on it
-# (deploy/update/UPDATE_SAFETY.md). The update-safety gate refuses the migration until then.
 UPDATE_SAFETY = {
     "schema_version": 1,
     "risk_classes": ["data_migration"],
@@ -29,6 +26,8 @@ UPDATE_SAFETY = {
         "jobs plus one UPDATE per designed release."
     ),
     "large_volume_rehearsal": True,
+    "reviewer": "hadarishav",
+    "review": "https://github.com/future-agi/future-agi/pull/9763#discussion_r4944686836",
 }
 
 
