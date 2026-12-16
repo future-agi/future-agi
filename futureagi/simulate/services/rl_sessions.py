@@ -982,27 +982,14 @@ def check_create_weighted_reward(
 ) -> None:
     """Refuse `/create` if the body carries a weighted_reward that differs from the session opt-in."""
     asked = body.get(WEIGHTED_REWARD_KEY)
-    if asked not in (None, "") and asked != session.weighted_reward:
-        raise _refuse(
-            "weighted_reward_header_required",
-            "Send X-FI-Weighted-Reward on create_session.",
-            400,
-        )
-
-
-def _supports_weighted_reward(playable: Playable) -> bool:
-    if playable.lock is None:
-        return True
-    from simulate.services.browser_surface import detect_surface_kind
-    from simulate.services.hosted_harness import authored_contract_data
-
-    env = playable.lock.environment
-    return (
-        detect_surface_kind(
-            env.payload, contract=authored_contract_data(env), is_payload=True
-        )
-        is None
+    if asked in (None, "") or asked == session.weighted_reward:
+        return
+    message = (
+        "weighted_reward in /create body does not match X-FI-Weighted-Reward on create_session."
+        if session.weighted_reward
+        else "Send X-FI-Weighted-Reward on create_session."
     )
+    raise _refuse("weighted_reward_header_required", message, 400)
 
 
 def create_body(session: RlSession, vetted: Mapping[str, object]) -> dict[str, object]:
@@ -1012,16 +999,6 @@ def create_body(session: RlSession, vetted: Mapping[str, object]) -> dict[str, o
     if session.weighted_reward and session.test_evaluation_id is None:
         body[WEIGHTED_REWARD_KEY] = session.weighted_reward
     return body
-
-
-def check_create_error(status: int, content: bytes) -> None:
-    """Never leak the sandbox's internal ``unknown_weighted_reward`` error text to the lab."""
-    if status == 400 and b"unknown_weighted_reward" in (content or b""):
-        raise _refuse(
-            "weighted_reward_invalid",
-            f"Unknown weighted reward. Supported: {', '.join(sorted(KNOWN_WEIGHTED_REWARDS))}.",
-            400,
-        )
 
 
 def _check_test_create(
@@ -1144,16 +1121,6 @@ def open_session_for(
     require_admissions_open()
     require_chat_environment(playable.lock)
     require_rl_usage(playable.lock, organization.id)
-    if (
-        weighted_reward
-        and test_evaluation is None
-        and not _supports_weighted_reward(playable)
-    ):
-        raise _refuse(
-            "weighted_reward_invalid",
-            "Weighted reward is not supported for browser or desktop environments.",
-            400,
-        )
     now = timezone.now()
     key = api_key
     if playable.lock is not None:
@@ -4124,11 +4091,6 @@ def check_key(request, env_name: str | None) -> dict[str, Any]:
         "ready": playable.lock is None,
         "release": playable.release_record,
         "reward_version": REWARD_VERSION,
-        "weighted_rewards": (
-            sorted(KNOWN_WEIGHTED_REWARDS)
-            if _supports_weighted_reward(playable)
-            else []
-        ),
     }
     return body
 
@@ -4325,11 +4287,6 @@ def rl_access(
         "model_env_name": environment_name(environment),
         "base_url": rl_api_base_url(request),
         "reward_version": REWARD_VERSION,
-        "weighted_rewards": (
-            sorted(KNOWN_WEIGHTED_REWARDS)
-            if _supports_weighted_reward(playable)
-            else []
-        ),
     }
     # A session that ended without ever starting an episode (opened to list tasks, say) is no
     # attempt, so the screen leaves it out; the trainer's own sessions list keeps it.

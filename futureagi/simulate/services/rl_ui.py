@@ -767,6 +767,17 @@ def _hosted_step_counts(
     return {row["call_execution_id"]: row["cnt"] for row in rows}
 
 
+def _weighted_reward_fields(session: RlSession) -> dict[str, Any]:
+    """Extract the stored weighted_reward block and definition id for UI attempt payloads."""
+    raw_weighted = (session.grading or {}).get(rl_sessions.WEIGHTED_REWARD_KEY)
+    return {
+        "weighted_reward": (
+            dict(raw_weighted) if isinstance(raw_weighted, Mapping) else None
+        ),
+        "weighted_reward_definition": session.weighted_reward or None,
+    }
+
+
 def attempts(
     request,
     *,
@@ -840,7 +851,6 @@ def attempts(
         if result_filter and result_label != result_filter:
             continue
         title, _ = meta.get(session.task, (session.task, None))
-        raw_weighted = (session.grading or {}).get("weighted_reward")
         rows.append(
             {
                 "attempt_ref": f"s_{session.id}",
@@ -854,10 +864,7 @@ def attempts(
                 "reward": float(session.reward)
                 if scored and session.reward is not None
                 else None,
-                "weighted_reward": (
-                    dict(raw_weighted) if isinstance(raw_weighted, Mapping) else None
-                ),
-                "weighted_reward_definition": session.weighted_reward or None,
+                **_weighted_reward_fields(session),
                 "status": session.outcome,
                 "not_scored_reason": not_scored_reason,
                 "steps": len(session.moves or []),
@@ -1124,7 +1131,6 @@ def attempt_detail(
         meta = _scenario_metadata(target, [session.task])
         title, _ = meta.get(session.task, (session.task, None))
         grading = session.grading or {}
-        raw_weighted = grading.get("weighted_reward")
         credits_map = rl_credits.session_credits([session])
         return {
             "attempt_ref": f"s_{session.id}",
@@ -1137,10 +1143,7 @@ def attempt_detail(
             else None,
             "reward_version": grading.get("reward_definition")
             or (session.release or {}).get("reward_version"),
-            "weighted_reward": (
-                dict(raw_weighted) if isinstance(raw_weighted, Mapping) else None
-            ),
-            "weighted_reward_definition": session.weighted_reward or None,
+            **_weighted_reward_fields(session),
             "credits": rl_credits.format_credits(credits_map.get(session.id)),
             "round": session.round,
             "checkpoint": session.checkpoint or None,
