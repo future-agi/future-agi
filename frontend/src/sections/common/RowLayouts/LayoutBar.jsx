@@ -188,14 +188,13 @@ const LayoutBar = ({ layouts, onCustomize, onCopy, children }) => {
           <MenuItem
             onClick={act(() => setDeleting(selected))}
             data-testid="layout-delete"
-            sx={{ color: "error.main" }}
           >
-            <ListItemIcon sx={{ minWidth: 28, color: "inherit" }}>
+            <ListItemIcon sx={{ minWidth: 28, color: "error.main" }}>
               <Iconify icon="solar:trash-bin-trash-linear" width={16} />
             </ListItemIcon>
             <ListItemText
               primary={`Delete “${selected.name}”`}
-              primaryTypographyProps={{ typography: "s1" }}
+              primaryTypographyProps={{ typography: "s1", color: "error.main" }}
             />
           </MenuItem>
         )}
