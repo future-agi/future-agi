@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import structlog
-from django.core.exceptions import ObjectDoesNotExist
+from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.db import DatabaseError
 from django.http import JsonResponse
 
@@ -72,7 +72,14 @@ def _resolve_user_membership_organization(user):
             .first()
         )
         return membership.organization if membership is not None else None
-    except (DatabaseError, ObjectDoesNotExist, AttributeError, TypeError, ValueError):
+    except (
+        DatabaseError,
+        ObjectDoesNotExist,
+        ValidationError,
+        AttributeError,
+        TypeError,
+        ValueError,
+    ):
         return None
 
 
