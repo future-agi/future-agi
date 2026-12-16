@@ -75,18 +75,20 @@ export function resolveAgGridLicenseKey(
 }
 
 export function resolveContainerImageWorldsEnabled() {
-  // Runtime > build-time; defaults to false until hosted sandbox execution ships.
+  // Runtime > build-time; on by default unless explicitly disabled ("0"/"false"/"no"/"off").
   const runtime =
     (typeof window !== "undefined" && window.__FUTURE_AGI_CONFIG__) || {};
+  const runtimeValue = String(
+    runtime.VITE_CONTAINER_IMAGE_WORLDS_ENABLED ?? "",
+  ).trim();
   const raw =
-    runtime.VITE_CONTAINER_IMAGE_WORLDS_ENABLED !== undefined
-      ? runtime.VITE_CONTAINER_IMAGE_WORLDS_ENABLED
+    runtimeValue !== ""
+      ? runtimeValue
       : import.meta.env.VITE_CONTAINER_IMAGE_WORLDS_ENABLED;
-  return (
-    String(raw ?? "")
-      .trim()
-      .toLowerCase() === "true"
-  );
+  const normalized = String(raw ?? "")
+    .trim()
+    .toLowerCase();
+  return !["0", "false", "no", "off"].includes(normalized);
 }
 
 function resolveDeployControlPlane() {

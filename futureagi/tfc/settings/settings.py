@@ -1977,12 +1977,12 @@ HARNESS_HOSTED_DESIGN_REVIEW_ENABLED = os.getenv(
 HARNESS_EVAL_SUGGESTIONS_ENABLED = os.getenv(
     "HARNESS_EVAL_SUGGESTIONS_ENABLED", ""
 ).lower() in ("1", "true", "yes")
-# Container-image world inspection/proof/sealing ("World from your image"). Off by
-# default until execution moves from in-process web workers to hosted sandbox jobs
-# (`python -m fi.alk.harness.container_image`).
+# Container-image world inspection/proof/sealing ("World from your image"). On by
+# default; set to "false"/"0"/"no"/"off" to disable in deployments without Docker
+# or hosted sandbox inspection support.
 HARNESS_CONTAINER_IMAGE_WORLDS_ENABLED = os.getenv(
-    "HARNESS_CONTAINER_IMAGE_WORLDS_ENABLED", ""
-).lower() in ("1", "true", "yes")
+    "HARNESS_CONTAINER_IMAGE_WORLDS_ENABLED", "true"
+).strip().lower() not in ("0", "false", "no", "off")
 HARNESS_CONTAINER_IMAGE_PROOF_POSTGRES_DSN = (
     os.getenv("HARNESS_CONTAINER_IMAGE_PROOF_POSTGRES_DSN", "").strip() or None
 )

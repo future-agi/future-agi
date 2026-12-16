@@ -568,7 +568,13 @@ class TestImageRefRuntimeAndSlugValidation:
 
 @pytest.mark.django_db
 class TestFeatureFlag:
-    def test_disabled_by_default_returns_503(self, auth_client, settings):
+    def test_enabled_by_default(self, auth_client, settings):
+        assert settings.HARNESS_CONTAINER_IMAGE_WORLDS_ENABLED is True
+        list_resp = auth_client.get(f"{BASE}/")
+        assert list_resp.status_code == 200, list_resp.content
+        assert list_resp.json() == {"results": []}
+
+    def test_disabled_when_flag_off_returns_503(self, auth_client, settings):
         settings.HARNESS_CONTAINER_IMAGE_WORLDS_ENABLED = False
         resp = auth_client.post(
             f"{BASE}/inspect/",
