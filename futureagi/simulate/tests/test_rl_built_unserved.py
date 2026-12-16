@@ -77,7 +77,10 @@ def _sealed_payload(
 
 
 def _attach_agent_runtime(
-    job: HostedHarnessJob, *, commit: str = "abc123"
+    job: HostedHarnessJob,
+    *,
+    commit: str = "abc123",
+    lock: HarnessLockedVersion | None = None,
 ) -> HarnessAgentVersionRuntime:
     definition = AgentDefinition.objects.create(
         agent_name=f"agent-{commit}",
@@ -100,6 +103,9 @@ def _attach_agent_runtime(
     )
     job.agent_version = av
     job.save(update_fields=["agent_version", "updated_at"])
+    if lock is not None:
+        lock.agent_version = av
+        lock.save(update_fields=["agent_version", "updated_at"])
     runtime_hash = "sha256:" + hashlib.sha256(commit.encode()).hexdigest()
     return HarnessAgentVersionRuntime.no_workspace_objects.create(
         agent_version=av,
@@ -210,7 +216,7 @@ def test_lock_persists_unserved_from_certify_report(
     from django.utils import timezone
 
     built = authored(lock, "certify-built")
-    runtime = _attach_agent_runtime(built.environment, commit="c1")
+    runtime = _attach_agent_runtime(built.environment, commit="c1", lock=built)
     # Mark existing lock unlocked so lock_version() creates a fresh lock.
     built.unlocked_at = timezone.now()
     built.save(update_fields=["unlocked_at"])
@@ -250,7 +256,7 @@ def test_lock_persists_unserved_from_certify_report(
         process=SimpleNamespace(exec=lambda *_a, **_kw: SimpleNamespace(exit_code=0)),
         fs=SimpleNamespace(
             upload_file=lambda *_a, **_kw: None,
-            download_file=lambda *_a, **_kw: b"tar",
+            download_file_stream=lambda *_a, **_kw: iter([b"tar"]),
         ),
     )
     built.environment.assembled_bundle = bundle
@@ -303,7 +309,7 @@ def test_lock_persists_unserved_from_certify_report(
 
 def test_certify_data_ignores_mismatched_bundle(lock):
     built = authored(lock, "mismatch-built")
-    runtime = _attach_agent_runtime(built.environment, commit="m1")
+    runtime = _attach_agent_runtime(built.environment, commit="m1", lock=built)
     other_runtime = _attach_agent_runtime(built.environment, commit="m2")
     # Put job back on runtime m1 so _bundle_key(built) is for m1.
     built.environment.agent_version = runtime.agent_version
@@ -332,6 +338,9 @@ def test_certify_data_ignores_mismatched_bundle(lock):
 
 def test_unserved_recomputed_after_agent_move(lock, monkeypatch):
     built = authored(lock, "move-built")
+    # Unpinned lock follows the environment's default agent when moved.
+    built.agent_version = None
+    built.save(update_fields=["agent_version", "updated_at"])
     runtime_a = _attach_agent_runtime(built.environment, commit="agent-a")
     key_a = assembly.bundle_key(
         runtime_a, built.environment_version, built.suite_version
@@ -383,7 +392,7 @@ def test_unserved_recomputed_after_agent_move(lock, monkeypatch):
 
 def test_seed_from_build_sets_rl_certify_data(lock, monkeypatch):
     built = authored(lock, "seed-built")
-    runtime = _attach_agent_runtime(built.environment, commit="seed-1")
+    runtime = _attach_agent_runtime(built.environment, commit="seed-1", lock=built)
     sealed = _sealed_payload({"t1": "judged_only"})
     bundle = assembly.seed_from_build(
         built.environment,
@@ -408,7 +417,7 @@ def test_snapshot_taken_before_rl_serve_is_written_learns_it_from_the_next(lock)
     bundle row without it. The next snapshot of the same bundle must fill it in, or every
     unservable train task stays listed until a first sandbox has booted."""
     built = authored(lock, "late-rl-serve")
-    _attach_agent_runtime(built.environment, commit="late-1")
+    _attach_agent_runtime(built.environment, commit="late-1", lock=built)
     train_key = sorted(
         k
         for k, split in rl_sessions.Playable.of(built).roster.items()
@@ -455,7 +464,7 @@ def test_lock_after_build_serves_unserved_with_zero_boots(
     from django.utils import timezone
 
     built = authored(lock, "lock-after-build")
-    _attach_agent_runtime(built.environment, commit="lab-1")
+    _attach_agent_runtime(built.environment, commit="lab-1", lock=built)
     built.unlocked_at = timezone.now()
     built.save(update_fields=["unlocked_at"])
 
@@ -625,7 +634,7 @@ def test_relock_takes_what_an_earlier_locks_sandbox_reported(lock, same_bundle):
     from django.utils import timezone
 
     built = authored(lock, f"relock-reported-{same_bundle}")
-    _attach_agent_runtime(built.environment, commit=f"rr-{same_bundle}")
+    _attach_agent_runtime(built.environment, commit=f"rr-{same_bundle}", lock=built)
     sealed = {
         path: body
         for path, body in _sealed_payload({}).items()
@@ -680,7 +689,7 @@ def test_zero_servable_built_lock_excluded_from_list_and_access(
     trainer, user, lock, monkeypatch
 ):
     built = authored(lock, "zero-servable")
-    runtime = _attach_agent_runtime(built.environment, commit="zs-1")
+    runtime = _attach_agent_runtime(built.environment, commit="zs-1", lock=built)
     key = assembly.bundle_key(runtime, built.environment_version, built.suite_version)
     train_keys = sorted(
         k
@@ -739,7 +748,7 @@ def test_zero_servable_built_lock_excluded_from_list_and_access(
 def test_zero_train_lock_still_evaluable(trainer, lock, monkeypatch, settings):
     settings.RL_TEST_EVALUATION_AUTHORED_POLICY_ONLY = True
     built = authored(lock, "zero-train-eval")
-    runtime = _attach_agent_runtime(built.environment, commit="zte-1")
+    runtime = _attach_agent_runtime(built.environment, commit="zte-1", lock=built)
     key = assembly.bundle_key(runtime, built.environment_version, built.suite_version)
     roster = rl_sessions.Playable.of(built).roster
     train_keys = sorted(k for k, split in roster.items() if split == TaskSplit.TRAIN)
@@ -787,7 +796,7 @@ def test_legacy_lock_without_certify_data_lists_and_uses_redis(
     trainer, lock, monkeypatch
 ):
     built = authored(lock, "legacy-built")
-    runtime = _attach_agent_runtime(built.environment, commit="leg-1")
+    runtime = _attach_agent_runtime(built.environment, commit="leg-1", lock=built)
     key = assembly.bundle_key(runtime, built.environment_version, built.suite_version)
     train_key = sorted(
         k
@@ -882,7 +891,7 @@ def test_session_call_and_ready_tools_enforce_pin_headers(
     from simulate.models import RlSession
 
     built = authored(lock, "pin-session")
-    runtime = _attach_agent_runtime(built.environment, commit="pin-1")
+    runtime = _attach_agent_runtime(built.environment, commit="pin-1", lock=built)
     key = assembly.bundle_key(runtime, built.environment_version, built.suite_version)
     built.rl_unserved = {"bundle_digest": key, "unserved": {}}
     built.save(update_fields=["rl_unserved"])
@@ -980,7 +989,7 @@ def test_session_call_and_ready_tools_enforce_pin_headers(
 
 def test_built_lock_tools_listing_formats_match_contract(lock, monkeypatch):
     built = authored(lock, "tools-parity")
-    runtime = _attach_agent_runtime(built.environment, commit="tp-1")
+    runtime = _attach_agent_runtime(built.environment, commit="tp-1", lock=built)
     key = assembly.bundle_key(runtime, built.environment_version, built.suite_version)
     built_tools = {
         "tools": [
@@ -1249,7 +1258,7 @@ def test_boot_retry_stops_when_budget_exhausted(lock, monkeypatch):
 
 def test_remember_unserved_validates_caps_and_filters_without_raising(lock):
     built = authored(lock, "rem-unserved")
-    runtime = _attach_agent_runtime(built.environment, commit="ru-1")
+    runtime = _attach_agent_runtime(built.environment, commit="ru-1", lock=built)
     key = assembly.bundle_key(runtime, built.environment_version, built.suite_version)
     k1 = sorted(
         k
@@ -1300,7 +1309,7 @@ def test_is_alk_ors_error_detects_header_and_detail_fallback():
 
 def test_live_remember_unserved_overrides_certify_data(lock, monkeypatch):
     built = authored(lock, "live-override")
-    runtime = _attach_agent_runtime(built.environment, commit="lo-1")
+    runtime = _attach_agent_runtime(built.environment, commit="lo-1", lock=built)
     key = assembly.bundle_key(runtime, built.environment_version, built.suite_version)
     k1 = sorted(
         k
@@ -1397,7 +1406,7 @@ def test_boot_retry_with_prod_create_timeout_300(lock, monkeypatch):
 
 def test_same_assembly_key_rebuild_invalidates_certify_caches(lock):
     built = authored(lock, "rebuild-digest")
-    _attach_agent_runtime(built.environment, commit="rb-1")
+    _attach_agent_runtime(built.environment, commit="rb-1", lock=built)
     train_keys = sorted(
         k
         for k, split in rl_sessions.Playable.of(built).roster.items()
@@ -1481,7 +1490,7 @@ def test_unserved_and_published_tools_do_not_write_db_on_get(
     lock, django_assert_num_queries
 ):
     built = authored(lock, "no-get-writes")
-    runtime = _attach_agent_runtime(built.environment, commit="ngw-1")
+    runtime = _attach_agent_runtime(built.environment, commit="ngw-1", lock=built)
     key = assembly.bundle_key(runtime, built.environment_version, built.suite_version)
     digest = "sha256:" + "3" * 64
     HarnessAssembledBundle._base_manager.create(

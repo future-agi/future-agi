@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "lightspeed-retail"
+version: "1.0.0"
+name: "Lightspeed Retail"
+description: "Omnichannel retail POS and inventory cloud managing store items, sales, registers, and shops."
+vendor:
+  name: "Lightspeed Commerce"
+  domains:
+    - "lightspeedhq.com"
+    - "lightspeedapp.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "retail-pos"
+  - "inventory"
+  - "omnichannel-retail"
+tags:
+  - "pos"
+  - "registers"
+  - "retail"
+  - "purchase-orders"
+docsUrl: "https://developers.lightspeedhq.com/retail/introduction/introduction/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.lightspeedhq.com/retail/introduction/introduction/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,87 @@
+"""Verify production Compose overlay does not inherit root .env into backend."""
+
+import os
+import subprocess
+from pathlib import Path
+
+import yaml
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+def test_production_compose_backend_ignores_root_dotenv_password_reset_override(
+    tmp_path,
+):
+    prod_env = tmp_path / ".env.production"
+    prod_env.write_text(
+        "\n".join(
+            [
+                "FUTURE_AGI_VERSION=v1.66.0",
+                "FI_COLLECTOR_VERSION=v1.0.0",
+                "AGENTCC_GATEWAY_VERSION=v1.0.0",
+                "CODE_EXECUTOR_VERSION=v1.0.0",
+                "CH_PASSWORD=test-ch-password",
+                "CLICKHOUSE_PASSWORD=test-ch-password",
+                "REDIS_PASSWORD=test-redis-password",
+                "BASE_URL=https://api.example.com",
+                "FRONTEND_URL=https://app.example.com",
+                "SECRET_KEY=test-secret-key-32-bytes-minimum-value",
+                "AGENTCC_INTERNAL_API_KEY=test-internal-api-key",
+                "AGENTCC_ADMIN_TOKEN=test-admin-token",
+                "PG_PASSWORD=test-pg-password",
+                "MINIO_ROOT_PASSWORD=test-minio-password",
+                "PROPERTY_CATALOG_API_PASSWORD=test-catalog-api-password",
+                "PROPERTY_CATALOG_CONSUMER_PASSWORD=test-catalog-consumer-password",
+                "FRONTEND_VERSION=test-frontend_version",
+                "SERVING_VERSION=test-serving_version",
+                "SIMULATION_RUNNER_VERSION=test-simulation_runner_version",
+                "VAR=test-var",
+                "VITE_HOST_API=test-vite_host_api",
+                "OSS_RETURN_PASSWORD_RESET_LINK=false",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    # Simulate a checkout root .env carrying a local password-reset opt-in.
+    root_dotenv = REPO_ROOT / ".env"
+    existed = root_dotenv.exists()
+    original = root_dotenv.read_text(encoding="utf-8") if existed else None
+    try:
+        root_dotenv.write_text(
+            "OSS_RETURN_PASSWORD_RESET_LINK=true\nLOCAL_ONLY_BLEED_TEST=leaked\n",
+            encoding="utf-8",
+        )
+        proc = subprocess.run(
+            [
+                "docker",
+                "compose",
+                "--env-file",
+                str(prod_env),
+                "-f",
+                str(REPO_ROOT / "docker-compose.distributed.yml"),
+                "-f",
+                str(REPO_ROOT / "deploy" / "docker-compose.production.yml"),
+                "config",
+            ],
+            cwd=str(REPO_ROOT),
+            env={
+                k: v
+                for k, v in os.environ.items()
+                if k != "OSS_RETURN_PASSWORD_RESET_LINK"
+            },
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+    finally:
+        if existed and original is not None:
+            root_dotenv.write_text(original, encoding="utf-8")
+        elif root_dotenv.exists():
+            root_dotenv.unlink()
+
+    rendered = yaml.safe_load(proc.stdout)
+    backend_env = rendered["services"]["backend"].get("environment", {})
+    assert str(backend_env.get("OSS_RETURN_PASSWORD_RESET_LINK")).lower() == "false"
+    assert "LOCAL_ONLY_BLEED_TEST" not in backend_env

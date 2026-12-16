@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "clarifai"
+version: "1.0.0"
+name: "Clarifai"
+description: "Full-stack enterprise AI platform for vision, audio, LLM workflows, and search."
+vendor:
+  name: "Clarifai"
+  domains:
+    - "clarifai.com"
+eeCategory: "research"
+group: "other"
+categories:
+  - "multimodal-ai"
+  - "computer-vision"
+  - "ai-workflows"
+tags:
+  - "clarifai"
+  - "vision"
+  - "workflows"
+  - "multimodal"
+docsUrl: "https://docs.clarifai.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.clarifai.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

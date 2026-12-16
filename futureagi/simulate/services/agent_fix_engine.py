@@ -9,14 +9,18 @@ import fnmatch
 import hashlib
 import io
 import os
+import re
 import shutil
 import subprocess
 import tarfile
 import tempfile
 import zlib
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
 from decimal import Decimal
+from functools import partial
 from typing import Any, NamedTuple
+from uuid import UUID
 
 import structlog
 from django.conf import settings
@@ -43,6 +47,7 @@ from simulate.pydantic_schemas.agent_fix import (
     FailureOwner,
 )
 from simulate.selectors.agent_fix import (
+    FINISHED_RUN_STATES,
     VARIATIONS_LABEL,
     answers_request,
     check_run_parallelism,
@@ -50,23 +55,31 @@ from simulate.selectors.agent_fix import (
     effective_usd_per_execution,
     fix_lineage,
     graded_check_runs,
+    is_baseline_label,
     is_graded_label,
     is_outside_attempt,
+    resume_segment,
     runs_lacking_verdicts,
 )
 from simulate.services.agent_fix_agents import agent_kind
-from simulate.services.agent_fix_runs import close_fix_run
+from simulate.services.agent_fix_runs import cancel_check_run_workflow, close_fix_run
 from simulate.services.agent_fix_tree_counts import over_tree_limits
 from simulate.services.harness_evals import runnable_eval_configs
 from simulate.services.harness_run_evals import queue_evals_for_finished_calls
 from simulate.services.harness_usage import require_harness_call_usage
 from simulate.services.hosted_harness import (
+    FIX_SIBLING_CANCEL_REASON,
     HostedHarnessError,
     create_selected_harness_run,
     fail_unscheduled,
+    request_cancellation,
     run_idempotency_key,
 )
-from simulate.services.hosted_harness_gateway import load_source_archive
+from simulate.services.hosted_harness_gateway import (
+    load_source_archive,
+    source_link_member,
+    validate_source_links,
+)
 from simulate.temporal.client import start_hosted_harness_gateway_workflow
 from simulate.utils.websocket_notifications import (
     notify_epoch_update,
@@ -147,8 +160,42 @@ def submitted_archive(fix_run: AgentFixRun) -> bytes | None:
     return _load_if_stored(_object_key(fix_run, SUBMITTED_SOURCE))
 
 
+def _tree_too_large() -> HostedHarnessError:
+    return HostedHarnessError(
+        "fix_tree_too_large",
+        "the candidate's tree is over the size limit",
+        status_code=413,
+    )
+
+
+@dataclass(frozen=True)
+class ArchiveTree:
+    files: dict[str, bytes]
+    links: dict[str, str]
+    directories: set[str] = field(default_factory=set, compare=False)
+
+    def __post_init__(self) -> None:
+        if self.links:
+            # A files-only upload can gain entries when the pinned links are restored.
+            entries = len(self.files) + len(self.links) + len(self.directories)
+            size = sum(map(len, self.files.values()))
+            if over_tree_limits(len(self.files), size, entries):
+                raise _tree_too_large()
+            validate_source_links(self.files.keys(), self.links, self.directories)
+
+    def with_pinned_links(self, links: dict[str, str]) -> "ArchiveTree":
+        """Edits may omit symlinks, but may neither add nor change one."""
+        if self.links == links:
+            return self
+        if not self.links.items() <= links.items():
+            raise HostedHarnessError(
+                "fix_tree_invalid", "the candidate adds or changes a symlink"
+            )
+        return ArchiveTree(self.files, links, self.directories)
+
+
 def store_outside_trees(
-    organization_id: Any, fix_run_id: Any, *, base: bytes, submitted: dict[str, bytes]
+    organization_id: Any, fix_run_id: Any, *, base: bytes, submitted: ArchiveTree
 ) -> None:
     """Keep an outside attempt's base and submitted tree before its fix exists, so its
     engine reads the base the submission was checked on. An object no fix points at is
@@ -160,12 +207,12 @@ def store_outside_trees(
     )
     _put(
         fix_object_key(organization_id, fix_run_id, SUBMITTED_SOURCE),
-        pack_tree(submitted),
+        pack_tree(submitted.files, submitted.links),
         "application/gzip",
     )
 
 
-def pack_tree(files: dict[str, bytes]) -> bytes:
+def pack_tree(files: dict[str, bytes], links: dict[str, str] | None = None) -> bytes:
     """Files by their path from the agent's root, as a `source/`-rooted tar.gz."""
     out = io.BytesIO()
     with tarfile.open(fileobj=out, mode="w:gz") as archive:
@@ -173,6 +220,8 @@ def pack_tree(files: dict[str, bytes]) -> bytes:
             member = tarfile.TarInfo(f"source/{path}")
             member.size = len(data)
             archive.addfile(member, io.BytesIO(data))
+        for path, target in sorted((links or {}).items()):
+            archive.addfile(source_link_member(path, target))
     return out.getvalue()
 
 
@@ -268,7 +317,7 @@ def _has_legacy_key(candidate: AgentFixCandidate) -> bool:
     )
 
 
-def _checked_files(candidate: AgentFixCandidate) -> dict[str, bytes]:
+def _checked_tree(candidate: AgentFixCandidate) -> ArchiveTree:
     org = candidate.fix_run.organization_id
     source = (
         HarnessAgentVersionRuntime.no_workspace_objects.filter(
@@ -280,7 +329,7 @@ def _checked_files(candidate: AgentFixCandidate) -> dict[str, bytes]:
         .first()
     )
     try:
-        return archive_files(
+        return archive_tree(
             load_source_archive(org, (source or {}).get("archive_artifact_id"))
         )
     except HostedHarnessError as exc:
@@ -295,7 +344,7 @@ def verified_candidate_patch(candidate: AgentFixCandidate) -> bytes:
     """Read a digest-bound patch, or rebuild an old one from the two pinned trees."""
     key = candidate.patch_object_key
     if _has_legacy_key(candidate):
-        files = _checked_files(candidate)
+        files = _checked_tree(candidate).files
         # Do not reacquire a missing base from a repository that may have moved.
         base = _load_if_stored(_object_key(candidate.fix_run, BASE_SOURCE))
         if base is None:
@@ -324,15 +373,20 @@ def add_candidate(
     kind = agent_kind(fix_run.environment)
     # Before the same attempt's candidate is returned: a relaunched verify run sends the
     # submitted tree again as attempt 1, and gets the candidate it made.
-    _refuse_other_than_submitted(fix_run, attempt, tree)
-    files = archive_files(tree)
-    base = archive_files(source_archive(fix_run))
-    patch = candidate_patch(base, files, fix_run.request.get("locked_paths") or [])
+    upload = _candidate_upload(fix_run, attempt, tree)
+    base = archive_tree(source_archive(fix_run))
+    proposed = upload.with_pinned_links(base.links)
+    patch = candidate_patch(
+        base.files, proposed.files, fix_run.request.get("locked_paths") or []
+    )
     patch_key = _patch_key(fix_run, attempt, patch)
+    created = False
     candidate = fix_run.candidates.filter(attempt=attempt).first()
     if candidate is None:
         # Prepare outside the lock. A losing upload cannot overwrite different bytes.
-        prepared = kind.prepare_candidate(fix_run, files, attempt)
+        prepared = kind.prepare_candidate(
+            fix_run, proposed.files, attempt, links=proposed.links
+        )
         _put(patch_key, patch, "text/x-diff")
         counted = counted_files(fix_run, patch)
         with transaction.atomic():
@@ -350,6 +404,7 @@ def add_candidate(
                     else [list(one) for one in counted],
                     summary=summary[:4000],
                 )
+                created = True
                 logger.info(
                     "agent_fix_candidate_added",
                     fix_run=str(fix_run.id),
@@ -357,9 +412,16 @@ def add_candidate(
                     agent_version=str(candidate.agent_version_id),
                 )
                 schedule_epoch_update(locked, event="stage_changed")
-    if candidate.patch_object_key != patch_key and not (
-        _has_legacy_key(candidate) and _checked_files(candidate) == files
-    ):
+    if candidate.patch_object_key == patch_key:
+        # The digest covers regular files only. Older archives omitted pinned links.
+        matches = (
+            created
+            or not proposed.links
+            or _checked_tree(candidate).links == proposed.links
+        )
+    else:
+        matches = _has_legacy_key(candidate) and _checked_tree(candidate) == proposed
+    if not matches:
         raise HostedHarnessError(
             "fix_candidate_conflict",
             "This attempt already has a candidate with a different or unverified patch.",
@@ -398,13 +460,11 @@ def _is_utf8(path: str) -> bool:
     return True
 
 
-def _refuse_other_than_submitted(
-    fix_run: AgentFixRun, attempt: int, tree: bytes
-) -> None:
+def _candidate_upload(fix_run: AgentFixRun, attempt: int, tree: bytes) -> ArchiveTree:
     """In an outside attempt, refuse any candidate but the submitted tree as attempt 1. An
     engine template from before verify mode proposes its own, and stops here."""
     if not is_outside_attempt(fix_run):
-        return
+        return archive_tree(tree)
     if attempt != 1:
         raise HostedHarnessError(
             "fix_outside_attempt_invalid",
@@ -412,12 +472,19 @@ def _refuse_other_than_submitted(
             status_code=422,
         )
     submitted = submitted_archive(fix_run)
-    if submitted is None or archive_files(submitted) != archive_files(tree):
-        raise HostedHarnessError(
-            "fix_outside_tree_mismatch",
-            "this epoch verifies the submitted tree only",
-            status_code=422,
-        )
+    if submitted is not None:
+        expected = archive_tree(submitted)
+        upload = archive_tree(tree)
+        if upload.files == expected.files:
+            # Older submissions stored only files. The pinned base still decides.
+            if expected.links:
+                return upload.with_pinned_links(expected.links)
+            return upload
+    raise HostedHarnessError(
+        "fix_outside_tree_mismatch",
+        "this epoch verifies the submitted tree only",
+        status_code=422,
+    )
 
 
 def _refuse_locked_changes(
@@ -501,35 +568,51 @@ def _git(
 
 
 def archive_files(body: bytes) -> dict[str, bytes]:
-    """An agent tree's files by their path from the agent's root, refusing a tree whose
-    unpacked size, file count or entry count is over the limit before reading a file,
-    and one with a path a patch cannot name as it is: absolute, or with an empty, "."
-    or ".." part.
+    """Only the regular files an edit or patch can change."""
+    return archive_tree(body).files
+
+
+def archive_tree(body: bytes) -> ArchiveTree:
+    """Read regular files and link headers separately, never following a link.
 
     The headers are read one at a time, and reading stops at the first over the limit: a
     small gzip of a huge number of entries, files, folders or links, is never expanded.
     A launch checks the agent's repository against the same limits (agent_fix_tree)."""
-    too_large = HostedHarnessError(
-        "fix_tree_too_large",
-        "the candidate's tree is over the size limit",
-        status_code=413,
-    )
+    links: dict[str, str] = {}
+    directories: set[str] = set()
     try:
         with tarfile.open(fileobj=io.BytesIO(body), mode="r:gz") as archive:
-            members: list[tarfile.TarInfo] = []
+            members: list[tuple[str, tarfile.TarInfo]] = []
             entries = size = 0
             for member in archive:
                 entries += 1
+                name = member.name.removeprefix("./")
+                path = name.removeprefix("source/")
                 if member.isfile():
                     size += member.size
-                    members.append(member)
+                    members.append((path, member))
+                elif member.issym():
+                    target = member.linkname
+                    if (
+                        path in links
+                        or member.size
+                        or not _is_utf8(path)
+                        or not _is_utf8(target)
+                    ):
+                        raise HostedHarnessError("fix_tree_invalid", "invalid symlink")
+                    if len(path.encode()) >= 4096 or len(target.encode()) >= 4096:
+                        raise _tree_too_large()
+                    links[path] = target
+                elif member.islnk():
+                    raise HostedHarnessError("fix_tree_invalid", "invalid hard link")
+                elif member.isdir() and name not in ("", ".", "source"):
+                    directories.add(path)
                 if over_tree_limits(len(members), size, entries):
-                    raise too_large
+                    raise _tree_too_large()
             files = {}
-            for member in members:
+            for path, member in members:
                 extracted = archive.extractfile(member)
                 if extracted is not None:
-                    path = member.name.removeprefix("./").removeprefix("source/")
                     files[path] = extracted.read()
     # A truncated or corrupt gzip raises past TarError.
     except (tarfile.TarError, EOFError, zlib.error, OSError) as exc:
@@ -538,7 +621,7 @@ def archive_files(body: bytes) -> dict[str, bytes]:
         ) from exc
     if invalid := sorted(
         path
-        for path in files
+        for path in (*files, *links)
         if any(part in ("", ".", "..") for part in path.split("/"))
     ):
         raise HostedHarnessError(
@@ -550,7 +633,10 @@ def archive_files(body: bytes) -> dict[str, bytes]:
         raise HostedHarnessError(
             "fix_tree_empty", "the candidate's tree has no files", status_code=400
         )
-    return files
+    return ArchiveTree(files, links, directories)
+
+
+_PACKED_LABEL_TRIALS = re.compile(r"-r\d+x(\d+)(?:-again)?$")
 
 
 def start_check_run(fix_run: AgentFixRun, request: CheckRunRequest) -> HostedHarnessJob:
@@ -568,6 +654,16 @@ def start_check_run(fix_run: AgentFixRun, request: CheckRunRequest) -> HostedHar
             "check runs may use the base version or this fix's candidates",
             status_code=422,
         )
+    packed_match = _PACKED_LABEL_TRIALS.search(request.label)
+    if packed_match is not None:
+        label_trials = int(packed_match.group(1))
+        if label_trials < 2 or label_trials != request.trials:
+            raise HostedHarnessError(
+                "fix_label_trials_mismatch",
+                f"packed label {request.label!r} requires trials={label_trials} (>= 2), "
+                f"got trials={request.trials}",
+                status_code=422,
+            )
     environment = fix_run.environment
     kind = agent_kind(environment)
     is_variations = request.label == VARIATIONS_LABEL
@@ -672,6 +768,80 @@ def start_check_run(fix_run: AgentFixRun, request: CheckRunRequest) -> HostedHar
     return run
 
 
+def cancel_check_run(
+    fix_run: AgentFixRun,
+    run_id: UUID | str,
+    *,
+    reason: str = "",
+) -> HostedHarnessJob:
+    """Cancel an active non-baseline check run owned by ``fix_run``.
+
+    Idempotent when the check run is already terminal. Refuses baseline check runs
+    and check runs outside ``fix_run``'s own organization/workspace/environment.
+    """
+    raw_reason = (reason or "").strip() or "sibling_failed"
+    try:
+        run_uuid = run_id if isinstance(run_id, UUID) else UUID(str(run_id))
+    except ValueError as exc:
+        raise HostedHarnessError("not_found", "Not found", status_code=404) from exc
+    current_fix = AgentFixRun.no_workspace_objects.get(id=fix_run.id)
+    if current_fix.state != AgentFixRun.State.RUNNING:
+        raise HostedHarnessError(
+            "fix_run_not_running",
+            f"the fix is {current_fix.state}",
+            status_code=409,
+        )
+    with transaction.atomic():
+        # Lock only HostedHarnessJob (never AgentFixRun FOR UPDATE + HostedHarnessJob
+        # FOR UPDATE together) to avoid Postgres FK FOR KEY SHARE deadlocks against
+        # concurrent HostedHarnessJob updates (e.g. register_attempt / poll).
+        run_qs = HostedHarnessJob.no_workspace_objects.select_for_update(
+            of=("self",)
+        ).filter(
+            id=run_uuid,
+            fix_run_id=current_fix.id,
+            organization_id=current_fix.organization_id,
+            environment_id=current_fix.environment_id,
+            deleted=False,
+        )
+        if current_fix.workspace_id is None:
+            run_qs = run_qs.filter(workspace_id__isnull=True)
+        else:
+            run_qs = run_qs.filter(workspace_id=current_fix.workspace_id)
+        run = run_qs.first()
+        if run is None:
+            raise HostedHarnessError("not_found", "Not found", status_code=404)
+        if (
+            run.agent_version_id == current_fix.base_agent_version_id
+            or is_baseline_label(run.fix_label or "")
+        ):
+            raise HostedHarnessError(
+                "fix_baseline_cancel_refused",
+                "baseline check runs cannot be canceled by the engine",
+                status_code=409,
+            )
+        if run.state in FINISHED_RUN_STATES:
+            return run
+        updated = (
+            run
+            if run.state == HostedHarnessJob.State.CLEANING_UP
+            else request_cancellation(run, FIX_SIBLING_CANCEL_REASON)
+        )
+        transaction.on_commit(
+            partial(cancel_check_run_workflow, updated.id),
+            robust=True,
+        )
+    logger.info(
+        "agent_fix_check_run_cancel_requested",
+        fix_run=str(current_fix.id),
+        run=str(updated.id),
+        label=updated.fix_label,
+        state=updated.state,
+        reason=raw_reason,
+    )
+    return updated
+
+
 def _latch_parallelism(locked: AgentFixRun, parallelism: int) -> None:
     """Pin a fix's reused baseline parallelism on its own row so a mid-run snapshot
     upgrade cannot split later repeats or candidates onto a higher parallelism."""
@@ -734,11 +904,13 @@ def _finished_earlier(
 def dispatch_run(run: HostedHarnessJob) -> None:
     """Start the check run's workflow; if it cannot start, the run fails at once instead of
     waiting queued for a workflow that will never come."""
+    from simulate.services.hosted_harness_ingress import public_base_url
+
     retry = run.payload["retry"]
     try:
         start_hosted_harness_gateway_workflow(
             str(run.id),
-            str(settings.HARNESS_PUBLIC_BASE_URL).rstrip("/"),
+            public_base_url(),
             retry["max_infrastructure_attempts"],
             retry["initial_backoff_seconds"],
             retry["max_backoff_seconds"],
@@ -1035,6 +1207,7 @@ def apply_report(fix_run: AgentFixRun, report: EngineReport) -> AgentFixRun:
         locked.id,
         _ENDING_STATES[report.ending],
         failure=_ending_failure(locked, report),
+        expected_segment=resume_segment(locked),
     )
 
 

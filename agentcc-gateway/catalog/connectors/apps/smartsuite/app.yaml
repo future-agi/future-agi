@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "smartsuite"
+version: "1.0.0"
+name: "SmartSuite"
+description: "Collaborative work management platform organizing solutions, tables, and records."
+vendor:
+  name: "SmartSuite"
+  domains:
+    - "smartsuite.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "work-management"
+  - "no-code-db"
+  - "workspace"
+tags:
+  - "smartsuite"
+  - "solutions"
+  - "tables"
+  - "records"
+docsUrl: "https://developers.smartsuite.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.smartsuite.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "codemagic"
+version: "1.0.0"
+name: "Codemagic"
+description: "Automate Codemagic Flutter, React Native, and native mobile CI builds, caches, and store releases."
+vendor:
+  name: "Nevercode"
+  domains:
+    - "codemagic.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "mobile-ci"
+  - "ci-cd"
+  - "flutter"
+tags:
+  - "codemagic"
+  - "flutter"
+  - "ios"
+  - "android"
+docsUrl: "https://docs.codemagic.io/rest-api/overview/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.codemagic.io/rest-api/overview/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

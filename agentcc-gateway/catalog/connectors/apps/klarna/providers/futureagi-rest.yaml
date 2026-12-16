@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "klarna"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/klarna/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Basic "
+      secret: true
+      label: "Klarna Payments API key"
+      help: "API credential from your Klarna Payments developer settings."
+      helpUrl: "https://docs.klarna.com/api/"
+  verify:
+    tool: "list_klarna_sessions"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.klarna.com/api/"
+    format: "openapi-3"
+    sha256: "787015a0e9764dcbf72764c9669115db8be56b4cfe1278be2fa4364a0ffb3030"
+    licence: "Vendor API specification at klarna.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.klarna.com/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

@@ -13,6 +13,8 @@ and reported — creating one for them would only fail into dunning.
 
 from django.core.management.base import BaseCommand
 
+from ee.usage.management.cloud_only import import_stripe_service
+
 
 class Command(BaseCommand):
     help = (
@@ -26,7 +28,8 @@ class Command(BaseCommand):
 
     def handle(self, *args, **options):
         from django.db.models import Q
-        from ee.cloud.billing.stripe_service import StripeService
+
+        StripeService = import_stripe_service("backfill_payg_metered_subscriptions")
         from ee.usage.models.usage import OrganizationSubscription, PlanChoices
 
         qs = OrganizationSubscription.objects.filter(
