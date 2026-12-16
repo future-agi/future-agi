@@ -1,51 +1,36 @@
 import PropTypes from "prop-types";
-import {
-  Button,
-  Collapse,
-  Fade,
-  Stack,
-  Typography,
-  useMediaQuery,
-} from "@mui/material";
+import { Box, Button, Collapse, Fade, useMediaQuery } from "@mui/material";
 import Iconify from "src/components/iconify";
-import ActorFallbackFields from "./ActorFallbackFields";
-import ActorField from "./ActorField";
-import ActorRecordsField from "./ActorRecordsField";
 import { ACTORS_COPY } from "./actors.constants";
 import { ACTOR_FORM_SHAPE } from "./actors.shapes";
+import { FieldToken, Hint, Problems, Sentence, Words } from "./ActorSentence";
 
 const F = ACTORS_COPY.worldActors.form;
 
-// Working settings most actors keep at their defaults, folded until asked for.
+// What most actors leave empty, folded until asked for: their own aim, what they may agree to and keep to
+// themselves, who brings them in, and the model they are played on.
 export default function ActorAdvancedFields({
   form,
   open,
   onToggle,
-  actor,
   others,
-  recordSources,
-  fieldOptions,
   actorModels,
-  capField,
 }) {
-  const field = (name, label, extra = {}) => (
-    <ActorField form={form} name={name} label={label} {...extra} />
-  );
-  const many = (name, label) =>
-    field(name, label, { multiline: true, minRows: 2 });
   const startParent = form.initial.parent;
   const still = useMediaQuery("(prefers-reduced-motion: reduce)");
+  const token = (name, label, extra = {}) => (
+    <FieldToken form={form} name={name} label={label} {...extra} />
+  );
   return (
-    <>
+    <div>
       <Button
         size="small"
-        variant="outlined"
         aria-expanded={open}
         onClick={onToggle}
         endIcon={
           <Iconify
             icon="solar:alt-arrow-down-linear"
-            width={14}
+            width={12}
             sx={{
               transform: open ? "rotate(180deg)" : "none",
               transition: (theme) => theme.transitions.create("transform"),
@@ -53,79 +38,81 @@ export default function ActorAdvancedFields({
             }}
           />
         }
-        sx={{
-          alignSelf: "flex-start",
-          color: "text.primary",
-          borderColor: "divider",
-        }}
+        sx={{ ml: -1, color: "text.secondary" }}
       >
         {F.advanced}
       </Button>
-      {/* The fields fade in while the space opens, so nothing pops in. */}
+      {/* The sentences fade in while the space opens, so nothing pops in. */}
       <Collapse in={open} timeout={still ? 0 : "auto"} sx={{ flexShrink: 0 }}>
         <Fade in={open} timeout={still ? 0 : undefined}>
-          <Stack spacing={2}>
-            <ActorRecordsField form={form} sources={recordSources} />
-            <Stack direction="row" spacing={1}>
-              {field("timing", F.answers, {
-                options: fieldOptions.response_timing,
-                sx: { flex: 1 },
+          <Box sx={{ pt: 1 }}>
+            <Sentence>
+              <Words>{F.pushFor}</Words>
+              {token("goal", F.goal, {
+                multiline: true,
+                emptyLabel: F.goalEmpty,
+                placeholder: F.goalPlaceholder,
+                helper: F.goalHelp,
               })}
-              {form.value("timing") === "delayed" &&
-                field("seconds", F.seconds, {
-                  required: true,
-                  type: "number",
-                  sx: { width: 140 },
-                  inputProps: { min: 0 },
+              <Words>.</Words>
+            </Sentence>
+            <Sentence>
+              <Words>{F.mayAgreeWords}</Words>
+              {token("may_agree", F.mayAgree, {
+                multiline: true,
+                emptyLabel: F.mayAgreeEmpty,
+                placeholder: F.mayAgreePlaceholder,
+              })}
+              <Words>{F.andKeep}</Words>
+              {token("private", F.private, {
+                multiline: true,
+                emptyLabel: F.privateEmpty,
+                placeholder: F.privatePlaceholder,
+              })}
+              <Words>{F.toThemselves}</Words>
+            </Sentence>
+            {(others.length > 0 || startParent) && (
+              <Sentence>
+                <Words>{F.broughtInBy}</Words>
+                {token("parent", F.parent, {
+                  options: [
+                    { value: "", label: F.nobody },
+                    ...others.map((one) => ({
+                      value: one.id,
+                      label: one.name || one.id,
+                    })),
+                  ],
+                  note: F.parentHelp,
+                  startLabel: startParent,
+                  sentenceCase: false,
                 })}
-            </Stack>
-            {field("play", F.play, {
-              options: fieldOptions.play,
-              helperText: F.playHelp,
-            })}
-            <ActorFallbackFields
+                <Words>.</Words>
+              </Sentence>
+            )}
+            {actorModels.length > 0 && (
+              <Sentence>
+                <Words>{F.playedOn}</Words>
+                {token("model", F.model, {
+                  options: [
+                    { value: "", label: F.environmentModel },
+                    ...actorModels.map((one) => ({ value: one, label: one })),
+                  ],
+                  note: F.modelHelp,
+                  startLabel: form.initial.model,
+                  sentenceCase: false,
+                })}
+                <Words>.</Words>
+              </Sentence>
+            )}
+            <Problems
               form={form}
-              actor={actor}
-              fallbackWords={fieldOptions.fallback_word}
-              others={others}
+              names={["goal", "may_agree", "private", "parent", "model"]}
             />
-            {actorModels.length > 0 &&
-              field("model", F.model, {
-                options: [
-                  { value: "", label: F.environmentModel },
-                  ...actorModels.map((one) => ({ value: one, label: one })),
-                ],
-                helperText: F.modelHelp,
-                startLabel: form.initial.model,
-              })}
-            {capField &&
-              field(capField, F.caps[capField], {
-                type: "number",
-                helperText: F.noLimitHelp,
-                inputProps: { min: 1, step: 1 },
-              })}
-            <Typography sx={{ typography: "s3", color: "text.secondary" }}>
-              {F.moreDetailsHelp}
-            </Typography>
-            {(others.length > 0 || startParent) &&
-              field("parent", F.parent, {
-                options: [
-                  { value: "", label: F.nobody },
-                  ...others.map((one) => ({
-                    value: one.id,
-                    label: one.name || one.id,
-                  })),
-                ],
-                helperText: F.parentHelp,
-                startLabel: startParent,
-              })}
-            {many("may_agree", F.mayAgree)}
-            {many("private", F.private)}
-            {many("escalate_when", F.escalateWhen)}
-          </Stack>
+            <Hint>{F.moreDetailsHelp}</Hint>
+          </Box>
         </Fade>
       </Collapse>
-    </>
+    </div>
   );
 }
 
@@ -133,16 +120,8 @@ ActorAdvancedFields.propTypes = {
   form: ACTOR_FORM_SHAPE.isRequired,
   open: PropTypes.bool.isRequired,
   onToggle: PropTypes.func.isRequired,
-  // The cast's actor, or its `new_actor` for a new one.
-  actor: PropTypes.object.isRequired,
   others: PropTypes.arrayOf(
     PropTypes.shape({ id: PropTypes.string, name: PropTypes.string }),
   ).isRequired,
-  recordSources: PropTypes.arrayOf(
-    PropTypes.shape({ store: PropTypes.string, collection: PropTypes.string }),
-  ).isRequired,
-  fieldOptions: PropTypes.object.isRequired,
   actorModels: PropTypes.arrayOf(PropTypes.string).isRequired,
-  // The chosen way of joining's own cap, if it has one.
-  capField: PropTypes.oneOf(["max_turns", "max_lines"]),
 };

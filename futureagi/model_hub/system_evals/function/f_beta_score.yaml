@@ -1,5 +1,6 @@
 eval_id: 185
 name: f_beta_score
+display_name: "F Beta Score"
 description: Computes F-beta score with configurable beta for precision/recall weighting. Beta<1 favors precision, beta>1 favors recall.
 eval_tags:
 - NLP Metrics

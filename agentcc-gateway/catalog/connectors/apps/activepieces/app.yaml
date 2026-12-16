@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "activepieces"
+version: "1.0.0"
+name: "Activepieces"
+description: "Open-source AI-ready workflow automation for flows, pieces, and runs."
+vendor:
+  name: "Activepieces"
+  domains:
+    - "activepieces.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "workflow-automation"
+  - "open-source-ipaas"
+  - "no-code"
+tags:
+  - "activepieces"
+  - "flows"
+  - "pieces"
+  - "automation"
+docsUrl: "https://www.activepieces.com/docs"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.activepieces.com/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

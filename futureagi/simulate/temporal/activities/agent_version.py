@@ -6,6 +6,7 @@ from __future__ import annotations
 from asgiref.sync import sync_to_async
 from django.db import close_old_connections
 from temporalio import activity
+from temporalio.exceptions import ApplicationError
 
 from simulate.temporal.types.agent_version import (
     AgentVersionFailure,
@@ -19,6 +20,8 @@ async def _run_db(fn, *args, **kwargs):
     """Run a step on a thread of its own: a reading holds its call for up to half
     an hour, and the shared thread would hold every other activity behind it."""
 
+    from simulate.services.hosted_harness import HostedHarnessError
+
     def _call():
         close_old_connections()
         try:
@@ -26,7 +29,17 @@ async def _run_db(fn, *args, **kwargs):
         finally:
             close_old_connections()
 
-    return await sync_to_async(_call, thread_sensitive=False)()
+    try:
+        return await sync_to_async(_call, thread_sensitive=False)()
+    except HostedHarnessError as exc:
+        raise ApplicationError(
+            exc.message,
+            exc.code,
+            exc.message,
+            exc.retryable,
+            type="HostedHarnessError",
+            non_retryable=not exc.retryable,
+        ) from exc
 
 
 def _step(outcome) -> AgentVersionStep:
@@ -61,12 +74,26 @@ async def snapshot_agent_version(input: AgentVersionInput) -> AgentVersionStep:
 @activity.defn(name="read_agent_version")
 async def read_agent_version(input: AgentVersionInput) -> AgentVersionStep:
     from simulate.services.agent_version_steps import read
+    from simulate.services.sandbox_admission import SandboxCapacityDeferred
 
     # The workflow run names the check: the same on every retry of this step, new
     # when Try again starts the workflow over. Read here, before the step's thread.
     check_id = activity.info().workflow_run_id
+
+    def _run_read():
+        from simulate.services.agent_reading_sandbox import capacity_wait_mode
+
+        with capacity_wait_mode(yield_on_capacity=input.supports_capacity_wait):
+            return read(input.version_id, check_id=check_id)
+
     async with Heartbeater():
-        return _step(await _run_db(read, input.version_id, check_id=check_id))
+        try:
+            return _step(await _run_db(_run_read))
+        except SandboxCapacityDeferred as deferred:
+            return AgentVersionStep(
+                status="waiting_for_capacity",
+                retry_after_seconds=deferred.retry_after_seconds,
+            )
 
 
 @activity.defn(name="check_agent_version")

@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from ee.falcon_ai import outbound
-from ee.falcon_ai.mcp_proxy import MCPConnectorProxy
+from ee.falcon_ai.mcp_proxy import AttemptRefused, MCPConnectorProxy
 from ee.falcon_ai.models import MCPConnector
 from tfc.utils import ssrf_guard
 
@@ -135,6 +135,30 @@ class TestSavingAConnector:
         assert connector.server_url == "https://mcp.example.com/mcp"
         assert connector.auth_header_name == "Authorization"
 
+    def test_create_reuses_the_name_of_a_deleted_connector(
+        self, auth_client, dns, no_opt_in
+    ):
+        dns["mcp.example.com"] = [PUBLIC_IP]
+        first = _create(auth_client)
+        assert first.status_code == 201
+        old_id = first.data["result"]["id"]
+        MCPConnector.objects.filter(id=old_id).update(
+            enabled_tool_names=["search_docs"]
+        )
+        assert auth_client.delete(f"{LIST_URL}{old_id}/").status_code == 204
+
+        second = _create(auth_client)
+
+        assert second.status_code == 201
+        result = second.data["result"]
+        assert result["id"] != old_id
+        assert result["name"] == "Docs"
+        assert result["enabled_tool_names"] == []
+        old = MCPConnector.all_objects.get(id=old_id)
+        assert old.deleted is True
+        assert old.name != "Docs"
+        assert _create(auth_client).status_code == 409
+
     def test_operator_opt_in_allows_private_but_not_link_local(
         self, auth_client, dns, monkeypatch
     ):
@@ -196,9 +220,9 @@ class TestCallingAConnector:
             auth_header_name="Metadata-Flavor",
             auth_header_value="ciphertext",
         )
-        headers = MCPConnectorProxy()._build_headers(saved)
-        assert "Metadata-Flavor" not in headers
-        assert "credential" not in headers.values()
+        with pytest.raises(AttemptRefused) as exc:
+            MCPConnectorProxy()._build_headers(saved)
+        assert "re-save" in str(exc.value).lower()
 
         saved.auth_header_name = "X-API-Key"
         assert MCPConnectorProxy()._build_headers(saved)["X-API-Key"] == "credential"
@@ -223,4 +247,8 @@ class TestFailureMessages:
         assert (
             outbound.failure_message(ssrf_guard.SsrfBlocked("x"))
             == outbound.URL_NOT_ALLOWED
+        )
+        assert (
+            outbound.failure_message(outbound.ResponseTooLarge())
+            == outbound.RESPONSE_TOO_LARGE
         )

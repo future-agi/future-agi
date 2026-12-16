@@ -64,10 +64,7 @@ func TestRateLimiter_NilClient_FallsBackToLocal(t *testing.T) {
 
 func TestRateLimiter_UnavailableClient_FallsBackToLocal(t *testing.T) {
 	// Create a client with a circuit breaker that's already open.
-	client := &Client{
-		breaker: newCircuitBreaker(1, 10*time.Second),
-	}
-	client.breaker.recordFailure() // open the circuit
+	client := openBreakerClient(t)
 
 	local := &mockLocalLimiter{allowed: false, remain: 0, resetSec: 30}
 	rl := NewRateLimiter(client, local, "test:rl:")
@@ -105,10 +102,17 @@ func redisAddr() string {
 	return addr
 }
 
+// skipIfNoRedis connects to the test Redis on DB TEST_REDIS_DB (default 0),
+// so a run on a shared Redis stays on the database it was given.
 func skipIfNoRedis(t *testing.T) *Client {
 	t.Helper()
+	if os.Getenv("TEST_REDIS_ADDR") == "" {
+		t.Skip("TEST_REDIS_ADDR not set")
+	}
+	db, _ := strconv.Atoi(os.Getenv("TEST_REDIS_DB"))
 	client, err := NewClient(Config{
 		Address: redisAddr(),
+		DB:      db,
 		Timeout: 1 * time.Second,
 	})
 	if err != nil {

@@ -6,10 +6,15 @@ on:
       - ".github/scripts/reviewer-assigner.mjs"
       - ".github/scripts/reviewer-rotation.mjs"
       - ".github/scripts/reviewer-rotation.test.mjs"
+      - ".github/scripts/reviewer-assigner.test.mjs"
       - ".github/workflows/reviewer-assigner-selftest.yml"
 
 permissions:
   contents: read
+
+concurrency:
+  group: reviewer-assigner-selftest-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   self-test:
@@ -22,5 +27,5 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "20"
-      - name: Reviewer rotation tests
-        run: node --test .github/scripts/reviewer-rotation.test.mjs
+      - name: Reviewer rotation and assigner tests
+        run: node --test .github/scripts/reviewer-rotation.test.mjs .github/scripts/reviewer-assigner.test.mjs

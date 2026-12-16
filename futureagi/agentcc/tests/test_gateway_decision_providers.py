@@ -17,6 +17,8 @@ from agentcc.serializers.provider_credential import (
     AgentccProviderCredentialCreateSerializer,
     AgentccProviderCredentialUpdateSerializer,
 )
+from agentcc.services.config_push import clear_last_bulk_sync, remember_last_bulk_sync
+from agentcc.services.provider_key_hint import strip_key_hint
 from integrations.services.credentials import CredentialManager
 
 CASES = json.loads(
@@ -28,11 +30,17 @@ CASES = json.loads(
 
 
 @pytest.fixture
-def gateway():
+def gateway(organization):
     """The gateway client config_push sends to, recording every push."""
     client = MagicMock()
-    with patch("agentcc.services.config_push.get_gateway_client", return_value=client):
-        yield client
+    remember_last_bulk_sync([organization.id])
+    try:
+        with patch(
+            "agentcc.services.config_push.get_gateway_client", return_value=client
+        ):
+            yield client
+    finally:
+        clear_last_bulk_sync()
 
 
 def _pushed_providers(gateway, organization):
@@ -64,7 +72,7 @@ class TestDecisionProvidersReachTheGateway:
             assert credential.api_format == "systemone"
             assert credential.base_url == save["config"]["base_url"]
             assert credential.models_list == save["config"]["models"]
-            assert credential.extra_config == {}
+            assert strip_key_hint(credential.extra_config) == {}
 
     def test_resaving_without_a_new_key_keeps_the_format_and_key(
         self, auth_client, organization, gateway
@@ -380,6 +388,13 @@ class TestKeylessGenericSystemOneProviders:
 class TestDecisionProvidersAreNeverProbed:
     """A listing call is not free on every decision vendor, so fetch_models
     answers for a System One provider without calling it."""
+
+    @pytest.fixture(autouse=True)
+    def discovery_on(self, settings):
+        # Model discovery is off unless the deployment turns it on, and then
+        # it refuses before any provider is read. These pin what discovery,
+        # once on, does for a decision provider: answer without calling it.
+        settings.GATEWAY_PROVIDER_MODEL_DISCOVERY_ENABLED = True
 
     @pytest.fixture(autouse=True)
     def no_vendor_call(self):

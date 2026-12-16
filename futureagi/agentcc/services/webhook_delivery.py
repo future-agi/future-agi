@@ -18,6 +18,29 @@ from agentcc.services.url_safety import (
 logger = structlog.get_logger(__name__)
 
 
+def fixed_webhook_error(exc: Exception) -> str:
+    """Map a webhook delivery or validation exception to a fixed error code.
+
+    Never returns raw exception text, which can echo the target URL, query
+    string, credentials, or upstream response details.
+    """
+    if isinstance(exc, http_requests.Timeout):
+        return "webhook_request_timeout"
+    if isinstance(exc, http_requests.exceptions.SSLError):
+        return "webhook_tls_error"
+    if isinstance(exc, http_requests.TooManyRedirects):
+        return "webhook_too_many_redirects"
+    if isinstance(exc, (http_requests.ConnectionError, ConnectionError)):
+        return "webhook_connection_error"
+    if isinstance(exc, http_requests.RequestException):
+        return "webhook_request_error"
+    if isinstance(exc, ValueError):
+        if str(exc) == WEBHOOK_PRIVATE_URL_ERROR:
+            return WEBHOOK_PRIVATE_URL_ERROR
+        return "webhook_url_rejected"
+    return "webhook_delivery_error"
+
+
 def deliver_webhook_events(event_ids=None, org_id=None, limit=100):
     now = timezone.now()
     queryset = AgentccWebhookEvent.no_workspace_objects.filter(
@@ -88,7 +111,7 @@ def deliver_webhook_events(event_ids=None, org_id=None, limit=100):
                 )
                 delivered += 1
             else:
-                event.last_error = f"HTTP {resp.status_code}: {resp.text[:200]}"
+                event.last_error = f"HTTP {resp.status_code}"
                 if event.attempts >= event.max_attempts:
                     event.status = AgentccWebhookEvent.DEAD_LETTER
                     event.next_retry_at = None
@@ -112,7 +135,7 @@ def deliver_webhook_events(event_ids=None, org_id=None, limit=100):
         except (http_requests.RequestException, ConnectionError, ValueError) as e:
             event.last_attempt_at = timezone.now()
             event.attempts += 1
-            event.last_error = str(e)
+            event.last_error = fixed_webhook_error(e)
             if event.attempts >= event.max_attempts:
                 event.status = AgentccWebhookEvent.DEAD_LETTER
                 event.next_retry_at = None

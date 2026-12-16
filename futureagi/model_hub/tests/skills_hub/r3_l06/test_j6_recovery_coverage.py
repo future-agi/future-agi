@@ -9,9 +9,11 @@ from django.utils import timezone
 from model_hub.models.skills_hub_v12 import (
     HubSkillContextCredential,
     HubSkillContextOperation,
+    HubSkillContextReceipt,
     HubSkillContextResolution,
     HubSkillContextSession,
 )
+from model_hub.services.skills_hub.v12 import consumers
 from model_hub.services.skills_hub.v12.consumers import (
     adoption_summary,
     append_receipt,
@@ -387,3 +389,269 @@ def test_closed_unobserved_thread_does_not_block_other_delivery(
     )
     report(principal, binding, receipt_for(version, stage="instructions_delivered"))
     assert "matches_target" in summary(principal, context)["states"]
+
+
+@pytest.mark.parametrize(
+    "earlier_stages, after_close, recovered",
+    [
+        (["closed"], None, True),
+        ([], None, False),
+        (["closed", "installed"], None, False),
+        # An expired close is no longer retained evidence that the thread ended.
+        (["closed"], "expire", False),
+        # A successful resume reopens the thread until it reports again.
+        (["closed"], "resume", False),
+    ],
+)
+def test_thread_closed_before_the_window_stays_closed(
+    principal,
+    context,
+    context_version,
+    binding,
+    credential,
+    earlier_stages,
+    after_close,
+    recovered,
+):
+    version = context_version(context)
+    point(context, version)
+    consumer = credential(version)
+    old_request, new_request = session_request(), session_request()
+    old, new = (
+        open_context_session(
+            principal=consumer,
+            binding_id=binding["id"],
+            request=request,
+            idempotency_key=uuid4(),
+        )
+        for request in (old_request, new_request)
+    )
+    for sequence, stage in enumerate(earlier_stages):
+        report(
+            principal,
+            binding,
+            receipt_for(
+                version,
+                stage=stage,
+                sequence=sequence,
+                session=old["session_id"],
+                instance=old_request["incarnation_id"],
+            ),
+        )
+    # The old thread was opened nine days ago; its receipts were sent eight days ago.
+    HubSkillContextSession.objects.filter(pk=old["session_id"]).update(
+        last_seen_at=timezone.now() - timedelta(days=9)
+    )
+    HubSkillContextReceipt.objects.filter(session_id=old["session_id"]).update(
+        created_at=timezone.now() - timedelta(days=8)
+    )
+    if after_close == "expire":
+        # The row stays in the table; only its retention has lapsed.
+        HubSkillContextReceipt.objects.filter(
+            session_id=old["session_id"], stage="closed"
+        ).update(expires_at=timezone.now() - timedelta(seconds=1))
+    elif after_close == "resume":
+        open_context_session(
+            principal=consumer,
+            binding_id=binding["id"],
+            request={**old_request, "resume_session_id": old["session_id"]},
+            idempotency_key=uuid4(),
+        )
+    report(
+        principal,
+        binding,
+        receipt_for(
+            version,
+            stage="instructions_delivered",
+            session=new["session_id"],
+            instance=new_request["incarnation_id"],
+        ),
+    )
+    for days in (7, 30):
+        row = adoption_summary(
+            principal=principal, context_id=context.pk, window={"window_days": days}
+        )["results"][0]
+        assert row["loaded"]["session_id"] == str(new["session_id"])
+        if recovered:
+            assert "matches_target" in row["states"]
+            assert "unknown" not in row["states"]
+        else:
+            # A thread never closed, reporting or resumed after its close, or
+            # whose close has expired, still blocks.
+            assert_unrecovered(row)
+
+
+@pytest.mark.parametrize("peer", [False, True])
+def test_late_delivery_from_a_closed_thread_is_not_recovery(
+    principal, context, context_version, binding, credential, peer
+):
+    version = context_version(context)
+    point(context, version)
+    consumer = credential(version)
+    old_request = session_request()
+    old = open_context_session(
+        principal=consumer,
+        binding_id=binding["id"],
+        request=old_request,
+        idempotency_key=uuid4(),
+    )
+    report(
+        principal,
+        binding,
+        receipt_for(
+            version,
+            stage="closed",
+            sequence=5,
+            session=old["session_id"],
+            instance=old_request["incarnation_id"],
+        ),
+    )
+    # The thread was opened nine days ago and closed eight days ago.
+    HubSkillContextSession.objects.filter(pk=old["session_id"]).update(
+        last_seen_at=timezone.now() - timedelta(days=9)
+    )
+    HubSkillContextReceipt.objects.filter(session_id=old["session_id"]).update(
+        created_at=timezone.now() - timedelta(days=8)
+    )
+    if peer:
+        # Different client sessions may share an incarnation. Neither the old
+        # close nor its late delivery may displace the open peer's delivery.
+        new_request = {
+            **session_request(),
+            "incarnation_id": old_request["incarnation_id"],
+        }
+        new = open_context_session(
+            principal=credential(version),
+            binding_id=binding["id"],
+            request=new_request,
+            idempotency_key=uuid4(),
+        )
+        report(
+            principal,
+            binding,
+            receipt_for(
+                version,
+                stage="instructions_delivered",
+                session=new["session_id"],
+                instance=new_request["incarnation_id"],
+            ),
+        )
+    # An earlier, lower-sequence delivery from the closed thread arrives late,
+    # inside both windows; its close still outranks it.
+    report(
+        principal,
+        binding,
+        receipt_for(
+            version,
+            stage="instructions_delivered",
+            sequence=3,
+            session=old["session_id"],
+            instance=old_request["incarnation_id"],
+        ),
+    )
+    HubSkillContextCredential.objects.filter(pk=consumer.credential_id).update(
+        revoked_at=timezone.now()
+    )
+    for days in (7, 30):
+        row = adoption_summary(
+            principal=principal, context_id=context.pk, window={"window_days": days}
+        )["results"][0]
+        if peer:
+            assert row["loaded"]["session_id"] == str(new["session_id"])
+            assert "matches_target" in row["states"]
+        else:
+            assert row["loaded"] is None
+            assert_unrecovered(row)
+
+
+@pytest.mark.parametrize("days", [7, 30])
+def test_instance_close_retires_session_bound_delivery(
+    principal, context, context_version, binding, credential, days
+):
+    version = context_version(context)
+    point(context, version)
+    request = session_request()
+    opened = open_context_session(
+        principal=credential(version),
+        binding_id=binding["id"],
+        request=request,
+        idempotency_key=uuid4(),
+    )
+    instance = request["incarnation_id"]
+    report(
+        principal,
+        binding,
+        receipt_for(
+            version,
+            stage="instructions_delivered",
+            sequence=1,
+            session=opened["session_id"],
+            instance=instance,
+        ),
+    )
+    row = adoption_summary(
+        principal=principal, context_id=context.pk, window={"window_days": days}
+    )["results"][0]
+    assert "matches_target" in row["states"]
+    # A sessionless close of the instance outranks its earlier delivery.
+    report(
+        principal,
+        binding,
+        receipt_for(version, stage="closed", sequence=2, instance=instance),
+    )
+    row = adoption_summary(
+        principal=principal, context_id=context.pk, window={"window_days": days}
+    )["results"][0]
+    assert "matches_target" not in row["states"]
+
+
+def test_summary_does_not_mix_earlier_delivery_with_later_closure(
+    monkeypatch, principal, context, context_version, binding, credential
+):
+    version = context_version(context)
+    point(context, version)
+    consumer = credential(version)
+    receipts = []
+    for stage in ("failed", "closed"):
+        request = session_request()
+        opened = open_context_session(
+            principal=consumer,
+            binding_id=binding["id"],
+            request=request,
+            idempotency_key=uuid4(),
+        )
+        identity = {
+            "instance": request["incarnation_id"],
+            "session": opened["session_id"],
+        }
+        if stage == "failed":
+            report(
+                principal,
+                binding,
+                receipt_for(version, stage="instructions_delivered", **identity),
+            )
+        receipts.append(receipt_for(version, stage=stage, sequence=1, **identity))
+
+    # Make both writes visible just after the summary reads the delivery. In
+    # the earlier state the peer was unobserved; in the later one delivery failed.
+    original = consumers._fact
+    received_at = timezone.now()
+
+    def interleave(row):
+        monkeypatch.setattr(consumers, "_fact", original)
+        for receipt in receipts:
+            accepted = report(principal, binding, receipt)
+            # Simulate inserts timestamped before as_of but committed after the
+            # read. A timestamp cutoff across two queries is not a snapshot.
+            HubSkillContextReceipt.objects.filter(pk=accepted["id"]).update(
+                created_at=received_at
+            )
+        return original(row)
+
+    monkeypatch.setattr(consumers, "_fact", interleave)
+    early = summary(principal, context)
+    assert early["loaded"] and early["latest_failure"] is None
+    assert_unrecovered(early)
+    late = summary(principal, context)
+    assert late["latest_failure"] is not None
+    assert_unrecovered(late)

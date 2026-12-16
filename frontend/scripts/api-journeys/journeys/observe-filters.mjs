@@ -2982,8 +2982,9 @@ export const observeFilterJourneys = [
         }),
       );
 
+      const sharedDashboardName = `api journey shared dashboard ${suffix}`;
       const dashboard = await client.post(apiPath("/tracer/dashboard/"), {
-        name: `api journey shared dashboard ${suffix}`,
+        name: sharedDashboardName,
         description: "Temporary dashboard for shared-link resolver coverage.",
       });
       dashboardId = dashboard?.id;
@@ -3048,9 +3049,12 @@ export const observeFilterJourneys = [
           token: dashboardLink.token,
         }),
       );
+      // The shared view carries only the fields it renders, so the dashboard
+      // is recognised by its name and its widget, and its id is not sent.
       assert(
         resolvedDashboard?.resource_type === "dashboard" &&
-          resolvedDashboard?.data?.id === dashboardId,
+          resolvedDashboard?.data?.name === sharedDashboardName &&
+          !Object.hasOwn(resolvedDashboard?.data ?? {}, "id"),
         "Dashboard shared-link resolved the wrong resource.",
       );
       assert(

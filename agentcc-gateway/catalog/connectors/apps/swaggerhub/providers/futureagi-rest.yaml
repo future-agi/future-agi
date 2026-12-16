@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "swaggerhub"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/swaggerhub/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      secret: true
+      label: "SmartBear SwaggerHub API key"
+      help: "API credential from your SmartBear SwaggerHub developer settings."
+      helpUrl: "https://app.swaggerhub.com/apis-docs/swagger-hub/registry-api/"
+  verify:
+    tool: "list_shub_apis"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://app.swaggerhub.com/apis-docs/swagger-hub/registry-api/"
+    format: "openapi-3"
+    sha256: "f4721cd4b1fd0d348ab4dfde649f6eb5812e4b57c6fde71e200f22b1434f16e7"
+    licence: "Vendor API specification at swagger.io"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://app.swaggerhub.com/apis-docs/swagger-hub/registry-api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"
