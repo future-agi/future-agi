@@ -213514,7 +213514,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "array",
           items: {
             type: "string",
-            enum: ["retry", "answer", "edit_source", "contact_support"],
+            enum: [
+              "retry",
+              "answer",
+              "edit_source",
+              "contact_support",
+              "continue",
+            ],
           },
         },
         incident_ref: {
