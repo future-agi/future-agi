@@ -218793,7 +218793,9 @@
                 },
                 "data": {
                     "title": "Data",
-                    "type": "object"
+                    "type": "object",
+                    "x-json-value": true,
+                    "description": "Any valid JSON value."
                 }
             }
         },

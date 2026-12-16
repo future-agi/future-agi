@@ -2374,7 +2374,7 @@ class HarnessStageOutputSerializer(serializers.Serializer):
     title = serializers.CharField()
     summary = serializers.CharField(allow_blank=True)
     kind = serializers.CharField()
-    data = serializers.JSONField()
+    data = JsonValueField()  # type: ignore[assignment]  # shadows Serializer.data
 
 
 class HarnessScenarioSerializer(serializers.Serializer):
