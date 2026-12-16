@@ -187,6 +187,34 @@ class TestStoredMetadata:
         assert AUTH_METADATA_URL in remote.requests
         assert connector.oauth_server_metadata == remote.metadata
 
+    def test_first_discovery_keeps_the_client_the_owner_entered(self, remote):
+        connector = _connector(None, oauth_client_id="owner-entered-client")
+
+        url = oauth_client.build_authorization_url(
+            connector, "https://app.example.com/callback/"
+        )
+
+        assert connector.oauth_client_id == "owner-entered-client"
+        assert "client_id=owner-entered-client" in url
+        assert "https://auth.example.com/register" not in remote.requests
+
+    def test_a_moved_authorization_server_registers_a_new_client(self, remote):
+        connector = _connector(
+            _metadata(
+                issuer="https://old-auth.example.com",
+                authorization_endpoint="javascript:alert(document.domain)",
+            ),
+            oauth_client_id="old-server-client",
+        )
+
+        url = oauth_client.build_authorization_url(
+            connector, "https://app.example.com/callback/"
+        )
+
+        assert connector.oauth_client_id == "synthetic-client"
+        assert "client_id=synthetic-client" in url
+        assert "https://auth.example.com/register" in remote.requests
+
     def test_registration_refuses_a_disallowed_endpoint(self, remote):
         with pytest.raises(RuntimeError) as refused:
             oauth_client.register_client(
