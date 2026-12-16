@@ -13,6 +13,7 @@ from accounts.models.organization import Organization
 from accounts.models.user import OrgApiKey, User
 from accounts.models.workspace import Workspace
 from accounts.permissions import RefusesSupportSession, RefusesWorkspaceBoundKey
+from accounts.services.default_workspace import get_or_create_default_workspace
 from accounts.services.sos_service import start_sos_session
 from accounts.services.token_service import issue_tokens
 from accounts.services.workspace_membership import create_workspace_membership
@@ -28,6 +29,7 @@ from tfc.licensing.types import (
     LicenseState,
 )
 from tfc.tests.sign_in import SignedInClient
+from tfc.utils.audit import mute_audit_signals
 
 pytestmark = pytest.mark.django_db
 preserve_capability_service = capability_testing.preserve_capability_service
@@ -65,9 +67,21 @@ def _session(user: User) -> APIClient:
     return client
 
 
+def _unrecorded_default_workspace(organization: Organization, user: User) -> None:
+    """Create the organization's default workspace without an audit event.
+
+    A request that finds no default workspace creates one and records
+    ``workspace.created`` in the organization's audit log. Creating it first,
+    unrecorded, keeps the log to the events a test writes itself.
+    """
+    with mute_audit_signals():
+        get_or_create_default_workspace(organization, created_by=user)
+
+
 @pytest.mark.parametrize("level", [Level.ADMIN, Level.OWNER])
 def test_self_hosted_admin_reads_event_summary(organization, level):
     admin = add_user(organization, level=level)
+    _unrecorded_default_workspace(organization, admin)
     event = AuditLog.objects.create(
         organization=organization,
         actor=admin,
@@ -177,6 +191,7 @@ def test_pagination_counts_and_orders_only_the_selected_organizations_events():
     selected = make_organization()
     admin = add_user(primary, level=Level.ADMIN)
     join(admin, selected, level=Level.ADMIN)
+    _unrecorded_default_workspace(selected, admin)
     AuditLog.objects.bulk_create(
         [
             AuditLog(
@@ -289,7 +304,8 @@ def _admin_with_events() -> tuple[Organization, User, set[str]]:
 
 def _admin_key(organization: Organization, admin: User) -> OrgApiKey:
     """The Admin's own key, bound to a new workspace of the organization."""
-    key = make_key(organization, admin, key_type="user", user=admin)
+    with mute_audit_signals():  # The new workspace is setup, not a listed event.
+        key = make_key(organization, admin, key_type="user", user=admin)
     assert key.workspace_id is not None
     return key
 
@@ -339,7 +355,8 @@ def test_the_system_key_reads_the_organizations_events():
     # The system key acts as the organization's earliest member, here the Admin.
     # Its workspace is a default, not a limit.
     organization, admin, held = _admin_with_events()
-    key = make_key(organization, admin, key_type="system")
+    with mute_audit_signals():  # The key's workspace is setup, not a listed event.
+        key = make_key(organization, admin, key_type="system")
     assert key.workspace_id is not None
 
     response = _key_client(key).get(URL)
@@ -351,7 +368,8 @@ def test_a_support_session_for_an_admin_is_refused():
     # A session support started for the Admin signs in as the Admin but is not
     # the Admin's own sign-in, so it may not read the organization's audit log.
     # The Admin's own sign-in reads it.
-    _, admin, held = _admin_with_events()
+    organization, admin, held = _admin_with_events()
+    _unrecorded_default_workspace(organization, admin)
     access = start_sos_session(admin, source="test")["access"]
     assert bearer_is_support_session(admin, access) is True
     client = SignedInClient()
