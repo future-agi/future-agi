@@ -155,3 +155,78 @@ def test_revisions_query_count_does_not_grow_past_the_limit(
     assert [one["revision"] for one in at_six["revisions"]] == [6, 5]
     # Older revisions past the limit cost no lifecycle reads.
     assert len(after) <= len(before), (len(before), len(after))
+
+
+def test_mcp_archive_slash_key_does_not_archive_basename_scenario(
+    user, workspace, storage, auth_client
+):
+    environment = _environment(user, workspace, "scenario-slash-mcp")
+    record_authoring(environment, _authoring(names=("refund",)), origin="authoring")
+    environment.refresh_from_db()
+
+    response = auth_client.post(
+        "/mcp/internal/tool-call/",
+        {
+            "tool_name": "archive_environment_scenario",
+            "params": {"id": str(environment.id), "key": "billing/refund"},
+        },
+        format="json",
+    )
+
+    assert response.status_code in (400, 404), response.content
+    assert response.data["status"] is False
+    scenario = HostedHarnessScenario.objects.get(job=environment, scenario_key="refund")
+    assert scenario.archived_at is None
+
+
+def test_archive_slash_key_matches_only_exact_scenario(user, workspace, storage):
+    from simulate.services.harness_scenario_actions import (
+        archive_scenario,
+        archive_scenarios,
+        restore_scenario,
+    )
+    from simulate.services.hosted_harness import HostedHarnessError
+
+    environment = _environment(user, workspace, "scenario-slash-exact")
+    record_authoring(
+        environment,
+        _authoring(names=("refund", "billing-refund")),
+        origin="authoring",
+    )
+    environment.refresh_from_db()
+    updated_rows = HostedHarnessScenario.no_workspace_objects.filter(
+        job=environment, scenario_key="billing-refund"
+    ).update(scenario_key="billing/refund")
+    updated_members = HarnessSuiteMember.no_workspace_objects.filter(
+        suite_version=environment.suite_version, scenario_key="billing-refund"
+    ).update(scenario_key="billing/refund")
+    assert (updated_rows, updated_members) == (1, 1)
+
+    with pytest.raises(HostedHarnessError) as missing:
+        archive_scenario(environment, "other/refund", reason="duplicate", user=user)
+    assert missing.value.status_code == 404
+    assert missing.value.code == "scenario_not_found"
+
+    bulk = archive_scenarios(
+        environment, ["other/refund"], reason="duplicate", user=user
+    )
+    assert bulk["archived"] == []
+    assert [(one["scenario_key"], one["code"]) for one in bulk["skipped"]] == [
+        ("other/refund", "scenario_not_found")
+    ]
+    scenarios = HostedHarnessScenario.no_workspace_objects.filter(job=environment)
+    assert not scenarios.filter(archived_at__isnull=False).exists()
+
+    archived = archive_scenario(
+        environment, "billing/refund", reason="duplicate", user=user
+    )
+    assert archived["scenario_key"] == "billing/refund"
+    archived_rows = scenarios.filter(archived_at__isnull=False)
+    assert list(archived_rows.values_list("scenario_key", flat=True)) == [
+        "billing/refund"
+    ]
+    assert scenarios.get(scenario_key="refund").archived_at is None
+
+    restored = restore_scenario(environment, "billing/refund", user=user)
+    assert restored["scenario_key"] == "billing/refund"
+    assert not archived_rows.exists()
