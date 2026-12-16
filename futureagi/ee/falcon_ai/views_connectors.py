@@ -39,6 +39,14 @@ from ee.falcon_ai.mcp_proxy import (
     check_connector_call_address,
 )
 from ee.falcon_ai.models import CONNECTOR_CHANGED, MCPConnector
+from ee.falcon_ai.oauth_browser_binding import (
+    OAUTH_BROWSER_BINDING_TTL_SECONDS,
+    OAUTH_BROWSER_MISMATCH_MESSAGE,
+    bind_oauth_browser,
+    consume_oauth_browser_binding,
+    oauth_browser_cookie_name,
+    oauth_cookie_secure,
+)
 from ee.falcon_ai.oauth_registration import create_connector, save_connector
 from ee.falcon_ai.serializers_connectors import (
     MCPConnectorCreateSerializer,
@@ -71,6 +79,8 @@ SERVER_URL_REENTRY_REQUIRED = (
 )
 
 logger = structlog.get_logger(__name__)
+
+
 _gm = GeneralMethods()
 
 SERVER_ADDRESS_REFUSED = "This server address can't be used for a connector."
@@ -702,7 +712,13 @@ class MCPConnectorAuthenticateView(FalconAILicenseRequired, FalconCredentialAPIV
             connector.oauth_initiated_by = request.user
             try:
                 auth_url = build_authorization_url(connector, redirect_uri)
-                return Response(
+                cookie_name = oauth_browser_cookie_name()
+                browser_value = bind_oauth_browser(
+                    connector.id,
+                    connector.oauth_state,
+                    request.COOKIES.get(cookie_name),
+                )
+                response = Response(
                     {
                         "status": True,
                         "auth_type": "oauth",
@@ -710,6 +726,16 @@ class MCPConnectorAuthenticateView(FalconAILicenseRequired, FalconCredentialAPIV
                         "message": "Open the authorization URL to authenticate.",
                     }
                 )
+                response.set_cookie(
+                    cookie_name,
+                    browser_value,
+                    max_age=OAUTH_BROWSER_BINDING_TTL_SECONDS,
+                    path="/",
+                    secure=oauth_cookie_secure(),
+                    httponly=True,
+                    samesite="Lax",
+                )
+                return response
             except FalconCredentialError:
                 return credential_auth_required_response()
             except Exception as e:  # noqa: BLE001 - fail closed; value-free message only
@@ -893,6 +919,18 @@ class MCPConnectorOAuthCallbackView(APIView):
             return self._close_window_response(
                 success=False,
                 message="Invalid state parameter; possible CSRF attack",
+                status_code=status.HTTP_400_BAD_REQUEST,
+            )
+
+        cookie_value = request.COOKIES.get(oauth_browser_cookie_name(), "")
+        if not consume_oauth_browser_binding(connector.id, state, cookie_value):
+            logger.warning(
+                "oauth_callback_browser_mismatch",
+                connector=str(connector.id),
+            )
+            return self._close_window_response(
+                success=False,
+                message=OAUTH_BROWSER_MISMATCH_MESSAGE,
                 status_code=status.HTTP_400_BAD_REQUEST,
             )
 
