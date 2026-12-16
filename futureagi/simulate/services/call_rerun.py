@@ -543,6 +543,9 @@ def clear_call_for_rerun(
         snapshot = call_snapshot(call_execution)
         snapshot.save()
         call_execution.transcripts.all().delete()
+        from tracer.services.simulation_investigation import retire_call_investigations
+
+        retire_call_investigations([call_execution.id])
         hide_earlier_call_logs([call_execution.id])
         call_execution.reset_to_default(save=False)
         call_execution.call_metadata = closed_attempt_metadata(

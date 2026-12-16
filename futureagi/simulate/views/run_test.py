@@ -77,6 +77,7 @@ from simulate.models.test_execution import (
 )
 from simulate.selectors.debug_failures import (
     connected_call_count,
+    current_optimiser,
     failing_call_count,
     has_debug_failures_analysis,
 )
@@ -312,6 +313,7 @@ from tracer.services.clickhouse.span_attribute_lookups import (
 from tracer.services.simulation_investigation import (
     SimulationInvestigationConflict,
     debug_failures_refusal,
+    retire_call_investigations,
 )
 
 logger = structlog.get_logger(__name__)
@@ -7336,8 +7338,8 @@ class TestExecutionOptimiserAnalysisView(APIView):
                 run_test__deleted=False,
             )
 
-            optimiser = test_execution.agent_optimiser
-            if optimiser is None or optimiser.latest_run is None:
+            optimiser = current_optimiser(test_execution)
+            if optimiser is None:
                 # A run Debug failures' rule refuses says why on opening, so no
                 # refresh is offered that would be refused. Counting its calls
                 # starts nothing.
@@ -7418,7 +7420,7 @@ class TestExecutionOptimiserAnalysisRefreshView(APIView):
                 test_execution = TestExecution.all_objects.select_for_update().get(
                     pk=test_execution.pk
                 )
-                waiting = analysis_on_its_way(test_execution.agent_optimiser)
+                waiting = analysis_on_its_way(current_optimiser(test_execution))
                 if waiting is not None:
                     # Each analysis is a chain of paid model calls: a second
                     # press starts nothing and says how the first one stands.
@@ -8912,6 +8914,7 @@ class TestExecutionRerunView(APIView):
                             snapshot_id=snapshot_id,
                             ending=ending,
                         )
+                    retire_call_investigations(call_ids_to_delete_transcripts)
                     CallExecution.objects.bulk_update(
                         call_executions_to_update,
                         [*CallExecution.RESET_FIELDS, "call_metadata"],
