@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "salto-ks"
+version: "1.0.0"
+name: "Salto KS"
+description: "Automate Salto KS smart building access groups, digital mobile keys, RFID fobs, and pin codes."
+vendor:
+  name: "Salto Systems"
+  domains:
+    - "saltoks.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "physical-security"
+  - "access-control"
+  - "smart-locks"
+tags:
+  - "salto"
+  - "digital-keys"
+  - "rfid"
+  - "sites"
+docsUrl: "https://developer.saltoks.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.saltoks.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

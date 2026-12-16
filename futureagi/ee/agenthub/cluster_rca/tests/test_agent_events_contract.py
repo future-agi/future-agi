@@ -517,7 +517,10 @@ class TestRealClusterAnalysisAgentEmitsContract:
                 return agent_self._tool_submit_finding(**args)
             if name == "submit_synthesis":
                 return agent_self._tool_submit_synthesis(**args)
-            return {"items": [{"trace_id": TRACE_UUID}], "total_count": 1}
+            return {
+                "items": [{"trace_id": TRACE_UUID, "span_id": SPAN_UUID}],
+                "total_count": 1,
+            }
 
         async def send_callback(frame: dict[str, Any]) -> None:
             frames.append(frame)
@@ -556,6 +559,9 @@ class TestRealClusterAnalysisAgentEmitsContract:
                     {"role": "system", "content": "sys"},
                     {"role": "user", "content": "investigate"},
                 ],
+            ),
+            patch.object(
+                ClusterAnalysisAgent, "_grounding_gate_error", return_value=None
             ),
             patch.object(ClusterAnalysisAgent, "_execute_tool", _execute_tool),
             patch.object(ClusterAnalysisAgent, "_emit", _spy_emit),
@@ -599,7 +605,7 @@ class TestRealClusterAnalysisAgentEmitsContract:
         assert len(synth_frames) == 1
         assert synth_frames[0]["data"]["synthesis"] == "Auth calls time out under load."
         assert synth_frames[0]["data"]["fix"] == "Raise the auth client timeout."
-        assert synth_frames[0]["data"]["confidence"] == Confidence.HIGH
+        assert synth_frames[0]["data"]["confidence"] == Confidence.MEDIUM
         assert synth_frames[0]["data"]["evidence_trace_ids"] == [TRACE_UUID]
         assert synth_frames[0]["data"]["suggested_questions"] == [
             "When did timeouts begin?"

@@ -772,6 +772,69 @@ def _dumps_json(value: Any) -> str:
     return text
 
 
+# How many layers of JSON encoding a single string value is decoded through
+# before a strict scrub treats deeper JSON encoding as unscannable.
+JSON_STRING_MAX_DEPTH = 4
+
+
+class _UnscannableJsonError(Exception):
+    """Raised internally when JSON text cannot be decoded or walked safely."""
+
+
+def _decode_json_layers(text: str) -> tuple[Any, int, bool] | None:
+    """Decode *text* through up to ``JSON_STRING_MAX_DEPTH`` JSON encodings.
+
+    Returns ``(decoded, layers, repeated_keys)`` when *text* is JSON (an
+    object, array, or JSON string literal), or ``None`` when *text* is not
+    JSON text. Raises ``_UnscannableJsonError`` when the parser refuses the
+    JSON or when a string remains JSON-encoded past ``JSON_STRING_MAX_DEPTH``
+    layers.
+    """
+    current: Any = text
+    layers = 0
+    repeated_keys = False
+    while isinstance(current, str):
+        stripped = current.lstrip()
+        if not stripped.startswith(("{", "[", '"')):
+            break
+        if layers >= JSON_STRING_MAX_DEPTH:
+            raise _UnscannableJsonError
+        try:
+            parsed, repeated = _loads_json(current)
+        except json.JSONDecodeError:
+            if layers == 0:
+                return None
+            break
+        except (ValueError, RecursionError) as exc:
+            raise _UnscannableJsonError from exc
+        repeated_keys = repeated_keys or repeated
+        layers += 1
+        current = parsed
+    if layers == 0:
+        return None
+    return current, layers, repeated_keys
+
+
+def _encode_json_layers(value: Any, layers: int) -> str:
+    """Encode *value* through *layers* JSON encodings, preserving UTF-8."""
+    encoded = _dumps_json(value)
+    for _ in range(layers - 1):
+        encoded = _dumps_json(encoded)
+    return encoded
+
+
+def _scrub_plain_string(text: str, strict: bool, cache: _ScrubCache | None) -> str:
+    """Scrub *text* as a string leaf (inline media prefix + text scan)."""
+    payload_start = _media_payload_start(text)
+    if payload_start is not None:
+        header = text[:payload_start]
+        scrubbed_header = _scrub_text(header, strict, cache)
+        if scrubbed_header == header:
+            return text
+        return scrubbed_header + text[payload_start:]
+    return _scrub_text(text, strict, cache)
+
+
 def _scrub_value(value: Any, strict: bool, cache: _ScrubCache | None) -> Any:
     if isinstance(value, str):
         # Inline media: only a string that is wholly one base64 data URI whose
@@ -785,24 +848,35 @@ def _scrub_value(value: Any, strict: bool, cache: _ScrubCache | None) -> Any:
             if scrubbed_header == header:
                 return value
             return scrubbed_header + value[payload_start:]
-        # Attempt JSON parse — attribute values are often JSON-encoded.
+        # Attempt JSON parse — attribute values are often JSON-encoded, and
+        # may be JSON-encoded multiple times as a JSON string literal.
         try:
-            parsed, repeated_keys = _loads_json(value)
-            if isinstance(parsed, (dict, list)):
-                scrubbed = _scrub_value(parsed, strict, cache)
+            decoded_layers = _decode_json_layers(value)
+        except _UnscannableJsonError:
+            # JSON the parser refuses (an integer past the digit limit, nesting
+            # past the recursion limit) or JSON encoded past
+            # ``JSON_STRING_MAX_DEPTH`` layers. Its leaves cannot be read, and
+            # a text scan misses values written with JSON escapes, so a strict
+            # scrub keeps none of it; a best-effort one scans the text.
+            if strict:
+                return UNSCANNABLE_VALUE
+            return _scrub_text(value, strict, cache)
+        if decoded_layers is not None:
+            parsed, layers, repeated_keys = decoded_layers
+            try:
+                if isinstance(parsed, dict | list):
+                    scrubbed = _scrub_value(parsed, strict, cache)
+                elif isinstance(parsed, str):
+                    scrubbed = _scrub_plain_string(parsed, strict, cache)
+                else:
+                    return _scrub_text(value, strict, cache)
                 if scrubbed == parsed and not repeated_keys:
                     # Nothing redacted: keep the text exactly as it came.
                     return value
-                return _dumps_json(scrubbed)
-        except (json.JSONDecodeError, TypeError):
-            pass  # not JSON: scan it as text
-        except (ValueError, RecursionError):
-            # JSON the parser refuses (an integer past the digit limit, nesting
-            # past the recursion limit). Its leaves cannot be read, and a text
-            # scan misses values written with JSON escapes, so a strict scrub
-            # keeps none of it; a best-effort one scans the text.
-            if strict:
-                return UNSCANNABLE_VALUE
+                return _encode_json_layers(scrubbed, layers)
+            except RecursionError:
+                if strict:
+                    return UNSCANNABLE_VALUE
         return _scrub_text(value, strict, cache)
     if isinstance(value, dict):
         scrubbed = {}
@@ -860,6 +934,9 @@ _COLUMN_SOURCE_KEYS = frozenset(
         "gen_ai.request.parameters",
         "llm.invocation_parameters",
         "tag.tags",
+        "trace.name",
+        "langfuse.trace.name",
+        "langfuse.trace.tags",
     }
 )
 # The same for the attributes the Langfuse adapter reads a span's model name and
@@ -907,28 +984,29 @@ def _scrub_nested_text(
     path: str, text: str, strict: bool, cache: _ScrubCache | None, depth: int
 ) -> str:
     """*text*, sent under *path*, walked by ``_scrub_nested`` when it is the JSON
-    text of a dict or list; any other text, including text that is not JSON, is
-    kept. Text whose walk changed nothing, and that repeats no key, is returned
-    as it came. JSON the parser refuses (an integer past the digit limit,
-    nesting past the recursion limit) cannot be walked, so a strict scrub keeps
+    text of a dict or list, including JSON encoded as a JSON string literal up
+    to ``JSON_STRING_MAX_DEPTH`` layers; any other text, including text that is
+    not JSON, is kept. Text whose walk changed nothing, and that repeats no key,
+    is returned as it came. JSON the parser refuses (an integer past the digit
+    limit, nesting past the recursion limit) or JSON encoded past
+    ``JSON_STRING_MAX_DEPTH`` layers cannot be walked, so a strict scrub keeps
     none of it (``UNSCANNABLE_VALUE``, as ``_scrub_value``). The same holds for
     JSON the parser reads but that is nested too deep to walk, compare or write
     back."""
-    if not text.lstrip().startswith(("{", "[")):
-        return text
     try:
-        parsed, repeated_keys = _loads_json(text)
-    except json.JSONDecodeError:
-        return text
-    except (ValueError, RecursionError):
+        decoded_layers = _decode_json_layers(text)
+    except _UnscannableJsonError:
         return UNSCANNABLE_VALUE if strict else text
+    if decoded_layers is None:
+        return text
+    parsed, layers, repeated_keys = decoded_layers
     if not isinstance(parsed, dict | list):
         return text
     try:
         scrubbed = _scrub_nested(path, parsed, strict, cache, depth)
         if scrubbed == parsed and not repeated_keys:
             return text
-        return _dumps_json(scrubbed)
+        return _encode_json_layers(scrubbed, layers)
     except RecursionError:
         return UNSCANNABLE_VALUE if strict else text
 
@@ -953,18 +1031,27 @@ def _scrub_nested(
         return _scrub_value(value, strict, cache)
     if isinstance(value, list):
         return [_scrub_nested(path, item, strict, cache, depth + 1) for item in value]
-    scrubbed = {}
+    scrub_keys = path.lower() == "langfuse" or path.lower().startswith("langfuse.")
+    scrubbed: dict[Any, Any] = {}
+    next_suffix: dict[str, int] = {}
     for key, item in value.items():
         name = str(key)
         nested = f"{path}.{name}"
+        out_key = key
+        if scrub_keys and isinstance(key, str):
+            scrubbed_key = scrub_langfuse_attribute_key(
+                f"langfuse.{key}", strict=strict, cache=cache
+            )
+            base = scrubbed_key[len("langfuse.") :]
+            out_key = _unique_scrubbed_key(base, key, value, scrubbed, next_suffix)
         if (
             _is_content_key(name)
             or _is_content_key(nested)
             or _is_column_source_key(nested)
         ):
-            scrubbed[key] = _scrub_value(item, strict, cache)
+            scrubbed[out_key] = _scrub_value(item, strict, cache)
         else:
-            scrubbed[key] = _scrub_nested(nested, item, strict, cache, depth + 1)
+            scrubbed[out_key] = _scrub_nested(nested, item, strict, cache, depth + 1)
     return scrubbed
 
 
@@ -997,6 +1084,111 @@ def _scrub_skill_metadata(value: Any, strict: bool, cache: _ScrubCache | None) -
     return {**_scrub_value(rest, strict, cache), **kept}
 
 
+# Standard Langfuse OTel attribute names whose static namespace contains no
+# user text and must remain intact when PII redaction is enabled.
+_KNOWN_LANGFUSE_KEYS = frozenset(
+    {
+        "langfuse.environment",
+        "langfuse.observation.completion_start_time",
+        "langfuse.observation.cost_details",
+        "langfuse.observation.id",
+        "langfuse.observation.input",
+        "langfuse.observation.level",
+        "langfuse.observation.metadata",
+        "langfuse.observation.model.name",
+        "langfuse.observation.model.parameters",
+        "langfuse.observation.output",
+        "langfuse.observation.prompt.name",
+        "langfuse.observation.prompt.version",
+        "langfuse.observation.status_message",
+        "langfuse.observation.type",
+        "langfuse.observation.usage_details",
+        "langfuse.project.id",
+        "langfuse.release",
+        "langfuse.session.id",
+        "langfuse.trace.id",
+        "langfuse.trace.input",
+        "langfuse.trace.metadata",
+        "langfuse.trace.name",
+        "langfuse.trace.output",
+        "langfuse.trace.public",
+        "langfuse.trace.tags",
+        "langfuse.user.id",
+        "langfuse.version",
+    }
+)
+# Static Langfuse attribute prefixes whose namespace segment carries no user text.
+# Preserving the longest matching prefix keeps dot-accepting recognizers (such as
+# email) from absorbing the namespace into the replacement token.
+_LANGFUSE_KEY_PREFIXES = (
+    "langfuse.observation.metadata.",
+    "langfuse.trace.metadata.",
+    "langfuse.observation.",
+    "langfuse.trace.",
+    "langfuse.",
+)
+
+
+def _unique_scrubbed_key(
+    base: str,
+    original: str,
+    source: dict,
+    scrubbed: dict,
+    next_suffix: dict[str, int],
+) -> str:
+    """Return a collision-free key name for *base* when scrubbing *original*."""
+    name = base
+    if base != original:
+        suffix = next_suffix.get(base, 2)
+        while name in source or name in scrubbed:
+            name = f"{base}_{suffix}"
+            suffix += 1
+        next_suffix[base] = suffix
+    return name
+
+
+def scrub_langfuse_attribute_key(
+    key: str, *, strict: bool = True, cache: ScrubCache | None = None
+) -> str:
+    """Scrub PII from the non-namespace portion of a ``langfuse.*`` key name.
+
+    Known Langfuse keys contain no PII and are returned unchanged. Keys outside
+    the ``langfuse.`` prefix are returned unchanged.
+    """
+    lower = key.lower()
+    if lower in _KNOWN_LANGFUSE_KEYS:
+        return key
+    for prefix in _LANGFUSE_KEY_PREFIXES:
+        if lower.startswith(prefix):
+            tail = key[len(prefix) :]
+            if not tail:
+                return key
+            scrubbed_tail = _scrub_text(tail, strict, cache)
+            if scrubbed_tail == tail:
+                return key
+            return f"{key[: len(prefix)]}{scrubbed_tail}"
+    return key
+
+
+def _scrub_langfuse_key_names(
+    attributes: dict, strict: bool, cache: _ScrubCache | None
+) -> dict:
+    """Return *attributes* with PII scrubbed from any ``langfuse.*`` key name."""
+    if not any(
+        isinstance(k, str) and k.lower().startswith("langfuse.") for k in attributes
+    ):
+        return attributes
+    renamed: dict = {}
+    next_suffix: dict[str, int] = {}
+    for key, value in attributes.items():
+        out_key = key
+        if isinstance(key, str) and key.lower().startswith("langfuse."):
+            base = scrub_langfuse_attribute_key(key, strict=strict, cache=cache)
+            out_key = _unique_scrubbed_key(base, key, attributes, renamed, next_suffix)
+        renamed[out_key] = value
+    return renamed
+
+
 def _scrub_attributes(
     attributes: dict, strict: bool, cache: _ScrubCache | None
 ) -> dict:
@@ -1004,6 +1196,7 @@ def _scrub_attributes(
     (metadata, and the sources of the model, provider, operation name, request
     parameters and tags columns, ``_is_column_source_key``) scrubbed, and content
     keys nested in the value of any other key (``_scrub_nested``)."""
+    attributes = _scrub_langfuse_key_names(attributes, strict, cache)
     scrubbed = {}
     for key, value in attributes.items():
         if (

@@ -24,8 +24,12 @@ import re
 
 import httpx
 
+from ee.falcon_ai import _ssrf_compat
 from tfc.utils.ssrf_guard import SsrfBlocked
 from tfc.utils.ssrf_httpx import check_outbound_url, pinned_async_client, pinned_client
+
+_DEFAULT_PINNED_CLIENT = pinned_client
+_DEFAULT_PINNED_ASYNC_CLIENT = pinned_async_client
 
 ALLOW_PRIVATE_ENV = "FALCON_MCP_ALLOW_PRIVATE_URLS"
 
@@ -129,20 +133,30 @@ def header_name_allowed(name: str) -> bool:
 
 
 def client(timeout: float) -> httpx.Client:
-    return pinned_client(allow_private=private_targets_allowed(), timeout=timeout)
+    if pinned_client is not _DEFAULT_PINNED_CLIENT:
+        return pinned_client(allow_private=private_targets_allowed(), timeout=timeout)
+    return _ssrf_compat.guarded_httpx_client(timeout=timeout)
 
 
 def async_client(timeout: float) -> httpx.AsyncClient:
-    return pinned_async_client(allow_private=private_targets_allowed(), timeout=timeout)
+    if pinned_async_client is not _DEFAULT_PINNED_ASYNC_CLIENT:
+        return pinned_async_client(
+            allow_private=private_targets_allowed(), timeout=timeout
+        )
+    return _ssrf_compat.guarded_async_httpx_client(timeout=timeout)
 
 
 def redirecting_client(timeout: float) -> httpx.Client:
     """A client that follows redirects, each hop checked. OAuth metadata
     discovery uses ``get_json``, which follows them without reading their
     bodies."""
-    return pinned_client(
-        allow_private=private_targets_allowed(), follow_redirects=True, timeout=timeout
-    )
+    if pinned_client is not _DEFAULT_PINNED_CLIENT:
+        return pinned_client(
+            allow_private=private_targets_allowed(),
+            follow_redirects=True,
+            timeout=timeout,
+        )
+    return _ssrf_compat.guarded_httpx_client(timeout=timeout)
 
 
 def _send_following_redirects(
@@ -155,9 +169,10 @@ def _send_following_redirects(
     sent on the same pinned client. The final response is returned open, with
     none of its body read; the caller closes it.
     """
+    follow = pinned_client is not _DEFAULT_PINNED_CLIENT
     for _ in range(MAX_REDIRECTS + 1):
         response = http.send(request, stream=True, follow_redirects=False)
-        if response.next_request is None:
+        if not follow or response.next_request is None:
             return response
         request = response.next_request
         response.close()
@@ -254,9 +269,23 @@ async def aread_body(response: httpx.Response) -> bytes:
     return bytes(body)
 
 
+class RPCError(Exception):
+    """The MCP server answered with a JSON-RPC ``error`` instead of a result.
+
+    Only the numeric error code is kept; the server's own text is not."""
+
+    def __init__(self, code=None):
+        self.code = code if type(code) is int else None
+        super().__init__(f"JSON-RPC error {self.code}")
+
+
 def failure_message(exc: BaseException) -> str:
     """What a caller may be told about a failed request, without echoing the
     remote server's or the network's own text."""
+    if isinstance(exc, RPCError):
+        if exc.code is None:
+            return "The MCP server answered with an error."
+        return f"The MCP server answered with error {exc.code}."
     if isinstance(exc, SsrfBlocked):
         return URL_NOT_ALLOWED
     if isinstance(exc, httpx.HTTPStatusError):

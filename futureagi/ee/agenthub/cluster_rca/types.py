@@ -150,6 +150,10 @@ class AgentToolResultEvent(_AgentEvent):
     turn: int
     EVENT_TYPE: str = field(init=False, default="tool_result")
 
+    def to_payload(self) -> dict:
+        """Keep ``result`` uncopied so downstream consumers see the bare dict."""
+        return {"tool": self.tool, "result": self.result, "turn": self.turn}
+
 
 @dataclass(frozen=True)
 class AgentFindingEvent(_AgentEvent):

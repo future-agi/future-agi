@@ -1,0 +1,656 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.tomtom.com/documentation",
+    "sha256": "4ef21af1c75deab447f9a856a41eac08d8c26f4281b38837a88f5f4ec09f924a"
+  },
+  "tools": [
+    {
+      "name": "list_tt_fences",
+      "title": "List TomTom tt fences",
+      "description": "Retrieve a paginated list of tt fences from TomTom.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/geofencing/1/projects/{project_id}/fences"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "TomTom Geofencing project UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tt fences per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tomtom.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tt_fence",
+      "title": "Get TomTom tt fence",
+      "description": "Fetch full details for one TomTom tt fence by fence_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/geofencing/1/projects/{project_id}/fences/{fence_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "TomTom Geofencing project UUID"
+          },
+          "fence_id": {
+            "type": "string",
+            "description": "TomTom tt fence identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tomtom.com",
+        "required": [
+          "project_id",
+          "fence_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tt_fence",
+      "title": "Create TomTom tt fence",
+      "description": "Create a new tt fence record in TomTom.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/geofencing/1/projects/{project_id}/fences"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "TomTom Geofencing project UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Geofence polygon title"
+          },
+          "geometry": {
+            "type": "object",
+            "description": "GeoJSON polygon or circle"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tomtom.com",
+        "required": [
+          "project_id",
+          "name",
+          "geometry"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_tt_fence",
+      "title": "Update TomTom tt fence",
+      "description": "Update fields on an existing TomTom tt fence.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/geofencing/1/projects/{project_id}/fences/{fence_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "TomTom Geofencing project UUID"
+          },
+          "fence_id": {
+            "type": "string",
+            "description": "TomTom tt fence identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Geofence polygon title"
+          },
+          "geometry": {
+            "type": "object",
+            "description": "GeoJSON polygon or circle"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tomtom.com",
+        "required": [
+          "project_id",
+          "fence_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_tt_fence",
+      "title": "Delete TomTom tt fence",
+      "description": "Permanently delete a tt fence from TomTom.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/geofencing/1/projects/{project_id}/fences/{fence_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "TomTom Geofencing project UUID"
+          },
+          "fence_id": {
+            "type": "string",
+            "description": "TomTom tt fence identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tomtom.com",
+        "required": [
+          "project_id",
+          "fence_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tt_objects",
+      "title": "List TomTom tt objects",
+      "description": "Retrieve a paginated list of tt objects from TomTom.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/locationHistory/1/objects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tt objects per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tomtom.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tt_object",
+      "title": "Get TomTom tt object",
+      "description": "Fetch full details for one TomTom tt object by object_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/locationHistory/1/objects/{object_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "object_id": {
+            "type": "string",
+            "description": "TomTom tt object identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tomtom.com",
+        "required": [
+          "object_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tt_object",
+      "title": "Create TomTom tt object",
+      "description": "Create a new tt object record in TomTom.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/locationHistory/1/objects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Tracked fleet asset label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tomtom.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_tt_object",
+      "title": "Update TomTom tt object",
+      "description": "Update fields on an existing TomTom tt object.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/locationHistory/1/objects/{object_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "object_id": {
+            "type": "string",
+            "description": "TomTom tt object identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Tracked fleet asset label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tomtom.com",
+        "required": [
+          "object_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_tt_object",
+      "title": "Delete TomTom tt object",
+      "description": "Permanently delete a tt object from TomTom.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/locationHistory/1/objects/{object_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "object_id": {
+            "type": "string",
+            "description": "TomTom tt object identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tomtom.com",
+        "required": [
+          "object_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_traffic_incidents",
+      "title": "List TomTom traffic incidents",
+      "description": "Retrieve a paginated list of traffic incidents from TomTom.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/traffic/services/5/incidentDetails"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum traffic incidents per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tomtom.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_traffic_incident",
+      "title": "Get TomTom traffic incident",
+      "description": "Fetch full details for one TomTom traffic incident by incident_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/traffic/services/5/incidentDetails/{incident_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "incident_id": {
+            "type": "string",
+            "description": "TomTom traffic incident identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tomtom.com",
+        "required": [
+          "incident_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_traffic_incidents",
+      "title": "Search TomTom traffic incidents",
+      "description": "Search and filter TomTom traffic incidents by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/traffic/services/5/incidentDetails/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for traffic incidents"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tomtom.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ev_stations",
+      "title": "List TomTom ev stations",
+      "description": "Retrieve a paginated list of ev stations from TomTom.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/search/2/chargingAvailability.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ev stations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tomtom.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ev_station",
+      "title": "Get TomTom ev station",
+      "description": "Fetch full details for one TomTom ev station by station_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/search/2/chargingAvailability.json/{station_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "station_id": {
+            "type": "string",
+            "description": "TomTom ev station identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tomtom.com",
+        "required": [
+          "station_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_ev_stations",
+      "title": "Search TomTom ev stations",
+      "description": "Search and filter TomTom ev stations by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/search/2/chargingAvailability.json/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for ev stations"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tomtom.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "plan_ev_long_distance",
+      "title": "Calculate TomTom EV charge route",
+      "description": "Plan a long-distance EV itinerary inserting optimal DC fast-charging stops.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/routing/1/calculateLongDistanceEVRoute/json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "locations": {
+            "type": "string",
+            "description": "Origin and destination lat,lng colon pair"
+          },
+          "currentChargeInkWh": {
+            "type": "number",
+            "description": "Starting battery kWh"
+          },
+          "maxChargeInkWh": {
+            "type": "number",
+            "description": "Max battery capacity kWh"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tomtom.com",
+        "required": [
+          "locations",
+          "currentChargeInkWh",
+          "maxChargeInkWh"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "snap_gps_to_roads",
+      "title": "Snap raw GPS traces to roads",
+      "description": "Map-match noisy vehicle GPS breadcrumb arrays onto road geometry and speed limits.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/snapToRoads/1"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "points": {
+            "type": "array",
+            "description": "Timestamped lat/lng GPS points",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tomtom.com",
+        "required": [
+          "points"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

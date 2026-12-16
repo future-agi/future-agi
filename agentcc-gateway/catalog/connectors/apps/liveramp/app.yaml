@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "liveramp"
+version: "1.0.0"
+name: "LiveRamp"
+description: "Enterprise data collaboration clean rooms and privacy-safe identity resolution MCP."
+vendor:
+  name: "LiveRamp"
+  domains:
+    - "liveramp.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "data-clean-room"
+  - "identity-resolution"
+  - "data-collaboration"
+tags:
+  - "liveramp"
+  - "clean-room"
+  - "rampid"
+  - "collaboration"
+docsUrl: "https://docs.liveramp.com"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.liveramp.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
