@@ -2037,6 +2037,12 @@ func (h *Handlers) resolveProviderFor(ctx context.Context, rc *models.RequestCon
 					apiErr = h.hopPolicyRefusal(rc, fbResult.Provider.ID(), fbModel, routed)
 				})
 				if apiErr != nil {
+					slog.Warn("fallback candidate refused",
+						"fallback_model", fbModel,
+						"provider", fbResult.Provider.ID(),
+						"error", rc.RedactForLog(apiErr.Message),
+						"request_id", rc.RequestID,
+					)
 					if refused == nil {
 						refused = apiErr
 					}
@@ -2075,6 +2081,12 @@ func (h *Handlers) resolveProviderFor(ctx context.Context, rc *models.RequestCon
 						apiErr = h.hopPolicyRefusal(rc, orgProvID, fbModel, "")
 					})
 					if apiErr != nil {
+						slog.Warn("fallback candidate refused",
+							"fallback_model", fbModel,
+							"provider", orgProvID,
+							"error", rc.RedactForLog(apiErr.Message),
+							"request_id", rc.RequestID,
+						)
 						if refused == nil {
 							refused = apiErr
 						}

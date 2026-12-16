@@ -635,6 +635,8 @@ class AgentccOrgConfigSerializer(serializers.ModelSerializer):
         # Mask any guardrail secrets (both nested config.* and one-level-up
         # fields) on all org-config reads and gateway config responses.
         data["guardrails"] = mask_guardrail_secrets(data["guardrails"])
+        if isinstance(data.get("routing"), dict):
+            data["routing"] = mask_guardrail_secrets(data["routing"])
         data["budget_key_matches"] = match_budget_keys(
             getattr(instance, "organization", None),
             data.get("budgets"),
