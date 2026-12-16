@@ -8873,14 +8873,21 @@ class TestExecutionRerunView(APIView):
         call_ids_to_delete_transcripts = []
         # Each call_and_eval call's closing attempt: its snapshot's id and how it ended, read before the reset.
         closing: dict[Any, tuple[Any, Any]] = {}
+        closing_urls: dict[Any, frozenset[str]] = {}
+        recordings_memo: dict[Any, Any] = {}
 
         for call_execution in call_executions:
             try:
-                snapshot = call_snapshot(call_execution)
+                snapshot = call_snapshot(
+                    call_execution, recordings_memo=recordings_memo
+                )
                 snapshots_to_create.append(snapshot)
                 closing[call_execution.id] = (
                     snapshot.id,
                     attempt_end(call_execution),
+                )
+                closing_urls[call_execution.id] = frozenset(
+                    recording_urls_in(call_recording_source(call_execution))
                 )
                 call_ids_to_delete_transcripts.append(call_execution.id)
                 call_execution.reset_to_default(save=False)
@@ -8918,11 +8925,21 @@ class TestExecutionRerunView(APIView):
                     )
                     for one in call_executions_to_update:
                         snapshot_id, ending = closing[one.id]
+                        raw_metadata = current.get(one.id)
+                        urls = closing_urls.get(one.id, frozenset())
+                        urls = urls | recording_urls_in(raw_metadata)
+                        strip_recordings = False
+                        if urls:
+                            strip_recordings = not call_recordings_kept(
+                                one, recordings_memo
+                            )
                         one.call_metadata = closed_attempt_metadata(
-                            current.get(one.id),
+                            raw_metadata,
                             call_id=one.id,
                             snapshot_id=snapshot_id,
                             ending=ending,
+                            strip_recordings=strip_recordings,
+                            recording_urls=urls,
                         )
                     CallExecution.objects.bulk_update(
                         call_executions_to_update,
