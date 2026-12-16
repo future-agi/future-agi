@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "dynamic-yield"
-version: "1.0.0"
+version: "1.0.1"
 name: "Dynamic Yield"
 description: "Enterprise retail personalization engine powering product recommendations, search, and feeds."
 vendor:
@@ -23,7 +23,8 @@ tags:
 docsUrl: "https://dy.dev/reference"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://dy.dev/reference"

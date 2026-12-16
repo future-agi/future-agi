@@ -504,8 +504,11 @@ def test_images_over_the_message_caps_are_skipped_with_a_note(
 
 @pytest.mark.django_db(transaction=True)
 def test_image_reads_run_concurrently(user, workspace, monkeypatch):
-    images, objects = _stored_images(user, workspace, 3)
-    # Every read waits until all three are in flight at once.
+    per_socket_cap = getattr(
+        falcon_consumers, "MAX_CONCURRENT_ATTACHMENT_READS_PER_SOCKET", 2
+    )
+    images, objects = _stored_images(user, workspace, per_socket_cap)
+    # Every read up to the per-socket cap waits until all are in flight at once.
     in_flight = threading.Barrier(len(images), timeout=5)
     _use_storage(
         monkeypatch, _FakeStorage(objects, before_read=lambda key: in_flight.wait())
@@ -879,12 +882,17 @@ def test_slow_reads_in_one_org_do_not_starve_another_org(user, workspace, monkey
     monkeypatch.setattr(falcon_consumers, "ATTACHMENT_LOAD_DEADLINE_SECONDS", 2.0)
     monkeypatch.setattr(falcon_consumers, "ATTACHMENT_READ_TIMEOUT_SECONDS", 2.0)
 
-    consumer_a = _consumer(user, workspace.organization, workspace)
+    # Two sockets in org A fill the per-org cap (2 per socket x 2 sockets = 4).
+    consumer_a1 = _consumer(user, workspace.organization, workspace)
+    consumer_a2 = _consumer(user, workspace.organization, workspace)
     consumer_b = _consumer(user, org_b, ws_b)
 
     async def _run():
-        task_a = asyncio.create_task(
-            consumer_a._load_file_contents([str(img.id) for img in slow_images])
+        task_a1 = asyncio.create_task(
+            consumer_a1._load_file_contents([str(img.id) for img in slow_images[:3]])
+        )
+        task_a2 = asyncio.create_task(
+            consumer_a2._load_file_contents([str(img.id) for img in slow_images[3:]])
         )
         await asyncio.to_thread(started_four.wait)
         try:
@@ -894,7 +902,7 @@ def test_slow_reads_in_one_org_do_not_starve_another_org(user, workspace, monkey
             )
         finally:
             release_slow.set()
-        await task_a
+        await asyncio.gather(task_a1, task_a2)
         return res_b
 
     res_b = asyncio.run(_run())

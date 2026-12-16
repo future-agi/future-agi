@@ -549,6 +549,36 @@ def serialize_span_full(span: Any) -> dict:
 # ---------------------------------------------------------------------------
 
 
+def resolve_mcp_workspace_id(
+    organization_id: Any,
+    workspace: Any = None,
+) -> Any:
+    """Return the workspace id in ``organization_id`` to scope MCP connectors to.
+
+    Prefers an explicit ``workspace`` and otherwise falls back to the active
+    request workspace context. Returns ``None`` when no workspace is bound or
+    when the workspace belongs to another organization so callers fail closed.
+    """
+    if not organization_id:
+        return None
+    target = workspace
+    if target is None:
+        from tfc.middleware.workspace_context import (
+            get_current_workspace,
+            no_workspace_access_bound,
+        )
+
+        if no_workspace_access_bound():
+            return None
+        target = get_current_workspace()
+    if target is None:
+        return None
+    target_org_id = getattr(target, "organization_id", None)
+    if target_org_id is not None and str(target_org_id) != str(organization_id):
+        return None
+    return getattr(target, "id", target)
+
+
 def _caller_has_connector_access(
     connector: Any,
     caller: Any,
@@ -679,20 +709,15 @@ def gather_available_resources(
             from ee.falcon_ai.mcp_tools import _enabled_tool_schemas
             from ee.falcon_ai.models import MCPConnector
 
-            if workspace is not None or not no_workspace_access_bound():
+            workspace_id = resolve_mcp_workspace_id(organization_id, workspace)
+            mcp_tools: list[dict[str, Any]] = []
+            if workspace_id is not None:
                 connectors = MCPConnector.no_workspace_objects.filter(
                     organization_id=organization_id,
+                    workspace_id=workspace_id,
                     is_active=True,
                     is_verified=True,
                 ).select_related("organization")
-                if workspace is not None:
-                    from model_hub.utils.workspace_scope import workspace_filter
-
-                    connectors = connectors.filter(
-                        workspace_filter(workspace, field_name="workspace")
-                    )
-
-                mcp_tools: list[dict[str, Any]] = []
                 for connector in connectors:
                     if not _caller_has_connector_access(connector, user, workspace):
                         continue
@@ -708,7 +733,7 @@ def gather_available_resources(
                                 "description": tool_schema.get("description", ""),
                             }
                         )
-                resources["mcp_tools"] = mcp_tools
+            resources["mcp_tools"] = mcp_tools
     except Exception as e:
         logger.debug("Could not fetch MCP tools", error=str(e))
 
