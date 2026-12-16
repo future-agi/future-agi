@@ -134,15 +134,15 @@ from agentcc.services.credential_manager import (
     STORED_CREDENTIAL_FIELDS,
     secret_keys_in,
 )
-from agentcc.services.gateway_runtime import (
-    extract_gateway_surface_capabilities,
-    hosted_profile_from_env,
-    probe_gateway_runtime_capabilities,
-)
 from agentcc.services.gateway_client import (
     AGENTCC_GATEWAY_URL,
     GatewayClientError,
     get_gateway_client,
+)
+from agentcc.services.gateway_runtime import (
+    extract_gateway_surface_capabilities,
+    hosted_profile_from_env,
+    probe_gateway_runtime_capabilities,
 )
 from agentcc.services.guardrail_sync import (
     lock_active_org_config,
@@ -2614,8 +2614,10 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
         elif profile == "hosted":
             # Hosted fails closed unless GET /-/config explicitly reports mcp.enabled=true.
             payload["enabled"] = False
-            payload["reason"] = "gateway_mcp_disabled"
+            payload["reason"] = caps.get("reason") or "gateway_mcp_disabled"
             payload["gateway_mcp_enabled"] = False
+        elif caps.get("reason"):
+            payload["reason"] = caps["reason"]
         if "tools_enabled" in caps:
             payload["gateway_tools_enabled"] = caps["tools_enabled"]
         elif profile == "hosted":

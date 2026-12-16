@@ -76,6 +76,7 @@ class TestGatewayMCPStatus:
             "resources": 0,
             "prompts": 0,
             "servers": [{"id": "server-a", "status": "configured"}],
+            "reason": "gateway_unreachable",
         }
         mock_client.assert_not_called()
 
@@ -147,10 +148,19 @@ class TestGatewayMCPUpdates:
         assert "does not connect" in test.json()["message"]
         # Neither a matching server name nor knowledge of a tool name permits
         # reading or dispatching into the operator's startup catalog.
-        assert gateway_request.call_count == 2
-        for call in gateway_request.call_args_list:
+        # mcp-status probes GET /-/config once for runtime capability flags;
+        # only update-mcp-server and reload push the org config.
+        put_calls = [
+            call for call in gateway_request.call_args_list if call.args[0] == "PUT"
+        ]
+        probe_calls = [
+            call for call in gateway_request.call_args_list if call.args[0] != "PUT"
+        ]
+        assert len(put_calls) == 2
+        for call in put_calls:
             assert call.args == ("PUT", f"/-/orgs/{user.organization_id}/config")
             assert call.kwargs["json_body"]["mcp"]["servers"]["qa-catalog"] == server
+        assert [call.args for call in probe_calls] == [("GET", "/-/config")]
 
     @patch("agentcc.views.gateway.push_org_config", return_value=True)
     def test_remove_mcp_server_strips_server(

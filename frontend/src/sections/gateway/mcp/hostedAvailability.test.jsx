@@ -216,4 +216,38 @@ describe("hosted vs self-hosted availability helpers and surfaces", () => {
     expect(screen.queryByTestId("open-universal-mcp-btn")).toBeNull();
     expect(screen.queryByRole("link", { name: /Custom MCP server/i })).toBeNull();
   });
+
+  it("stays closed on confirmed Cloud when Django had no hosted env and gateway probe reports gateway_unreachable", () => {
+    const legacyUnreachable = {
+      enabled: true,
+      servers: [],
+      reason: "gateway_unreachable",
+    };
+    expect(
+      isHostedClosed({
+        status: legacyUnreachable,
+        gatewayHosted: true,
+        deploymentModeConfirmed: true,
+      }),
+    ).toBe(true);
+    expect(
+      isHostedClosed({
+        status: legacyUnreachable,
+        gatewayHosted: false,
+        deploymentModeConfirmed: true,
+      }),
+    ).toBe(false);
+
+    gwState.status = legacyUnreachable;
+    renderWithGateway(<OverviewTab gatewayId="gw-1" />);
+    expect(screen.getByText(HOSTED_UNAVAILABLE_MESSAGE)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Add server" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Browse connectors" })).toBeNull();
+    cleanup();
+
+    renderWithGateway(<IntegrationsSection />);
+    expect(screen.getByText(HOSTED_UNAVAILABLE_TITLE)).toBeInTheDocument();
+    expect(screen.getByText(HOSTED_UNKNOWN_MESSAGE)).toBeInTheDocument();
+    expect(screen.queryByTestId("open-universal-mcp-btn")).toBeNull();
+  });
 });

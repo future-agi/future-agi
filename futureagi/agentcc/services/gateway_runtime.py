@@ -41,9 +41,12 @@ def probe_gateway_runtime_capabilities(client=None) -> dict[str, Any]:
 
     When hosted is set in the environment and the gateway config probe cannot be
     completed, fail closed by reporting ``deployment_profile="hosted"`` so hosted
-    surfaces remain gated off. Never raises.
+    surfaces remain gated off. When the probe itself raises, record
+    ``reason="gateway_unreachable"`` so hosted-unknown consoles still stay closed.
+    Never raises.
     """
     gw_cfg = None
+    probe_failed = False
     try:
         if client is None:
             from agentcc.services.gateway_client import get_gateway_client
@@ -51,8 +54,11 @@ def probe_gateway_runtime_capabilities(client=None) -> dict[str, Any]:
             client = get_gateway_client()
         gw_cfg = client.get_config()
     except Exception as exc:  # noqa: BLE001 - external gateway status boundary fails safe
+        probe_failed = True
         logger.debug("gateway_runtime_probe_failed", error_type=type(exc).__name__)
     caps = extract_gateway_surface_capabilities(gw_cfg)
     if hosted_profile_from_env():
         caps.setdefault("deployment_profile", "hosted")
+    if probe_failed:
+        caps["reason"] = "gateway_unreachable"
     return caps

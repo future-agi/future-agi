@@ -52,7 +52,51 @@ def test_probe_gateway_runtime_capabilities_fails_closed_when_hosted_env(monkeyp
     mock_client.get_config.side_effect = GatewayClientError("down")
 
     caps = probe_gateway_runtime_capabilities(client=mock_client)
-    assert caps == {"deployment_profile": "hosted"}
+    assert caps == {
+        "deployment_profile": "hosted",
+        "reason": "gateway_unreachable",
+    }
+
+
+def test_probe_gateway_runtime_capabilities_marks_unreachable_without_hosted_env(
+    monkeypatch,
+):
+    monkeypatch.delenv("AGENTCC_DEPLOYMENT_PROFILE", raising=False)
+    mock_client = MagicMock()
+    mock_client.get_config.side_effect = GatewayClientError("down")
+
+    caps = probe_gateway_runtime_capabilities(client=mock_client)
+    assert caps == {"reason": "gateway_unreachable"}
+
+
+def test_mcp_status_marks_gateway_unreachable_when_probe_raises_without_hosted_env(
+    monkeypatch,
+):
+    monkeypatch.delenv("AGENTCC_DEPLOYMENT_PROFILE", raising=False)
+    mock_client = MagicMock()
+    mock_client.get_config.side_effect = GatewayClientError("down")
+    view = AgentccGatewayViewSet()
+    fake_cfg = SimpleNamespace(
+        mcp={"enabled": True, "servers": {"s1": {"url": "http://mcp"}}}
+    )
+    mock_qs = MagicMock()
+    mock_qs.first.return_value = fake_cfg
+    with (
+        patch.object(view, "_current_org", return_value=SimpleNamespace(id="org-1")),
+        patch(
+            "agentcc.views.gateway.AgentccOrgConfig.no_workspace_objects.filter",
+            return_value=mock_qs,
+        ),
+        patch(
+            "agentcc.services.gateway_client.get_gateway_client",
+            return_value=mock_client,
+        ),
+    ):
+        resp = view.mcp_status(_fake_request(), pk="default")
+    assert resp.status_code == 200
+    result = resp.data["result"]
+    assert result["reason"] == "gateway_unreachable"
+    assert "deployment_profile" not in result
 
 
 def _fake_request():
@@ -66,13 +110,21 @@ def _fake_request():
 
 def _call_mcp_status(*, org_enabled: bool, gw_caps: dict):
     view = AgentccGatewayViewSet()
-    fake_cfg = SimpleNamespace(mcp={"enabled": org_enabled, "servers": {"s1": {"url": "http://mcp"}}})
+    fake_cfg = SimpleNamespace(
+        mcp={"enabled": org_enabled, "servers": {"s1": {"url": "http://mcp"}}}
+    )
     mock_qs = MagicMock()
     mock_qs.first.return_value = fake_cfg
     with (
         patch.object(view, "_current_org", return_value=SimpleNamespace(id="org-1")),
-        patch("agentcc.views.gateway.AgentccOrgConfig.no_workspace_objects.filter", return_value=mock_qs),
-        patch("agentcc.views.gateway.probe_gateway_runtime_capabilities", return_value=gw_caps),
+        patch(
+            "agentcc.views.gateway.AgentccOrgConfig.no_workspace_objects.filter",
+            return_value=mock_qs,
+        ),
+        patch(
+            "agentcc.views.gateway.probe_gateway_runtime_capabilities",
+            return_value=gw_caps,
+        ),
     ):
         resp = view.mcp_status(_fake_request(), pk="default")
     assert resp.status_code == 200
