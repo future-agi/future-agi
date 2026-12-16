@@ -1579,6 +1579,9 @@ class LitellmAPIView(CreateAPIView):
 
 def _persist_run_prompt_api_call_status(api_call_log_row, status):
     """Retry terminal status writes, then bypass model save hooks as a fallback."""
+    api_call_pk = getattr(api_call_log_row, "pk", None)
+    if api_call_pk is None:
+        api_call_pk = getattr(api_call_log_row, "id", None)
     api_call_log_row.status = status
     for attempt in range(2):
         try:
@@ -1587,7 +1590,7 @@ def _persist_run_prompt_api_call_status(api_call_log_row, status):
         except Exception:
             logger.warning(
                 "RunPrompts_api_call_status_save_failed",
-                api_call_id=str(api_call_log_row.pk),
+                api_call_id=str(api_call_pk),
                 status=status,
                 attempt=attempt + 1,
                 exc_info=True,
@@ -1596,7 +1599,7 @@ def _persist_run_prompt_api_call_status(api_call_log_row, status):
     try:
         updated = (
             type(api_call_log_row)
-            .objects.filter(pk=api_call_log_row.pk)
+            .objects.filter(pk=api_call_pk)
             .update(status=status)
         )
         if updated != 1:
@@ -1604,7 +1607,7 @@ def _persist_run_prompt_api_call_status(api_call_log_row, status):
     except Exception as error:
         logger.exception(
             "RunPrompts_api_call_terminal_status_failed",
-            api_call_id=str(api_call_log_row.pk),
+            api_call_id=str(api_call_pk),
             status=status,
         )
         raise RuntimeError("Unable to persist run-prompt API call status") from error
@@ -2166,7 +2169,12 @@ class RunPrompts:
                 close_old_connections()
 
         if api_call_succeeded and api_call_log_row is not None:
-            usage_event_id = str(api_call_log_row.log_id)
+            event_key = (
+                getattr(api_call_log_row, "log_id", None)
+                or getattr(api_call_log_row, "pk", None)
+                or getattr(api_call_log_row, "id", None)
+            )
+            usage_event_id = str(event_key or uuid.uuid4())
 
             def emit_usage():
                 try:
