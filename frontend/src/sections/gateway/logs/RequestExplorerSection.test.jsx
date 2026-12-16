@@ -174,7 +174,7 @@ describe("Logs page frame", () => {
     expect(table.props.filters.sort).toBe("started_at");
     expect(
       screen.getByText(
-        /^Every model request through the gateway, and the tool calls it refused\. Times are in /,
+        /^Every model request through the gateway, and the tool calls it refused\.$/,
       ),
     ).toBeInTheDocument();
   });
@@ -240,8 +240,8 @@ describe("Logs page frame", () => {
     await user.click(screen.getByRole("button", { name: "Errors" }));
     expect(params().get("is_error")).toBe("true");
     expect(params().get("page")).toBeNull();
-    await user.click(screen.getByRole("button", { name: "Fallbacks" }));
-    expect(params().get("fallback_used")).toBe("true");
+    await user.click(screen.getByRole("button", { name: "Denied" }));
+    expect(params().get("error_category")).toBe("denied");
     expect(params().get("is_error")).toBeNull();
     await user.click(screen.getByRole("button", { name: "All" }));
     expect(window.location.search).toBe("");
@@ -404,18 +404,19 @@ describe("Logs page frame", () => {
     ).not.toContain("Errors only");
   });
 
-  // At 390 px the three toolbar buttons share 358 px: "Saved filters" broke
-  // onto two lines. Labels never wrap inside a button, and on a phone the
-  // button reads "Saved" (its name stays "Saved filters").
-  it("keeps each toolbar button on one line, with a short Saved label for phones", () => {
+  // At 390 px the toolbar buttons share one row: Saved filters and Columns
+  // are 32 px icon buttons named by aria-label, and Filters never wraps.
+  it("keeps the toolbar to one row: Saved filters and Columns are icons", () => {
     render(<Page />);
-    const saved = screen.getByRole("button", { name: "Saved filters" });
-    for (const name of ["Saved filters", "Filters", "Columns"]) {
-      expect(
-        getComputedStyle(screen.getByRole("button", { name })).whiteSpace,
-      ).toBe("nowrap");
+    for (const name of ["Saved filters", "Columns"]) {
+      const button = screen.getByRole("button", { name });
+      expect(button.textContent).toBe("");
+      expect(getComputedStyle(button).width).toBe("32px");
     }
-    expect(within(saved).getByText("Saved")).toBeInTheDocument();
+    expect(
+      getComputedStyle(screen.getByRole("button", { name: /^Filters/ }))
+        .whiteSpace,
+    ).toBe("nowrap");
   });
 
   it("auto-refreshes the newest page only when turned on", async () => {
@@ -590,7 +591,7 @@ describe("Truthful saved filters", () => {
       "Not saved in this browser",
     );
     await user.click(screen.getByRole("button", { name: "All" }));
-    await user.click(screen.getByRole("button", { name: "Fallbacks" }));
+    await user.click(screen.getByRole("button", { name: "Denied" }));
     await openViewNaming(user, "Shared");
     const latest = [
       { name: "Shared", query: "model=other-tab" },
@@ -606,7 +607,7 @@ describe("Truthful saved filters", () => {
     );
     await user.click(within(dialog).getByRole("button", { name: "Replace" }));
     expect(JSON.parse(window.localStorage.getItem(SAVED_VIEWS_KEY))).toEqual([
-      { name: "Shared", query: "fallback_used=true" },
+      { name: "Shared", query: "error_category=denied" },
       latest[1],
     ]);
     // Saving a different filter must not silently persist or discard this one.
@@ -624,7 +625,7 @@ describe("Truthful saved filters", () => {
       screen.getByRole("menuitem", { name: /^Temporary errors/ }),
     );
     expect(params().get("is_error")).toBe("true");
-    expect(params().get("fallback_used")).toBeNull();
+    expect(params().get("error_category")).toBeNull();
   });
 
   it("keeps a failed save usable in memory, warns and can still copy its view link", async () => {

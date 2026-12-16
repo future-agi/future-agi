@@ -56,7 +56,7 @@ import useRequestColumns from "./columns/useRequestColumns";
 import ColumnsPickerPopover from "./columns/ColumnsPickerPopover";
 import { COLUMNS_POPOVER_ID } from "./columns/columnModel";
 import {
-  QUICK_FILTERS,
+  TAB_FILTERS,
   activeQuickFilter,
   appliedFilterChips,
   hiddenQuickFilters,
@@ -117,6 +117,14 @@ function writeAutoRefresh(on) {
 
 // A toolbar button's label never breaks onto a second line.
 const TOOLBAR_BUTTON_SX = { whiteSpace: "nowrap", flexShrink: 0 };
+// An icon-only outlined button, square at the toolbar's height.
+const ICON_BUTTON_SX = {
+  minWidth: 32,
+  width: 32,
+  height: 32,
+  px: 0,
+  flexShrink: 0,
+};
 
 function SavedFilters({ query, onApply }) {
   const [anchor, setAnchor] = useState(null);
@@ -177,26 +185,21 @@ function SavedFilters({ query, onApply }) {
 
   return (
     <>
-      <Button
-        variant="outlined"
-        startIcon={<GatewayIcon name="bookmark" size={16} />}
-        onClick={(event) => {
-          setViews(withPendingChanges(loadSavedViews()));
-          setAnchor(event.currentTarget);
-        }}
-        aria-label="Saved filters"
-        aria-haspopup="menu"
-        aria-expanded={Boolean(anchor)}
-        sx={TOOLBAR_BUTTON_SX}
-      >
-        {/* On a phone the three toolbar buttons share one row. */}
-        <Box component="span" sx={{ display: { xs: "none", sm: "inline" } }}>
-          Saved filters
-        </Box>
-        <Box component="span" sx={{ display: { xs: "inline", sm: "none" } }}>
-          Saved
-        </Box>
-      </Button>
+      <Tooltip title="Saved filters">
+        <Button
+          variant="outlined"
+          onClick={(event) => {
+            setViews(withPendingChanges(loadSavedViews()));
+            setAnchor(event.currentTarget);
+          }}
+          aria-label="Saved filters"
+          aria-haspopup="menu"
+          aria-expanded={Boolean(anchor)}
+          sx={ICON_BUTTON_SX}
+        >
+          <GatewayIcon name="bookmark" size={16} />
+        </Button>
+      </Tooltip>
       <Menu
         anchorEl={anchor}
         open={Boolean(anchor)}
@@ -467,9 +470,9 @@ ExportDialog.propTypes = {
   onClose: PropTypes.func.isRequired,
 };
 
-// Export: the menu picks the format; the dialog says what the file will
-// hold before anything downloads.
-function ExportMenu({ filters }) {
+// Copy view link, then Export: the menu picks the format; the dialog says
+// what the file will hold before anything downloads.
+function HeaderActions({ filters, onCopyView, phone }) {
   const [anchor, setAnchor] = useState(null);
   const [format, setFormat] = useState(null);
   const pick = (next) => {
@@ -478,6 +481,14 @@ function ExportMenu({ filters }) {
   };
   return (
     <>
+      <Button
+        variant="outlined"
+        startIcon={<GatewayIcon name="copy" size={16} />}
+        onClick={onCopyView}
+        sx={phone ? { minHeight: 44 } : undefined}
+      >
+        Copy view link
+      </Button>
       <Button
         variant="outlined"
         startIcon={<GatewayIcon name="download" size={16} />}
@@ -506,7 +517,65 @@ function ExportMenu({ filters }) {
   );
 }
 
-ExportMenu.propTypes = { filters: PropTypes.object.isRequired };
+HeaderActions.propTypes = {
+  filters: PropTypes.object.isRequired,
+  onCopyView: PropTypes.func.isRequired,
+  phone: PropTypes.bool,
+};
+
+// Auto-refresh stays in sight as a switch, beside Refresh.
+function RefreshControl({
+  onRefresh,
+  autoRefresh,
+  canAutoRefresh,
+  onAutoRefresh,
+  autoHint,
+}) {
+  return (
+    <>
+      <Tooltip
+        title={autoHint || "Reloads the newest requests every 10 seconds"}
+      >
+        <FormControlLabel
+          sx={{
+            mr: 0.5,
+            "& .MuiFormControlLabel-label": { typography: "s1" },
+          }}
+          control={
+            <Switch
+              size="small"
+              checked={autoRefresh && canAutoRefresh}
+              disabled={!canAutoRefresh}
+              onChange={(event) => onAutoRefresh(event.target.checked)}
+              inputProps={{
+                role: "switch",
+                "aria-label": "Auto-refresh every 10 seconds",
+              }}
+            />
+          }
+          label="Auto-refresh"
+        />
+      </Tooltip>
+      <Button
+        variant="outlined"
+        aria-label="Refresh"
+        startIcon={<GatewayIcon name="refresh" size={16} />}
+        onClick={onRefresh}
+        sx={{ whiteSpace: "nowrap" }}
+      >
+        Refresh
+      </Button>
+    </>
+  );
+}
+
+RefreshControl.propTypes = {
+  onRefresh: PropTypes.func.isRequired,
+  autoRefresh: PropTypes.bool.isRequired,
+  canAutoRefresh: PropTypes.bool.isRequired,
+  onAutoRefresh: PropTypes.func.isRequired,
+  autoHint: PropTypes.string,
+};
 
 const RequestExplorerSection = () => {
   const location = useLocation();
@@ -774,65 +843,32 @@ const RequestExplorerSection = () => {
               </Link>
               .
             </>
-          )}{" "}
-          Times are in {localZoneName()}.
+          )}
         </>
       }
       actions={
         <>
-          <Tooltip
-            title={
+          <RefreshControl
+            onRefresh={refresh}
+            autoRefresh={autoRefresh}
+            canAutoRefresh={canAutoRefresh}
+            onAutoRefresh={(next) => {
+              setAutoRefresh(next);
+              writeAutoRefresh(next);
+            }}
+            autoHint={
               !canAutoRefresh
                 ? "Auto-refresh follows the newest requests: page 1, newest first"
                 : fixedVolumeEnd
                   ? "Reloads this time range every 10 seconds. The range has a fixed end, so newer requests do not appear. Remove the To filter to follow new requests."
-                  : "Reloads the newest requests every 10 seconds"
+                  : undefined
             }
-          >
-            <FormControlLabel
-              sx={{
-                mr: 0.5,
-                "& .MuiFormControlLabel-label": { typography: "s1" },
-              }}
-              control={
-                <Switch
-                  size="small"
-                  checked={autoRefresh && canAutoRefresh}
-                  disabled={!canAutoRefresh}
-                  onChange={(event) => {
-                    setAutoRefresh(event.target.checked);
-                    writeAutoRefresh(event.target.checked);
-                  }}
-                  inputProps={{
-                    role: "switch",
-                    "aria-label": "Auto-refresh every 10 seconds",
-                  }}
-                />
-              }
-              label="Auto-refresh"
-            />
-          </Tooltip>
-          <Button
-            variant="outlined"
-            aria-label="Refresh"
-            startIcon={<GatewayIcon name="refresh" size={16} />}
-            onClick={refresh}
-          >
-            Refresh
-          </Button>
-
-          {/* The header's actions share one shape: an outlined button with
-              its icon, as Export is. */}
-          <Button
-            variant="outlined"
-            startIcon={<GatewayIcon name="copy" size={16} />}
-            onClick={copyView}
-            sx={phone ? { minHeight: 44 } : undefined}
-          >
-            Copy view link
-          </Button>
-
-          <ExportMenu filters={listFilters} />
+          />
+          <HeaderActions
+            filters={listFilters}
+            onCopyView={copyView}
+            phone={phone}
+          />
         </>
       }
     >
@@ -872,19 +908,25 @@ const RequestExplorerSection = () => {
               </Button>
             </Badge>
             {!cards && (
-              <Button
-                variant="outlined"
-                startIcon={<GatewayIcon name="columns" size={16} />}
-                onClick={(event) => setColumnsAnchor(event.currentTarget)}
-                // Edits need the user/org storage key to be saved.
-                disabled={!requestColumns.storageKey}
-                aria-haspopup="dialog"
-                aria-expanded={Boolean(columnsAnchor)}
-                aria-controls={columnsAnchor ? COLUMNS_POPOVER_ID : undefined}
-                sx={TOOLBAR_BUTTON_SX}
-              >
-                Columns
-              </Button>
+              <Tooltip title="Columns">
+                <span>
+                  <Button
+                    variant="outlined"
+                    aria-label="Columns"
+                    onClick={(event) => setColumnsAnchor(event.currentTarget)}
+                    // Edits need the user/org storage key to be saved.
+                    disabled={!requestColumns.storageKey}
+                    aria-haspopup="dialog"
+                    aria-expanded={Boolean(columnsAnchor)}
+                    aria-controls={
+                      columnsAnchor ? COLUMNS_POPOVER_ID : undefined
+                    }
+                    sx={ICON_BUTTON_SX}
+                  >
+                    <GatewayIcon name="columns" size={16} />
+                  </Button>
+                </span>
+              </Tooltip>
             )}
           </>
         }
@@ -914,7 +956,7 @@ const RequestExplorerSection = () => {
           <SegmentedFilter
             aria-label="Quick filters"
             value={quick ?? ""}
-            options={QUICK_FILTERS.map((q) => {
+            options={TAB_FILTERS.map((q) => {
               // A feature the gateway does not run says so, and cannot be
               // picked (it could match nothing).
               const off = hiddenQuick.has(q.key) && quick !== q.key;
@@ -927,17 +969,16 @@ const RequestExplorerSection = () => {
               };
             })}
             onChange={(key) =>
-              handleQuick(QUICK_FILTERS.find((q) => q.key === key))
+              handleQuick(TAB_FILTERS.find((q) => q.key === key))
             }
           />
           <TimeRangeMenu
             timeWindow={timeWindow ?? undefined}
             startedAfter={listFilters.startedAfter}
             startedBefore={listFilters.startedBefore}
-            onWindow={(minutes) =>
-              setFilters(withTimeWindow(filters, minutes))
-            }
+            onWindow={(minutes) => setFilters(withTimeWindow(filters, minutes))}
             onCustom={() => setCustomRangeOpen(true)}
+            note={`Times are in ${localZoneName()}.`}
             sx={TOOLBAR_BUTTON_SX}
           />
         </Box>
@@ -1005,7 +1046,9 @@ const RequestExplorerSection = () => {
             </Box>
           ))}
           <Box component="li">
-            <Button variant="outlined" onClick={clearViewFilters}>Clear all</Button>
+            <Button variant="outlined" onClick={clearViewFilters}>
+              Clear all
+            </Button>
           </Box>
         </Box>
       )}

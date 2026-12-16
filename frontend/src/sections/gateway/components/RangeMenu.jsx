@@ -4,6 +4,7 @@ import Button from "@mui/material/Button";
 import Divider from "@mui/material/Divider";
 import Menu from "@mui/material/Menu";
 import MenuItem from "@mui/material/MenuItem";
+import Typography from "@mui/material/Typography";
 
 import { GatewayIcon } from "../shell/gateway-icons";
 
@@ -18,6 +19,7 @@ export default function RangeMenu({
   custom = false,
   onSelect,
   onCustom,
+  note,
   sx,
 }) {
   const [anchor, setAnchor] = useState(null);
@@ -41,6 +43,17 @@ export default function RangeMenu({
         onClose={() => setAnchor(null)}
         MenuListProps={{ dense: true, "aria-label": "Time range" }}
       >
+        {note && (
+          <Typography
+            component="li"
+            role="presentation"
+            typography="s2"
+            color="text.tertiary"
+            sx={{ px: 2, py: 0.75, display: "block" }}
+          >
+            {note}
+          </Typography>
+        )}
         {options.map((option) => (
           <MenuItem
             key={option.value}
@@ -85,5 +98,6 @@ RangeMenu.propTypes = {
   custom: PropTypes.bool,
   onSelect: PropTypes.func.isRequired,
   onCustom: PropTypes.func.isRequired,
+  note: PropTypes.node,
   sx: PropTypes.object,
 };

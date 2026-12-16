@@ -180,16 +180,18 @@ export default function RequestVolumeStrip({ filters, now }) {
   } else if ((waiting || isLoading) && !displayed) {
     body = <Skeleton variant="rounded" height={CHART_HEIGHT} />;
   } else if ((isError || oldest.isError) && !displayed) {
-    // One line with its way out, in place of a chart that is not there.
-    body = (
+    // No chart to frame: one quiet line with its way out, no box.
+    return (
       <Box
         role="alert"
-        sx={{ display: "flex", alignItems: "center", gap: 1 }}
+        data-testid="request-volume"
+        sx={{ display: "flex", alignItems: "center", gap: 1, flexShrink: 0 }}
       >
-        <Typography typography="s2" color="warning.dark">
+        <Typography typography="s2" color="text.secondary">
           Request volume could not be loaded.
         </Typography>
-        <Button variant="outlined"
+        <Button
+          variant="outlined"
           size="small"
           color="inherit"
           disabled={isFetching}

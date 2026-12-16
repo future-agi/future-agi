@@ -19,6 +19,7 @@ export default function TimeRangeMenu({
   startedBefore,
   onWindow,
   onCustom,
+  note,
   sx,
 }) {
   return (
@@ -29,6 +30,7 @@ export default function TimeRangeMenu({
       custom={timeWindow == null && Boolean(startedAfter || startedBefore)}
       onSelect={onWindow}
       onCustom={onCustom}
+      note={note}
       sx={sx}
     />
   );
@@ -40,5 +42,6 @@ TimeRangeMenu.propTypes = {
   startedBefore: PropTypes.string,
   onWindow: PropTypes.func.isRequired,
   onCustom: PropTypes.func.isRequired,
+  note: PropTypes.node,
   sx: PropTypes.object,
 };
