@@ -897,7 +897,7 @@ class MCPConnectorProxy:
         and the result is a failure.
         """
         try:
-            headers = self._build_headers(connector)
+            headers = await self._async_build_headers(connector)
             tools = await self._list_tools(connector, headers)
 
             # Update connector with discovered tools
@@ -994,18 +994,11 @@ class MCPConnectorProxy:
                     await before_send()
 
                 post_before_send = _post_before_send
-            if getattr(self, "background_analysis", None) is not None:
-                from channels.db import database_sync_to_async
-
-                # OAuth refresh is synchronous. Keep it off the loop so the
-                # background deadline can cancel the awaiting agent promptly.
-                headers = await database_sync_to_async(self._build_headers)(
-                    connector, before_save=self._check_background
-                )
-            else:
-                headers = self._build_headers(
-                    connector, before_save=self._check_background
-                )
+            # OAuth refresh is synchronous. Keep it off the loop so Django
+            # allows the save and the background deadline can cancel promptly.
+            headers = await self._async_build_headers(
+                connector, before_save=self._check_background
+            )
             payload = {
                 "jsonrpc": "2.0",
                 "id": self._next_id(),
@@ -1267,6 +1260,19 @@ class MCPConnectorProxy:
             ),
             "is_error": True,
         }
+
+    async def _async_build_headers(self, connector, *, before_save=None):
+        """``_build_headers`` for async callers.
+
+        An expired OAuth token is refreshed there: a blocking HTTP call and a
+        database save, neither of which may run on the event loop (Django
+        refuses the save). The sync version runs in a worker thread instead.
+        """
+        from channels.db import database_sync_to_async
+
+        return await database_sync_to_async(self._build_headers)(
+            connector, before_save=before_save
+        )
 
     def _build_headers(self, connector, *, before_save=None):
         """Build auth headers for the MCP server."""

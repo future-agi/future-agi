@@ -753,6 +753,12 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
             await self._refuse_workspace_unavailable(content)
             return
 
+        pending_ids = getattr(self, "_pending_user_message_ids", None)
+        if pending_ids is None:
+            pending_ids = {}
+            self._pending_user_message_ids = pending_ids
+        pending_ids[str(conversation_id)] = getattr(user_message, "id", None)
+
         # Launch agent loop — pass full context + file context + images
         self._start_agent_run(
             self._run_agent(
@@ -1339,10 +1345,15 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
         context_info=None,
         file_images=None,
         skill_id=None,
+        user_message_id=None,
     ):
         # A cluster-analysis run bills its spend from its worker thread, under
         # this conversation (see ee.agenthub.cluster_rca.falcon_bridge).
         conv_key = str(conversation_id)
+        if user_message_id is None:
+            pending_ids = getattr(self, "_pending_user_message_ids", None)
+            if isinstance(pending_ids, dict):
+                user_message_id = pending_ids.pop(conv_key, None)
         run_task: Any = asyncio.current_task()
         if run_task is not None:
             run_task._run_source_id = conv_key
@@ -1517,7 +1528,7 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                 )
             else:
                 conversation, history = await self._get_run_conversation_and_history(
-                    conversation_id
+                    conversation_id, user_message_id=user_message_id
                 )
             if conversation is None:
                 await self.send_json(
@@ -2166,14 +2177,16 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
         return self._get_chat_conversation(conversation_id) is not None
 
     @database_sync_to_async
-    def _get_conversation_and_history(self, conversation_id):
+    def _get_conversation_and_history(self, conversation_id, user_message_id=None):
         conversation = self._get_chat_conversation(conversation_id)
         if conversation is None:
             return None, []
-        return self._conversation_and_recent_messages(conversation)
+        return self._conversation_and_recent_messages(
+            conversation, user_message_id=user_message_id
+        )
 
     @database_sync_to_async
-    def _get_run_conversation_and_history(self, conversation_id):
+    def _get_run_conversation_and_history(self, conversation_id, user_message_id=None):
         from ee.falcon_ai.models import Conversation
 
         try:
@@ -2182,14 +2195,20 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
             )
         except (Conversation.DoesNotExist, ValidationError, ValueError, TypeError):
             return None, []
-        return self._conversation_and_recent_messages(conversation)
+        return self._conversation_and_recent_messages(
+            conversation, user_message_id=user_message_id
+        )
 
     @staticmethod
-    def _conversation_and_recent_messages(conversation):
+    def _conversation_and_recent_messages(conversation, user_message_id=None):
         # Get recent messages for context (last 30), include tool_calls and
         # attachment metadata so the agent remembers prior tools and files.
+        prior_messages = conversation.messages.all()
+        if user_message_id is not None:
+            # The agent appends the current message with its attachment context.
+            prior_messages = prior_messages.exclude(id=user_message_id)
         messages = list(
-            conversation.messages.order_by("-created_at").values(
+            prior_messages.order_by("-created_at", "-id").values(
                 "role", "content", "tool_calls", "files"
             )[:30]
         )
