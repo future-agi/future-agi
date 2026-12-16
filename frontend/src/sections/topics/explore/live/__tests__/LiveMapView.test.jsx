@@ -463,6 +463,25 @@ describe("live conversation map", () => {
     ).toHaveTextContent("Promo code");
   });
 
+  it("flies to a group on Tab, but not on a topic page's map", () => {
+    // A camera flight runs on animation frames: count the ones asked for.
+    const frames = vi.fn(() => 1);
+    vi.stubGlobal("requestAnimationFrame", frames);
+    vi.stubGlobal("cancelAnimationFrame", vi.fn());
+    const tab = (extra) => {
+      const shown = view(extra);
+      frames.mockClear();
+      const map = screen.getByRole("group", { name: "Conversation map" });
+      fireEvent.keyDown(map, { key: "Tab" });
+      const flights = frames.mock.calls.length;
+      shown.unmount();
+      return flights;
+    };
+    expect(tab({})).toBeGreaterThan(0);
+    expect(tab({ size: "topic", topicId: "Refunds" })).toBe(0);
+    vi.unstubAllGlobals();
+  });
+
   it("shows a group's card over its label", () => {
     view();
     fireEvent.mouseEnter(

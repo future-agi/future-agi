@@ -466,6 +466,9 @@ export default function ConversationPlot({
   };
 
   const fit = () => (onFit ? onFit() : setCamera(HOME));
+  // Opening a group flies to it, except on a topic page's map, which keeps
+  // its view (Fit still frames everything).
+  const flies = size !== "topic";
   // Tab and Shift-Tab step through the groups by size and open each one;
   // past the last (or the first) the focus moves on out of the map.
   const stepGroup = (back) => {
@@ -475,7 +478,7 @@ export default function ConversationPlot({
     if (next < 0 || next >= order.length) return false;
     onPick(order[next].topic.id);
     const group = order[next];
-    fly(focusCamera(camera, group, width, height));
+    if (flies) fly(focusCamera(camera, group, width, height));
     return true;
   };
 
@@ -512,7 +515,7 @@ export default function ConversationPlot({
       return;
     }
     onPick(hit.group.topic.id);
-    fly(focusCamera(camera, hit.group, width, height));
+    if (flies) fly(focusCamera(camera, hit.group, width, height));
   };
 
   const hoverLabel = (label) => {
