@@ -2303,9 +2303,29 @@ def test_blind_evaluation_session_never_stores_or_relays_weighted_reward(
 
 
 def test_policy_only_blind_eval_trial_never_relays_or_stores_weighted_reward(
-    trainer, lock, provider, checkpoint, kicked
+    trainer, lock, provider, checkpoint, kicked, monkeypatch
 ):
     """Real policy_only trial through rl_test_trials never relays or stores weighted_reward."""
+    orig_handle = FakeSandbox.handle
+
+    def handle_with_weighted_block(self, method, url, headers, body):
+        response = orig_handle(self, method, url, headers, body)
+        if b"futureagi_grading" in (response.body or b""):
+            text = response.body.decode("utf-8")
+            marker = "data: "
+            idx = text.rfind(marker)
+            payload = json.loads(text[idx + len(marker) :].splitlines()[0])
+            payload["output"]["metadata"]["futureagi_grading"]["weighted_reward"] = {
+                "definition": rl_sessions.WEIGHTED_REWARD_V1,
+                "value": 0.5,
+                "reason": "partial",
+            }
+            response.body = (
+                text[: idx + len(marker)] + json.dumps(payload) + "\n\n"
+            ).encode("utf-8")
+        return response
+
+    monkeypatch.setattr(FakeSandbox, "handle", handle_with_weighted_block)
     evaluation = _evaluation(_start(trainer, {"checkpoint_id": "ckpt-b3"}))
     trial = _claim(evaluation)[0]
     rl_test_trials.play_trial(str(trial.id), trial.claimed_at)

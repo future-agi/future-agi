@@ -767,8 +767,10 @@ def _hosted_step_counts(
     return {row["call_execution_id"]: row["cnt"] for row in rows}
 
 
-def _weighted_reward_fields(session: RlSession) -> dict[str, Any]:
+def _weighted_reward_fields(session: RlSession | None) -> dict[str, Any]:
     """Extract the stored weighted_reward block and definition id for UI attempt payloads."""
+    if session is None:
+        return {"weighted_reward": None, "weighted_reward_definition": None}
     raw_weighted = (session.grading or {}).get(rl_sessions.WEIGHTED_REWARD_KEY)
     return {
         "weighted_reward": (
@@ -920,8 +922,7 @@ def attempts(
                 "title": title,
                 "result": result_label,
                 "reward": value,
-                "weighted_reward": None,
-                "weighted_reward_definition": None,
+                **_weighted_reward_fields(None),
                 "status": status,
                 "not_scored_reason": not_scored_reason,
                 "steps": hosted_steps_map.get(execution.call_execution_id, 0),
@@ -1189,8 +1190,7 @@ def attempt_detail(
         "result": result_label,
         "reward": value,
         "reward_version": rl_runs.REWARD_DEFINITION,
-        "weighted_reward": None,
-        "weighted_reward_definition": None,
+        **_weighted_reward_fields(None),
         "credits": rl_credits.format_credits(credits_map.get(execution.id)),
         "round": run_meta.get("round"),
         "checkpoint": run_meta.get("checkpoint") or None,
