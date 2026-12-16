@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "inflection-ai"
-version: "1.0.0"
+version: "1.0.1"
 name: "Inflection AI"
 description: "Emotionally intelligent enterprise LLMs tuned for brand-aligned assistant tasks."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developers.inflection.ai"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.inflection.ai"

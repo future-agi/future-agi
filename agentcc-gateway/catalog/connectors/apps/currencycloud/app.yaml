@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "currencycloud"
-version: "1.0.0"
+version: "1.0.1"
 name: "Visa Currencycloud"
 description: "Cross-border B2B FX conversion, multi-currency virtual IBAN collection, and global wire API."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developer.currencycloud.com/api-reference/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.currencycloud.com/api-reference/"

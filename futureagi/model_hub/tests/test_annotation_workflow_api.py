@@ -5980,7 +5980,12 @@ class TestAssignItems:
     def test_default_queue_self_assignment_creates_missing_membership(
         self, auth_client, dataset_rows, organization, workspace, user
     ):
-        """Default queue admins can assign themselves even before a member row exists."""
+        """Default queue admins can assign themselves even before a member row exists.
+
+        The row they get is an annotator row: joining an existing default queue
+        never grants queue roles. An org admin still manages it through the org
+        role.
+        """
         dataset, rows = dataset_rows
         queue = AnnotationQueue.objects.create(
             name="Default Workflow Assignment Queue",
@@ -6017,13 +6022,12 @@ class TestAssignItems:
         item.refresh_from_db()
         assert item.assigned_to_id == user.id
 
+        from model_hub.views.annotation_queues import _has_queue_role
+
         membership = AnnotationQueueAnnotator.objects.get(queue=queue, user=user)
-        assert membership.role == AnnotatorRole.MANAGER.value
-        assert membership.normalized_roles == [
-            AnnotatorRole.MANAGER.value,
-            AnnotatorRole.REVIEWER.value,
-            AnnotatorRole.ANNOTATOR.value,
-        ]
+        assert membership.role == AnnotatorRole.ANNOTATOR.value
+        assert membership.normalized_roles == [AnnotatorRole.ANNOTATOR.value]
+        assert _has_queue_role(queue.id, user, AnnotatorRole.MANAGER.value)
 
     def test_next_item_prefers_assigned(self, auth_client, queue_with_items, user):
         """Next-item returns assigned item first, even if it has a higher order."""

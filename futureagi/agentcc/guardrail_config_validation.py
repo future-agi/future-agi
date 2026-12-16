@@ -286,18 +286,80 @@ def check_collision_error(guardrails, path="guardrails"):
     return " ".join(reasons) or None
 
 
-_GATEWAY_ACTIONS = frozenset({"block", "warn", "log"})
+_GATEWAY_ACTIONS = frozenset({"block", "redact", "warn", "log"})
+
+# The checks that can rewrite a request (the gateway's InputRemediator checks).
+# On any other check the gateway runs a redact action as log.
+REDACT_CHECKS = frozenset({"pii-detection", "secret-detection", "keyword-blocklist"})
 
 
-def gateway_check_action(action):
+def can_redact(name):
+    """Whether the gateway can run the redact action for the check ``name``."""
+    return isinstance(name, str) and canonical_check_name(name) in REDACT_CHECKS
+
+
+def gateway_check_action(action, name=None):
     """The action the gateway runs for a pushed ``action`` value.
 
-    The gateway reads exactly block, warn or log; a missing, empty, unknown or
-    differently cased value runs as log.
+    The gateway reads exactly block, redact, warn or log; a missing, empty,
+    unknown or differently cased value runs as log. Redact runs only on a
+    check that can rewrite the request (``REDACT_CHECKS``); given the check
+    ``name`` of any other check, it is reported as the log it runs as.
     """
-    if isinstance(action, str) and action in _GATEWAY_ACTIONS:
-        return action
-    return "log"
+    if not isinstance(action, str) or action not in _GATEWAY_ACTIONS:
+        return "log"
+    if action == "redact" and name is not None and not can_redact(name):
+        return "log"
+    return action
+
+
+def redact_check_error(name, entry, path):
+    """Reason one check entry asks to redact when it cannot, or None.
+
+    The gateway would run such a check as log and forward the raw text, so a
+    save refuses it. A check turned off is not refused.
+    """
+    if (
+        isinstance(entry, dict)
+        and entry.get("action") == "redact"
+        and entry.get("enabled", True) is not False
+        and not can_redact(name)
+    ):
+        return (
+            f"{path}: the check '{name}' cannot redact content; only "
+            "pii-detection, secret-detection and keyword-blocklist can. "
+            "Choose block, warn or log."
+        )
+    return None
+
+
+def redact_action_error(guardrails, path="guardrails"):
+    """Reason a guardrails section asks a check that cannot redact to redact.
+
+    ``guardrails`` is an org guardrails section: a checks map, a checks list
+    or a rules list.
+    """
+    if not isinstance(guardrails, dict):
+        return None
+    for section in ("checks", "rules"):
+        entries = guardrails.get(section)
+        where = f"{path}.{section}"
+        if isinstance(entries, dict):
+            located = [
+                (name, entry, f"{where}.{name}") for name, entry in entries.items()
+            ]
+        elif isinstance(entries, list):
+            located = [
+                (entry.get("name"), entry, f"{where}[{index}]")
+                for index, entry in enumerate(entries)
+                if isinstance(entry, dict)
+            ]
+        else:
+            continue
+        for name, entry, at in located:
+            if reason := redact_check_error(name, entry, at):
+                return reason
+    return None
 
 
 def runtime_check_actions(guardrails):
@@ -312,7 +374,7 @@ def runtime_check_actions(guardrails):
     checks = guardrails.get("checks")
     if isinstance(checks, dict) and checks:
         return {
-            name: gateway_check_action(entry.get("action"))
+            name: gateway_check_action(entry.get("action"), name)
             for name, entry in checks.items()
             if isinstance(name, str) and isinstance(entry, dict)
         }
@@ -325,7 +387,7 @@ def runtime_check_actions(guardrails):
         return {}
     return {
         entry["name"]: gateway_check_action(
-            entry["action"] if "action" in entry else "block"
+            entry["action"] if "action" in entry else "block", entry["name"]
         )
         for entry in entries
         if isinstance(entry, dict) and isinstance(entry.get("name"), str)
