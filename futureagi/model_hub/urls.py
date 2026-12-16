@@ -1434,3 +1434,14 @@ urlpatterns += [
         name="run-paths",
     ),
 ]
+
+from model_hub.views.dataset_voice_summary import DatasetVoiceSummaryView  # noqa: E402
+
+# Voice summary of a dataset's selected runs.
+urlpatterns += [
+    path(
+        "r4/datasets/<uuid:dataset_id>/voice-summary/",
+        DatasetVoiceSummaryView.as_view(),
+        name="dataset-voice-summary",
+    ),
+]
