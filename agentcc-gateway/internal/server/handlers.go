@@ -1579,6 +1579,7 @@ func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 	// --- Phase 12A: Advanced routing pipeline ---
 	// A refusal from here to the pipeline is a route-stage refusal
 	// (routeRefusal): logged once the key authenticates.
+	callerModel := rc.Model
 	provider, _, err := h.resolveRoute(ctx, r, rc, orgCfg, "chat")
 	if err != nil {
 		h.failChat(w, rc, h.routeRefusal(ctx, rc, providerFailure(rc, err)))
@@ -1586,6 +1587,9 @@ func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 	}
 	if apiErr := h.checkRoutedRequest(rc); apiErr != nil { // Managed routing fields and allowlist
 		h.failChat(w, rc, h.routeRefusal(ctx, rc, apiErr))
+		return
+	}
+	if !h.enforceQualifiedModelAccess(w, ctx, rc, orgCfg, callerModel) {
 		return
 	}
 	// After the managed allowlist, so a managed request keeps its
@@ -2042,6 +2046,12 @@ func (h *Handlers) resolveProviderFor(ctx context.Context, rc *models.RequestCon
 					apiErr = h.hopPolicyRefusal(rc, fbResult.Provider.ID(), fbModel, routed)
 				})
 				if apiErr != nil {
+					slog.Warn("fallback candidate refused",
+						"fallback_model", fbModel,
+						"provider", fbResult.Provider.ID(),
+						"error", rc.RedactForLog(apiErr.Message),
+						"request_id", rc.RequestID,
+					)
 					if refused == nil {
 						refused = apiErr
 					}
@@ -2080,6 +2090,12 @@ func (h *Handlers) resolveProviderFor(ctx context.Context, rc *models.RequestCon
 						apiErr = h.hopPolicyRefusal(rc, orgProvID, fbModel, "")
 					})
 					if apiErr != nil {
+						slog.Warn("fallback candidate refused",
+							"fallback_model", fbModel,
+							"provider", orgProvID,
+							"error", rc.RedactForLog(apiErr.Message),
+							"request_id", rc.RequestID,
+						)
 						if refused == nil {
 							refused = apiErr
 						}

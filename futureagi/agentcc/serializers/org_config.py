@@ -17,6 +17,7 @@ from agentcc.guardrail_config_validation import (
     guardrail_check_config_error,
     guardrails_remediation_error,
     mask_guardrail_config_secrets,
+    redact_action_error,
     runtime_check_actions,
 )
 from agentcc.guardrail_settings import (
@@ -624,6 +625,8 @@ class AgentccOrgConfigSerializer(serializers.ModelSerializer):
         # Mask any guardrail secrets (both nested config.* and one-level-up
         # fields) on all org-config reads and gateway config responses.
         data["guardrails"] = mask_guardrail_secrets(data["guardrails"])
+        if isinstance(data.get("routing"), dict):
+            data["routing"] = mask_guardrail_secrets(data["routing"])
         data["budget_key_matches"] = match_budget_keys(
             getattr(instance, "organization", None),
             data.get("budgets"),
@@ -701,6 +704,8 @@ class AgentccOrgConfigWriteSerializer(serializers.Serializer):
         if reason := check_collision_error(value):
             raise serializers.ValidationError(reason)
         if reason := guardrail_check_config_error(value):
+            raise serializers.ValidationError(reason)
+        if reason := redact_action_error(value):
             raise serializers.ValidationError(reason)
         if reason := guardrails_remediation_error(value):
             raise serializers.ValidationError(reason)

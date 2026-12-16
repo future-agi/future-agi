@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "uipath"
-version: "1.0.0"
+version: "1.0.1"
 name: "UiPath"
 description: "Enterprise RPA Orchestrator managing robot jobs, releases, assets, and queues."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.uipath.com"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.uipath.com"
