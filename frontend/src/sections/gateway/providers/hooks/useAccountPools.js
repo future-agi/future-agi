@@ -199,7 +199,7 @@ export function useSaveOAuthClientConfig() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (payload) => {
-      const res = await axios.post(
+      const res = await axios.put(
         apiPath("/agentcc/account-pools/oauth/client-config/").replace(/\/$/, ""),
         payload,
         POOL_REQUEST_CONFIG,
@@ -216,7 +216,7 @@ export function useUpdatePoolPolicy() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (payload) => {
-      const res = await axios.post(
+      const res = await axios.put(
         apiPath("/agentcc/account-pools/policy/").replace(/\/$/, ""),
         payload,
         POOL_REQUEST_CONFIG,

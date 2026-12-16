@@ -98,13 +98,14 @@ ProviderAvatar.propTypes = {
 export default function AddPoolAccountDialog({
   open,
   onClose,
+  canEdit = true,
   oauthClientConfigs = [],
   initialProvider = null,
   defaultStrategy = "cache_sticky_balanced",
 }) {
   const theme = useTheme();
   const [providerId, setProviderId] = useState("anthropic");
-  const [scope, setScope] = useState("workspace_pool");
+  const [scope, setScope] = useState(canEdit ? "workspace_pool" : "personal");
   const [label, setLabel] = useState("");
   const [oauthAccessToken, setOauthAccessToken] = useState("");
   const [oauthRefreshToken, setOauthRefreshToken] = useState("");
@@ -140,6 +141,7 @@ export default function AddPoolAccountDialog({
     const found =
       oauthProviderMetaFor(initialProvider) || OAUTH_SUBSCRIPTION_PROVIDERS[0];
     setProviderId(found.id);
+    setScope(canEdit ? "workspace_pool" : "personal");
     setErrorMsg("");
     setOauthSession(null);
     setCallbackUrlInput("");
@@ -149,7 +151,7 @@ export default function AddPoolAccountDialog({
     setCustomTokenUrl("");
     setShowCliConnect(false);
     setShowClientConfig(false);
-  }, [open, initialProvider]);
+  }, [open, initialProvider, canEdit]);
 
   const prefilledClientKeyRef = useRef("");
   useEffect(() => {
@@ -448,17 +450,24 @@ export default function AddPoolAccountDialog({
               }}
             >
               {SCOPE_CARDS.map((card) => {
+                const cardDisabled = card.id === "workspace_pool" && !canEdit;
                 const selected = scope === card.id;
                 return (
                   <Box
                     key={card.id}
                     role="button"
-                    tabIndex={0}
+                    tabIndex={cardDisabled ? -1 : 0}
                     data-testid={`pool-scope-option-${card.id}`}
                     aria-pressed={selected}
-                    onClick={() => setScope(card.id)}
+                    aria-disabled={cardDisabled || undefined}
+                    onClick={() => {
+                      if (!cardDisabled) setScope(card.id);
+                    }}
                     onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") {
+                      if (
+                        !cardDisabled &&
+                        (e.key === "Enter" || e.key === " ")
+                      ) {
                         e.preventDefault();
                         setScope(card.id);
                       }
@@ -466,7 +475,8 @@ export default function AddPoolAccountDialog({
                     sx={{
                       p: 1.25,
                       borderRadius: "8px",
-                      cursor: "pointer",
+                      cursor: cardDisabled ? "not-allowed" : "pointer",
+                      opacity: cardDisabled ? 0.55 : 1,
                       border: "1px solid",
                       borderColor: selected ? "primary.main" : "divider",
                       bgcolor: selected
@@ -912,12 +922,22 @@ export default function AddPoolAccountDialog({
                     </Stack>
                   )}
 
-                  <Stack direction="row" justifyContent="flex-end">
+                  <Stack
+                    direction="row"
+                    alignItems="center"
+                    justifyContent={canEdit ? "flex-end" : "space-between"}
+                    spacing={1}
+                  >
+                    {!canEdit && (
+                      <Typography variant="s3" color="text.secondary">
+                        Only organization admins can save workspace OAuth client apps.
+                      </Typography>
+                    )}
                     <Button
                       size="small"
                       variant="outlined"
                       onClick={handleSaveClientConfig}
-                      disabled={busy || !oauthClientId.trim()}
+                      disabled={!canEdit || busy || !oauthClientId.trim()}
                       data-testid="save-oauth-client-config-btn"
                     >
                       Save Custom OAuth Client
@@ -942,6 +962,7 @@ export default function AddPoolAccountDialog({
 AddPoolAccountDialog.propTypes = {
   open: PropTypes.bool.isRequired,
   onClose: PropTypes.func.isRequired,
+  canEdit: PropTypes.bool,
   oauthClientConfigs: PropTypes.array,
   initialProvider: PropTypes.string,
   defaultStrategy: PropTypes.string,

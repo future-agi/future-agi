@@ -6,13 +6,15 @@ import { ThemeProvider, createTheme } from "@mui/material/styles";
 
 import AddPoolAccountDialog from "../AddPoolAccountDialog";
 
-const { mockPost } = vi.hoisted(() => ({
+const { mockPost, mockPut } = vi.hoisted(() => ({
   mockPost: vi.fn(),
+  mockPut: vi.fn(),
 }));
 
 vi.mock("src/utils/axios", () => ({
   default: {
     post: mockPost,
+    put: mockPut,
     get: vi.fn(),
   },
 }));
@@ -36,6 +38,8 @@ describe("AddPoolAccountDialog (Vorflux OAuth-Only 2-Step Modal)", () => {
   beforeEach(() => {
     mockPost.mockReset();
     mockPost.mockResolvedValue({ data: { id: "pool_1" } });
+    mockPut.mockReset();
+    mockPut.mockResolvedValue({ data: { provider: "anthropic-oauth" } });
   });
 
   it("renders minimal 2-step OAuth sign-in with ZERO API key tab or input", () => {
@@ -99,7 +103,7 @@ describe("AddPoolAccountDialog (Vorflux OAuth-Only 2-Step Modal)", () => {
     fireEvent.click(screen.getByTestId("save-oauth-client-config-btn"));
 
     await waitFor(() => {
-      expect(mockPost).toHaveBeenCalledWith(
+      expect(mockPut).toHaveBeenCalledWith(
         "/agentcc/account-pools/oauth/client-config",
         expect.objectContaining({
           provider: "anthropic-oauth",
@@ -227,5 +231,34 @@ describe("AddPoolAccountDialog (Vorflux OAuth-Only 2-Step Modal)", () => {
         value: origLocation,
       });
     }
+  });
+
+  it("defaults to personal scope and locks Team Shared Pool and OAuth client save when canEdit=false", async () => {
+    renderDialog({ initialProvider: "codex", canEdit: false });
+
+    const personalCard = screen.getByTestId("pool-scope-option-personal");
+    const teamCard = screen.getByTestId("pool-scope-option-workspace_pool");
+    expect(personalCard).toHaveAttribute("aria-pressed", "true");
+    expect(teamCard).toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(teamCard);
+    expect(personalCard).toHaveAttribute("aria-pressed", "true");
+
+    fireEvent.click(screen.getByTestId("pool-start-oauth-btn"));
+    await waitFor(() => {
+      expect(mockPost).toHaveBeenCalledWith(
+        "/agentcc/account-pools/oauth/start",
+        expect.objectContaining({
+          provider: "openai-codex",
+          scope: "personal",
+        }),
+        expect.any(Object),
+      );
+    });
+
+    fireEvent.click(screen.getByTestId("toggle-oauth-client-config-btn"));
+    fireEvent.change(screen.getByTestId("pool-oauth-client-id-input"), {
+      target: { value: "cid-member-should-not-save" },
+    });
+    expect(screen.getByTestId("save-oauth-client-config-btn")).toBeDisabled();
   });
 });

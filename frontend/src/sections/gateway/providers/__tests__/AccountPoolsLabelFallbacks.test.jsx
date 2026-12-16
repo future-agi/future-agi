@@ -89,6 +89,7 @@ describe("Connected Accounts label fallbacks", () => {
 
     expect(screen.getAllByText("Personal subscription").length > 0).toBeTruthy();
     expect(screen.getByText("Team Codex")).toBeTruthy();
+    expect(screen.getByText("Alice Doe")).toBeTruthy();
     expect(screen.getByText("alice@example.test")).toBeTruthy();
     expect(container.textContent).not.toContain("pool_raw_9f8e7d6c");
     expect(container.textContent).not.toContain("pool_named_1a2b");

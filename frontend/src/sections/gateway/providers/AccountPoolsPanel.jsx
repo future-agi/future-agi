@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useContext, useMemo, useState } from "react";
 import PropTypes from "prop-types";
 import { useQueryClient } from "@tanstack/react-query";
 import Alert from "@mui/material/Alert";
@@ -27,6 +27,7 @@ import useMediaQuery from "@mui/material/useMediaQuery";
 import { useTheme } from "@mui/material/styles";
 import { enqueueSnackbar } from "notistack";
 
+import { AuthContext } from "src/auth/context/jwt/auth-context";
 import { ClosableDialog, ConfirmDialog } from "src/components/custom-dialog";
 import Iconify from "src/components/iconify";
 import { gatewayEndpoint, gatewayPublishedPort } from "../utils/gatewayEndpoint";
@@ -48,11 +49,14 @@ import {
   useAccountPoolModels,
   useAccountPools,
   useDeletePoolAccount,
-  useRefreshPoolModels,
   useRefreshPoolOAuth,
   useUpdatePoolAccount,
   useUpdatePoolPolicy,
 } from "./hooks/useAccountPools";
+
+// Backend routes GET /agentcc/account-pools/models and POST /agentcc/account-pools/models/refresh
+// are not yet installed on dev (the GET path falls into account-pools/<account_id> -> 405).
+const POOL_MODELS_ROUTES_AVAILABLE = false;
 
 const BALANCING_OPTIONS = [
   { id: "cache_sticky_balanced", label: "Cache-Sticky Round Robin" },
@@ -296,14 +300,27 @@ export default function AccountPoolsPanel({
     }
   };
 
+  const authContext = useContext(AuthContext);
+  const currentUserId = authContext?.user?.id != null ? String(authContext.user.id) : "";
   const { policy: sharingPolicy, setCodexSharing } = useAccountPoolPolicy();
   const poolsQuery = useAccountPools();
-  const modelsQuery = useAccountPoolModels();
+  const modelsQuery = useAccountPoolModels({
+    enabled: POOL_MODELS_ROUTES_AVAILABLE,
+  });
   const updateAccount = useUpdatePoolAccount();
   const deleteAccount = useDeletePoolAccount();
   const updatePolicy = useUpdatePoolPolicy();
-  const refreshModels = useRefreshPoolModels();
   const refreshOAuth = useRefreshPoolOAuth();
+
+  const canMutateAccount = (account) => {
+    const isWorkspace =
+      account?.scope === "workspace_pool" || account?.scope === "workspace";
+    const isOwner =
+      !currentUserId ||
+      !account?.owner_user_id ||
+      String(account.owner_user_id) === currentUserId;
+    return isWorkspace ? canEdit : isOwner;
+  };
 
   const payload = poolsQuery.data;
   const accounts = useMemo(
@@ -484,52 +501,6 @@ export default function AccountPoolsPanel({
   const handlePolicyPatch = (patch, msg) =>
     run("policy", () => updatePolicy.mutateAsync(patch), msg);
 
-  const handleRefreshModels = () =>
-    run(
-      "refresh-models",
-      async () => {
-        const res = await refreshModels.mutateAsync();
-        const liveSynced = res?.live_synced ?? 0;
-        const liveFailed = res?.live_failed ?? 0;
-        const staticCount = res?.static_fallback_count ?? 0;
-        const modelCount = res?.live_model_count || res?.model_count || 0;
-        const firstErr = res?.errors?.[0]?.error;
-
-        if (liveSynced > 0 && liveFailed > 0) {
-          enqueueSnackbar(
-            `Synced ${modelCount} live models from ${liveSynced} ${liveSynced === 1 ? "account" : "accounts"}; ${liveFailed} failed${firstErr ? ` (${firstErr})` : ""}`,
-            { variant: "warning" },
-          );
-        } else if (liveSynced > 0) {
-          enqueueSnackbar(
-            `Synced ${modelCount} live models from ${liveSynced} connected OAuth ${liveSynced === 1 ? "account" : "accounts"}`,
-            { variant: "success" },
-          );
-        } else if (liveFailed > 0) {
-          enqueueSnackbar(
-            `Model sync failed for ${liveFailed} ${liveFailed === 1 ? "account" : "accounts"}${firstErr ? `: ${firstErr}` : ""}`,
-            { variant: "error" },
-          );
-        } else if (staticCount > 0) {
-          enqueueSnackbar(
-            `Using verified static model list (${staticCount} models; connected OAuth provider does not expose a live /models endpoint)`,
-            { variant: "info" },
-          );
-        } else if (modelCount > 0) {
-          enqueueSnackbar(
-            `Synced ${modelCount} models from connected OAuth subscriptions`,
-            { variant: "success" },
-          );
-        } else {
-          enqueueSnackbar(
-            "No active OAuth subscriptions to sync models from",
-            { variant: "info" },
-          );
-        }
-      },
-      null,
-    );
-
   return (
     <Stack spacing={3} data-testid="account-pools-panel">
       {!hideHeader && (
@@ -622,18 +593,7 @@ export default function AccountPoolsPanel({
               </Select>
             </Stack>
 
-            <Button
-              size="small"
-              variant="outlined"
-              disabled={isBusy("refresh-models") || refreshModels.isPending}
-              onClick={handleRefreshModels}
-              startIcon={<Iconify icon="solar:refresh-linear" width={15} />}
-              data-testid="refresh-pool-models-btn"
-            >
-              {refreshModels.isPending
-                ? "Syncing Models..."
-                : "Refresh Models"}
-            </Button>
+
 
             <FormControlLabel
               sx={{ m: 0 }}
@@ -825,7 +785,6 @@ export default function AccountPoolsPanel({
                   <Button
                     size="small"
                     variant="outlined"
-                    disabled={!canEdit}
                     onClick={() => openConnectModal(group.id)}
                     data-testid={`pool-group-add-${group.id}`}
                   >
@@ -840,7 +799,9 @@ export default function AccountPoolsPanel({
                         key={account.id}
                         mobile
                         account={account}
-                        busy={isBusy(account.id) || !canEdit}
+                        busy={isBusy(account.id)}
+                        canMutate={canMutateAccount(account)}
+                        canToggleScope={canEdit}
                         onToggleScope={handleToggleScope}
                         onTogglePause={handleTogglePause}
                         onRemove={handleRemove}
@@ -868,7 +829,9 @@ export default function AccountPoolsPanel({
                           <AccountPoolRow
                             key={account.id}
                             account={account}
-                            busy={isBusy(account.id) || !canEdit}
+                            busy={isBusy(account.id)}
+                            canMutate={canMutateAccount(account)}
+                            canToggleScope={canEdit}
                             onToggleScope={handleToggleScope}
                             onTogglePause={handleTogglePause}
                             onRemove={handleRemove}
@@ -983,7 +946,6 @@ export default function AccountPoolsPanel({
                   variant="contained"
                   color="primary"
                   fullWidth
-                  disabled={!canEdit}
                   onClick={() => openConnectModal(prov.id)}
                   data-testid={`featured-oauth-btn-${prov.id}`}
                 >
@@ -1071,7 +1033,6 @@ export default function AccountPoolsPanel({
                   <Button
                     size="small"
                     variant="outlined"
-                    disabled={!canEdit}
                     onClick={() => openConnectModal(prov.id)}
                     data-testid={`more-oauth-btn-${prov.id}`}
                     sx={{ flexShrink: 0 }}
@@ -1091,6 +1052,7 @@ export default function AccountPoolsPanel({
           setAddOpen(false);
           setSelectedProvider(null);
         }}
+        canEdit={canEdit}
         oauthClientConfigs={oauthClientConfigs}
         initialProvider={selectedProvider}
         defaultStrategy={strategy}

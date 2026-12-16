@@ -20,6 +20,7 @@ import { faTestTheme } from "../__tests__/faTheme";
 const api = vi.hoisted(() => ({
   get: vi.fn(),
   post: vi.fn(),
+  put: vi.fn(),
   patch: vi.fn(),
   delete: vi.fn(),
 }));
@@ -116,6 +117,12 @@ function mockApis() {
     }),
   );
   api.patch.mockResolvedValue({ data: {} });
+  api.put.mockResolvedValue({
+    data: {
+      strategy: "least_utilized",
+      fallback_to_byok: false,
+    },
+  });
   api.delete.mockResolvedValue({ data: {} });
   api.post.mockResolvedValue({
     data: {
@@ -237,15 +244,18 @@ describe("AccountPoolsPanel & ConnectedAccountsPage (Vorflux OAuth-Only)", () =>
     expect(screen.queryByText(/Add API Key/i)).toBeNull();
   });
 
-  it("updates balancing selector, toggles BYOK fallback, refreshes models, and toggles scope", async () => {
+  it("updates balancing selector, toggles BYOK fallback via PUT, hides Refresh Models until backend lands, and toggles scope", async () => {
     setupPanel();
     await screen.findByText("Claude Max #1");
+
+    // Refresh Models stays hidden while /agentcc/account-pools/models* routes are not on dev
+    expect(screen.queryByTestId("refresh-pool-models-btn")).toBeNull();
 
     // Toggle BYOK / Credits fallback switch
     const fallbackToggle = screen.getByTestId("byok-fallback-toggle");
     expect(fallbackToggle).toBeChecked();
     await userEvent.click(fallbackToggle);
-    expect(api.post).toHaveBeenCalledWith(
+    expect(api.put).toHaveBeenCalledWith(
       "/agentcc/account-pools/policy",
       { fallback_to_byok: false },
       expect.anything(),
@@ -257,17 +267,9 @@ describe("AccountPoolsPanel & ConnectedAccountsPage (Vorflux OAuth-Only)", () =>
     });
     await userEvent.click(strategySelect);
     await userEvent.click(await screen.findByText("Least Loaded"));
-    expect(api.post).toHaveBeenCalledWith(
+    expect(api.put).toHaveBeenCalledWith(
       "/agentcc/account-pools/policy",
       { strategy: "least_utilized" },
-      expect.anything(),
-    );
-
-    // Refresh Models
-    await userEvent.click(screen.getByTestId("refresh-pool-models-btn"));
-    expect(api.post).toHaveBeenCalledWith(
-      "/agentcc/account-pools/models/refresh",
-      {},
       expect.anything(),
     );
 
@@ -389,6 +391,38 @@ describe("AccountPoolsPanel & ConnectedAccountsPage (Vorflux OAuth-Only)", () =>
     expect(api.patch).toHaveBeenCalledWith(
       "/agentcc/account-pools/p1",
       { paused: false },
+      expect.anything(),
+    );
+  });
+
+  it("permits personal connect & self-management when canEdit is false while locking workspace-pool controls", async () => {
+    mockApis();
+    render(
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <ThemeProvider theme={faTestTheme("light")}>
+          <AccountPoolsPanel canEdit={false} />
+        </ThemeProvider>
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("Claude Max #1")).toBeInTheDocument();
+    expect(screen.getByTestId("byok-fallback-toggle")).toBeDisabled();
+    expect(screen.getByTestId("pool-pause-toggle-a1")).toBeDisabled();
+    expect(screen.getByTestId("pool-limits-btn-a1")).toBeDisabled();
+    expect(screen.getByTestId("pool-remove-btn-a1")).toBeDisabled();
+
+    // Personal account a3 can be managed cleanly by its owner
+    expect(screen.getByTestId("pool-pause-toggle-a3")).not.toBeDisabled();
+    expect(screen.getByTestId("pool-limits-btn-a3")).not.toBeDisabled();
+    expect(screen.getByTestId("pool-remove-btn-a3")).not.toBeDisabled();
+    expect(screen.getByTestId("featured-oauth-btn-google")).not.toBeDisabled();
+
+    await userEvent.click(screen.getByTestId("pool-pause-toggle-a3"));
+    expect(api.patch).toHaveBeenCalledWith(
+      "/agentcc/account-pools/a3",
+      { paused: true },
       expect.anything(),
     );
   });
