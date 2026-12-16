@@ -7,6 +7,7 @@ import re
 import threading
 import uuid
 from contextlib import ExitStack
+from datetime import timedelta
 from functools import partial
 from io import BytesIO
 from types import SimpleNamespace
@@ -16,6 +17,7 @@ import pytest
 import urllib3
 from django.db import connection
 from django.test import override_settings
+from django.utils import timezone
 from rest_framework.test import APIClient
 
 from accounts.models.workspace import Workspace
@@ -41,6 +43,7 @@ from simulate.serializers.harness_job import (
 from simulate.services import harness_agent_versions as service
 from simulate.services.harness_agent_versions import (
     CreationCheck,
+    CredentialSet,
     SubmittedCredentials,
     agent_version_secret_ref,
     align_repo_agent_type,
@@ -51,7 +54,11 @@ from simulate.services.harness_agent_versions import (
 from simulate.services.harness_credential_probes import LIVEKIT_URL_REFUSED_MESSAGE
 from simulate.services.harness_credentials import AGENT_VERSION_FILE_KEY
 from simulate.services.harness_held_builds import HOLD_STAGE
-from simulate.services.harness_provider import _environment_agent_maker, serialize_job
+from simulate.services.harness_provider import (
+    _environment_agent_maker,
+    _unstored_agent_refusal,
+    serialize_job,
+)
 from simulate.services.harness_versioning import run_warnings
 from simulate.services.hosted_harness import (
     HostedHarnessError,
@@ -64,6 +71,10 @@ from simulate.services.hosted_harness_gateway import PlatformSecretResolver
 from simulate.tests.test_harness_amend_archive import NAMES, _key
 from simulate.tests.test_harness_connected_versions import _connect
 from simulate.tests.test_harness_provider import _v1_payload
+from tfc.middleware.workspace_context import (
+    clear_workspace_context,
+    set_workspace_context,
+)
 from tfc.telemetry.middleware import _mask_sensitive
 
 pytestmark = pytest.mark.django_db
@@ -738,8 +749,8 @@ class TestRequestedAgent:
         self, client, user, workspace, gates
     ):
         older, theirs = self._older(user, workspace)
-        # Saved before versions carried a workspace: the request's own filter
-        # never sees it, yet the agent has a version.
+        # Saved before versions carried a workspace; the agent still has a version.
+        # The case where another workspace is current is pinned below.
         AgentVersion.no_workspace_objects.filter(id=theirs.id).update(workspace=None)
         body = _vapi()
         body["metadata"] = {"agent_definition_id": str(older.id)}
@@ -767,6 +778,73 @@ class TestRequestedAgent:
         assert PlatformSecretResolver().resolve(job) == {"VAPI_API_KEY": "val-vapi-1"}
         kept = ProviderCredentials.objects.get(agent_version=theirs)
         assert kept.get_api_key() == "val-vapi-old"
+
+    @pytest.mark.parametrize("saved", ["no_workspace", "own_workspace"])
+    def test_an_agent_never_connected_is_built_beside_whatever_workspace_is_current(
+        self, user, workspace, gates, saved
+    ):
+        older, theirs = self._older(user, workspace)
+        if saved == "no_workspace":
+            AgentVersion.no_workspace_objects.filter(id=theirs.id).update(
+                workspace=None
+            )
+        payload = _vapi()
+        payload["metadata"] = {"agent_definition_id": str(older.id)}
+        job = HostedHarnessJob.no_workspace_objects.create(
+            organization=user.organization,
+            workspace=workspace,
+            run_id=uuid.uuid4(),
+            idempotency_key=uuid.uuid4().hex,
+            request_digest="sha256:" + "0" * 64,
+            schema_version="futureagi.harness-job.v1",
+            seed=0,
+            scenario_count=1,
+            artifact_level="full",
+            max_artifact_bytes=1024,
+            deadline_at=timezone.now() + timedelta(hours=1),
+            payload=payload,
+            state=HostedHarnessJob.State.QUEUED,
+        )
+        # The bind can run where another workspace is current (a worker, a
+        # request for another workspace): the older agent still has a version.
+        elsewhere = Workspace.objects.create(
+            name="Elsewhere", organization=user.organization, created_by=user
+        )
+        set_workspace_context(workspace=elsewhere, organization=user.organization)
+        try:
+            version = ensure_environment_agent(
+                job,
+                submitted=SubmittedCredentials(
+                    secret_set=CredentialSet(env={"VAPI_API_KEY": "val-vapi-1"}),
+                    provider_secrets={},
+                ),
+                check=CreationCheck(
+                    report={"ok": True}, required_variable_names=["VAPI_API_KEY"]
+                ),
+            )
+        finally:
+            clear_workspace_context()
+
+        assert version.agent_definition_id != older.id
+
+    @pytest.mark.parametrize("build", [_phone, _livekit])
+    def test_an_unstored_agent_is_refused_whatever_workspace_is_current(
+        self, user, workspace, build
+    ):
+        older, _ = self._older(user, workspace)
+        payload = build()
+        payload["metadata"] = {"agent_definition_id": str(older.id)}
+        elsewhere = Workspace.objects.create(
+            name="Elsewhere", organization=user.organization, created_by=user
+        )
+        set_workspace_context(workspace=elsewhere, organization=user.organization)
+        try:
+            refusal = _unstored_agent_refusal(user.organization.id, workspace, payload)
+        finally:
+            clear_workspace_context()
+
+        assert refusal is not None
+        assert refusal.code == "version_not_buildable"
 
     @pytest.mark.parametrize("case", ["other_workspace", "not_uuid", "modality"])
     def test_an_agent_that_cannot_be_bound_falls_through(
