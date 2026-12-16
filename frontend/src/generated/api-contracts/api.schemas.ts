@@ -25217,6 +25217,68 @@ export const SDKCICDEvaluationRunsResultApiStatus = {
   completed: "completed",
 } as const;
 
+export type SDKCICDVerdictApiStatus =
+  (typeof SDKCICDVerdictApiStatus)[keyof typeof SDKCICDVerdictApiStatus];
+
+export const SDKCICDVerdictApiStatus = {
+  pass: "pass",
+  fail: "fail",
+  neutral: "neutral",
+} as const;
+
+export type SDKCICDVerdictCheckApiMetric =
+  (typeof SDKCICDVerdictCheckApiMetric)[keyof typeof SDKCICDVerdictCheckApiMetric];
+
+export const SDKCICDVerdictCheckApiMetric = {
+  pass_rate: "pass_rate",
+  average_score: "average_score",
+} as const;
+
+export interface SDKCICDVerdictCheckApi {
+  /** @minLength 1 */
+  eval_template: string;
+  metric: SDKCICDVerdictCheckApiMetric;
+  value: number;
+  min_value: number;
+  completed_count: number;
+  usable_count: number;
+  failed_count: number;
+  baseline_value: number;
+  delta: number;
+  max_regression: number;
+  passed: boolean;
+  reasons: string[];
+}
+
+export interface SDKCICDBaselineDiffChoiceApi {
+  value: number;
+  baseline_value: number;
+  delta: number;
+}
+
+export type SDKCICDBaselineDiffApiChoices = {
+  [key: string]: SDKCICDBaselineDiffChoiceApi;
+};
+
+export interface SDKCICDBaselineDiffApi {
+  /** @minLength 1 */
+  eval_template: string;
+  value?: number;
+  baseline_value?: number;
+  delta?: number;
+  choices?: SDKCICDBaselineDiffApiChoices;
+}
+
+export interface SDKCICDVerdictApi {
+  status: SDKCICDVerdictApiStatus;
+  passed: boolean;
+  checks: SDKCICDVerdictCheckApi[];
+  /** @minLength 1 */
+  baseline_version: string;
+  baseline_found: boolean;
+  baseline_diff: SDKCICDBaselineDiffApi[];
+}
+
 export type SDKCICDEvaluationRunSummaryApiResultsSummary = {
   [key: string]: string;
 };
@@ -25228,6 +25290,7 @@ export interface SDKCICDEvaluationRunSummaryApi {
   /** @minLength 1 */
   version: string;
   results_summary: SDKCICDEvaluationRunSummaryApiResultsSummary;
+  verdict?: SDKCICDVerdictApi;
 }
 
 export interface SDKCICDEvaluationRunsResultApi {
@@ -25254,12 +25317,29 @@ export interface CICDEvaluationItemApi {
   config?: CICDEvaluationItemApiConfig;
 }
 
+export interface CICDThresholdApi {
+  /** @minLength 1 */
+  eval_template: string;
+  /**
+   * @minimum 0
+   * @maximum 100
+   */
+  min_pass_rate?: number;
+  /** @minimum 0 */
+  min_average_score?: number;
+  /** @minimum 0 */
+  max_regression?: number;
+}
+
 export interface CICDJobApi {
   /** @minLength 1 */
   project_name: string;
   /** @minLength 1 */
   version: string;
   eval_data: CICDEvaluationItemApi[];
+  thresholds?: CICDThresholdApi[];
+  /** @minLength 1 */
+  baseline_version?: string;
 }
 
 export interface SDKCICDEvaluationRunAcceptedApi {
@@ -27018,7 +27098,7 @@ export interface AgentVersionCreateRequestApi {
    */
   agent_name?: string;
   agent_type?: AgentVersionCreateRequestApiAgentType;
-  description?: string | null;
+  description?: string;
   provider?: string | null;
   api_key?: string | null;
   assistant_id?: string | null;
@@ -71114,11 +71194,13 @@ export type Saml2AuthAcsCreateBodyTwo = {
 export type Saml2AuthAuthCallbackListParams = {
   code?: string;
   state?: string;
+  error?: string;
 };
 
 export type Saml2AuthAuthReadParams = {
   code?: string;
   state?: string;
+  error?: string;
 };
 
 export type Saml2AuthCompleteListParams = {
