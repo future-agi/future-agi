@@ -396,6 +396,16 @@ def test_coding_agent_asks_its_traces_whether_the_tests_ran(
     run = InstantEvalRun.objects.get(eval_task=task)
     assert (run.unit, run.row_type, run.label) == ("traces", "traces", "Past 7D")
     assert run.answers_synced is True
+    # The week's spanned traces, handed over by id: only rows this seed wrote.
+    spanned = {
+        str(row["trace_id"])
+        for row in clickhouse.live("spans")
+        if str(row["project_id"]) == coding and not row["parent_span_id"]
+    }
+    ids = task.filters["instant_ids"]
+    assert ids and set(ids) <= spanned and run.population == len(ids)
+    stored = InstantEvalRow.objects.filter(task_id=task.id)
+    assert set(stored.values_list("row_id", flat=True)) <= set(ids)
 
     facts = _facts(coding)
     untested = next(

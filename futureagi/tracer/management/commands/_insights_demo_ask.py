@@ -8,7 +8,8 @@ first version, an eval config that reads the whole session (or the whole
 trace), and a historical eval task with its run record, as the Start view
 creates them. The rows come from the app's own sampler
 (``instant_eval_rows.extend_run``: a hash-ordered sample of the view over the
-last 7 days, or of a topic's units, and its facets).
+last 7 days, or of the spanned rows of those days handed over by id, and its
+facets).
 
 The answers are not asked of a model. Each is derived from the sampled unit's
 own reading, so Ask, Topics and the transcripts agree:
@@ -457,20 +458,24 @@ def _scope(
     plan: Plan, question: Question, timeline: seed.Timeline
 ) -> tuple[list[str] | None, dict | None]:
     """``(ids, topic)``: a topic question reads that topic's spanned units of
-    the last 7 days, by id, as a topic run does; a question about the view
-    reads the window (``(None, None)``)."""
-    if not question.topic:
-        if question.unit == TRACES and not plan.traces:
-            return [], None
+    the last 7 days, by id, as a topic run does. A question about traces
+    reads the spanned traces of those days by id too: the trace list can
+    still hold an earlier seed's traces while their removal settles, and
+    every row a seeded run reads must be one this seed wrote. A question
+    about sessions reads the window (``(None, None)``)."""
+    if not question.topic and question.unit == SESSIONS:
         return None, None
     since = timeline.end - WINDOW
     ids = sorted(
         unit.entry["unit_id"]
         for unit in plan.units
-        if unit.entry["topic"] == question.topic and unit.entry["time"] >= since
+        if (not question.topic or unit.entry["topic"] == question.topic)
+        and unit.entry["time"] >= since
     )
     if not ids:
         return [], None
+    if not question.topic:
+        return ids, None
     return ids, topic_ref(plan.project.id, plan.spec, question.topic)
 
 
