@@ -488,6 +488,38 @@ def _by_round_points(points: list[_AttemptPoint]) -> list[dict[str, Any]]:
     return rows
 
 
+def catalog_metadata_for_target(target: UiTarget) -> dict[str, Any]:
+    """Read-only license and backed-count metadata for a resolved RL UI target.
+
+    Reads ``RlCatalogEntry`` / pinned manifest without recomputing task counts or writing DB rows.
+    """
+    from simulate.services import rl_catalog_seed
+
+    suite_digest = getattr(target.suite_release, "digest", None) or None
+    candidate_name = (
+        getattr(target.suite_release, "name", None)
+        or target.env_name
+        or None
+    )
+    meta = rl_catalog_seed.lookup_catalog_metadata(
+        name=candidate_name,
+        suite_digest=suite_digest,
+    )
+    if meta is not None:
+        return meta
+    return {
+        "license_spdx": None,
+        "license_label": None,
+        "commercial_use": None,
+        "backed_task_count": None,
+        "upstream_total_tasks": None,
+        "evaluation_only": None,
+        "domain": None,
+        "module": None,
+        "attribution": None,
+    }
+
+
 def lock_ref(lock: HarnessLockedVersion | None) -> dict[str, Any] | None:
     """What a screen shows to name one lock: its id, label and the dates it was active."""
     if lock is None:

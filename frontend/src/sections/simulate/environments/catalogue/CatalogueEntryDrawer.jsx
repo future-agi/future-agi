@@ -16,6 +16,7 @@ import ReadyEnvironmentPanel from "../buildDrawer/starts/ReadyEnvironmentPanel";
 import { StartCard } from "../buildDrawer/starts/startBits";
 import { worldItem } from "../buildDrawer/starts/startItems";
 import InterestAction from "./InterestAction";
+import LicenseBadge, { formatBackedTaskCount } from "./LicenseBadge";
 import SupportTag from "./SupportTag";
 import { formatCardMetaLine, formatSplitLabel } from "./catalogueParams";
 
@@ -59,7 +60,13 @@ DetailRow.propTypes = {
 
 const formatTasksAndSplits = (entry) => {
   const parts = [];
-  if (typeof entry.tasks_count === "number") {
+  const backedSummary = formatBackedTaskCount(
+    entry.backed_task_count,
+    entry.upstream_total_tasks,
+  );
+  if (backedSummary) {
+    parts.push(backedSummary);
+  } else if (typeof entry.tasks_count === "number") {
     parts.push(
       `${entry.tasks_count} ${entry.tasks_count === 1 ? "task" : "tasks"}`,
     );
@@ -161,6 +168,13 @@ export default function CatalogueEntryDrawer({
                   status={entry.support_status}
                   label={entry.support_label}
                 />
+                {entry.license_spdx && (
+                  <LicenseBadge
+                    spdx={entry.license_spdx}
+                    commercialUse={Boolean(entry.commercial_use)}
+                    attribution={entry.attribution}
+                  />
+                )}
               </Stack>
               {subtitle && (
                 <Typography
@@ -246,6 +260,15 @@ export default function CatalogueEntryDrawer({
                     </Stack>
                   </DetailRow>
                   <DetailRow label="Support">{entry.support_label}</DetailRow>
+                  {entry.license_spdx && (
+                    <DetailRow label="License">
+                      <LicenseBadge
+                        spdx={entry.license_spdx}
+                        commercialUse={Boolean(entry.commercial_use)}
+                        attribution={entry.attribution}
+                      />
+                    </DetailRow>
+                  )}
                   {entry.rl_access_label && (
                     <DetailRow label="RL access">
                       {entry.rl_access_label}

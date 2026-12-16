@@ -481,6 +481,8 @@ def _serialize_release_entry(
     manifest: dict[str, Any],
     usage_by_digest: dict[str, int],
     interest_by_key: dict[str, tuple[int, bool]],
+    catalog_by_name: dict[str, dict[str, Any]] | None = None,
+    catalog_by_suite_digest: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     raw_name = str(release["name"])
     normalized = _normalize_name(raw_name)
@@ -600,6 +602,35 @@ def _serialize_release_entry(
             summary = f"Locked public benchmark · scored by {grader_label}"
     description = str(catalogue.get("description") or summary)
 
+    from simulate.services import rl_catalog_seed
+
+    base_suite_digest = (
+        str(base_suite.get("digest") or "") if base_suite is not None else ""
+    )
+    catalog_meta = rl_catalog_seed.lookup_catalog_metadata(
+        name=raw_name,
+        suite_digest=base_suite_digest or None,
+        by_name=catalog_by_name,
+        by_suite_digest=catalog_by_suite_digest,
+    )
+    if catalog_meta is None and benchmark_release:
+        bench_spdx = str(benchmark_release.get("license") or "").strip()
+        if bench_spdx:
+            bench_commercial = bench_spdx in rl_catalog_seed.HOSTABLE_CORPUS_LICENSES
+            catalog_meta = {
+                "license_spdx": bench_spdx,
+                "license_label": rl_catalog_seed.license_label_for(
+                    bench_spdx, bench_commercial
+                ),
+                "commercial_use": bench_commercial,
+                "backed_task_count": tasks_count,
+                "upstream_total_tasks": benchmark_release.get("upstream_total_tasks"),
+                "evaluation_only": bool(benchmark_release.get("test_only", False)),
+                "domain": benchmark_release.get("domain") or None,
+                "module": None,
+                "attribution": None,
+            }
+
     return {
         "id": str(release["id"]),
         "entry_key": entry_key,
@@ -635,6 +666,19 @@ def _serialize_release_entry(
         "system": is_system,
         "created_at": created_at.isoformat() if created_at is not None else None,
         "release": release,
+        "license_spdx": catalog_meta["license_spdx"] if catalog_meta else None,
+        "license_label": catalog_meta["license_label"] if catalog_meta else None,
+        "commercial_use": catalog_meta["commercial_use"] if catalog_meta else None,
+        "backed_task_count": (
+            catalog_meta["backed_task_count"] if catalog_meta else None
+        ),
+        "upstream_total_tasks": (
+            catalog_meta["upstream_total_tasks"] if catalog_meta else None
+        ),
+        "evaluation_only": catalog_meta["evaluation_only"] if catalog_meta else None,
+        "domain": catalog_meta["domain"] if catalog_meta else None,
+        "module": catalog_meta["module"] if catalog_meta else None,
+        "attribution": catalog_meta["attribution"] if catalog_meta else None,
     }
 
 
@@ -704,6 +748,9 @@ def _visible_entries(organization, workspace, user) -> list[dict[str, Any]]:
 
     usage_by_digest = _usage_counts_by_digest(organization)
     interest_by_key = _interest_summary_by_key(organization, user)
+    from simulate.services import rl_catalog_seed
+
+    catalog_by_name, catalog_by_suite_digest = rl_catalog_seed.catalog_metadata_index()
 
     entries: list[dict[str, Any]] = []
     for release in releases:
@@ -715,6 +762,8 @@ def _visible_entries(organization, workspace, user) -> list[dict[str, Any]]:
                 manifest=manifest,
                 usage_by_digest=usage_by_digest,
                 interest_by_key=interest_by_key,
+                catalog_by_name=catalog_by_name,
+                catalog_by_suite_digest=catalog_by_suite_digest,
             )
         )
 

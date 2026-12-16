@@ -344,11 +344,12 @@ def _spec_from_catalog_entry(entry: Mapping[str, Any]) -> BenchmarkSpec:
     raw_access_status = str(
         entry.get("access_status") or BenchmarkAccessStatus.AVAILABLE
     )
-    access_status = (
-        BenchmarkAccessStatus.NEEDS_ACCESS
-        if raw_access_status == BenchmarkAccessStatus.NEEDS_ACCESS
-        else BenchmarkAccessStatus.AVAILABLE
-    )
+    if raw_access_status == BenchmarkAccessStatus.NEEDS_ACCESS:
+        access_status = BenchmarkAccessStatus.NEEDS_ACCESS
+    elif raw_access_status == BenchmarkAccessStatus.COMING_SOON:
+        access_status = BenchmarkAccessStatus.COMING_SOON
+    else:
+        access_status = BenchmarkAccessStatus.AVAILABLE
     return BenchmarkSpec(
         id=str(entry["id"]),
         name=str(entry["name"]),
@@ -689,18 +690,64 @@ def get_benchmark_spec(benchmark_id: str, *, organization: Any = None) -> Benchm
     )
 
 
-def _catalog_entry_for_spec(spec: BenchmarkSpec) -> dict[str, Any]:
+def _catalog_entry_for_spec(
+    spec: BenchmarkSpec,
+    *,
+    catalog_by_name: Mapping[str, dict[str, Any]] | None = None,
+    catalog_by_suite_digest: Mapping[str, dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    from simulate.services import rl_catalog_seed
+
     entry = spec.as_catalog_dict()
     entry["source_mode"] = _default_source_mode(spec)
     entry["world_runtime"] = _default_world_runtime(spec)
+    catalog_meta = rl_catalog_seed.lookup_catalog_metadata(
+        name=spec.id,
+        by_name=catalog_by_name,
+        by_suite_digest=catalog_by_suite_digest,
+    )
+    if catalog_meta is not None:
+        entry["license_spdx"] = catalog_meta["license_spdx"]
+        entry["license_label"] = catalog_meta["license_label"]
+        entry["commercial_use"] = catalog_meta["commercial_use"]
+        entry["backed_task_count"] = catalog_meta["backed_task_count"]
+        entry["evaluation_only"] = catalog_meta["evaluation_only"]
+        entry["module"] = catalog_meta["module"]
+        entry["attribution"] = catalog_meta["attribution"]
+    else:
+        spdx = str(spec.license or "").strip()
+        commercial_use = spdx in rl_catalog_seed.HOSTABLE_CORPUS_LICENSES
+        entry["license_spdx"] = spdx or None
+        entry["license_label"] = (
+            rl_catalog_seed.license_label_for(spdx, commercial_use) if spdx else None
+        )
+        entry["commercial_use"] = commercial_use
+        entry["backed_task_count"] = None
+        entry["evaluation_only"] = bool(spec.test_only)
+        entry["module"] = None
+        entry["attribution"] = None
     return entry
 
 
 def list_importable_benchmarks(organization: Any = None) -> list[dict[str, Any]]:
     """List public benchmarks plus private repo benchmarks scoped strictly to ``organization``."""
-    public_entries = [_catalog_entry_for_spec(spec) for spec in _PUBLIC_BENCHMARK_SPECS]
+    from simulate.services import rl_catalog_seed
+
+    by_name, by_suite_digest = rl_catalog_seed.catalog_metadata_index()
+    public_entries = [
+        _catalog_entry_for_spec(
+            spec,
+            catalog_by_name=by_name,
+            catalog_by_suite_digest=by_suite_digest,
+        )
+        for spec in _PUBLIC_BENCHMARK_SPECS
+    ]
     private_entries = [
-        _catalog_entry_for_spec(spec)
+        _catalog_entry_for_spec(
+            spec,
+            catalog_by_name=by_name,
+            catalog_by_suite_digest=by_suite_digest,
+        )
         for spec in _org_private_benchmark_specs(organization)
     ]
     return [*public_entries, *private_entries]
@@ -1111,6 +1158,13 @@ def create_benchmark_import(
             "benchmark_needs_access",
             spec.access_note
             or "Private repository benchmark. Connect repository access before importing.",
+            status_code=403,
+        )
+    if spec.access_status == BenchmarkAccessStatus.COMING_SOON:
+        raise HostedHarnessError(
+            "benchmark_coming_soon",
+            spec.access_note
+            or "This benchmark is coming soon and is not yet available to import.",
             status_code=403,
         )
     if spec.family == "private":

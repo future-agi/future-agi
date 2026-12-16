@@ -1708,6 +1708,416 @@ def _extract_source_scenario_persona(
     return None
 
 
+_DOCUMENT_GRADE_FORBIDDEN_KEYS: frozenset[str] = frozenset(
+    {
+        "reference",
+        "reference_document",
+        "reference_text",
+        "reference_path",
+        "reference_render",
+        "reference_render_path",
+        "reference_png",
+        "secret_path",
+        "secret_paths",
+        "ground_truth",
+        "ground_truth_document",
+        "gt_document",
+        "gt_text",
+    }
+)
+
+_PROOF_TRACE_FORBIDDEN_KEYS: frozenset[str] = frozenset(
+    {
+        "reference_proof",
+        "gold_proof",
+        "reference_solution",
+        "ground_truth_solution",
+        "marking_scheme",
+        "oai_reference_proof",
+        "oai_proof",
+        "gold_solution",
+    }
+)
+
+_DESIGNWORLD_EDITORS: frozenset[str] = frozenset(
+    {"figma", "canva", "photoshop", "powerpoint", "slides", "inkscape"}
+)
+
+_VISUAL_EVIDENCE_WITHHOLD_KEYS: tuple[str, ...] = (
+    "document_grade",
+    "geo_replay",
+    "proof_trace",
+    "aesthetic_verdict",
+)
+
+
+def _strip_forbidden_keys(value: Any, forbidden: frozenset[str]) -> Any:
+    """Recursively remove any mapping key whose lowercase name is in ``forbidden``."""
+    if isinstance(value, Mapping):
+        cleaned: dict[str, Any] = {}
+        for key, item in value.items():
+            key_str = str(key)
+            if key_str.lower() in forbidden:
+                continue
+            cleaned[key_str] = _strip_forbidden_keys(item, forbidden)
+        return cleaned
+    if isinstance(value, list):
+        return [_strip_forbidden_keys(item, forbidden) for item in value]
+    return value
+
+
+def _safe_float(value: Any) -> float | None:
+    if isinstance(value, bool) or value is None:
+        return None
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError):
+        return None
+    if parsed != parsed or parsed in (float("inf"), float("-inf")):
+        return None
+    return parsed
+
+
+def _sanitize_document_grade(raw: Any) -> dict[str, Any] | None:
+    """Sanitize DesignWorld ``document_grade`` payload; never leaks reference text or secret paths."""
+    if not isinstance(raw, Mapping):
+        return None
+    stripped = _strip_forbidden_keys(raw, _DOCUMENT_GRADE_FORBIDDEN_KEYS)
+    if not isinstance(stripped, dict):
+        return None
+
+    raw_elements = stripped.get("elements")
+    elements: list[dict[str, Any]] = []
+    if isinstance(raw_elements, list):
+        for item in raw_elements[:200]:
+            if not isinstance(item, Mapping):
+                continue
+            elem: dict[str, Any] = {
+                "gt_id": str(item.get("gt_id") or ""),
+                "matched_id": (
+                    str(item["matched_id"])
+                    if item.get("matched_id") is not None
+                    else None
+                ),
+                "score": _safe_float(item.get("score")),
+                "content": _safe_float(item.get("content")),
+                "geometry": _safe_float(item.get("geometry")),
+                "style": _safe_float(item.get("style")),
+                "note": str(item.get("note") or ""),
+            }
+            elements.append(elem)
+
+    raw_editor = str(stripped.get("editor") or "").strip().lower()
+    editor = raw_editor if raw_editor in _DESIGNWORLD_EDITORS else (raw_editor or None)
+
+    raw_terms = stripped.get("terms")
+    terms_src = raw_terms if isinstance(raw_terms, Mapping) else stripped
+    structure = _safe_float(stripped.get("structure", terms_src.get("structure")))
+    visual = _safe_float(stripped.get("visual", terms_src.get("visual")))
+    order = _safe_float(stripped.get("order", terms_src.get("order")))
+    background = _safe_float(stripped.get("background", terms_src.get("background")))
+    coverage = _safe_float(stripped.get("coverage", terms_src.get("coverage")))
+    gate = _safe_float(stripped.get("gate"))
+    total = _safe_float(stripped.get("total", stripped.get("score")))
+
+    out: dict[str, Any] = {
+        "editor": editor,
+        "total": total,
+        "structure": structure,
+        "visual": visual,
+        "order": order,
+        "background": background,
+        "coverage": coverage,
+        "gate": gate,
+        "reward_version": str(stripped.get("reward_version") or "v1"),
+        "elements": elements,
+    }
+    if stripped.get("effective_version"):
+        out["effective_version"] = str(stripped["effective_version"])
+    if stripped.get("mode"):
+        out["mode"] = str(stripped["mode"])
+    for count_key in ("n_gt", "n_submitted", "n_matched"):
+        if count_key in stripped and not isinstance(stripped[count_key], bool):
+            out[count_key] = _safe_int(stripped[count_key], 0, min_value=0)
+    if isinstance(stripped.get("unmatched"), list):
+        out["unmatched"] = [str(u) for u in stripped["unmatched"][:200]]
+    out["terms"] = {
+        "structure": structure,
+        "visual": visual,
+        "order": order,
+        "background": background,
+        "coverage": coverage,
+    }
+    return out
+
+
+def _sanitize_geo_replay(raw: Any) -> dict[str, Any] | None:
+    """Sanitize GeoGuesser ``geo_replay`` payload with terminal-only truth and mandatory attribution."""
+    if not isinstance(raw, Mapping):
+        return None
+
+    raw_minimap = raw.get("minimap")
+    minimap: dict[str, Any] | None = None
+    if isinstance(raw_minimap, Mapping):
+        mm_key = raw_minimap.get("object_key")
+        mm_url = _resolve_media_url(
+            str(raw_minimap.get("url") or raw_minimap.get("render_url") or ""),
+            mm_key if isinstance(mm_key, str) else None,
+        )
+        minimap = {}
+        if mm_url:
+            minimap["url"] = mm_url
+        if raw_minimap.get("width") is not None:
+            minimap["width"] = _safe_int(raw_minimap.get("width"), 0, min_value=0)
+        if raw_minimap.get("height") is not None:
+            minimap["height"] = _safe_int(raw_minimap.get("height"), 0, min_value=0)
+        if isinstance(raw_minimap.get("mime_type"), str):
+            minimap["mime_type"] = raw_minimap["mime_type"]
+        if isinstance(raw_minimap.get("sha256"), str):
+            minimap["sha256"] = raw_minimap["sha256"]
+        if isinstance(raw_minimap.get("reveal_truth"), bool):
+            minimap["reveal_truth"] = raw_minimap["reveal_truth"]
+        if (
+            isinstance(raw_minimap.get("png_base64"), str)
+            and raw_minimap["png_base64"].strip()
+        ):
+            minimap["png_base64"] = raw_minimap["png_base64"].strip()
+    elif isinstance(raw.get("minimap_url"), str) or isinstance(
+        raw.get("minimap_object_key"), str
+    ):
+        mm_key = raw.get("minimap_object_key")
+        mm_url = _resolve_media_url(
+            str(raw.get("minimap_url") or ""),
+            mm_key if isinstance(mm_key, str) else None,
+        )
+        if mm_url:
+            minimap = {"url": mm_url}
+
+    reveal_truth = True
+    if raw.get("is_terminal") is False or raw.get("reveal_truth") is False:
+        reveal_truth = False
+    if isinstance(raw_minimap, Mapping) and raw_minimap.get("reveal_truth") is False:
+        reveal_truth = False
+
+    pins: list[dict[str, Any]] = []
+    if isinstance(raw.get("pins"), list):
+        for pin in raw["pins"][:100]:
+            if not isinstance(pin, Mapping):
+                continue
+            lat = _safe_float(pin.get("lat"))
+            lon = _safe_float(pin.get("lon"))
+            if lat is None or lon is None:
+                continue
+            pin_out: dict[str, Any] = {"lat": lat, "lon": lon}
+            if pin.get("label"):
+                pin_out["label"] = str(pin["label"])
+            pins.append(pin_out)
+
+    guess_out: dict[str, Any] | None = None
+    if isinstance(raw.get("guess"), Mapping):
+        g = raw["guess"]
+        guess_out = {
+            "lat": _safe_float(g.get("lat")),
+            "lon": _safe_float(g.get("lon")),
+            "country": str(g["country"]) if g.get("country") else None,
+        }
+        if _safe_float(g.get("confidence")) is not None:
+            guess_out["confidence"] = _safe_float(g.get("confidence"))
+
+    truth_out: dict[str, Any] | None = None
+    raw_truth = raw.get("truth") or raw.get("truth_marker")
+    if reveal_truth and isinstance(raw_truth, Mapping):
+        truth_out = {
+            "lat": _safe_float(raw_truth.get("lat")),
+            "lon": _safe_float(raw_truth.get("lon")),
+            "country": str(raw_truth["country"]) if raw_truth.get("country") else None,
+            "subregion": (
+                str(raw_truth["subregion"]) if raw_truth.get("subregion") else None
+            ),
+        }
+
+    cost_ledger: dict[str, Any] | None = None
+    if isinstance(raw.get("cost_ledger"), Mapping):
+        cost_ledger = {
+            str(k): v
+            for k, v in raw["cost_ledger"].items()
+            if isinstance(v, (int, float, str, bool)) or v is None
+        }
+
+    raw_attr = raw.get("attribution")
+    attribution: dict[str, Any]
+    if isinstance(raw_attr, Mapping):
+        credit_line = str(raw_attr.get("credit_line") or "").strip()
+        creator = str(
+            raw_attr.get("creator_username")
+            or raw_attr.get("contributor")
+            or "Mapillary contributors"
+        ).strip()
+        licence = str(
+            raw_attr.get("licence") or raw_attr.get("license") or "CC-BY-SA-4.0"
+        ).strip()
+        source = str(raw_attr.get("source") or "Mapillary").strip()
+        if not credit_line:
+            credit_line = f"Imagery © {creator} / {source} ({licence})"
+        attribution = {
+            "creator_username": creator,
+            "licence": licence,
+            "source": source,
+            "credit_line": credit_line,
+        }
+        if raw_attr.get("creator_id") is not None:
+            attribution["creator_id"] = str(raw_attr["creator_id"])
+    elif isinstance(raw_attr, str) and raw_attr.strip():
+        attribution = {
+            "licence": "CC-BY-SA-4.0",
+            "source": "Mapillary",
+            "credit_line": raw_attr.strip(),
+        }
+    else:
+        attribution = {
+            "licence": "CC-BY-SA-4.0",
+            "source": "Mapillary",
+            "credit_line": "Imagery © Mapillary contributors (CC BY-SA 4.0)",
+        }
+
+    return {
+        "schema_version": str(raw.get("schema_version") or "futureagi.geo-replay.v1"),
+        "minimap": minimap,
+        "pins": pins,
+        "guess": guess_out,
+        "truth": truth_out,
+        "distance_km": _safe_float(raw.get("distance_km")),
+        "verdict": str(raw["verdict"]) if raw.get("verdict") else None,
+        "country_hit": (
+            bool(raw["country_hit"])
+            if isinstance(raw.get("country_hit"), bool)
+            else None
+        ),
+        "region_hit": (
+            bool(raw["region_hit"]) if isinstance(raw.get("region_hit"), bool) else None
+        ),
+        "base_score": _safe_float(raw.get("base_score")),
+        "action_cost": _safe_float(raw.get("action_cost")),
+        "reward": _safe_float(raw.get("reward")),
+        "cost_ledger": cost_ledger,
+        "attribution": attribution,
+    }
+
+
+def _sanitize_proof_trace(raw: Any) -> dict[str, Any] | None:
+    """Sanitize Math/Lean ``proof_trace``; explicitly strips any reference/gold proof keys."""
+    if not isinstance(raw, Mapping):
+        return None
+    stripped = _strip_forbidden_keys(raw, _PROOF_TRACE_FORBIDDEN_KEYS)
+    if not isinstance(stripped, dict):
+        return None
+
+    raw_axioms_ok = stripped.get("permitted_axioms_ok")
+    if not isinstance(raw_axioms_ok, bool):
+        raw_axioms_ok = stripped.get("axiom_check_passed")
+    permitted_axioms_ok = raw_axioms_ok if isinstance(raw_axioms_ok, bool) else None
+
+    raw_kernel = stripped.get("kernel_result")
+    if raw_kernel is None:
+        if isinstance(stripped.get("kernel_replay_passed"), bool):
+            raw_kernel = (
+                "passed" if stripped["kernel_replay_passed"] else "failed"
+            )
+        elif stripped.get("outcome"):
+            raw_kernel = str(stripped["outcome"])
+
+    sorry_or_axiom_outcome = (
+        stripped.get("sorry_or_axiom_outcome") or stripped.get("axiom_outcome")
+    )
+
+    permitted_axioms = (
+        [str(ax) for ax in stripped["permitted_axioms"]]
+        if isinstance(stripped.get("permitted_axioms"), list)
+        else []
+    )
+
+    out: dict[str, Any] = {
+        "kind": str(stripped.get("kind") or "openai_math_lean"),
+        "verdict_line": (
+            str(stripped["verdict_line"]) if stripped.get("verdict_line") else None
+        ),
+        "permitted_axioms": permitted_axioms,
+        "permitted_axioms_ok": permitted_axioms_ok,
+        "kernel_result": str(raw_kernel) if raw_kernel is not None else None,
+        "sorry_or_axiom_outcome": (
+            str(sorry_or_axiom_outcome) if sorry_or_axiom_outcome is not None else None
+        ),
+        "status": str(stripped["status"]) if stripped.get("status") else None,
+        "outcome": str(stripped["outcome"]) if stripped.get("outcome") else None,
+    }
+    if stripped.get("challenge") and not stripped.get("held_out"):
+        out["challenge"] = str(stripped["challenge"])
+    if isinstance(stripped.get("comparator_exit_code"), int) and not isinstance(
+        stripped.get("comparator_exit_code"), bool
+    ):
+        out["comparator_exit_code"] = int(stripped["comparator_exit_code"])
+    if isinstance(stripped.get("building_submission_reached"), bool):
+        out["building_submission_reached"] = stripped["building_submission_reached"]
+    if isinstance(stripped.get("retried_single_thread"), bool):
+        out["retried_single_thread"] = stripped["retried_single_thread"]
+    if stripped.get("failure_code"):
+        out["failure_code"] = str(stripped["failure_code"])
+    return out
+
+
+def _sanitize_aesthetic_verdict(raw: Any) -> dict[str, Any] | None:
+    """Sanitize Watercolour ``aesthetic_verdict`` payload and resolve render URL."""
+    if not isinstance(raw, Mapping):
+        return None
+
+    render_url: str | None = None
+    raw_ref = raw.get("render_ref") or raw.get("render")
+    if isinstance(raw_ref, Mapping):
+        ref_key = raw_ref.get("object_key")
+        render_url = _resolve_media_url(
+            str(raw_ref.get("url") or raw_ref.get("render_url") or ""),
+            ref_key if isinstance(ref_key, str) else None,
+        )
+    elif isinstance(raw_ref, str) and raw_ref.strip():
+        render_url = _resolve_media_url(raw_ref.strip(), None)
+    elif isinstance(raw.get("render_url"), str) or isinstance(
+        raw.get("render_object_key"), str
+    ):
+        ref_key = raw.get("render_object_key")
+        render_url = _resolve_media_url(
+            str(raw.get("render_url") or ""),
+            ref_key if isinstance(ref_key, str) else None,
+        )
+
+    raw_admissible = raw.get("admissible")
+    if not isinstance(raw_admissible, bool) and isinstance(raw.get("passed"), bool):
+        raw_admissible = raw["passed"]
+    admissible = raw_admissible if isinstance(raw_admissible, bool) else False
+
+    raw_violations = raw.get("violations")
+    violations = (
+        [str(v) for v in raw_violations if str(v).strip()]
+        if isinstance(raw_violations, list)
+        else []
+    )
+
+    out: dict[str, Any] = {
+        "render_url": render_url or None,
+        "render_sha256": (
+            str(raw["render_sha256"]) if raw.get("render_sha256") else None
+        ),
+        "admissible": admissible,
+        "violations": violations,
+        "paint_fraction": _safe_float(raw.get("paint_fraction")),
+        "judge_id": str(raw["judge_id"]) if raw.get("judge_id") else None,
+        "judged": bool(raw.get("judged", False)),
+        "quality_scored": bool(raw.get("quality_scored", False)),
+    }
+    if isinstance(raw.get("breakdown"), Mapping):
+        out["breakdown"] = dict(raw["breakdown"])
+    return out
+
+
 def build_visual_evidence(call_execution: Any) -> dict[str, Any] | None:
     """Project ALK visual artifacts (video, timeline, screenshots, CUA guards) onto call detail.
 
@@ -1750,6 +2160,27 @@ def build_visual_evidence(call_execution: Any) -> dict[str, Any] | None:
     document_layers = visual_map.get("document_layers")
     if document_layers is None and isinstance(timeline, Mapping):
         document_layers = timeline.get("document_layers")
+
+    world_state = meta.get("world_state")
+    episode_ws = (
+        world_state.get("episode")
+        if isinstance(world_state, Mapping)
+        and isinstance(world_state.get("episode"), Mapping)
+        else {}
+    )
+
+    def _pick_panel(key: str) -> Any:
+        val = visual_map.get(key)
+        if val is None and isinstance(timeline, Mapping):
+            val = timeline.get(key)
+        if val is None and isinstance(episode_ws, Mapping):
+            val = episode_ws.get(key)
+        return val
+
+    document_grade = _sanitize_document_grade(_pick_panel("document_grade"))
+    geo_replay = _sanitize_geo_replay(_pick_panel("geo_replay"))
+    proof_trace = _sanitize_proof_trace(_pick_panel("proof_trace"))
+    aesthetic_verdict = _sanitize_aesthetic_verdict(_pick_panel("aesthetic_verdict"))
     surface = visual_map.get("surface")
 
     screenshots: list[dict[str, Any]] = []
@@ -1802,6 +2233,10 @@ def build_visual_evidence(call_execution: Any) -> dict[str, Any] | None:
             surface,
             document_layers,
             final_render_url,
+            document_grade,
+            geo_replay,
+            proof_trace,
+            aesthetic_verdict,
         ]
     ):
         return None
@@ -1963,6 +2398,10 @@ def build_visual_evidence(call_execution: Any) -> dict[str, Any] | None:
         "action_counts": action_counts,
         "document_layers": document_layers,
         "final_render_url": final_render_url or None,
+        "document_grade": document_grade,
+        "geo_replay": geo_replay,
+        "proof_trace": proof_trace,
+        "aesthetic_verdict": aesthetic_verdict,
     }
     if remote_browser is not None:
         evidence["remote_browser"] = remote_browser

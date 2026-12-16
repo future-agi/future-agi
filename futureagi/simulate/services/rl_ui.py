@@ -381,6 +381,7 @@ def support(
         counts = target.playable.split_counts()
         policy_on, _ = rl_evaluations.held_out_gates(is_ready=True)
         is_bench = bool(target.playable.is_bench)
+        catalog_meta = rl_ui_runs.catalog_metadata_for_target(target)
         return {
             "locked": True,
             "lock": {
@@ -416,6 +417,7 @@ def support(
             },
             "world_runtime": target.playable.world_runtime or None,
             "unserved": dict(target.playable.unserved or {}),
+            **catalog_meta,
         }
 
     if target.environment is None:
@@ -491,6 +493,7 @@ def support(
         ),
     }
 
+    catalog_meta = rl_ui_runs.catalog_metadata_for_target(target)
     return {
         "locked": target.lock is not None,
         "lock": lock_payload,
@@ -505,6 +508,7 @@ def support(
         "unserved": (
             dict(target.playable.unserved or {}) if target.playable is not None else {}
         ),
+        **catalog_meta,
     }
 
 

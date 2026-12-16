@@ -337,6 +337,21 @@ class RlUiSupportSerializer(serializers.Serializer):
         required=False, allow_null=True, allow_blank=True
     )
     unserved = serializers.DictField(child=serializers.CharField(), required=False)
+    license_spdx = serializers.CharField(
+        required=False, allow_null=True, allow_blank=True
+    )
+    license_label = serializers.CharField(
+        required=False, allow_null=True, allow_blank=True
+    )
+    commercial_use = serializers.BooleanField(required=False, allow_null=True)
+    backed_task_count = serializers.IntegerField(required=False, allow_null=True)
+    upstream_total_tasks = serializers.IntegerField(required=False, allow_null=True)
+    evaluation_only = serializers.BooleanField(required=False, allow_null=True)
+    domain = serializers.CharField(required=False, allow_null=True, allow_blank=True)
+    module = serializers.CharField(required=False, allow_null=True, allow_blank=True)
+    attribution = serializers.CharField(
+        required=False, allow_null=True, allow_blank=True
+    )
 
 
 class RlUiScenarioFailureSerializer(serializers.Serializer):
