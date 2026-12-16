@@ -1269,15 +1269,15 @@ func (h *Handlers) handleAnthropicStreamViaCanonical(
 	var translatorErrCh <-chan error
 	if mapping != nil {
 		type streamMappingRestorer interface {
-			StreamEventsFromCanonicalWithMapping(ctx context.Context, chunks <-chan models.StreamChunk, mapping map[string]string) (<-chan []byte, <-chan error)
+			StreamEventsFromCanonicalWithMapping(ctx context.Context, rc *models.RequestContext, chunks <-chan models.StreamChunk, mapping map[string]string) (<-chan []byte, <-chan error)
 		}
 		if smr, ok := translator.(streamMappingRestorer); ok {
-			eventCh, translatorErrCh = smr.StreamEventsFromCanonicalWithMapping(streamCtx, chunkCh, mapping)
+			eventCh, translatorErrCh = smr.StreamEventsFromCanonicalWithMapping(streamCtx, rc, chunkCh, mapping)
 		} else {
-			eventCh, translatorErrCh = translator.StreamEventsFromCanonical(streamCtx, chunkCh)
+			eventCh, translatorErrCh = translator.StreamEventsFromCanonical(streamCtx, rc, chunkCh)
 		}
 	} else {
-		eventCh, translatorErrCh = translator.StreamEventsFromCanonical(streamCtx, chunkCh)
+		eventCh, translatorErrCh = translator.StreamEventsFromCanonical(streamCtx, rc, chunkCh)
 	}
 
 	if held != nil {
@@ -1351,7 +1351,7 @@ func (h *Handlers) handleAnthropicStreamViaCanonical(
 		if withheld := withheldAnswerError(rc); withheld != nil {
 			apiErr = withheld
 		}
-		if _, writeErr := w.Write(anthropicfmt.StreamErrorEvent(apiErr)); writeErr != nil {
+		if _, writeErr := w.Write(anthropicfmt.StreamErrorEvent(rc.RedactAPIErrorForCaller(apiErr))); writeErr != nil {
 			slog.Warn("error writing anthropic provider error", "request_id", rc.RequestID, "error", writeErr)
 			return
 		}
