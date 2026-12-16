@@ -85,8 +85,9 @@ function listEvals(evals) {
 const evalReads = () =>
   vi.mocked(axios.get).mock.calls.filter(([url]) => url === EVALS_URL);
 
-// With a role, the page is rendered for someone signed in with it; without
-// one, before the role is known (as WhyPage.test renders it).
+// With a role or a user, the page is rendered for someone signed in (a user
+// alone: before the role is known); with neither, before anyone is (as
+// WhyPage.test renders it).
 function renderPage({ role, user = null } = {}) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
@@ -106,7 +107,7 @@ function renderPage({ role, user = null } = {}) {
   return render(
     <ThemeProvider theme={theme}>
       <QueryClientProvider client={client}>
-        {role ? (
+        {role || user ? (
           <AuthContext.Provider value={{ authenticated: true, role, user }}>
             {page}
           </AuthContext.Provider>
