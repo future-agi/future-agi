@@ -3,7 +3,7 @@
 import hmac
 import json
 import re
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import urlsplit
 
 import structlog
@@ -657,9 +657,13 @@ def _frontend_origin() -> str | None:
     return f"{parts.scheme}://{parts.netloc}"
 
 
-def _oauth_cookie_samesite() -> str:
+def _oauth_cookie_samesite() -> Literal["Lax", "Strict", "None"]:
     raw = str(getattr(settings, "FI_REFRESH_COOKIE_SAMESITE", "Lax") or "Lax")
-    return raw if raw in ("Lax", "Strict", "None") else "Lax"
+    if raw == "Strict":
+        return "Strict"
+    if raw == "None":
+        return "None"
+    return "Lax"
 
 
 def _oauth_start_response(request, gw_status, body, caller):
