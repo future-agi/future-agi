@@ -1883,10 +1883,13 @@ class RunExperimentV2Workflow:
                         start_to_close_timeout=timedelta(minutes=2),
                         retry_policy=SETUP_RETRY_POLICY,
                     )
-                except ActivityError:
+                except ActivityError as cleanup_error:
+                    # A stop that lands during the cleanup still ends the run
+                    # as CANCELLED through the stop cleanup below.
+                    if _is_cancellation_error(cleanup_error):
+                        raise
                     # Best effort: a failed cleanup must not skip the final
                     # status check below.
-                    pass
 
             # Step 5: Check final experiment status
             status_result = await workflow.execute_activity(
