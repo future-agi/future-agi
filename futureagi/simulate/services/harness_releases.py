@@ -97,6 +97,7 @@ COMPOSABLE = {
     ("retell_chat", "provider_import"),
     ("retell", "provider_import"),
     ("vapi", "provider_import"),
+    ("http", "connect_only"),
     (HOSTED_AGENT, None),
     (MCP_CLIENT, None),
 }
@@ -104,6 +105,7 @@ MODALITY = {
     "retell_chat": "text",
     "retell": "voice",
     "vapi": "voice",
+    "http": "text",
     HOSTED_AGENT: "text",
     MCP_CLIENT: "text",
 }

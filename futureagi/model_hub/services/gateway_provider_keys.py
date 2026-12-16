@@ -752,9 +752,7 @@ def get_discovered_models_snapshot(
         provider_counts[mh_provider] = (
             provider_counts.get(mh_provider, 0) + added_for_cred
         )
-        if (explicit_auth and added_for_cred > 0) or (
-            provider_counts[mh_provider] >= AUTHORITATIVE_DISCOVERY_MIN_MODELS
-        ):
+        if explicit_auth and added_for_cred > 0:
             authoritative_providers.add(mh_provider)
 
     for cred in rows:
@@ -762,7 +760,14 @@ def get_discovered_models_snapshot(
         mh_provider = _GATEWAY_PRIMARY_DISCOVERY_PROVIDER.get(gw_name)
         models_list = getattr(cred, "models_list", None)
         if mh_provider and isinstance(models_list, list):
-            explicit_auth = bool(getattr(cred, "models_catalog_authoritative", False))
+            extra_cfg = getattr(cred, "extra_config", None)
+            explicit_auth = bool(
+                getattr(cred, "models_catalog_authoritative", False)
+                or (
+                    isinstance(extra_cfg, dict)
+                    and extra_cfg.get("models_catalog_authoritative", False)
+                )
+            )
             _collect(mh_provider, models_list, explicit_auth)
 
     for native in native_rows:
