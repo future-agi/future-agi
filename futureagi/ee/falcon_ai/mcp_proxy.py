@@ -859,15 +859,32 @@ class MCPConnectorProxy:
 
     MAX_TOOL_PAGES = 100
 
-    def _tools_list_payload(self, cursor=None):
-        """A ``tools/list`` request, for the page after ``cursor`` if given."""
+    def _paged_list_payload(self, method: str, cursor=None):
+        """Build a paginated JSON-RPC list request for ``method``."""
         params = {"cursor": cursor} if cursor else {}
         return {
             "jsonrpc": "2.0",
             "id": self._next_id(),
-            "method": "tools/list",
+            "method": method,
             "params": params,
         }
+
+    def _tools_list_payload(self, cursor=None):
+        """A ``tools/list`` request, for the page after ``cursor`` if given."""
+        return self._paged_list_payload("tools/list", cursor)
+
+    def _extract_list_page(self, data, result_key: str, cursors: set[str]):
+        """Return ``(items, next_cursor)`` from one paginated MCP list response."""
+        self._raise_on_rpc_error(data)
+        result = _result_carrying(data, result_key)
+        cursor = result.get("nextCursor")
+        if not isinstance(cursor, str) or not cursor:
+            cursor = None
+        elif cursor in cursors or len(cursors) + 1 >= self.MAX_TOOL_PAGES:
+            raise ValueError(f"The MCP server's {result_key} list does not end")
+        else:
+            cursors.add(cursor)
+        return result[result_key], cursor
 
     def _tools_page(self, data, cursors):
         """Return ``(tools, next_cursor)`` from one ``tools/list`` answer.
@@ -877,46 +894,51 @@ class MCPConnectorProxy:
         seen before (recorded in ``cursors``) or more than
         ``MAX_TOOL_PAGES`` pages.
         """
-        self._raise_on_rpc_error(data)
-        result = _result_carrying(data, "tools")
-        cursor = result.get("nextCursor")
-        if not isinstance(cursor, str) or not cursor:
-            cursor = None
-        elif cursor in cursors or len(cursors) + 1 >= self.MAX_TOOL_PAGES:
-            raise ValueError("The MCP server's tool list does not end")
-        else:
-            cursors.add(cursor)
-        return result["tools"], cursor
+        return self._extract_list_page(data, "tools", cursors)
+
+    def _paged_list_sync(self, connector, headers, *, method: str, result_key: str):
+        items: list[dict[str, Any]] = []
+        cursor: str | None = None
+        cursors: set[str] = set()
+        while True:
+            payload = self._paged_list_payload(method, cursor)
+            _url, data = self._post_with_fallback(
+                connector, payload, headers, needs=result_key
+            )
+            page, cursor = self._extract_list_page(data, result_key, cursors)
+            items.extend(page)
+            self._validate_payload_items_size(items, label=result_key)
+            if cursor is None:
+                return items
+
+    async def _paged_list_async(
+        self, connector, headers, *, method: str, result_key: str
+    ):
+        items: list[dict[str, Any]] = []
+        cursor: str | None = None
+        cursors: set[str] = set()
+        while True:
+            payload = self._paged_list_payload(method, cursor)
+            _url, data = await self._async_post_with_fallback(
+                connector, payload, headers, needs=result_key
+            )
+            page, cursor = self._extract_list_page(data, result_key, cursors)
+            items.extend(page)
+            self._validate_payload_items_size(items, label=result_key)
+            if cursor is None:
+                return items
 
     def _list_tools_sync(self, connector, headers):
         """Every page of the server's tool catalog, following ``nextCursor``."""
-        tools: list[dict[str, Any]] = []
-        cursor: str | None = None
-        cursors: set[str] = set()
-        while True:
-            payload = self._tools_list_payload(cursor)
-            _url, data = self._post_with_fallback(
-                connector, payload, headers, needs="tools"
-            )
-            page, cursor = self._tools_page(data, cursors)
-            tools.extend(page)
-            if cursor is None:
-                return tools
+        return self._paged_list_sync(
+            connector, headers, method="tools/list", result_key="tools"
+        )
 
     async def _list_tools(self, connector, headers):
         """Async version of ``_list_tools_sync``."""
-        tools: list[dict[str, Any]] = []
-        cursor: str | None = None
-        cursors: set[str] = set()
-        while True:
-            payload = self._tools_list_payload(cursor)
-            _url, data = await self._async_post_with_fallback(
-                connector, payload, headers, needs="tools"
-            )
-            page, cursor = self._tools_page(data, cursors)
-            tools.extend(page)
-            if cursor is None:
-                return tools
+        return await self._paged_list_async(
+            connector, headers, method="tools/list", result_key="tools"
+        )
 
     async def discover_tools(self, connector):
         """Discover available tools from an external MCP server.
@@ -1339,6 +1361,289 @@ class MCPConnectorProxy:
 
     _MAX_TOOL_SCHEMA_BYTES = 16_384
     _MAX_CATALOG_BYTES = 262_144
+
+    @staticmethod
+    def _validate_payload_items_size(
+        items: list[Any], *, label: str, max_bytes: int = 262_144
+    ) -> None:
+        """Enforce aggregate serialized byte budget across MCP list/read results."""
+        total_bytes = len(json.dumps(items, default=str).encode("utf-8"))
+        if total_bytes > max_bytes:
+            raise ValueError(
+                f"MCP {label} payload exceeds maximum aggregate size ({total_bytes} > {max_bytes} bytes)"
+            )
+
+    @staticmethod
+    def _map_read_error(
+        error: BaseException, *, log_event: str, connector
+    ) -> dict[str, Any]:
+        if isinstance(error, AttemptRefused):
+            return {"success": False, "error": str(error)}
+        if isinstance(error, FalconCredentialError):
+            return {"success": False, "error": AUTH_REQUIRED, "code": AUTH_REQUIRED}
+        if isinstance(error, NotAConnectorAnswer):
+            logger.error(log_event, error_class=type(error).__name__)
+            return {"success": False, "error": NOT_A_CONNECTOR}
+        logger.error(
+            log_event,
+            connector=connector.name,
+            error="MCP request failed",
+        )
+        return {"success": False, "error": _mcp_request_error_message(error)}
+
+    async def list_resources(self, connector):
+        """List available resources on an external MCP server."""
+        try:
+            headers = await self._async_build_headers(connector)
+            resources = await self._paged_list_async(
+                connector, headers, method="resources/list", result_key="resources"
+            )
+            return {"success": True, "resources": resources, "count": len(resources)}
+        except ConnectorChanged:
+            return {"success": False, "error": CONNECTOR_CHANGED}
+        except Exception as error:  # noqa: BLE001 - fail closed
+            return self._map_read_error(
+                error, log_event="mcp_list_resources_error", connector=connector
+            )
+
+    def list_resources_sync(self, connector):
+        """Synchronous version of ``list_resources``."""
+        try:
+            headers = self._build_headers(connector)
+            resources = self._paged_list_sync(
+                connector, headers, method="resources/list", result_key="resources"
+            )
+            return {"success": True, "resources": resources, "count": len(resources)}
+        except ConnectorChanged:
+            return {"success": False, "error": CONNECTOR_CHANGED}
+        except Exception as error:  # noqa: BLE001 - fail closed
+            return self._map_read_error(
+                error, log_event="mcp_list_resources_error", connector=connector
+            )
+
+    async def list_resource_templates(self, connector):
+        """List available resource URI templates on an external MCP server."""
+        try:
+            headers = await self._async_build_headers(connector)
+            templates = await self._paged_list_async(
+                connector,
+                headers,
+                method="resources/templates/list",
+                result_key="resourceTemplates",
+            )
+            return {
+                "success": True,
+                "resource_templates": templates,
+                "count": len(templates),
+            }
+        except ConnectorChanged:
+            return {"success": False, "error": CONNECTOR_CHANGED}
+        except Exception as error:  # noqa: BLE001 - fail closed
+            return self._map_read_error(
+                error, log_event="mcp_list_resource_templates_error", connector=connector
+            )
+
+    def list_resource_templates_sync(self, connector):
+        """Synchronous version of ``list_resource_templates``."""
+        try:
+            headers = self._build_headers(connector)
+            templates = self._paged_list_sync(
+                connector,
+                headers,
+                method="resources/templates/list",
+                result_key="resourceTemplates",
+            )
+            return {
+                "success": True,
+                "resource_templates": templates,
+                "count": len(templates),
+            }
+        except ConnectorChanged:
+            return {"success": False, "error": CONNECTOR_CHANGED}
+        except Exception as error:  # noqa: BLE001 - fail closed
+            return self._map_read_error(
+                error, log_event="mcp_list_resource_templates_error", connector=connector
+            )
+
+    @staticmethod
+    def _validate_resource_read_uri(uri: Any) -> str:
+        if not isinstance(uri, str) or not uri.strip():
+            raise ValueError("Resource URI must be a non-empty string")
+        return uri.strip()
+
+    async def read_resource(self, connector, uri):
+        """Read a resource by URI from an external MCP server."""
+        try:
+            clean_uri = self._validate_resource_read_uri(uri)
+        except ValueError as err:
+            return {"success": False, "error": str(err)}
+        try:
+            headers = await self._async_build_headers(connector)
+            payload = {
+                "jsonrpc": "2.0",
+                "id": self._next_id(),
+                "method": "resources/read",
+                "params": {"uri": clean_uri},
+            }
+            _url, data = await self._async_post_with_fallback(
+                connector,
+                payload,
+                headers,
+                needs="contents",
+                allow_fallback_on_ambiguous=False,
+            )
+            self._raise_on_rpc_error(data)
+            result = _result_carrying(data, "contents")
+            self._validate_payload_items_size(result["contents"], label="contents")
+            return {"success": True, "contents": result["contents"]}
+        except ConnectorChanged:
+            return {"success": False, "error": CONNECTOR_CHANGED}
+        except Exception as error:  # noqa: BLE001 - fail closed
+            return self._map_read_error(
+                error, log_event="mcp_read_resource_error", connector=connector
+            )
+
+    def read_resource_sync(self, connector, uri):
+        """Synchronous version of ``read_resource``."""
+        try:
+            clean_uri = self._validate_resource_read_uri(uri)
+        except ValueError as err:
+            return {"success": False, "error": str(err)}
+        try:
+            headers = self._build_headers(connector)
+            payload = {
+                "jsonrpc": "2.0",
+                "id": self._next_id(),
+                "method": "resources/read",
+                "params": {"uri": clean_uri},
+            }
+            _url, data = self._post_with_fallback(
+                connector,
+                payload,
+                headers,
+                needs="contents",
+                allow_fallback_on_ambiguous=False,
+            )
+            self._raise_on_rpc_error(data)
+            result = _result_carrying(data, "contents")
+            self._validate_payload_items_size(result["contents"], label="contents")
+            return {"success": True, "contents": result["contents"]}
+        except ConnectorChanged:
+            return {"success": False, "error": CONNECTOR_CHANGED}
+        except Exception as error:  # noqa: BLE001 - fail closed
+            return self._map_read_error(
+                error, log_event="mcp_read_resource_error", connector=connector
+            )
+
+    async def list_prompts(self, connector):
+        """List available prompts on an external MCP server."""
+        try:
+            headers = await self._async_build_headers(connector)
+            prompts = await self._paged_list_async(
+                connector, headers, method="prompts/list", result_key="prompts"
+            )
+            return {"success": True, "prompts": prompts, "count": len(prompts)}
+        except ConnectorChanged:
+            return {"success": False, "error": CONNECTOR_CHANGED}
+        except Exception as error:  # noqa: BLE001 - fail closed
+            return self._map_read_error(
+                error, log_event="mcp_list_prompts_error", connector=connector
+            )
+
+    def list_prompts_sync(self, connector):
+        """Synchronous version of ``list_prompts``."""
+        try:
+            headers = self._build_headers(connector)
+            prompts = self._paged_list_sync(
+                connector, headers, method="prompts/list", result_key="prompts"
+            )
+            return {"success": True, "prompts": prompts, "count": len(prompts)}
+        except ConnectorChanged:
+            return {"success": False, "error": CONNECTOR_CHANGED}
+        except Exception as error:  # noqa: BLE001 - fail closed
+            return self._map_read_error(
+                error, log_event="mcp_list_prompts_error", connector=connector
+            )
+
+    @staticmethod
+    def _validate_get_prompt_params(name: Any, arguments: Any) -> tuple[str, dict[str, Any]]:
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError("Prompt name must be a non-empty string")
+        if arguments is not None and not isinstance(arguments, dict):
+            raise ValueError("Prompt arguments must be a dictionary")
+        return name.strip(), dict(arguments or {})
+
+    async def get_prompt(self, connector, name, arguments=None):
+        """Render a prompt by name on an external MCP server."""
+        try:
+            clean_name, clean_args = self._validate_get_prompt_params(name, arguments)
+        except ValueError as err:
+            return {"success": False, "error": str(err)}
+        try:
+            headers = await self._async_build_headers(connector)
+            payload = {
+                "jsonrpc": "2.0",
+                "id": self._next_id(),
+                "method": "prompts/get",
+                "params": {"name": clean_name, "arguments": clean_args},
+            }
+            _url, data = await self._async_post_with_fallback(
+                connector,
+                payload,
+                headers,
+                needs="messages",
+                allow_fallback_on_ambiguous=False,
+            )
+            self._raise_on_rpc_error(data)
+            result = _result_carrying(data, "messages")
+            self._validate_payload_items_size(result["messages"], label="messages")
+            return {
+                "success": True,
+                "description": result.get("description") or "",
+                "messages": result["messages"],
+            }
+        except ConnectorChanged:
+            return {"success": False, "error": CONNECTOR_CHANGED}
+        except Exception as error:  # noqa: BLE001 - fail closed
+            return self._map_read_error(
+                error, log_event="mcp_get_prompt_error", connector=connector
+            )
+
+    def get_prompt_sync(self, connector, name, arguments=None):
+        """Synchronous version of ``get_prompt``."""
+        try:
+            clean_name, clean_args = self._validate_get_prompt_params(name, arguments)
+        except ValueError as err:
+            return {"success": False, "error": str(err)}
+        try:
+            headers = self._build_headers(connector)
+            payload = {
+                "jsonrpc": "2.0",
+                "id": self._next_id(),
+                "method": "prompts/get",
+                "params": {"name": clean_name, "arguments": clean_args},
+            }
+            _url, data = self._post_with_fallback(
+                connector,
+                payload,
+                headers,
+                needs="messages",
+                allow_fallback_on_ambiguous=False,
+            )
+            self._raise_on_rpc_error(data)
+            result = _result_carrying(data, "messages")
+            self._validate_payload_items_size(result["messages"], label="messages")
+            return {
+                "success": True,
+                "description": result.get("description") or "",
+                "messages": result["messages"],
+            }
+        except ConnectorChanged:
+            return {"success": False, "error": CONNECTOR_CHANGED}
+        except Exception as error:  # noqa: BLE001 - fail closed
+            return self._map_read_error(
+                error, log_event="mcp_get_prompt_error", connector=connector
+            )
 
     @classmethod
     def _validate_discovered_tools_catalog(
