@@ -46,11 +46,38 @@ def test_bearer_validation_checks_scheme_and_token():
 
 
 def test_configured_api_token_reads_file_fallback(monkeypatch, tmp_path: Path):
+    assert configured_api_token() is None
+
     token_file = tmp_path / "serving-token"
     token_file.write_text("  file-token-value \n", encoding="utf-8")
     monkeypatch.setenv("MODEL_SERVING_API_TOKEN_FILE", str(token_file))
 
     assert configured_api_token() == "file-token-value"
+
+
+def test_missing_or_empty_token_file_fails_closed(monkeypatch, tmp_path: Path):
+    missing_file = tmp_path / "does-not-exist"
+    empty_file = tmp_path / "empty-token"
+    empty_file.write_text("   \n", encoding="utf-8")
+
+    async def scenario(token_path: Path) -> None:
+        monkeypatch.setenv("MODEL_SERVING_API_TOKEN_FILE", str(token_path))
+        assert configured_api_token() == ""
+        async with _client() as cli:
+            health_resp = await cli.get("/health")
+            models_resp = await cli.get("/model/v1/models")
+            embed_resp = await cli.post(
+                "/model/v1/embed",
+                json={"text": "hello", "input_type": "text"},
+                headers={"Authorization": "Bearer any-token"},
+            )
+
+        assert health_resp.status_code == 200
+        assert models_resp.status_code == 503
+        assert embed_resp.status_code == 503
+
+    asyncio.run(scenario(missing_file))
+    asyncio.run(scenario(empty_file))
 
 
 def test_unset_token_allows_inference_and_listing_routes():

@@ -7,8 +7,14 @@ from pathlib import Path
 PUBLIC_HEALTH_PATHS = frozenset({"/", "/health", "/model/v1/health"})
 
 
-def configured_api_token() -> str:
-    """Return the configured bearer token, or an empty string if disabled."""
+def configured_api_token() -> str | None:
+    """Return the configured bearer token, None if disabled, or "" if broken.
+
+    Returning ``None`` means neither ``MODEL_SERVING_API_TOKEN`` nor
+    ``MODEL_SERVING_API_TOKEN_FILE`` is set, so token auth is disabled.
+    Returning ``""`` means ``MODEL_SERVING_API_TOKEN_FILE`` is configured but
+    unreadable or empty, so callers must fail closed rather than pass through.
+    """
     token = (os.getenv("MODEL_SERVING_API_TOKEN") or "").strip()
     if token:
         return token
@@ -19,7 +25,7 @@ def configured_api_token() -> str:
             return Path(token_file).read_text(encoding="utf-8").strip()
         except OSError:
             return ""
-    return ""
+    return None
 
 
 def is_public_health_request(method: str, path: str) -> bool:

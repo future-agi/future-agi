@@ -240,8 +240,14 @@ async def enforce_api_token(request, call_next):
         return await call_next(request)
 
     expected_token = configured_api_token()
-    if not expected_token:
+    if expected_token is None:
         return await call_next(request)
+
+    if not expected_token:
+        return JSONResponse(
+            status_code=503,
+            content={"detail": "Service authentication is unavailable"},
+        )
 
     if not is_authorized_bearer(request.headers.get("authorization"), expected_token):
         return JSONResponse(
