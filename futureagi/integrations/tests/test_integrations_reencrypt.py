@@ -1132,6 +1132,7 @@ def test_real_db_reencrypt_rotates_org_api_key_secret_key(settings):
     assert api_key.secret_key == plaintext
 
 
+@pytest.mark.django_db
 def test_real_db_reencrypt_rotates_agent_definition_api_key(settings):
     """EncryptedTokenField AgentDefinition.api_key is counted and rotated at the
     SQL level, so retiring the old key keeps every agent API key readable."""
