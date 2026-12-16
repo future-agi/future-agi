@@ -12,6 +12,10 @@ def _dashboard_base_url() -> str:
     APP_URL: the base emails use, app.futureagi.com on Future AGI Cloud);
     else empty, so the link is root-relative and opens on the page's own
     origin. Never another install's host.
+
+    Tool output reaches the browser (Falcon's chat, trace-analysis findings)
+    or a model's context (the agent evaluator), never a page off the UI. With
+    neither variable set the install's emails have no UI host either.
     """
     explicit = os.environ.get("DASHBOARD_BASE_URL", "").strip()
     if explicit:

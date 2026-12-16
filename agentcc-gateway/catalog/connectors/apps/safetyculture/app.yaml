@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "safetyculture"
-version: "1.0.0"
+version: "1.0.1"
 name: "SafetyCulture"
 description: "Run OSHA workplace safety audits, corrective actions, and incident reports in SafetyCulture."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://developer.safetyculture.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.safetyculture.com/"
