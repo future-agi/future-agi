@@ -377,6 +377,7 @@ export function buildVirtualMcpBundlePlan({
   allowDynamicConnectors = false,
   connectorToolCounts = null,
   virtualServersEnabled = true,
+  fullCatalogTokens: fullCatalogTokensOverride = null,
 }) {
   const index = buildIndex();
   const uniqueConnectors = Array.from(
@@ -418,33 +419,52 @@ export function buildVirtualMcpBundlePlan({
       dynamicConnectorCount += 1;
     }
   }
+  const hasSelectedConnectors = uniqueConnectors.length > 0;
   const hasDynamicTools = dynamicConnectorCount > 0;
-  const fullCatalogTokens = index.totalCatalogTokens;
+  const liveDiscoveredTokens = !hasDynamicTools
+    ? totalTools * APPROX_TOKENS_PER_TOOL
+    : 0;
+  const fullCatalogTokens =
+    Number.isFinite(fullCatalogTokensOverride) && fullCatalogTokensOverride > 0
+      ? Number(fullCatalogTokensOverride)
+      : Math.max(index.totalCatalogTokens, liveDiscoveredTokens);
   const exposedTools = mode === "router" ? 3 : totalTools;
-  const exposedToolsKnown = mode === "router" || !hasDynamicTools;
-  const directToolsLabel =
-    totalTools > 0 && hasDynamicTools
+  const exposedToolsKnown =
+    hasSelectedConnectors && (mode === "router" || !hasDynamicTools);
+  const directToolsLabel = !hasSelectedConnectors
+    ? "Direct tools (select connectors)"
+    : totalTools > 0 && hasDynamicTools
       ? `Direct tools (${totalTools}+ schemas, plus runtime-discovered)`
       : hasDynamicTools
         ? "Direct tools (discovered at runtime)"
         : `Direct tools (${totalTools} ${totalTools === 1 ? "schema" : "schemas"})`;
-  const exposedToolsLabel =
-    mode === "router"
+  const exposedToolsLabel = !hasSelectedConnectors
+    ? "Select connectors"
+    : mode === "router"
       ? "3 router meta-tools"
       : totalTools > 0 && hasDynamicTools
         ? `${totalTools}+ schemas (plus runtime-discovered)`
         : hasDynamicTools
           ? "Discovered at runtime"
           : `${totalTools} ${totalTools === 1 ? "schema" : "schemas"}`;
-  const exposedTokens =
-    mode === "router"
+  const tokenSavingsKnown =
+    hasSelectedConnectors &&
+    (mode === "router" || !hasDynamicTools) &&
+    fullCatalogTokens > 0;
+  const exposedTokens = !tokenSavingsKnown
+    ? null
+    : mode === "router"
       ? ROUTER_META_TOOLS_TOKENS
-      : totalTools * APPROX_TOKENS_PER_TOOL;
-  const tokenSavingsKnown = mode === "router" || !hasDynamicTools;
-  const tokenSavingsPct =
-    fullCatalogTokens > 0
-      ? Number(((1 - exposedTokens / fullCatalogTokens) * 100).toFixed(2))
-      : 0;
+      : exposedTools * APPROX_TOKENS_PER_TOOL;
+  const tokenSavingsPct = !tokenSavingsKnown
+    ? null
+    : Number(
+        Math.max(0, (1 - exposedTokens / fullCatalogTokens) * 100).toFixed(2),
+      );
+  const tokenSavingsLabel =
+    tokenSavingsPct === null
+      ? "Unknown until discovery"
+      : `${tokenSavingsPct}%`;
 
   const rawBase =
     typeof baseUrl === "string"
@@ -517,6 +537,7 @@ export function buildVirtualMcpBundlePlan({
     tokenSavingsKnown,
     fullCatalogTokens,
     tokenSavingsPct,
+    tokenSavingsLabel,
     endpoint,
     savePayload,
     mcpConfigJson: JSON.stringify(mcpConfig, null, 2),
