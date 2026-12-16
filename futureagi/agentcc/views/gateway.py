@@ -82,11 +82,13 @@ from agentcc.serializers.contracts import (
     GatewayToggleGuardrailRequestSerializer,
 )
 from agentcc.serializers.org_config import (
+    InvalidKeyPolicy,
     MissingEvalId,
     futureagi_check_config,
     futureagi_checks,
     prepare_guardrail_eval_ids,
     prepare_inline_policy_eval_ids,
+    validate_inline_key_policies,
 )
 from agentcc.serializers.provider_credential import (
     AWS_ACCESS_KEY_ID_NAMES,
@@ -1193,6 +1195,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                         reason = guardrail_secret_reference_error(value)
                         if reason:
                             raise SettingsRefused(reason)
+                    submitted = value
                     # The merged section holds everything the request sends,
                     # and is checked whole, as a stored value: an entry it
                     # leaves turned off is not checked, so nothing stored in
@@ -1250,6 +1253,14 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                         reason = None
                     if reason:
                         raise SettingsRefused(reason)
+                    if field == "guardrails":
+                        # The key policies the request sends, checked as the
+                        # key-policy API checks them. After the merged
+                        # section's checks, as on the org-config save, so on
+                        # both routes a section reason comes first.
+                        validate_inline_key_policies(
+                            submitted, organization=org, lookups=lookups
+                        )
                     setattr(cfg, field, value)
 
             new_config, synced = self._update_org_config(
@@ -1262,7 +1273,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             if not synced:
                 data["gateway_warning"] = _GATEWAY_SYNC_WARNING
             return self._gm.success_response(data)
-        except MissingEvalId as e:
+        except (MissingEvalId, InvalidKeyPolicy) as e:
             return self._gm.bad_request(e.detail)
         except (MCPCredentialNotKept, MCPTextRefused) as e:
             # Worded from field paths only, never a value.
@@ -2071,6 +2082,24 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
     # test-playground
     # ------------------------------------------------------------------
 
+    @staticmethod
+    def _is_guardrail_block(status_code: int, body: object) -> bool:
+        """Return whether a gateway chat response is a guardrail block.
+
+        HTTP 446 is the legacy block status. HTTP 403 is also used for model,
+        key, and permission errors, so a 403 counts as blocked only when the
+        error envelope reports ``error.type == "guardrail_error"``.
+        """
+        if status_code == 446:
+            return True
+        if status_code != 403 or not isinstance(body, dict):
+            return False
+        error = body.get("error")
+        if not isinstance(error, dict):
+            return False
+        error_type = error.get("type")
+        return isinstance(error_type, str) and error_type == "guardrail_error"
+
     @validated_request(
         request_serializer=GatewayPlaygroundTestRequestSerializer,
         responses={
@@ -2140,7 +2169,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                     guardrail_info[key] = val
                 if lk == "x-agentcc-guardrail-triggered":
                     triggered = str(val).lower() == "true"
-            blocked = status_code in (403, 446)
+            blocked = self._is_guardrail_block(status_code, body)
 
             return self._gm.success_response(
                 {

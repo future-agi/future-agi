@@ -422,6 +422,13 @@ def test_authenticate_refuses_an_oversized_or_encoded_oauth_reply(
     kind,
 ):
     connector = _saved_connector(user, workspace)
+    before = (
+        connector.oauth_server_metadata,
+        connector.oauth_client_id,
+        connector.oauth_client_secret,
+        connector.oauth_code_verifier,
+        connector.oauth_state,
+    )
     oauth = OAuthServer(refuse=step, kind=kind)
     server.handler = oauth
 
@@ -434,7 +441,13 @@ def test_authenticate_refuses_an_oversized_or_encoded_oauth_reply(
     assert oauth.refused_body.pulled <= most_pulled
     assert oauth.redirect_body.pulled == 0
     connector.refresh_from_db()
-    assert connector.oauth_client_id == ""
+    assert (
+        connector.oauth_server_metadata,
+        connector.oauth_client_id,
+        connector.oauth_client_secret,
+        connector.oauth_code_verifier,
+        connector.oauth_state,
+    ) == before
 
 
 @pytest.mark.django_db
@@ -514,3 +527,76 @@ def test_token_refresh_refuses_an_oversized_or_encoded_reply(
     assert oauth.refused_body.pulled <= most_pulled
     connector.refresh_from_db()
     assert connector.oauth_access_token == stored_access
+
+
+@pytest.mark.django_db
+def test_authenticate_metadata_404_fallback_leaves_error_body_unread(
+    server,
+    auth_client,
+    user,
+    workspace,
+):
+    connector = _saved_connector(user, workspace)
+    error_body = _endless()
+    probe_body = _endless()
+    paths = []
+
+    def handler(request):
+        path = request.url.path
+        paths.append(path)
+        if path == "/mcp":
+            return httpx.Response(401, stream=probe_body)
+        if path == METADATA_PATH:
+            return httpx.Response(404, stream=error_body)
+        if path == "/.well-known/openid-configuration":
+            return httpx.Response(200, json=METADATA)
+        if path == "/register":
+            return httpx.Response(200, json={"client_id": "synthetic-client"})
+        return httpx.Response(404)
+
+    server.handler = handler
+    response = _authenticate(auth_client, connector)
+
+    assert response.status_code == 200, response.content
+    assert response.json()["authorization_url"].startswith(f"{AUTH_ORIGIN}/authorize?")
+    assert METADATA_PATH in paths
+    assert "/.well-known/openid-configuration" in paths
+    assert error_body.pulled == 0
+    assert probe_body.pulled == 0
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("error_status", [401, 503])
+def test_oauth_callback_token_error_status_leaves_body_unread(
+    server,
+    auth_client,
+    user,
+    workspace,
+    error_status,
+):
+    connector = _saved_connector(
+        user,
+        workspace,
+        auth_type="oauth",
+        oauth_server_metadata=METADATA,
+        oauth_client_id="synthetic-client",
+        oauth_code_verifier="synthetic-verifier",
+        oauth_state=STATE,
+    )
+    error_body = _endless()
+
+    def handler(request):
+        if request.url.path == "/token":
+            return httpx.Response(error_status, stream=error_body)
+        return httpx.Response(404)
+
+    server.handler = handler
+    response = auth_client.get(
+        f"/falcon-ai/mcp-connectors/{connector.id}/oauth/callback/",
+        {"code": "synthetic-code", "state": STATE},
+    )
+
+    assert response.status_code in (400, 502), response.content
+    assert error_body.pulled == 0
+    connector.refresh_from_db()
+    assert connector.oauth_access_token == ""

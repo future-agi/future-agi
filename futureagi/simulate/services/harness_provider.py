@@ -5870,7 +5870,7 @@ class HostedHarnessProvider:
                         "readiness_selection"
                     )
                 ),
-                **created_run(environment, child),
+                **created_run(environment, child, hidden=hidden),
             },
             status=status.HTTP_202_ACCEPTED,
         )
@@ -7562,6 +7562,14 @@ class HostedHarnessProvider:
             HostedHarnessJob.State.CANCELED,
         }
         try:
+            try:
+                job_id = uuid.UUID(str(pk))
+            except (TypeError, ValueError) as exc:
+                raise HostedHarnessError(
+                    "job_not_found",
+                    "saved hosted harness job was not found",
+                    status_code=404,
+                ) from exc
             with transaction.atomic():
                 from simulate.services.harness_usage import (
                     admit_harness_call_run,
@@ -7575,7 +7583,7 @@ class HostedHarnessProvider:
                         of=("self",)
                     )
                     .select_related("environment")
-                    .filter(id=str(pk), organization=organization, workspace=workspace)
+                    .filter(id=job_id, organization=organization, workspace=workspace)
                     .first()
                 )
                 if job is None:

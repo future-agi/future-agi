@@ -336,14 +336,13 @@ def _redaction_settings(
 ) -> dict[str, bool]:
     """Whether each project name of *span_dicts* redacts; empty when none of them
     names a project."""
-    # A project is identified as conversion resolves it: by name, project type and
-    # the request's workspace.
+    # The setting is read per name in the request's workspace, across project
+    # types: any project with the name and redaction on redacts it.
     projects: set[tuple[str, str | None]] = set()
     for span in span_dicts:
         name = _project_name(span)
         if name:
-            # Conversion stores a span with a non-text type under "experiment",
-            # as the lookup does for None; a list or dict could not be hashed.
+            # A list or dict type could not be hashed; the type does not decide.
             kind: object = span.get("project_type")
             projects.add((name, kind if isinstance(kind, str) else None))
     if not projects:

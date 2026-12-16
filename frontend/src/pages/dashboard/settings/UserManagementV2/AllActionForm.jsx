@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import {
+  Alert,
   alpha,
   Box,
   Button,
@@ -20,7 +21,13 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { LoadingButton } from "@mui/lab";
 import axios, { endpoints } from "src/utils/axios";
-import { orgRoleOptions, wsRoleOptions, LEVELS } from "./constant";
+import {
+  orgRoleOptions,
+  wsRoleOptions,
+  LEVELS,
+  orgLevelToString,
+  wsLevelToString,
+} from "./constant";
 import { useDeploymentMode } from "src/hooks/useDeploymentMode";
 import { InviteLinksResult, normalizeInvites } from "./invite-links";
 import { ShowComponent } from "src/components/show";
@@ -705,8 +712,22 @@ const AllActionForm = ({
   // Watch org level to auto-disable ws fields and keep default workspace role
   // aligned (selecting Org Viewer defaults workspace role to Workspace Viewer).
   const watchedOrgLevel = inviteForm.watch("orgLevel");
+  const watchedWsLevel = inviteForm.watch("wsLevel");
   const isOrgAdminOrAbove =
     watchedOrgLevel != null && watchedOrgLevel >= LEVELS.ADMIN;
+  const effectiveInviteLevel = isOrgAdminOrAbove
+    ? watchedOrgLevel
+    : Math.max(watchedOrgLevel ?? 0, watchedWsLevel ?? 0);
+  const effectiveInviteLabel = isOrgAdminOrAbove
+    ? orgLevelToString[watchedOrgLevel] || "Admin"
+    : wsLevelToString[effectiveInviteLevel] ||
+      orgLevelToString[effectiveInviteLevel] ||
+      "Viewer";
+  const hasElevatedWorkspaceRole =
+    !isOrgAdminOrAbove &&
+    watchedOrgLevel != null &&
+    watchedWsLevel != null &&
+    watchedWsLevel > watchedOrgLevel;
 
   useEffect(() => {
     if (watchedOrgLevel === LEVELS.VIEWER) {
@@ -879,6 +900,42 @@ const AllActionForm = ({
                 <Typography variant="body2" color="text.secondary">
                   Owner and Admin roles have automatic access to all workspaces.
                 </Typography>
+              )}
+              {!isOrgAdminOrAbove && watchedOrgLevel != null && (
+                <Box
+                  data-testid="invite-effective-access-preview"
+                  sx={{
+                    p: 1.25,
+                    borderRadius: 1,
+                    bgcolor: "action.hover",
+                    border: "1px solid",
+                    borderColor: "divider",
+                  }}
+                >
+                  <Typography variant="caption" color="text.secondary">
+                    Effective access preview
+                  </Typography>
+                  <Typography variant="body2" color="text.primary">
+                    Organization:{" "}
+                    <strong>
+                      {orgLevelToString[watchedOrgLevel] || "Member"}
+                    </strong>{" "}
+                    · Selected workspaces:{" "}
+                    <strong>{effectiveInviteLabel}</strong>
+                  </Typography>
+                </Box>
+              )}
+              {hasElevatedWorkspaceRole && (
+                <Alert
+                  severity="warning"
+                  data-testid="invite-role-elevation-warning"
+                >
+                  Effective permissions use the higher of the organization and
+                  workspace roles. Inviting a{" "}
+                  {orgLevelToString[watchedOrgLevel] || "Viewer"} as{" "}
+                  {wsLevelToString[watchedWsLevel] || "Workspace Admin"} grants{" "}
+                  {effectiveInviteLabel} permissions in the selected workspaces.
+                </Alert>
               )}
             </Box>
           }
