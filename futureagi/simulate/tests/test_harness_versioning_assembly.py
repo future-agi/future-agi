@@ -1143,9 +1143,12 @@ class TestCast:
             )
             return version
 
-        # A later version of the same agent (its prompt edited) certifies with the records too.
+        # A later version of the same agent (its prompt edited, or made by a Sync) certifies with the records too.
         assert "environment-bundle/manifest.json" in assembled_for(
             "r3", version_reaching(facts.source)
+        )
+        assert "environment-bundle/manifest.json" in assembled_for(
+            "r5", version_reaching({**facts.source, "profile_digest": "sha256:synced"})
         )
         # Another assistant is a different agent: its run is given none of this one's records.
         assert "environment-bundle/manifest.json" not in assembled_for(

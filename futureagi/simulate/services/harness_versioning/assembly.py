@@ -885,8 +885,8 @@ _PROVIDER_MANIFEST_METADATA_KEYS = (
 
 def _same_provider_agent(job: HostedHarnessJob, environment: HostedHarnessJob) -> bool:
     """Whether the run's agent is the one the environment's kept bundle was sealed for: its pinned version, or
-    another version of the same agent (the same source, connector and mode, as after a prompt or setting edit).
-    Another assistant or repository is a different agent."""
+    another version of the same agent (the same source, connector and mode, as after a prompt or setting edit or
+    a Sync, which changes only what the provider held). Another assistant or repository is a different agent."""
     from simulate.services.harness_versioning.backfill import effective_runtime
 
     if job.agent_version_id == environment.agent_version_id:
@@ -901,8 +901,15 @@ def _same_provider_agent(job: HostedHarnessJob, environment: HostedHarnessJob) -
         )
         if not runtime:
             return False
-        identity = runtime_identity(runtime)
-        reached.append((identity.source, identity.connector, identity.mode))
+        source = {
+            name: value
+            for name, value in (runtime.source or {}).items()
+            if name != "profile_digest"
+        }
+        agent = runtime.agent_payload or {}
+        reached.append(
+            (runtime.source_kind, source, agent.get("connector"), agent.get("mode"))
+        )
     return reached[0] == reached[1]
 
 

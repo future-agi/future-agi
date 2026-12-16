@@ -133,6 +133,9 @@ _NEUTRAL_RECEIPT_STATUSES = frozenset({"completed", "pending_grade", "pending_gr
 _TRIAL_FAILURE_COPY = {
     "agent_exited_before_ready": "The agent stopped before it was ready.",
     "target_agent_stalled": "The agent stopped responding during the trial.",
+    "vapi_target_id_unavailable": (
+        "This voice environment lost its Vapi setup. Rebuild the environment to fix it."
+    ),
 }
 
 
