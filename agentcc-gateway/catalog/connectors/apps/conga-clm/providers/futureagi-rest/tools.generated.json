@@ -1,0 +1,772 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://documentation.conga.com/clm",
+    "sha256": "baae4f97645b71781dfe409838b15144f5fec9fe4a0a1c203566ae506ff0918e"
+  },
+  "tools": [
+    {
+      "name": "list_conga_agreements",
+      "title": "List Conga CLM conga agreements",
+      "description": "Retrieve a paginated list of conga agreements from Conga CLM.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/contract-management/v1/agreements"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status_category": {
+            "type": "string",
+            "description": "Request/InAuthoring/InEffect/Expired"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum conga agreements per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://coreapps.congacloud.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_conga_agreement",
+      "title": "Get Conga CLM conga agreement",
+      "description": "Fetch full details for one Conga CLM conga agreement by conga_agreement_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/contract-management/v1/agreements/{conga_agreement_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status_category": {
+            "type": "string",
+            "description": "Request/InAuthoring/InEffect/Expired"
+          },
+          "conga_agreement_id": {
+            "type": "string",
+            "description": "Conga CLM conga agreement identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://coreapps.congacloud.com",
+        "required": [
+          "conga_agreement_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_conga_agreements",
+      "title": "Search Conga CLM conga agreements",
+      "description": "Search and filter Conga CLM conga agreements by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/contract-management/v1/agreements/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status_category": {
+            "type": "string",
+            "description": "Request/InAuthoring/InEffect/Expired"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for conga agreements"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://coreapps.congacloud.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_conga_agreement",
+      "title": "Create Conga CLM conga agreement",
+      "description": "Create a new conga agreement record in Conga CLM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/contract-management/v1/agreements"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status_category": {
+            "type": "string",
+            "description": "Request/InAuthoring/InEffect/Expired"
+          },
+          "name": {
+            "type": "string",
+            "description": "Agreement title"
+          },
+          "account_id": {
+            "type": "string",
+            "description": "Customer account ID"
+          },
+          "contract_start_date": {
+            "type": "string",
+            "description": "Effective date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://coreapps.congacloud.com",
+        "required": [
+          "name",
+          "account_id",
+          "contract_start_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_conga_agreement",
+      "title": "Update Conga CLM conga agreement",
+      "description": "Update fields on an existing Conga CLM conga agreement.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/contract-management/v1/agreements/{conga_agreement_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status_category": {
+            "type": "string",
+            "description": "Request/InAuthoring/InEffect/Expired"
+          },
+          "conga_agreement_id": {
+            "type": "string",
+            "description": "Conga CLM conga agreement identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Agreement title"
+          },
+          "account_id": {
+            "type": "string",
+            "description": "Customer account ID"
+          },
+          "contract_start_date": {
+            "type": "string",
+            "description": "Effective date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://coreapps.congacloud.com",
+        "required": [
+          "conga_agreement_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_conga_clauses",
+      "title": "List Conga CLM conga clauses",
+      "description": "Retrieve a paginated list of conga clauses from Conga CLM.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/contract-management/v1/clauses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum conga clauses per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://coreapps.congacloud.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_conga_clause",
+      "title": "Get Conga CLM conga clause",
+      "description": "Fetch full details for one Conga CLM conga clause by conga_clause_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/contract-management/v1/clauses/{conga_clause_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "conga_clause_id": {
+            "type": "string",
+            "description": "Conga CLM conga clause identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://coreapps.congacloud.com",
+        "required": [
+          "conga_clause_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_conga_clause",
+      "title": "Create Conga CLM conga clause",
+      "description": "Create a new conga clause record in Conga CLM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/contract-management/v1/clauses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Playbook clause name"
+          },
+          "clause_type": {
+            "type": "string",
+            "description": "Standard or Fallback"
+          },
+          "body": {
+            "type": "string",
+            "description": "Clause body text"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://coreapps.congacloud.com",
+        "required": [
+          "name",
+          "clause_type",
+          "body"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_conga_clause",
+      "title": "Delete Conga CLM conga clause",
+      "description": "Permanently delete a conga clause from Conga CLM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/contract-management/v1/clauses/{conga_clause_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "conga_clause_id": {
+            "type": "string",
+            "description": "Conga CLM conga clause identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://coreapps.congacloud.com",
+        "required": [
+          "conga_clause_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_conga_templates",
+      "title": "List Conga CLM conga templates",
+      "description": "Retrieve a paginated list of conga templates from Conga CLM.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/contract-management/v1/templates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active templates"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum conga templates per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://coreapps.congacloud.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_conga_template",
+      "title": "Get Conga CLM conga template",
+      "description": "Fetch full details for one Conga CLM conga template by conga_template_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/contract-management/v1/templates/{conga_template_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active templates"
+          },
+          "conga_template_id": {
+            "type": "string",
+            "description": "Conga CLM conga template identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://coreapps.congacloud.com",
+        "required": [
+          "conga_template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_conga_template",
+      "title": "Create Conga CLM conga template",
+      "description": "Create a new conga template record in Conga CLM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/contract-management/v1/templates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active templates"
+          },
+          "name": {
+            "type": "string",
+            "description": "Merge document template"
+          },
+          "agreement_types": {
+            "type": "array",
+            "description": "Supported contract types",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://coreapps.congacloud.com",
+        "required": [
+          "name",
+          "agreement_types"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_conga_template",
+      "title": "Update Conga CLM conga template",
+      "description": "Update fields on an existing Conga CLM conga template.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/contract-management/v1/templates/{conga_template_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active templates"
+          },
+          "conga_template_id": {
+            "type": "string",
+            "description": "Conga CLM conga template identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Merge document template"
+          },
+          "agreement_types": {
+            "type": "array",
+            "description": "Supported contract types",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://coreapps.congacloud.com",
+        "required": [
+          "conga_template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_conga_obligations",
+      "title": "List Conga CLM conga obligations",
+      "description": "Retrieve a paginated list of conga obligations from Conga CLM.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/contract-management/v1/obligations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Pending/Completed/Overdue"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum conga obligations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://coreapps.congacloud.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_conga_obligation",
+      "title": "Get Conga CLM conga obligation",
+      "description": "Fetch full details for one Conga CLM conga obligation by conga_obligation_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/contract-management/v1/obligations/{conga_obligation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Pending/Completed/Overdue"
+          },
+          "conga_obligation_id": {
+            "type": "string",
+            "description": "Conga CLM conga obligation identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://coreapps.congacloud.com",
+        "required": [
+          "conga_obligation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_conga_obligation",
+      "title": "Create Conga CLM conga obligation",
+      "description": "Create a new conga obligation record in Conga CLM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/contract-management/v1/obligations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Pending/Completed/Overdue"
+          },
+          "agreement_id": {
+            "type": "string",
+            "description": "Agreement UUID"
+          },
+          "description": {
+            "type": "string",
+            "description": "Contractual deliverable"
+          },
+          "due_date": {
+            "type": "string",
+            "description": "Due YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://coreapps.congacloud.com",
+        "required": [
+          "agreement_id",
+          "description",
+          "due_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_conga_obligation",
+      "title": "Update Conga CLM conga obligation",
+      "description": "Update fields on an existing Conga CLM conga obligation.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/contract-management/v1/obligations/{conga_obligation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Pending/Completed/Overdue"
+          },
+          "conga_obligation_id": {
+            "type": "string",
+            "description": "Conga CLM conga obligation identifier"
+          },
+          "agreement_id": {
+            "type": "string",
+            "description": "Agreement UUID"
+          },
+          "description": {
+            "type": "string",
+            "description": "Contractual deliverable"
+          },
+          "due_date": {
+            "type": "string",
+            "description": "Due YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://coreapps.congacloud.com",
+        "required": [
+          "conga_obligation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "generate_conga_doc",
+      "title": "Generate Conga Contract Document",
+      "description": "Merge CRM quote data and playbook clauses into a DOCX/PDF contract.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/contract-management/v1/agreements/{agreement_id}/generate"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "agreement_id": {
+            "type": "string",
+            "description": "Agreement UUID"
+          },
+          "template_id": {
+            "type": "string",
+            "description": "Template UUID"
+          },
+          "output_format": {
+            "type": "string",
+            "description": "DOCX or PDF"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://coreapps.congacloud.com",
+        "required": [
+          "agreement_id",
+          "template_id",
+          "output_format"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "terminate_conga_agreement",
+      "title": "Terminate Conga Agreement",
+      "description": "Transition an active executed Conga contract to terminated status.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/api/contract-management/v1/agreements/{agreement_id}/terminate"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "agreement_id": {
+            "type": "string",
+            "description": "Agreement UUID"
+          },
+          "termination_date": {
+            "type": "string",
+            "description": "Effective date YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://coreapps.congacloud.com",
+        "required": [
+          "agreement_id",
+          "termination_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

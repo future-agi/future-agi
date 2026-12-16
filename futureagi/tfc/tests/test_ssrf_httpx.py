@@ -5,12 +5,13 @@ import asyncio
 import socket
 import ssl
 
+import anyio
 import httpcore
 import httpx
 import pytest
 
 from tfc.utils import ssrf_guard
-from tfc.utils.ssrf_guard import SsrfBlocked
+from tfc.utils.ssrf_guard import HostNotResolved, SsrfBlocked
 from tfc.utils.ssrf_httpx import (
     check_outbound_url,
     pinned_async_client,
@@ -222,9 +223,39 @@ def test_async_client_checks_each_connection_too(dns, connects):
 async def test_async_client_requires_every_address_to_be_allowed(dns, connects):
     dns.table["service.example.com"] = [PUBLIC_IP, "::ffff:203.0.113.10"]
     async with pinned_async_client() as client:
-        with pytest.raises(SsrfBlocked):
+        with pytest.raises(SsrfBlocked) as exc_info:
             await client.get("https://service.example.com/")
+    assert not isinstance(exc_info.value, HostNotResolved)
+    assert "service.example.com" in dns.calls
     assert connects == []
+
+
+async def test_async_client_fallback_passes_remaining_connect_timeout(dns, monkeypatch):
+    second_ip = "93.184.216.35"
+    dns.table["dual.example.com"] = [PUBLIC_IP, second_ip]
+    attempts = []
+
+    async def connect_tcp(self, host, port, timeout=None, **kwargs):
+        attempts.append((host, port, timeout))
+        if len(attempts) == 1:
+            await anyio.sleep(0.1)
+            raise httpcore.ConnectError("refused")
+        raise Connected(host)
+
+    monkeypatch.setattr(httpcore.AnyIOBackend, "connect_tcp", connect_tcp)
+
+    async with pinned_async_client(timeout=httpx.Timeout(1.0)) as client:
+        with pytest.raises(Connected):
+            await client.get("https://dual.example.com/")
+
+    assert [(host, port) for host, port, _ in attempts] == [
+        (PUBLIC_IP, 443),
+        (second_ip, 443),
+    ]
+    first_timeout = attempts[0][2]
+    second_timeout = attempts[1][2]
+    assert first_timeout is not None and 0 < first_timeout <= 1.0
+    assert second_timeout is not None and 0 < second_timeout < first_timeout - 0.05
 
 
 class _OneResponseStream(httpcore.NetworkStream):

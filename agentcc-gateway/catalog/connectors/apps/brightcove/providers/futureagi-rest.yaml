@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "brightcove"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/brightcove/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Brightcove API key"
+      help: "API credential from your Brightcove developer settings."
+      helpUrl: "https://apis.support.brightcove.com/cms/index.html"
+  verify:
+    tool: "list_cms_videos"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://apis.support.brightcove.com/cms/index.html"
+    format: "openapi-3"
+    sha256: "e6df0b6336955cbe11b9fab2743270de36fd236b7f5b1136021ae8f89376016c"
+    licence: "Vendor API specification at brightcove.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://apis.support.brightcove.com/cms/index.html"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

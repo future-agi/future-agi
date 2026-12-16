@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "faire-wholesale"
+version: "1.0.0"
+name: "Faire"
+description: "Online wholesale marketplace API connecting indie brands with independent retail boutiques."
+vendor:
+  name: "Faire Wholesale"
+  domains:
+    - "faire.com"
+    - "github.io"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "wholesale-marketplace"
+  - "b2b-retail"
+  - "ecommerce"
+tags:
+  - "wholesale"
+  - "brands"
+  - "boutiques"
+  - "orders"
+docsUrl: "https://faire.github.io/external-api-v2-docs/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://faire.github.io/external-api-v2-docs/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

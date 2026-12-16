@@ -305,10 +305,12 @@ def _build_private_versions(
 
 
 def _dispatch_run(run: HostedHarnessJob) -> None:
+    from simulate.services.hosted_harness_ingress import public_base_url
+
     retry = (run.payload or {}).get("retry") or {}
     start_hosted_harness_gateway_workflow(
         str(run.id),
-        str(settings.HARNESS_PUBLIC_BASE_URL).rstrip("/"),
+        public_base_url(),
         int(retry.get("max_infrastructure_attempts", 3)),
         int(retry.get("initial_backoff_seconds", 10)),
         int(retry.get("max_backoff_seconds", 120)),

@@ -1,0 +1,664 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.olark.com/api",
+    "sha256": "38f953a6d7f9ee16bae96f14a71d86c467334800993d3864cc818e1061bc07fc"
+  },
+  "tools": [
+    {
+      "name": "list_olark_transcripts",
+      "title": "List Olark olark transcripts",
+      "description": "Retrieve a paginated list of olark transcripts from Olark.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/transcripts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum olark transcripts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.olark.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_olark_transcript",
+      "title": "Get Olark olark transcript",
+      "description": "Fetch full details for one Olark olark transcript by transcript_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/transcripts/{transcript_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "transcript_id": {
+            "type": "string",
+            "description": "Olark olark transcript identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.olark.com",
+        "required": [
+          "transcript_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_olark_transcripts",
+      "title": "Search Olark olark transcripts",
+      "description": "Search and filter Olark olark transcripts by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/transcripts/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for olark transcripts"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.olark.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_olark_transcript",
+      "title": "Delete Olark olark transcript",
+      "description": "Permanently delete a olark transcript from Olark.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/transcripts/{transcript_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "transcript_id": {
+            "type": "string",
+            "description": "Olark olark transcript identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.olark.com",
+        "required": [
+          "transcript_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_agent_groups",
+      "title": "List Olark agent groups",
+      "description": "Retrieve a paginated list of agent groups from Olark.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum agent groups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.olark.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_agent_group",
+      "title": "Get Olark agent group",
+      "description": "Fetch full details for one Olark agent group by group_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/groups/{group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "Olark agent group identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.olark.com",
+        "required": [
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_agent_group",
+      "title": "Create Olark agent group",
+      "description": "Create a new agent group record in Olark.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Chat routing group name"
+          },
+          "kind": {
+            "type": "string",
+            "description": "Support or sales"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.olark.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_agent_group",
+      "title": "Update Olark agent group",
+      "description": "Update fields on an existing Olark agent group.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/groups/{group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "Olark agent group identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Chat routing group name"
+          },
+          "kind": {
+            "type": "string",
+            "description": "Support or sales"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.olark.com",
+        "required": [
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_automation_rules",
+      "title": "List Olark automation rules",
+      "description": "Retrieve a paginated list of automation rules from Olark.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/rules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum automation rules per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.olark.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_automation_rule",
+      "title": "Get Olark automation rule",
+      "description": "Fetch full details for one Olark automation rule by rule_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/rules/{rule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rule_id": {
+            "type": "string",
+            "description": "Olark automation rule identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.olark.com",
+        "required": [
+          "rule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_automation_rule",
+      "title": "Create Olark automation rule",
+      "description": "Create a new automation rule record in Olark.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/rules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Proactive chat rule name"
+          },
+          "url_match": {
+            "type": "string",
+            "description": "Target page URL pattern"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.olark.com",
+        "required": [
+          "name",
+          "url_match"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_automation_rule",
+      "title": "Update Olark automation rule",
+      "description": "Update fields on an existing Olark automation rule.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/rules/{rule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rule_id": {
+            "type": "string",
+            "description": "Olark automation rule identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Proactive chat rule name"
+          },
+          "url_match": {
+            "type": "string",
+            "description": "Target page URL pattern"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.olark.com",
+        "required": [
+          "rule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_automation_rule",
+      "title": "Delete Olark automation rule",
+      "description": "Permanently delete a automation rule from Olark.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/rules/{rule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rule_id": {
+            "type": "string",
+            "description": "Olark automation rule identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.olark.com",
+        "required": [
+          "rule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_offline_messages",
+      "title": "List Olark offline messages",
+      "description": "Retrieve a paginated list of offline messages from Olark.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/offline-messages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum offline messages per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.olark.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_offline_message",
+      "title": "Get Olark offline message",
+      "description": "Fetch full details for one Olark offline message by message_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/offline-messages/{message_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "message_id": {
+            "type": "string",
+            "description": "Olark offline message identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.olark.com",
+        "required": [
+          "message_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_offline_message",
+      "title": "Create Olark offline message",
+      "description": "Create a new offline message record in Olark.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/offline-messages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "visitor_email": {
+            "type": "string",
+            "description": "Visitor email"
+          },
+          "body": {
+            "type": "string",
+            "description": "Offline inquiry body"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.olark.com",
+        "required": [
+          "visitor_email",
+          "body"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_offline_message",
+      "title": "Delete Olark offline message",
+      "description": "Permanently delete a offline message from Olark.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/offline-messages/{message_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "message_id": {
+            "type": "string",
+            "description": "Olark offline message identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.olark.com",
+        "required": [
+          "message_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_olark_agent_status",
+      "title": "Get Olark agent availability",
+      "description": "Check online, away, and active chat slot counts across Olark operators.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/agents/status"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "Optional group filter"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.olark.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "export_olark_chat_report",
+      "title": "Export Olark chat volume report",
+      "description": "Retrieve chat duration, CSAT rating, and missed-chat metrics by date.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/reports/chats"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start_date": {
+            "type": "string",
+            "description": "Start date YYYY-MM-DD"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "End date YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.olark.com",
+        "required": [
+          "start_date",
+          "end_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -43,6 +43,35 @@ const WORKFLOWS = [
 ];
 // The wrapper's only moved job reads the called workflow's output, not a job of its own.
 const WRAPPER_POOL = "(needs.backend.outputs.pool == 'blacksmith')";
+const MQ_FAST_GUARD =
+  "github.event_name == 'merge_group' && " +
+  "github.repository == 'future-agi/future-agi' && " +
+  "vars.MQ_FAST_RUNNER == 'gce' && " +
+  "'[\"self-hosted\", \"fagi-mq-fast\"]'";
+const MQ_FAST_HOSTED = `\${{ fromJSON(${MQ_FAST_GUARD} || '"ubuntu-latest"') }}`;
+const MQ_FAST_JOBS = new Set([
+  "backend-queue-ci/route",
+  "backend-queue-ci/backend-tests",
+  "backend-ci/policy-self-test",
+  "backend-ci/changes",
+  "backend-ci/update-safety",
+  "backend-ci/plan",
+  "backend-ci/gce",
+  "backend-ci/gce-result",
+  "backend-ci/gce-records",
+  "backend-ci/collection",
+  "backend-ci/terminal-parity",
+  "backend-ci/backend-tests",
+  "e2e-ci/queue-forks",
+  "e2e-ci/changes",
+  "e2e-ci/skills-receipts",
+  "e2e-ci/report",
+  "e2e-ci/db-reuse",
+  "e2e-ci/e2e-tests",
+  "python-types/changes",
+  "python-types/mypy-baseline",
+  "python-types/python-types-pass",
+]);
 const CHECKOUT = "actions/checkout@11d5960a326750d5838078e36cf38b85af677262";
 const FORK_CHECK = ".github/scripts/merge_group_forks.py";
 const FORK_CHECK_TEST = ".github/scripts/test_merge_group_forks.py";
@@ -503,6 +532,8 @@ test("all eligible backend, E2E and Python types queue jobs use the selected poo
       "${{ !cancelled() && github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && vars.BACKEND_QUEUE_RUNNER == 'blacksmith-overflow' }}",
     "backend-ci/timings":
       "${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/dev' }}",
+    "backend-ci/contract-drift":
+      "${{ !cancelled() && github.workflow == 'Backend CI' && github.event_name == 'push' && github.ref == 'refs/heads/dev' && needs.test.result != 'skipped' }}",
     // Log mode for coverage-based selection: pull requests only, never a merge group.
     "backend-ci/impact-log":
       "${{ !cancelled() && github.event_name == 'pull_request' && vars.BACKEND_IMPACT_MODE == 'log' && github.workflow == 'Backend CI' && github.base_ref == 'dev' && github.event.pull_request.head.repo.full_name == github.repository && needs.changes.outputs.backend == 'true' && (needs.test.result == 'success' || needs.test.result == 'failure') }}",
@@ -609,11 +640,45 @@ test("all eligible backend, E2E and Python types queue jobs use the selected poo
           hostedOnlyWhen[key],
           `${key}: no job under the plain opt-in`,
         );
-        assert.equal(actual, "ubuntu-latest", key);
+        if (MQ_FAST_JOBS.has(key)) {
+          assert.equal(actual, MQ_FAST_HOSTED, key);
+          assert.deepEqual(
+            evaluate(inner(actual), {
+              github: { event_name: "merge_group", repository: UPSTREAM },
+              vars: { MQ_FAST_RUNNER: "gce" },
+            }),
+            ["self-hosted", "fagi-mq-fast"],
+            key,
+          );
+          assert.equal(
+            evaluate(inner(actual), {
+              github: { event_name: "pull_request", repository: UPSTREAM },
+              vars: { MQ_FAST_RUNNER: "gce" },
+            }),
+            "ubuntu-latest",
+            key,
+          );
+          assert.equal(
+            evaluate(inner(actual), {
+              github: { event_name: "merge_group", repository: UPSTREAM },
+              vars: { MQ_FAST_RUNNER: "" },
+            }),
+            "ubuntu-latest",
+            key,
+          );
+        } else {
+          assert.equal(actual, "ubuntu-latest", key);
+        }
         continue;
       }
       if (key === "skills-e2e-journeys/worker") {
-        assert.equal(actual, "blacksmith-8vcpu-ubuntu-2404", key);
+        // A GitHub-hosted runner by default; only the repository variable
+        // SKILLS_JOURNEY_RUNNER set to 'blacksmith' picks the paid runner.
+        assert.equal(
+          actual,
+          "${{ vars.SKILLS_JOURNEY_RUNNER == 'blacksmith' && 'blacksmith-8vcpu-ubuntu-2404' || 'ubuntu-24.04' }}",
+          key,
+        );
         continue;
       }
       (moved[name] ??= []).push(id);
@@ -622,7 +687,7 @@ test("all eligible backend, E2E and Python types queue jobs use the selected poo
         assert.deepEqual(needsOf(job), ["backend"], key);
         assert.equal(
           actual,
-          `\${{ ${WRAPPER_POOL} && '${OFF_POOL}' || 'ubuntu-latest' }}`,
+          `\${{ fromJSON(${MQ_FAST_GUARD} || (needs.backend.outputs.pool == 'blacksmith' && '"${OFF_POOL}"' || '"ubuntu-latest"')) }}`,
           key,
         );
         for (const ctx of contexts()) {
@@ -648,11 +713,19 @@ test("all eligible backend, E2E and Python types queue jobs use the selected poo
       );
       const hosted = pinnedUbuntu.has(key) ? HOSTED : "ubuntu-latest";
       const gate = isShard ? SELECTION : POOL;
-      assert.equal(
-        actual,
-        `\${{ ${gate} && '${OFF_POOL}' || '${hosted}' }}`,
-        key,
-      );
+      if (MQ_FAST_JOBS.has(key)) {
+        assert.equal(
+          actual,
+          `\${{ fromJSON(${MQ_FAST_GUARD} || (needs.queue-pool.outputs.pool == 'blacksmith' && '"${OFF_POOL}"' || '"${hosted}"')) }}`,
+          key,
+        );
+      } else {
+        assert.equal(
+          actual,
+          `\${{ ${gate} && '${OFF_POOL}' || '${hosted}' }}`,
+          key,
+        );
+      }
       let offPoolSeen = false;
       for (const ctx of contexts()) {
         const offPool = isShard ? wantsOffPool(ctx) : poolSaysPaid(ctx);
@@ -769,8 +842,9 @@ test("E2E CI asks the fork check on every merge group, and any doubt answers for
           !cancelled && event_name === "merge_group" && repository === UPSTREAM,
           `${event_name} ${repository} ${cancelled}`,
         );
-  // Hosted, failing soft and asking for no more than queue-pool does.
-  assert.equal(job["runs-on"], "ubuntu-latest");
+  // Hosted by default (or fast merge-queue pool when MQ_FAST_RUNNER=='gce'),
+  // failing soft and asking for no more than queue-pool does.
+  assert.equal(job["runs-on"], MQ_FAST_HOSTED);
   assert.equal(job["timeout-minutes"], pool["timeout-minutes"]);
   assert.equal(job["continue-on-error"], true);
   assert.equal(job.needs, undefined);

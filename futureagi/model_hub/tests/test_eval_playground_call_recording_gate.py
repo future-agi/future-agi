@@ -457,14 +457,17 @@ def evidence_execute_for(spans_by_trace, sent=None):
     """Stands in for ``simulation_recordings.evidence_execute``, which the
     evidence read looks up when it runs.
 
-    Answers the size probe and the evidence statements for the traces of
-    ``spans_by_trace`` (``{trace id: [(attributes, metadata[, resources]),
-    ...]}``), each span read by the link resolver as the store's extraction
-    reads it. A trace it holds no span of has no row. Each statement is
-    recorded in ``sent`` when given.
+    Answers the resource mark probe, the size probe and the evidence
+    statements for the traces of ``spans_by_trace`` (``{trace id:
+    [(attributes, metadata[, resources]), ...]}``), each span read by the
+    link resolver as the store's extraction reads it; a trace is resource
+    marked where a span's resources hold a simulation mark or run field
+    (``recording_resource_marks``). A trace it holds no span of has no row.
+    Each statement is recorded in ``sent`` when given.
     """
     from tracer.services.simulation_recordings import (
         _mark_and_runs,
+        recording_resource_marks,
         span_call_links,
     )
 
@@ -494,6 +497,14 @@ def evidence_execute_for(spans_by_trace, sent=None):
             if not spans:
                 continue
             key = {"ev_project_id": project_id, "ev_trace_id": trace_id}
+            if "AS ev_resource_mark" in sql:
+                marked = any(
+                    recording_resource_marks(span[2]) is not None
+                    for span in spans
+                    if len(span) > 2
+                )
+                rows.append({**key, "ev_resource_mark": int(marked)})
+                continue
             if "AS ev_rows" in sql:
                 rows.append({**key, "ev_rows": len(spans)})
                 continue
@@ -625,6 +636,10 @@ def server_context(monkeypatch, organization, workspace):
             )
             monkeypatch.setattr(
                 playground, "_playground_trace_and_spans", lambda *_: (trace, [])
+            )
+            monkeypatch.setattr(
+                "tracer.services.simulation_recordings.evidence_execute",
+                evidence_execute_for({str(trace.id): [({}, {})]}),
             )
             return {"trace_id": str(trace.id)}
         session_id = str(uuid.uuid4())
@@ -1009,6 +1024,48 @@ def test_call_recording_urls_keeps_only_non_empty_url_strings():
             "recording_enabled": "yes",
             "audio_url": "   ",
         },
+    )
+
+    assert playground.call_recording_urls(call) == {url}
+
+
+def test_call_recording_urls_traverses_json_string_values():
+    nested_url = "https://recordings.example.test/json-nested.wav"
+    double_url = "https://recordings.example.test/json-double.wav"
+    list_url = "https://recordings.example.test/json-list.wav"
+    ignored_url = "https://example.test/not-a-recording.html"
+    call = SimpleNamespace(
+        recording_url=None,
+        stereo_recording_url=None,
+        provider_call_data={
+            "raw_payload": json.dumps(
+                {
+                    "artifact": {"recording_url": nested_url},
+                    "nested_json": json.dumps({"stereoRecordingUrl": double_url}),
+                    "docs_url": ignored_url,
+                }
+            ),
+        },
+        call_metadata={
+            "serialized_list": json.dumps([{"recordings": [list_url]}]),
+        },
+    )
+
+    found = playground.call_recording_urls(call)
+    assert found == {nested_url, double_url, list_url}
+    assert playground.payload_holds_any({"mapping": {"audio": nested_url}}, found)
+    assert playground.payload_holds_any({"mapping": {"audio": double_url}}, found)
+    assert playground.payload_holds_any({"mapping": {"audio": list_url}}, found)
+    assert not playground.payload_holds_any({"mapping": {"docs": ignored_url}}, found)
+
+
+def test_call_recording_urls_extracts_url_from_unparsable_json_under_recording_key():
+    url = "https://recordings.example.test/truncated-json.wav"
+    call = SimpleNamespace(
+        recording_url=None,
+        stereo_recording_url=None,
+        provider_call_data={"recording_blob": f'{{"url": "{url}"'},
+        call_metadata=None,
     )
 
     assert playground.call_recording_urls(call) == {url}
@@ -1418,6 +1475,16 @@ def linked_trace(monkeypatch, organization, workspace):
             playground, "_playground_trace_and_spans", lambda *_: (trace, [span])
         )
         monkeypatch.setattr(playground, "_chspan_to_eval_playground_view", lambda s: s)
+        monkeypatch.setattr(
+            "tracer.services.simulation_recordings.evidence_execute",
+            evidence_execute_for(
+                {
+                    str(trace.id): [
+                        (span.span_attributes, span.metadata, span.resource_attributes)
+                    ]
+                }
+            ),
+        )
         return {"trace_id": str(trace.id)}
 
     return seed

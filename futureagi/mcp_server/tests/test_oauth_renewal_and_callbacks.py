@@ -147,6 +147,7 @@ async def test_one_shot_renewal_failure_keeps_refresh_token_usable(
             user_id=str(user.id),
             organization_id=str(workspace.organization_id),
             workspace_id=str(workspace.id),
+            session_hash=user.get_session_auth_hash(),
         )
         cache.set(f"{CODE_PREFIX}{code.code}", code.model_dump(mode="json"), 600)
         initial = await provider.exchange_authorization_code(client, code)
@@ -201,6 +202,11 @@ async def test_one_shot_renewal_failure_keeps_authorization_code_usable(
     monkeypatch, fail_method, key_prefix
 ):
     """A cache error during code-exchange renewal/publish leaves the code retryable."""
+    monkeypatch.setattr(
+        oauth_provider,
+        "_grant_connection_on_fresh_connection",
+        lambda *a, **kw: (None, None, None),
+    )
     provider = FutureAGIOAuthProvider(frontend_url="https://app.example.com")
     client_info = OAuthClientInformationFull(
         client_id="client-code-retry",
@@ -239,6 +245,16 @@ async def test_one_shot_renewal_failure_keeps_authorization_code_usable(
 
 async def test_atomic_renewal_at_expiry_boundary_preserves_attribution(monkeypatch):
     """If the clock crosses expiry mid-renewal, credentials and owner renew together."""
+    monkeypatch.setattr(
+        oauth_provider,
+        "_grant_connection_on_fresh_connection",
+        lambda *a, **kw: (None, None, None),
+    )
+    monkeypatch.setattr(
+        oauth_provider,
+        "_principal_is_active_on_fresh_connection",
+        lambda *args, **kwargs: True,
+    )
     monkeypatch.setattr(
         "mcp_server.oauth_provider._principal_is_active", lambda *args: True
     )
@@ -280,9 +296,15 @@ async def test_atomic_renewal_at_expiry_boundary_preserves_attribution(monkeypat
     refresh = await provider.load_refresh_token(client_info, issued.refresh_token)
     assert refresh is not None
 
-    # First clock read sits 0.5s before expiry; every subsequent read jumps past
-    # expiry so non-atomic touch calls would renew credentials but drop owner/meta.
-    clock_state["ticks"] = [expiry - 0.5, expiry + 5.0]
+    # Arm the boundary ticks right as _commit_token_exchange starts so pre-commit
+    # revocation cache lookups do not consume the mid-renewal ticks.
+    orig_commit = oauth_provider._commit_token_exchange
+
+    def _armed_commit(*args, **kwargs):
+        clock_state["ticks"] = [expiry - 0.5, expiry + 5.0]
+        return orig_commit(*args, **kwargs)
+
+    monkeypatch.setattr(oauth_provider, "_commit_token_exchange", _armed_commit)
     rotated = await provider.exchange_refresh_token(client_info, refresh, [])
     assert rotated.refresh_token
 
@@ -301,6 +323,16 @@ async def test_atomic_renewal_at_expiry_boundary_preserves_attribution(monkeypat
 
 async def test_legacy_record_renewal_preserves_first_account_attribution(monkeypatch):
     """Legacy clients without an owner key preserve metadata owner on refresh."""
+    monkeypatch.setattr(
+        oauth_provider,
+        "_grant_connection_on_fresh_connection",
+        lambda *a, **kw: (None, None, None),
+    )
+    monkeypatch.setattr(
+        oauth_provider,
+        "_principal_is_active_on_fresh_connection",
+        lambda *args, **kwargs: True,
+    )
     monkeypatch.setattr(
         "mcp_server.oauth_provider._principal_is_active", lambda *args: True
     )
@@ -350,6 +382,16 @@ async def test_legacy_record_renewal_preserves_first_account_attribution(monkeyp
 
 async def test_renewal_restores_missing_meta_from_surviving_owner(monkeypatch):
     """If metadata is absent while owner survives, renewal restores metadata."""
+    monkeypatch.setattr(
+        oauth_provider,
+        "_grant_connection_on_fresh_connection",
+        lambda *a, **kw: (None, None, None),
+    )
+    monkeypatch.setattr(
+        oauth_provider,
+        "_principal_is_active_on_fresh_connection",
+        lambda *args, **kwargs: True,
+    )
     monkeypatch.setattr(
         "mcp_server.oauth_provider._principal_is_active", lambda *args: True
     )
