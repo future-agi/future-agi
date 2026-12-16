@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "litify"
-version: "1.0.0"
+version: "1.0.1"
 name: "Litify"
 description: "Enterprise legal operating platform built for high-volume intake, matter workflows, and firm KPIs."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://www.litify.com/"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://www.litify.com/"

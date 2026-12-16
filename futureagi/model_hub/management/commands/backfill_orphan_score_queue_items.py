@@ -31,6 +31,7 @@ from django.utils import timezone
 from model_hub.models.annotation_queues import AnnotationQueue
 from model_hub.models.score import SCORE_SOURCE_FK_MAP, Score
 from model_hub.utils.annotation_queue_helpers import (
+    DefaultQueueArchived,
     _get_source_organization,
     _resolve_default_queue_scope,
     resolve_default_queue_item_for_source,
@@ -108,6 +109,7 @@ class Command(BaseCommand):
         stats = {
             "attached": 0,
             "skipped_no_scope": 0,
+            "skipped_archived": 0,
             "skipped_org_mismatch": 0,
             "skipped_workspace_mismatch": 0,
             "skipped_conflict": 0,
@@ -275,6 +277,9 @@ class Command(BaseCommand):
 
                         if dry_run:
                             transaction.set_rollback(True)
+            except DefaultQueueArchived:
+                stats["skipped_archived"] += len(eligible_scores)
+                continue
             except IntegrityError:
                 stats["skipped_conflict"] += len(eligible_scores)
                 conflicting_ids = list(
@@ -314,6 +319,9 @@ class Command(BaseCommand):
         self.stdout.write(f"  Attached to default queue item:  {stats['attached']}")
         self.stdout.write(
             f"  Skipped (no resolvable scope):   {stats['skipped_no_scope']}"
+        )
+        self.stdout.write(
+            f"  Skipped (default queue archived): {stats['skipped_archived']}"
         )
         self.stdout.write(
             f"  Skipped (org mismatch):          {stats['skipped_org_mismatch']}"

@@ -420,6 +420,7 @@ class TestKeyScopedPolicyPreservesOrgWideRules:
                     __exit__=MagicMock(return_value=False),
                 ),
             ),
+            patch("agentcc.views.guardrail_policy.lock_org_payload"),
             patch(
                 "agentcc.views.guardrail_policy.get_or_create_org_config",
                 return_value=active_cfg,

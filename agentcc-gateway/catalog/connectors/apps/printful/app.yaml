@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "printful"
-version: "1.0.0"
+version: "1.0.1"
 name: "Printful"
 description: "Generate apparel mockups, sync print-ready designs, and fulfill custom merch orders via Printful."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developers.printful.com/docs/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.printful.com/docs/"
