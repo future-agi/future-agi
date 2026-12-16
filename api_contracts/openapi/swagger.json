@@ -206379,8 +206379,7 @@
                 },
                 "description": {
                     "title": "Description",
-                    "type": "string",
-                    "x-nullable": true
+                    "type": "string"
                 },
                 "provider": {
                     "title": "Provider",
@@ -207825,8 +207824,7 @@
                 },
                 "description": {
                     "title": "Description",
-                    "type": "string",
-                    "x-nullable": true
+                    "type": "string"
                 },
                 "provider": {
                     "title": "Provider",

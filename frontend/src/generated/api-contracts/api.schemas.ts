@@ -27098,7 +27098,7 @@ export interface AgentVersionCreateRequestApi {
    */
   agent_name?: string;
   agent_type?: AgentVersionCreateRequestApiAgentType;
-  description?: string | null;
+  description?: string;
   provider?: string | null;
   api_key?: string | null;
   assistant_id?: string | null;
