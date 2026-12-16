@@ -5,6 +5,7 @@ Mercury bank transfer invoice activation, and customer-safe billing summary engi
 from __future__ import annotations
 
 import calendar
+import uuid
 from collections.abc import Iterable
 from datetime import date, datetime
 from decimal import Decimal
@@ -254,14 +255,39 @@ def refill_monthly_scoped_credits(
     now = now or timezone.now()
 
     with transaction.atomic():
+        # Match mark_contract_invoice_paid / apply_startup_plan_preset lock order:
+        # read contract_id without a lock, lock OrganizationBillingContract first,
+        # then lock ScopedCreditGrant and re-check contract_id.
+        raw_contract_id = (
+            ScopedCreditGrant.objects.filter(pk=grant.pk)
+            .values_list("contract_id", flat=True)
+            .first()
+        )
+        if isinstance(raw_contract_id, (int, str, uuid.UUID)):
+            unlocked_contract_id = raw_contract_id
+        elif raw_contract_id is None:
+            unlocked_contract_id = None
+        else:
+            fallback_contract_id = getattr(grant, "contract_id", None)
+            unlocked_contract_id = (
+                fallback_contract_id
+                if isinstance(fallback_contract_id, (int, str, uuid.UUID))
+                else None
+            )
+        contract = None
+        if unlocked_contract_id is not None:
+            contract = (
+                OrganizationBillingContract.objects.select_for_update()
+                .filter(pk=unlocked_contract_id)
+                .first()
+            )
         locked = ScopedCreditGrant.objects.select_for_update().get(pk=grant.pk)
         contract_id = getattr(locked, "contract_id", None)
         if contract_id is not None:
-            contract = (
-                OrganizationBillingContract.objects.select_for_update()
-                .filter(pk=contract_id)
-                .first()
-            )
+            if contract_id != unlocked_contract_id:
+                contract = OrganizationBillingContract.objects.filter(
+                    pk=contract_id
+                ).first()
             if (
                 contract is None
                 or contract.deleted

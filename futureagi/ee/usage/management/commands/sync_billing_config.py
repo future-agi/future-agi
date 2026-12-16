@@ -1,8 +1,7 @@
 """
-Sync billing.yaml → PlanEntitlement DB rows.
+Sync billing.yaml entitlement defaults to PostgreSQL PlanEntitlement table.
 
-Reads the entitlements section from billing.yaml and upserts default rows
-(organization=NULL). Never touches per-org overrides (organization IS NOT NULL).
+Only touches default entitlements (organization=NULL). Never touches per-org overrides (organization IS NOT NULL).
 
 Usage:
     python manage.py sync_billing_config
@@ -13,6 +12,23 @@ from django.core.management.base import BaseCommand, CommandError
 
 from ee.usage.models.usage import PlanChoices, PlanEntitlement
 from ee.usage.services.config import BillingConfig
+
+
+def _resolve_default_entitlement(feature: str, plan_key: str):
+    """Prefer an active default row; fall back to the newest soft-deleted twin."""
+    filters = {"feature": feature, "plan": plan_key, "organization__isnull": True}
+    active = (
+        PlanEntitlement.objects.filter(**filters, deleted=False)
+        .order_by("-updated_at", "-pk")
+        .first()
+    )
+    if active is not None:
+        return active
+    return (
+        PlanEntitlement._base_manager.filter(**filters, deleted=True)
+        .order_by("-updated_at", "-pk")
+        .first()
+    )
 
 
 class Command(BaseCommand):
@@ -61,14 +77,9 @@ class Command(BaseCommand):
                     errors += 1
                     continue
 
-                if dry_run:
-                    # Inspect base manager so soft-deleted default rows are also surfaced.
-                    existing = PlanEntitlement._base_manager.filter(
-                        feature=feature,
-                        plan=plan_key,
-                        organization__isnull=True,
-                    ).first()
+                existing = _resolve_default_entitlement(feature, plan_key)
 
+                if dry_run:
                     if existing is None:
                         self.stdout.write(f"  CREATE: {feature}/{plan_key} = {value}")
                         created += 1
@@ -89,15 +100,28 @@ class Command(BaseCommand):
                     else:
                         unchanged += 1
                 else:
-                    _, was_created = PlanEntitlement._base_manager.update_or_create(
-                        feature=feature,
-                        plan=plan_key,
-                        organization=None,
-                        defaults={**defaults, "deleted": False, "deleted_at": None},
-                    )
-                    if was_created:
+                    if existing is None:
+                        PlanEntitlement.objects.create(
+                            feature=feature,
+                            plan=plan_key,
+                            organization=None,
+                            **defaults,
+                        )
                         created += 1
                     else:
+                        existing.value_int = defaults["value_int"]
+                        existing.value_bool = defaults["value_bool"]
+                        existing.deleted = False
+                        existing.deleted_at = None
+                        existing.save(
+                            update_fields=[
+                                "value_int",
+                                "value_bool",
+                                "deleted",
+                                "deleted_at",
+                                "updated_at",
+                            ]
+                        )
                         updated += 1
 
         # Summary

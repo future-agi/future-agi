@@ -1370,3 +1370,143 @@ def test_migrate_legacy_account_pool_api_keys_cli_defaults_dry_run_and_keeps_fai
     assert ok_summary["removed_from_gateway"] == 1
     assert ok_summary["removed_from_mirror"] == 1
     assert row_ok.deleted is True
+
+
+@pytest.mark.parametrize(
+    "role, level, pool_role",
+    [
+        ("Owner", 15, "owner"),
+        ("Admin", 8, "admin"),
+        ("Member", 3, "member"),
+        ("Viewer", 1, "member"),
+        # Stored by an older migration: a workspace admin is an org Member.
+        ("workspace_admin", 8, "member"),
+        ("workspace_admin", None, "member"),
+        ("Admin", None, "admin"),
+        ("Owner", None, "owner"),
+    ],
+)
+def test_pool_role_follows_the_organization_level(role, level, pool_role):
+    from accounts.models.organization_membership import OrganizationMembership
+    from agentcc.views.account_pools import _pool_role
+
+    membership = OrganizationMembership(role=role, level=level)
+
+    assert _pool_role(membership.level_or_legacy) == pool_role
+
+
+def test_pool_role_without_a_level_is_member():
+    from agentcc.views.account_pools import _pool_role
+
+    assert _pool_role(0) == "member"
+
+
+def _caller_role(membership, *, organization_role="", legacy_org=False, rows=False):
+    """The role _verified_caller_context sends for a real User whose active
+    membership in the organization is ``membership`` (or none)."""
+    import uuid
+
+    from accounts.models.user import User
+    from agentcc.views.account_pools import _proxy_headers, _verified_caller_context
+
+    org = SimpleNamespace(id=uuid.uuid4())
+    user = User(organization_role=organization_role)
+    if legacy_org:
+        user.organization_id = org.id
+    request = SimpleNamespace(user=user)
+    with (
+        patch(f"{_VIEWS}.get_request_organization", return_value=org),
+        patch.object(User, "get_membership", return_value=membership),
+        patch(
+            "accounts.models.user.OrganizationMembership._base_manager.filter"
+        ) as any_rows,
+    ):
+        any_rows.return_value.exists.return_value = rows
+        caller, err = _verified_caller_context(request)
+
+    assert err is None
+    headers = _proxy_headers(*caller)
+    assert headers["X-User-Role"] == caller[2]
+    assert headers["X-Account-Pool-Role"] == caller[2]
+    return caller[2]
+
+
+def test_caller_context_sends_member_for_an_org_level_workspace_admin():
+    from accounts.models.organization_membership import OrganizationMembership
+
+    membership = OrganizationMembership(role="workspace_admin", level=8)
+
+    assert _caller_role(membership) == "member"
+
+
+def test_caller_context_sends_admin_for_an_organization_admin():
+    from accounts.models.organization_membership import OrganizationMembership
+
+    membership = OrganizationMembership(role="Admin", level=8)
+
+    assert _caller_role(membership) == "admin"
+
+
+@pytest.mark.parametrize(
+    "organization_role, pool_role",
+    [("Owner", "owner"), ("Admin", "admin"), ("workspace_admin", "member")],
+)
+def test_caller_context_reads_a_legacy_account_role(organization_role, pool_role):
+    """An account from before organization memberships (no membership row,
+    its organization set on the user) keeps its organization role."""
+    role = _caller_role(None, organization_role=organization_role, legacy_org=True)
+
+    assert role == pool_role
+
+
+def test_caller_context_gives_no_legacy_role_with_an_inactive_membership():
+    role = _caller_role(None, organization_role="Owner", legacy_org=True, rows=True)
+
+    assert role == "member"
+
+
+@pytest.mark.parametrize("scope", [None, "", "  "])
+def test_a_blank_scope_reaches_the_gateway_as_personal(scope):
+    body = {
+        "provider": "openai-codex",
+        "auth_type": "oauth",
+        "credentials": {"access_token": "tok"},
+    }
+    if scope is not None:
+        body["scope"] = scope
+
+    resp, gw, _ = _create(body, role="admin")
+
+    assert resp.status_code == 201
+    sent = gw.account_pools_request.call_args.kwargs["json_body"]
+    assert sent["scope"] == "personal"
+
+
+def test_oauth_start_with_a_blank_scope_reaches_the_gateway_as_personal():
+    gw = MagicMock()
+    gw.account_pools_request.return_value = (200, {"authorize_url": "https://a"})
+    start = factory.post("/s", {"provider": "codex", "scope": ""}, format="json")
+
+    resp, _, _ = _call(AccountPoolsOAuthStartView, start, gw, role="admin")
+
+    assert resp.status_code == 200
+    sent = gw.account_pools_request.call_args.kwargs["json_body"]
+    assert sent["scope"] == "personal"
+
+
+def test_patch_with_a_blank_scope_keeps_the_stored_scope():
+    """A blank scope on update is not a scope change: it reaches the gateway
+    and the persisted record as sent, and both keep the stored scope."""
+    gw = MagicMock()
+    gw.account_pools_request.return_value = (200, {"account": {"id": "acc_1"}})
+    req = factory.patch("/agentcc/account-pools/acc_1", {"scope": ""}, format="json")
+
+    with patch(f"{_VIEWS}.update_persisted_account") as update_record:
+        resp, _, _ = _call(
+            AccountPoolsDetailView, req, gw, role="admin", account_id="acc_1"
+        )
+
+    assert resp.status_code == 200
+    sent = gw.account_pools_request.call_args.kwargs["json_body"]
+    assert sent["scope"] == ""
+    update_record.assert_called_once_with("org-1", "acc_1", {"scope": ""})
