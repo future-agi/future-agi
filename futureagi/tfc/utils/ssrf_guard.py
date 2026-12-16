@@ -17,7 +17,7 @@ import ssl
 import threading
 import time
 import urllib.request
-from collections.abc import Callable, Collection, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from typing import Any
@@ -40,6 +40,8 @@ _DEFAULT_TIMEOUT_SECONDS = 5
 _DEFAULT_MAX_BODY_BYTES = 25 * 1024 * 1024
 _SPAN_PATH_MAX_LEN = 40
 _HTTP_CONNECTION_POOL_CLS = urllib3.HTTPConnectionPool
+# Checked addresses dialled at most per connection, in their checked order.
+MAX_CONNECT_CANDIDATES = 4
 _monotonic = time.monotonic
 
 
@@ -249,6 +251,20 @@ def _validated_ips(
     return resolved_ips
 
 
+class CheckedAddress(str):
+    """An address to dial first; ``addresses`` holds every checked answer, so a
+    caller whose TCP connection fails can dial the next without a new lookup."""
+
+    addresses: tuple[str, ...] = ()
+
+
+def checked_addresses(address: str) -> tuple[str, ...]:
+    """Every checked address to try for ``address``, in dialling order."""
+    if isinstance(address, CheckedAddress) and address.addresses:
+        return address.addresses
+    return (address,)
+
+
 def _resolve_pinned_ip(
     host: str,
     allow_private: bool = False,
@@ -263,9 +279,12 @@ def _resolve_pinned_ip(
         raise SsrfBlocked("Cannot encode the URL host for lookup.") from None
     except socket.gaierror as e:
         raise HostNotResolved(f"Cannot resolve URL host '{host}': {e}") from None
-    return _validated_ips(
+    resolved_ips = _validated_ips(
         host, (str(info[4][0]) for info in infos), allow_private, refused
-    )[0]
+    )
+    pinned = CheckedAddress(resolved_ips[0])
+    pinned.addresses = tuple(resolved_ips)
+    return pinned
 
 
 def assert_url_host_public(url: str, *, deadline: float | None = None) -> None:
@@ -593,7 +612,7 @@ def _install_span_redaction(pool: Any, method: str, url: str, parent: Any) -> No
 
 
 def _exchange(
-    open_pool: Callable[[], Any],
+    open_pool: Callable[[], Any] | Sequence[Callable[[], Any]],
     scheme: str,
     url: str,
     method: str,
@@ -601,31 +620,48 @@ def _exchange(
     headers: dict,
     body: bytes | None,
     max_bytes: int,
-    allowed_content_encodings: Collection[str] | None,
+    allowed_content_encodings: Collection[str | None] | Collection[str] | None,
     deadline: float | None,
     truncate_at_max_bytes: bool = False,
 ) -> SsrfResponse:
-    pool = open_pool()
+    pool_factories: Sequence[Callable[[], Any]] = (
+        (open_pool,) if callable(open_pool) else tuple(open_pool)
+    )
+    pool = None
     response = None
+    body_kwargs: dict[str, Any] = {} if body is None else {"body": body}
     try:
-        if deadline is not None:
-            _remaining(deadline)
-            pool.ConnectionCls = (
-                _DeadlineHTTPSConnection
-                if scheme == "https"
-                else _DeadlineHTTPConnection
-            )
-            pool.conn_kw["deadline"] = deadline
-        _install_span_redaction(pool, method, url, _current_otel_span())
-        body_kwargs: dict[str, Any] = {} if body is None else {"body": body}
-        response = pool.request(
-            method,
-            path,
-            headers=headers,
-            redirect=False,
-            preload_content=False,
-            **body_kwargs,
-        )
+        for attempt, factory in enumerate(pool_factories, start=1):
+            if pool is not None:
+                pool.close()
+            pool = factory()
+            if deadline is not None:
+                _remaining(deadline)
+                pool.ConnectionCls = (
+                    _DeadlineHTTPSConnection
+                    if scheme == "https"
+                    else _DeadlineHTTPConnection
+                )
+                pool.conn_kw["deadline"] = deadline
+            _install_span_redaction(pool, method, url, _current_otel_span())
+            try:
+                response = pool.request(
+                    method,
+                    path,
+                    headers=headers,
+                    redirect=False,
+                    preload_content=False,
+                    **body_kwargs,
+                )
+                break
+            except urllib3.exceptions.NewConnectionError:
+                # No TCP connection, so nothing was sent: dial the next
+                # checked address, only within an overall deadline.
+                if attempt == len(pool_factories) or deadline is None:
+                    raise
+                _remaining(deadline)
+        if response is None:
+            raise ValueError("Cannot access URL.")
         if deadline is not None:
             _remaining(deadline)
         encoding = response.headers.get("Content-Encoding", "").strip().lower()
@@ -663,7 +699,8 @@ def _exchange(
         if response is not None:
             response.close()
             response.release_conn()
-        pool.close()
+        if pool is not None:
+            pool.close()
 
 
 def safe_fetch(
@@ -796,10 +833,26 @@ def safe_fetch(
         # The CA bundle is passed only when there is one, so fakes of
         # _open_pinned_pool that predate it keep working.
         options = {"ca_cert_data": ca_cert_data} if ca_cert_data else {}
-        pool_args = (parsed.scheme, pinned_ip, host, port, timeout)
+        candidates = (
+            (pinned_ip,)
+            if deadline is None
+            else checked_addresses(pinned_ip)[:MAX_CONNECT_CANDIDATES]
+        )
+        open_pools = [
+            partial(
+                _open_pinned_pool,
+                parsed.scheme,
+                candidate,
+                host,
+                port,
+                timeout,
+                **options,
+            )
+            for candidate in candidates
+        ]
         with http_client_span_url_scope(redact_path=True, host_override=host_header):
             answer = _exchange(
-                partial(_open_pinned_pool, *pool_args, **options),
+                open_pools,
                 parsed.scheme,
                 current_url,
                 method,
