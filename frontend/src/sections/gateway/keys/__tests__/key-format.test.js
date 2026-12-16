@@ -11,8 +11,9 @@ describe("keyPrefixLabel", () => {
   });
 
   it("keeps an older key's prefix as the gateway cut it", () => {
-    expect(keyPrefixLabel("sk-agentcc-4...")).toBe("sk-agentcc-4...");
-    expect(keyPrefixLabel("pk-test")).toBe("pk-test...");
+    // One ellipsis character straight after the prefix.
+    expect(keyPrefixLabel("sk-agentcc-4...")).toBe("sk-agentcc-4…");
+    expect(keyPrefixLabel("pk-test")).toBe("pk-test…");
   });
 
   it("reads the empty mark when there is no prefix", () => {
