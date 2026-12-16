@@ -69,6 +69,7 @@ MAX_IMAGE_BYTES_PER_MESSAGE = 20 * 1024 * 1024
 ATTACHMENT_READ_TIMEOUT_SECONDS = 10
 ATTACHMENT_LOAD_DEADLINE_SECONDS = 20
 _ATTACHMENT_READ_CHUNK_BYTES = 64 * 1024
+_REPLAY_WORKSPACE_RECHECK_INTERVAL_S = 1.0
 # Bounded global pool plus per-organization and per-socket concurrency caps so
 # slow reads for one socket or organization cannot exhaust the pool for others.
 ATTACHMENT_READ_MAX_WORKERS = 16
@@ -1315,6 +1316,9 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
             self._last_delivered_seq.get(conv_key, 0), max_seq
         )
 
+        if await self._close_if_workspace_unavailable():
+            return
+        last_workspace_check = time.monotonic()
         await self.send_json(
             {
                 "type": "reconnect_status",
@@ -1323,10 +1327,17 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
         )
 
         # Replay every unseen event — the frontend handlers (text_delta, tool_call_start, etc.)
-        # work identically for replayed events
+        # work identically for replayed events. Re-check live workspace access
+        # from the server on a bounded interval so mid-replay revocations stop
+        # delivery without issuing per-frame DB queries on large replays.
         for event in events:
             if self._access_refused():
                 return
+            now = time.monotonic()
+            if now - last_workspace_check >= _REPLAY_WORKSPACE_RECHECK_INTERVAL_S:
+                if await self._close_if_workspace_unavailable():
+                    return
+                last_workspace_check = now
             await self.send_json(event)
 
         logger.info(
@@ -1618,15 +1629,11 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                 raise asyncio.CancelledError
 
             await bill_once(result)
+            await self._stop_run_unless_allowed()
             if title := pending_updates.get("title"):
                 await buffered_send(
                     {"type": "title_generated", "data": {"title": title}}
                 )
-
-            # Update conversation total_tokens for compaction tracking
-            turn_tokens = result.get("input_tokens", 0) + result.get("output_tokens", 0)
-            if turn_tokens > 0:
-                await self._update_conversation_tokens(conversation_id, turn_tokens)
 
             # Send "done" message via both channels
             done_event = {
@@ -2160,6 +2167,13 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                     pending_updates.pop("title", None)
                 if mode:
                     updates["mode"] = mode
+                turn_tokens = result.get("input_tokens", 0) + result.get(
+                    "output_tokens", 0
+                )
+                if turn_tokens > 0:
+                    from django.db.models import F
+
+                    updates["total_tokens"] = F("total_tokens") + turn_tokens
                 if updates:
                     for field, value in updates.items():
                         setattr(conversation, field, value)
