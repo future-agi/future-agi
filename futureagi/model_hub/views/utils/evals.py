@@ -17,6 +17,7 @@ from agentic_eval.core_evals.fi_utils.exceptions import (
     CodeEvalSetupError,
     MediaNotAccessibleError,
 )
+from agentic_eval.core_evals.fi_utils.token_count_helper import known_total_cost
 from agentic_eval.core_evals.run_prompt.litellm_models import (
     MissingProviderKeyError,
     UnavailableModelError,
@@ -758,10 +759,10 @@ def run_eval_func(
             billing_config = None
             if BillingConfig is not None:
                 billing_config = BillingConfig.get()
-            eval_cost = getattr(eval_instance, "cost", {})
-            llm_cost = eval_cost.get("total_cost", 0)
+            eval_cost = getattr(eval_instance, "cost", None) or {}
+            llm_cost = known_total_cost(eval_cost, model=model)
             per_run_fee = billing_config.get_eval_per_run_fee() if billing_config else 0
-            actual_cost = llm_cost + per_run_fee
+            actual_cost: float | Decimal = llm_cost + per_run_fee
             _token_usage = getattr(eval_instance, "token_usage", {})
 
             # Fallback cost for comparison logging and composite eval billing.
@@ -780,7 +781,7 @@ def run_eval_func(
                     or ModelChoices.TURING_LARGE.value
                 )
                 _fallback = calculate_total_cost(pricing_model, _token_usage)
-                _fallback_cost = _fallback.get("total_cost", 0)
+                _fallback_cost = _fallback.get("total_cost") or 0
                 _pricing_source = _fallback.get("pricing_source", "")
             except Exception:
                 pass
