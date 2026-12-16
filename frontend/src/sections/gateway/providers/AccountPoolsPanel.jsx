@@ -1137,7 +1137,7 @@ export default function AccountPoolsPanel({
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setLimitsFor(null)}>Cancel</Button>
-          <Button variant="contained" onClick={handleSaveLimits}>
+          <Button variant="contained" color="primary" onClick={handleSaveLimits}>
             Save limits
           </Button>
         </DialogActions>
