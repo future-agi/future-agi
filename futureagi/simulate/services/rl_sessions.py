@@ -983,6 +983,16 @@ def create_body(session: RlSession, vetted: Mapping[str, object]) -> dict[str, o
     return body
 
 
+def check_create_error(status: int, content: bytes) -> None:
+    """Never leak the sandbox's internal ``unknown_weighted_reward`` error text to the lab."""
+    if status == 400 and b"unknown_weighted_reward" in (content or b""):
+        raise _refuse(
+            "weighted_reward_invalid",
+            f"Unknown weighted reward. Supported: {', '.join(sorted(KNOWN_WEIGHTED_REWARDS))}.",
+            400,
+        )
+
+
 def _check_test_create(
     body: Mapping[str, object], playable: Playable
 ) -> dict[str, object]:

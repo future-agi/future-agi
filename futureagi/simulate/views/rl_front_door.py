@@ -361,6 +361,7 @@ class CreateView(_OrsView):
         ):
             rl_sessions.record_start(session, vetted, playable)
             return JsonResponse({"sid": str(session.id)})
+        rl_sessions.check_create_error(status, content)
         return HttpResponse(content, status=status, content_type=content_type)
 
 

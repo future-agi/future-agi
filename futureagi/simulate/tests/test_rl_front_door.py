@@ -2441,3 +2441,24 @@ class TestWeightedRewardOptIn:
         )
         assert created.status_code == 200, created.content
         assert "weighted_reward" not in provider.server.created
+
+    def test_create_maps_sandbox_unknown_weighted_reward_without_leaking(
+        self, trainer, lock, provider, monkeypatch
+    ):
+        sid = _open(trainer)
+        orig_relay = rl_sessions.relay_buffered
+
+        def sandbox_400(session, method, path, body=b"", **kwargs):
+            if path == "create":
+                return (
+                    400,
+                    b'{"detail": "unknown_weighted_reward: supported: futureagi.reward.weighted_subgoals.v1"}',
+                    "application/json",
+                )
+            return orig_relay(session, method, path, body, **kwargs)
+
+        monkeypatch.setattr(rl_sessions, "relay_buffered", sandbox_400)
+        resp = _create(trainer, sid, {"split": "train", "index": 0})
+        assert resp.status_code == 400
+        assert resp.json()["error"] == "weighted_reward_invalid"
+        assert "unknown_weighted_reward" not in resp.content.decode("utf-8")
