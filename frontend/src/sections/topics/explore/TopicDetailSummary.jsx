@@ -312,9 +312,7 @@ function PointTip({ point, before, marker, left, stroke, rate }) {
           </Typography>
         )}
         <TipRow
-          mark={
-            <Swatch size={8} color={theme.palette.status.neutral.border} />
-          }
+          mark={<Swatch size={8} color={theme.palette.status.neutral.border} />}
           name="Sessions"
           value={formatCount(point.sessions)}
         />
