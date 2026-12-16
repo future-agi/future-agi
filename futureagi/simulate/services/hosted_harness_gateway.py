@@ -7728,10 +7728,13 @@ class HostedHarnessGateway:
             # The scoped key reaches the authoring steps only (see authoring_exports);
             # the run phase keeps the simulator key for the customer and the judge.
             bind_authoring_key(job, simulator_env, attempt=attempt)
+            # Re-cache with the scoped key added; keep the customer's secrets in the set.
             cache_attempt_redaction_values(
                 attempt.id,
                 redaction_values(
-                    {**secrets_map, **simulator_env},
+                    customer_secrets,
+                    secrets_map,
+                    simulator_env,
                     extra=export_plan.redaction_values,
                 ),
             )
