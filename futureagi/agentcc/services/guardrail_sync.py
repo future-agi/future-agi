@@ -834,8 +834,11 @@ def sync_guardrail_policies(org, user=None, *, push=True):
                 merged_entry["threshold"] = merged_entry["confidence_threshold"]
             merged_checks[name] = merged_entry
 
+    from agentcc.services.config_push import lock_org_payload
+
     try:
         with transaction.atomic():
+            lock_org_payload(org)
             active_config = lock_active_org_config(org)
 
             if not active_config:

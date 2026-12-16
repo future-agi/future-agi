@@ -88,6 +88,7 @@ def test_mcp_tool_exception_sends_fixed_message_to_model_and_logs_detail():
     marker = "SENSITIVE_MCP_BACKEND_MARKER_8d4f"
     orch = _make_orchestrator(
         user=SimpleNamespace(pk="user-1"),
+        workspace=SimpleNamespace(id="ws-1", organization_id="org-1"),
         available_resources={
             "mcp_tools": [{"name": "lookup_policy", "description": "Lookup"}]
         },
@@ -107,7 +108,7 @@ def test_mcp_tool_exception_sends_fixed_message_to_model_and_logs_detail():
 
     with (
         patch(
-            "ee.falcon_ai.models.MCPConnector.objects.filter",
+            "ee.falcon_ai.models.MCPConnector.no_workspace_objects.filter",
             return_value=connector_qs,
         ),
         patch(
