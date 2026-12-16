@@ -357,7 +357,7 @@ def test_nsjail_mounts_writable_tmpfs_and_sets_tmp_cwd_and_env(
     monkeypatch.setenv("TMPDIR", "/host/tmp")
     monkeypatch.setenv("HOST_SECRET", "must-not-leak")
     jail = Jail(executor)
-    with mock.patch.object(executor.subprocess, "run", jail):
+    with mock.patch.object(executor, "_run_nsjail_bounded", jail):
         result = run(executor, language, MARKERS[0])
 
     assert result["status"] == "success", result
