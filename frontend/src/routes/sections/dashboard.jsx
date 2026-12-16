@@ -2035,7 +2035,10 @@ export const dashboardRoutes = (
               element: <Navigate to={paths.dashboard.gateway.root} replace />,
             },
             { path: "models", element: <GatewayModels /> },
-            { path: "models/:tab", element: <GatewayModels /> },
+            { path: "models/auto", element: <GatewayModels /> },
+            { path: "models/catalog", element: <GatewayModels /> },
+            { path: "models/your", element: <GatewayModels /> },
+            { path: "models/:id", element: <GatewayModels /> },
             { path: "models/:provider/:model", element: <GatewayModels /> },
             {
               path: "capabilities",
