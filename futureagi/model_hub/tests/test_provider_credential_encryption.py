@@ -24,7 +24,11 @@ from model_hub.models.custom_models import CustomAIModel
 from model_hub.models.develop_dataset import Dataset
 from model_hub.services.gateway_provider_keys import _extract_models_list_from_api_key
 from model_hub.utils.api_column_request import resolve_secret_value
-from model_hub.utils.credential_encryption import ENCRYPTED_PREFIX
+from model_hub.utils.credential_encryption import (
+    ENCRYPTED_PREFIX,
+    _decrypt_fernet,
+    should_write_fernet_credentials,
+)
 from tfc.constants.roles import OrganizationRoles
 from tfc.management.commands.reconcile_oss_upgrade_data import (
     reconcile_all,
@@ -96,6 +100,7 @@ def _sec(ctx, name, **kw):
 
 
 def test_fernet_storage_distinct_nonces_and_nested_configs(ctx, settings):
+    settings.FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET = True
     plain = "sk-provider-secret-9876543210"
     a, b = _ak(ctx, "openai", key=plain), _ak(ctx, "anthropic", key=plain)
     ra, rb = (
@@ -134,7 +139,8 @@ def test_fernet_storage_distinct_nonces_and_nested_configs(ctx, settings):
     assert mgr.get_api_key(ctx[0].id) == cfg
 
 
-def test_secret_long_prefixed_and_metadata_preservation(auth_client, ctx):
+def test_secret_long_prefixed_and_metadata_preservation(auth_client, ctx, settings):
+    settings.FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET = True
     org, ws, user = ctx
     auth_client.force_authenticate(user=user)
     auth_client.set_workspace(ws)
@@ -199,6 +205,7 @@ def test_rolling_deploy_reads_legacy_b64_and_plaintext(ctx, settings):
     assert CustomAIModel.objects.get(id=mb.id).actual_json == exp
     assert CustomAIModel.objects.get(id=mr.id).actual_json == {"key": rp}
 
+    settings.FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET = True
     rk.save()
     rk.refresh_from_db()
     assert rk.key and rk.key.startswith(ENCRYPTED_PREFIX)
@@ -207,7 +214,8 @@ def test_rolling_deploy_reads_legacy_b64_and_plaintext(ctx, settings):
     assert rk.config_json["api_key"].startswith(ENCRYPTED_PREFIX)
 
 
-def test_tampered_wrong_key_and_missing_key_fail_closed(ctx, monkeypatch):
+def test_tampered_wrong_key_and_missing_key_fail_closed(ctx, monkeypatch, settings):
+    settings.FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET = True
     ak = _ak(ctx, "openai", key="sk-ok", config_json={"api_key": "sk-j"})
     sec, cm = _sec(ctx, "T", key="sec"), _cm(ctx, "t-m", key_config={"key": "sk-c"})
     bad = "enc::gAAAAABnot-a-valid-fernet-token"
@@ -261,6 +269,7 @@ def test_tampered_wrong_key_and_missing_key_fail_closed(ctx, monkeypatch):
 
 
 def test_backfill_command_and_reconcile_idempotent(ctx, settings):
+    settings.FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET = True
     sk = settings.SECRET_KEY = "test-secret-key-for-testing-only"
     already = _ak(ctx, "openai", key="sk-already")
     orig_ct = already.key
@@ -309,6 +318,7 @@ def test_backfill_command_and_reconcile_idempotent(ctx, settings):
 def test_ephemeral_and_missing_key_refuse_new_seals_and_preserve_legacy_metadata_saves(
     ctx, settings, monkeypatch
 ):
+    settings.FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET = True
     sk = settings.SECRET_KEY = "test-secret-key-for-testing-only"
     throwaway = Fernet.generate_key().decode("ascii")
     throwaway_next_process = Fernet.generate_key().decode("ascii")
@@ -420,7 +430,8 @@ def test_ephemeral_and_missing_key_refuse_new_seals_and_preserve_legacy_metadata
         assert ApiKey.objects.get(id=ak_leg.id).actual_key == "sk-eph-legacy-b64"
 
 
-def test_decryption_oracle_blocks_cross_row_ciphertext_submission(ctx):
+def test_decryption_oracle_blocks_cross_row_ciphertext_submission(ctx, settings):
+    settings.FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET = True
     victim_secret = "sk-victim-top-secret-key"
     victim_json_secret = "sk-victim-json-secret"
     victim_ak = _ak(
@@ -488,6 +499,7 @@ def test_decryption_oracle_blocks_cross_row_ciphertext_submission(ctx):
 
 
 def test_integrations_reencrypt_covers_model_hub_and_retires_old_key(ctx, settings):
+    settings.FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET = True
     key_a = Fernet.generate_key().decode("ascii")
     key_b = Fernet.generate_key().decode("ascii")
     with override_settings(
@@ -614,6 +626,7 @@ def test_rotated_secret_key_legacy_rows_read_save_and_backfill(ctx, settings):
         assert ApiKey.objects.get(id=ak.id).actual_key == expected_ak_key
 
     # Metadata-only save under a persistent key upgrades to enc:: of real plaintext.
+    settings.FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET = True
     ak_r = ApiKey.objects.get(id=ak.id)
     ak_r.auth_error_class = "Cleared"
     ak_r.save()
@@ -653,6 +666,7 @@ def test_rotated_secret_key_legacy_rows_read_save_and_backfill(ctx, settings):
 def test_api_views_map_encryption_key_not_configured_to_clear_400(
     auth_client, ctx, settings, monkeypatch
 ):
+    settings.FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET = True
     org, ws, user = ctx
     auth_client.force_authenticate(user=user)
     auth_client.set_workspace(ws)
@@ -851,7 +865,8 @@ def test_api_views_map_encryption_key_not_configured_to_clear_400(
         )
 
 
-def test_partial_refresh_from_db_preserves_ciphertext_oracle_guard(ctx):
+def test_partial_refresh_from_db_preserves_ciphertext_oracle_guard(ctx, settings):
+    settings.FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET = True
     victim_secret = "sk-victim-partial-refresh-secret"
     victim_json_secret = "sk-victim-partial-json-secret"
     victim_ak = _ak(
@@ -919,6 +934,7 @@ def test_partial_refresh_from_db_preserves_ciphertext_oracle_guard(ctx):
 def test_reconcile_model_hub_credentials_skips_when_no_key_in_non_local_env(
     ctx, settings, monkeypatch
 ):
+    settings.FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET = True
     sk = settings.SECRET_KEY = "test-secret-key-for-testing-only"
     ak = _ak(ctx, "openai")
     sec = _sec(ctx, "ReconcileNoKeySec")
@@ -964,8 +980,9 @@ def test_reconcile_model_hub_credentials_skips_when_no_key_in_non_local_env(
 
 
 def test_caller_supplied_base64_credentials_saved_without_16_byte_truncation(
-    auth_client, ctx, monkeypatch
+    auth_client, ctx, settings, monkeypatch
 ):
+    settings.FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET = True
     from tfc.middleware.workspace_context import restored_workspace_context
 
     org, ws, user = ctx
@@ -1094,3 +1111,497 @@ def _run_caller_supplied_base64_assertions(auth_client, ctx, monkeypatch):
         "key"
     ].startswith(ENCRYPTED_PREFIX)
     assert CustomAIModel.objects.get(id=cm_ep_id).actual_json["key"] == b64_cm_ep
+
+
+def _dev_legacy_decrypt_str(raw: str) -> str | None:
+    if not raw:
+        return None
+    try:
+        return base64.b64decode(raw)[16:].decode("utf-8")
+    except Exception:
+        return None
+
+
+def _dev_legacy_decrypt_json(val):
+    if isinstance(val, dict):
+        return {k: _dev_legacy_decrypt_json(v) for k, v in val.items()}
+    if isinstance(val, list):
+        return [_dev_legacy_decrypt_json(item) for item in val]
+    if isinstance(val, str):
+        return _dev_legacy_decrypt_str(val)
+    return val
+
+
+def _dev_legacy_is_encrypted(raw: str, sk: str) -> bool:
+    if not raw:
+        return False
+    try:
+        decoded = base64.b64decode(raw, validate=True)
+    except Exception:
+        return False
+    return decoded.startswith(sk[:16].encode("utf-8"))
+
+
+def _dev_legacy_wrap_str(val: str, sk: str) -> str:
+    if val and not _dev_legacy_is_encrypted(val, sk):
+        return _b64(val, sk)
+    return val
+
+
+def _dev_legacy_wrap_json(val, sk: str):
+    if isinstance(val, dict):
+        return {k: _dev_legacy_wrap_json(v, sk) for k, v in val.items()}
+    if isinstance(val, list):
+        return [_dev_legacy_wrap_json(item, sk) for item in val]
+    if isinstance(val, str):
+        return _dev_legacy_wrap_str(val, sk)
+    return val
+
+
+def test_phase1_rolling_deploy_default_writes_legacy_and_rollback_reverse(
+    auth_client, ctx, settings, monkeypatch
+):
+    """Phase 1 default writes legacy-salted values readable by old dev; Phase 2 and --reverse round-trip cleanly."""
+    from tfc.middleware.workspace_context import restored_workspace_context
+
+    org, ws, user = ctx
+    auth_client.force_authenticate(user=user)
+    auth_client.set_workspace(ws)
+    monkeypatch.setattr(
+        "model_hub.views.custom_model.validate_model_working", lambda **kw: "ok"
+    )
+    monkeypatch.delenv("FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET", raising=False)
+    with restored_workspace_context(workspace=ws, organization=org):
+        _run_phase1_rolling_deploy_and_rollback_assertions(
+            auth_client, ctx, settings, monkeypatch
+        )
+
+
+def _run_phase1_rolling_deploy_and_rollback_assertions(
+    auth_client, ctx, settings, monkeypatch
+):
+    org, ws, user = ctx
+    sk = settings.SECRET_KEY = "test-secret-key-for-testing-only"
+
+    # Default rolling-deploy mode must be Phase 1 (Fernet writes OFF).
+    assert settings.FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET is False
+    assert should_write_fernet_credentials() is False
+
+    # Seed one pre-existing enc:: row (e.g., partial rollout or prior Phase 2) and
+    # confirm Phase 1 metadata-only save preserves enc:: while new writes emit legacy-salted.
+    with override_settings(FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET=True):
+        existing_enc = _ak(ctx, "cohere", key="sk-existing-fernet-key")
+    existing_enc_ct = _raw("model_hub_apikey", "key", existing_enc.id)
+    assert existing_enc_ct.startswith(ENCRYPTED_PREFIX)
+
+    existing_enc_reloaded = ApiKey.objects.get(id=existing_enc.id)
+    existing_enc_reloaded.auth_error_class = "Phase1MetaKeep"
+    existing_enc_reloaded.save()
+    assert _raw("model_hub_apikey", "key", existing_enc.id) == existing_enc_ct
+    assert ApiKey.objects.get(id=existing_enc.id).actual_key == "sk-existing-fernet-key"
+
+    # Cross-row oracle remains blocked even in Phase 1 when a valid Fernet token is submitted.
+    oracle_ak = _ak(ctx, "openai", key=existing_enc_ct)
+    assert ApiKey.objects.get(id=oracle_ak.id).actual_key == existing_enc_ct
+    assert ApiKey.objects.get(id=oracle_ak.id).actual_key != "sk-existing-fernet-key"
+
+    # Phase 1 ORM writes across all 4 columns (including caller base64 & literal enc:: prefix)
+    b64_caller = base64.b64encode(b"phase1-caller:base64-secret-value").decode("ascii")
+    literal_enc_pref = "enc::user-supplied-literal-phase1"
+    cfg_plain = {
+        "api_key": "sk-phase1-cfg-key",
+        "api_base": "https://phase1.openai.azure.example",
+        "nested": {"headers": [b64_caller], "retries": 2},
+        "enabled": True,
+    }
+    cm_plain = {
+        "api_key": "sk-phase1-cm-key",
+        "nested": [{"token": "sk-phase1-cm-list"}],
+        "enabled": True,
+    }
+    ak1 = _ak(ctx, "openai", key="sk-phase1-orm-key")
+    ak_cfg = _ak(ctx, "azure", config_json=cfg_plain)
+    sec1 = _sec(ctx, "Phase1OrmSecret", secret_type=SecretType.TOKEN, key=b64_caller)
+    sec_lit = _sec(
+        ctx, "Phase1LitSecret", secret_type=SecretType.OTHER, key=literal_enc_pref
+    )
+    cm1 = _cm(ctx, "phase1-orm-cm", "azure", key_config=cm_plain)
+
+    # Phase 1 HTTP writes across endpoints
+    if True:
+        ep_ak_resp = auth_client.post(
+            "/model-hub/api-keys/",
+            {"provider": "anthropic", "key": "sk-phase1-http-key"},
+            format="json",
+        )
+        assert ep_ak_resp.status_code == http_status.HTTP_200_OK
+        ep_ak_id = ep_ak_resp.json()["result"]["id"]
+
+        ep_sec_resp = auth_client.post(
+            "/model-hub/secrets/",
+            {
+                "name": "Phase1HttpSec",
+                "secret_type": SecretType.TOKEN,
+                "key": "sec-phase1-http",
+            },
+            format="json",
+        )
+        assert ep_sec_resp.status_code == http_status.HTTP_201_CREATED
+        ep_sec_id = ep_sec_resp.json()["id"]
+
+        ep_cm_resp = auth_client.post(
+            "/model-hub/custom_models/create/",
+            {
+                "model_provider": "openai",
+                "model_name": "gpt-4o-mini",
+                "input_token_cost": 0.1,
+                "output_token_cost": 0.2,
+                "config_json": {"key": "sk-phase1-http-cm"},
+            },
+            format="json",
+        )
+        assert ep_cm_resp.status_code == http_status.HTTP_200_OK
+        ep_cm_id = ep_cm_resp.json()["result"]["data"]["id"]
+
+    # Raw DB values in Phase 1 must be legacy salted-base64 readable by old dev decrypt_key/decrypt_json.
+    ak1_raw = _raw("model_hub_apikey", "key", ak1.id)
+    ak_cfg_raw = _d(_raw("model_hub_apikey", "config_json", ak_cfg.id))
+    sec1_raw = _raw("secrets", "key", sec1.id)
+    sec_lit_raw = _raw("secrets", "key", sec_lit.id)
+    cm1_raw = _d(_raw("model_hub_customaimodel", "key_config", cm1.id))
+    ep_ak_raw = _raw("model_hub_apikey", "key", ep_ak_id)
+    ep_sec_raw = _raw("secrets", "key", ep_sec_id)
+    ep_cm_raw = _d(_raw("model_hub_customaimodel", "key_config", ep_cm_id))
+
+    for val in (
+        ak1_raw,
+        ak_cfg_raw["api_key"],
+        ak_cfg_raw["nested"]["headers"][0],
+        sec1_raw,
+        sec_lit_raw,
+        cm1_raw["api_key"],
+        cm1_raw["nested"][0]["token"],
+        ep_ak_raw,
+        ep_sec_raw,
+        ep_cm_raw["key"],
+    ):
+        assert not val.startswith(ENCRYPTED_PREFIX)
+        assert _dev_legacy_is_encrypted(val, sk)
+
+    assert _dev_legacy_decrypt_str(ak1_raw) == "sk-phase1-orm-key"
+    assert _dev_legacy_decrypt_json(ak_cfg_raw) == cfg_plain
+    assert _dev_legacy_decrypt_str(sec1_raw) == b64_caller
+    assert _dev_legacy_decrypt_str(sec_lit_raw) == literal_enc_pref
+    assert _dev_legacy_decrypt_json(cm1_raw) == cm_plain
+    assert _dev_legacy_decrypt_str(ep_ak_raw) == "sk-phase1-http-key"
+    assert _dev_legacy_decrypt_str(ep_sec_raw) == "sec-phase1-http"
+    assert _dev_legacy_decrypt_json(ep_cm_raw) == {"key": "sk-phase1-http-cm"}
+
+    # New code also reads back every Phase 1 row cleanly.
+    assert ApiKey.objects.get(id=ak1.id).actual_key == "sk-phase1-orm-key"
+    assert ApiKey.objects.get(id=ak_cfg.id).actual_json == cfg_plain
+    assert SecretModel.objects.get(id=sec1.id).actual_key == b64_caller
+    assert SecretModel.objects.get(id=sec_lit.id).actual_key == literal_enc_pref
+    assert CustomAIModel.objects.get(id=cm1.id).actual_json == cm_plain
+
+    # Reconcile must NOT convert legacy rows while Phase 1 write flag is off (expand, all, or post-rollout).
+    assert "model_hub_credentials" not in reconcile_all(phase="expand")
+    assert (
+        reconcile_all(phase="all")["model_hub_credentials"]["status"]
+        == "skipped_write_fernet_disabled"
+    )
+    assert (
+        reconcile_all(phase="post-rollout")["model_hub_credentials"]["status"]
+        == "skipped_write_fernet_disabled"
+    )
+    assert _raw("model_hub_apikey", "key", ak1.id) == ak1_raw
+
+    # Metadata-only save in Phase 1 preserves legacy format.
+    ak1_reloaded = ApiKey.objects.get(id=ak1.id)
+    ak1_reloaded.auth_error_class = "Phase1MetaLegacy"
+    ak1_reloaded.save()
+    assert _raw("model_hub_apikey", "key", ak1.id) == ak1_raw
+
+    # Phase 2: enable flag via env var -> new writes emit enc:: and post-rollout backfills legacy rows.
+    # Note: pytest's settings fixture wraps django.conf.settings, so clear the override on settings
+    # or test via env var with UserSettingsHolder cleared and via override_settings.
+    with override_settings():
+        from django.conf import settings as django_settings
+
+        holder = getattr(django_settings, "_wrapped", None)
+        if (
+            hasattr(holder, "__dict__")
+            and "FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET" in holder.__dict__
+        ):
+            del holder.__dict__["FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET"]
+        monkeypatch.setenv("FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET", "true")
+        assert should_write_fernet_credentials() is True
+
+        ak2 = _ak(ctx, "openai", key="sk-phase2-new-key")
+        assert _raw("model_hub_apikey", "key", ak2.id).startswith(ENCRYPTED_PREFIX)
+        post = reconcile_all(phase="post-rollout")["model_hub_credentials"]
+        assert post["status"] == "encrypted"
+        assert post["api_keys_encrypted"] >= 2
+        assert post["secrets_encrypted"] >= 3
+        assert post["custom_models_encrypted"] >= 2
+        assert _raw("model_hub_apikey", "key", ak1.id).startswith(ENCRYPTED_PREFIX)
+        assert _d(_raw("model_hub_apikey", "config_json", ak_cfg.id))[
+            "api_key"
+        ].startswith(ENCRYPTED_PREFIX)
+        assert _raw("secrets", "key", sec1.id).startswith(ENCRYPTED_PREFIX)
+        assert _d(_raw("model_hub_customaimodel", "key_config", cm1.id))[
+            "api_key"
+        ].startswith(ENCRYPTED_PREFIX)
+        assert (
+            reconcile_all(phase="post-rollout")["model_hub_credentials"]["status"]
+            == "clean"
+        )
+
+    # Seed one tampered enc:: row to verify --reverse safely skips undecryptable tokens.
+    tampered_sec = _sec(ctx, "TamperedReverseSec")
+    tampered_tok = "enc::gAAAAABnot-a-valid-fernet-token"
+    _set("secrets", tampered_sec.id, key=tampered_tok)
+
+    # Rollback preparation: --reverse --dry-run makes no writes; --reverse restores legacy-salted format.
+    rev_dry, rev_out, rev_again = StringIO(), StringIO(), StringIO()
+    call_command(
+        "encrypt_provider_credentials", "--reverse", "--dry-run", stdout=rev_dry
+    )
+    dry_res = json.loads(rev_dry.getvalue())
+    assert (
+        dry_res["mode"] == "reverse"
+        and dry_res["found"] >= 8
+        and dry_res["reversed"] == 0
+    )
+    assert _raw("model_hub_apikey", "key", ak1.id).startswith(ENCRYPTED_PREFIX)
+
+    call_command("encrypt_provider_credentials", "--reverse", stdout=rev_out)
+    rev_res = json.loads(rev_out.getvalue())
+    assert rev_res["mode"] == "reverse"
+    assert rev_res["api_keys_reversed"] >= 3
+    assert rev_res["secrets_reversed"] >= 3
+    assert rev_res["custom_models_reversed"] >= 2
+    assert rev_res["skipped_undecryptable"] == 1
+    assert rev_res["skipped_oracle_guarded"] == 1
+    assert _raw("secrets", "key", tampered_sec.id) == tampered_tok
+    assert ApiKey.objects.get(id=oracle_ak.id).actual_key == existing_enc_ct
+
+    rev_ak1 = _raw("model_hub_apikey", "key", ak1.id)
+    rev_ak_cfg = _d(_raw("model_hub_apikey", "config_json", ak_cfg.id))
+    rev_sec1 = _raw("secrets", "key", sec1.id)
+    rev_sec_lit = _raw("secrets", "key", sec_lit.id)
+    rev_cm1 = _d(_raw("model_hub_customaimodel", "key_config", cm1.id))
+    rev_ak2 = _raw("model_hub_apikey", "key", ak2.id)
+
+    for val in (
+        rev_ak1,
+        rev_ak_cfg["api_key"],
+        rev_ak_cfg["nested"]["headers"][0],
+        rev_sec1,
+        rev_sec_lit,
+        rev_cm1["api_key"],
+        rev_cm1["nested"][0]["token"],
+        rev_ak2,
+    ):
+        assert not val.startswith(ENCRYPTED_PREFIX)
+        assert _dev_legacy_is_encrypted(val, sk)
+
+    assert _dev_legacy_decrypt_str(rev_ak1) == "sk-phase1-orm-key"
+    assert _dev_legacy_decrypt_json(rev_ak_cfg) == cfg_plain
+    assert _dev_legacy_decrypt_str(rev_sec1) == b64_caller
+    assert _dev_legacy_decrypt_str(rev_sec_lit) == literal_enc_pref
+    assert _dev_legacy_decrypt_json(rev_cm1) == cm_plain
+    assert _dev_legacy_decrypt_str(rev_ak2) == "sk-phase2-new-key"
+
+    assert ApiKey.objects.get(id=ak1.id).actual_key == "sk-phase1-orm-key"
+    assert ApiKey.objects.get(id=ak_cfg.id).actual_json == cfg_plain
+    assert SecretModel.objects.get(id=sec1.id).actual_key == b64_caller
+    assert SecretModel.objects.get(id=sec_lit.id).actual_key == literal_enc_pref
+    assert CustomAIModel.objects.get(id=cm1.id).actual_json == cm_plain
+
+    call_command("encrypt_provider_credentials", "--reverse", stdout=rev_again)
+    assert json.loads(rev_again.getvalue())["reversed"] == 0
+
+    with pytest.raises(CommandError):
+        call_command("encrypt_provider_credentials", "--repair", "--reverse")
+
+
+def test_old_dev_save_on_enc_rows_unwraps_cleanly_and_repairs_without_double_wrap(
+    ctx, settings
+):
+    """Simulate old dev save() salt-wrapping enc:: rows; new reads unwrap cleanly and repair/backfill avoids double-wrap."""
+    old_dev_sk = "old-dev-pod-secret-key-012345678"
+    new_pod_sk = "new-pod-rotated-secret-key-98765"
+    settings.SECRET_KEY = old_dev_sk
+    settings.FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET = True
+
+    ak_plain = "sk-old-dev-meets-enc-apikey"
+    cfg_plain = {
+        "api_key": "sk-old-dev-meets-enc-cfg",
+        "api_base": "https://old-dev.openai.azure.example",
+        "nested": {"headers": ["Bearer old-dev-hdr"], "retries": 2},
+        "enabled": True,
+        "empty": "",
+    }
+    sec_plain = "sec-old-dev-meets-enc-secret"
+    cm_plain = {
+        "api_key": "sk-old-dev-meets-enc-cm",
+        "nested": [{"token": "sk-old-dev-meets-enc-cm-list"}],
+        "enabled": True,
+    }
+
+    def _seed_enc_set():
+        return (
+            _ak(ctx, "openai", key=ak_plain),
+            _ak(ctx, "azure", config_json=cfg_plain),
+            _sec(
+                ctx,
+                f"OldDevSec-{SecretModel._base_manager.count()}",
+                secret_type=SecretType.TOKEN,
+                key=sec_plain,
+            ),
+            _cm(
+                ctx,
+                f"old-dev-cm-{CustomAIModel._base_manager.count()}",
+                "azure",
+                key_config=cm_plain,
+            ),
+        )
+
+    def _simulate_old_dev_saves(ak, ak_cfg, sec, cm):
+        ak_raw = _raw("model_hub_apikey", "key", ak.id)
+        ak_cfg_raw = _d(_raw("model_hub_apikey", "config_json", ak_cfg.id))
+        sec_raw = _raw("secrets", "key", sec.id)
+        cm_raw = _d(_raw("model_hub_customaimodel", "key_config", cm.id))
+
+        # Confirm dev's is_encrypted_key() returns False on enc::, causing dev save() to salt-wrap it.
+        assert not _dev_legacy_is_encrypted(ak_raw, old_dev_sk)
+        assert not _dev_legacy_is_encrypted(sec_raw, old_dev_sk)
+
+        wrapped_ak = _dev_legacy_wrap_str(ak_raw, old_dev_sk)
+        wrapped_ak_cfg = _dev_legacy_wrap_json(ak_cfg_raw, old_dev_sk)
+        wrapped_sec = _dev_legacy_wrap_str(sec_raw, old_dev_sk)
+        wrapped_cm = _dev_legacy_wrap_json(cm_raw, old_dev_sk)
+
+        # Second save on old dev pod stays idempotent (is_encrypted_key now True for salt).
+        assert _dev_legacy_wrap_str(wrapped_ak, old_dev_sk) == wrapped_ak
+
+        _set("model_hub_apikey", ak.id, key=wrapped_ak)
+        _set("model_hub_apikey", ak_cfg.id, config_json=json.dumps(wrapped_ak_cfg))
+        _set("secrets", sec.id, key=wrapped_sec)
+        _set("model_hub_customaimodel", cm.id, key_config=json.dumps(wrapped_cm))
+        return wrapped_ak, wrapped_ak_cfg, wrapped_sec, wrapped_cm
+
+    # Batch 1: test read-back (after SECRET_KEY rotation too), metadata save, and --repair.
+    ak1, ak_cfg1, sec1, cm1 = _seed_enc_set()
+    _simulate_old_dev_saves(ak1, ak_cfg1, sec1, cm1)
+
+    # Also create a normal Phase 1 legacy-salted secret to ensure --repair leaves non-wrapped legacy rows alone.
+    normal_legacy_sec = _sec(ctx, "NormalLegacySecret")
+    normal_legacy_raw = _b64("plain-legacy-not-wrapped-enc", old_dev_sk)
+    _set("secrets", normal_legacy_sec.id, key=normal_legacy_raw)
+
+    settings.SECRET_KEY = new_pod_sk
+
+    # DB holds legacy-salted strings, NOT enc::, yet new code unwraps to exact true plaintext (never "enc::...").
+    assert not _raw("model_hub_apikey", "key", ak1.id).startswith(ENCRYPTED_PREFIX)
+    ak1_loaded = ApiKey.objects.get(id=ak1.id)
+    assert ak1_loaded.actual_key == ak_plain
+    assert ApiKey.objects.get(id=ak_cfg1.id).actual_json == cfg_plain
+    assert SecretModel.objects.get(id=sec1.id).actual_key == sec_plain
+    assert CustomAIModel.objects.get(id=cm1.id).actual_json == cm_plain
+
+    # Metadata-only save on ak1 under Phase 2 normalizes it to a single enc:: ciphertext (never double-wrapped).
+    ak1_loaded.auth_error_class = "UnwrappedMeta"
+    ak1_loaded.save()
+    ak1_repaired_raw = _raw("model_hub_apikey", "key", ak1.id)
+    assert ak1_repaired_raw.startswith(ENCRYPTED_PREFIX)
+    ok_ak1, inner_ak1 = _decrypt_fernet(ak1_repaired_raw, "ApiKey", log=False)
+    assert ok_ak1 and inner_ak1 == ak_plain
+    assert not str(inner_ak1).startswith(ENCRYPTED_PREFIX)
+
+    # --repair --dry-run counts the 3 remaining wrapped rows without writing.
+    rep_dry, rep_out, rep_again = StringIO(), StringIO(), StringIO()
+    call_command(
+        "encrypt_provider_credentials", "--repair", "--dry-run", stdout=rep_dry
+    )
+    rep_dry_res = json.loads(rep_dry.getvalue())
+    assert (
+        rep_dry_res["mode"] == "repair"
+        and rep_dry_res["found"] == 3
+        and rep_dry_res["repaired"] == 0
+    )
+
+    call_command("encrypt_provider_credentials", "--repair", stdout=rep_out)
+    rep_res = json.loads(rep_out.getvalue())
+    assert rep_res["mode"] == "repair"
+    assert rep_res["repaired"] == 3
+    assert rep_res["api_keys_repaired"] == 1
+    assert rep_res["secrets_repaired"] == 1
+    assert rep_res["custom_models_repaired"] == 1
+
+    # Normal legacy row must stay untouched by --repair.
+    assert _raw("secrets", "key", normal_legacy_sec.id) == normal_legacy_raw
+
+    for leaf in (
+        _d(_raw("model_hub_apikey", "config_json", ak_cfg1.id))["api_key"],
+        _d(_raw("model_hub_apikey", "config_json", ak_cfg1.id))["nested"]["headers"][0],
+        _raw("secrets", "key", sec1.id),
+        _d(_raw("model_hub_customaimodel", "key_config", cm1.id))["api_key"],
+        _d(_raw("model_hub_customaimodel", "key_config", cm1.id))["nested"][0]["token"],
+    ):
+        assert leaf.startswith(ENCRYPTED_PREFIX)
+        ok_leaf, plain_leaf = _decrypt_fernet(leaf, log=False)
+        assert ok_leaf and plain_leaf is not None
+        assert not plain_leaf.startswith(ENCRYPTED_PREFIX)
+
+    assert ApiKey.objects.get(id=ak_cfg1.id).actual_json == cfg_plain
+    assert SecretModel.objects.get(id=sec1.id).actual_key == sec_plain
+    assert CustomAIModel.objects.get(id=cm1.id).actual_json == cm_plain
+
+    call_command("encrypt_provider_credentials", "--repair", stdout=rep_again)
+    assert json.loads(rep_again.getvalue())["repaired"] == 0
+
+    # Batch 2: normal encrypt_provider_credentials backfill also unwraps and normalizes without double-wrapping.
+    ak2, ak_cfg2, sec2, cm2 = _seed_enc_set()
+    _simulate_old_dev_saves(ak2, ak_cfg2, sec2, cm2)
+    bf_out = StringIO()
+    call_command("encrypt_provider_credentials", stdout=bf_out)
+    assert json.loads(bf_out.getvalue())["encrypted"] >= 4
+
+    for leaf, expected in (
+        (_raw("model_hub_apikey", "key", ak2.id), ak_plain),
+        (
+            _d(_raw("model_hub_apikey", "config_json", ak_cfg2.id))["api_key"],
+            cfg_plain["api_key"],
+        ),
+        (_raw("secrets", "key", sec2.id), sec_plain),
+        (
+            _d(_raw("model_hub_customaimodel", "key_config", cm2.id))["api_key"],
+            cm_plain["api_key"],
+        ),
+    ):
+        assert leaf.startswith(ENCRYPTED_PREFIX)
+        assert _decrypt_fernet(leaf, log=False) == (True, expected)
+
+    assert ApiKey.objects.get(id=ak2.id).actual_key == ak_plain
+    assert ApiKey.objects.get(id=ak_cfg2.id).actual_json == cfg_plain
+    assert SecretModel.objects.get(id=sec2.id).actual_key == sec_plain
+    assert CustomAIModel.objects.get(id=cm2.id).actual_json == cm_plain
+
+    # Batch 3: --reverse also unwraps legacy-around-enc:: into clean legacy-salted values for old dev pods.
+    ak3, ak_cfg3, sec3, cm3 = _seed_enc_set()
+    _simulate_old_dev_saves(ak3, ak_cfg3, sec3, cm3)
+    call_command("encrypt_provider_credentials", "--reverse", stdout=StringIO())
+    assert _dev_legacy_decrypt_str(_raw("model_hub_apikey", "key", ak3.id)) == ak_plain
+    assert _dev_legacy_decrypt_json(
+        _d(_raw("model_hub_apikey", "config_json", ak_cfg3.id))
+    ) == {**cfg_plain, "empty": None}
+    assert ApiKey.objects.get(id=ak_cfg3.id).actual_json == cfg_plain
+    assert _dev_legacy_decrypt_str(_raw("secrets", "key", sec3.id)) == sec_plain
+    assert (
+        _dev_legacy_decrypt_json(
+            _d(_raw("model_hub_customaimodel", "key_config", cm3.id))
+        )
+        == cm_plain
+    )

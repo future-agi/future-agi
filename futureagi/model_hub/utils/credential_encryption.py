@@ -7,6 +7,7 @@ import binascii
 import copy
 import json
 import os
+from collections.abc import Callable
 from typing import Any
 
 import structlog
@@ -16,14 +17,45 @@ from django.db.models import Q
 
 logger = structlog.get_logger(__name__)
 ENCRYPTED_PREFIX = "enc::"
+WRITE_FERNET_SETTING = "FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET"
 
 
 def has_encrypted_prefix(value: Any) -> bool:
     return isinstance(value, str) and value.startswith(ENCRYPTED_PREFIX)
 
 
+def _parse_bool_flag(raw: Any) -> bool:
+    if isinstance(raw, bool):
+        return raw
+    if isinstance(raw, (int, float)):
+        return bool(raw)
+    return str(raw or "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def should_write_fernet_credentials() -> bool:
+    """Return True when Phase 2 Fernet writes are enabled for Model Hub credentials."""
+    from integrations.services.credentials import _is_explicitly_overridden
+
+    if _is_explicitly_overridden(WRITE_FERNET_SETTING):
+        return _parse_bool_flag(getattr(settings, WRITE_FERNET_SETTING, False))
+    env_val = os.environ.get(WRITE_FERNET_SETTING)
+    if env_val is not None and env_val.strip() != "":
+        return _parse_bool_flag(env_val)
+    return _parse_bool_flag(getattr(settings, WRITE_FERNET_SETTING, False))
+
+
+def _encode_legacy_salted(plaintext: str) -> str:
+    """Encode plaintext in dev's legacy SECRET_KEY[:16]-salted base64 format."""
+    salt = str(getattr(settings, "SECRET_KEY", "") or "")[:16].encode("utf-8")
+    return base64.b64encode(salt + plaintext.encode("utf-8")).decode("ascii")
+
+
 def _decode_legacy_salted(
-    value: str, *, allow_unsalted_fallback: bool = False
+    value: str,
+    *,
+    allow_unsalted_fallback: bool = False,
+    unwrap_fernet: bool = False,
+    model_label: str = "",
 ) -> tuple[bool, str | None]:
     if not value:
         return False, None
@@ -32,23 +64,49 @@ def _decode_legacy_salted(
     except (binascii.Error, ValueError):
         return False, None
     salt = str(getattr(settings, "SECRET_KEY", "") or "")[:16].encode("utf-8")
+    inner: str | None = None
     if salt and decoded.startswith(salt):
         try:
-            return True, decoded[len(salt) :].decode("utf-8")
+            inner = decoded[len(salt) :].decode("utf-8")
         except UnicodeDecodeError:
             logger.warning("model_hub_legacy_credential_decode_failed")
             return True, None
-    if not allow_unsalted_fallback:
+    elif allow_unsalted_fallback:
+        # Fallback matching dev's legacy reader for rows salted under an earlier
+        # SECRET_KEY: base64-decode, drop the 16-byte salt prefix, and decode UTF-8.
+        if len(decoded) <= 16:
+            return False, None
+        try:
+            decoded[:16].decode("utf-8")
+            inner = decoded[16:].decode("utf-8")
+        except UnicodeDecodeError:
+            return False, None
+    else:
         return False, None
-    # Fallback matching dev's legacy reader for rows salted under an earlier
-    # SECRET_KEY: base64-decode, drop the 16-byte salt prefix, and decode UTF-8.
-    if len(decoded) <= 16:
-        return False, None
-    try:
-        decoded[:16].decode("utf-8")
-        return True, decoded[16:].decode("utf-8")
-    except UnicodeDecodeError:
-        return False, None
+
+    if unwrap_fernet and inner is not None and has_encrypted_prefix(inner):
+        # Defensive unwrap: an old dev pod saving an enc:: row salt-wraps the
+        # enc:: string. Recover the true plaintext when the inner token is valid
+        # Fernet ciphertext; leave literal user values starting with enc:: intact.
+        ok, fernet_plain = _decrypt_fernet(inner, model_label, log=False)
+        if ok:
+            return True, fernet_plain
+    return True, inner
+
+
+def _is_legacy_wrapped_fernet(value: Any, *, model_label: str = "") -> bool:
+    """Return True if value is legacy salted-base64 wrapping a valid enc:: token."""
+    if not isinstance(value, str) or not value or has_encrypted_prefix(value):
+        return False
+    matched, inner = _decode_legacy_salted(
+        value,
+        allow_unsalted_fallback=True,
+        unwrap_fernet=False,
+        model_label=model_label,
+    )
+    if not matched or not isinstance(inner, str) or not has_encrypted_prefix(inner):
+        return False
+    return _decrypt_fernet(inner, model_label, log=False)[0]
 
 
 def _log_fail(model_label: str, exc_or_code: Exception | str) -> None:
@@ -176,7 +234,12 @@ def decrypt_credential_value(value: Any, *, model_label: str = "") -> str | None
     if has_encrypted_prefix(value):
         ok, plain = _decrypt_fernet(value, model_label, log=True)
         return plain if ok else None
-    matched, plain = _decode_legacy_salted(value, allow_unsalted_fallback=True)
+    matched, plain = _decode_legacy_salted(
+        value,
+        allow_unsalted_fallback=True,
+        unwrap_fernet=True,
+        model_label=model_label,
+    )
     return plain if matched else value
 
 
@@ -188,13 +251,19 @@ def encrypt_credential_value(value: Any) -> str | None:
 
 
 def seal_credential_value(
-    value: Any, *, loaded_value: Any = None, model_label: str = ""
+    value: Any,
+    *,
+    loaded_value: Any = None,
+    model_label: str = "",
+    force_fernet: bool = False,
 ) -> tuple[Any, Any]:
     if value is None or value == "":
         return value, None
     if not isinstance(value, str):
         return value, value
+    write_fernet = force_fernet or should_write_fernet_credentials()
     unchanged = isinstance(loaded_value, str) and value == loaded_value
+
     if has_encrypted_prefix(value):
         if unchanged:
             ok, plain = _decrypt_fernet(value, model_label, log=False)
@@ -204,34 +273,87 @@ def seal_credential_value(
             return value, None
         # Only ciphertext already loaded on this row is preserved as-is; any
         # caller-supplied enc:: string is treated as opaque literal plaintext.
+        if write_fernet:
+            return _encrypt_raw(value), value
+        # In Phase 1, seal caller-submitted valid Fernet ciphertext with Fernet
+        # rather than legacy salt so defensive unwrapping never leaks it.
+        if _decrypt_fernet(value, model_label, log=False)[0]:
+            return _encrypt_raw(value), value
+        return _encode_legacy_salted(value), value
+
+    if unchanged:
+        matched, plain = _decode_legacy_salted(
+            value,
+            allow_unsalted_fallback=True,
+            unwrap_fernet=True,
+            model_label=model_label,
+        )
+        resolved = plain if matched else value
+        if not write_fernet or not has_persistent_encryption_key():
+            # Preserve readable legacy rows in Phase 1 (or when no persistent key
+            # is configured on metadata-only saves) so old pods and restarts stay safe.
+            return value, resolved
+        if matched:
+            if plain is None:
+                return value, None
+            return (_encrypt_raw(plain), plain) if plain else ("", "")
         return _encrypt_raw(value), value
-    if unchanged and not has_persistent_encryption_key():
-        # Preserve readable legacy rows on metadata-only saves when no persistent
-        # key is configured so restarts never strand existing credentials.
-        return value, decrypt_credential_value(value, model_label=model_label)
-    matched, plain = _decode_legacy_salted(value, allow_unsalted_fallback=unchanged)
+
+    matched, plain = _decode_legacy_salted(
+        value,
+        allow_unsalted_fallback=False,
+        unwrap_fernet=False,
+        model_label=model_label,
+    )
     if matched:
         if plain is None:
             return value, None
-        return (_encrypt_raw(plain), plain) if plain else ("", "")
-    return _encrypt_raw(value), value
+        if not plain:
+            return "", ""
+        if write_fernet:
+            return _encrypt_raw(plain), plain
+        if (
+            has_encrypted_prefix(plain)
+            and _decrypt_fernet(plain, model_label, log=False)[0]
+        ):
+            return _encrypt_raw(plain), plain
+        return _encode_legacy_salted(plain), plain
+
+    if write_fernet:
+        return _encrypt_raw(value), value
+    return _encode_legacy_salted(value), value
 
 
-def _walk_json(val: Any, loaded: Any = None, lbl: str = "", *, seal: bool) -> Any:
+def _walk_json(
+    val: Any,
+    loaded: Any = None,
+    lbl: str = "",
+    *,
+    seal: bool,
+    force_fernet: bool = False,
+) -> Any:
     if isinstance(val, dict):
         ld = loaded if isinstance(loaded, dict) else {}
         if not seal:
             return {k: _walk_json(v, lbl=lbl, seal=False) for k, v in val.items()}
         enc_d, dec_d = {}, {}
         for k, v in val.items():
-            enc_d[k], dec_d[k] = _walk_json(v, ld.get(k), lbl, seal=True)
+            enc_d[k], dec_d[k] = _walk_json(
+                v, ld.get(k), lbl, seal=True, force_fernet=force_fernet
+            )
         return enc_d, dec_d
     if isinstance(val, list):
         ll = loaded if isinstance(loaded, list) else []
         if not seal:
             return [_walk_json(item, lbl=lbl, seal=False) for item in val]
         pairs = [
-            _walk_json(v, ll[i] if i < len(ll) else None, lbl, seal=True)
+            _walk_json(
+                v,
+                ll[i] if i < len(ll) else None,
+                lbl,
+                seal=True,
+                force_fernet=force_fernet,
+            )
             for i, v in enumerate(val)
         ]
         return [p[0] for p in pairs], [p[1] for p in pairs]
@@ -239,7 +361,9 @@ def _walk_json(val: Any, loaded: Any = None, lbl: str = "", *, seal: bool) -> An
         if val == "":
             return ("", "") if seal else ""
         return (
-            seal_credential_value(val, loaded_value=loaded, model_label=lbl)
+            seal_credential_value(
+                val, loaded_value=loaded, model_label=lbl, force_fernet=force_fernet
+            )
             if seal
             else decrypt_credential_value(val, model_label=lbl)
         )
@@ -254,11 +378,18 @@ def decrypt_credential_json(data: Any, *, model_label: str = "") -> dict[str, An
 
 
 def seal_credential_json(
-    data: Any, *, loaded_raw: Any = None, model_label: str = ""
+    data: Any,
+    *,
+    loaded_raw: Any = None,
+    model_label: str = "",
+    force_fernet: bool = False,
 ) -> tuple[Any, Any]:
     if data is None:
         return None, {}
-    return _walk_json(data, loaded_raw, model_label, seal=True)  # type: ignore[no-any-return]
+    sealed, plain = _walk_json(
+        data, loaded_raw, model_label, seal=True, force_fernet=force_fernet
+    )
+    return sealed, plain
 
 
 def encrypt_credential_json(
@@ -271,32 +402,48 @@ def _needs_enc(val: Any) -> bool:
     return isinstance(val, str) and bool(val) and not has_encrypted_prefix(val)
 
 
-def json_needs_encryption(val: Any) -> bool:
+def _needs_reverse(val: Any) -> bool:
+    return has_encrypted_prefix(val) or _is_legacy_wrapped_fernet(val)
+
+
+def _json_matches(val: Any, predicate: Callable[[Any], bool]) -> bool:
     if isinstance(val, dict):
-        return any(json_needs_encryption(v) for v in val.values())
+        return any(_json_matches(v, predicate) for v in val.values())
     if isinstance(val, list):
-        return any(json_needs_encryption(i) for i in val)
-    return _needs_enc(val)
+        return any(_json_matches(i, predicate) for i in val)
+    return predicate(val)
 
 
-def _iter_pending(using: str, batch_size: int):
+def json_needs_encryption(val: Any) -> bool:
+    return _json_matches(val, _needs_enc)
+
+
+def _model_specs():
     from model_hub.models.api_key import ApiKey, SecretModel
     from model_hub.models.custom_models import CustomAIModel
 
-    specs = (
+    return (
         ("api_keys", "ApiKey", ApiKey, "key", "config_json"),
         ("secrets", "SecretModel", SecretModel, "key", None),
         ("custom_models", "CustomAIModel", CustomAIModel, None, "key_config"),
     )
-    for key, label, cls, tf, jf in specs:
+
+
+def _iter_matching_rows(
+    using: str,
+    batch_size: int,
+    predicate: Callable[[Any], bool],
+    *,
+    exclude_encrypted_text_prefix: bool,
+):
+    for key, label, cls, tf, jf in _model_specs():
         cond, fields = Q(), ["pk"]
         if tf:
             fields.append(tf)
-            cond |= (
-                Q(**{f"{tf}__isnull": False})
-                & ~Q(**{tf: ""})
-                & ~Q(**{f"{tf}__startswith": ENCRYPTED_PREFIX})
-            )
+            tf_cond = Q(**{f"{tf}__isnull": False}) & ~Q(**{tf: ""})
+            if exclude_encrypted_text_prefix:
+                tf_cond &= ~Q(**{f"{tf}__startswith": ENCRYPTED_PREFIX})
+            cond |= tf_cond
         if jf:
             fields.append(jf)
             cond |= Q(**{f"{jf}__isnull": False}) & ~Q(**{jf: {}})
@@ -307,10 +454,16 @@ def _iter_pending(using: str, batch_size: int):
             .values(*fields)
             .iterator(chunk_size=batch_size)
         ):
-            if (tf and _needs_enc(row.get(tf))) or (
-                jf and json_needs_encryption(row.get(jf))
+            if (tf and predicate(row.get(tf))) or (
+                jf and _json_matches(row.get(jf), predicate)
             ):
                 yield key, label, cls, tf, jf, row
+
+
+def _iter_pending(using: str, batch_size: int):
+    return _iter_matching_rows(
+        using, batch_size, _needs_enc, exclude_encrypted_text_prefix=True
+    )
 
 
 def count_pending_provider_credentials(
@@ -323,21 +476,145 @@ def count_pending_provider_credentials(
     return counts
 
 
-def backfill_provider_credentials(
-    *, batch_size: int = 500, dry_run: bool = False, using: str = DEFAULT_DB_ALIAS
+def _seal_text_field(val: str, label: str, pk: Any) -> str:
+    ct, plain = seal_credential_value(
+        val, loaded_value=val, model_label=label, force_fernet=True
+    )
+    if not isinstance(ct, str) or not has_encrypted_prefix(ct):
+        raise ValueError(f"{label} {pk}: sealing did not produce enc:: ciphertext")
+    ok, rt = _decrypt_fernet(ct, label, log=False)
+    if not ok or rt != plain:
+        raise ValueError(f"{label} {pk}: roundtrip verify failed")
+    return ct
+
+
+def _seal_json_field(val: dict[str, Any], label: str, pk: Any) -> dict[str, Any]:
+    enc_c, plain_c = seal_credential_json(
+        val, loaded_raw=val, model_label=label, force_fernet=True
+    )
+    if (
+        not isinstance(enc_c, dict)
+        or decrypt_credential_json(enc_c, model_label=label) != plain_c
+    ):
+        raise ValueError(f"{label} {pk}: JSON roundtrip verify failed")
+    return enc_c
+
+
+def _repair_json_tree(val: Any, label: str, pk: Any) -> tuple[bool, Any]:
+    if isinstance(val, dict):
+        changed = False
+        out = {}
+        for k, v in val.items():
+            c, new_v = _repair_json_tree(v, label, pk)
+            changed = changed or c
+            out[k] = new_v
+        return changed, out
+    if isinstance(val, list):
+        changed = False
+        out_list = []
+        for item in val:
+            c, new_item = _repair_json_tree(item, label, pk)
+            changed = changed or c
+            out_list.append(new_item)
+        return changed, out_list
+    if _is_legacy_wrapped_fernet(val, model_label=label):
+        return True, _seal_text_field(val, label, pk)
+    return False, copy.deepcopy(val)
+
+
+def _reverse_leaf_value(val: str, label: str, pk: Any) -> tuple[bool, str, str | None]:
+    """Return (changed, new_value, skip_reason) for a credential string."""
+    if has_encrypted_prefix(val):
+        ok, plain = _decrypt_fernet(val, label, log=True)
+        if not ok or plain is None:
+            return False, val, "undecryptable"
+    elif _is_legacy_wrapped_fernet(val, model_label=label):
+        _, plain = _decode_legacy_salted(
+            val, allow_unsalted_fallback=True, unwrap_fernet=True, model_label=label
+        )
+        if plain is None:
+            return False, val, "undecryptable"
+    else:
+        return False, val, None
+
+    if has_encrypted_prefix(plain) and _decrypt_fernet(plain, label, log=False)[0]:
+        # Never unwrap an outer Fernet wrapper into legacy-salted when the inner
+        # literal is itself a valid Fernet token (preserves cross-row oracle guard).
+        return False, val, "oracle_guarded"
+
+    legacy = _encode_legacy_salted(plain)
+    matched, rt = _decode_legacy_salted(
+        legacy, allow_unsalted_fallback=False, unwrap_fernet=False, model_label=label
+    )
+    if not matched or rt != plain:
+        raise ValueError(f"{label} {pk}: reverse roundtrip verify failed")
+    return True, legacy, None
+
+
+def _reverse_json_tree(
+    val: Any, label: str, pk: Any
+) -> tuple[bool, Any, dict[str, int]]:
+    skips = {"undecryptable": 0, "oracle_guarded": 0}
+    if isinstance(val, dict):
+        changed, out = False, {}
+        for k, v in val.items():
+            c, new_v, s = _reverse_json_tree(v, label, pk)
+            changed = changed or c
+            skips["undecryptable"] += s["undecryptable"]
+            skips["oracle_guarded"] += s["oracle_guarded"]
+            out[k] = new_v
+        return changed, out, skips
+    if isinstance(val, list):
+        changed, out_list = False, []
+        for item in val:
+            c, new_item, s = _reverse_json_tree(item, label, pk)
+            changed = changed or c
+            skips["undecryptable"] += s["undecryptable"]
+            skips["oracle_guarded"] += s["oracle_guarded"]
+            out_list.append(new_item)
+        return changed, out_list, skips
+    if isinstance(val, str) and _needs_reverse(val):
+        c, new_val, skip_reason = _reverse_leaf_value(val, label, pk)
+        if skip_reason:
+            skips[skip_reason] += 1
+        return c, new_val, skips
+    return False, copy.deepcopy(val), skips
+
+
+def _run_credential_batch(
+    *,
+    batch_size: int,
+    dry_run: bool,
+    using: str,
+    predicate: Callable[[Any], bool],
+    exclude_encrypted_text_prefix: bool,
+    transform_row: Callable[
+        [dict[str, Any], str, str | None, str | None, Any],
+        tuple[dict[str, Any], dict[str, int]],
+    ],
+    count_verb: str,
+    include_skipped: bool = False,
 ) -> dict[str, int]:
-    """Idempotently encrypt legacy salted-base64 or plaintext credential rows."""
     if not dry_run:
         _require_persistent_encryption_key()
-    counts = {
+    counts: dict[str, int] = {
         "found": 0,
-        "encrypted": 0,
+        count_verb: 0,
         "changed_since_read": 0,
-        "api_keys_encrypted": 0,
-        "secrets_encrypted": 0,
-        "custom_models_encrypted": 0,
+        f"api_keys_{count_verb}": 0,
+        f"secrets_{count_verb}": 0,
+        f"custom_models_{count_verb}": 0,
     }
-    for key, label, cls, tf, jf, row in _iter_pending(using, batch_size):
+    if include_skipped:
+        counts["skipped_undecryptable"] = 0
+        counts["skipped_oracle_guarded"] = 0
+
+    for key, label, cls, tf, jf, row in _iter_matching_rows(
+        using,
+        batch_size,
+        predicate,
+        exclude_encrypted_text_prefix=exclude_encrypted_text_prefix,
+    ):
         counts["found"] += 1
         if dry_run:
             continue
@@ -350,30 +627,105 @@ def backfill_provider_credentials(
                 .values(*lock_fields)
                 .first()
             )
-            updates: dict[str, Any] = {}
-            if cur and tf and _needs_enc(cur.get(tf)):
-                ct, plain = seal_credential_value(
-                    cur[tf], loaded_value=cur[tf], model_label=label
-                )
-                if isinstance(ct, str) and has_encrypted_prefix(ct):
-                    ok, rt = _decrypt_fernet(ct, label, log=False)
-                    if not ok or rt != plain:
-                        raise ValueError(f"{label} {pk}: roundtrip verify failed")
-                    updates[tf] = ct
-            if cur and jf and json_needs_encryption(cur.get(jf)):
-                enc_c, plain_c = seal_credential_json(
-                    cur[jf], loaded_raw=cur[jf], model_label=label
-                )
-                if (
-                    isinstance(enc_c, dict)
-                    and decrypt_credential_json(enc_c, model_label=label) != plain_c
-                ):
-                    raise ValueError(f"{label} {pk}: JSON roundtrip verify failed")
-                updates[jf] = enc_c
-            if not updates:
+            if cur is None:
                 counts["changed_since_read"] += 1
                 continue
+            updates, skipped = transform_row(cur, label, tf, jf, pk)
+            skipped_total = sum(skipped.values())
+            if include_skipped and skipped_total:
+                counts["skipped_undecryptable"] += skipped.get("undecryptable", 0)
+                counts["skipped_oracle_guarded"] += skipped.get("oracle_guarded", 0)
+            if not updates:
+                if not skipped_total:
+                    counts["changed_since_read"] += 1
+                continue
             cls._base_manager.using(using).filter(pk=pk).update(**updates)
-            counts["encrypted"] += 1
-            counts[f"{key}_encrypted"] += 1
+            counts[count_verb] += 1
+            counts[f"{key}_{count_verb}"] += 1
     return counts
+
+
+def backfill_provider_credentials(
+    *, batch_size: int = 500, dry_run: bool = False, using: str = DEFAULT_DB_ALIAS
+) -> dict[str, int]:
+    """Idempotently encrypt legacy salted-base64 or plaintext credential rows."""
+
+    def _transform(cur, label, tf, jf, pk):
+        updates: dict[str, Any] = {}
+        if tf and _needs_enc(cur.get(tf)):
+            updates[tf] = _seal_text_field(cur[tf], label, pk)
+        if jf and json_needs_encryption(cur.get(jf)):
+            updates[jf] = _seal_json_field(cur[jf], label, pk)
+        return updates, {}
+
+    return _run_credential_batch(
+        batch_size=batch_size,
+        dry_run=dry_run,
+        using=using,
+        predicate=_needs_enc,
+        exclude_encrypted_text_prefix=True,
+        transform_row=_transform,
+        count_verb="encrypted",
+    )
+
+
+def repair_provider_credentials(
+    *, batch_size: int = 500, dry_run: bool = False, using: str = DEFAULT_DB_ALIAS
+) -> dict[str, int]:
+    """Normalize legacy-salted-around-enc:: rows into single enc:: ciphertext."""
+
+    def _transform(cur, label, tf, jf, pk):
+        updates: dict[str, Any] = {}
+        if tf and _is_legacy_wrapped_fernet(cur.get(tf), model_label=label):
+            updates[tf] = _seal_text_field(cur[tf], label, pk)
+        if jf and _json_matches(cur.get(jf), _is_legacy_wrapped_fernet):
+            changed, repaired_cfg = _repair_json_tree(cur[jf], label, pk)
+            if changed:
+                updates[jf] = repaired_cfg
+        return updates, {}
+
+    counts = _run_credential_batch(
+        batch_size=batch_size,
+        dry_run=dry_run,
+        using=using,
+        predicate=_is_legacy_wrapped_fernet,
+        exclude_encrypted_text_prefix=True,
+        transform_row=_transform,
+        count_verb="repaired",
+    )
+    counts["encrypted"] = counts["repaired"]
+    return counts
+
+
+def reverse_provider_credentials(
+    *, batch_size: int = 500, dry_run: bool = False, using: str = DEFAULT_DB_ALIAS
+) -> dict[str, int]:
+    """Convert enc:: Fernet rows back to legacy salted-base64 for rollback safety."""
+
+    def _transform(cur, label, tf, jf, pk):
+        updates: dict[str, Any] = {}
+        skipped = {"undecryptable": 0, "oracle_guarded": 0}
+        if tf and _needs_reverse(cur.get(tf)):
+            changed, legacy, skip_reason = _reverse_leaf_value(cur[tf], label, pk)
+            if skip_reason:
+                skipped[skip_reason] += 1
+            elif changed:
+                updates[tf] = legacy
+        if jf and _json_matches(cur.get(jf), _needs_reverse):
+            changed, legacy_cfg, json_skipped = _reverse_json_tree(cur[jf], label, pk)
+            skipped["undecryptable"] += json_skipped["undecryptable"]
+            skipped["oracle_guarded"] += json_skipped["oracle_guarded"]
+            if changed:
+                updates[jf] = legacy_cfg
+        return updates, skipped
+
+    return _run_credential_batch(
+        batch_size=batch_size,
+        dry_run=dry_run,
+        using=using,
+        predicate=_needs_reverse,
+        exclude_encrypted_text_prefix=False,
+        transform_row=_transform,
+        count_verb="reversed",
+        include_skipped=True,
+    )

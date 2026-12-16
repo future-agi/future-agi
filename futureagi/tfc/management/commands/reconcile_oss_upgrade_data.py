@@ -388,12 +388,22 @@ def reconcile_model_hub_credentials(
         backfill_provider_credentials,
         count_pending_provider_credentials,
         has_persistent_encryption_key,
+        should_write_fernet_credentials,
     )
 
     pending = count_pending_provider_credentials(using=using)
     if pending["total"] == 0:
         return {
             "status": "clean",
+            "api_keys_encrypted": 0,
+            "secrets_encrypted": 0,
+            "custom_models_encrypted": 0,
+        }
+
+    if not should_write_fernet_credentials():
+        return {
+            "status": "skipped_write_fernet_disabled",
+            "pending_rows": pending["total"],
             "api_keys_encrypted": 0,
             "secrets_encrypted": 0,
             "custom_models_encrypted": 0,

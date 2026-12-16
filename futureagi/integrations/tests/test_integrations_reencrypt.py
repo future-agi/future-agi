@@ -1339,6 +1339,7 @@ def test_real_db_reencrypt_rotates_model_hub_credentials_and_retires_old_key(set
 
     _configure_keys(settings, "keys_list", key_a)
     settings.INTEGRATION_ENCRYPTION_KEY_EPHEMERAL = False
+    settings.FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET = True
 
     ak_key = ApiKey.objects.create(
         organization=org, workspace=ws, provider="openai", key="sk-rot-api-key"
