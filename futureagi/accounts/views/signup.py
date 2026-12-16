@@ -79,6 +79,8 @@ from accounts.services.password_reset import (
     PasswordResetUnavailable,
     enqueue_password_reset,
     issue_password_reset,
+)
+from accounts.services.password_reset import (
     signs_in_with_sso as _signs_in_with_sso,
 )
 from accounts.services.token_service import issue_tokens
