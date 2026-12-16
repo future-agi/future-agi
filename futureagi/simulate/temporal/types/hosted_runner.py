@@ -56,6 +56,25 @@ class BuildRunnerJobOutput:
 
 
 @dataclass
+class AcquireRunnerSlotInput:
+    job_id: str
+    org_id: str
+    test_execution_id: str
+
+
+@dataclass
+class AcquireRunnerSlotOutput:
+    admitted: bool
+    reason: str = ""
+
+
+@dataclass
+class ReleaseRunnerSlotInput:
+    job_id: str
+    org_id: str
+
+
+@dataclass
 class RunHostedJobInput:
     job_id: str
     run_id: str
@@ -63,6 +82,10 @@ class RunHostedJobInput:
     job_json: str
     # See BuildRunnerJobOutput.run_seconds — same replay-decode reason.
     run_seconds: int | None = None
+    # Patched workflows pass org_id + requeue_on_busy=True so waiting never spends
+    # the run activity's start_to_close budget and busy pods yield to idle workers.
+    org_id: str | None = None
+    requeue_on_busy: bool = False
 
 
 @dataclass

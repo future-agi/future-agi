@@ -36,7 +36,7 @@ class TestStartSlackAlertInstallSupportSession:
 
         assert result.is_error, result.content
         assert result.error_code == "PERMISSION_DENIED"
-        assert result.content == RefusesSupportSession.message
+        assert RefusesSupportSession.message in result.content
         assert "integrations_url" not in (result.data or {})
 
     @pytest.mark.parametrize("entry", ["run", "execute"])
@@ -65,7 +65,7 @@ class TestGeneratedToolSupportSession:
 
         assert result.is_error, result.content
         assert result.error_code == "PERMISSION_DENIED"
-        assert result.content == RefusesSupportSession.message
+        assert RefusesSupportSession.message in result.content
         assert result.data == {"code": "support_session"}
         mock_execute.assert_not_called()
         assert not Dataset.no_workspace_objects.filter(

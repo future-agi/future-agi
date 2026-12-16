@@ -4,23 +4,28 @@ from django.conf import settings
 from django.db import transaction
 from rest_framework import serializers
 
+from agentcc.services.credential_manager import ENCRYPTED_PREFIX, mask_key
 from model_hub.models.develop_dataset import KnowledgeBaseFile
 from simulate.models import AgentDefinition, AgentVersion
-from simulate.models.agent_definition import AgentTypeChoices
+from simulate.models.agent_definition import AgentTypeChoices, ProviderCredentials
 from simulate.serializers.requests.agent_definition import (
     validate_agent_edit_changes,
     validate_connect_fields,
     validate_livekit_url_value,
+    validate_storable_json_text,
 )
 from simulate.serializers.websocket_fields import (
     WebsocketHeadersField,
     WebsocketUrlField,
 )
 from simulate.services.agent_definition import (
+    KNOWLEDGE_BASE_NOT_FOUND,
+    MASKED_VALUE,
     CredentialsNeedReentry,
     WebsocketFields,
     is_masked,
     merge_websocket_secrets,
+    scoped_knowledge_base_queryset,
     sync_provider_credentials,
 )
 from simulate.services.types.agent_definition import ProviderCredentialsInput
@@ -38,6 +43,31 @@ def _validate_legacy_livekit_url(value):
 
 
 _LIVEKIT_URL_VALIDATOR = _validate_legacy_livekit_url
+
+
+def _scope_knowledge_base_field(serializer: serializers.Serializer) -> None:
+    kb_field = serializer.fields.get("knowledge_base")
+    if not isinstance(kb_field, serializers.PrimaryKeyRelatedField):
+        return
+    if isinstance(serializer.instance, AgentDefinition):
+        kb_field.queryset = scoped_knowledge_base_queryset(
+            agent=serializer.instance,
+        )
+        return
+    request = serializer.context.get("request")
+    if request is None:
+        return
+    user = getattr(request, "user", None)
+    organization = getattr(request, "organization", None)
+    if organization is None:
+        organization = getattr(user, "organization", None)
+    workspace = getattr(request, "workspace", None)
+    if workspace is None:
+        workspace = getattr(user, "workspace", None)
+    kb_field.queryset = scoped_knowledge_base_queryset(
+        organization=organization,
+        workspace=workspace,
+    )
 
 
 def _extract_credentials_input(
@@ -69,6 +99,43 @@ def _save_credentials(version, creds_input):
         raise serializers.ValidationError(error.message, code=error.code) from error
 
 
+def _mask_stored_api_key(value: str | None) -> str:
+    if not value:
+        return ""
+    if value.startswith(ENCRYPTED_PREFIX):
+        return MASKED_VALUE
+    if is_masked(value):
+        return value
+    return mask_key(value)
+
+
+def _masked_creds_api_key(creds: ProviderCredentials | None) -> str:
+    if not creds or not creds.api_key:
+        return ""
+    try:
+        return creds.get_masked_api_key()
+    except ValueError:
+        return MASKED_VALUE
+
+
+def _latest_version_credentials(instance: AgentDefinition):
+    active_version = instance.active_version
+    latest_version = instance.latest_version
+    version = active_version or latest_version
+    if not version:
+        return None
+    try:
+        return version.credentials
+    except AgentVersion.credentials.RelatedObjectDoesNotExist:
+        pass
+    if latest_version and latest_version.pk != version.pk:
+        try:
+            return latest_version.credentials
+        except AgentVersion.credentials.RelatedObjectDoesNotExist:
+            pass
+    return None
+
+
 @contextmanager
 def _edit_credentials(instance, values, submitted):
     try:
@@ -95,6 +162,14 @@ def _merged_websocket(data, instance: AgentDefinition) -> WebsocketFields:
         raise serializers.ValidationError(error.message, code=error.code) from error
 
 
+def _validate_credential_input(value):
+    from simulate.credential_validation import STORED_PREFIX_ERROR, has_encrypted_prefix
+
+    if has_encrypted_prefix(value):
+        raise serializers.ValidationError(STORED_PREFIX_ERROR)
+    return value
+
+
 class AgentDefinitionOperationSerializer(serializers.Serializer):
     """Serializer for operations on agent definition apart from CRUD"""
 
@@ -113,6 +188,9 @@ class AgentDefinitionOperationSerializer(serializers.Serializer):
     name = serializers.CharField(required=False, allow_null=True)
     prompt = serializers.CharField(required=False, allow_null=True)
     commit_message = serializers.CharField(required=False, allow_null=True)
+
+    def validate_api_key(self, value):
+        return _validate_credential_input(value)
 
 
 class AgentDefinitionSerializer(serializers.ModelSerializer):
@@ -161,6 +239,12 @@ class AgentDefinitionSerializer(serializers.ModelSerializer):
         allow_null=True,
         help_text="Headers to be sent to the websocket server",
     )
+    knowledge_base = serializers.PrimaryKeyRelatedField(
+        queryset=KnowledgeBaseFile.objects.none(),
+        required=False,
+        allow_null=True,
+        error_messages={"does_not_exist": KNOWLEDGE_BASE_NOT_FOUND},
+    )
 
     class Meta:
         model = AgentDefinition
@@ -204,6 +288,10 @@ class AgentDefinitionSerializer(serializers.ModelSerializer):
             "observability_provider",
         ]
 
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        _scope_knowledge_base_field(self)
+
     def to_internal_value(self, data):
         if isinstance(data, dict):
             unknown_fields = sorted(set(data) - set(self.fields))
@@ -221,23 +309,19 @@ class AgentDefinitionSerializer(serializers.ModelSerializer):
         the agent's provider actually uses them. For LiveKit agents the
         credentials live under the ``livekit_*`` keys instead, so the
         generic fields are left blank to avoid leaking the masked LiveKit
-        key into a VAPI-shaped field.
+        key into a VAPI-shaped field. When no ``ProviderCredentials`` row
+        exists, any legacy ``api_key`` stored on the definition is masked
+        (or hidden for read-only users).
         """
         data = super().to_representation(instance)
-        version = instance.active_version or instance.latest_version
-        creds = None
-        if version:
-            try:
-                creds = version.credentials
-            except AgentVersion.credentials.RelatedObjectDoesNotExist:
-                pass
+        creds = _latest_version_credentials(instance)
 
         hide_keys = cached_is_read_only_user(self.context)
         if creds:
             if creds.provider_type == "livekit":
                 data["livekit_url"] = creds.server_url
                 data["livekit_api_key"] = (
-                    "" if hide_keys else creds.get_masked_api_key()
+                    "" if hide_keys else _masked_creds_api_key(creds)
                 )
                 data["livekit_agent_name"] = creds.agent_name
                 data["livekit_config_json"] = creds.config_json or {}
@@ -247,10 +331,16 @@ class AgentDefinitionSerializer(serializers.ModelSerializer):
                 data["api_key"] = ""
                 data["assistant_id"] = ""
             else:
-                data["api_key"] = "" if hide_keys else creds.get_masked_api_key()
+                data["api_key"] = "" if hide_keys else _masked_creds_api_key(creds)
                 data["assistant_id"] = creds.assistant_id or data.get(
                     "assistant_id", ""
                 )
+        elif instance.provider in ("livekit", "livekit_bridge"):
+            data["api_key"] = ""
+        else:
+            data["api_key"] = (
+                "" if hide_keys else _mask_stored_api_key(data.get("api_key"))
+            )
         data.pop("livekit_api_secret", None)
         return data
 
@@ -259,6 +349,15 @@ class AgentDefinitionSerializer(serializers.ModelSerializer):
         if not value or not value.strip():
             raise serializers.ValidationError("Agent name is required")
         return value
+
+    def validate_api_key(self, value):
+        return _validate_credential_input(value)
+
+    def validate_livekit_api_key(self, value):
+        return _validate_credential_input(value)
+
+    def validate_livekit_api_secret(self, value):
+        return _validate_credential_input(value)
 
     def validate_language(self, value):
         """Ensure language is a valid choice"""
@@ -290,6 +389,12 @@ class AgentDefinitionSerializer(serializers.ModelSerializer):
         if value is not None and not isinstance(value, dict):
             raise serializers.ValidationError("websocket_headers must be a dictionary")
         return value
+
+    def validate_model_details(self, value):
+        return validate_storable_json_text(value, field_name="model_details")
+
+    def validate_livekit_config_json(self, value):
+        return validate_storable_json_text(value, field_name="livekit_config_json")
 
     def validate_inbound(self, value):
         if value:  # inbound True → no extra checks
@@ -582,6 +687,7 @@ class AgentDefinitionUpdateSerializer(serializers.ModelSerializer):
         allow_null=True,
         default=None,
         many=False,
+        error_messages={"does_not_exist": KNOWLEDGE_BASE_NOT_FOUND},
     )
 
     # LiveKit fields are write-only (see AgentDefinitionSerializer for the
@@ -639,24 +745,7 @@ class AgentDefinitionUpdateSerializer(serializers.ModelSerializer):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        organization = None
-        instance = self.instance
-        request = self.context.get("request")
-        if (
-            isinstance(instance, AgentDefinition)
-            and getattr(instance, "organization", None)
-            and getattr(instance, "workspace", None)
-        ):
-            organization = instance.organization
-        if organization is None:
-            if request is not None and hasattr(request.user, "organization"):
-                organization = (
-                    getattr(request, "organization", None) or request.user.organization
-                )
-        else:
-            self.fields["knowledge_base"].queryset = KnowledgeBaseFile.objects.filter(
-                organization=organization
-            )
+        _scope_knowledge_base_field(self)
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
@@ -669,6 +758,12 @@ class AgentDefinitionUpdateSerializer(serializers.ModelSerializer):
                 "The configuration snapshot is read only."
             )
         return super().to_internal_value(data)
+
+    def validate_model_details(self, value):
+        return validate_storable_json_text(value, field_name="model_details")
+
+    def validate_livekit_config_json(self, value):
+        return validate_storable_json_text(value, field_name="livekit_config_json")
 
     @primary_required
     @transaction.atomic
@@ -685,4 +780,21 @@ class AgentDefinitionUpdateSerializer(serializers.ModelSerializer):
         data = super().to_representation(instance)
         if data.get("knowledge_base") is not None:
             data["knowledge_base"] = str(data["knowledge_base"])
+        if "api_key" in data:
+            hide_keys = cached_is_read_only_user(self.context)
+            data["api_key"] = (
+                ""
+                if hide_keys or instance.provider in ("livekit", "livekit_bridge")
+                else _mask_stored_api_key(data.get("api_key"))
+            )
+        data.pop("livekit_api_secret", None)
         return data
+
+    def validate_api_key(self, value):
+        return _validate_credential_input(value)
+
+    def validate_livekit_api_key(self, value):
+        return _validate_credential_input(value)
+
+    def validate_livekit_api_secret(self, value):
+        return _validate_credential_input(value)

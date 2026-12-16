@@ -103,7 +103,7 @@ export default function KeepAsMustPassBar({ fix }: KeepAsMustPassBarProps) {
       spacing={1.25}
       data-testid="keep-as-must-pass-bar"
       sx={{
-        mb: 2,
+        mb: 1.5,
         px: 2,
         py: 1.25,
         border: "1px solid",

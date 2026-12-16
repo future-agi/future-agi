@@ -1,3 +1,23 @@
+import { clampDesktopObserveNameWidth } from "./defaultColumns";
+
+// Name pinning and flex are list layout rules, not saved-view preferences.
+// Restore the stored width within the desktop bounds: AG Grid ignores a
+// state width below minWidth rather than clamping it. On phone, AG Grid
+// takes the resulting width down to the fixed 160 px maxWidth.
+export const omitSavedNamePinning = (columnState) =>
+  columnState.map((entry) =>
+    entry?.colId === "trace_name" || entry?.colId === "span_name"
+      ? {
+          ...entry,
+          pinned: undefined,
+          flex: undefined,
+          ...(Number.isFinite(entry.width)
+            ? { width: clampDesktopObserveNameWidth(entry.width) }
+            : {}),
+        }
+      : entry,
+  );
+
 export const columnStateToHideMap = (columnState) => {
   const hideMap = {};
   (Array.isArray(columnState) ? columnState : []).forEach((entry) => {

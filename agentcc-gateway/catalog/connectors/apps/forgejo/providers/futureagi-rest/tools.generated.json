@@ -1,0 +1,875 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://forgejo.org/docs/latest/user/api-usage/",
+    "sha256": "6ee4aec26b056b389092e2ace1451535ff90b5e7dcbf7b9d6121a2131e8391eb"
+  },
+  "tools": [
+    {
+      "name": "list_fj_repos",
+      "title": "List Forgejo fj repos",
+      "description": "Retrieve a paginated list of fj repos from Forgejo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/orgs/{org}/repos"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "Organization slug"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fj repos per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-forgejo.forgejo.org",
+        "required": [
+          "org"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fj_repo",
+      "title": "Get Forgejo fj repo",
+      "description": "Fetch full details for one Forgejo fj repo by repo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/orgs/{org}/repos/{repo}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "Organization slug"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Forgejo fj repo identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-forgejo.forgejo.org",
+        "required": [
+          "org",
+          "repo"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fj_repo",
+      "title": "Create Forgejo fj repo",
+      "description": "Create a new fj repo record in Forgejo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/orgs/{org}/repos"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "Organization slug"
+          },
+          "name": {
+            "type": "string",
+            "description": "Repository name"
+          },
+          "private": {
+            "type": "boolean",
+            "description": "Private flag"
+          },
+          "description": {
+            "type": "string",
+            "description": "Repository summary"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-forgejo.forgejo.org",
+        "required": [
+          "org",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_fj_repo",
+      "title": "Update Forgejo fj repo",
+      "description": "Update fields on an existing Forgejo fj repo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/orgs/{org}/repos/{repo}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "Organization slug"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Forgejo fj repo identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Repository name"
+          },
+          "private": {
+            "type": "boolean",
+            "description": "Private flag"
+          },
+          "description": {
+            "type": "string",
+            "description": "Repository summary"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-forgejo.forgejo.org",
+        "required": [
+          "org",
+          "repo"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_fj_repo",
+      "title": "Delete Forgejo fj repo",
+      "description": "Permanently delete a fj repo from Forgejo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/orgs/{org}/repos/{repo}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "Organization slug"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Forgejo fj repo identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-forgejo.forgejo.org",
+        "required": [
+          "org",
+          "repo"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_fj_pulls",
+      "title": "List Forgejo fj pulls",
+      "description": "Retrieve a paginated list of fj pulls from Forgejo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/repos/{owner}/{repo}/pulls"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Owner slug"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo slug"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fj pulls per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-forgejo.forgejo.org",
+        "required": [
+          "owner",
+          "repo"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fj_pull",
+      "title": "Get Forgejo fj pull",
+      "description": "Fetch full details for one Forgejo fj pull by index.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/repos/{owner}/{repo}/pulls/{index}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Owner slug"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo slug"
+          },
+          "index": {
+            "type": "string",
+            "description": "Forgejo fj pull identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-forgejo.forgejo.org",
+        "required": [
+          "owner",
+          "repo",
+          "index"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fj_pull",
+      "title": "Create Forgejo fj pull",
+      "description": "Create a new fj pull record in Forgejo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/repos/{owner}/{repo}/pulls"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Owner slug"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo slug"
+          },
+          "title": {
+            "type": "string",
+            "description": "Pull request title"
+          },
+          "head": {
+            "type": "string",
+            "description": "Head branch"
+          },
+          "base": {
+            "type": "string",
+            "description": "Base branch"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-forgejo.forgejo.org",
+        "required": [
+          "owner",
+          "repo",
+          "title",
+          "head",
+          "base"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_fj_pull",
+      "title": "Update Forgejo fj pull",
+      "description": "Update fields on an existing Forgejo fj pull.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/repos/{owner}/{repo}/pulls/{index}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Owner slug"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo slug"
+          },
+          "index": {
+            "type": "string",
+            "description": "Forgejo fj pull identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Pull request title"
+          },
+          "head": {
+            "type": "string",
+            "description": "Head branch"
+          },
+          "base": {
+            "type": "string",
+            "description": "Base branch"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-forgejo.forgejo.org",
+        "required": [
+          "owner",
+          "repo",
+          "index"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_fj_milestones",
+      "title": "List Forgejo fj milestones",
+      "description": "Retrieve a paginated list of fj milestones from Forgejo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/repos/{owner}/{repo}/milestones"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Owner slug"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo slug"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fj milestones per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-forgejo.forgejo.org",
+        "required": [
+          "owner",
+          "repo"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fj_milestone",
+      "title": "Get Forgejo fj milestone",
+      "description": "Fetch full details for one Forgejo fj milestone by milestone_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/repos/{owner}/{repo}/milestones/{milestone_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Owner slug"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo slug"
+          },
+          "milestone_id": {
+            "type": "string",
+            "description": "Forgejo fj milestone identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-forgejo.forgejo.org",
+        "required": [
+          "owner",
+          "repo",
+          "milestone_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fj_milestone",
+      "title": "Create Forgejo fj milestone",
+      "description": "Create a new fj milestone record in Forgejo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/repos/{owner}/{repo}/milestones"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Owner slug"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo slug"
+          },
+          "title": {
+            "type": "string",
+            "description": "Milestone title"
+          },
+          "due_on": {
+            "type": "string",
+            "description": "ISO due date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-forgejo.forgejo.org",
+        "required": [
+          "owner",
+          "repo",
+          "title"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_fj_milestone",
+      "title": "Delete Forgejo fj milestone",
+      "description": "Permanently delete a fj milestone from Forgejo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/repos/{owner}/{repo}/milestones/{milestone_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Owner slug"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo slug"
+          },
+          "milestone_id": {
+            "type": "string",
+            "description": "Forgejo fj milestone identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-forgejo.forgejo.org",
+        "required": [
+          "owner",
+          "repo",
+          "milestone_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_fj_deploy_keys",
+      "title": "List Forgejo fj deploy keys",
+      "description": "Retrieve a paginated list of fj deploy keys from Forgejo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/repos/{owner}/{repo}/keys"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Owner slug"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo slug"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fj deploy keys per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-forgejo.forgejo.org",
+        "required": [
+          "owner",
+          "repo"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fj_deploy_key",
+      "title": "Get Forgejo fj deploy key",
+      "description": "Fetch full details for one Forgejo fj deploy key by key_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/repos/{owner}/{repo}/keys/{key_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Owner slug"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo slug"
+          },
+          "key_id": {
+            "type": "string",
+            "description": "Forgejo fj deploy key identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-forgejo.forgejo.org",
+        "required": [
+          "owner",
+          "repo",
+          "key_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fj_deploy_key",
+      "title": "Create Forgejo fj deploy key",
+      "description": "Create a new fj deploy key record in Forgejo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/repos/{owner}/{repo}/keys"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Owner slug"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo slug"
+          },
+          "title": {
+            "type": "string",
+            "description": "Deploy key label"
+          },
+          "key": {
+            "type": "string",
+            "description": "Public SSH key"
+          },
+          "read_only": {
+            "type": "boolean",
+            "description": "Read-only key flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-forgejo.forgejo.org",
+        "required": [
+          "owner",
+          "repo",
+          "title",
+          "key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_fj_deploy_key",
+      "title": "Delete Forgejo fj deploy key",
+      "description": "Permanently delete a fj deploy key from Forgejo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/repos/{owner}/{repo}/keys/{key_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Owner slug"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo slug"
+          },
+          "key_id": {
+            "type": "string",
+            "description": "Forgejo fj deploy key identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-forgejo.forgejo.org",
+        "required": [
+          "owner",
+          "repo",
+          "key_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "merge_fj_pull",
+      "title": "Merge Forgejo pull request",
+      "description": "Merge an approved Forgejo pull request into the target branch.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/repos/{owner}/{repo}/pulls/{index}/merge"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Owner slug"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo slug"
+          },
+          "index": {
+            "type": "integer",
+            "description": "PR index"
+          },
+          "Do": {
+            "type": "string",
+            "description": "merge or squash"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-forgejo.forgejo.org",
+        "required": [
+          "owner",
+          "repo",
+          "index",
+          "Do"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fj_commit_status",
+      "title": "Post Forgejo commit check status",
+      "description": "Publish CI build success or failure status onto a Forgejo commit SHA.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/repos/{owner}/{repo}/statuses/{sha}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Owner slug"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo slug"
+          },
+          "sha": {
+            "type": "string",
+            "description": "Commit SHA"
+          },
+          "state": {
+            "type": "string",
+            "description": "pending, success, or failure"
+          },
+          "context": {
+            "type": "string",
+            "description": "CI check name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-forgejo.forgejo.org",
+        "required": [
+          "owner",
+          "repo",
+          "sha",
+          "state",
+          "context"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

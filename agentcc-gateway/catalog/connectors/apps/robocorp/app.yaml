@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "robocorp"
+version: "1.0.0"
+name: "Robocorp"
+description: "Python-native Gen2 RPA Control Room for processes, work items, and vaults."
+vendor:
+  name: "Sema4.ai"
+  domains:
+    - "robocorp.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "rpa"
+  - "python-automation"
+  - "ai-workers"
+tags:
+  - "robocorp"
+  - "python-rpa"
+  - "control-room"
+  - "work-items"
+docsUrl: "https://robocorp.com/docs"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://robocorp.com/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

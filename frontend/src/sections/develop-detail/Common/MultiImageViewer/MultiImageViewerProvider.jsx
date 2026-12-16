@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from "react";
+import React, { useState, useCallback, useMemo } from "react";
 import { MultiImageViewContext } from "./MultiImageContext";
 import PropTypes from "prop-types";
 import Lightbox from "yet-another-react-lightbox";
@@ -18,11 +18,17 @@ const MultiImageViewerProvider = ({ children }) => {
     }
   }, []);
 
+  // Stable value, so consumers re-render only when the images change.
+  const contextValue = useMemo(
+    () => ({ images, startIndex, setImages }),
+    [images, startIndex, setImages],
+  );
+
   const slides = images.map((url) => ({ src: url }));
   const isMultiple = images.length > 1;
 
   return (
-    <MultiImageViewContext.Provider value={{ images, startIndex, setImages }}>
+    <MultiImageViewContext.Provider value={contextValue}>
       {children}
       <Lightbox
         open={images.length > 0}

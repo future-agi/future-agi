@@ -30,28 +30,10 @@ from mcp_server.usage_helpers import (
     record_usage,
     update_session_counters,
 )
-from tfc.constants.levels import Level
 from tfc.utils.api_contracts import validated_request
-from tfc.utils.api_errors import build_error_envelope
+from tfc.utils.api_errors import build_error_envelope, first_error_code
 
 logger = structlog.get_logger(__name__)
-
-_OPEN_TEMPLATE_TOOL = "get_prompt_template"
-
-
-def _opens_a_prompt_template(request) -> bool:
-    """Whether this tool call opens a prompt template.
-
-    Authentication then skips its blanket write check, so a Viewer can open a
-    saved template; tenant checks still run, and the view refuses the first
-    draft to a role that cannot write. Any other tool, or a body that cannot
-    be read, keeps the write check.
-    """
-    try:
-        data = request.data
-    except Exception:  # noqa: BLE001 - an unreadable body keeps the write check
-        return False
-    return isinstance(data, dict) and data.get("tool_name") == _OPEN_TEMPLATE_TOOL
 
 
 class MCPToolCallView(APIView):
@@ -91,19 +73,6 @@ class MCPToolCallView(APIView):
                 status=403,
             )
 
-        # This tool skipped authentication's write check, which with no
-        # workspace admits only an organization Admin or Owner; keep that rule.
-        if workspace is None and tool_name == _OPEN_TEMPLATE_TOOL:
-            org_level = user.get_membership_level(organization)
-            if org_level is None or org_level < Level.ADMIN:
-                return Response(
-                    build_error_envelope(
-                        "Ask an admin to add you to a workspace first.",
-                        status_code=403,
-                    ),
-                    status=403,
-                )
-
         # Get tool from registry
         tool = registry.get(tool_name)
         if not tool:
@@ -128,11 +97,37 @@ class MCPToolCallView(APIView):
                 status=403,
             )
 
+        from mcp_server.exceptions import SessionRevokedError
+        from mcp_server.usage_helpers import is_session_revoked
+
+        if session_id and is_session_revoked(connection, session_id):
+            return Response(
+                build_error_envelope(
+                    "Session has been revoked",
+                    status_code=403,
+                    code="session_revoked",
+                ),
+                status=403,
+            )
+
         # Rate limit check
         tier = get_rate_limit_tier(organization)
         try:
             check_rate_limit(str(organization.id), tier)
         except RateLimitExceededError as e:
+            try:
+                throttled_session = get_or_create_session(connection, session_id)
+                record_usage(
+                    session=throttled_session,
+                    tool_name=tool_name,
+                    tool_group=tool.group,
+                    params=params,
+                    status="rate_limited",
+                    error_msg=str(e),
+                    latency_ms=0,
+                )
+            except Exception:
+                logger.warning("mcp_rate_limit_usage_record_failed", exc_info=True)
             return Response(
                 build_error_envelope(
                     str(e),
@@ -152,7 +147,17 @@ class MCPToolCallView(APIView):
                 status=403,
             )
 
-        session = get_or_create_session(connection, session_id)
+        try:
+            session = get_or_create_session(connection, session_id)
+        except SessionRevokedError:
+            return Response(
+                build_error_envelope(
+                    "Session has been revoked",
+                    status_code=403,
+                    code="session_revoked",
+                ),
+                status=403,
+            )
 
         # Build context and execute through the existing Django API boundary.
         context = MCPRequestContext(
@@ -168,10 +173,14 @@ class MCPToolCallView(APIView):
             data = executor.execute_sync(tool, params, context)
         except APIExecutionError as exc:
             error_msg = exc.public_message
+            error_code: str | None = None
+            if exc.status_code < 500:
+                error_code = first_error_code(exc.data, "") or None
             response = Response(
                 build_error_envelope(
                     error_msg,
                     status_code=exc.status_code,
+                    code=error_code,
                     extra={"details": exc.data} if exc.status_code < 500 else None,
                 ),
                 status=exc.status_code,
@@ -219,8 +228,9 @@ class MCPToolCallView(APIView):
             logger.exception("usage_recording_failed", tool=tool_name)
         return response
 
-    # Only opening a prompt template skips the write check; see the helper.
-    post._workspace_write_exempt_when = _opens_a_prompt_template
+    # This transport dispatches both read and write tools; the inner route's
+    # write check runs inside executor.execute_sync for each tool call.
+    post._read_query_post = True
 
 
 class MCPToolListView(APIView):

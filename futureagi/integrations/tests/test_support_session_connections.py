@@ -43,7 +43,8 @@ def _make_connection(user, workspace, *, conn_status=ConnectionStatus.ACTIVE):
         name="Integration Support Test Project",
         organization=user.organization,
         workspace=workspace,
-        created_by=user,
+        model_type="GenerativeLLM",
+        trace_type="observe",
     )
     return IntegrationConnection.no_workspace_objects.create(
         organization=user.organization,

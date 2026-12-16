@@ -1,4 +1,5 @@
-import { Box, Button, Drawer, IconButton, Typography } from "@mui/material";
+import SideDrawer from "src/components/side-drawer";
+import { Box, Button, IconButton, Typography } from "@mui/material";
 import React, { useState } from "react";
 import { useParams } from "react-router";
 import { useScrollEnd } from "src/hooks/use-scroll-end";
@@ -11,7 +12,6 @@ import VersionCardSkeleton from "../VersionHistory/VersionCardSkeleton";
 import VersionCard from "../VersionHistory/VersionCard";
 
 import { useWorkbenchEvaluationContext } from "./context/WorkbenchEvaluationContext";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
 
 const AddEvalsComparisonChild = ({
   onClose,
@@ -58,7 +58,14 @@ const AddEvalsComparisonChild = ({
       }}
     >
       <Box>
-        <Box sx={{ display: "flex", flexDirection: "column", gap: "2px" }}>
+        <Box
+          sx={{
+            display: "flex",
+            flexDirection: "column",
+            gap: "2px",
+            paddingRight: 5,
+          }}
+        >
           <ShowComponent condition={Boolean(title)}>
             <Typography typography="m3" fontWeight={"fontWeightSemiBold"}>
               {title}
@@ -76,6 +83,7 @@ const AddEvalsComparisonChild = ({
         </Box>
         <IconButton
           onClick={onClose}
+          aria-label="Close"
           sx={{ position: "absolute", top: "10px", right: "12px" }}
         >
           <Iconify icon="solar:close-linear" color="text.primary" />
@@ -131,7 +139,7 @@ const AddEvalsComparisonChild = ({
                   }
                   checkboxMessage={
                     isDisabled
-                      ? "Compare limit is upto 2 version only, Deselect other options to select this one"
+                      ? "You can add up to 2 versions to compare. Deselect one to select this version."
                       : ""
                   }
                 />
@@ -174,21 +182,16 @@ const AddEvalsComparison = () => {
   const { compareOpen, setCompareOpen } = useWorkbenchEvaluationContext();
   const onClose = () => setCompareOpen(false);
 
-  const covered = useDrawerCovered(compareOpen);
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size="md"
       open={compareOpen}
-      sx={coveredDrawerSx(covered)}
       onClose={onClose}
       PaperProps={{
         sx: {
           height: "100vh",
           position: "fixed",
           zIndex: 9999,
-          width: "640px",
-          borderRadius: "8px",
-          backgroundColor: "background.paper",
         },
       }}
       ModalProps={{
@@ -202,9 +205,9 @@ const AddEvalsComparison = () => {
         showCheckbox={compareOpen}
         maxSelectLimit={2}
         title="Add version to compare"
-        description="You can select maximum 2 version to compare"
+        description="You can select up to 2 versions to compare."
       />
-    </Drawer>
+    </SideDrawer>
   );
 };
 

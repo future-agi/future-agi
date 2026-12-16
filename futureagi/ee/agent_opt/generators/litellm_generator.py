@@ -7,6 +7,8 @@ from ..base.base_generator import BaseGenerator
 import structlog
 
 from simulate.utils.llm import litellm_credential_kwargs
+from tfc.utils.named_field_template import render_named_fields
+from tfc.utils.optimiser_errors import error_log_fields, neutral_provider_error_reason
 
 logger = structlog.get_logger(__name__)
 
@@ -47,7 +49,7 @@ class LiteLLMGenerator(BaseGenerator):
         Returns:
             The string content of the model's response.
         """
-        prompt = self.prompt_template.format(**prompt_vars)
+        prompt = render_named_fields(self.prompt_template, prompt_vars)
 
         response_format = litellm_kwargs.get("response_format")
         if (
@@ -84,19 +86,13 @@ class LiteLLMGenerator(BaseGenerator):
             )
             return response.choices[0].message.content
         except Exception as e:
+            logger.error("LLM generation failed", **error_log_fields(e))
             if user_provided_api_key:
-                # User provided their own API key - show them the actual error
-                error_msg = f"LLM generation failed: {str(e)}"
-                logger.error(error_msg)
-                raise RuntimeError(error_msg) from e
-            else:
-                # Using internal/env keys - show generic error message
-                logger.error(
-                    f"[FixYourAgent] LLM generation failed (litellmgenerator): {e}"
-                )
-                raise RuntimeError(
-                    "Content generation failed. Please try again later."
-                ) from e
+                reason = neutral_provider_error_reason(e, default="generation failed")
+                raise RuntimeError(f"LLM generation failed: {reason}") from e
+            raise RuntimeError(
+                "Content generation failed. Please try again later."
+            ) from e
 
     @property
     def model_name(self) -> str:
