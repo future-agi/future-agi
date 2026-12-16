@@ -33,7 +33,8 @@ class ManagedCreditSchemaGenerator(OpenAPISchemaGenerator):
         schema = super().get_schema(request=request, public=public)
         if schema is None:
             return schema
-        for path_item in schema.paths.values():
+        # A Swagger object built without paths has no "paths" key at all.
+        for path_item in (schema.get("paths") or {}).values():
             for _, operation in path_item.operations:
                 requirements = operation.get("security")
                 if requirements is None or not any(
