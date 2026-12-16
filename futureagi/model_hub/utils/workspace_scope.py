@@ -4,7 +4,7 @@ from django.db.models import Q
 
 from model_hub.models.ai_model import AIModel
 from model_hub.models.column_config import ColumnConfig
-from model_hub.models.develop_dataset import Column, Dataset
+from model_hub.models.develop_dataset import Column, Dataset, KnowledgeBaseFile
 from model_hub.models.develop_optimisation import OptimizationDataset
 from model_hub.models.evals_metric import UserEvalMetric
 from model_hub.models.optimize_dataset import OptimizeDataset
@@ -307,6 +307,18 @@ def scoped_ai_model_queryset(request=None):
     return AIModel.objects.filter(
         workspace_filter(workspace),
         organization=organization,
+    )
+
+
+def scoped_knowledge_base_queryset(request=None):
+    """Knowledge bases the caller may read: its organization and workspace only."""
+    _caller, organization, workspace, allowed = _resolve_scope(request)
+    if not allowed or organization is None:
+        return KnowledgeBaseFile.no_workspace_objects.none()
+    return KnowledgeBaseFile.no_workspace_objects.filter(
+        workspace_filter(workspace),
+        organization=organization,
+        deleted=False,
     )
 
 
