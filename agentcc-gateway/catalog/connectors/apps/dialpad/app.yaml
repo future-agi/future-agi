@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "dialpad"
-version: "1.0.0"
+version: "1.0.1"
 name: "Dialpad"
 description: "AI-powered business communications platform offering cloud voice, SMS, and live transcripts."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developers.dialpad.com/reference"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.dialpad.com/reference"

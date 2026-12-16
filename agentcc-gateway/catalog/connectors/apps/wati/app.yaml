@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "wati"
-version: "1.0.0"
+version: "1.0.1"
 name: "WATI"
 description: "WhatsApp Business team inbox and broadcast messaging API for SMB sales and customer alerts."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.wati.io/reference"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.wati.io/reference"
