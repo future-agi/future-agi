@@ -126,6 +126,8 @@ services:
       FUTURE_AGI_TELEMETRY_DISABLED: "true"
       FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
   postgres:
+    # docker-compose.yml's Docker Hub image, through Google's Docker Hub mirror.
+    image: mirror.gcr.io/library/postgres:16
     # Preserves docker-compose.yml's settings (with larger WAL/index buffers)
     # and disables crash-safety fsyncs: E2E Postgres is throwaway per run.
     command: >
@@ -152,6 +154,8 @@ services:
       - "127.0.0.1:${PG_PORT:-25432}:5432"
     restart: "no"
   clickhouse:
+    # docker-compose.yml's Docker Hub image, through Google's Docker Hub mirror.
+    image: mirror.gcr.io/clickhouse/clickhouse-server:25.3-alpine
     healthcheck:
       interval: 5s
       start_period: 30s
@@ -164,7 +168,7 @@ services:
     restart: "no"
   skills-fakes:
     networks: [default]
-    image: node:22-alpine
+    image: mirror.gcr.io/library/node:22-alpine
     command: ["node", "/srv/server.mjs"]
     volumes:
       - ./e2e/stack/skills-fakes/server.mjs:/srv/server.mjs:ro
@@ -172,7 +176,7 @@ services:
       - "127.0.0.1:${E2E_SKILLS_FIXTURE_PORT:-28085}:8080"
     restart: "no"
   mock-llm:
-    image: node:22-alpine
+    image: mirror.gcr.io/library/node:22-alpine
     command: ["node", "/srv/server.mjs"]
     volumes:
       # Paths resolve against the project directory (repo root).
@@ -196,7 +200,7 @@ services:
       - "private.example:172.30.91.10"
     restart: "no"
   link-canary:
-    image: node:22-alpine
+    image: mirror.gcr.io/library/node:22-alpine
     command: ["node", "/srv/server.mjs"]
     volumes:
       - ./e2e/stack/link-canary/server.mjs:/srv/server.mjs:ro
@@ -220,7 +224,7 @@ services:
   # Separate listeners identify browser versus Temporal regressions; both
   # journals must stay empty because the shipped link evaluators are offline.
   link-worker-canary:
-    image: node:22-alpine
+    image: mirror.gcr.io/library/node:22-alpine
     command: ["node", "/srv/server.mjs"]
     volumes:
       - ./e2e/stack/link-canary/server.mjs:/srv/server.mjs:ro
