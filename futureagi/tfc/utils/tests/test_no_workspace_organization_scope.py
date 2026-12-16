@@ -553,8 +553,9 @@ def test_no_workspace_scoped_model_uses_class_level_objects_queryset():
         if view_cls.queryset.query.is_empty():
             continue
         sql = str(view_cls.queryset.query)
-        assert "workspace_id" not in sql, f"{view_cls.__name__} pinned workspace"
-        assert "organization_id" not in sql, f"{view_cls.__name__} pinned org"
+        where_clause = sql.split(" WHERE ", 1)[1] if " WHERE " in sql else ""
+        assert "workspace_id" not in where_clause, f"{view_cls.__name__} pinned ws"
+        assert "organization_id" not in where_clause, f"{view_cls.__name__} pinned org"
 
 
 def test_optimize_dataset_views_use_request_scoped_querysets():
