@@ -199,6 +199,7 @@ const useOrganizationInitialData = (isOwner, seedPlaceholderMember = true) => {
 
         setInitialData({
           orgName: orgDetails.org_name,
+          isNew: Boolean(orgDetails.is_new),
           members: prefilledMembers,
         });
       } catch (error) {
@@ -207,6 +208,7 @@ const useOrganizationInitialData = (isOwner, seedPlaceholderMember = true) => {
         });
         setInitialData({
           orgName: "",
+          isNew: true,
           members: placeholderMembers(seedPlaceholderMember),
         });
       } finally {
@@ -369,6 +371,27 @@ const SetupOrganization = ({ getStarted = false }) => {
       orgForm.reset(initialData);
     }
   }, [initialData, orgForm]);
+
+  // When an owner with a completed profile lands on bare /auth/jwt/setup-org
+  // (no explicit ?step=) before confirming the organization name (either blank
+  // or still carrying the default email-domain name with is_new=true), route
+  // directly to step 2 with the current name pre-filled.
+  useEffect(() => {
+    if (getStarted || !isOwner) return;
+    if (searchParams.has("step")) return;
+    if (!userOnboardingData?.completed) return;
+    const orgNameBlank =
+      !initialData || String(initialData.orgName || "").trim() === "";
+    if (!initialData || (!initialData.isNew && !orgNameBlank)) return;
+    setActiveStep(2);
+  }, [
+    getStarted,
+    isOwner,
+    searchParams,
+    userOnboardingData?.completed,
+    initialData,
+    setActiveStep,
+  ]);
 
   const addMember = useCallback(() => {
     append({
@@ -636,7 +659,7 @@ const SetupOrganization = ({ getStarted = false }) => {
           {!isOSS && (
             <>
               <Typography variant="m2" fontWeight="fontWeightMedium">
-                Invite people to collaborate in FutureAGI
+                Invite people to collaborate in Future AGI
               </Typography>
 
               <Box

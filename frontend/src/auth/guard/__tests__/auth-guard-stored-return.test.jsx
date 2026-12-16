@@ -56,6 +56,15 @@ vi.mock("src/components/loading-screen", () => ({
 vi.mock("src/utils/rolePermissionMapping", () => ({
   ROLES: { WORKSPACE_VIEWER: "workspace_viewer" },
 }));
+vi.mock("src/components/snackbar", () => ({
+  useSnackbar: () => ({ enqueueSnackbar: vi.fn() }),
+}));
+vi.mock("src/utils/axios", () => ({
+  default: { post: vi.fn() },
+  endpoints: {
+    auth: { awsLaunchClaim: "/accounts/aws-marketplace/launch-claim/" },
+  },
+}));
 
 const CURRENT_PATH = "/dashboard/develop";
 const SSO_SEARCH = "?sso_token=token-value";

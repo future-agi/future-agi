@@ -3,17 +3,15 @@ import { LoadingButton } from "@mui/lab";
 import {
   Box,
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
-  IconButton,
   Typography,
 } from "@mui/material";
+import { ClosableDialog } from "src/components/custom-dialog";
 import React, { useEffect } from "react";
 import { useForm } from "react-hook-form";
 import { useParams } from "react-router";
-import Iconify from "src/components/iconify";
 import { z } from "zod";
 import axios, { endpoints } from "src/utils/axios";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -115,7 +113,7 @@ const EditColumnName = ({ onSuccess }) => {
   };
 
   return (
-    <Dialog
+    <ClosableDialog
       open={Boolean(editColumnName)}
       onClose={onCloseCallback}
       maxWidth={false}
@@ -140,9 +138,6 @@ const EditColumnName = ({ onSuccess }) => {
           <Typography fontWeight={600} fontSize="16px">
             Edit Column Name
           </Typography>
-          <IconButton onClick={onCloseCallback}>
-            <Iconify icon="solar:close-linear" />
-          </IconButton>
         </Box>
       </DialogTitle>
       <form onSubmit={handleSubmit(onSubmit)}>
@@ -175,7 +170,7 @@ const EditColumnName = ({ onSuccess }) => {
           </LoadingButton>
         </DialogActions>
       </form>
-    </Dialog>
+    </ClosableDialog>
   );
 };
 

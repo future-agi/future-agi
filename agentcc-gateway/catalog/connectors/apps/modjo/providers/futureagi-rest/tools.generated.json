@@ -1,0 +1,660 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.modjo.ai/",
+    "sha256": "630cadfb0e2950b9cc049e3c5effff2aeb2f9ae0eaea23ee3715d91805fbed56"
+  },
+  "tools": [
+    {
+      "name": "list_modjo_calls",
+      "title": "List Modjo modjo calls",
+      "description": "Retrieve a paginated list of modjo calls from Modjo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/calls"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum modjo calls per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.modjo.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_modjo_call",
+      "title": "Get Modjo modjo call",
+      "description": "Fetch full details for one Modjo modjo call by call_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/calls/{call_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "call_id": {
+            "type": "string",
+            "description": "Modjo modjo call identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.modjo.ai",
+        "required": [
+          "call_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_modjo_call",
+      "title": "Create Modjo modjo call",
+      "description": "Create a new modjo call record in Modjo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/calls"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Call title"
+          },
+          "start_date": {
+            "type": "string",
+            "description": "Start ISO datetime"
+          },
+          "duration": {
+            "type": "integer",
+            "description": "Call duration seconds"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.modjo.ai",
+        "required": [
+          "title",
+          "start_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_modjo_call",
+      "title": "Delete Modjo modjo call",
+      "description": "Permanently delete a modjo call from Modjo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/calls/{call_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "call_id": {
+            "type": "string",
+            "description": "Modjo modjo call identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.modjo.ai",
+        "required": [
+          "call_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_call_libraries",
+      "title": "List Modjo call libraries",
+      "description": "Retrieve a paginated list of call libraries from Modjo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/libraries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum call libraries per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.modjo.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_call_library",
+      "title": "Get Modjo call library",
+      "description": "Fetch full details for one Modjo call library by library_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/libraries/{library_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "library_id": {
+            "type": "string",
+            "description": "Modjo call library identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.modjo.ai",
+        "required": [
+          "library_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_call_library",
+      "title": "Create Modjo call library",
+      "description": "Create a new call library record in Modjo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/libraries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Best-practice library name"
+          },
+          "description": {
+            "type": "string",
+            "description": "Library description"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.modjo.ai",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_call_library",
+      "title": "Update Modjo call library",
+      "description": "Update fields on an existing Modjo call library.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/libraries/{library_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "library_id": {
+            "type": "string",
+            "description": "Modjo call library identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Best-practice library name"
+          },
+          "description": {
+            "type": "string",
+            "description": "Library description"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.modjo.ai",
+        "required": [
+          "library_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_objection_tags",
+      "title": "List Modjo objection tags",
+      "description": "Retrieve a paginated list of objection tags from Modjo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/tags"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum objection tags per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.modjo.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_objection_tag",
+      "title": "Get Modjo objection tag",
+      "description": "Fetch full details for one Modjo objection tag by tag_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/tags/{tag_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tag_id": {
+            "type": "string",
+            "description": "Modjo objection tag identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.modjo.ai",
+        "required": [
+          "tag_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_objection_tag",
+      "title": "Create Modjo objection tag",
+      "description": "Create a new objection tag record in Modjo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/tags"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string",
+            "description": "Objection or topic label"
+          },
+          "color": {
+            "type": "string",
+            "description": "Tag color"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.modjo.ai",
+        "required": [
+          "label"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_objection_tag",
+      "title": "Update Modjo objection tag",
+      "description": "Update fields on an existing Modjo objection tag.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/tags/{tag_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tag_id": {
+            "type": "string",
+            "description": "Modjo objection tag identifier"
+          },
+          "label": {
+            "type": "string",
+            "description": "Objection or topic label"
+          },
+          "color": {
+            "type": "string",
+            "description": "Tag color"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.modjo.ai",
+        "required": [
+          "tag_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_deal_playbooks",
+      "title": "List Modjo deal playbooks",
+      "description": "Retrieve a paginated list of deal playbooks from Modjo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/playbooks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum deal playbooks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.modjo.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_deal_playbook",
+      "title": "Get Modjo deal playbook",
+      "description": "Fetch full details for one Modjo deal playbook by playbook_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/playbooks/{playbook_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "playbook_id": {
+            "type": "string",
+            "description": "Modjo deal playbook identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.modjo.ai",
+        "required": [
+          "playbook_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_deal_playbook",
+      "title": "Create Modjo deal playbook",
+      "description": "Create a new deal playbook record in Modjo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/playbooks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Qualification playbook name"
+          },
+          "criteria": {
+            "type": "array",
+            "description": "Checklist items",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.modjo.ai",
+        "required": [
+          "name",
+          "criteria"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_deal_playbook",
+      "title": "Update Modjo deal playbook",
+      "description": "Update fields on an existing Modjo deal playbook.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/playbooks/{playbook_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "playbook_id": {
+            "type": "string",
+            "description": "Modjo deal playbook identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Qualification playbook name"
+          },
+          "criteria": {
+            "type": "array",
+            "description": "Checklist items",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.modjo.ai",
+        "required": [
+          "playbook_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "export_modjo_calls",
+      "title": "Export Modjo call dataset",
+      "description": "Query and export filtered Modjo calls with CRM deal metadata.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/calls/exports"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "filters": {
+            "type": "object",
+            "description": "Date and user filter map"
+          },
+          "pagination": {
+            "type": "object",
+            "description": "Page and perPage settings"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.modjo.ai",
+        "required": [
+          "filters"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "score_modjo_call",
+      "title": "Score Modjo call playbook",
+      "description": "Evaluate a recorded call against a sales qualification playbook.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/calls/{call_id}/playbook-score"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "call_id": {
+            "type": "integer",
+            "description": "Modjo call ID"
+          },
+          "playbook_id": {
+            "type": "integer",
+            "description": "Playbook ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.modjo.ai",
+        "required": [
+          "call_id",
+          "playbook_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -10,6 +10,24 @@ const WORKSPACES_PAGE_LIMIT = 100;
 const flattenPages = (data) =>
   data.pages.flatMap((page) => page?.data?.results || []);
 
+const WORKSPACES_MAX_PAGES = 50;
+
+// Every workspace of the current organization the person can switch to: the
+// switcher's own endpoint and page size, read to the end. Not cached, so a
+// membership check made with it sees the list as it is now.
+export async function fetchAllWorkspaces() {
+  const all = [];
+  for (let page = 1; page <= WORKSPACES_MAX_PAGES; page += 1) {
+    // eslint-disable-next-line no-await-in-loop
+    const { data } = await axios.get(endpoints.workspaces.list, {
+      params: { page, limit: WORKSPACES_PAGE_LIMIT },
+    });
+    all.push(...(data?.results || []));
+    if (!data?.next) return all;
+  }
+  return all;
+}
+
 export function useWorkspacesList({ enabled = true } = {}) {
   const { currentOrganizationId, isReady: orgReady } = useOrganization();
 

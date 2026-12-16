@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "metaplane"
+version: "1.0.0"
+name: "Metaplane"
+description: "Data observability monitoring freshness, volume, and schema drift in warehouses."
+vendor:
+  name: "Metaplane"
+  domains:
+    - "metaplane.dev"
+eeCategory: "data"
+group: "other"
+categories:
+  - "data-observability"
+  - "data-quality"
+  - "monitoring"
+tags:
+  - "metaplane"
+  - "anomaly"
+  - "drift"
+  - "warehouse"
+docsUrl: "https://docs.metaplane.dev"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.metaplane.dev"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
