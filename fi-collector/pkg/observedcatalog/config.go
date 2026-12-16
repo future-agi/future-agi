@@ -53,6 +53,14 @@ func kafkaFromEnv(c KafkaConfig, getenv func(string) string) (KafkaConfig, error
 		}
 		c.Retention = time.Duration(max(ms, 0)) * time.Millisecond
 	}
+	// Optional: the topic's retention.bytes. Unset, 0 and -1 (unlimited) mean unknown.
+	if raw := getenv(envPrefix + "KAFKA_RETENTION_BYTES"); raw != "" {
+		bytes, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || bytes < -1 {
+			return c, fmt.Errorf("%sKAFKA_RETENTION_BYTES must be -1 or a non-negative integer", envPrefix)
+		}
+		c.RetentionBytes = max(bytes, 0)
+	}
 	return c.normalized()
 }
 

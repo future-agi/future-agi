@@ -1,7 +1,10 @@
 import React, { Suspense, lazy, useEffect } from "react";
 import PropTypes from "prop-types";
+import "src/utils/apexchartsCompat";
+import "quill/dist/quill.snow.css";
 
 import Box from "@mui/material/Box";
+import { LocalizationProvider } from "src/locales";
 
 import { useBoolean } from "src/hooks/use-boolean";
 import { useResponsive } from "src/hooks/use-responsive";
@@ -90,7 +93,7 @@ export default function DashboardLayout({ children }) {
   });
 
   return (
-    <>
+    <LocalizationProvider>
       {/* Below md the sidebar is a drawer with the product switcher beside the menu button. */}
       {!lgUp && (
         <OmegaMobileBar onOpenNav={nav.onTrue} navOpen={nav.value} />
@@ -136,7 +139,7 @@ export default function DashboardLayout({ children }) {
         )}
       </Box>
       <FalconAIFab />
-    </>
+    </LocalizationProvider>
   );
 }
 

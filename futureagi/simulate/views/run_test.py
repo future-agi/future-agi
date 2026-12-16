@@ -2811,31 +2811,12 @@ class RunTestCallExecutionsView(APIView):
             search_query = request.query_params.get("search", "").strip()
             status_filter = request.query_params.get("status", "").strip()
 
-            # Get call executions for this run test (across all test executions)
-            call_executions = (
-                CallExecution.objects.filter(
-                    test_execution__in=user_executions().filter(run_test=run_test)
-                )
-                .select_related(
-                    "scenario",
-                    "test_execution",
-                    "test_execution__simulator_agent",
-                    "test_execution__agent_definition",
-                )
-                .prefetch_related("transcripts", "snapshots")
+            execution_ids = list(
+                user_executions()
+                .filter(run_test=run_test)
+                .order_by()
+                .values_list("id", flat=True)
             )
-
-            # Apply search filter if search query is provided
-            if search_query:
-                pattern = rf"(?i){re.escape(search_query)}"
-                call_executions = call_executions.filter(
-                    models.Q(phone_number__regex=pattern)
-                    | models.Q(scenario__name__regex=pattern)
-                )
-
-            # Apply status filter if provided
-            if status_filter:
-                call_executions = call_executions.filter(status=status_filter)
 
             # Get pagination parameters
             try:
@@ -2853,7 +2834,7 @@ class RunTestCallExecutionsView(APIView):
             # Get SQL query and params for pagination
             union_query, union_params = (
                 get_combined_call_executions_and_snapshots_query(
-                    run_test_id=run_test.id,
+                    execution_ids=execution_ids,
                     search_pattern=search_query,
                     status_filter=status_filter,
                     page_size=page_size,
@@ -2869,7 +2850,7 @@ class RunTestCallExecutionsView(APIView):
             # Get total count for pagination metadata
             count_query, count_params = (
                 get_combined_call_executions_and_snapshots_count_query(
-                    run_test_id=run_test.id,
+                    execution_ids=execution_ids,
                     search_pattern=search_query,
                     status_filter=status_filter,
                 )
@@ -8892,14 +8873,21 @@ class TestExecutionRerunView(APIView):
         call_ids_to_delete_transcripts = []
         # Each call_and_eval call's closing attempt: its snapshot's id and how it ended, read before the reset.
         closing: dict[Any, tuple[Any, Any]] = {}
+        closing_urls: dict[Any, frozenset[str]] = {}
+        recordings_memo: dict[Any, Any] = {}
 
         for call_execution in call_executions:
             try:
-                snapshot = call_snapshot(call_execution)
+                snapshot = call_snapshot(
+                    call_execution, recordings_memo=recordings_memo
+                )
                 snapshots_to_create.append(snapshot)
                 closing[call_execution.id] = (
                     snapshot.id,
                     attempt_end(call_execution),
+                )
+                closing_urls[call_execution.id] = frozenset(
+                    recording_urls_in(call_recording_source(call_execution))
                 )
                 call_ids_to_delete_transcripts.append(call_execution.id)
                 call_execution.reset_to_default(save=False)
@@ -8937,11 +8925,21 @@ class TestExecutionRerunView(APIView):
                     )
                     for one in call_executions_to_update:
                         snapshot_id, ending = closing[one.id]
+                        raw_metadata = current.get(one.id)
+                        urls = closing_urls.get(one.id, frozenset())
+                        urls = urls | recording_urls_in(raw_metadata)
+                        strip_recordings = False
+                        if urls:
+                            strip_recordings = not call_recordings_kept(
+                                one, recordings_memo
+                            )
                         one.call_metadata = closed_attempt_metadata(
-                            current.get(one.id),
+                            raw_metadata,
                             call_id=one.id,
                             snapshot_id=snapshot_id,
                             ending=ending,
+                            strip_recordings=strip_recordings,
+                            recording_urls=urls,
                         )
                     CallExecution.objects.bulk_update(
                         call_executions_to_update,
