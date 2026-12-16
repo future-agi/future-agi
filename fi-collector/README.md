@@ -563,7 +563,10 @@ with the same message as the gRPC status, so exporters can log why; 415 and
 Successful OTLP responses acknowledge in-memory enqueue before ClickHouse insertion.
 The byte budget bounds accounted ingestion ownership, not hard RSS, crash loss or
 exactly-once storage. Graceful shutdown closes enqueue before the final drain.
-The admin `/healthz` retains `ingest` and adds build/runtime/writer/limits and
+Unauthenticated `/healthz` requests return only minimal `{"status":...}` (preserving
+the `200`/`503` readiness status code so container and Kubernetes probes work without
+credentials). With `Authorization: Bearer <FI_COLLECTOR_ADMIN_TOKEN>`, the admin
+`/healthz` retains `ingest` and adds build/runtime/writer/limits and
 observational pending-plus-in-flight row counts (`admission`). These counts include
 synchronous sidecars; some counted rows may already be query-visible.
 `limits.admission_model` is `byte-leases-v1`; `max_pending_rows: 0` is a legacy
@@ -573,8 +576,10 @@ remains disabled because its decompression cannot be covered by the wire leases;
 HTTP gzip is supported and budgeted.
 
 The admin listener (`:9464` by default) also serves `/metrics` in the
-Prometheus text format, always with HTTP 200, even while `/healthz` answers
-503. The following process-wide series have no labels:
+Prometheus text format when authorized with `Authorization: Bearer <FI_COLLECTOR_ADMIN_TOKEN>`,
+returning `401 Unauthorized` when `FI_COLLECTOR_ADMIN_TOKEN` is unset, blank, or
+mismatched, and `200` when authorized even while `/healthz` answers `503`. The
+following process-wide series have no labels:
 
 | Series | Type | When |
 |---|---|---|

@@ -1284,13 +1284,17 @@ writes fail, which `/metrics` counts.
 - **Logs.** `config.envType: production` (the default) writes JSON logs;
   `config.logLevel` sets the level. Every component logs to stdout.
 - **Health.** The API answers `/health/`, fi-collector `/healthz` on its
-  Service port 9464 (with its insert counters), the gateway `/healthz`.
+  Service port 9464 (minimal `{"status":...}` unauthenticated; insert counters,
+  limits and diagnostics require `Authorization: Bearer
+  <FI_COLLECTOR_ADMIN_TOKEN>`), the gateway `/healthz`.
   `helm test` checks them all. The app's first-run setup screen
   (`/api/setup-checks/`) checks every datastore.
-- **Metrics.** The chart has no ServiceMonitor yet. The LLM gateway serves
-  Prometheus metrics at `/-/metrics` (with the admin token) when
-  `agentccGateway.config.prometheus.enabled` is true. Watch the datastores
-  and Temporal with their own exporters.
+- **Metrics.** The chart has no ServiceMonitor yet. fi-collector serves
+  Prometheus metrics at `/metrics` on port 9464 when authenticated with
+  `Authorization: Bearer <FI_COLLECTOR_ADMIN_TOKEN>` (`401` when unset or
+  mismatched). The LLM gateway serves Prometheus metrics at `/-/metrics`
+  (with the admin token) when `agentccGateway.config.prometheus.enabled` is
+  true. Watch the datastores and Temporal with their own exporters.
 - **The platform's own traces.** `config.otel` exports them over
   OpenTelemetry; set the `OTEL_*` variables in `config.extraEnv`.
 - **Errors.** Set `SENTRY_DSN` in `secrets.extra`.
