@@ -34,7 +34,7 @@ export default function ExperimentTagsField({ draft }) {
           onClick={offered ? (e) => setAnchor(e.currentTarget) : undefined}
           aria-disabled={offered ? undefined : true}
           aria-describedby={offered ? undefined : reasonId}
-          startIcon={<Iconify icon="mdi:tag-outline" width={16} />}
+          startIcon={<Iconify icon="solar:tag-linear" width={16} />}
           data-testid="experiment-tags-edit"
           sx={
             offered

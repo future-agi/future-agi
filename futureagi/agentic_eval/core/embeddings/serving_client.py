@@ -302,7 +302,7 @@ class ModelServingClient:
 
         if isinstance(content, str):
             stripped = content.strip()
-            if stripped.startswith(("http://", "https://", "data:")):
+            if stripped.lower().startswith(("http://", "https://", "data:")):
                 data["image"] = self._process_image_input(content)
             else:
                 data["text"] = content
@@ -355,6 +355,7 @@ class ModelServingClient:
             stripped = image.strip()
             if stripped.lower().startswith(("http://", "https://")):
                 from tfc.utils.ssrf_guard import safe_fetch
+                from tfc.utils.storage_client import storage_endpoint_address
 
                 resp = safe_fetch(
                     stripped,
@@ -362,6 +363,7 @@ class ModelServingClient:
                     timeout=10,
                     total_timeout=15,
                     max_bytes=20 * 1024 * 1024,
+                    refuse_address=storage_endpoint_address,
                 )
                 if not (200 <= resp.status_code < 300):
                     raise ValueError(
@@ -407,6 +409,7 @@ class ModelServingClient:
             stripped = audio_data.strip()
             if stripped.lower().startswith(("http://", "https://")):
                 from tfc.utils.ssrf_guard import safe_fetch
+                from tfc.utils.storage_client import storage_endpoint_address
 
                 resp = safe_fetch(
                     stripped,
@@ -414,6 +417,7 @@ class ModelServingClient:
                     timeout=15,
                     total_timeout=30,
                     max_bytes=25 * 1024 * 1024,
+                    refuse_address=storage_endpoint_address,
                 )
                 if not (200 <= resp.status_code < 300):
                     raise ValueError(
