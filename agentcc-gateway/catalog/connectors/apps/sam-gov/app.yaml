@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "sam-gov"
-version: "1.0.0"
+version: "1.0.1"
 name: "SAM.gov Federal Data"
 description: "Search US federal RFP opportunities, UEI registrations, and debarment lists on SAM.gov."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://open.gsa.gov/api/get-opportunities-public-api/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://open.gsa.gov/api/get-opportunities-public-api/"
