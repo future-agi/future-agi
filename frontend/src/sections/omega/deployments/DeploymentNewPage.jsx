@@ -117,7 +117,7 @@ function Wizard({ base, initialBundle = null }) {
       secretRefs: [...(base.secretRefs || [])],
       studio,
       scaling,
-      tracing: normalizeTracing(base.tracing, base.observe),
+      tracing: tracingFromBase(base),
     };
   });
   const [tracked, setTracked] = useHubDraftState("wizard.tracked", null);
@@ -304,6 +304,30 @@ function Wizard({ base, initialBundle = null }) {
 }
 
 Wizard.propTypes = { base: PropTypes.object, initialBundle: PropTypes.object };
+
+/**
+ * The tracing a new revision starts from. EE's observe view reports the
+ * deployment's stored setting (enabled, captureContent and its project name),
+ * so a redeploy that leaves tracing alone sends back the setting it has.
+ */
+function tracingFromBase(base) {
+  const tracing = normalizeTracing(base.tracing, base.observe);
+  const stored = base.observe;
+  if (
+    typeof base.tracing?.enabled === "boolean" ||
+    typeof stored?.enabled !== "boolean"
+  ) {
+    return tracing;
+  }
+  return {
+    ...tracing,
+    enabled: stored.enabled,
+    projectName: tracing.projectName || String(stored.projectName || ""),
+    ...(typeof stored.captureContent === "boolean"
+      ? { captureContent: stored.captureContent }
+      : {}),
+  };
+}
 
 /** The settings a new revision of an existing deployment starts from. */
 function baseFrom(detail) {

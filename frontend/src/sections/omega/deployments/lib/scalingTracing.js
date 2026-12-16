@@ -135,6 +135,11 @@ export function normalizeTracing(raw = {}, observeFallback = null) {
     projectId,
     projectName,
     sampleRate,
+    // The stored content setting of a deployment being redeployed (EE's
+    // observe view); absent on a new deployment, where it follows `enabled`.
+    ...(typeof src.captureContent === "boolean"
+      ? { captureContent: src.captureContent }
+      : {}),
   };
 }
 

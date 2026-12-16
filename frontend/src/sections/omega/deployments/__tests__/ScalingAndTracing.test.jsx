@@ -128,7 +128,7 @@ describe("Scaling & Concurrency + Observe Tracing model", () => {
     expect(tracingProblems({ enabled: false, projectId: "" })).toEqual({});
   });
 
-  it("serializes scaling as scale and enabled tracing as OTLP env in deploymentCreateRequest (ShowAsCode)", () => {
+  it("serializes scaling as scale and enabled tracing as observe plus OTLP env in deploymentCreateRequest (ShowAsCode)", () => {
     const req = deploymentCreateRequest(
       {
         bundle: {
@@ -162,9 +162,10 @@ describe("Scaling & Concurrency + Observe Tracing model", () => {
     expect(req.json.scale).toEqual({ min: 1, max: 10 });
     expect(req.json.scaling).toBeUndefined();
     expect(req.json.tracing).toBeUndefined();
+    expect(req.json.observe).toEqual({ enabled: true, captureContent: true });
+    // EE's Observe relay sets FI_PROJECT_NAME and refuses it as a setting.
     expect(req.json.env).toEqual({
       FI_TRACING_ENABLED: "true",
-      FI_PROJECT_NAME: "Production Fleet",
       FI_SAMPLE_RATE: "0.01",
     });
   });
