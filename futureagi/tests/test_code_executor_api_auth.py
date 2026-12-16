@@ -193,8 +193,12 @@ class MissingTokenTests(unittest.TestCase):
                     resp = answer(resource, method, request(NONE_JAIL, headers))
                     self.assertEqual(resp.status, "503 Service Unavailable", method)
                     error_key = "error_code" if method == "on_post" else "status"
-                    self.assertEqual(resp.media[error_key], "executor_token_unconfigured")
-            health_resp = answer(server.HealthResource(), "on_get", request(NONE_JAIL, {}))
+                    self.assertEqual(
+                        resp.media[error_key], "executor_token_unconfigured"
+                    )
+            health_resp = answer(
+                server.HealthResource(), "on_get", request(NONE_JAIL, {})
+            )
             self.assertEqual(health_resp.status, "200 OK")
             self.assertFalse(health_resp.media["token_configured"])
         ran.assert_not_called()

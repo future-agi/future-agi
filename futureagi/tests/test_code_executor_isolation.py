@@ -21,7 +21,6 @@ import os
 import shutil
 import subprocess
 import sys
-import threading
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -43,8 +42,9 @@ def load_server():
     """server.py with falcon stubbed."""
     guard = load_module("egress_guard", EXECUTOR / "egress_guard.py")
     stubs = {"falcon": SimpleNamespace(App=mock.Mock), "egress_guard": guard}
-    with mock.patch.dict(sys.modules, stubs), mock.patch.dict(
-        os.environ, {"CODE_EXECUTOR_API_TOKEN": SYNTHETIC_API_TOKEN}
+    with (
+        mock.patch.dict(sys.modules, stubs),
+        mock.patch.dict(os.environ, {"CODE_EXECUTOR_API_TOKEN": SYNTHETIC_API_TOKEN}),
     ):
         return load_module("executor_isolation_under_test", EXECUTOR / "server.py")
 
@@ -392,6 +392,7 @@ class JailIsolationTests(ServerCase):
         second = self.server._build_strict_script(COLUMN_CODE, {"a": "1"})
         # No nonce or other per-run secret lives in the script the customer's code can read.
         self.assertEqual(first, second)
+
 
 class IsolatedRunnerTests(unittest.TestCase):
     """The runner script itself, run in a plain interpreter (no jail), the way the executor runs it

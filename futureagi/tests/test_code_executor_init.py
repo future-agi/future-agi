@@ -9,13 +9,10 @@ init's readback finds no table and every code evaluation fails.
 import importlib.util
 import json
 import os
-import shutil
 import signal
 import stat
-import subprocess
 import sys
 import tempfile
-import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace

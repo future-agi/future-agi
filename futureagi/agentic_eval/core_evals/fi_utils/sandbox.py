@@ -1501,7 +1501,7 @@ def _executor_refusal(error: urllib.error.HTTPError) -> str | None:
     """The executor's own error code for a refused call, if it sent one."""
     try:
         body = json.loads(error.read(4096).decode("utf-8"))
-    except Exception:
+    except Exception:  # noqa: BLE001 - unreadable/malformed error body falls back to generic status refusal
         return None
     return body.get("error") if isinstance(body, dict) else None
 
@@ -1511,8 +1511,7 @@ def _token_refusal(language: str, error: urllib.error.HTTPError) -> dict | None:
     if error.code == 401:
         message = EXECUTOR_TOKEN_INVALID_MESSAGE
     elif (
-        error.code == 503
-        and _executor_refusal(error) == "executor_token_unconfigured"
+        error.code == 503 and _executor_refusal(error) == "executor_token_unconfigured"
     ):
         message = EXECUTOR_TOKEN_UNCONFIGURED_MESSAGE
     else:

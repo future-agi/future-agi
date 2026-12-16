@@ -48,7 +48,10 @@ def load_executor(monkeypatch, *, token=None, token_file=None):
     module.threading = types.SimpleNamespace(
         Thread=lambda *a, **k: types.SimpleNamespace(start=lambda: None)
     )
-    module._read_self_test = lambda: {"failure": None, "finished_at": module.time.monotonic()}
+    module._read_self_test = lambda: {
+        "failure": None,
+        "finished_at": module.time.monotonic(),
+    }
     return module
 
 

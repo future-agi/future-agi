@@ -12,7 +12,6 @@ import os
 import stat
 import subprocess
 import sys
-import tempfile
 import threading
 import types
 from pathlib import Path
@@ -36,7 +35,11 @@ MOUNT_FLAGS = {
 BIND_FLAGS = {"-R", "-B", "--bindmount", "--bindmount_ro"}
 
 LAUNCHERS = {
-    "python": ("_execute_python_nsjail", "/sandbox/scripts/run.py", "def evaluate(**kw): return 1"),
+    "python": (
+        "_execute_python_nsjail",
+        "/sandbox/scripts/run.py",
+        "def evaluate(**kw): return 1",
+    ),
     "javascript": (
         "_execute_javascript",
         "/sandbox/scripts/run.js",
@@ -153,7 +156,9 @@ def marker_of(call):
 def assert_sees_only_its_own_run(executor, language, this, other):
     argv = this["argv"]
     script_path = this["script_path"]
-    jail_script = f"{executor.JAIL_SCRIPTS_DIR}/run" + (".js" if language == "javascript" else ".py")
+    jail_script = f"{executor.JAIL_SCRIPTS_DIR}/run" + (
+        ".js" if language == "javascript" else ".py"
+    )
     assert os.path.dirname(script_path) == executor.JAIL_SCRIPTS_DIR
     assert Path(script_path).parent == Path(executor.JAIL_SCRIPTS_DIR)
     assert this["mode"] in (0o600, 0o644)
@@ -226,9 +231,7 @@ def test_overlapping_runs_do_not_see_each_other(executor, language):
     ],
     ids=["timeout", "error"],
 )
-def test_run_script_is_removed_on_timeout_and_error(
-    executor, language, error, message
-):
+def test_run_script_is_removed_on_timeout_and_error(executor, language, error, message):
     jail = Jail(executor, error=error)
     with mock.patch.object(executor.subprocess, "run", jail):
         result = run(executor, language, MARKERS[0])
@@ -271,7 +274,9 @@ def test_nsjail_isolates_network_namespace_by_default(monkeypatch, tmp_path):
 
 
 @pytest.mark.parametrize("flag_value", ["true", "1", "yes"])
-def test_nsjail_allows_network_only_when_explicitly_enabled(monkeypatch, tmp_path, flag_value):
+def test_nsjail_allows_network_only_when_explicitly_enabled(
+    monkeypatch, tmp_path, flag_value
+):
     monkeypatch.setenv("CODE_EXECUTOR_ALLOW_NETWORK", flag_value)
     executor = load_executor()
     monkeypatch.setattr(executor, "NSJAIL_AVAILABLE", True)
@@ -286,7 +291,9 @@ def test_nsjail_allows_network_only_when_explicitly_enabled(monkeypatch, tmp_pat
 
 
 @pytest.mark.parametrize("allow_network", [None, "true"])
-def test_nsjail_blocks_user_created_network_namespaces(monkeypatch, tmp_path, allow_network):
+def test_nsjail_blocks_user_created_network_namespaces(
+    monkeypatch, tmp_path, allow_network
+):
     if allow_network is None:
         monkeypatch.delenv("CODE_EXECUTOR_ALLOW_NETWORK", raising=False)
     else:

@@ -334,9 +334,8 @@ if __name__ == "__main__":
     try:
         restrict_child()
         os.execv(sys.argv[1], sys.argv[1:])
-    except Exception:
-        # No launcher diagnostics or environment are exposed to submitted code.
-        print(
-            '{"status":"error","error_code":"EGRESS_POLICY_UNAVAILABLE","data":"Cannot apply eval network policy"}'
+    except Exception:  # noqa: BLE001 - launcher boundary: fail closed without leaking host diagnostics
+        sys.stdout.write(
+            '{"status":"error","error_code":"EGRESS_POLICY_UNAVAILABLE","data":"Cannot apply eval network policy"}\n'
         )
         sys.exit(1)

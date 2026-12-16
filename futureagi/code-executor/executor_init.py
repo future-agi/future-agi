@@ -161,12 +161,9 @@ def require_sandbox():
     where init's and gunicorn's /proc/<pid>/environ hold the token: a fallback run could read
     it and drive the API. Without a token the server refuses every request anyway."""
     if (
-        (
-            os.environ.get("CODE_EXECUTOR_API_TOKEN", "").strip()
-            or os.environ.get("CODE_EXECUTOR_API_TOKEN_FILE", "").strip()
-        )
-        and shutil.which("nsjail") is None
-    ):
+        os.environ.get("CODE_EXECUTOR_API_TOKEN", "").strip()
+        or os.environ.get("CODE_EXECUTOR_API_TOKEN_FILE", "").strip()
+    ) and shutil.which("nsjail") is None:
         raise SandboxRequired("SANDBOX_REQUIRED")
 
 
@@ -232,7 +229,7 @@ if __name__ == "__main__":
             "fallback never runs while CODE_EXECUTOR_API_TOKEN is set"
         )
         sys.exit(1)
-    except Exception:
+    except Exception:  # noqa: BLE001 - init boundary: fail closed without leaking host/policy internals
         logging.error("EGRESS_POLICY_UNAVAILABLE: executor init refused")
         sys.exit(1)
     sys.exit(supervise(server))

@@ -41,8 +41,12 @@ def load_server():
     looks json.decoder up in sys.modules to report a parse error."""
     guard = load_module("egress_guard", EXECUTOR / "egress_guard.py")
     falcon = SimpleNamespace(App=mock.Mock, HTTP_503=NOT_READY)
-    with mock.patch.dict(sys.modules, {"falcon": falcon, "egress_guard": guard}), \
-            mock.patch.dict(os.environ, {"CODE_EXECUTOR_API_TOKEN": "synthetic-" + "0" * 32}):
+    with (
+        mock.patch.dict(sys.modules, {"falcon": falcon, "egress_guard": guard}),
+        mock.patch.dict(
+            os.environ, {"CODE_EXECUTOR_API_TOKEN": "synthetic-" + "0" * 32}
+        ),
+    ):
         return load_module("executor_server_ready_under_test", EXECUTOR / "server.py")
 
 
@@ -101,7 +105,9 @@ class ReadyTests(ReadyTestCase):
     def test_ready_once_a_self_test_passed(self):
         self.server._run_self_test_when_due()
         self.assertEqual(self.runs, [SELF_TEST])
-        self.assertEqual(self.ready(), ("200 OK", {"status": "ok", "token_configured": True}))
+        self.assertEqual(
+            self.ready(), ("200 OK", {"status": "ok", "token_configured": True})
+        )
 
     def test_a_failed_self_test_reads_not_ready_at_once_with_the_runs_sentence(self):
         server = self.server
@@ -190,7 +196,9 @@ class ReadyTests(ReadyTestCase):
         path.write_text(result[: len(result) // 2])
         self.assertEqual(self.ready(), PENDING)
         self.server._run_self_test_when_due()
-        self.assertEqual(self.ready(), ("200 OK", {"status": "ok", "token_configured": True}))
+        self.assertEqual(
+            self.ready(), ("200 OK", {"status": "ok", "token_configured": True})
+        )
 
     def test_a_result_another_container_left_in_tmp_does_not_count(self):
         self.server._run_self_test_when_due()
@@ -255,7 +263,16 @@ class HealthTests(ReadyTestCase):
         self.assertEqual(resp.status, "200 OK")
         self.assertEqual(resp.media["status"], "ok")
         self.assertEqual(
-            set(resp.media), {"status", "nsjail", "python", "node", "egress_ports", "network_isolated", "token_configured"}
+            set(resp.media),
+            {
+                "status",
+                "nsjail",
+                "python",
+                "node",
+                "egress_ports",
+                "network_isolated",
+                "token_configured",
+            },
         )
 
 

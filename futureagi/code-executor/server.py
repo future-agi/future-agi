@@ -75,7 +75,6 @@ import sys
 import tempfile
 import threading
 import time
-from collections.abc import Iterator
 
 import falcon
 from egress_guard import EVAL_UID, allows_destination, policy_rules
@@ -84,6 +83,7 @@ from egress_guard import verify_egress as prepare_egress
 EGRESS_GUARD = os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "egress_guard.py"
 )
+
 
 # POST /execute answers only a caller that sends this deployment's API token as
 # "Authorization: Bearer <token>". The token is read once, here, and removed from
@@ -121,9 +121,7 @@ API_TOKEN_UNSET_LOG = (
     "to the same value on the code-executor service and every backend service, "
     "then restart them. ./bin/install and deploy/setup.sh generate it."
 )
-UNAUTHORIZED_MESSAGE = (
-    "Authorization: Bearer <CODE_EXECUTOR_API_TOKEN> is required."
-)
+UNAUTHORIZED_MESSAGE = "Authorization: Bearer <CODE_EXECUTOR_API_TOKEN> is required."
 # The subprocess fallback runs as the server's own uid in its pid namespace, where init's
 # and gunicorn's /proc/<pid>/environ still hold the token (popping it above does not clear
 # them), so it never runs while a token is configured. Init refuses to start without nsjail
@@ -358,7 +356,7 @@ def _is_rejected_destination(host: str) -> bool:
     policy rejects (egress_guard.allows_destination)."""
     try:
         rules = policy_rules(FALLBACK_EGRESS_PORTS, _internal_cidrs())
-    except Exception:
+    except Exception:  # noqa: BLE001 - invalid policy settings fail closed on destination probe
         return False
     if not rules["ports"]:
         return False
@@ -418,7 +416,7 @@ def _with_network_failure(result: dict) -> dict:
 def _prepare_network() -> dict | None:
     try:
         prepare_egress(FALLBACK_EGRESS_PORTS)
-    except Exception:
+    except Exception:  # noqa: BLE001 - egress boundary: fail closed without exposing kernel/config diagnostics
         # Deliberately omit exception text, config values and child output.
         logging.getLogger(__name__).error("EGRESS_POLICY_UNAVAILABLE")
         return {
@@ -495,8 +493,6 @@ def _write_run_script(script: str, suffix: str) -> str:
     with open(path, "x", opener=opener) as handle:
         handle.write(script)
     return path
-
-
 
 
 def _allow_network_setting() -> bool:
@@ -581,7 +577,9 @@ def _execute_python_nsjail(code: str, input_data: dict, timeout: int) -> dict:
             str(FALLBACK_MAX_PROCESSES),
             "--time_limit",
             str(timeout),  # Wall clock limit
-            *(["-N"] if _allow_network_setting() else []),  # Share ONLY the network protected by prepare_egress.
+            *(
+                ["-N"] if _allow_network_setting() else []
+            ),  # Share ONLY the network protected by prepare_egress.
             "--user",
             str(EVAL_UID),
             "--group",
@@ -957,7 +955,9 @@ def _execute_javascript(code: str, input_data: dict, timeout: int) -> dict:
             str(FALLBACK_MAX_PROCESSES),
             "--time_limit",
             str(timeout),
-            *(["-N"] if _allow_network_setting() else []),  # Share ONLY the network protected by prepare_egress.
+            *(
+                ["-N"] if _allow_network_setting() else []
+            ),  # Share ONLY the network protected by prepare_egress.
             "--user",
             str(EVAL_UID),
             "--group",

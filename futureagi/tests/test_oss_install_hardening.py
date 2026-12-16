@@ -3247,11 +3247,11 @@ def test_with_apparmor_enabled_the_install_loads_the_sandbox_profile_through_sud
     assert code == 0, stderr
     assert "==> Code sandbox security profile" in stdout
     assert SANDBOX_PROFILE_EXPLANATION in stdout
-    assert (
-        f"  Running: sudo install {_profile_install_shown(environment)}" in stdout
-    )
+    assert f"  Running: sudo install {_profile_install_shown(environment)}" in stdout
     assert f"  Running: sudo mv -f {target}.dpkg-new {target}" in stdout
-    assert f"  Running: sudo apparmor_parser {_profile_load_args(environment)}" in stdout
+    assert (
+        f"  Running: sudo apparmor_parser {_profile_load_args(environment)}" in stdout
+    )
     assert _profile_loaded(environment) in stdout
     assert _lines(state / "sudo.argv") == [
         f"-n install {_profile_install_args(environment)}",
@@ -3260,9 +3260,7 @@ def test_with_apparmor_enabled_the_install_loads_the_sandbox_profile_through_sud
     ]
     assert _lines(state / "install.argv") == [_profile_install_args(environment)]
     assert _lines(state / "mv.argv") == [_profile_mv_args(environment)]
-    assert _lines(state / "apparmor_parser.argv") == [
-        _profile_load_args(environment)
-    ]
+    assert _lines(state / "apparmor_parser.argv") == [_profile_load_args(environment)]
     assert Path(target).is_file()
     assert not Path(f"{target}.dpkg-new").exists()
     assert "which this host has not loaded" not in stderr
@@ -3288,9 +3286,7 @@ def test_the_sandbox_profile_is_installed_as_an_identical_0644_copy_and_that_cop
     assert loaded == [f"-r -W {target}"]
     assert SANDBOX_PROFILE_SOURCE not in loaded[0]
     # Only the profile itself was written under the AppArmor directory.
-    assert sorted(path.name for path in target.parent.iterdir()) == [
-        "fa-code-executor"
-    ]
+    assert sorted(path.name for path in target.parent.iterdir()) == ["fa-code-executor"]
 
 
 # A run at a terminal lets sudo ask for the password: no -n on either step.
@@ -3312,9 +3308,7 @@ def test_an_interactive_install_lets_sudo_ask_for_its_password_to_load_the_sandb
         f"apparmor_parser {_profile_load_args(environment)}",
     ]
     assert _lines(state / "install.argv") == [_profile_install_args(environment)]
-    assert _lines(state / "apparmor_parser.argv") == [
-        _profile_load_args(environment)
-    ]
+    assert _lines(state / "apparmor_parser.argv") == [_profile_load_args(environment)]
 
 
 # A second install reinstalls the same copy and reloads it (-r replaces the
@@ -3332,15 +3326,19 @@ def test_a_second_install_reloads_the_sandbox_profile_without_an_error(
         assert code == 0, stderr
         assert _profile_loaded(environment) in stdout
         assert "Could not load the code sandbox security profile" not in stderr
-    assert _lines(state / "sudo.argv") == [
-        f"-n install {_profile_install_args(environment)}",
-        f"-n mv {_profile_mv_args(environment)}",
-        f"-n apparmor_parser {_profile_load_args(environment)}",
-    ] * 2
+    assert (
+        _lines(state / "sudo.argv")
+        == [
+            f"-n install {_profile_install_args(environment)}",
+            f"-n mv {_profile_mv_args(environment)}",
+            f"-n apparmor_parser {_profile_load_args(environment)}",
+        ]
+        * 2
+    )
     assert _lines(state / "install.argv") == [_profile_install_args(environment)] * 2
-    assert _lines(state / "apparmor_parser.argv") == [
-        _profile_load_args(environment)
-    ] * 2
+    assert (
+        _lines(state / "apparmor_parser.argv") == [_profile_load_args(environment)] * 2
+    )
 
 
 # As root the install runs install and apparmor_parser itself (the parser found
@@ -3364,9 +3362,7 @@ def test_as_root_the_install_runs_install_and_apparmor_parser_itself(
     assert f"  Running: apparmor_parser {_profile_load_args(environment)}" in stdout
     assert _profile_loaded(environment) in stdout
     assert _lines(state / "install.argv") == [_profile_install_args(environment)]
-    assert _lines(state / "apparmor_parser.argv") == [
-        _profile_load_args(environment)
-    ]
+    assert _lines(state / "apparmor_parser.argv") == [_profile_load_args(environment)]
     assert not (state / "sudo.argv").exists()
 
 
@@ -3517,9 +3513,7 @@ def test_a_failed_sandbox_profile_load_warns_with_the_command_and_the_install_co
         " Code evaluations will not run until it is loaded:"
         f" {SANDBOX_PROFILE_COMMAND} (or re-run ./bin/install)" in stderr
     )
-    assert (
-        f"Run by hand, from {os.path.realpath(script.parents[1])}:" in stderr
-    )
+    assert f"Run by hand, from {os.path.realpath(script.parents[1])}:" in stderr
     assert (
         f"  !     sudo install {_profile_install_shown(environment)}"
         in stderr.splitlines()
@@ -3552,10 +3546,11 @@ def test_a_sudo_that_cannot_install_the_sandbox_profile_prints_the_steps_to_run_
     code, stdout, stderr = _run_installer(script, environment, "--skip-user-creation")
 
     assert code == 0, stderr
-    assert "Could not load the code sandbox security profile fa-code-executor (exit 1)." in stderr
     assert (
-        f"Run by hand, from {os.path.realpath(script.parents[1])}:" in stderr
+        "Could not load the code sandbox security profile fa-code-executor (exit 1)."
+        in stderr
     )
+    assert f"Run by hand, from {os.path.realpath(script.parents[1])}:" in stderr
     assert (
         f"  !     sudo install {_profile_install_shown(environment)}"
         in stderr.splitlines()
@@ -3825,7 +3820,6 @@ def test_power_shell_installer_says_the_sandbox_profile_is_not_available_on_wind
     )
     assert "apparmor_parser" not in installer
     assert "skip-sandbox-profile" not in installer
-
 
 
 @pytest.mark.parametrize("opted_in", [False, True], ids=["default", "opted-in"])

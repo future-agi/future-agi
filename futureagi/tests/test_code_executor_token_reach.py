@@ -30,15 +30,8 @@ What is proven where:
 import importlib.util
 import json
 import os
-import secrets
-import shutil
-import subprocess
 import sys
-import tempfile
-import time
 import unittest
-import urllib.error
-import urllib.request
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -106,13 +99,16 @@ def load_init():
             drain_install_events=record("drain_install_events"),
             drop_capabilities=record("drop_capabilities"),
             open_monitor=record("open_monitor", mock.Mock()),
-            process_status=lambda: {key: "1000" for key in
-                                    ("CapEff", "CapPrm", "CapInh", "CapAmb", "CapBnd")},
+            process_status=lambda: dict.fromkeys(
+                ("CapEff", "CapPrm", "CapInh", "CapAmb", "CapBnd"), "1000"
+            ),
             seal_witness=record("seal_witness", 3),
             verify_policy=record("verify_policy"),
         ),
     }
-    init = load_module("executor_init_reach_under_test", EXECUTOR / "executor_init.py", stubs)
+    init = load_module(
+        "executor_init_reach_under_test", EXECUTOR / "executor_init.py", stubs
+    )
     return init, calls
 
 
@@ -138,9 +134,16 @@ def answer(resource, method, req):
 
 
 AUTHORIZED = {"Authorization": f"Bearer {SYNTHETIC_TOKEN}"}
-PYTHON = {"code": "def evaluate():\n    return True\n", "language": "python", "timeout": 5}
-JAVASCRIPT = {"code": "function evaluate() { return true; }", "language": "javascript",
-              "timeout": 5}
+PYTHON = {
+    "code": "def evaluate():\n    return True\n",
+    "language": "python",
+    "timeout": 5,
+}
+JAVASCRIPT = {
+    "code": "function evaluate() { return true; }",
+    "language": "javascript",
+    "timeout": 5,
+}
 
 
 class InitRefusesTheFallbackTests(unittest.TestCase):
@@ -150,18 +153,31 @@ class InitRefusesTheFallbackTests(unittest.TestCase):
         init, calls = load_init()
         which = {"nsjail": nsjail, "nft": "/usr/sbin/nft"}
         env = {} if token is None else {"CODE_EXECUTOR_API_TOKEN": token}
-        with mock.patch.object(init.shutil, "which", side_effect=lambda name: which.get(name)), \
-                mock.patch.object(init.os, "getuid", return_value=65534), \
-                mock.patch.object(init.os, "geteuid", return_value=65534), \
-                mock.patch.object(init.os, "getgid", return_value=65534), \
-                mock.patch.object(init.os, "getgroups", return_value=[65534]), \
-                mock.patch.object(init, "install_policy", side_effect=lambda *a: calls.append("install")
-                                  or SimpleNamespace(stdout="")), \
-                mock.patch.object(init.subprocess, "run", return_value=SimpleNamespace(stdout="")), \
-                mock.patch.object(init, "verify_readback"), \
-                mock.patch.object(init, "start_server", side_effect=lambda: calls.append("start") or 7), \
-                mock.patch.object(init.os, "close"), \
-                mock.patch.dict(init.os.environ, env, clear=True):
+        with (
+            mock.patch.object(
+                init.shutil, "which", side_effect=lambda name: which.get(name)
+            ),
+            mock.patch.object(init.os, "getuid", return_value=65534),
+            mock.patch.object(init.os, "geteuid", return_value=65534),
+            mock.patch.object(init.os, "getgid", return_value=65534),
+            mock.patch.object(init.os, "getgroups", return_value=[65534]),
+            mock.patch.object(
+                init,
+                "install_policy",
+                side_effect=lambda *a: (
+                    calls.append("install") or SimpleNamespace(stdout="")
+                ),
+            ),
+            mock.patch.object(
+                init.subprocess, "run", return_value=SimpleNamespace(stdout="")
+            ),
+            mock.patch.object(init, "verify_readback"),
+            mock.patch.object(
+                init, "start_server", side_effect=lambda: calls.append("start") or 7
+            ),
+            mock.patch.object(init.os, "close"),
+            mock.patch.dict(init.os.environ, env, clear=True),
+        ):
             try:
                 pid = init.initialize()
             except Exception as error:  # noqa: BLE001 - the refusal is the result
@@ -182,7 +198,11 @@ class InitRefusesTheFallbackTests(unittest.TestCase):
 
     def test_a_refused_start_is_logged_by_name_and_exits_nonzero(self):
         init, _ = load_init()
-        main = (EXECUTOR / "executor_init.py").read_text().split('if __name__ == "__main__":', 1)[1]
+        main = (
+            (EXECUTOR / "executor_init.py")
+            .read_text()
+            .split('if __name__ == "__main__":', 1)[1]
+        )
         self.assertIn("SANDBOX_REQUIRED", main)
         self.assertIn("sys.exit(1)", main)
         self.assertTrue(hasattr(init, "SandboxRequired"))
@@ -195,8 +215,11 @@ class ServerRefusesTheFallbackTests(unittest.TestCase):
         self.server = load_server()
         self.server.NSJAIL_AVAILABLE = False
         self.server.NODE_PATH = "/usr/bin/node"
-        popen = mock.patch.object(self.server.subprocess, "Popen",
-                                  side_effect=AssertionError("the fallback ran"))
+        popen = mock.patch.object(
+            self.server.subprocess,
+            "Popen",
+            side_effect=AssertionError("the fallback ran"),
+        )
         self.popen = popen.start()
         self.addCleanup(popen.stop)
         prepare = mock.patch.object(self.server, "prepare_egress")
@@ -204,7 +227,9 @@ class ServerRefusesTheFallbackTests(unittest.TestCase):
         self.addCleanup(prepare.stop)
 
     def post(self, body):
-        return answer(self.server.ExecuteResource(), "on_post", request(body, AUTHORIZED)).media
+        return answer(
+            self.server.ExecuteResource(), "on_post", request(body, AUTHORIZED)
+        ).media
 
     def test_python_and_javascript_evals_are_refused_not_run_in_the_fallback(self):
         for body in (PYTHON, JAVASCRIPT):
@@ -248,10 +273,17 @@ class RouteTableTests(unittest.TestCase):
         for path, resource in routes.items():
             self.assertEqual(self.responders(resource), self.EXPECTED[path], path)
 
-    def test_every_responder_that_is_not_read_only_refuses_a_request_without_the_token(self):
+    def test_every_responder_that_is_not_read_only_refuses_a_request_without_the_token(
+        self,
+    ):
         ran = mock.Mock(return_value={"status": "success", "data": True})
-        for name in ("_execute_python_nsjail", "_execute_python_fallback",
-                     "_execute_python_isolated", "_execute_javascript", "_run_contained"):
+        for name in (
+            "_execute_python_nsjail",
+            "_execute_python_fallback",
+            "_execute_python_isolated",
+            "_execute_javascript",
+            "_run_contained",
+        ):
             patch = mock.patch.object(self.server, name, ran)
             patch.start()
             self.addCleanup(patch.stop)
@@ -284,7 +316,9 @@ class ReplyRuleTests(unittest.TestCase):
         script = guard.nft_script(guard.policy_rules((80, 443)))
         replies = [line for line in script.splitlines() if "ct direction reply" in line]
         self.assertEqual(len(replies), 1, replies)
-        self.assertIn("meta nfproto ipv4 ct direction reply tcp sport 8060 accept", replies[0])
+        self.assertIn(
+            "meta nfproto ipv4 ct direction reply tcp sport 8060 accept", replies[0]
+        )
 
 
 if __name__ == "__main__":

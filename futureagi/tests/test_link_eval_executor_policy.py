@@ -26,9 +26,7 @@ def load_executor():
     falcon = types.ModuleType("falcon")
     falcon.App = lambda: mock.Mock()
     with (
-        mock.patch.dict(
-            sys.modules, {"falcon": falcon, "egress_guard": egress_guard}
-        ),
+        mock.patch.dict(sys.modules, {"falcon": falcon, "egress_guard": egress_guard}),
         mock.patch.dict(os.environ),
     ):
         os.environ.pop("CODE_EXECUTOR_API_TOKEN", None)
