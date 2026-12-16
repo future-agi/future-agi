@@ -91,7 +91,10 @@ from agentic_eval.core_evals.fi_utils.evals_result import BatchRunResult
 from model_hub.utils import call_websocket
 from tfc.telemetry import wrap_for_thread
 from tfc.utils.storage import (
+    OwnStorageAudioRefused,
     download_audio_from_url,
+    names_own_storage,
+    read_own_storage_audio,
     upload_image_to_s3,
 )
 
@@ -1842,6 +1845,7 @@ class LLM:
                 input_type=itype,
                 input_value=inp or "",
                 suffix_style=suffix_style,
+                organization_id=self.org_id,
             )
 
         if self.provider == "protect_flash":
@@ -2490,6 +2494,10 @@ class LLM:
                     logger.error(error_msg)
                     raise ValueError(error_msg)
 
+        except OwnStorageAudioRefused:
+            # Audio in the platform's own bucket that this organization may
+            # not read is an error, never graded as stand-in text.
+            raise
         except Exception as e:
             logger.error(f"Transcription failed: {str(e)}")
             traceback.print_exc()
@@ -2526,7 +2534,18 @@ class LLM:
                     return f.read()
             elif audio_input.startswith(("http://", "https://")):
                 logger.info("Processing audio URL")
-                audio_bytes_from_url = download_audio_from_url(audio_input)
+                # Audio in the platform's own bucket is read by key for this
+                # organization; any other URL is downloaded with checks.
+                if names_own_storage(audio_input):
+                    return read_own_storage_audio(
+                        audio_input,
+                        organization_id=self.org_id,
+                        min_duration_seconds=1.0,
+                        pad_silence=True,
+                    )
+                audio_bytes_from_url = download_audio_from_url(
+                    audio_input, refuse_own_storage=True
+                )
                 return (
                     audio_bytes_from_url
                     if isinstance(audio_bytes_from_url, bytes)

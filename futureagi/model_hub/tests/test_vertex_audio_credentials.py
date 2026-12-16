@@ -344,7 +344,9 @@ def _patch_stt_audio_helpers(monkeypatch):
         RunPromptAdapter, "_get_input_audio_from_messages", lambda _self: "x"
     )
     monkeypatch.setattr(
-        AudioProcessor, "normalize_audio_for_stt", lambda _audio: (b"audio", "mp3")
+        AudioProcessor,
+        "normalize_audio_for_stt",
+        lambda _audio, **_kwargs: (b"audio", "mp3"),
     )
     monkeypatch.setattr(
         AudioProcessor,
@@ -476,7 +478,9 @@ def test_legacy_speech_response_keeps_platform_call_without_saved_key(monkeypatc
 
 def test_legacy_transcription_response_passes_vertex_service_account(monkeypatch):
     monkeypatch.setattr(
-        litellm_response, "audio_bytes_from_url_or_base64", lambda _raw: b"audio"
+        litellm_response,
+        "audio_bytes_from_url_or_base64",
+        lambda _raw, **_kwargs: b"audio",
     )
     monkeypatch.setattr(litellm_response, "detect_audio_format", lambda _raw: "mp3")
     transcription = Mock(side_effect=RuntimeError("provider called"))
@@ -500,7 +504,9 @@ def test_legacy_transcription_response_passes_vertex_service_account(monkeypatch
 
 def test_legacy_transcription_response_refuses_invalid_vertex_credentials(monkeypatch):
     monkeypatch.setattr(
-        litellm_response, "audio_bytes_from_url_or_base64", lambda _raw: b"audio"
+        litellm_response,
+        "audio_bytes_from_url_or_base64",
+        lambda _raw, **_kwargs: b"audio",
     )
     monkeypatch.setattr(litellm_response, "detect_audio_format", lambda _raw: "mp3")
     transcription = Mock(side_effect=AssertionError("litellm.transcription called"))
@@ -618,7 +624,9 @@ def test_stt_handler_real_litellm_uses_saved_vertex_service_account(monkeypatch)
         RunPromptAdapter, "_get_input_audio_from_messages", lambda _self: "x"
     )
     monkeypatch.setattr(
-        AudioProcessor, "normalize_audio_for_stt", lambda _audio: (b"audio", "mp3")
+        AudioProcessor,
+        "normalize_audio_for_stt",
+        lambda _audio, **_kwargs: (b"audio", "mp3"),
     )
     monkeypatch.setattr(
         AudioProcessor,
