@@ -8,10 +8,15 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError as DRFValidationError
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import SAFE_METHODS, IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
 
-from agentcc.guardrail_config_validation import guardrails_remediation_error
+from accounts.permissions import RefusesSupportSession
+from agentcc.guardrail_config_validation import (
+    GuardrailSecretNotKept,
+    guardrails_remediation_error,
+    restore_guardrail_config_secrets,
+)
 from agentcc.guardrail_settings import without_client_policy_refs
 from agentcc.mcp_settings import (
     MCPCredentialNotKept,
@@ -22,7 +27,10 @@ from agentcc.mcp_settings import (
 from agentcc.models import AgentccOrgConfig
 from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
 from agentcc.org_config_defaults import default_cost_tracking_config
-from agentcc.permissions import GatewaySettingsWritePermissionMixin
+from agentcc.permissions import (
+    GatewaySettingsWritePermissionMixin,
+    IsOrgGatewayAdmin,
+)
 from agentcc.serializers.guardrail_policy import (
     _ORG_CONFIG_EDITOR_CONTEXT,
     AgentccGuardrailPolicySerializer,
@@ -30,10 +38,12 @@ from agentcc.serializers.guardrail_policy import (
 from agentcc.serializers.org_config import (
     AgentccOrgConfigSerializer,
     AgentccOrgConfigWriteSerializer,
+    InvalidKeyPolicy,
     MissingEvalId,
     futureagi_checks,
     prepare_guardrail_eval_ids,
     prepare_inline_policy_eval_ids,
+    validate_inline_key_policies,
 )
 from agentcc.services.config_push import (
     GATEWAY_SYNC_WARNING,
@@ -49,7 +59,6 @@ from agentcc.services.guardrail_sync import (
 from agentcc.services.org_config_secrets import (
     MASKED_SECTIONS,
     credentials_changed,
-    mask_guardrail_secrets,
     mask_mcp_diff_pair,
     mask_org_config_secrets,
     refuse_control_characters,
@@ -173,6 +182,21 @@ class AgentccOrgConfigViewSet(
     allow_org_wide_without_workspace = True
     _gm = GeneralMethods()
 
+    # ``metadata`` answers OPTIONS.
+    _READ_ONLY_ACTIONS = frozenset({"list", "retrieve", "active", "diff", "metadata"})
+
+    def get_permissions(self):
+        # Every change needs the organization role
+        # GatewaySettingsWritePermissionMixin asks for, checked first, and an
+        # organization Owner or Admin. Support sessions may not perform writes.
+        permissions = list(super().get_permissions())
+        if self.action not in self._READ_ONLY_ACTIONS:
+            permissions.append(IsOrgGatewayAdmin())
+        request = getattr(self, "request", None)
+        if request is not None and request.method not in SAFE_METHODS:
+            permissions.append(RefusesSupportSession())
+        return permissions
+
     def get_queryset(self):
         return super().get_queryset().order_by("-version")
 
@@ -276,6 +300,16 @@ class AgentccOrgConfigViewSet(
                 versions = org_config_versions(org)
                 active = lock_active_org_config(org)
                 previous = active.guardrails if active else {}
+                # A read shows each guardrail secret as the placeholder; one
+                # sent back keeps the active version's value. The section the
+                # policy below saves restores from the policy's encrypted blob.
+                routed = (
+                    "checks" if checks_map else "rules" if policy is not None else None
+                )
+                if unresolved := restore_guardrail_config_secrets(
+                    guardrails, previous, routed_section=routed
+                ):
+                    raise GuardrailSecretNotKept(unresolved)
                 # A read shows each saved MCP server credential as the
                 # placeholder; one sent back keeps the active version's value.
                 # URL credentials and header values are put back first: the
@@ -407,7 +441,7 @@ class AgentccOrgConfigViewSet(
             raise
         except MissingEvalId as e:
             return self._gm.bad_request(e.detail)
-        except (MCPCredentialNotKept, MCPTextRefused) as e:
+        except (MCPCredentialNotKept, MCPTextRefused, GuardrailSecretNotKept) as e:
             return self._gm.bad_request(str(e))
         except ActiveVersionConflictError:
             return self._gm.custom_error_response(
@@ -475,12 +509,31 @@ class AgentccOrgConfigViewSet(
             # Fail closed: an older version can hold keys the gateway contract
             # no longer accepts.
             validate_org_config(instance)
+            # The key-policy rules a save applies: an older version can hold an
+            # inline key policy the key-policy API refuses, or one that names
+            # a key the gateway will not match.
+            try:
+                validate_inline_key_policies(
+                    instance.guardrails or {}, organization=org, lookups=lookups
+                )
+            except InvalidKeyPolicy as exc:
+                return self._gm.bad_request(exc.detail)
 
             with transaction.atomic():
+                active = lock_active_org_config(org)
+                # Compare with what runs now. The version is pushed as stored,
+                # so a selection that only works once rewritten is refused.
+                previous = active.guardrails if active else {}
+                selected = instance.guardrails or {}
+                prepare_guardrail_eval_ids(
+                    futureagi_checks(previous),
+                    futureagi_checks(selected),
+                    rewrite=False,
+                )
+                prepare_inline_policy_eval_ids(previous, selected, rewrite=False)
+
                 # Deactivate current active config
-                AgentccOrgConfig.no_workspace_objects.filter(
-                    organization=org, is_active=True, deleted=False
-                ).update(is_active=False)
+                org_config_versions(org).filter(is_active=True).update(is_active=False)
 
                 # Activate the selected version
                 instance.is_active = True
@@ -496,6 +549,8 @@ class AgentccOrgConfigViewSet(
             return self._gm.success_response(data)
         except Http404:
             return self._gm.not_found("Org config not found")
+        except MissingEvalId as e:
+            return self._gm.bad_request(e.detail)
         except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
             return self._failed("org_config_activate_error", e)
 
@@ -532,12 +587,16 @@ class AgentccOrgConfigViewSet(
             if not other:
                 return self._gm.not_found("Comparison config not found")
 
+            from agentcc.guardrail_config_validation import (
+                mask_guardrail_config_secrets,
+            )
+
             diff = {
                 "from_version": other.version,
                 "to_version": instance.version,
                 "guardrails": _json_diff(
-                    mask_guardrail_secrets(other.guardrails),
-                    mask_guardrail_secrets(instance.guardrails),
+                    mask_guardrail_config_secrets(other.guardrails),
+                    mask_guardrail_config_secrets(instance.guardrails),
                 ),
                 "routing": _json_diff(other.routing, instance.routing),
                 "rate_limiting": _json_diff(

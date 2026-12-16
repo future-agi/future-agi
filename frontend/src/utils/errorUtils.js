@@ -32,6 +32,10 @@ export const VIEWER_READ_ONLY_CODE = "viewer_read_only";
 // A plan limit (for example the dataset row limit) is a 403 whose message tells
 // the user to upgrade; retrying later will not help.
 const PLAN_LIMIT_CODE = "plan_limit";
+// Assistant sync could not reach the voice provider (502/504). The backend
+// writes these messages itself (futureagi/simulate/views/agent_definition.py
+// PROVIDER_FETCH_ERROR_CODE); provider text never reaches them.
+const ASSISTANT_SYNC_PROVIDER_FAILED_CODE = "assistant_sync_provider_failed";
 
 const DEFAULT_RATE_LIMIT_MESSAGE = "Rate limit reached.";
 const DEFAULT_RETRY_GUIDANCE = "Please try again in a few minutes.";
@@ -56,13 +60,15 @@ const pickMessage = (...messages) =>
 
 const SAFE_VALIDATION_STATUS_CODES = new Set([400, 404, 409, 422]);
 // Typed API error codes whose message the backend writes for users
-// (futureagi/tfc/utils/error_codes.py), shown whatever their status.
+// (futureagi/tfc/utils/error_codes.py, or a named view constant), shown
+// whatever their status.
 // `permission_denied` is DRF's PermissionDenied code: its message says what
 // the user may not do (a dataset access denial also names who can grant it).
 const USER_FACING_ERROR_CODES = new Set([
   ...Object.values(DatasetLimitCheckFailedErrorApiCode),
   VIEWER_READ_ONLY_CODE,
   PLAN_LIMIT_CODE,
+  ASSISTANT_SYNC_PROVIDER_FAILED_CODE,
 ]);
 // The internal-error and query-text markers live in safeMessage.js, shared
 // with the refusal reader (refusal.js).
@@ -317,7 +323,11 @@ export function getRequestErrorMessage(
   );
 
   if (statusCode === RESPONSE_CODES.LIMIT_REACHED) {
-    return withRetryGuidance(extractedMessage || fallback, retryAction);
+    const message = extractedMessage || fallback;
+    if (/\b(upgrade|plan|tier|quota|limit reached)\b/i.test(message)) {
+      return message;
+    }
+    return withRetryGuidance(message, retryAction);
   }
 
   return extractedMessage || fallback;

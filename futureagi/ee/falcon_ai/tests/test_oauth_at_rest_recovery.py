@@ -267,6 +267,9 @@ def test_callback_credential_refusal_is_static_auth_required(connector):
     request = APIRequestFactory().get(
         "/callback/", {"code": "test-code", "state": "test-state"}
     )
+    request.COOKIES[views_connectors.oauth_browser_cookie_name()] = (
+        views_connectors.bind_oauth_browser(connector.pk, "test-state")
+    )
     with patch.object(httpx.Client, "post") as post:
         response = views_connectors.MCPConnectorOAuthCallbackView.as_view()(
             request, connector_id=connector.pk

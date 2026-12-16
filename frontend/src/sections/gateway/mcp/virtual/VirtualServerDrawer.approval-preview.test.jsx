@@ -92,15 +92,13 @@ const STATUS_ON = {
   features: { virtual_servers: true, approvals: true },
 };
 
-beforeEach(() => {
-  api.get.mockReset();
-  api.post.mockReset();
+function serveTools(tools) {
   api.get.mockImplementation(async (url) => {
     if (url === "/agentcc/gateways/gw-1/config/") {
       return { data: { result: { mcp: MCP } } };
     }
     if (url === "/agentcc/gateways/gw-1/mcp-tools/") {
-      return { data: { result: TOOLS } };
+      return { data: { result: tools } };
     }
     if (url === "/agentcc/gateways/gw-1/mcp-status/") {
       return { data: { result: STATUS_ON } };
@@ -108,6 +106,12 @@ beforeEach(() => {
     if (url === "/agentcc/api-keys/") return { data: { result: [] } };
     throw new Error(`unexpected GET ${url}`);
   });
+}
+
+beforeEach(() => {
+  api.get.mockReset();
+  api.post.mockReset();
+  serveTools(TOOLS);
 });
 
 async function openResearch() {
@@ -193,6 +197,30 @@ describe("the virtual server drawer previews each tool's approval before save", 
       "No approval",
     );
     expect(within(drawer).queryByTestId("approval-preview-reads")).toBeNull();
+    expect(api.post).not.toHaveBeenCalled();
+  });
+});
+
+describe("the virtual server drawer with an empty tool list", () => {
+  // The mcp-tools view answers an empty list when no tool can be listed for
+  // the org's servers. The approval fields must say that no tool can be named
+  // yet, not render nothing.
+  it("says which tools will wait cannot be shown, instead of showing nothing", async () => {
+    serveTools([]);
+    const drawer = await openResearch();
+
+    expect(
+      await within(drawer).findByTestId("approval-preview-empty"),
+    ).toHaveTextContent(
+      "No tool candidate is listed for this virtual server, so which tools will wait for approval cannot be shown before save.",
+    );
+    expect(within(drawer).queryByTestId("approval-preview")).toBeNull();
+    expect(within(drawer).queryByTestId("approval-preview-reads")).toBeNull();
+    expect(
+      within(drawer).getByText(
+        /Every tool on any other server waits for approval, read-only tools included\./,
+      ),
+    ).toBeInTheDocument();
     expect(api.post).not.toHaveBeenCalled();
   });
 });

@@ -125,3 +125,39 @@ func TestAuditCommandTextJSONAndStrictBundle(t *testing.T) {
 		t.Fatalf("expected strict audit failure, got:\n%s", failOut)
 	}
 }
+
+// TestAuditStrictCeilings pins the CI ratchet: a strict audit tolerates as
+// many known findings as its ceilings allow and fails on one more.
+func TestAuditStrictCeilings(t *testing.T) {
+	c := newCopy(t)
+	generated := "apps/gmail/providers/futureagi-rest/tools.generated.json"
+
+	if out := c.run(t, 0, "audit", "--strict"); !strings.Contains(out, "rest spec issues: 0") {
+		t.Fatalf("the clean fixture should have no REST spec issues:\n%s", out)
+	}
+
+	c.edit(t, generated, `"title": "Search threads"`, `"title": "Search search threads"`)
+	if out := c.run(t, 1, "audit", "--strict"); !strings.Contains(out, "strict audit failed: 1 REST spec hygiene issues") {
+		t.Fatalf("a strict audit with no ceiling should fail on one finding:\n%s", out)
+	}
+	c.run(t, 0, "audit", "--strict", "--max-rest-spec-issues", "1")
+	if out := c.run(t, 0, "audit", "--strict", "--max-rest-spec-issues", "3"); !strings.Contains(out, "--max-rest-spec-issues is 3 but only 1 findings remain: lower it to 1") {
+		t.Fatalf("a loose ceiling should say how far to lower it:\n%s", out)
+	}
+	if out := c.run(t, 1, "audit", "--strict", "--max-duplicates", "1"); !strings.Contains(out, "1 REST spec hygiene issues") {
+		t.Fatalf("a duplicates ceiling should not admit REST spec issues:\n%s", out)
+	}
+
+	c.edit(t, generated, `"title": "Send email"`, `"title": "Send send email"`)
+	if out := c.run(t, 1, "audit", "--strict", "--max-rest-spec-issues", "1"); !strings.Contains(out, "strict audit failed: 2 REST spec hygiene issues (ceiling 1)") {
+		t.Fatalf("a new finding above the ceiling should fail the strict audit:\n%s", out)
+	}
+
+	for _, args := range [][]string{
+		{"audit", "--max-rest-spec-issues", "2"},
+		{"audit", "--max-duplicates", "1"},
+		{"audit", "--strict", "--max-duplicates", "-1"},
+	} {
+		c.run(t, 2, args...)
+	}
+}

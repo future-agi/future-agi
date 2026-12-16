@@ -99,10 +99,11 @@ def environment(db, user, workspace):
 
 
 @pytest.fixture
-def env_client(user, workspace):
-    api = APIClient()
-    api.force_authenticate(user=user)
-    return api
+def env_client(api_client, user, workspace):
+    api_client.force_authenticate(user=user)
+    api_client._start_workspace_injection()
+    yield api_client
+    api_client.stop_workspace_injection()
 
 
 def _available(client, job, workspace):

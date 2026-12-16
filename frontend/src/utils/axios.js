@@ -129,6 +129,7 @@ const COOKIE_TOKEN_TRANSPORT_PATHS = [
   "/accounts/token/refresh/",
   "/accounts/logout/",
   "/accounts/signup/",
+  "/accounts/change-password/",
   "/accounts/passkey/authenticate/verify/",
   "/accounts/2fa/verify/totp/",
   "/accounts/2fa/verify/recovery/",

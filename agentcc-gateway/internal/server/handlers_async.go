@@ -103,8 +103,18 @@ func (h *Handlers) AsyncMiddleware(w http.ResponseWriter, r *http.Request, rc *m
 	// (async.Worker.jobTimeout). The job and its executor copy rc below, and
 	// this 202 carries no x-agentcc-timeout-ms.
 	rc.Metadata["timeout_ms"] = strconv.FormatInt(jobTimeout.Milliseconds(), 10)
+	if rc.Provider != "" && rc.Metadata["billing_mode"] == billingBYOK {
+		rc.Metadata[metaQueuedOrgProvider] = rc.Provider
+	}
 
 	now := time.Now()
+	jobMeta := jobMetadata(rc.Metadata)
+	if jobMeta == nil {
+		jobMeta = make(map[string]string, 1)
+	}
+	// Async jobs always produce full stored responses; never replay HTTP
+	// conditional revalidation headers into the background worker.
+	stripEdgeRevalidation(jobMeta)
 	job := &async.Job{
 		ID:                 async.GenerateJobID(),
 		Status:             async.StatusQueued,
@@ -115,7 +125,7 @@ func (h *Handlers) AsyncMiddleware(w http.ResponseWriter, r *http.Request, rc *m
 		SubmitterHash:      caller.keyHash,
 		EndpointType:       rc.EndpointType,
 		Request:            rc.Request,
-		Metadata:           jobMetadata(rc.Metadata),
+		Metadata:           jobMeta,
 		CallerMetadataKeys: slices.Clone(rc.CustomMetadataKeys),
 		Exec:               h.asyncExecutor(r.Context(), r.Header, rc, provider, orgCfg),
 		CreatedAt:          now,
@@ -163,6 +173,7 @@ func (h *Handlers) asyncExecutor(reqCtx context.Context, header http.Header, rc 
 	// Async results are JSON, and only a non-stream request runs the
 	// post-plugins (cost, credits, logging) inside the pipeline.
 	jobRC.IsStream = false
+	stripEdgeRevalidation(jobRC.Metadata)
 	admitted := middleware.WithAuthorizationOf(context.Background(), reqCtx)
 	// The request's retry headers and x-agentcc-config retry section were
 	// validated before routing; the job retries as the request would have.
@@ -411,6 +422,19 @@ func (h *Handlers) orgNetworkAdmission(r *http.Request, orgID string) *models.AP
 // the key again.
 func jobMetadata(m map[string]string) map[string]string {
 	return credentials.WithoutCredentials(m)
+}
+
+// stripEdgeRevalidation marks m as an async job's metadata: a job always
+// produces a full response, so the edge worker markers and a conditional
+// request (If-None-Match) are never replayed into it.
+func stripEdgeRevalidation(m map[string]string) {
+	if m == nil {
+		return
+	}
+	delete(m, "if_none_match")
+	delete(m, "edge_worker_version")
+	delete(m, "edge_region")
+	m["async_request"] = "true"
 }
 
 func storedJobPrincipal(keyID, orgID string) string {

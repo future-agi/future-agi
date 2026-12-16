@@ -202,6 +202,22 @@
       "bytes": 3260,
       "sha256": "1cf124db478a4da0de7f40c9ddbeca7a1e4d014aab7818c427ebe35518db74c7"
     },
+    "schemas/events/epoch.completed.v1.schema.json": {
+      "bytes": 402,
+      "sha256": "2dbe5f740c6331cd30b75abd009f5046a2cb15ebf5f919fb608db3ba8b68a0b4"
+    },
+    "schemas/events/epoch.failed.v1.schema.json": {
+      "bytes": 632,
+      "sha256": "5ec8e4d90376d4ce67cc4077f47b5de87e66bf56123d38df21ddbc9dd2460230"
+    },
+    "schemas/events/epoch.ready_for_review.v1.schema.json": {
+      "bytes": 663,
+      "sha256": "4f847d2b860cb0f25158c776b3ce6f6a340ea19a92757aa05652c6062fefd659"
+    },
+    "schemas/events/epoch.v1.schema.json": {
+      "bytes": 3405,
+      "sha256": "e3484476bf9fa59f6488c3ff8ca6fab7657901cc064936c924dcd65fefaa5759"
+    },
     "schemas/events/prompt.label.changed.v1.schema.json": {
       "bytes": 2578,
       "sha256": "4fc1e695c23ba7a451c09ff71242f9834171eca0c12acde615cb3422464f4d34"
