@@ -16,9 +16,11 @@ import {
   TextField,
   ToggleButton,
   ToggleButtonGroup,
+  Tooltip,
   Typography,
 } from "@mui/material";
 import { alpha, keyframes, useTheme } from "@mui/material/styles";
+import { useInsightsHub } from "src/sections/insights-hub/hubContext";
 import { UNITS } from "src/sections/projects/observePopulation";
 import { INSIGHTS_REPLAY_BLOCK_PROPS } from "src/utils/insights-telemetry";
 import { answerText } from "../../instantEvalAnswers";
@@ -1432,16 +1434,21 @@ const dayRange = (start, end) => {
   return a === b ? a : `${a} – ${b}`;
 };
 
-function LegendItem({ item, active, faded, onClick, quiet }) {
+function LegendItem({ item, active, faded, onClick, quiet, tip }) {
   const theme = useTheme();
   const content = (
     <>
       <Swatch
         color={item.color}
         hollow={item.hollow}
+        data-problem={item.problem ? "true" : undefined}
         sx={{
           ...(item.background ? { background: item.background } : {}),
           ...item.swatch,
+          // The problem answer (the one you want less of) is ringed red.
+          ...(item.problem && {
+            boxShadow: `0 0 0 1.5px ${theme.palette.background.paper}, 0 0 0 3px ${theme.palette.status.danger.solid}`,
+          }),
         }}
       />
       <Typography
@@ -1470,7 +1477,7 @@ function LegendItem({ item, active, faded, onClick, quiet }) {
         {content}
       </Stack>
     );
-  return (
+  const button = (
     <Stack
       component="button"
       type="button"
@@ -1500,6 +1507,15 @@ function LegendItem({ item, active, faded, onClick, quiet }) {
       {content}
     </Stack>
   );
+  // Inside the hub how to use the legend is each answer's tooltip, not a
+  // line beside it.
+  return tip ? (
+    <Tooltip title={tip} arrow describeChild>
+      {button}
+    </Tooltip>
+  ) : (
+    button
+  );
 }
 
 LegendItem.propTypes = {
@@ -1508,6 +1524,7 @@ LegendItem.propTypes = {
   faded: PropTypes.bool,
   onClick: PropTypes.func,
   quiet: PropTypes.bool,
+  tip: PropTypes.string,
 };
 
 /**
@@ -1532,6 +1549,7 @@ export default function AskTimeline({
   unit: unitProp,
 }) {
   const theme = useTheme();
+  const { inHub } = useInsightsHub();
   const colorOf = useAnswerColor();
   const box = useRef(null);
   const width = useWidth(box);
@@ -1571,6 +1589,9 @@ export default function AskTimeline({
   const legend = legendAnswers(summary, question);
   const run = runTally(summary, question);
 
+  // Inside the hub a Yes/No question's "No" is the problem answer, as Track
+  // as topic takes it: its swatch is ringed red.
+  const problem = inHub && isYesNo(question) ? "No" : null;
   const answers = legend.map((entry) => ({
     key: entry.answer,
     answer: entry.answer,
@@ -1579,7 +1600,17 @@ export default function AskTimeline({
     share: run.answered ? entry.share : null,
     shareText: entry.shareText,
     color: colorOf(question, entry.answer),
+    problem: entry.answer === problem,
   }));
+  const legendTip = (item, active) =>
+    [
+      item.problem && "Problem answer: the one you want less of.",
+      active
+        ? "Click again to show all"
+        : `Click to focus ${quoted(item.label)}`,
+    ]
+      .filter(Boolean)
+      .join(" ");
   const errors = model?.errors || 0;
   const unsure = legend.reduce((sum, entry) => sum + entry.unsure, 0);
   // Every legend count comes from the summary the page's header and
@@ -1752,21 +1783,24 @@ export default function AskTimeline({
               item={item}
               active={active}
               faded={explicit && !active}
+              tip={inHub ? legendTip(item, active) : undefined}
               onClick={() =>
                 onFocus?.({ configId, answer: active ? null : item.answer })
               }
             />
           );
         })}
-        <Typography
-          variant="caption"
-          color="text.disabled"
-          sx={{ ml: "auto", typography: "s1" }}
-        >
-          {explicit
-            ? `Showing ${quoted(focusAnswer)}. Click it again to show all.`
-            : "Click an answer to focus it."}
-        </Typography>
+        {!inHub && (
+          <Typography
+            variant="caption"
+            color="text.disabled"
+            sx={{ ml: "auto", typography: "s1" }}
+          >
+            {explicit
+              ? `Showing ${quoted(focusAnswer)}. Click it again to show all.`
+              : "Click an answer to focus it."}
+          </Typography>
+        )}
       </Stack>
       {status.length > 0 && (
         <Stack

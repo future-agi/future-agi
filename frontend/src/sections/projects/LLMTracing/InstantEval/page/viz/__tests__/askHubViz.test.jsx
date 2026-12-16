@@ -138,4 +138,67 @@ describe("the heatmap inside the hub", () => {
       screen.getByRole("img", { name: /^Share of “Yes” by day and hour/ }),
     ).toBeInTheDocument();
   });
+
+  it("keys a cell with too few answers as a flat grey Few", () => {
+    renderViz(AskHeatmap, { hub: true });
+    const card = screen.getByRole("region", { name: "Heatmap of answers" });
+    fireEvent.click(
+      within(card).getByRole("button", { name: "Heatmap: day × hour" }),
+    );
+    expect(within(card).getByText("Few")).toBeInTheDocument();
+    expect(card.querySelector('[data-few="flat"]')).not.toBeNull();
+    expect(within(card).queryByText(/^Fewer than 3 answered$/)).toBeNull();
+  });
+
+  it("shades by volume when Colour is Count", () => {
+    const onFocus = vi.fn();
+    renderViz(AskHeatmap, { hub: true, onFocus });
+    const card = screen.getByRole("region", { name: "Heatmap of answers" });
+    fireEvent.click(
+      within(card).getByRole("button", { name: "Heatmap: day × hour" }),
+    );
+    fireEvent.mouseDown(
+      within(card).getByRole("combobox", { name: "Colour" }),
+    );
+    fireEvent.click(screen.getByRole("option", { name: "Count" }));
+    expect(onFocus).not.toHaveBeenCalled();
+    expect(
+      within(card).getByRole("combobox", { name: "Colour" }),
+    ).toHaveTextContent("Count");
+    expect(
+      within(card).getByRole("img", { name: / by day and hour, .+ in all$/ }),
+    ).toBeInTheDocument();
+    expect(within(card).queryByText("Few")).toBeNull();
+  });
+
+  it("offers no Count colour on Observe", () => {
+    renderViz(AskHeatmap);
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: "Colour" }));
+    expect(screen.queryByRole("option", { name: "Count" })).toBeNull();
+  });
+});
+
+describe("the timeline legend inside the hub", () => {
+  it("rings the problem answer and moves its hint into tooltips", async () => {
+    renderViz(AskTimeline, { hub: true });
+    const card = screen.getByRole("region", { name: "Timeline of answers" });
+    expect(within(card).queryByText("Click an answer to focus it.")).toBeNull();
+    const no = within(card).getByRole("button", { name: /^No/ });
+    expect(no.querySelector('[data-problem="true"]')).not.toBeNull();
+    const yes = within(card).getByRole("button", { name: /^Yes/ });
+    expect(yes.querySelector('[data-problem="true"]')).toBeNull();
+    fireEvent.mouseOver(no);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Problem answer: the one you want less of. Click to focus “No”",
+    );
+  });
+
+  it("keeps its hint line and plain swatches on Observe", () => {
+    renderViz(AskTimeline);
+    const card = screen.getByRole("region", { name: "Timeline of answers" });
+    expect(
+      within(card).getByText("Click an answer to focus it."),
+    ).toBeInTheDocument();
+    expect(card.querySelector('[data-problem="true"]')).toBeNull();
+  });
 });

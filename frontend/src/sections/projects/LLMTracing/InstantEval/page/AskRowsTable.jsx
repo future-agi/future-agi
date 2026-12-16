@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
 import PropTypes from "prop-types";
 import {
   Box,
@@ -19,6 +19,7 @@ import { keyframes, useTheme } from "@mui/material/styles";
 import EmptyState from "src/components/empty-state";
 import ErrorState from "src/components/error-state";
 import Iconify from "src/components/iconify";
+import { useInsightsHub } from "src/sections/insights-hub/hubContext";
 import { answerText, isFailure } from "../instantEvalAnswers";
 import { formatWhen, unitMeta } from "../instantEvalUnits";
 import { answerColor } from "../results/answerColors";
@@ -29,6 +30,17 @@ import { facetLine } from "./askFormat";
 const TABLE_MAX_ROWS = 1500;
 // More questions than this share one column.
 const MAX_ANSWER_COLUMNS = 3;
+// Inside the hub the table starts short, then grows 25 rows a click.
+export const HUB_FIRST_ROWS = 10;
+export const HUB_MORE_ROWS = 25;
+
+// Jev's reason for an answer, its first two sentences at most.
+export function answerReason(record, configId) {
+  const text = String(record?.answers?.[configId]?.explanation || "").trim();
+  if (!text) return "";
+  const sentences = text.split(/\n+|(?<=[.!?])\s+/).filter(Boolean);
+  return sentences.slice(0, 2).join(" ");
+}
 
 const pulse = keyframes`
   0%, 100% { opacity: 0.35; }
@@ -62,12 +74,17 @@ function sessionsBehind(entry, answer) {
   };
 }
 
-function AnswerCell({ record, question, isUser }) {
+function AnswerCell({ record, question, isUser, showReason = false }) {
   const theme = useTheme();
   const { state, answer, unsure, confidence } = answerState(
     record,
     question.configId,
   );
+  // Inside the hub, hovering the answer gives Jev's reason for it.
+  const reason =
+    showReason && state === "answered"
+      ? answerReason(record, question.configId)
+      : "";
   const behind =
     isUser && state === "answered" && !isFailure(answer)
       ? sessionsBehind(record.answers?.[question.configId], answer)
@@ -108,15 +125,40 @@ function AnswerCell({ record, question, isUser }) {
           opacity: unsure ? 0.5 : 1,
         }}
       />
-      <Typography
-        variant="body2"
-        fontWeight={600}
-        title={answerText(answer)}
-        color={state === "answered" ? "text.primary" : "text.secondary"}
-        sx={{ lineHeight: 1.3, wordBreak: "break-word" }}
-      >
-        {answerText(answer)}
-      </Typography>
+      {reason ? (
+        <Tooltip
+          arrow
+          describeChild
+          placement="top-start"
+          title={`Why Jev answered this: ${reason}`}
+        >
+          <Typography
+            variant="body2"
+            fontWeight={600}
+            tabIndex={0}
+            color="text.primary"
+            sx={{
+              lineHeight: 1.3,
+              wordBreak: "break-word",
+              cursor: "help",
+              borderBottom: "1px dotted",
+              borderColor: "divider",
+            }}
+          >
+            {answerText(answer)}
+          </Typography>
+        </Tooltip>
+      ) : (
+        <Typography
+          variant="body2"
+          fontWeight={600}
+          title={answerText(answer)}
+          color={state === "answered" ? "text.primary" : "text.secondary"}
+          sx={{ lineHeight: 1.3, wordBreak: "break-word" }}
+        >
+          {answerText(answer)}
+        </Typography>
+      )}
       {behind && (
         <Typography
           variant="caption"
@@ -157,6 +199,7 @@ AnswerCell.propTypes = {
   record: PropTypes.object.isRequired,
   question: PropTypes.object.isRequired,
   isUser: PropTypes.bool,
+  showReason: PropTypes.bool,
 };
 
 /**
@@ -187,6 +230,7 @@ export default function AskRowsTable({
   onExport,
 }) {
   const meta = unitMeta(unit);
+  const { inHub } = useInsightsHub();
   const isUser = unit === "users";
   const answerColumns = questions.slice(0, MAX_ANSWER_COLUMNS);
   const count = total ?? records.length;
@@ -195,23 +239,68 @@ export default function AskRowsTable({
       ? `${count.toLocaleString()} of ${runTotal.toLocaleString()} ${meta.plural}`
       : `${count.toLocaleString()} ${count === 1 ? meta.noun : meta.plural}`;
   const full = records.length >= TABLE_MAX_ROWS;
+  // Inside the hub: the first 10 rows, then 25 more a click, read from the
+  // server a page at a time as they are needed. A new filter starts short.
+  const [visible, setVisible] = useState(HUB_FIRST_ROWS);
+  useEffect(() => setVisible(HUB_FIRST_ROWS), [filterLabel]);
+  const shown = records.slice(
+    0,
+    inHub ? Math.min(visible, TABLE_MAX_ROWS) : TABLE_MAX_ROWS,
+  );
+  const left = Math.max(0, count - shown.length);
+  const hubMore =
+    inHub &&
+    left > 0 &&
+    shown.length < TABLE_MAX_ROWS &&
+    (records.length > shown.length || Boolean(hasMore));
+  const showMore = () => {
+    const next = visible + HUB_MORE_ROWS;
+    setVisible(next);
+    if (next > records.length && hasMore && !loadingMore) onLoadMore?.();
+  };
+  // Inside the hub the columns read as the design names them: Time, User,
+  // First message (the row's first user message) and Answer.
+  const firstColumn = inHub ? "Time" : "When";
+  const rowColumn = isUser
+    ? "User"
+    : inHub && unit !== "spans"
+      ? "First message"
+      : `${meta.noun[0].toUpperCase()}${meta.noun.slice(1)}`;
 
   return (
     // On the page with hairline rows, no card around it (design system ·
     // table container).
-    <Box component="section" aria-label={`${meta.title} asked about`}>
+    <Box
+      component="section"
+      id="ask-answers"
+      aria-label={`${meta.title} asked about`}
+      sx={{ scrollMarginTop: 16 }}
+    >
       <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 1.25 }}>
         <Typography variant="m3" component="h2" fontWeight={500}>
-          {meta.title}
+          {inHub ? "Answers" : meta.title}
         </Typography>
         <Typography
           variant="caption"
           color="text.secondary"
-          sx={{ fontVariantNumeric: "tabular-nums" }}
+          noWrap
+          title={inHub && filterLabel ? filterLabel : undefined}
+          sx={{ fontVariantNumeric: "tabular-nums", minWidth: 0 }}
         >
           {heading}
+          {inHub && filterLabel ? ` · ${filterLabel}` : ""}
         </Typography>
-        {filterLabel && (
+        {inHub && filterLabel && (
+          <Button
+            size="small"
+            color="inherit"
+            onClick={onClearFilter}
+            sx={{ flexShrink: 0 }}
+          >
+            Show all
+          </Button>
+        )}
+        {filterLabel && !inHub && (
           <Chip
             size="small"
             label={filterLabel}
@@ -250,13 +339,9 @@ export default function AskRowsTable({
         <Table size="small" sx={{ tableLayout: "fixed", minWidth: 760 }}>
           <TableHead>
             <TableRow>
-              <TableCell sx={{ width: 132 }}>When</TableCell>
+              <TableCell sx={{ width: 132 }}>{firstColumn}</TableCell>
               {!isUser && <TableCell sx={{ width: 150 }}>User</TableCell>}
-              <TableCell>
-                {isUser
-                  ? "User"
-                  : `${meta.noun[0].toUpperCase()}${meta.noun.slice(1)}`}
-              </TableCell>
+              <TableCell>{rowColumn}</TableCell>
               {answerColumns.map((question, index) => (
                 <TableCell
                   key={question.configId || index}
@@ -278,7 +363,7 @@ export default function AskRowsTable({
                   </TableCell>
                 </TableRow>
               ))}
-            {records.slice(0, TABLE_MAX_ROWS).map((record) => (
+            {shown.map((record) => (
               <TableRow
                 key={record.id}
                 hover
@@ -340,6 +425,7 @@ export default function AskRowsTable({
                       record={record}
                       question={question}
                       isUser={isUser}
+                      showReason={inHub}
                     />
                   </TableCell>
                 ))}
@@ -375,7 +461,26 @@ export default function AskRowsTable({
           onClearFilters={filterLabel ? onClearFilter : undefined}
         />
       )}
-      {hasMore && !full && (
+      {hubMore && (
+        <Box sx={{ px: 0.5, py: 1 }}>
+          <Button
+            size="small"
+            variant="outlined"
+            color="inherit"
+            disabled={loadingMore}
+            onClick={showMore}
+            title={`${left.toLocaleString()} more`}
+            startIcon={
+              loadingMore ? (
+                <CircularProgress size={14} color="inherit" />
+              ) : null
+            }
+          >
+            Show {Math.min(HUB_MORE_ROWS, left).toLocaleString()} more
+          </Button>
+        </Box>
+      )}
+      {!inHub && hasMore && !full && (
         <Box sx={{ px: 0.5, py: 1 }}>
           <Button
             size="small"
