@@ -106,10 +106,8 @@ function ChoicesBlock({ choices, actions, onDone }) {
                   onClick={() => c.onChange?.(o.value)}
                   sx={{
                     typography: "s3",
-                    height: 24,
                     minWidth: 0,
                     px: 1,
-                    textTransform: "none",
                     borderColor: on ? "text.primary" : "divider",
                     ...(on
                       ? { bgcolor: "action.selected", color: "text.primary" }
@@ -413,12 +411,7 @@ export default function ViewMenu({
                         value={d.value}
                         aria-label={d.label}
                         title={d.label}
-                        sx={{
-                          typography: "s3",
-                          py: 0.5,
-                          px: 0.5,
-                          textTransform: "none",
-                        }}
+                        sx={{ typography: "s3" }}
                       >
                         {SHORT_DENSITY[d.value] ?? d.label}
                       </ToggleButton>
@@ -670,12 +663,7 @@ export default function ViewMenu({
                         value={d.value}
                         aria-label={d.label}
                         title={d.label}
-                        sx={{
-                          typography: "s3",
-                          py: 0.5,
-                          px: 0.5,
-                          textTransform: "none",
-                        }}
+                        sx={{ typography: "s3" }}
                       >
                         {SHORT_DENSITY[d.value] ?? d.label}
                       </ToggleButton>
