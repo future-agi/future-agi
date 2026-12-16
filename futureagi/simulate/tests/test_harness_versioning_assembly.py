@@ -1156,6 +1156,71 @@ class TestCast:
         )
 
 
+class TestLostProviderRecords:
+    """A cached bundle sealed without the provider records its environment keeps is certified again, once."""
+
+    RECORDS = {"provider_lifecycle": {"type": "vapi", "scope": "world"}}
+
+    def test_a_cached_bundle_that_lost_its_provider_records_is_certified_again_once(
+        self, user, workspace, storage, settings
+    ):
+        settings.HARNESS_BUNDLE_CERTIFY_ENABLED = True
+        manifest = {**MANIFEST, "digest": BUNDLE_DIGEST, "metadata": self.RECORDS}
+        environment = _environment(
+            user,
+            workspace,
+            "asm-records-lost",
+            storage,
+            body=_sealed_authoring(
+                **{"environment-bundle/manifest.json": json.dumps(manifest)}
+            ),
+        )
+        # Its cached bundle as a certify before the records were carried over sealed it: without them.
+        cached = _row(environment).object_key
+        files = _files(storage.objects[cached])
+        files["environment-bundle/manifest.json"] = json.dumps(
+            {**manifest, "metadata": {}}
+        ).encode()
+        storage.objects[cached] = archives.pack_archive(files)
+
+        first = _run(environment, key="r1")
+        assert assembly.prepare_launch(first).outcome == "miss"
+        assembled = _files(
+            storage.objects[first.payload["metadata"]["authoring_object_key"]]
+        )
+        assert (
+            json.loads(assembled["environment-bundle/manifest.json"])["metadata"]
+            == self.RECORDS
+        )
+
+        # Its new seal lacks them as well (an older harness): it is replayed, never certified a third time.
+        attempt = register_attempt(
+            first.id, endpoint_base_url="https://platform.example.com"
+        ).attempt
+        first.refresh_from_db()
+        HostedHarnessGateway._sync_authoring_progress(attempt, _fill_sandbox())
+        assert _row(environment).state == "ready"
+        assert assembly.prepare_launch(_run(environment, key="r2")).hit
+
+    def test_a_cached_bundle_with_nothing_to_restore_is_checked_once(
+        self, user, workspace, storage, settings, monkeypatch
+    ):
+        settings.HARNESS_BUNDLE_CERTIFY_ENABLED = True
+        environment = _environment(user, workspace, "asm-records-none", storage)
+        read = []
+        kept_manifest = assembly._provider_manifest
+        monkeypatch.setattr(
+            assembly,
+            "_provider_manifest",
+            lambda job: read.append(job.id) or kept_manifest(job),
+        )
+
+        # Its environment keeps no provider record: replayed as before, and its archives are read for one launch.
+        assert assembly.prepare_launch(_run(environment, key="r1")).hit
+        assert assembly.prepare_launch(_run(environment, key="r2")).hit
+        assert len(read) == 1
+
+
 class TestTodaysPath:
     def _unassembled(self, setup, user, workspace, storage, settings):
         key = f"asm-today-{setup}"

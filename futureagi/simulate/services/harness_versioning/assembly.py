@@ -953,6 +953,37 @@ def _provider_manifest(job: HostedHarnessJob) -> bytes | None:
     return None
 
 
+# On a row's certificate: it was certified again once for the provider records it lost, and what a hit found.
+PROVIDER_HEALED = "provider_healed"
+_PROVIDER_CHECKED = "provider_checked"
+
+
+def _lost_provider_records(
+    bundle: HarnessAssembledBundle, job: HostedHarnessJob
+) -> bool:
+    """Whether a cached bundle was sealed without a provider record its environment's kept manifest holds for the
+    run's agent (`_provider_manifest`), as a certify before the records were carried over left it: replayed, its
+    calls have no provider target. False once the row was certified again for them, whatever that seal holds, so
+    a certify that cannot restore them is never repeated. The answer is found once per sealed row and kept on it."""
+    certificate = bundle.certificate or {}
+    if certificate.get(PROVIDER_HEALED) or certificate.get(_PROVIDER_CHECKED):
+        return False
+    kept = (_json_object(_provider_manifest(job)) or {}).get("metadata") or {}
+    files = _cached_files(bundle) if kept else None
+    sealed = (_json_object((files or {}).get(SEALED_MANIFEST)) or {}).get("metadata")
+    lost = files is not None and any(
+        isinstance(kept.get(name), dict)
+        and not isinstance((sealed or {}).get(name), dict)
+        for name in _PROVIDER_MANIFEST_METADATA_KEYS
+    )
+    if not lost:
+        bundle.certificate = {**certificate, _PROVIDER_CHECKED: True}
+        HarnessAssembledBundle._base_manager.filter(
+            id=bundle.id, object_key=bundle.object_key
+        ).update(certificate=bundle.certificate, updated_at=timezone.now())
+    return lost
+
+
 def _predates_cast(
     bundle: HarnessAssembledBundle, environment_version: HarnessEnvironmentVersion
 ) -> str | None:
@@ -1416,17 +1447,26 @@ def _claim_cast(
 
 
 def _recertify(
-    bundle: HarnessAssembledBundle, cast: str, job: HostedHarnessJob
+    bundle: HarnessAssembledBundle,
+    cast: str | None,
+    job: HostedHarnessJob,
+    *,
+    heals: bool = False,
 ) -> bool:
-    """Send a ready row back to be certified for ``cast``, once: of launches racing on one row, only the one whose
-    update lands certifies it. The cast stays on the row through its fill, so it is never certified again for it."""
+    """Send a ready row back to be certified, for ``cast`` or (``heals``) for the provider records it lost, once:
+    of launches racing on one row, only the one whose update lands certifies it. What it was certified again for
+    stays on the row through its fill, so it is never certified again for it."""
+    kept = {
+        **({"recast": cast} if cast else {}),
+        **({PROVIDER_HEALED: True} if heals else {}),
+    }
     sent = (
         HarnessAssembledBundle._base_manager.filter(
             id=bundle.id,
             object_key=bundle.object_key,
             state=HarnessAssembledBundle.State.READY,
         ).update(
-            **{**_RESET, "certificate": {"recast": cast, "claimed_by": str(job.id)}},
+            **{**_RESET, "certificate": {**kept, "claimed_by": str(job.id)}},
             updated_at=timezone.now(),
         )
         == 1
@@ -1434,7 +1474,7 @@ def _recertify(
     if sent:
         logger.info(
             "harness_bundle_cache",
-            outcome="recertify_for_cast",
+            outcome="recertify_for_provider_records" if heals else "recertify_for_cast",
             bundle_id=str(bundle.id),
             environment_id=str(bundle.job_id),
         )
@@ -1693,6 +1733,16 @@ def prepare_launch(job: HostedHarnessJob) -> LaunchAssembly | None:
             else:
                 # Replayed as sealed, without the environment's actors: said on the run.
                 without_actors = True
+        # Sealed without the provider records its environment keeps: certified again once, with them.
+        if (
+            hit
+            and certify_enabled()
+            and _lost_provider_records(bundle, job)
+            and _recertify(
+                bundle, (bundle.certificate or {}).get("recast"), job, heals=True
+            )
+        ):
+            hit, certifies = False, True
 
         kept_manifest: list[bytes | None] = []
 
@@ -2340,8 +2390,12 @@ def fill_bundle(
             job.organization_id, bundle.job_id, bundle.assembly_key, body
         )
         archives.put_archive(object_key, body)
-        # The cast a row was certified again for stays on it.
-        recast = (bundle.certificate or {}).get("recast")
+        # What a row was certified again for stays on it.
+        again = {
+            name: value
+            for name in ("recast", PROVIDER_HEALED)
+            if (value := (bundle.certificate or {}).get(name))
+        }
         filled = (
             HarnessAssembledBundle._base_manager.filter(id=bundle.id)
             .exclude(state=HarnessAssembledBundle.State.READY)
@@ -2351,7 +2405,7 @@ def fill_bundle(
                 sha256=archives.sha256_hex(body),
                 size=len(body),
                 bundle_digest=digest,
-                certificate={**certificate, **({"recast": recast} if recast else {})},
+                certificate={**certificate, **again},
                 certification_files=certification_files(sealed, object_key),
                 rl_certify_data=_sealed_rl_data(sealed, expected_bundle_digest=digest),
                 warnings=certify_warnings(sandbox),
