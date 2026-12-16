@@ -16,6 +16,11 @@ type InputRemediator interface {
 	MutatesInput() bool
 }
 
+func mutatesInput(g Guardrail) bool {
+	m, ok := g.(InputRemediator)
+	return ok && m.MutatesInput()
+}
+
 func willMutateInput(g Guardrail, action Action) bool {
 	m, ok := g.(InputRemediator)
 	if !ok {
@@ -34,11 +39,10 @@ func shouldPublishRewrite(g Guardrail, cr *CheckResult, applyThreshold bool, thr
 	return ok && (m.MutatesInput() || !applyThreshold || shouldTrigger(cr, threshold))
 }
 
-func orgCheckAction(c orgCheck) Action {
-	if c.check == nil {
-		return ActionLog
-	}
-	return parseAction(c.check.Action)
+// remediatorFailureBlocks reports whether a failed content-rewriting check must
+// block dispatch under fail-closed policy regardless of its configured match action.
+func remediatorFailureBlocks(g Guardrail, cr *CheckResult) bool {
+	return cr != nil && cr.Err != nil && !cr.FailureAdmitted && mutatesInput(g)
 }
 
 // cloneCheckInput also copies RawMessage byte slices, tool arguments, provider
@@ -75,7 +79,7 @@ func (p *GuardrailPlugin) runOrgCheckForRule(ctx context.Context, c orgCheck, in
 	if c.check != nil {
 		threshold = c.check.ConfidenceThreshold
 	}
-	return p.runOrgCheckWithPolicy(ctx, c.g, input, orgCheckAction(c), true, threshold, timeout, failOpen)
+	return p.runOrgCheckWithPolicy(ctx, c.g, input, orgCheckAction(c.check, c.g), true, threshold, timeout, failOpen)
 }
 
 func (p *GuardrailPlugin) runOrgCheckWithPolicy(ctx context.Context, g Guardrail, input *CheckInput, action Action, applyThreshold bool, threshold float64, timeout time.Duration, failOpen bool) *CheckResult {

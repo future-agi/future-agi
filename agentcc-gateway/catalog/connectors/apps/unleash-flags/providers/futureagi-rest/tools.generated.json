@@ -1,0 +1,751 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.getunleash.io/reference/api/unleash",
+    "sha256": "866645628934e5e39f904f6dc2a06199338fa3861589dd01d7107b1a785760e7"
+  },
+  "tools": [
+    {
+      "name": "list_unl_features",
+      "title": "List Unleash unl features",
+      "description": "Retrieve a paginated list of unl features from Unleash.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/admin/projects/{project_id}/features"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Unleash project ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum unl features per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.unleash-hosted.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_unl_feature",
+      "title": "Get Unleash unl feature",
+      "description": "Fetch full details for one Unleash unl feature by feature_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/admin/projects/{project_id}/features/{feature_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Unleash project ID"
+          },
+          "feature_name": {
+            "type": "string",
+            "description": "Unleash unl feature identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.unleash-hosted.com",
+        "required": [
+          "project_id",
+          "feature_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_unl_feature",
+      "title": "Create Unleash unl feature",
+      "description": "Create a new unl feature record in Unleash.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/admin/projects/{project_id}/features"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Unleash project ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Feature toggle name"
+          },
+          "type": {
+            "type": "string",
+            "description": "release, experiment, or kill-switch"
+          },
+          "description": {
+            "type": "string",
+            "description": "Toggle summary"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.unleash-hosted.com",
+        "required": [
+          "project_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_unl_feature",
+      "title": "Update Unleash unl feature",
+      "description": "Update fields on an existing Unleash unl feature.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/admin/projects/{project_id}/features/{feature_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Unleash project ID"
+          },
+          "feature_name": {
+            "type": "string",
+            "description": "Unleash unl feature identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Feature toggle name"
+          },
+          "type": {
+            "type": "string",
+            "description": "release, experiment, or kill-switch"
+          },
+          "description": {
+            "type": "string",
+            "description": "Toggle summary"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.unleash-hosted.com",
+        "required": [
+          "project_id",
+          "feature_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_unl_feature",
+      "title": "Delete Unleash unl feature",
+      "description": "Permanently delete a unl feature from Unleash.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/admin/projects/{project_id}/features/{feature_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Unleash project ID"
+          },
+          "feature_name": {
+            "type": "string",
+            "description": "Unleash unl feature identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.unleash-hosted.com",
+        "required": [
+          "project_id",
+          "feature_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_unl_strategies",
+      "title": "List Unleash unl strategies",
+      "description": "Retrieve a paginated list of unl strategies from Unleash.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/admin/projects/{project_id}/features/{feature_name}/environments/{env}/strategies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "feature_name": {
+            "type": "string",
+            "description": "Feature name"
+          },
+          "env": {
+            "type": "string",
+            "description": "Environment name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum unl strategies per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.unleash-hosted.com",
+        "required": [
+          "project_id",
+          "feature_name",
+          "env"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_unl_strategy",
+      "title": "Get Unleash unl strategy",
+      "description": "Fetch full details for one Unleash unl strategy by strategy_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/admin/projects/{project_id}/features/{feature_name}/environments/{env}/strategies/{strategy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "feature_name": {
+            "type": "string",
+            "description": "Feature name"
+          },
+          "env": {
+            "type": "string",
+            "description": "Environment name"
+          },
+          "strategy_id": {
+            "type": "string",
+            "description": "Unleash unl strategy identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.unleash-hosted.com",
+        "required": [
+          "project_id",
+          "feature_name",
+          "env",
+          "strategy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_unl_strategy",
+      "title": "Create Unleash unl strategy",
+      "description": "Create a new unl strategy record in Unleash.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/admin/projects/{project_id}/features/{feature_name}/environments/{env}/strategies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "feature_name": {
+            "type": "string",
+            "description": "Feature name"
+          },
+          "env": {
+            "type": "string",
+            "description": "Environment name"
+          },
+          "name": {
+            "type": "string",
+            "description": "flexibleRollout, userWithId, or default"
+          },
+          "parameters": {
+            "type": "object",
+            "description": "Rollout percentage and stickiness"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.unleash-hosted.com",
+        "required": [
+          "project_id",
+          "feature_name",
+          "env",
+          "name",
+          "parameters"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_unl_strategy",
+      "title": "Delete Unleash unl strategy",
+      "description": "Permanently delete a unl strategy from Unleash.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/admin/projects/{project_id}/features/{feature_name}/environments/{env}/strategies/{strategy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "feature_name": {
+            "type": "string",
+            "description": "Feature name"
+          },
+          "env": {
+            "type": "string",
+            "description": "Environment name"
+          },
+          "strategy_id": {
+            "type": "string",
+            "description": "Unleash unl strategy identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.unleash-hosted.com",
+        "required": [
+          "project_id",
+          "feature_name",
+          "env",
+          "strategy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_unl_segments",
+      "title": "List Unleash unl segments",
+      "description": "Retrieve a paginated list of unl segments from Unleash.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/admin/segments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum unl segments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.unleash-hosted.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_unl_segment",
+      "title": "Get Unleash unl segment",
+      "description": "Fetch full details for one Unleash unl segment by segment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/admin/segments/{segment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "segment_id": {
+            "type": "string",
+            "description": "Unleash unl segment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.unleash-hosted.com",
+        "required": [
+          "segment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_unl_segment",
+      "title": "Create Unleash unl segment",
+      "description": "Create a new unl segment record in Unleash.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/admin/segments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Reusable constraint segment name"
+          },
+          "constraints": {
+            "type": "array",
+            "description": "Context field constraints",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.unleash-hosted.com",
+        "required": [
+          "name",
+          "constraints"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_unl_segment",
+      "title": "Delete Unleash unl segment",
+      "description": "Permanently delete a unl segment from Unleash.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/admin/segments/{segment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "segment_id": {
+            "type": "string",
+            "description": "Unleash unl segment identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.unleash-hosted.com",
+        "required": [
+          "segment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_unl_api_tokens",
+      "title": "List Unleash unl api tokens",
+      "description": "Retrieve a paginated list of unl api tokens from Unleash.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/admin/api-tokens"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum unl api tokens per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.unleash-hosted.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_unl_api_token",
+      "title": "Create Unleash unl api token",
+      "description": "Create a new unl api token record in Unleash.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/admin/api-tokens"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tokenName": {
+            "type": "string",
+            "description": "SDK token label"
+          },
+          "type": {
+            "type": "string",
+            "description": "client or frontend"
+          },
+          "environment": {
+            "type": "string",
+            "description": "Target environment"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.unleash-hosted.com",
+        "required": [
+          "tokenName",
+          "type",
+          "environment"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_unl_api_token",
+      "title": "Delete Unleash unl api token",
+      "description": "Permanently delete a unl api token from Unleash.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/admin/api-tokens/{secret}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "secret": {
+            "type": "string",
+            "description": "Unleash unl api token identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.unleash-hosted.com",
+        "required": [
+          "secret"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "enable_unl_feature_env",
+      "title": "Enable Unleash toggle in environment",
+      "description": "Turn on a feature toggle for a specified Unleash environment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/admin/projects/{project_id}/features/{feature_name}/environments/{env}/on"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "feature_name": {
+            "type": "string",
+            "description": "Feature name"
+          },
+          "env": {
+            "type": "string",
+            "description": "Environment name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.unleash-hosted.com",
+        "required": [
+          "project_id",
+          "feature_name",
+          "env"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "disable_unl_feature_env",
+      "title": "Disable Unleash toggle in environment",
+      "description": "Immediately kill-switch off a feature toggle in an environment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/api/admin/projects/{project_id}/features/{feature_name}/environments/{env}/off"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "feature_name": {
+            "type": "string",
+            "description": "Feature name"
+          },
+          "env": {
+            "type": "string",
+            "description": "Environment name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.unleash-hosted.com",
+        "required": [
+          "project_id",
+          "feature_name",
+          "env"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

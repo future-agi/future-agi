@@ -8,6 +8,13 @@ const PROJECTS = '/tracer/project/';
 const ALERTS = '/dashboard/alerts';
 const UI_READY = 60_000;
 
+// Matches tracer.models.monitor.mask_delivery_credential for http(s) URLs.
+const maskWebhookUrl = (raw: string): string => {
+  const parsed = new URL(raw);
+  const tail = raw.length >= 4 ? raw.slice(-4) : raw;
+  return `${parsed.protocol}//${parsed.host}/****${tail}`;
+};
+
 test('ALERT-E2E-003: alert owners configure webhooks without private destinations or unauthorized changes', {
   tag: ['@flow'],
   annotation: flowAnnotation({
@@ -146,12 +153,15 @@ test('ALERT-E2E-003: alert owners configure webhooks without private destination
     expect((await saved).status()).toBe(200);
     const detail = await scopeActors.send<{ result: { webhook_url: string; is_mute: boolean } }>(owner, 'GET', detailPath);
     expect(detail.status).toBe(200);
-    expect(detail.body.result.webhook_url).toBe(destination);
+    expect(detail.body.result.webhook_url).toBe(maskWebhookUrl(destination));
     expect(detail.body.result.is_mute).toBe(true);
     const stored = await scopeProbe.pg<{ webhook_url: string; is_mute: boolean }>(
       'SELECT webhook_url, is_mute FROM tracer_useralertmonitor WHERE id=$1 AND organization_id=$2 AND workspace_id=$3 AND deleted=false',
       [id, owner.organizationId, owner.workspaceId]);
-    expect(stored).toEqual([{ webhook_url: destination, is_mute: true }]);
+    expect(stored).toHaveLength(1);
+    expect(stored[0].is_mute).toBe(true);
+    expect(stored[0].webhook_url).toMatch(/^enc:v1:/);
+    const savedWebhook = stored[0].webhook_url;
     await page.screenshot({ path: testInfo.outputPath('configured.png'), fullPage: true });
 
     await openEditor('reopen');
@@ -162,23 +172,24 @@ test('ALERT-E2E-003: alert owners configure webhooks without private destination
     expect(refusal.status()).toBe(400);
     expect(await refusal.text()).toContain('Webhook URL must resolve only to public HTTP(S) destinations.');
     const afterPrivate = await scopeProbe.pg<{ webhook_url: string }>('SELECT webhook_url FROM tracer_useralertmonitor WHERE id=$1', [id]);
-    expect(afterPrivate).toEqual([{ webhook_url: destination }]);
+    expect(afterPrivate).toEqual([{ webhook_url: savedWebhook }]);
 
     for (const [label, actor, expected] of [
-      // UserAlertMonitorView._update_monitor translates a missing scoped row
-      // into the existing 400 refusal envelope, rather than exposing a row.
-      ['cross-organization', scopeActors.ownerB, 400],
-      ['cross-workspace', scopeActors.withWorkspace(owner, scopeActors.emptyWorkspace.id), 400],
+      // UserAlertMonitorView._update_monitor answers a row outside the actor's
+      // organization or workspace with the same 404 as a missing row, so the
+      // foreign row is never exposed.
+      ['cross-organization', scopeActors.ownerB, 404],
+      ['cross-workspace', scopeActors.withWorkspace(owner, scopeActors.emptyWorkspace.id), 404],
       ['viewer', scopeActors.viewer, 403],
     ] as const) {
       const response = await scopeActors.send(actor, 'PATCH', updatePath, { webhook_url: `http://93.184.216.34/${name}-${label}` });
       await testInfo.attach(label, { contentType: 'application/json', body: JSON.stringify(response) });
       expect(response.status, label).toBe(expected);
       expect(response.body).toMatchObject({ status: false, detail: expected === 403
-        ? 'Write access denied to this workspace' : 'Unable to update alert. Please try again.' });
+        ? 'Write access denied to this workspace' : 'Alert Monitor not found for the provided ID.' });
       expect(JSON.stringify(response.body)).not.toContain(destination);
       const unchanged = await scopeProbe.pg<{ webhook_url: string }>('SELECT webhook_url FROM tracer_useralertmonitor WHERE id=$1', [id]);
-      expect(unchanged, label).toEqual([{ webhook_url: destination }]);
+      expect(unchanged, label).toEqual([{ webhook_url: savedWebhook }]);
     }
   } finally {
     await testInfo.attach('blocked-external-urls', { contentType: 'application/json', body: JSON.stringify(blocked) });

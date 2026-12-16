@@ -226,7 +226,8 @@ def test_patterns_only_blocklist_reaches_the_gateway_unchanged(
         )
     assert response.status_code == 200, response.json()
     with patch("agentcc.services.config_push.get_gateway_client") as client:
-        assert push_org_config(str(organization.id), org_config)
+        assert push_org_config(str(organization.id), org_config, replica_only=True)
+    client.return_value.set_org_config.assert_called_once()
     payload = client.return_value.set_org_config.call_args.args[1]
     live = payload["guardrails"]["key_policies"][0]["checks"]["keyword-blocklist"]
     assert live["config"] == config

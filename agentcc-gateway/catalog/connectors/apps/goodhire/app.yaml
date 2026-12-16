@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "goodhire"
+version: "1.0.0"
+name: "GoodHire"
+description: "Order FCRA pre-employment background checks, SSN traces, and county court checks via GoodHire."
+vendor:
+  name: "Checkr GoodHire"
+  domains:
+    - "goodhire.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "background-screening"
+  - "hr-compliance"
+  - "hiring"
+tags:
+  - "goodhire"
+  - "fcra"
+  - "county-checks"
+  - "mvr"
+docsUrl: "https://developer.goodhire.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.goodhire.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,646 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://dashboard.clearbit.com/docs",
+    "sha256": "f649aad8528e698c0f430c7a17a8b3bf40ab51b0b0a46274d7200428a352dd2d"
+  },
+  "tools": [
+    {
+      "name": "list_person_enrichments",
+      "title": "List Clearbit person enrichments",
+      "description": "Retrieve a paginated list of person enrichments from Clearbit.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/people/find"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum person enrichments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://person.clearbit.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_person_enrichment",
+      "title": "Get Clearbit person enrichment",
+      "description": "Fetch full details for one Clearbit person enrichment by email.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/people/find/{email}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Clearbit person enrichment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://person.clearbit.com",
+        "required": [
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_person_enrichment",
+      "title": "Create Clearbit person enrichment",
+      "description": "Create a new person enrichment record in Clearbit.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/people/find"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Work email address"
+          },
+          "company_domain": {
+            "type": "string",
+            "description": "Company domain"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://person.clearbit.com",
+        "required": [
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_person_enrichment",
+      "title": "Delete Clearbit person enrichment",
+      "description": "Permanently delete a person enrichment from Clearbit.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/people/find/{email}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Clearbit person enrichment identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://person.clearbit.com",
+        "required": [
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_company_firmographics",
+      "title": "List Clearbit company firmographics",
+      "description": "Retrieve a paginated list of company firmographics from Clearbit.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/companies/find"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum company firmographics per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://person.clearbit.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_company_firmographic",
+      "title": "Get Clearbit company firmographic",
+      "description": "Fetch full details for one Clearbit company firmographic by domain.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/companies/find/{domain}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain": {
+            "type": "string",
+            "description": "Clearbit company firmographic identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://person.clearbit.com",
+        "required": [
+          "domain"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_company_firmographic",
+      "title": "Create Clearbit company firmographic",
+      "description": "Create a new company firmographic record in Clearbit.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/companies/find"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain": {
+            "type": "string",
+            "description": "Company domain"
+          },
+          "company_name": {
+            "type": "string",
+            "description": "Company name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://person.clearbit.com",
+        "required": [
+          "domain"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_company_firmographic",
+      "title": "Update Clearbit company firmographic",
+      "description": "Update fields on an existing Clearbit company firmographic.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/companies/find/{domain}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain": {
+            "type": "string",
+            "description": "Company domain"
+          },
+          "company_name": {
+            "type": "string",
+            "description": "Company name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://person.clearbit.com",
+        "required": [
+          "domain"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_prospector_queries",
+      "title": "List Clearbit prospector queries",
+      "description": "Retrieve a paginated list of prospector queries from Clearbit.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/prospector/people"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum prospector queries per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://person.clearbit.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_prospector_query",
+      "title": "Get Clearbit prospector query",
+      "description": "Fetch full details for one Clearbit prospector query by query_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/prospector/people/{query_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query_id": {
+            "type": "string",
+            "description": "Clearbit prospector query identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://person.clearbit.com",
+        "required": [
+          "query_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_prospector_query",
+      "title": "Create Clearbit prospector query",
+      "description": "Create a new prospector query record in Clearbit.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/prospector/people"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain": {
+            "type": "string",
+            "description": "Target company domain"
+          },
+          "roles": {
+            "type": "array",
+            "description": "Department roles",
+            "items": {
+              "type": "string"
+            }
+          },
+          "seniority": {
+            "type": "string",
+            "description": "Seniority level"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://person.clearbit.com",
+        "required": [
+          "domain"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_prospector_query",
+      "title": "Update Clearbit prospector query",
+      "description": "Update fields on an existing Clearbit prospector query.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/prospector/people/{query_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query_id": {
+            "type": "string",
+            "description": "Clearbit prospector query identifier"
+          },
+          "domain": {
+            "type": "string",
+            "description": "Target company domain"
+          },
+          "roles": {
+            "type": "array",
+            "description": "Department roles",
+            "items": {
+              "type": "string"
+            }
+          },
+          "seniority": {
+            "type": "string",
+            "description": "Seniority level"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://person.clearbit.com",
+        "required": [
+          "query_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_reveal_rules",
+      "title": "List Clearbit reveal rules",
+      "description": "Retrieve a paginated list of reveal rules from Clearbit.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/reveal/rules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum reveal rules per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://person.clearbit.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_reveal_rule",
+      "title": "Get Clearbit reveal rule",
+      "description": "Fetch full details for one Clearbit reveal rule by rule_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/reveal/rules/{rule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rule_id": {
+            "type": "string",
+            "description": "Clearbit reveal rule identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://person.clearbit.com",
+        "required": [
+          "rule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_reveal_rule",
+      "title": "Create Clearbit reveal rule",
+      "description": "Create a new reveal rule record in Clearbit.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/reveal/rules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "IP reveal segment rule"
+          },
+          "criteria": {
+            "type": "object",
+            "description": "Firmographic filter"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://person.clearbit.com",
+        "required": [
+          "name",
+          "criteria"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_reveal_rule",
+      "title": "Delete Clearbit reveal rule",
+      "description": "Permanently delete a reveal rule from Clearbit.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/reveal/rules/{rule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rule_id": {
+            "type": "string",
+            "description": "Clearbit reveal rule identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://person.clearbit.com",
+        "required": [
+          "rule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "reveal_clearbit_ip",
+      "title": "Reveal company from IP",
+      "description": "Map a visitor IP address to B2B company firmographics and employee band.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/reveal/find"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ip": {
+            "type": "string",
+            "description": "IPv4 visitor address"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://person.clearbit.com",
+        "required": [
+          "ip"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "flag_clearbit_mismatch",
+      "title": "Flag Clearbit enrichment mismatch",
+      "description": "Submit a data correction report for an inaccurate person or company record.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/people/flag"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Enrichment record ID"
+          },
+          "given_name": {
+            "type": "string",
+            "description": "Corrected name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://person.clearbit.com",
+        "required": [
+          "id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

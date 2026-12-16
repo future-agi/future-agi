@@ -1,5 +1,6 @@
 eval_id: 142
 name: chrf_score
+display_name: "Chrf Score"
 description: Computes ChrF score (character n-gram F-score). More robust than BLEU for morphologically rich languages and short
   texts. Uses character-level n-grams up to order 6 with recall-weighted F-score.
 criteria: Measures text similarity using character-level n-gram precision and recall.

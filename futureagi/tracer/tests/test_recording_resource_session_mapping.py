@@ -35,7 +35,11 @@ from tracer.tests.test_recording_trace_detail_parity import (
     _text,
     _url_count,
 )
-from tracer.tests.test_simulation_call_recordings import CHILD_ATTRIBUTES, ch_span
+from tracer.tests.test_simulation_call_recordings import (  # noqa: F401
+    CHILD_ATTRIBUTES,
+    ch_span,
+    stored_rows_are_served,
+)
 
 pytestmark = [pytest.mark.integration, pytest.mark.django_db]
 
@@ -139,6 +143,7 @@ def test_span_attributes_for_run_reads_the_resource_marks_it_is_given(
     _assert_strict("span_attributes", _text(served))
 
 
+@pytest.mark.usefixtures("stored_rows_are_served")
 @pytest.mark.parametrize(
     ("level", "withheld"), [(NO_RECORDINGS, True), (RECORDINGS, False)]
 )
