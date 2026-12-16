@@ -110,10 +110,8 @@ def test_a_spans_read_that_cannot_answer_leaves_the_markers(observe_project):
 @pytest.mark.django_db
 def test_spans_with_no_release_do_not_connect_the_lane(observe_project):
     unnamed = rows((START + HOUR, {"": 40}))
-    assert agent.collect(observe_project, START, END, lambda *_: unnamed) == (
-        "",
-        [],
-    )
+    found = agent.collect(observe_project, START, END, lambda *_: unnamed)
+    assert found == ("", [])
 
 
 def test_the_release_read_is_bounded_by_project_window_and_llm_spans():

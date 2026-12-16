@@ -551,7 +551,7 @@ TopicGrid.propTypes = {
   limit: PropTypes.number.isRequired,
 };
 
-export function Results({ lens, ...props }) {
+export function Results({ lens, releases, ...props }) {
   const { topics, model, view } = props;
   const [limit, setLimit] = useState(pageSize);
   const bars = view === "bars" && !model.splits.length;
@@ -648,7 +648,11 @@ export function Results({ lens, ...props }) {
         )}
       </Stack>
       {view === "time" && !model.splits.length && (
-        <TopicTimeline topics={topics} measure={model.measure} />
+        <TopicTimeline
+          topics={topics}
+          measure={model.measure}
+          releases={releases}
+        />
       )}
       {view === "time" && !model.splits.length && byMetric && (
         <Typography component="h3" sx={{ ...titleStyle, px: 2, py: 1.5 }}>
@@ -672,6 +676,8 @@ Results.propTypes = {
   ...TopicGrid.propTypes,
   limit: PropTypes.number,
   lens: PropTypes.object.isRequired,
+  /** The project's releases in the window, for the Over time chart. */
+  releases: PropTypes.array,
 };
 
 export function ExploreTiles({ topics, onView, views, sectionRef }) {

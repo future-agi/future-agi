@@ -98,6 +98,4 @@ def test_events_read_the_lane_from_postgres_with_the_others(observe_project):
     states = {row["source"]: row for row in result["sources"]}
     assert states["traffic"]["state"] == lanes.CONNECTED
     assert states["traffic"]["origin"] == "from Topics"
-    assert [event["label"] for event in result["events"]] == [
-        "Cancel subscription"
-    ]
+    assert [event["label"] for event in result["events"]] == ["Cancel subscription"]

@@ -2,11 +2,21 @@ import React, { useState } from "react";
 import PropTypes from "prop-types";
 import { Box, ButtonBase, Stack, Typography, useTheme } from "@mui/material";
 import { seriesColor } from "src/theme/data-colors";
+import { releaseLabel } from "src/sections/topics/why/releaseMarkers";
 import { metric, shortDay } from "./exploreModel";
 
+const NONE = [];
+
+// The day a release (`{ name, t }`, its time in ms) lands on among the
+// chart's days ("2026-11-24"), or -1.
+const releaseDay = (days, release) =>
+  days.indexOf(new Date(release.t).toISOString().slice(0, 10));
+
 // Keep the visual comparison readable even with hundreds of taxonomy rows.
-// The full daily table, and its individual topic links, stay below.
-export default function TopicTimeline({ topics, measure }) {
+// The full daily table, and its individual topic links, stay below. The
+// project's releases in its days are dashed lines labelled "Prompt v2.4 ·
+// Nov 24", and the readout of a release's day names it.
+export default function TopicTimeline({ topics, measure, releases = NONE }) {
   const theme = useTheme();
   const [focus, setFocus] = useState(null);
   const [index, setIndex] = useState(null);
@@ -43,6 +53,13 @@ export default function TopicTimeline({ topics, measure }) {
   const description = series
     .map((s) => `${s.topic.name} ${metric(s.values[at], unit)}`)
     .join(", ");
+  const marks = releases
+    .map((release) => ({ release, i: releaseDay(days, release) }))
+    .filter(({ i }) => i >= 0);
+  const releasedAt = marks.find(({ i }) => i === at)?.release;
+  const dayText = releasedAt
+    ? `${shortDay(days[at])} · Release: ${releasedAt.name}`
+    : shortDay(days[at]);
   return (
     <Box component="section" aria-label="Topic trends" sx={{ p: 2 }}>
       <Stack
@@ -52,8 +69,12 @@ export default function TopicTimeline({ topics, measure }) {
         flexWrap="wrap"
         sx={{ mb: 2 }}
       >
-        <Typography variant="s1" color="text.secondary">
-          {shortDay(days[at])}
+        <Typography
+          variant="s1"
+          color="text.secondary"
+          data-testid="timeline-readout-day"
+        >
+          {dayText}
         </Typography>
         {series.map(({ topic, color, values }) => (
           <ButtonBase
@@ -112,7 +133,7 @@ export default function TopicTimeline({ topics, measure }) {
           aria-valuenow={at + 1}
           aria-valuemin={1}
           aria-valuemax={days.length}
-          aria-valuetext={`${shortDay(days[at])} · ${description}`}
+          aria-valuetext={`${dayText} · ${description}`}
           onPointerMove={(event) => {
             const rect = event.currentTarget.getBoundingClientRect();
             setIndex(
@@ -187,6 +208,18 @@ export default function TopicTimeline({ topics, measure }) {
                 vectorEffect="non-scaling-stroke"
               />
             ))}
+            {marks.map(({ release, i }) => (
+              <line
+                key={release.id ?? `${release.name}-${release.t}`}
+                x1={x(i)}
+                x2={x(i)}
+                y1={0}
+                y2={100}
+                stroke={theme.palette.text.secondary}
+                strokeDasharray="4 4"
+                vectorEffect="non-scaling-stroke"
+              />
+            ))}
             <line
               x1={x(at)}
               x2={x(at)}
@@ -197,6 +230,27 @@ export default function TopicTimeline({ topics, measure }) {
               vectorEffect="non-scaling-stroke"
             />
           </Box>
+          {marks.map(({ release, i }) => (
+            <Typography
+              key={release.id ?? `${release.name}-${release.t}`}
+              variant="s3"
+              color="text.secondary"
+              noWrap
+              aria-hidden
+              data-testid="timeline-release"
+              sx={{
+                position: "absolute",
+                top: -18,
+                left: `${x(i)}%`,
+                transform: x(i) > 60 ? "translateX(-100%)" : undefined,
+                px: 0.5,
+                maxWidth: "45%",
+                pointerEvents: "none",
+              }}
+            >
+              {releaseLabel(release)}
+            </Typography>
+          ))}
           {series.map(
             ({ topic, color, values }) =>
               Number.isFinite(values[at]) &&
@@ -234,4 +288,6 @@ export default function TopicTimeline({ topics, measure }) {
 TopicTimeline.propTypes = {
   topics: PropTypes.array.isRequired,
   measure: PropTypes.object.isRequired,
+  /** The project's releases in the chart's days: `[{ id, name, t }]`. */
+  releases: PropTypes.array,
 };

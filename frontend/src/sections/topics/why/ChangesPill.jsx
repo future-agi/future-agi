@@ -38,14 +38,9 @@ export default function ChangesPill({ projectId }) {
         }
         endIcon={<Iconify icon="solar:alt-arrow-right-linear" width={12} />}
         sx={{
-          minHeight: 24,
-          py: 0,
-          px: 1,
-          typography: "s1",
           color: "text.secondary",
-          borderColor: "divider",
           whiteSpace: "nowrap",
-          "& .MuiButton-startIcon": { mr: 0.75, ml: 0 },
+          "& .MuiButton-startIcon": { mr: 0.75 },
           "& .MuiButton-endIcon": { ml: 0.5 },
         }}
       >

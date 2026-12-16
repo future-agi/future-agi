@@ -356,11 +356,14 @@ describe("Live Topics workspace", () => {
     expect(
       state.get.mock.calls.some(([url]) => url.endsWith("/changes/")),
     ).toBe(false);
+    // The changes pill beside the live status reads the cached count of
+    // the two weeks' changes: a summary, not a view.
     expect(new Set(state.get.mock.calls.map(([url]) => url))).toEqual(
       new Set([
         "/tracer/topics/config/",
         "/tracer/topics/overview/",
         "/tracer/topics/measures/",
+        "/tracer/why/changes-summary/",
       ]),
     );
     expect(state.post).not.toHaveBeenCalled();

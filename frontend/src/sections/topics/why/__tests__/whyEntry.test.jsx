@@ -15,6 +15,7 @@ vi.mock("../whyEntry", async (importOriginal) => ({
 import { getContractedApiMethods } from "src/api/contracts/api-surface";
 import { Delta } from "src/sections/topics/explore/TopicAttention";
 import { DetailChart } from "src/sections/topics/explore/TopicDetailSummary";
+import TopicTimeline from "src/sections/topics/explore/TopicTimeline";
 import ChangesPill from "../ChangesPill";
 import {
   causeTip,
@@ -226,7 +227,9 @@ describe("a release line on the topic chart", () => {
     fireEvent.click(label);
     expect(onOpen).toHaveBeenCalledTimes(1);
     // The readout of the release's day names the release too.
-    const chart = screen.getByRole("slider", { name: "Inspect daily sessions" });
+    const chart = screen.getByRole("slider", {
+      name: "Inspect daily sessions",
+    });
     fireEvent.focus(chart);
     expect(screen.getByTestId("detail-readout")).toHaveTextContent(
       /· Release: Prompt v2\.4$/,
@@ -253,6 +256,51 @@ describe("a release line on the topic chart", () => {
     );
     expect(screen.queryByTestId("topic-release-why")).toBeNull();
     expect(screen.getByText(/^Prompt v2.4 · first seen/)).toBeInTheDocument();
+  });
+});
+
+describe("releases on the Over time chart", () => {
+  const days = ["2026-11-23", "2026-11-24", "2026-11-25"];
+  const topicRow = {
+    id: "t1",
+    name: "Refund status",
+    sparkline: days.map((date) => ({ date, value: 10 })),
+    daily: days.map((date, i) => ({ date, value: [0.9, 0.9, 0.6][i] })),
+  };
+  const renderTimeline = (releases) =>
+    render(
+      <ThemeProvider theme={theme}>
+        <TopicTimeline
+          topics={[topicRow]}
+          measure={{ label: "Resolution rate", unit: "pct" }}
+          releases={releases}
+        />
+      </ThemeProvider>,
+    );
+
+  it("draws each release in its days, and names it on its day", () => {
+    renderTimeline([
+      { id: "m1", name: "Prompt v2.4", t: Date.parse("2026-11-24T22:00:00Z") },
+      // Outside the chart's days: not drawn.
+      { id: "m0", name: "Prompt v2.3", t: Date.parse("2026-11-01T10:00:00Z") },
+    ]);
+    const labels = screen.getAllByTestId("timeline-release");
+    expect(labels.map((label) => label.textContent)).toEqual([
+      "Prompt v2.4 · Nov 24",
+    ]);
+    const chart = screen.getByRole("slider", { name: "Resolution rate" });
+    fireEvent.keyDown(chart, { key: "ArrowLeft" });
+    expect(screen.getByTestId("timeline-readout-day")).toHaveTextContent(
+      /· Release: Prompt v2\.4$/,
+    );
+    expect(chart.getAttribute("aria-valuetext")).toContain(
+      "Release: Prompt v2.4",
+    );
+  });
+
+  it("draws none without releases", () => {
+    renderTimeline([]);
+    expect(screen.queryByTestId("timeline-release")).toBeNull();
   });
 });
 

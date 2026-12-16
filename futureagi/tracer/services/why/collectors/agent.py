@@ -115,9 +115,7 @@ def collect(project, start, end, run) -> tuple[str, list[dict]]:
             same["ramp"] = ramp
             continue
         events.append(
-            lanes.event(
-                "agent", f"version:{name}", first, name, FROM_SPANS, name, ramp
-            )
+            lanes.event("agent", f"version:{name}", first, name, FROM_SPANS, name, ramp)
         )
         added = True
     if added:

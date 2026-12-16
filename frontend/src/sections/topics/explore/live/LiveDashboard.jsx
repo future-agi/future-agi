@@ -32,6 +32,7 @@ import {
 } from "src/sections/projects/Insights/insightsFormat";
 import { useWhyInTopics } from "../../why/whyList";
 import ChangesPill from "../../why/ChangesPill";
+import { useReleaseMarkers } from "../../why/releaseMarkers";
 import { defaultMeasureId } from "../measures";
 import { unitWords } from "../api/configApi";
 import { topicsKeys } from "../api/topicsKeys";
@@ -622,6 +623,13 @@ function ReadyDashboard({
   ]);
   const overviewParams = { ...scope, sort: sort.id, with_why: why.on ? 1 : 0 };
   const overview = useLiveRead("overview", overviewParams, enabled && grid);
+  // The project's releases in the window, on the Over time chart; read
+  // only while that view shows.
+  const releases = useReleaseMarkers(
+    projectId,
+    { start: scope.start, end: scope.end },
+    { enabled: why.on && view === "time" },
+  );
   const source = useHeld(
     overview,
     JSON.stringify([sameScope, sort.id, why.on ? 1 : 0]),
@@ -893,6 +901,7 @@ function ReadyDashboard({
           topicPath={topicPath}
           onOpen={(t) => open(t)}
           handoffs={handoffs}
+          releases={releases}
         />
         {view === "bars" && explore}
       </>

@@ -86,9 +86,7 @@ describe("the timeline's Why link", () => {
   function Landed() {
     const { pathname, state: opened } = useLocation();
     return (
-      <div data-testid="landed">
-        {`${pathname} ${JSON.stringify(opened)}`}
-      </div>
+      <div data-testid="landed">{`${pathname} ${JSON.stringify(opened)}`}</div>
     );
   }
   const renderLink = (summary = { timeline: timeline() }) =>

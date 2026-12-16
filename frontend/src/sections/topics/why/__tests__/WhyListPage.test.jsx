@@ -722,7 +722,9 @@ describe("The list of change explanations", () => {
     const drawer = await screen.findByRole("dialog", { name: "Mark a change" });
     fireEvent.click(within(drawer).getByRole("button", { name: "Close" }));
     await waitFor(() =>
-      expect(screen.queryByRole("dialog", { name: "Mark a change" })).toBeNull(),
+      expect(
+        screen.queryByRole("dialog", { name: "Mark a change" }),
+      ).toBeNull(),
     );
   });
 });
