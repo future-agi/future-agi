@@ -8,14 +8,23 @@
  * This makes saved views work across any trace.
  */
 
-import { isSameSource } from "./widgetOrigin";
+import {
+  isBoundWidget,
+  isLiveTraceWidget,
+  isSameSource,
+  sanitizeBoundConfig,
+  sanitizeLiveTraceConfig,
+} from "./widgetOrigin";
 
 // ---------------------------------------------------------------------------
 // Context builder — flattens trace data into a queryable shape
 // ---------------------------------------------------------------------------
 
+// Trace trees wrap each span as { observation_span, children }. Voice and chat
+// call detail sends the span objects themselves as a flat list.
 function getSpan(entry) {
-  return entry?.observation_span || entry?.observation_span || {};
+  if (entry?.observation_span) return entry.observation_span;
+  return entry?.id ? entry : {};
 }
 
 function flattenSpans(entries, result = []) {
@@ -145,11 +154,17 @@ function evaluateCompute(expr, ctx) {
   if (!expr) return undefined;
 
   // Replace aggregate functions: max(spans.field, filter) → number
+  let noMatchingSpans = false;
   let resolved = expr.replace(
     /(max|min|sum|avg|count)\(spans\.(\w+)(?:\s*,\s*([^)]+))?\)/g,
-    (_, func, field, filter) =>
-      String(evalAggregate(func, ctx.spans, field, filter)),
+    (_, func, field, filter) => {
+      if (!filterSpans(ctx.spans, filter).length) noMatchingSpans = true;
+      return String(evalAggregate(func, ctx.spans, field, filter));
+    },
   );
+  // An aggregate over no spans has no value: show "—" (formatValue), not a
+  // made-up 0 such as "0ms" or "0 turns".
+  if (noMatchingSpans) return undefined;
 
   // Replace path references: summary.totalDurationMs → number
   resolved = resolved.replace(/([a-zA-Z][\w.]+)/g, (match) => {
@@ -449,6 +464,10 @@ export function resolveBindings(
   const ctx = buildContext(traceData);
 
   return widgets.map((widget) => {
+    if (isLiveTraceWidget(widget)) {
+      return { ...widget, config: sanitizeLiveTraceConfig(widget) };
+    }
+
     // No binding and no dynamic analysis — return as-is
     if (!widget.dataBinding && !widget.dynamicAnalysis) return widget;
 
@@ -483,12 +502,21 @@ export function resolveBindings(
       return resolved;
     }
 
+    if (isLiveTraceWidget(widget)) {
+      resolved.config = sanitizeLiveTraceConfig(widget);
+      return resolved;
+    }
+
     if (!binding) return resolved;
+
+    const baseConfig = isBoundWidget(widget)
+      ? sanitizeBoundConfig(widget)
+      : resolved.config;
 
     switch (widget.type) {
       case "screenshot_annotated":
         resolved.config = {
-          ...resolved.config,
+          ...baseConfig,
           ...resolveScreenshotBinding(binding, ctx),
         };
         break;
@@ -496,7 +524,7 @@ export function resolveBindings(
       case "line_chart":
       case "area_chart":
         resolved.config = {
-          ...resolved.config,
+          ...baseConfig,
           ...resolveChartBinding(binding, ctx),
         };
         break;
@@ -504,28 +532,28 @@ export function resolveBindings(
       case "pie_chart":
       case "donut_chart":
         resolved.config = {
-          ...resolved.config,
+          ...baseConfig,
           ...resolvePieBinding(binding, ctx),
         };
         break;
 
       case "metric_card":
         resolved.config = {
-          ...resolved.config,
+          ...baseConfig,
           ...resolveMetricBinding(binding, ctx),
         };
         break;
 
       case "key_value":
         resolved.config = {
-          ...resolved.config,
+          ...baseConfig,
           ...resolveKeyValueBinding(binding, ctx),
         };
         break;
 
       case "data_table":
         resolved.config = {
-          ...resolved.config,
+          ...baseConfig,
           ...resolveTableBinding(binding, ctx),
         };
         break;

@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "biorender-mcp"
+version: "1.0.1"
+name: "BioRender MCP"
+description: "Search peer-reviewed scientific icons and pathway figure templates via BioRender MCP."
+vendor:
+  name: "BioRender"
+  domains:
+    - "biorender.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "scientific-illustration"
+  - "biotech"
+  - "mcp"
+tags:
+  - "biorender"
+  - "figures"
+  - "diagrams"
+  - "mcp"
+docsUrl: "https://help.biorender.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "sunset"
+  sunsetAt: "2026-12-14"
+sources:
+  - fact: "vendor.domains"
+    url: "https://help.biorender.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

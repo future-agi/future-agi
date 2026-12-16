@@ -4,7 +4,7 @@ from contextvars import ContextVar
 from copy import deepcopy
 from dataclasses import asdict
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import structlog
 from django.db import transaction
@@ -17,7 +17,9 @@ from accounts.models.workspace import Workspace
 # back from this module — a cycle that surfaces under settings where the
 # ClickHouse client warms up at startup. Keep it lazy.
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
+from agentic_eval.core_evals.fi_utils.token_count_helper import known_total_cost
 from common.utils.data_injection import normalize as _di_normalize
+from evaluations.api_call_log import record_eval_call_error
 from evaluations.engine.refusals import (
     INPUT_TOO_LARGE_NOT_SENT,
     input_too_large_refusal,
@@ -505,6 +507,21 @@ _ATTRIBUTE_ALIASES: dict[str, list[str]] = {
         "gen_ai.voice.summary",
     ],
 }
+
+
+def _effective_data_injection(custom_eval_config, eval_template) -> dict:
+    """Return the normalized data_injection flags for an attachment.
+
+    Same precedence the engine uses to configure the evaluator: an explicit
+    ``run_config.data_injection`` on the attachment wins (even when it turns
+    flags off); otherwise the template's own ``data_injection`` applies.
+    """
+    run_config = (custom_eval_config.config or {}).get("run_config") or {}
+    override = run_config.get("data_injection")
+    if override is not None:
+        return _di_normalize(override)
+    template_config = getattr(eval_template, "config", None) or {}
+    return _di_normalize(template_config.get("data_injection"))
 
 
 def build_span_context(span, *, anchor_span_id: str | None = None) -> dict:
@@ -1338,7 +1355,7 @@ def _emit_eval_billing(
         ):
             return
         billing_config = BillingConfig.get()
-        _llm_cost = (result.cost or {}).get("total_cost", 0)
+        _llm_cost = known_total_cost(result.cost)
         _per_run_fee = billing_config.get_eval_per_run_fee()
         _actual_cost = _llm_cost + _per_run_fee
         _token_usage = result.token_usage or {}
@@ -1391,6 +1408,7 @@ def _run_failure_text(error: BaseException) -> str:
     input-too-large refusal keep their own text, which the backend writes.
     Anything else records the fixed reason, or a setup error's own text.
     """
+    from evaluations.engine.formatting import MissingEvalResult
     from model_hub.views.utils.evals import failed_evaluation_reason
 
     # The refusal can sit anywhere in the cause chain: keep its own text, never
@@ -1398,7 +1416,10 @@ def _run_failure_text(error: BaseException) -> str:
     refusal = input_too_large_refusal(error)
     if refusal is not None:
         return str(refusal)
-    if isinstance(error, EvalInputError) or str(error) == _SAFE_FILTER_MAPPING_ERROR:
+    if (
+        isinstance(error, (EvalInputError, MissingEvalResult))
+        or str(error) == _SAFE_FILTER_MAPPING_ERROR
+    ):
         return str(error)
     return failed_evaluation_reason(error)
 
@@ -1412,6 +1433,114 @@ def _failure_reason(error: BaseException, event: str) -> str:
 def _composite_failure_reason(error: BaseException) -> str:
     """The fixed reason a failed composite run records."""
     return _failure_reason(error, "composite_evaluation_failed")
+
+
+class CrossOrganizationSpanTraceError(ValueError):
+    """Raised when a span links to a trace outside its own organization."""
+
+
+def _log_span_trace_outside_organization(observation_span: Any) -> None:
+    logger.warning(
+        "eval_span_trace_outside_organization",
+        span_id=str(getattr(observation_span, "id", "")),
+        project_id=str(getattr(observation_span, "project_id", "")),
+    )
+
+
+def _span_trace_belongs_to_span_org(observation_span: Any) -> bool:
+    """Return True when ``observation_span``'s trace belongs to the span's org.
+
+    Mirrors ``tracer.utils.inline_evals.span_in_scope``: a trace may live in
+    another project of the same organization (a trace can move between projects
+    while its spans stay), while a link to a trace in another organization is
+    rejected before reading trace context or writing an ``EvalLogger`` row.
+    """
+    if not isinstance(observation_span, ObservationSpan):
+        return True
+
+    span_project_id: Any = observation_span.project_id
+    trace_id: Any = observation_span.trace_id
+    if not span_project_id or not trace_id:
+        return False
+
+    try:
+        trace = observation_span.trace
+    except Trace.DoesNotExist:
+        return False
+    if trace.deleted:
+        return False
+
+    trace_project_id: Any = trace.project_id
+    if not trace_project_id:
+        return False
+    if trace_project_id == span_project_id:
+        return True
+
+    from tracer.models.project import Project
+
+    cached_project = observation_span._state.fields_cache.get("project")
+    span_org_id: Any
+    if isinstance(cached_project, Project) and cached_project.id == span_project_id:
+        if cached_project.deleted:
+            return False
+        span_org_id = cached_project.organization_id
+    else:
+        span_org_id = (
+            Project.with_simulation.using("default")
+            .filter(id=span_project_id, deleted=False)
+            .values_list("organization_id", flat=True)
+            .first()
+        )
+    if not span_org_id:
+        return False
+
+    trace_org_id = (
+        Project.with_simulation.using("default")
+        .filter(id=trace_project_id, deleted=False)
+        .values_list("organization_id", flat=True)
+        .first()
+    )
+    return bool(trace_org_id and trace_org_id == span_org_id)
+
+
+def _require_span_trace_in_organization(observation_span: Any) -> None:
+    """Raise when a span links to a trace outside its own organization."""
+    if not _span_trace_belongs_to_span_org(observation_span):
+        _log_span_trace_outside_organization(observation_span)
+        raise CrossOrganizationSpanTraceError(
+            "Span trace belongs to another organization"
+        )
+
+
+def _load_scoped_custom_eval_config(
+    custom_eval_config_id,
+    scoped_project_id,
+    *,
+    eval_task_id=None,
+):
+    """Load a CustomEvalConfig scoped to ``scoped_project_id`` (or a same-org config
+    explicitly linked to ``eval_task_id`` on ``scoped_project_id``)."""
+    if scoped_project_id is None or scoped_project_id == "":
+        raise CustomEvalConfig.DoesNotExist()
+    try:
+        return CustomEvalConfig.objects.using("default").get(
+            id=custom_eval_config_id,
+            project_id=scoped_project_id,
+            deleted=False,
+        )
+    except CustomEvalConfig.DoesNotExist:
+        if not eval_task_id:
+            raise
+        from django.db.models import F
+
+        return CustomEvalConfig.objects.using("default").get(
+            id=custom_eval_config_id,
+            deleted=False,
+            eval_tasks__id=eval_task_id,
+            eval_tasks__project_id=scoped_project_id,
+            eval_tasks__deleted=False,
+            project__organization_id=F("eval_tasks__project__organization_id"),
+        )
 
 
 def _execute_composite_on_span(
@@ -1458,13 +1587,18 @@ def _execute_composite_on_span(
             )
         # Primary: the config may have been created or edited a moment ago,
         # and an eval-task run stamps the primary config's hash.
-        custom_eval_config = CustomEvalConfig.objects.using("default").get(
-            id=custom_eval_config_id, deleted=False
+        scoped_project_id = getattr(observation_span, "project_id", None) or project_id
+        custom_eval_config = _load_scoped_custom_eval_config(
+            custom_eval_config_id,
+            scoped_project_id,
+            eval_task_id=eval_task_id,
         )
     except EvalTelemetryReadError:
         raise
     except (ObservationSpan.DoesNotExist, CustomEvalConfig.DoesNotExist) as e:
         raise ValueError(f"Span composite eval load failed: {e}") from e
+
+    _require_span_trace_in_organization(observation_span)
 
     parent = custom_eval_config.eval_template
     org = observation_span.project.organization
@@ -1853,8 +1987,11 @@ def _execute_evaluation(
 
         # Primary: the config may have been created or edited a moment ago,
         # and an eval-task run stamps the primary config's hash.
-        custom_eval_config = CustomEvalConfig.objects.using("default").get(
-            id=custom_eval_config_id, deleted=False
+        scoped_project_id = getattr(observation_span, "project_id", None) or project_id
+        custom_eval_config = _load_scoped_custom_eval_config(
+            custom_eval_config_id,
+            scoped_project_id,
+            eval_task_id=eval_task_id,
         )
     except EvalTelemetryReadError:
         raise
@@ -1864,6 +2001,8 @@ def _execute_evaluation(
         raise ValueError("Custom eval config not found")  # noqa: B904
     except Exception:
         raise Exception("Error in _execute_evaluation")  # noqa: B904
+
+    _require_span_trace_in_organization(observation_span)
 
     eval_model = custom_eval_config.eval_template
 
@@ -1974,11 +2113,7 @@ def _execute_evaluation(
 
     # --- Build context for data_injection support ---
     _eval_inputs = dict(gt_params)
-    _di = _di_normalize(
-        (custom_eval_config.config or {})
-        .get("run_config", {})
-        .get("data_injection", {})
-    )
+    _di = _effective_data_injection(custom_eval_config, eval_model)
     if _di["span_context"]:
         _eval_inputs["span_context"] = build_span_context(observation_span)
     if _di["trace_context"]:
@@ -2088,17 +2223,7 @@ def _execute_evaluation(
     except Exception as e:
         _report_eval_failure(e)
         error_message = _run_failure_text(e)
-        try:
-            if api_call_log_row is not None:
-                api_call_log_row.status = APICallStatusChoices.ERROR.value
-                current_config = json.loads(api_call_log_row.config)
-                current_config.update(
-                    {"output": {"output": None, "reason": error_message}}
-                )
-                api_call_log_row.config = json.dumps(current_config)
-                api_call_log_row.save()
-        except Exception:
-            pass
+        record_eval_call_error(api_call_log_row, e, error_message)
         logger_kwargs = {
             "trace": observation_span.trace,
             "observation_span": observation_span,
@@ -2110,6 +2235,9 @@ def _execute_evaluation(
             "eval_explanation": f"Error during evaluation: {error_message}",
             "results_explanation": {"reason": error_message},
             "output_str": "ERROR",
+            "output_bool": None,
+            "output_float": None,
+            "output_str_list": [],
             "error": True,
             "error_message": f"Error during evaluation: {error_message}",
             "custom_eval_config": custom_eval_config,
@@ -2289,6 +2417,9 @@ def _create_error_eval_logger(
     and exclude these rows from failure-rate metrics. Genuine failures keep the
     ``error=True`` / ``output_str="ERROR"`` shape.
     """
+    if not _span_trace_belongs_to_span_org(observation_span):
+        _log_span_trace_outside_organization(observation_span)
+        return
     skipped_reason = getattr(error, "skipped_reason", None)
     # Never the run's own text, which can quote a judge's reply.
     message = error if isinstance(error, str) else _run_failure_text(error)
@@ -2342,13 +2473,20 @@ def evaluate_observation_span(
         )
 
     try:
-        custom_eval_config = CustomEvalConfig.objects.get(id=custom_eval_config_id)
+        if project_id is not None and project_id != "":
+            custom_eval_config = CustomEvalConfig.objects.get(
+                id=custom_eval_config_id, project_id=project_id
+            )
+        else:
+            custom_eval_config = CustomEvalConfig.objects.get(id=custom_eval_config_id)
         from tracer.services.clickhouse.v2.eval_loader import get_observation_span
 
         observation_span = get_observation_span(
             observation_span_id,
             project_id=_legacy_eval_span_project_id(project_id, custom_eval_config),
         )
+        if str(custom_eval_config.project_id) != str(observation_span.project_id):
+            raise CustomEvalConfig.DoesNotExist()
     except CustomEvalConfig.DoesNotExist:
         raise ValueError(
             f"CustomEvalConfig with id {custom_eval_config_id} does not exist."
@@ -2357,6 +2495,10 @@ def evaluate_observation_span(
         raise ValueError(
             f"ObservationSpan with id {observation_span_id} does not exist."
         ) from None
+
+    if not _span_trace_belongs_to_span_org(observation_span):
+        _log_span_trace_outside_organization(observation_span)
+        return False
 
     # mark all previous eval_logger as deleted
     soft_delete_eval_results(
@@ -2420,6 +2562,13 @@ def _write_eval_logger(
     the write lands on the entry it is running, and a swallowed failure would
     leave that entry looking like a completed run with no result.
     """
+    if not _span_trace_belongs_to_span_org(observation_span):
+        _log_span_trace_outside_organization(observation_span)
+        if strict:
+            raise CrossOrganizationSpanTraceError(
+                "Span trace belongs to another organization"
+            )
+        return
     logger_kwargs.pop("value", None)
     logger_kwargs.pop("log_id", None)
     logger_kwargs.setdefault("trace", observation_span.trace)
@@ -2445,6 +2594,38 @@ def _legacy_eval_span_project_id(project_id, custom_eval_config) -> str:
     if project_id:
         return str(project_id)
     return str(custom_eval_config.project_id)
+
+
+def _parse_eval_config_uuid(value: object) -> uuid.UUID | None:
+    if isinstance(value, uuid.UUID):
+        return value
+    if not isinstance(value, str):
+        return None
+    try:
+        return uuid.UUID(value)
+    except ValueError:
+        return None
+
+
+def _project_eval_config_ids(
+    eval_tags: list[dict[str, object]],
+    project_id: uuid.UUID | str | None,
+) -> set[uuid.UUID]:
+    """Active CustomEvalConfig UUIDs in ``eval_tags`` belonging to ``project_id``."""
+    if not project_id:
+        return set()
+    candidate_ids: set[uuid.UUID] = set()
+    for eval_tag in eval_tags:
+        parsed = _parse_eval_config_uuid(eval_tag.get("custom_eval_config_id"))
+        if parsed is not None:
+            candidate_ids.add(parsed)
+    if not candidate_ids:
+        return set()
+    return set(
+        CustomEvalConfig.no_workspace_objects.using("default")
+        .filter(id__in=candidate_ids, project_id=project_id)
+        .values_list("id", flat=True)
+    )
 
 
 def _runner_span_project_id(observation_span_id) -> str | None:
@@ -2521,13 +2702,20 @@ def evaluate_observation_span_observe(
             "observation_span_id and custom_eval_config_id are required parameters"
         )
     try:
-        custom_eval_config = CustomEvalConfig.objects.get(id=custom_eval_config_id)
+        if project_id is not None and project_id != "":
+            custom_eval_config = CustomEvalConfig.objects.get(
+                id=custom_eval_config_id, project_id=project_id
+            )
+        else:
+            custom_eval_config = CustomEvalConfig.objects.get(id=custom_eval_config_id)
         from tracer.services.clickhouse.v2.eval_loader import get_observation_span
 
         observation_span = get_observation_span(
             observation_span_id,
             project_id=_legacy_eval_span_project_id(project_id, custom_eval_config),
         )
+        if str(custom_eval_config.project_id) != str(observation_span.project_id):
+            raise CustomEvalConfig.DoesNotExist()
     except CustomEvalConfig.DoesNotExist:
         raise ValueError(
             f"CustomEvalConfig with id {custom_eval_config_id} does not exist."
@@ -2536,6 +2724,10 @@ def evaluate_observation_span_observe(
         raise ValueError(
             f"ObservationSpan with id {observation_span_id} does not exist."
         ) from None
+
+    if not _span_trace_belongs_to_span_org(observation_span):
+        _log_span_trace_outside_organization(observation_span)
+        return False
 
     # Primary: feedback re-evaluation retires the old result just before
     # calling this; the replica may still show it live.
@@ -2656,6 +2848,11 @@ def eval_observation_span_runner(observation_span_id, eval_tags):
         )
         if not observation_span or not eval_tags:
             return
+        if not _span_trace_belongs_to_span_org(observation_span):
+            _log_span_trace_outside_organization(observation_span)
+            observation_span.eval_status = StatusType.FAILED.value
+            observation_span.save()
+            return
 
         if isinstance(eval_tags, str):
             try:
@@ -2666,10 +2863,22 @@ def eval_observation_span_runner(observation_span_id, eval_tags):
                     "eval_tags JSON decode failed, defaulting to empty dict."
                 )
 
+        span_tags = span_type_eval_tags(eval_tags)
+        allowed_config_ids = _project_eval_config_ids(
+            span_tags, observation_span.project_id
+        )
         # Tags with an unset type or value are skipped; one of them used to
         # raise here and stop the remaining evals for the span.
-        for eval_tag in span_type_eval_tags(eval_tags):
+        for eval_tag in span_tags:
             custom_eval_config_id = eval_tag.get("custom_eval_config_id")
+            config_uuid = _parse_eval_config_uuid(custom_eval_config_id)
+            if config_uuid is None or config_uuid not in allowed_config_ids:
+                logger.warning(
+                    "eval_observation_span_runner_skipped_out_of_project_config",
+                    observation_span_id=str(observation_span.id),
+                    project_id=str(observation_span.project_id),
+                )
+                continue
 
             if eval_tag["value"].lower() == observation_span.observation_type:
                 try:
@@ -2682,9 +2891,18 @@ def eval_observation_span_runner(observation_span_id, eval_tags):
                     reason = _failure_reason(
                         e, "eval_observation_span_runner_eval_failed"
                     )
-                    custom_eval_config = CustomEvalConfig.objects.get(
-                        id=custom_eval_config_id
+                    if not _span_trace_belongs_to_span_org(observation_span):
+                        continue
+                    custom_eval_config = (
+                        CustomEvalConfig.no_workspace_objects.using("default")
+                        .filter(
+                            id=config_uuid,
+                            project_id=observation_span.project_id,
+                        )
+                        .first()
                     )
+                    if custom_eval_config is None:
+                        continue
                     EvalLogger.objects.create(
                         trace=observation_span.trace,
                         observation_span=observation_span,
@@ -3416,19 +3634,22 @@ def _ordered_trace_spans(trace: Trace) -> list:
                 "start_time", "id"
             )
         )
-    _prime_span_attributes_gate(spans)
+    _prime_span_attributes_gate(spans, trace=trace)
     if memo is not None:
         memo[memo_key] = spans
     return spans
 
 
-def _prime_span_attributes_gate(spans) -> None:
+def _prime_span_attributes_gate(spans, trace=None) -> None:
     """Hand a trace's spans to the read path's gate before any is read.
 
     Only where a read path set ``_span_attributes_gate`` with a ``prime``
     hook (``span_recordings_withheld``), so it asks once for the trace's
     spans rather than once per span, their metadata columns and trace ids
-    included. Eval tasks set no gate and read nothing more here.
+    included. ``trace``, the trace row the spans were read for, gives the
+    gate the trace's project and the row's own metadata, so it can decide
+    the trace by every stored row of it too. Eval tasks set no gate and read
+    nothing more here.
     """
     gate = _span_attributes_gate.get()
     prime = getattr(gate, "prime", None)
@@ -3448,6 +3669,7 @@ def _prime_span_attributes_gate(spans) -> None:
             recording_resource_marks(getattr(span, "resource_attributes", None))
             for span in spans
         ],
+        trace=trace,
     )
 
 
@@ -3719,7 +3941,9 @@ def _resolve_session_path(trace_session: TraceSession, path: str):
                 # Earliest-root-span ordering stays a PG correlated Subquery; the
                 # trace SET is CH-derived above, the ORDERING remains PG.
                 ObservationSpan.objects.filter(
-                    trace_id=OuterRef("id"), parent_span_id__isnull=True
+                    project_id=OuterRef("project_id"),
+                    trace_id=OuterRef("id"),
+                    parent_span_id__isnull=True,
                 )
                 .order_by("start_time")
                 .values("start_time")[:1]
@@ -4300,11 +4524,7 @@ def _execute_evaluation_for_trace(
     #                     handler. Useful when the eval is conceptually
     #                     trace-scoped but the anchor span has rich detail.
     _eval_inputs = dict(gt_params)
-    _di = _di_normalize(
-        (custom_eval_config.config or {})
-        .get("run_config", {})
-        .get("data_injection", {})
-    )
+    _di = _effective_data_injection(custom_eval_config, eval_template)
     if _di["trace_context"]:
         _eval_inputs["trace_context"] = build_trace_context(trace)
     if _di["session_context"]:
@@ -4398,17 +4618,7 @@ def _execute_evaluation_for_trace(
     except Exception as e:
         _report_eval_failure(e)
         error_message = _run_failure_text(e)
-        try:
-            if api_call_log_row is not None:
-                api_call_log_row.status = APICallStatusChoices.ERROR.value
-                current_config = json.loads(api_call_log_row.config)
-                current_config.update(
-                    {"output": {"output": None, "reason": error_message}}
-                )
-                api_call_log_row.config = json.dumps(current_config)
-                api_call_log_row.save()
-        except Exception:
-            pass
+        record_eval_call_error(api_call_log_row, e, error_message)
         logger_kwargs = {
             "target_type": EvalTargetType.TRACE.value,
             "trace": trace,
@@ -4422,6 +4632,9 @@ def _execute_evaluation_for_trace(
             "eval_explanation": f"Error during evaluation: {error_message}",
             "results_explanation": {"reason": error_message},
             "output_str": "ERROR",
+            "output_bool": None,
+            "output_float": None,
+            "output_str_list": [],
             "error": True,
             "error_message": f"Error during evaluation: {error_message}",
             "custom_eval_config": custom_eval_config,
@@ -4569,11 +4782,7 @@ def _execute_evaluation_for_session(
     #                     session_context.traces[] summaries + explore_trace.
     #   span_context    → not applicable at session-level.
     _eval_inputs = dict(gt_params)
-    _di = _di_normalize(
-        (custom_eval_config.config or {})
-        .get("run_config", {})
-        .get("data_injection", {})
-    )
+    _di = _effective_data_injection(custom_eval_config, eval_template)
     if _di["session_context"]:
         _session_ctx = build_session_context(trace_session)
         if _session_ctx is not None:
@@ -4667,17 +4876,7 @@ def _execute_evaluation_for_session(
     except Exception as e:
         _report_eval_failure(e)
         error_message = _run_failure_text(e)
-        try:
-            if api_call_log_row is not None:
-                api_call_log_row.status = APICallStatusChoices.ERROR.value
-                current_config = json.loads(api_call_log_row.config)
-                current_config.update(
-                    {"output": {"output": None, "reason": error_message}}
-                )
-                api_call_log_row.config = json.dumps(current_config)
-                api_call_log_row.save()
-        except Exception:
-            pass
+        record_eval_call_error(api_call_log_row, e, error_message)
         logger_kwargs = {
             "target_type": EvalTargetType.SESSION.value,
             "trace": None,
@@ -4692,6 +4891,9 @@ def _execute_evaluation_for_session(
             "eval_explanation": f"Error during evaluation: {error_message}",
             "results_explanation": {"reason": error_message},
             "output_str": "ERROR",
+            "output_bool": None,
+            "output_float": None,
+            "output_str_list": [],
             "error": True,
             "error_message": f"Error during evaluation: {error_message}",
             "custom_eval_config": custom_eval_config,

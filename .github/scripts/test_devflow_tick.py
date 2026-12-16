@@ -100,6 +100,12 @@ class Cascade(unittest.TestCase):
         jobs = {run["id"]: [overlay, *shard_failed()] for run in runs}
         self.assertEqual(self.trips(runs, jobs), [{"job": SHARD, "prs": [1, 2, 3]}])
 
+    def test_report_only_drift_job_does_not_trip_but_shard_still_does(self):
+        runs = [group(pr, pr, str(pr) * 40) for pr in (1, 2, 3)]
+        drift = {**shard_failed()[0], "name": "backend / API response drift (report)"}
+        jobs = {run["id"]: [drift, *shard_failed()] for run in runs}
+        self.assertEqual(self.trips(runs, jobs), [{"job": SHARD, "prs": [1, 2, 3]}])
+
     def test_report_only_overlay_on_dev_push_is_not_a_base_signal(self):
         runs = [
             {**group(run_id, run_id, str(run_id) * 40), "head_branch": "dev"}
@@ -699,9 +705,17 @@ def rollup_issue(number, members, login=TRAIN_APP):
 def rollup_run(run_id, number, wf="backend-ci.yml", conclusion="failure", branch=None):
     """The pull_request run of rollup #number on its built head."""
     at = "2026-11-26T11:30:00Z"
-    return {"id": run_id, "head_sha": f"{number:040x}", "head_branch": branch or f"{t.TRAIN_BRANCH}r{number}",
-            "path": f".github/workflows/{wf}", "created_at": at, "updated_at": at,
-            "status": "completed", "conclusion": conclusion}
+    return {
+        "id": run_id,
+        "head_sha": f"{number:040x}",
+        "head_branch": branch or f"{t.TRAIN_BRANCH}r{number}",
+        "head_repository": {"full_name": "o/r"},
+        "path": f".github/workflows/{wf}",
+        "created_at": at,
+        "updated_at": at,
+        "status": "completed",
+        "conclusion": conclusion,
+    }
 
 
 def pr_shard_failed():
@@ -719,7 +733,21 @@ class RollupRuns(unittest.TestCase):
 
     def failures(self, issues, runs):
         jobs = {r["id"]: pr_shard_failed() for r in runs}
-        return t.rollup_failures(runs, jobs, t.rollup_members(issues, TRAIN_APP))
+        return t.rollup_failures(runs, jobs, t.rollup_members(issues, TRAIN_APP), "o/r")
+
+    def test_same_sha_and_branch_need_a_base_head_or_the_rollup_pr(self):
+        base = rollup_run(1, 81)
+        fork = dict(base, id=2, head_repository={"full_name": "fork/r"})
+        unknown = dict(base, id=3, head_repository=None, pull_requests=[{"number": 7}])
+        linked = dict(
+            base,
+            id=4,
+            head_repository=None,
+            head_branch=None,
+            pull_requests=[{"number": 81}],
+        )
+        fails = self.failures([rollup_issue(81, [3])], [fork, base, unknown, linked])
+        self.assertEqual([f["run"] for f in fails], [1, 4])
 
     def test_three_rollups_red_on_the_same_job_with_disjoint_members_trip(self):
         issues = [rollup_issue(80, [1, 2]), rollup_issue(81, [3]), rollup_issue(82, [4, 5])]
@@ -760,7 +788,9 @@ class RollupRuns(unittest.TestCase):
         issues = [rollup_issue(80, [1, 2]), rollup_issue(81, [3]), rollup_issue(82, [4, 5])]
         runs = [rollup_run(1, 80), rollup_run(2, 81), rollup_run(3, 82)]
         jobs = {1: red(2), 2: red(7, 8, 11, 14, 17, 18), 3: red(10, 13)}
-        fails = t.rollup_failures(runs, jobs, t.rollup_members(issues, TRAIN_APP))
+        fails = t.rollup_failures(
+            runs, jobs, t.rollup_members(issues, TRAIN_APP), "o/r"
+        )
         self.assertNotIn("backend / " + t.INVENTORY_JOB, {f["job"] for f in fails})
         self.assertEqual(t.detect_breaker(fails, NOW), [])
         # The same in merge-queue runs, where the jobs carry the reusable call's prefix.
@@ -776,7 +806,12 @@ class RollupRuns(unittest.TestCase):
                 for name in ("pytest shard 4 (hosted rerun)", t.INVENTORY_JOB)]
         issues = [rollup_issue(80, [1, 2]), rollup_issue(81, [3]), rollup_issue(82, [4, 5])]
         runs = [rollup_run(1, 80), rollup_run(2, 81), rollup_run(3, 82)]
-        fails = t.rollup_failures(runs, {r["id"]: jobs for r in runs}, t.rollup_members(issues, TRAIN_APP))
+        fails = t.rollup_failures(
+            runs,
+            {r["id"]: jobs for r in runs},
+            t.rollup_members(issues, TRAIN_APP),
+            "o/r",
+        )
         self.assertEqual({f["job"] for f in fails}, {"backend / pytest shard 4 (hosted rerun)"})
 
     def test_the_collection_check_red_with_its_shards_is_not_a_base_signal(self):
@@ -814,7 +849,12 @@ class RollupRuns(unittest.TestCase):
                  "completed_at": "2026-11-26T11:30:00Z"}]
         issues = [rollup_issue(80, [1, 2]), rollup_issue(81, [3]), rollup_issue(82, [4, 5])]
         runs = [rollup_run(1, 80), rollup_run(2, 81), rollup_run(3, 82)]
-        fails = t.rollup_failures(runs, {r["id"]: jobs for r in runs}, t.rollup_members(issues, TRAIN_APP))
+        fails = t.rollup_failures(
+            runs,
+            {r["id"]: jobs for r in runs},
+            t.rollup_members(issues, TRAIN_APP),
+            "o/r",
+        )
         self.assertEqual(t.detect_breaker(fails, NOW),
                          [{"job": "backend / " + t.INVENTORY_JOB, "prs": [80, 81, 82]},
                           {"job": "backend / Every shard collected the same tests", "prs": [80, 81, 82]}])
@@ -842,8 +882,17 @@ class RollupRuns(unittest.TestCase):
         lists = {
             "/repos/o/r/issues": (None, issues, None),
             "/repos/o/r/actions/workflows/backend-ci.yml/runs": (
-                "workflow_runs", [rollup_run(1, 80), rollup_run(2, 81), rollup_run(3, 82),
-                                  rollup_run(4, 99), rollup_run(5, 82, conclusion="success")], None),
+                "workflow_runs",
+                [
+                    rollup_run(1, 80),
+                    rollup_run(2, 81),
+                    rollup_run(3, 82),
+                    rollup_run(4, 99),
+                    rollup_run(5, 82, conclusion="success"),
+                    dict(rollup_run(6, 82), head_repository={"full_name": "fork/r"}),
+                ],
+                None,
+            ),
             "/repos/o/r/actions/workflows/e2e-ci.yml/runs": ("workflow_runs", [], None),
         }
         lists.update({f"/repos/o/r/actions/runs/{i}/jobs": ("jobs", pr_shard_failed(), None) for i in (1, 2, 3)})
@@ -854,7 +903,8 @@ class RollupRuns(unittest.TestCase):
         listing = next(c for c in api.calls if "/issues" in c)
         self.assertIn("labels=devflow%3Arollup", listing)
         self.assertIn("state=all", listing, "a red rollup is closed within a tick")
-        self.assertFalse(any("/runs/4/" in c or "/runs/5/" in c for c in api.calls), "not a rollup; green")
+        for skipped in (4, 5, 6):  # Not a rollup, green, or from a fork.
+            self.assertFalse(any(f"/runs/{skipped}/jobs" in c for c in api.calls))
         from unittest import mock
 
         class Down(FakeApi):
@@ -1369,6 +1419,138 @@ class ManualClose(unittest.TestCase):
     def test_queue_failures_carry_the_run_creation(self):
         run = group(1, 9, "h", created="2026-11-26T10:55:00Z")
         self.assertEqual(t.queue_failures([run], {1: shard_failed()})[0]["started"], "2026-11-26T10:55:00Z")
+
+
+class CompletedRunCache(unittest.TestCase):
+    """Completed runs' jobs and GCE shard runs are immutable: caching them on
+    Api across loop ticks avoids re-fetching the whole 2-hour window."""
+
+    def gce_api(self, queue_status="completed", gce_status="completed"):
+        f = GCE_FIXTURE
+        q_runs = [dict(r, status=queue_status) for r in f["queue_runs"]]
+        g_runs = [dict(r, status=gce_status) for r in f["gce_runs"]]
+        lists = {
+            "/repos/o/r/actions/workflows/backend-queue-ci.yml/runs": ("workflow_runs", q_runs, None),
+            "/repos/o/r/actions/workflows/e2e-ci.yml/runs": ("workflow_runs", [], None),
+            "/repos/o/r/actions/workflows/backend-queue-gce.yml/runs": ("workflow_runs", g_runs, None),
+        }
+        lists.update({f"/repos/o/r/actions/runs/{r['id']}/jobs": ("jobs", [dict(j) for j in f["queue_jobs"]], None)
+                      for r in q_runs})
+        lists.update({f"/repos/o/r/actions/runs/{r['id']}/jobs": ("jobs", [dict(j) for j in f["gce_jobs"]], None)
+                      for r in g_runs})
+        return FakeApi(lists, size=100), q_runs, g_runs
+
+    def test_completed_queue_and_gce_runs_hit_cache_on_tick_two(self):
+        api, _, _ = self.gce_api()
+        _, failures1, by_run1 = t.collect_queue(api, NOW, breaker_only=True)
+        self.assertEqual(sorted(f["pr"] for f in failures1 if f["job"] == SHARD), [10, 11, 12])
+        self.assertEqual(len(api.completed_jobs), 3)
+        self.assertEqual(len(api.completed_gce_shards), 3)
+
+        api.calls.clear()
+        _, failures2, by_run2 = t.collect_queue(api, NOW + timedelta(minutes=5), breaker_only=True)
+        # Tick 2 lists workflow runs only: zero /jobs or GCE workflow calls.
+        self.assertFalse(any("/jobs" in c for c in api.calls), api.calls)
+        self.assertFalse(any("backend-queue-gce.yml" in c for c in api.calls), api.calls)
+        self.assertEqual(failures2, failures1)
+        # Cached queue jobs must not be mutated in place (no duplicate GCE fold).
+        self.assertEqual({k: len(v) for k, v in by_run2.items()}, {k: len(v) for k, v in by_run1.items()})
+
+    def test_in_progress_runs_and_new_attempts_bypass_cache(self):
+        # 1) In-progress queue run is not cached; once completed it is cached.
+        api, q_runs, _ = self.gce_api(queue_status="in_progress")
+        t.collect_queue(api, NOW, breaker_only=True)
+        self.assertEqual(api.completed_jobs, {})
+        self.assertEqual(api.completed_gce_shards, {})
+
+        api.calls.clear()
+        t.collect_queue(api, NOW + timedelta(minutes=2), breaker_only=True)
+        self.assertTrue(any("/jobs" in c for c in api.calls))
+
+        for r in q_runs:
+            r["status"] = "completed"
+        api.calls.clear()
+        t.collect_queue(api, NOW + timedelta(minutes=4), breaker_only=True)
+        self.assertEqual(len(api.completed_jobs), 3)
+        self.assertEqual(len(api.completed_gce_shards), 3)
+
+        # Bumping run_attempt or updated_at invalidates that run's cache entry.
+        q_runs[0]["run_attempt"] = 2
+        q_runs[0]["updated_at"] = "2026-11-26T12:05:00Z"
+        api.calls.clear()
+        t.collect_queue(api, NOW + timedelta(minutes=6), breaker_only=True)
+        self.assertTrue(any("/actions/runs/1/jobs" in c for c in api.calls))
+        self.assertFalse(any("/actions/runs/2/jobs" in c for c in api.calls))
+
+        # 2) Completed queue run with an in-progress GCE run does not cache GCE shards.
+        api_gce, _, g_runs = self.gce_api(queue_status="completed", gce_status="in_progress")
+        t.collect_queue(api_gce, NOW, breaker_only=True)
+        self.assertEqual(len(api_gce.completed_jobs), 3)
+        self.assertEqual(api_gce.completed_gce_shards, {})
+
+        api_gce.calls.clear()
+        t.collect_queue(api_gce, NOW + timedelta(minutes=2), breaker_only=True)
+        self.assertFalse(any("/actions/runs/1/jobs" in c for c in api_gce.calls))
+        self.assertTrue(any("backend-queue-gce.yml" in c for c in api_gce.calls))
+
+        for g in g_runs:
+            g["status"] = "completed"
+        t.collect_queue(api_gce, NOW + timedelta(minutes=4), breaker_only=True)
+        self.assertEqual(len(api_gce.completed_gce_shards), 3)
+
+    def test_completed_run_cache_evicts_outside_breaker_window(self):
+        api, _, _ = self.gce_api()
+        t.collect_queue(api, NOW, breaker_only=True)
+        self.assertEqual(len(api.completed_jobs), 3)
+        self.assertEqual(len(api.completed_gce_shards), 3)
+
+        # Advance past BREAKER_WINDOW from the newest run (11:20Z -> 13:21Z).
+        later = datetime(2026, 11, 26, 13, 21, tzinfo=UTC)
+        api.lists["/repos/o/r/actions/workflows/backend-queue-ci.yml/runs"] = ("workflow_runs", [], None)
+        t.collect_queue(api, later, breaker_only=True)
+        self.assertEqual(api.completed_jobs, {})
+        self.assertEqual(api.completed_gce_shards, {})
+
+    def test_completed_rollup_runs_hit_cache_on_tick_two(self):
+        run = rollup_run(91, 80)
+        lists = {
+            "/repos/o/r/issues": (None, [rollup_issue(80, [1, 2])], None),
+            "/repos/o/r/actions/workflows/backend-ci.yml/runs": ("workflow_runs", [run], None),
+            "/repos/o/r/actions/workflows/e2e-ci.yml/runs": ("workflow_runs", [], None),
+            "/repos/o/r/actions/runs/91/jobs": ("jobs", pr_shard_failed(), None),
+        }
+        api = FakeApi(lists, size=100)
+        fails1, members1 = t.collect_rollups(api, NOW, TRAIN_APP)
+        self.assertEqual(len(fails1), 1)
+        self.assertEqual(members1, {80: [1, 2]})
+        self.assertEqual(len(api.completed_jobs), 1)
+
+        api.calls.clear()
+        fails2, members2 = t.collect_rollups(api, NOW + timedelta(minutes=5), TRAIN_APP)
+        self.assertFalse(any("/jobs" in c for c in api.calls), api.calls)
+        self.assertEqual((fails2, members2), (fails1, members1))
+
+    def test_api_request_count_increments_per_http_request(self):
+        from unittest import mock
+
+        class Resp:
+            headers = {}
+
+            def read(self):
+                return b'{"ok": true}'
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        api = t.Api("o/r", "tok")
+        self.assertEqual(api.request_count, 0)
+        with mock.patch("urllib.request.urlopen", return_value=Resp()):
+            api.get("/issues")
+            api.get("/pulls")
+        self.assertEqual(api.request_count, 2)
 
 
 if __name__ == "__main__":

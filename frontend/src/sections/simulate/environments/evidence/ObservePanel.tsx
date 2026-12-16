@@ -6,6 +6,7 @@ import EmptyState from "src/components/empty-state";
 import ErrorState from "src/components/error-state";
 import {
   useAgentDetail,
+  useEnvironmentObservability,
   useLinkObserveProject,
   useSetObservability,
 } from "src/api/agents/agentDetail";
@@ -39,18 +40,21 @@ export interface AgentDetail {
 // unsetup agent links an existing Observe project in place.
 export function NotLinkedProject({
   agent,
+  environmentId,
   onLinked,
 }: {
   agent: AgentDetail;
+  environmentId?: string;
   onLinked?: () => void;
 }) {
   const { canEdit } = useSimulationAccess();
   const [picked, setPicked] = useState<ObserveProjectOption | null>(null);
+  const envObs = useEnvironmentObservability(environmentId, agent.id);
   const link = useLinkObserveProject(agent.id);
   const observe = useSetObservability(agent.id);
   const name = agent.name || OBSERVE_COPY.agentFallback;
   const hosted = agent.agentKind === "hosted";
-  const write = hosted ? observe : link;
+  const write = environmentId ? envObs : hosted ? observe : link;
 
   return (
     <Box sx={{ p: 2.5 }} data-testid="observe-not-linked">
@@ -72,9 +76,9 @@ export function NotLinkedProject({
               variant="contained"
               color="primary"
               disabled={!canEdit}
-              loading={observe.isPending}
+              loading={write.isPending}
               onClick={() =>
-                observe.mutate(
+                (environmentId ? envObs : observe).mutate(
                   { enabled: true },
                   { onSuccess: () => onLinked?.() },
                 )
@@ -103,10 +107,10 @@ export function NotLinkedProject({
             variant="contained"
             color="primary"
             disabled={!picked || !canEdit}
-            loading={link.isPending}
+            loading={write.isPending}
             onClick={() =>
               picked &&
-              link.mutate(
+              (environmentId ? envObs : link).mutate(
                 { projectId: picked.id },
                 { onSuccess: () => onLinked?.() },
               )
@@ -196,7 +200,7 @@ export default function ObservePanel({
       </Box>
     );
 
-  if (!project) return <NotLinkedProject agent={detail} />;
+  if (!project) return <NotLinkedProject agent={detail} environmentId={env.id} />;
 
   const hosted = detail.agentKind === "hosted";
   const voice =

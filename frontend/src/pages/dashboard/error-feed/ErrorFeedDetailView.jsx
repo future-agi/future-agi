@@ -47,6 +47,11 @@ import { useErrorFeedApiParams, useErrorFeedStore } from "./store";
 import { useAnalyzeRunner } from "./useAnalyzeRunner";
 import { downloadFile, tracesToCsv } from "./exportTracesCsv";
 import { analysisToMarkdown, SAMPLE_TRACE_LIMIT } from "./issueAnalysis";
+import {
+  ERROR_FEED_DETAIL_TIMER,
+  ERROR_FEED_TAB_TIMER,
+} from "./errorFeedActionTimers";
+import { endActionTimer, startActionTimer } from "src/utils/actionTimer";
 
 // ── Detail page skeleton ─────────────────────────────────────────────────────
 function DetailSkeleton() {
@@ -207,9 +212,11 @@ export default function ErrorFeedDetailView() {
       navigate(`/dashboard/error-feed/${resolvedId}`, { replace: true });
     }
   }, [id, navigate, resolvedId, shared]);
+  const requestedProjectId = searchParams.get("project_id") || undefined;
   const { data: fetchedDetail, isLoading } = useErrorFeedDetail(id, {
     enabled: !shared && resolvedId === id,
     retry: false,
+    projectId: requestedProjectId,
   });
   const detail = shared ? shared.issue : fetchedDetail;
   // Epoch on this issue: never on a shared page. Each part checks the org has Epoch
@@ -298,6 +305,16 @@ export default function ErrorFeedDetailView() {
   useAnalyzeRunner(currentError?.cluster_id, currentError, {
     enabled: !shared,
   });
+
+  const detailSettled =
+    shared ||
+    redirectError ||
+    (!redirectLoading && resolvedId === id && !isLoading);
+  useEffect(() => {
+    if (detailSettled) {
+      endActionTimer(ERROR_FEED_DETAIL_TIMER, redirectError ? "error" : "ok");
+    }
+  }, [detailSettled, redirectError]);
 
   const goToPrevIssue = useCallback(() => {
     if (prevIssueId) navigate(`/dashboard/error-feed/${prevIssueId}`);
@@ -969,7 +986,12 @@ export default function ErrorFeedDetailView() {
           <Tabs
             sx={{ boxShadow: "none" }}
             value={safeTabIndex}
-            onChange={(_, v) => setActiveTab(TABS[v].key)}
+            onChange={(_, v) => {
+              if (TABS[v].key !== activeTabKey) {
+                startActionTimer(ERROR_FEED_TAB_TIMER, { tab: TABS[v].key });
+              }
+              setActiveTab(TABS[v].key);
+            }}
           >
             {TABS.map((tab) => (
               <Tab

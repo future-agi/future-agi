@@ -32,6 +32,7 @@ from accounts.models.user import (
     User,
 )
 from accounts.models.workspace import Workspace, WorkspaceMembership
+from accounts.services.invite_grants import InviteGrantRefused
 from accounts.services.invite_identity import resolve_invite_account
 from accounts.utils import (
     build_invite_accept_link,
@@ -571,6 +572,117 @@ class TestResendInviteFromWorkspaceTab:
 
 
 # =====================================================================
+# Feature 1c: The bulk resend follows the resend rule for each invite
+# =====================================================================
+
+BULK_RESENT = "Invitation email has been resent."
+
+
+def _waiting_invitee(organization, inviter, email, level):
+    """An account still waiting on its first activation, with a pending
+    invite at ``level`` sent two days ago."""
+    invitee = User.objects.create_user(
+        email=email,
+        password="pass123",
+        name="Invitee",
+        organization=organization,
+        organization_role=OrganizationRoles.MEMBER,
+        is_active=False,
+        invited_by=inviter,
+    )
+    invite = OrganizationInvite.objects.create(
+        organization=organization,
+        target_email=email,
+        level=level,
+        invited_by=inviter,
+        status=InviteStatus.PENDING,
+    )
+    invite.created_at = timezone.now() - timedelta(days=2)
+    invite.save(update_fields=["created_at"])
+    return invitee, invite
+
+
+@pytest.fixture
+def org_admin_client(org, default_ws):
+    admin = _make_user(org, "admin@resend-rule.com", "Admin", Level.ADMIN, default_ws)
+    c = _make_client(admin, default_ws)
+    yield c
+    c.stop_workspace_injection()
+
+
+@pytest.mark.django_db
+class TestBulkResendFollowsTheResendRule:
+    """The bulk resend applies the rule the single-invite resend applies, to
+    each invite: an org Admin resends invites up to Admin, not one offering
+    Owner."""
+
+    def test_admin_is_refused_an_owner_invite(self, org_admin_client, org, owner):
+        invitee, invite = _waiting_invitee(
+            org, owner, "owner_offer@rule.com", Level.OWNER
+        )
+        created_at = invite.created_at
+
+        with patch("accounts.views.signup.email_helper") as mail:
+            resp = org_admin_client.post(
+                BULK_RESEND_URL, {"user_ids": [str(invitee.id)]}, format="json"
+            )
+
+        assert resp.status_code == status.HTTP_200_OK, resp.content
+        assert resp.json() == [
+            {"user_id": str(invitee.id), "error": InviteGrantRefused.message}
+        ]
+        mail.assert_not_called()
+        invite.refresh_from_db()
+        assert invite.created_at == created_at
+
+    def test_each_invite_is_checked_on_its_own(self, org_admin_client, org, owner):
+        owner_offer, owner_invite = _waiting_invitee(
+            org, owner, "owner_offer@rule.com", Level.OWNER
+        )
+        member_offer, member_invite = _waiting_invitee(
+            org, owner, "member_offer@rule.com", Level.MEMBER
+        )
+        owner_created_at = owner_invite.created_at
+        member_created_at = member_invite.created_at
+
+        with patch("accounts.views.signup.email_helper") as mail:
+            resp = org_admin_client.post(
+                BULK_RESEND_URL,
+                {"user_ids": [str(owner_offer.id), str(member_offer.id)]},
+                format="json",
+            )
+
+        assert resp.status_code == status.HTTP_200_OK, resp.content
+        assert resp.json() == [
+            {"user_id": str(owner_offer.id), "error": InviteGrantRefused.message},
+            {"user_id": str(member_offer.id), "message": BULK_RESENT},
+        ]
+        mail.assert_called_once()
+        assert mail.call_args.args[3] == [member_offer.email]
+        owner_invite.refresh_from_db()
+        member_invite.refresh_from_db()
+        assert owner_invite.created_at == owner_created_at
+        assert member_invite.created_at > member_created_at
+
+    def test_owner_still_resends_an_owner_invite(self, owner_client, org, owner):
+        invitee, invite = _waiting_invitee(
+            org, owner, "owner_offer@rule.com", Level.OWNER
+        )
+        created_at = invite.created_at
+
+        with patch("accounts.views.signup.email_helper") as mail:
+            resp = owner_client.post(
+                BULK_RESEND_URL, {"user_ids": [str(invitee.id)]}, format="json"
+            )
+
+        assert resp.status_code == status.HTTP_200_OK, resp.content
+        assert resp.json() == [{"user_id": str(invitee.id), "message": BULK_RESENT}]
+        mail.assert_called_once()
+        invite.refresh_from_db()
+        assert invite.created_at > created_at
+
+
+# =====================================================================
 # Feature 2: Reactivate deactivated member from org member tab
 # =====================================================================
 
@@ -627,12 +739,12 @@ class TestMemberReactivation:
             },
         )
 
-        # Deactivate org + all workspace memberships directly
-        org_mem.is_active = False
-        org_mem.save(update_fields=["is_active"])
-        WorkspaceMembership.all_objects.filter(
-            user=member, workspace__organization=org
-        ).update(is_active=False)
+        # Deactivate org + all workspace memberships via the real remove endpoint
+        # so removal timestamps match for removal-scoped reactivation.
+        resp = owner_client.delete(
+            MEMBER_REMOVE_URL, {"user_id": str(member.id)}, format="json"
+        )
+        assert resp.status_code == status.HTTP_200_OK
 
         # Verify all workspace memberships deactivated
         ws_mems = WorkspaceMembership.all_objects.filter(
@@ -2180,7 +2292,7 @@ class TestResendAccountIdentity:
         with (
             patch("accounts.views.signup.is_oss", return_value=False),
             patch("accounts.views.signup.track_mixpanel_event"),
-            patch("accounts.views.signup.email_helper") as reset_mail,
+            patch("accounts.services.password_reset.email_helper") as reset_mail,
         ):
             reset = client.post(
                 "/accounts/password-reset-initiate/", {"email": address}, format="json"
@@ -2211,8 +2323,29 @@ class TestResendAccountIdentity:
                 },
                 format="json",
             )
-        assert signup.status_code == status.HTTP_400_BAD_REQUEST, signup.content
-        assert signup.json()["message"] == "User with this email already exists."
+        assert signup.status_code == status.HTTP_403_FORBIDDEN, signup.content
+        assert signup.json()["result"]["error_code"] == "SIGNUP_CLOSED"
+        with (
+            patch("accounts.views.signup.is_oss", return_value=True),
+            patch.dict("os.environ", {"OSS_ALLOW_PUBLIC_SIGNUP": "true"}),
+        ):
+            open_signup = _anonymous().post(
+                "/accounts/signup/",
+                {
+                    "email": address.lower(),
+                    "full_name": "Reader",
+                    "company_name": "",
+                    "password": NEW_PASSWORD,
+                    "allow_email": True,
+                    "recaptcha_response": "",
+                },
+                format="json",
+            )
+        assert open_signup.status_code == status.HTTP_200_OK, open_signup.content
+        assert (
+            open_signup.json()["result"]["message"]
+            == "User Created Successfully, Please Check your email to proceed"
+        )
         account = User.objects.get(email__iexact=address)
         assert not account.is_active
         assert not _has_active_membership(account, org)
@@ -3373,6 +3506,13 @@ class TestReactivateOnlyByTheDeactivatingOrganization:
         assert OrganizationMembership.all_objects.filter(
             user=former_member, organization=org, deleted=False
         ).exists()
+        # Its workspace memberships there are kept too, for Reactivate.
+        assert WorkspaceMembership._base_manager.filter(
+            user=former_member, workspace__organization=org, deleted=False
+        ).exists()
+        assert not WorkspaceMembership._base_manager.filter(
+            user=former_member, workspace__organization=org, deleted=True
+        ).exists()
 
     def test_deactivating_an_account_already_off_does_not_claim_it(
         self, former_member, deactivate, owner_client, org
@@ -3457,6 +3597,24 @@ def _has_current_membership(account, organization):
     )
 
 
+def _membership_states(account, organization):
+    """The account's org and workspace membership rows here, with their
+    active and deleted fields."""
+    fields = ("id", "is_active", "deleted", "deleted_at")
+    return (
+        set(
+            OrganizationMembership._base_manager.filter(
+                user=account, organization=organization
+            ).values_list(*fields)
+        ),
+        set(
+            WorkspaceMembership._base_manager.filter(
+                user=account, workspace__organization=organization
+            ).values_list(*fields)
+        ),
+    )
+
+
 @pytest.mark.django_db
 class TestWaitingMembershipOfADeactivatedAccount:
     """A membership still waiting on an invite when another organization
@@ -3519,6 +3677,82 @@ class TestWaitingMembershipOfADeactivatedAccount:
         self._turn_back_on_then_refused_here(
             inviting_org_client, former_member, owner_client, org
         )
+
+    def test_cancelling_the_invite_drops_an_active_leftover_workspace_row(
+        self, inviting_org_client, former_member, owner_client, org
+    ):
+        client, inviting_org, inviting_ws = inviting_org_client
+        invite = self._invite_then_turn_off(
+            inviting_org_client, former_member, owner_client, org
+        )
+        # A workspace row here that another path left active.
+        updated = WorkspaceMembership._base_manager.filter(
+            user=former_member, workspace=inviting_ws, deleted=False
+        ).update(is_active=True)
+        assert updated == 1
+        memberships_elsewhere = _membership_states(former_member, org)
+        assert memberships_elsewhere[0] and memberships_elsewhere[1]
+
+        resp = client.delete(
+            INVITE_CANCEL_URL, {"invite_id": str(invite.id)}, format="json"
+        )
+
+        assert resp.status_code == status.HTTP_200_OK, resp.content
+        row = WorkspaceMembership._base_manager.get(
+            user=former_member, workspace=inviting_ws
+        )
+        assert row.is_active is False
+        assert row.deleted is True
+        assert row.deleted_at is not None
+        assert not _has_current_membership(former_member, inviting_org)
+        assert _membership_states(former_member, org) == memberships_elsewhere
+
+    def test_a_refused_reactivate_drops_an_active_leftover_workspace_row(
+        self, inviting_org_client, former_member, owner_client, org, default_ws
+    ):
+        client, inviting_org, inviting_ws = inviting_org_client
+        self._invite_then_turn_off(
+            inviting_org_client, former_member, owner_client, org
+        )
+        # A workspace row here that another path left active.
+        updated = WorkspaceMembership._base_manager.filter(
+            user=former_member, workspace=inviting_ws, deleted=False
+        ).update(is_active=True)
+        assert updated == 1
+        memberships_elsewhere = _membership_states(former_member, org)
+
+        refused = _reactivate(client, former_member)
+
+        assert refused.status_code == status.HTTP_400_BAD_REQUEST, refused.content
+        row = WorkspaceMembership._base_manager.get(
+            user=former_member, workspace=inviting_ws
+        )
+        assert row.is_active is False
+        assert row.deleted is True
+        assert row.deleted_at is not None
+        assert not _has_current_membership(former_member, inviting_org)
+        assert _membership_states(former_member, org) == memberships_elsewhere
+
+        # Turned back on by the organization that turned it off, the account
+        # still cannot list the users of the organization that invited it,
+        # and that organization's user list does not show it.
+        resp = _reactivate(owner_client, former_member)
+        assert resp.status_code == status.HTTP_200_OK, resp.content
+        former_member.refresh_from_db()
+        assert former_member.is_active is True
+        users_url = f"/model-hub/organizations/{inviting_org.id}/users/"
+        member_client = _make_client(former_member, default_ws)
+        try:
+            listing = member_client.get(users_url)
+        finally:
+            member_client.stop_workspace_injection()
+        assert listing.status_code == status.HTTP_404_NOT_FOUND
+
+        admin_listing = client.get(users_url)
+        assert admin_listing.status_code == status.HTTP_200_OK, admin_listing.content
+        payload = admin_listing.json()
+        listed = payload.get("results", payload)
+        assert str(former_member.id) not in {str(entry["id"]) for entry in listed}
 
     def test_a_refused_reactivate_drops_the_waiting_membership(
         self, inviting_org_client, former_member, owner_client, org
@@ -3918,3 +4152,156 @@ class TestReinviteRefreshesPendingExpiry:
         other_invite.refresh_from_db()
         assert abs(other_invite.created_at - old) < timedelta(seconds=1)
         assert other_invite.is_expired is True
+
+
+# ── Bulk resend sends a link only to an account waiting on its invite ──
+
+BULK_RESENT_MESSAGE = "Invitation email has been resent."
+
+
+def _bulk_resend(client, accounts):
+    with patch("accounts.views.signup.email_helper") as mail:
+        resp = client.post(
+            BULK_RESEND_URL,
+            {"user_ids": [str(account.id) for account in accounts]},
+            format="json",
+        )
+    assert resp.status_code == status.HTTP_200_OK, resp.content
+    return resp.json(), mail
+
+
+def _resent_answer(accounts):
+    return [
+        {"user_id": str(account.id), "message": BULK_RESENT_MESSAGE}
+        for account in accounts
+    ]
+
+
+def _invitee(client, workspace, email):
+    """An account invited through the org invite and still waiting on it."""
+    resp = _invite_user(client, [email], Level.MEMBER, _member_access(workspace))
+    assert resp.status_code == status.HTTP_200_OK, resp.content
+    invitee = User.objects.get(email=email)
+    assert invitee.is_active is False
+    assert invitee.is_deactivated is False
+    return invitee
+
+
+def _withdraw_invites(organization, account):
+    OrganizationInvite.objects.filter(
+        organization=organization, target_email__iexact=account.email
+    ).update(status=InviteStatus.CANCELLED)
+
+
+@pytest.mark.django_db
+class TestBulkResendReachesOnlyWaitingInvitees:
+    """The bulk resend follows the per-member resend rule: only an account
+    still waiting on a pending invite is sent a link. A deactivated or active
+    account, or one without a pending invite, is sent nothing and gets the
+    same answer."""
+
+    def test_waiting_invitee_is_sent_a_working_link(
+        self, owner_client, org, default_ws
+    ):
+        invitee = _invitee(owner_client, default_ws, "bulk_waiting@example.com")
+
+        body, mail = _bulk_resend(owner_client, [invitee])
+
+        assert body == _resent_answer([invitee])
+        mail.assert_called_once()
+        _subject, template, context, recipients = mail.call_args.args
+        assert template == "member_invite.html"
+        assert recipients == [invitee.email]
+        link = f"/accounts/accept-invitation/{context['uid']}/{context['token']}/"
+        assert _anonymous().get(link).status_code == status.HTTP_200_OK
+
+    def test_active_member_with_a_pending_invite_is_sent_nothing(
+        self, former_member, owner, owner_client, org, default_ws
+    ):
+        # The member accepted an invite earlier. Another one, since expired,
+        # is still pending for the address.
+        invite = _pending_invite(
+            org,
+            owner,
+            default_ws,
+            former_member.email,
+            created_at=timezone.now() - timedelta(days=30),
+        )
+        password = former_member.password
+
+        body, mail = _bulk_resend(owner_client, [former_member])
+
+        assert body == _resent_answer([former_member])
+        mail.assert_not_called()
+        former_member.refresh_from_db()
+        assert former_member.is_active is True
+        assert former_member.password == password
+        invite.refresh_from_db()
+        assert invite.status == InviteStatus.PENDING
+        assert invite.effective_status == "Expired"
+
+    def test_invitee_without_a_pending_invite_is_sent_nothing(
+        self, owner_client, org, default_ws
+    ):
+        invitee = _invitee(owner_client, default_ws, "bulk_withdrawn@example.com")
+        _withdraw_invites(org, invitee)
+
+        body, mail = _bulk_resend(owner_client, [invitee])
+
+        assert body == _resent_answer([invitee])
+        mail.assert_not_called()
+        invitee.refresh_from_db()
+        assert invitee.is_active is False
+
+    def test_a_mixed_batch_gets_one_answer_and_mails_only_the_invitee(
+        self, former_member, deactivate, owner, owner_client, org, default_ws
+    ):
+        deactivate(former_member, org)
+        active = _make_user(
+            org, "bulk_active@example.com", "Member", Level.MEMBER, default_ws
+        )
+        # A pending invite for each, so each is held back by its own state.
+        for account in (former_member, active):
+            _pending_invite(org, owner, default_ws, account.email)
+        withdrawn = _invitee(owner_client, default_ws, "bulk_gone@example.com")
+        _withdraw_invites(org, withdrawn)
+        waiting = _invitee(owner_client, default_ws, "bulk_next@example.com")
+        batch = [former_member, active, withdrawn, waiting]
+
+        body, mail = _bulk_resend(owner_client, batch)
+
+        assert body == _resent_answer(batch)
+        mail.assert_called_once()
+        assert mail.call_args.args[3] == [waiting.email]
+        former_member.refresh_from_db()
+        assert former_member.is_active is False
+        assert not _has_active_membership(former_member, org)
+
+
+@pytest.mark.django_db
+class TestInviteLinkCannotSetAnActiveAccountsPassword:
+    """An invite link never sets an active account's password, even with a
+    pending invite for its address and a correctly minted token. GET and POST
+    get the invalid link answer and the password stays as it was."""
+
+    def test_active_account_link_is_refused(self, owner, org, default_ws):
+        active = _make_user(
+            org, "active_link@example.com", "Member", Level.MEMBER, default_ws
+        )
+        _pending_invite(org, owner, default_ws, active.email)
+        password = active.password
+        url = _accept_url(active, invite_token_generator.make_token(active))
+        client = _anonymous()
+
+        refused = client.get(url)
+        assert refused.status_code == status.HTTP_400_BAD_REQUEST
+        assert client.get(_accept_url(active, NOT_A_LINK)).json() == refused.json()
+
+        response = client.post(url, ACCEPT_BODY, format="json")
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.json() == refused.json()
+
+        active.refresh_from_db()
+        assert active.is_active is True
+        assert active.password == password
+        assert not active.check_password(NEW_PASSWORD)

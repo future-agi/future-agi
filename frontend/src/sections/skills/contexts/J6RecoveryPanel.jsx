@@ -23,6 +23,7 @@ import Section from "src/components/section";
 import StatusBadge from "src/components/status-badge";
 import ContentSkeleton from "src/components/content-skeleton";
 import ErrorState from "src/components/error-state";
+import OneTimeSecretField from "src/components/one-time-secret-field";
 import { ROW_HEIGHT, TABLE_HEADER_HEIGHT } from "src/theme/sizes";
 import {
   useContextRecovery,
@@ -680,11 +681,10 @@ function LocalRecovery({ contextId, contextName, candidate, canIssue }) {
           <Alert severity="error">The credential was not issued.</Alert>
         )}
         {issue.data?.secret && (
-          <TextField
+          <OneTimeSecretField
             size="small"
             label="New credential (shown once)"
             value={issue.data.secret}
-            InputProps={{ readOnly: true }}
             helperText="Store it in the application's secret manager now. It is not shown again."
           />
         )}

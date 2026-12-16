@@ -66,7 +66,9 @@ class _ScriptedMCPServer:
             )
         if method == "notifications/initialized":
             return httpx.Response(202)
-        if not session_id or session_id not in self._sessions:
+        if session_id is None:
+            return httpx.Response(400)
+        if session_id not in self._sessions:
             return httpx.Response(404)
 
         if method == "tools/call":
@@ -181,7 +183,7 @@ def _create_connector(
     )
 
 
-def _make_orchestrator(organization, workspace, *, tool_names):
+def _make_orchestrator(organization, workspace, *, user, tool_names):
     available = {
         "knowledge_bases": [],
         "feedback_count": 0,
@@ -195,6 +197,7 @@ def _make_orchestrator(organization, workspace, *, tool_names):
         source_id=str(uuid.uuid4()),
         available_resources=available,
         organization_id=str(organization.id),
+        user=user,
         workspace=workspace,
     )
     return EvalOrchestrator(
@@ -232,21 +235,24 @@ def test_sibling_and_default_workspace_connectors_are_never_selected(
     orch_a = _make_orchestrator(
         organization,
         ws_a,
+        user=user,
         tool_names=["lookup", "default_lookup"],
     )
     sibling_outcome = orch_a._tool_call_mcp("lookup", {"q": "hello"})
-    assert "error" in sibling_outcome
-    assert "No connector found" in sibling_outcome["error"]
+    assert sibling_outcome["result"]["is_error"] is True
+    assert "no longer available" in sibling_outcome["result"]["content"]
 
     default_outcome = orch_a._tool_call_mcp("default_lookup", {"q": "hello"})
-    assert "error" in default_outcome
-    assert "No connector found" in default_outcome["error"]
+    assert default_outcome["result"]["is_error"] is True
+    assert "no longer available" in default_outcome["result"]["content"]
 
     # Default workspace cannot invoke non-default ws_b's connector either.
-    orch_default = _make_orchestrator(organization, workspace, tool_names=["lookup"])
+    orch_default = _make_orchestrator(
+        organization, workspace, user=user, tool_names=["lookup"]
+    )
     from_default = orch_default._tool_call_mcp("lookup", {"q": "hello"})
-    assert "error" in from_default
-    assert "No connector found" in from_default["error"]
+    assert from_default["result"]["is_error"] is True
+    assert "no longer available" in from_default["result"]["content"]
     assert scripted_server.called_hosts == []
 
 
@@ -278,7 +284,7 @@ def test_same_tool_name_across_workspaces_picks_only_current_workspace(
 
     # Cleared ambient context: ws_a must pick ws_a's connector, never ws_b's.
     clear_workspace_context()
-    orch_a = _make_orchestrator(organization, ws_a, tool_names=["lookup"])
+    orch_a = _make_orchestrator(organization, ws_a, user=user, tool_names=["lookup"])
     outcome = orch_a._tool_call_mcp("lookup", {"q": "first"})
     assert outcome["result"]["is_error"] is False
     assert outcome["result"]["content"] == f"from-{WS_A_HOST}"
@@ -438,11 +444,14 @@ def test_missing_or_cross_org_workspace_fails_closed(
 
     clear_workspace_context()
     # Discovery with no workspace or a cross-org workspace returns no tools.
-    no_ws_resources = gather_available_resources(organization_id=str(organization.id))
+    no_ws_resources = gather_available_resources(
+        organization_id=str(organization.id), user=user
+    )
     assert no_ws_resources["mcp_tools"] == []
 
     cross_org_resources = gather_available_resources(
         organization_id=str(organization.id),
+        user=user,
         workspace=other_ws,
     )
     assert cross_org_resources["mcp_tools"] == []
@@ -454,7 +463,8 @@ def test_missing_or_cross_org_workspace_fails_closed(
         no_workspace_access=True,
     ):
         marked_resources = gather_available_resources(
-            organization_id=str(organization.id)
+            organization_id=str(organization.id),
+            user=user,
         )
     assert marked_resources["mcp_tools"] == []
 
@@ -463,14 +473,17 @@ def test_missing_or_cross_org_workspace_fails_closed(
     with restored_workspace_context(workspace=ws_b, organization=organization):
         ws_a_resources = gather_available_resources(
             organization_id=str(organization.id),
+            user=user,
             workspace=ws_a,
         )
     assert [tool["name"] for tool in ws_a_resources["mcp_tools"]] == ["lookup"]
 
     # Orchestrator with no workspace or cross-org workspace refuses MCP calls.
     for bad_ws in (None, other_ws):
-        orch = _make_orchestrator(organization, bad_ws, tool_names=["lookup"])
+        orch = _make_orchestrator(
+            organization, bad_ws, user=user, tool_names=["lookup"]
+        )
         outcome = orch._tool_call_mcp("lookup", {"q": "blocked"})
-        assert "error" in outcome
-        assert "No connector found" in outcome["error"]
+        assert outcome["result"]["is_error"] is True
+        assert "no longer available" in outcome["result"]["content"]
     assert scripted_server.called_hosts == []

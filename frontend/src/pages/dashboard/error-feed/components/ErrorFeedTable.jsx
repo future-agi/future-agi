@@ -34,6 +34,11 @@ import EpochIssueIcon from "../epoch/EpochIssueIcon";
 import { FEED_PAGE_STATE } from "../feedPageState";
 import { SCAN_EMPTY_KIND } from "src/api/errorFeed/scanStatus";
 import { selectHasAttributeFilters, useErrorFeedStore } from "../store";
+import {
+  ERROR_FEED_DETAIL_TIMER,
+  ERROR_FEED_TAB_TIMER,
+} from "../errorFeedActionTimers";
+import { startActionTimer } from "src/utils/actionTimer";
 import PropTypes from "prop-types";
 import { ROW_HEIGHT } from "src/theme/sizes";
 
@@ -224,8 +229,22 @@ function SkeletonRow() {
   );
 }
 
+const TIME_RANGE_WINDOW_LABELS = {
+  1: "last 24 hours",
+  7: "last 7 days",
+  14: "last 14 days",
+  30: "last 30 days",
+  90: "last 90 days",
+};
+
 // ── empty state ────────────────────────────────────────────────────────────
-function EmptyState({ filtered, scanEmptyState, onConfigureProject, onRetry }) {
+function EmptyState({
+  filtered,
+  timeRange,
+  scanEmptyState,
+  onConfigureProject,
+  onRetry,
+}) {
   if (!filtered && scanEmptyState?.kind === SCAN_EMPTY_KIND.OFF) {
     const project = scanEmptyState.singleProject;
     const body = project
@@ -395,6 +414,18 @@ function EmptyState({ filtered, scanEmptyState, onConfigureProject, onRetry }) {
     );
   }
 
+  const windowLabel = timeRange ? TIME_RANGE_WINDOW_LABELS[timeRange] : null;
+  const emptyTitle = filtered
+    ? "No errors match your filters"
+    : windowLabel
+      ? `No errors found in the ${windowLabel}`
+      : "No errors found";
+  const emptyDescription = filtered
+    ? "Try adjusting your search or filter criteria."
+    : windowLabel
+      ? "Try expanding the time range to All time to check earlier activity."
+      : "Errors captured by Future AGI will appear here.";
+
   return (
     <TableRow>
       <TableCell colSpan={COLUMN_COUNT} align="center" sx={{ py: 8 }}>
@@ -421,14 +452,10 @@ function EmptyState({ filtered, scanEmptyState, onConfigureProject, onRetry }) {
             color="text.primary"
             fontWeight="fontWeightMedium"
           >
-            {filtered
-              ? "No errors match your filters"
-              : "No errors — everything looks good!"}
+            {emptyTitle}
           </Typography>
           <Typography typography="s2" color="text.secondary">
-            {filtered
-              ? "Try adjusting your search or filter criteria."
-              : "Errors captured by Future AGI will appear here."}
+            {emptyDescription}
           </Typography>
         </Stack>
       </TableCell>
@@ -437,6 +464,7 @@ function EmptyState({ filtered, scanEmptyState, onConfigureProject, onRetry }) {
 }
 EmptyState.propTypes = {
   filtered: PropTypes.bool,
+  timeRange: PropTypes.string,
   scanEmptyState: PropTypes.shape({
     kind: PropTypes.string,
     allProjectsOff: PropTypes.bool,
@@ -566,6 +594,7 @@ export default function ErrorFeedTable({
     pageSize,
     setPage,
     selectedProject,
+    timeRange,
   } = useErrorFeedStore();
 
   const hasAttributeFilters = useErrorFeedStore(selectHasAttributeFilters);
@@ -575,6 +604,10 @@ export default function ErrorFeedTable({
       (!scanEmptyState || scanEmptyState.kind === SCAN_EMPTY_KIND.CLEAN));
 
   const rows = useMemo(() => rowsProp ?? [], [rowsProp]);
+  const allVoiceRows = useMemo(
+    () => rows.length > 0 && rows.every((r) => r.modality === "voice"),
+    [rows],
+  );
   // Each visible issue's latest epoch, in one read for the page.
   const { jobs: epochs } = useIssueEpochs(rows.map((r) => r.cluster_id));
   const showError = pageState === FEED_PAGE_STATE.ERROR;
@@ -583,8 +616,15 @@ export default function ErrorFeedTable({
     !showError && (isLoading || pageState === FEED_PAGE_STATE.LOADING);
 
   const handleRowClick = useCallback(
-    (clusterId) => {
-      navigate(`/dashboard/error-feed/${clusterId}`);
+    (clusterId, projectId) => {
+      startActionTimer(ERROR_FEED_DETAIL_TIMER);
+      startActionTimer(ERROR_FEED_TAB_TIMER, {
+        tab: useErrorFeedStore.getState().activeTab,
+      });
+      const qs = projectId
+        ? `?project_id=${encodeURIComponent(projectId)}`
+        : "";
+      navigate(`/dashboard/error-feed/${clusterId}${qs}`);
     },
     [navigate],
   );
@@ -664,7 +704,9 @@ export default function ErrorFeedTable({
                         fontWeight="fontWeightMedium"
                         color="text.secondary"
                       >
-                        {col.label}
+                        {col.id === "traceCount" && allVoiceRows
+                          ? "Calls"
+                          : col.label}
                       </Typography>
                       <SortIcon active={sortBy === col.id} dir={sortDir} />
                     </Stack>
@@ -696,6 +738,7 @@ export default function ErrorFeedTable({
             ) : rows.length === 0 ? (
               <EmptyState
                 filtered={isFiltered}
+                timeRange={timeRange}
                 scanEmptyState={scanEmptyState}
                 onConfigureProject={onConfigureProject}
                 onRetry={onRetry}
@@ -708,7 +751,9 @@ export default function ErrorFeedTable({
                     key={row.cluster_id}
                     hover
                     selected={isSelected}
-                    onClick={() => handleRowClick(row.cluster_id)}
+                    onClick={() =>
+                      handleRowClick(row.cluster_id, row.project_id)
+                    }
                     sx={{
                       cursor: "pointer",
                       height: ROW_HEIGHT.twoLine,
@@ -861,13 +906,26 @@ export default function ErrorFeedTable({
 
                     {/* Users */}
                     <TableCell align="right">
-                      <Typography
-                        typography="s2_1"
-                        color="text.secondary"
-                        sx={{ fontFeatureSettings: "'tnum'" }}
-                      >
-                        {fmt(row.users_affected)}
-                      </Typography>
+                      {row.users_affected == null ||
+                      (row.modality === "voice" && row.users_affected === 0) ? (
+                        <Tooltip title="Not reported by this provider" arrow>
+                          <Typography
+                            component="span"
+                            typography="s2_1"
+                            color="text.disabled"
+                          >
+                            —
+                          </Typography>
+                        </Tooltip>
+                      ) : (
+                        <Typography
+                          typography="s2_1"
+                          color="text.secondary"
+                          sx={{ fontFeatureSettings: "'tnum'" }}
+                        >
+                          {fmt(row.users_affected)}
+                        </Typography>
+                      )}
                     </TableCell>
 
                     {/* Discrete 7d daily activity sparkline */}
@@ -899,7 +957,9 @@ export default function ErrorFeedTable({
                             color: "text.tertiary",
                             "&:hover": { color: "text.primary" },
                           }}
-                          onClick={() => handleRowClick(row.cluster_id)}
+                          onClick={() =>
+                      handleRowClick(row.cluster_id, row.project_id)
+                    }
                         >
                           <Iconify icon="solar:arrow-right-linear" width={15} />
                         </IconButton>

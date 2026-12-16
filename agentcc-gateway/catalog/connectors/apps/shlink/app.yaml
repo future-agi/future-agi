@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "shlink"
+version: "1.0.0"
+name: "Shlink"
+description: "Self-hosted branded URL shortener tracking marketing campaign clicks, tags, and geo-visits."
+vendor:
+  name: "Shlink"
+  domains:
+    - "shlink.io"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "link-management"
+  - "campaign-tracking"
+  - "open-source-marketing"
+tags:
+  - "shlink"
+  - "short-urls"
+  - "utm"
+  - "self-hosted"
+docsUrl: "https://shlink.io/documentation/api-docs/"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://shlink.io/documentation/api-docs/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

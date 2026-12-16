@@ -6,6 +6,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from accounts.permissions import RefusesSupportSession, RefusesWorkspaceBoundKey
 from mcp_server.models.session import MCPSession
 from mcp_server.serializers.contracts import (
     MCPErrorResponseSerializer,
@@ -23,7 +24,12 @@ class MCPSessionListView(APIView):
 
     # Sessions are listed across the whole organization, so only organization
     # Owners and Admins may read them, matching the dashboard page.
-    permission_classes = [IsAuthenticated, IsOrganizationAdmin]
+    permission_classes = [
+        IsAuthenticated,
+        IsOrganizationAdmin,
+        RefusesWorkspaceBoundKey,
+        RefusesSupportSession,
+    ]
 
     @swagger_auto_schema(
         responses={
@@ -64,7 +70,12 @@ class MCPSessionDetailView(APIView):
 
     # Any session in the organization can be revoked here, so only organization
     # Owners and Admins may call it.
-    permission_classes = [IsAuthenticated, IsOrganizationAdmin]
+    permission_classes = [
+        IsAuthenticated,
+        IsOrganizationAdmin,
+        RefusesWorkspaceBoundKey,
+        RefusesSupportSession,
+    ]
 
     @swagger_auto_schema(
         responses={
@@ -96,6 +107,10 @@ class MCPSessionDetailView(APIView):
                 status=404,
             )
 
+        # Revoking a session invalidates this session ID (and stops reuse of a
+        # revoked Streamable HTTP session inside its reuse window), not the
+        # underlying MCP connection or credentials. A stdio caller that omits
+        # session_id can still start a new session under normal authorization.
         session.status = "revoked"
         session.ended_at = timezone.now()
         session.save(update_fields=["status", "ended_at"])

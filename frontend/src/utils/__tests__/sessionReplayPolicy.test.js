@@ -27,6 +27,11 @@ describe("sessionReplayPolicy overrides", () => {
       "/custom",
       "/auth",
       "/shared",
+      "/mcp/authorize",
+      "/mcp/oauth",
+      "/saml2_auth",
+      "/sos",
+      "/integrations/slack/callback",
     ]);
     for (const [path, blocked] of [
       ["/auth/jwt/login", true],
@@ -58,6 +63,10 @@ describe("sessionReplayPolicy", () => {
     "/dashboard/tasks/create",
     "/dashboard/annotations/queues/queue-id",
     "/dashboard/error-feed",
+    "/dashboard/error%2Dfeed",
+    "/dashboard/error%2dfeed/issue-1",
+    "/Dashboard/Error-Feed",
+    "/dashboard/error%2Dfeed/%ZZ",
     "/dashboard/insights",
     "/dashboard/insights/project-id/reports",
   ])("blocks mutation-heavy route %s", (pathname) => {

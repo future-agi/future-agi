@@ -1,3 +1,5 @@
+import uuid
+
 import structlog
 from django.core.cache import cache
 from django.db import transaction
@@ -7,6 +9,7 @@ from django.utils.crypto import constant_time_compare
 from accounts.authentication import generate_encrypted_message
 from accounts.models.auth_token import (
     AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES,
+    PASSWORD_RESET_ORIGIN,
     REFRESH_TOKEN_EXPIRATION_TIME_IN_SECONDS,
     SOS_ORIGIN,
     AuthToken,
@@ -15,6 +18,16 @@ from accounts.models.auth_token import (
 from accounts.models.user import User
 
 logger = structlog.get_logger(__name__)
+
+
+def retire_password_reset_links(user, *, using=None):
+    """Retire only reset links; the caller holds the account's write lock."""
+    AuthToken.objects.using(using).filter(
+        user_id=user.pk,
+        auth_type=AuthTokenType.ACCESS,
+        auth_origin=PASSWORD_RESET_ORIGIN,
+        is_active=True,
+    ).update(is_active=False)
 
 
 class CredentialStateChanged(ValueError):
@@ -55,15 +68,47 @@ def accept_pending_invites(user):
             )
 
 
-def _mint(user, token_type, timeout, auth_origin=None):
+def record_last_login(user, *, at=None):
+    """Persist the user's most recent completed sign-in timestamp."""
+    now = at or timezone.now()
+    User.objects.filter(pk=user.pk).update(last_login=now)
+    user.last_login = now
+    return now
+
+
+def invalidate_password_reset_tokens(user):
+    """Deactivate all active password-reset tokens for ``user``.
+
+    Only rows tagged with ``PASSWORD_RESET_ORIGIN`` are touched so live
+    session access tokens remain active.
+    """
+    AuthToken.objects.filter(
+        user=user,
+        auth_origin=PASSWORD_RESET_ORIGIN,
+        is_active=True,
+    ).update(is_active=False)
+
+
+def _mint_with_row(
+    user,
+    token_type,
+    timeout,
+    auth_origin=None,
+    extra_claims=None,
+    refresh_family=None,
+):
     row = AuthToken.objects.create(
         user=user,
         auth_type=token_type.value,
         auth_origin=auth_origin,
+        refresh_family=refresh_family,
         last_used_at=timezone.now(),
         is_active=True,
     )
-    token = generate_encrypted_message({"user_id": str(user.pk), "id": str(row.pk)})
+    payload = {"user_id": str(user.pk), "id": str(row.pk)}
+    if extra_claims:
+        payload.update(extra_claims)
+    token = generate_encrypted_message(payload)
     transaction.on_commit(
         lambda: cache.set(
             f"{token_type.value}_token_{row.pk}",
@@ -71,6 +116,25 @@ def _mint(user, token_type, timeout, auth_origin=None):
             timeout=timeout,
         ),
         robust=True,
+    )
+    return token, row
+
+
+def _mint(
+    user,
+    token_type,
+    timeout,
+    auth_origin=None,
+    extra_claims=None,
+    refresh_family=None,
+):
+    token, _ = _mint_with_row(
+        user,
+        token_type,
+        timeout,
+        auth_origin=auth_origin,
+        extra_claims=extra_claims,
+        refresh_family=refresh_family,
     )
     return token
 
@@ -87,12 +151,25 @@ def issue_tokens(
     user = lock_current_user(user)
     if accept_invites:
         accept_pending_invites(user)
+    invalidate_password_reset_tokens(user)
     AuthToken.objects.filter(
         user=user, auth_type=AuthTokenType.REFRESH.value, is_active=True
     ).update(is_active=False)
+    family = uuid.uuid4()
+    refresh_token, refresh_row = _mint_with_row(
+        user, AuthTokenType.REFRESH, refresh_cache_seconds, refresh_family=family
+    )
+    access_token = _mint(
+        user,
+        AuthTokenType.ACCESS,
+        access_cache_seconds,
+        extra_claims={"refresh_id": str(refresh_row.pk)},
+        refresh_family=family,
+    )
+    record_last_login(user)
     return {
-        "refresh": _mint(user, AuthTokenType.REFRESH, refresh_cache_seconds),
-        "access": _mint(user, AuthTokenType.ACCESS, access_cache_seconds),
+        "refresh": refresh_token,
+        "access": access_token,
     }
 
 
@@ -104,17 +181,23 @@ def issue_sos_tokens(user):
     user's own sign-in.
     """
     user = lock_current_user(user)
+    family = uuid.uuid4()
+    refresh_token, refresh_row = _mint_with_row(
+        user,
+        AuthTokenType.REFRESH,
+        REFRESH_TOKEN_EXPIRATION_TIME_IN_SECONDS,
+        auth_origin=SOS_ORIGIN,
+        refresh_family=family,
+    )
+    access_token = _mint(
+        user,
+        AuthTokenType.ACCESS,
+        AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES * 60,
+        auth_origin=SOS_ORIGIN,
+        extra_claims={"refresh_id": str(refresh_row.pk)},
+        refresh_family=family,
+    )
     return {
-        "refresh": _mint(
-            user,
-            AuthTokenType.REFRESH,
-            REFRESH_TOKEN_EXPIRATION_TIME_IN_SECONDS,
-            auth_origin=SOS_ORIGIN,
-        ),
-        "access": _mint(
-            user,
-            AuthTokenType.ACCESS,
-            AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES * 60,
-            auth_origin=SOS_ORIGIN,
-        ),
+        "refresh": refresh_token,
+        "access": access_token,
     }

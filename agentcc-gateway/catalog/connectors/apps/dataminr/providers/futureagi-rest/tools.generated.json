@@ -1,0 +1,614 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.dataminr.com/",
+    "sha256": "3e4032440d8c9dbc449e2497f134e4fc5b60c65118629815b60d7a1e9b54461c"
+  },
+  "tools": [
+    {
+      "name": "list_pulse_lists",
+      "title": "List Dataminr Pulse pulse lists",
+      "description": "Retrieve a paginated list of pulse lists from Dataminr Pulse.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/3/lists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pulse lists per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gateway.dataminr.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pulse_list",
+      "title": "Get Dataminr Pulse pulse list",
+      "description": "Fetch full details for one Dataminr Pulse pulse list by list_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/3/lists/{list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_id": {
+            "type": "string",
+            "description": "Dataminr Pulse pulse list identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gateway.dataminr.com",
+        "required": [
+          "list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_pulse_lists",
+      "title": "Search Dataminr Pulse pulse lists",
+      "description": "Search and filter Dataminr Pulse pulse lists by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/3/lists/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for pulse lists"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gateway.dataminr.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pulse_alerts",
+      "title": "List Dataminr Pulse pulse alerts",
+      "description": "Retrieve a paginated list of pulse alerts from Dataminr Pulse.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/3/alerts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pulse alerts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gateway.dataminr.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pulse_alert",
+      "title": "Get Dataminr Pulse pulse alert",
+      "description": "Fetch full details for one Dataminr Pulse pulse alert by alert_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/3/alerts/{alert_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alert_id": {
+            "type": "string",
+            "description": "Dataminr Pulse pulse alert identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gateway.dataminr.com",
+        "required": [
+          "alert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_pulse_alerts",
+      "title": "Search Dataminr Pulse pulse alerts",
+      "description": "Search and filter Dataminr Pulse pulse alerts by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/3/alerts/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for pulse alerts"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gateway.dataminr.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_watchlist_terms",
+      "title": "List Dataminr Pulse watchlist terms",
+      "description": "Retrieve a paginated list of watchlist terms from Dataminr Pulse.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/3/lists/{list_id}/terms"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_id": {
+            "type": "string",
+            "description": "Dataminr watchlist ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum watchlist terms per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gateway.dataminr.com",
+        "required": [
+          "list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_watchlist_term",
+      "title": "Get Dataminr Pulse watchlist term",
+      "description": "Fetch full details for one Dataminr Pulse watchlist term by term_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/3/lists/{list_id}/terms/{term_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_id": {
+            "type": "string",
+            "description": "Dataminr watchlist ID"
+          },
+          "term_id": {
+            "type": "string",
+            "description": "Dataminr Pulse watchlist term identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gateway.dataminr.com",
+        "required": [
+          "list_id",
+          "term_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_watchlist_term",
+      "title": "Create Dataminr Pulse watchlist term",
+      "description": "Create a new watchlist term record in Dataminr Pulse.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/3/lists/{list_id}/terms"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_id": {
+            "type": "string",
+            "description": "Dataminr watchlist ID"
+          },
+          "term": {
+            "type": "string",
+            "description": "Facility name, supplier, or executive keyword"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gateway.dataminr.com",
+        "required": [
+          "list_id",
+          "term"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_watchlist_term",
+      "title": "Delete Dataminr Pulse watchlist term",
+      "description": "Permanently delete a watchlist term from Dataminr Pulse.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/3/lists/{list_id}/terms/{term_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_id": {
+            "type": "string",
+            "description": "Dataminr watchlist ID"
+          },
+          "term_id": {
+            "type": "string",
+            "description": "Dataminr Pulse watchlist term identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gateway.dataminr.com",
+        "required": [
+          "list_id",
+          "term_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_geo_assets",
+      "title": "List Dataminr Pulse geo assets",
+      "description": "Retrieve a paginated list of geo assets from Dataminr Pulse.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/3/assets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum geo assets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gateway.dataminr.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_geo_asset",
+      "title": "Get Dataminr Pulse geo asset",
+      "description": "Fetch full details for one Dataminr Pulse geo asset by asset_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/3/assets/{asset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "asset_id": {
+            "type": "string",
+            "description": "Dataminr Pulse geo asset identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gateway.dataminr.com",
+        "required": [
+          "asset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_geo_asset",
+      "title": "Create Dataminr Pulse geo asset",
+      "description": "Create a new geo asset record in Dataminr Pulse.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/3/assets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Corporate office or plant name"
+          },
+          "latitude": {
+            "type": "number",
+            "description": "Asset latitude"
+          },
+          "longitude": {
+            "type": "number",
+            "description": "Asset longitude"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gateway.dataminr.com",
+        "required": [
+          "name",
+          "latitude",
+          "longitude"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_geo_asset",
+      "title": "Update Dataminr Pulse geo asset",
+      "description": "Update fields on an existing Dataminr Pulse geo asset.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/3/assets/{asset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "asset_id": {
+            "type": "string",
+            "description": "Dataminr Pulse geo asset identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Corporate office or plant name"
+          },
+          "latitude": {
+            "type": "number",
+            "description": "Asset latitude"
+          },
+          "longitude": {
+            "type": "number",
+            "description": "Asset longitude"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gateway.dataminr.com",
+        "required": [
+          "asset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_geo_asset",
+      "title": "Delete Dataminr Pulse geo asset",
+      "description": "Permanently delete a geo asset from Dataminr Pulse.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/3/assets/{asset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "asset_id": {
+            "type": "string",
+            "description": "Dataminr Pulse geo asset identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gateway.dataminr.com",
+        "required": [
+          "asset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "poll_latest_pulse",
+      "title": "Poll Dataminr breaking alerts",
+      "description": "Fetch incremental real-time breaking risk alerts since the last cursor.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/3/alerts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lists": {
+            "type": "string",
+            "description": "Watchlist IDs"
+          },
+          "from_cursor": {
+            "type": "string",
+            "description": "Pagination cursor token"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gateway.dataminr.com",
+        "required": [
+          "lists"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_alert_context",
+      "title": "Fetch Dataminr event brief",
+      "description": "Retrieve geolocated impact radius, verified media, and timeline for an alert.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/3/alerts/{alert_id}/context"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alert_id": {
+            "type": "string",
+            "description": "Dataminr alert ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gateway.dataminr.com",
+        "required": [
+          "alert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

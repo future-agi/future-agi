@@ -21,14 +21,26 @@ import os
 import re
 import time
 import uuid
+from contextlib import aclosing
 from datetime import UTC, datetime
 from io import BytesIO
 from typing import Any
 
 import httpx
+import jinja2
 import structlog
+from jinja2.sandbox import SandboxedEnvironment
 
-from agentic_eval.core.utils.jinja_utils import nest_dotted_value
+from agentic_eval.core.utils.jinja_utils import (
+    PLACEHOLDER_PATTERN,
+    SpacedPlaceholderPositionError,
+    SpacedPlaceholderUnclassifiableError,
+    bind_spaced_placeholders,
+    bind_spaced_placeholders_as_text,
+    nest_dotted_value,
+    render_variables,
+    replace_placeholders_literally,
+)
 from agentic_eval.core.utils.llm_payloads import (
     choices_judge_instructions,
     compute_choices_failure,
@@ -41,6 +53,7 @@ from agentic_eval.core_evals.fi_utils.evals_result import EvalResult
 from agentic_eval.core_evals.fi_utils.exceptions import (
     EvalConfigError,
     MediaNotAccessibleError,
+    UpstreamUnavailableError,
 )
 from ee.evals.llm.agent_evaluator.context import EvalLLMClient
 from ee.evals.llm.agent_evaluator.context.budget import PER_MESSAGE_CHARS_CAP
@@ -76,6 +89,29 @@ from model_hub.utils.ground_truth_retrieval import GT_CALIBRATION_INSTRUCTION
 # the longest accepted Retry-After. HTTP timeouts bound inactivity, so the
 # worker also owns a cancellable wall-clock deadline for the whole agent run.
 AGENT_RUN_TIMEOUT_SECONDS = 2 * MANAGED_STREAM_TIMEOUT_SECONDS + MAX_RETRY_AFTER_SECONDS
+
+# Wall-clock budget for one Protect check, all gateway attempts included.
+# Guardrails sit in a request path, so they fail fast instead of stacking
+# client, SDK and gateway retries. Override with PROTECT_TIMEOUT_SECONDS.
+DEFAULT_PROTECT_TIMEOUT_SECONDS = 20.0
+
+
+def _protect_timeout_seconds() -> float:
+    """The configured Protect budget, or the default for an unusable value."""
+    from django.conf import settings
+    from django.core.exceptions import ImproperlyConfigured
+
+    try:
+        raw = getattr(settings, "PROTECT_TIMEOUT_SECONDS", None)
+    except ImproperlyConfigured:
+        raw = None
+    try:
+        value = float(raw) if raw is not None else DEFAULT_PROTECT_TIMEOUT_SECONDS
+    except (TypeError, ValueError):
+        return DEFAULT_PROTECT_TIMEOUT_SECONDS
+    if not math.isfinite(value) or value <= 0:
+        return DEFAULT_PROTECT_TIMEOUT_SECONDS
+    return value
 
 
 def _extract_gateway_diagnostics(exc: BaseException | None) -> dict:
@@ -219,6 +255,31 @@ _NON_INPUT_KWARGS = frozenset(
 # values let huge transcripts/raw_logs flow in fully, at the cost of higher
 # TPM/cost per eval. Tuned for the 200K-window judge models. See TH-4905.
 _MAX_CONTEXT_CHARS = 200000
+
+_AUTO_ROOT_BIND_PREFIX = "fi_auto_root_"
+
+
+def _bind_bare_auto_root(
+    prompt: str,
+    pattern: re.Pattern[str],
+    replacement: str,
+    taken: set[str],
+    bindings: dict[str, str],
+) -> str:
+    """Replace bare ``{{root}}`` with a generated variable carrying ``replacement``.
+
+    Keeping ``replacement`` in ``bindings`` ensures dataset and trace values
+    reach Jinja only as render data and are never compiled as template text.
+    """
+    counter = len(bindings)
+    while True:
+        name = f"{_AUTO_ROOT_BIND_PREFIX}{counter}"
+        counter += 1
+        if name not in taken and name not in bindings and name not in prompt:
+            break
+    bindings[name] = replacement
+    token = "{{ " + name + " }}"
+    return pattern.sub(token, prompt)
 
 
 def _detect_auto_context_roots(rule_prompt: str) -> set[str]:
@@ -422,10 +483,13 @@ def _build_openai_media_blocks(
     url_media_types: dict | None,
     url_to_key: dict | None = None,
     strict_audio: bool = False,
+    kept_media: dict | None = None,
+    organization_id: object = None,
 ) -> list:
     """Download detected media URLs and emit OpenAI-compatible content
     blocks. One shape for every caller — any model-specific shaping
-    happens downstream inside ``FalconLLMClient``.
+    happens downstream inside ``FalconLLMClient``. A URL whose body is in
+    ``kept_media`` (from ``_sniff_and_keep_url``) is not fetched again.
 
     Block shapes emitted:
         image → ``{"type": "image_url", "image_url": {"url": "data:…"}}``
@@ -437,8 +501,9 @@ def _build_openai_media_blocks(
         return []
     import base64 as _base64
     import re as _re
-    from urllib.request import Request as _Request
-    from urllib.request import urlopen as _urlopen
+
+    from agentic_eval.core.utils.functions import read_media_url
+    from tfc.utils.media_url_redaction import redact_media_error, redact_media_url
 
     media_types = url_media_types or {}
     blocks: list = []
@@ -466,16 +531,23 @@ def _build_openai_media_blocks(
             if not url.startswith(("http://", "https://")):
                 continue
 
-            req = _Request(url, headers={"User-Agent": "FutureAGI-EvalAgent/1.0"})
-            resp = _urlopen(req, timeout=30)
-            raw_bytes = resp.read()
-            b64_data = _base64.b64encode(raw_bytes).decode("utf-8")
-            content_type = (
-                resp.headers.get("Content-Type", "application/octet-stream")
-                .split(";")[0]
-                .strip()
-                .lower()
-            )
+            # Popped so the raw body is not held after its block is built.
+            kept = kept_media.pop(img_url, None) if kept_media else None
+            if kept is not None:
+                body, header = kept
+                content_type = (
+                    header if header is not None else "application/octet-stream"
+                )
+            else:
+                # A URL into the platform's own bucket is read by key for this
+                # organization; any other URL goes through the URL guard.
+                body, content_type = read_media_url(
+                    url,
+                    organization_id,
+                    headers={"User-Agent": "FutureAGI-EvalAgent/1.0"},
+                )
+            b64_data = _base64.b64encode(body).decode("utf-8")
+            content_type = content_type.split(";")[0].strip().lower()
             block = _openai_media_block(url_type, content_type, b64_data)
             blocks.append(_require_readable_audio(block, key, strict_audio))
         except EvalConfigError:
@@ -484,12 +556,68 @@ def _build_openai_media_blocks(
             logger.warning(
                 "media_download_failed",
                 key=key,
-                url=url[:200],
+                url=redact_media_url(url),
                 media_type=url_type,
-                error=str(dl_err),
+                error=redact_media_error(dl_err, raw_url=url),
             )
             raise MediaNotAccessibleError(key=key) from dl_err
     return blocks
+
+
+_KEPT_MEDIA_TYPES = {"image", "audio", "pdf"}
+
+# Most decoded bytes kept from one sniff response. requests decodes
+# Content-Encoding, so a small compressed response can expand far past its
+# size on the wire. A longer body is dropped and fetched by the media blocks
+# as before.
+_KEPT_MEDIA_MAX_BYTES = 32 * 1024 * 1024
+
+
+def _sniff_and_keep_url(url: str, kept_media: dict) -> str | None:
+    """Classify ``url`` as ``detect_input_type`` does, from one guarded GET.
+
+    Uses ``safe_fetch`` with the same outbound policy as ``detect_input_type``
+    (raising ``MediaNotAccessibleError`` when blocked). When the URL is image,
+    audio or PDF (media the judge downloads anyway) and fits within
+    ``_KEPT_MEDIA_MAX_BYTES``, the response bytes are kept in ``kept_media`` so
+    the media blocks need no second request. A body over
+    ``_KEPT_MEDIA_MAX_BYTES`` is not kept; the media blocks fetch it as before.
+    """
+    import requests
+
+    from agentic_eval.core.utils import functions as _media_functions
+    from tfc.utils.ssrf_guard import SsrfBlocked
+    from tfc.utils.storage_client import storage_endpoint_address
+
+    try:
+        response = _media_functions.safe_fetch(
+            url,
+            method="GET",
+            timeout=_media_functions._MEDIA_DOWNLOAD_TIMEOUT_SECONDS,
+            total_timeout=_media_functions._MEDIA_DOWNLOAD_TIMEOUT_SECONDS,
+            max_bytes=_KEPT_MEDIA_MAX_BYTES + 1,
+            truncate_at_max_bytes=True,
+            refuse_address=storage_endpoint_address,
+        )
+    except SsrfBlocked as exc:
+        logger.warning("sniff_and_keep_url_blocked", url=url[:120])
+        raise MediaNotAccessibleError(
+            "Media URL is not accessible (blocked by outbound policy)"
+        ) from exc
+    except (requests.RequestException, ValueError, OSError):
+        return "text"
+
+    if response.status_code not in (200, 206):
+        return "file"
+    content = response.content or b""
+    header = response.headers.get("Content-Type")
+    header_type = (header or "").split(";")[0].strip().lower()
+    kind = _media_functions.classify_sniffed_media(
+        content[: _media_functions._URL_SNIFF_BYTES], header_type
+    )
+    if kind in _KEPT_MEDIA_TYPES and len(content) <= _KEPT_MEDIA_MAX_BYTES:
+        kept_media[url] = (content, header)
+    return kind
 
 
 def _require_readable_audio(block: dict, key: str | None, strict: bool) -> dict:
@@ -568,6 +696,66 @@ _RENDER_PDF_URL_RE = re.compile(
 )
 
 
+def _is_numeric_stat(value: object) -> bool:
+    """Return True only for real numeric stat values (excluding booleans)."""
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _format_root_quick_stats(root: str, data: object) -> str:
+    """Format quick trace/session summary lines for system prompt scaffolding.
+
+    Dataset rows and other non-trace/session roots are never treated as
+    trace/session metadata, so user column values (for example a column named
+    ``span_count``) cannot be interpolated into system instructions.
+    """
+    if not isinstance(data, dict) or root not in ("trace", "session"):
+        return ""
+    if root == "trace":
+        span_count = data.get("span_count")
+        if (
+            not isinstance(span_count, (int, float))
+            or isinstance(span_count, bool)
+            or span_count <= 0
+        ):
+            return ""
+        raw_errors = data.get("error_count", 0)
+        error_count = raw_errors if _is_numeric_stat(raw_errors) else 0
+        raw_latency = data.get("total_latency_ms", 0)
+        latency = raw_latency if _is_numeric_stat(raw_latency) else 0
+        out = f"  Spans: {span_count}, Errors: {error_count}, Latency: {latency}ms\n"
+        spans_list = data.get("spans")
+        if isinstance(spans_list, list) and spans_list:
+            type_counts: dict[str, int] = {}
+            for sp in spans_list:
+                if isinstance(sp, dict):
+                    obs_type = sp.get("observation_type", "?")
+                    if isinstance(obs_type, str):
+                        type_counts[obs_type] = type_counts.get(obs_type, 0) + 1
+            if type_counts:
+                out += f"  Span types: {json.dumps(type_counts)}\n"
+        return out
+
+    trace_count = data.get("trace_count")
+    if (
+        not isinstance(trace_count, (int, float))
+        or isinstance(trace_count, bool)
+        or trace_count <= 0
+    ):
+        return ""
+    raw_total_spans = data.get("total_spans", 0)
+    total_spans = raw_total_spans if _is_numeric_stat(raw_total_spans) else 0
+    raw_errors = data.get("error_count", 0)
+    error_count = raw_errors if _is_numeric_stat(raw_errors) else 0
+    raw_duration = data.get("duration_seconds")
+    duration = raw_duration if _is_numeric_stat(raw_duration) else "?"
+    return (
+        f"  Traces: {trace_count}, "
+        f"Total spans: {total_spans}, "
+        f"Errors: {error_count}, "
+        f"Duration: {duration}s\n"
+    )
+
+
 class AgentEvaluator:
     """
     Evaluation engine that uses Falcon AI's AgentLoop for multi-turn,
@@ -584,11 +772,14 @@ class AgentEvaluator:
         input_dict: dict,
         *,
         raise_on_unfetchable: bool = False,
+        kept_media: dict | None = None,
     ) -> tuple[list[str], dict[str, str], dict[str, str]]:
         """Classify each value in ``input_dict`` as image / audio / pdf via regex then content-sniff.
 
         Returns ``(urls, url_media_types, url_to_key)``. With ``raise_on_unfetchable=True``,
-        raises ``ValueError`` if an HTTP(S) URL is unreachable.
+        raises ``ValueError`` if an HTTP(S) URL is unreachable. With ``kept_media``, a
+        single URL value is sniffed by ``_sniff_and_keep_url`` (same result) and its
+        media body is kept there for ``_build_openai_media_blocks``.
         """
         image_urls: list[str] = []
         url_media_types: dict[str, str] = {}
@@ -628,10 +819,33 @@ class AgentEvaluator:
         if _remaining:
             from agentic_eval.core.utils.functions import detect_input_type
 
+            kept: dict[str, Any] = {}
+            blocked_keys: set[str] = set()
+            if kept_media is not None:
+                for key, val in _remaining.items():
+                    if isinstance(val, str) and val.startswith(("http://", "https://")):
+                        try:
+                            kept[key] = _sniff_and_keep_url(val, kept_media)
+                        except MediaNotAccessibleError:
+                            # Blocked by outbound policy: never fetch, keep, or
+                            # fall back to detect_input_type (matches dev's
+                            # detect_input_type catch behavior).
+                            blocked_keys.add(key)
+            rest = {
+                k: v
+                for k, v in _remaining.items()
+                if k not in kept and k not in blocked_keys
+            }
             try:
-                detected = detect_input_type(_remaining) or {}
+                others = (detect_input_type(rest) or {}) if rest else {}
             except Exception:
-                detected = {}
+                others = {}
+            # In input order, as one detect_input_type call would return them.
+            detected = {
+                k: kept[k] if k in kept else others[k]
+                for k in _remaining
+                if k in kept or k in others
+            }
             for key, media_type in detected.items():
                 if media_type not in _EVAL_INPUT_SUPPORTED_MEDIA:
                     if raise_on_unfetchable and str(media_type).lower() == "file":
@@ -668,6 +882,7 @@ class AgentEvaluator:
         exclude_keys: set | None = None,
         tag_keys: bool = False,
         text_truncate_chars: int = 1500,
+        organization_id: object = None,
     ) -> tuple[str, list[dict]]:
         """Render ``rule_prompt`` and produce OpenAI content blocks for media inputs.
 
@@ -734,6 +949,7 @@ class AgentEvaluator:
             _build_openai_media_blocks(
                 media_urls or None,
                 media_types_map,
+                organization_id=organization_id,
             )
             if media_urls
             else []
@@ -766,6 +982,7 @@ class AgentEvaluator:
         agent_mode: str = "agent",
         tools: dict | None = None,
         knowledge_bases: list | None = None,
+        kb_binding: dict | None = None,
         data_injection: dict | None = None,
         summary: dict | None = None,
         # Context (set by eval_runner)
@@ -798,6 +1015,7 @@ class AgentEvaluator:
         self.agent_mode = agent_mode
         self.tools_config = tools or {}
         self.knowledge_bases = knowledge_bases or []
+        self.kb_binding = kb_binding
         self.data_injection = data_injection or {}
         self.summary_config = summary or {"type": "concise"}
         self.organization_id = organization_id
@@ -1237,8 +1455,6 @@ class AgentEvaluator:
             # but _render_prompt's per-root pointer is still there and
             # now points at a tool that's actually wired.
             if _loaded_roots_info:
-                import json as _json_disc
-
                 _loaded_root_names = {r for r, _ in _loaded_roots_info}
 
                 # Context definitions — only for loaded roots. Strings live
@@ -1263,31 +1479,8 @@ class AgentEvaluator:
                         if _hosted
                         else f"**{_root}**:\n"
                     )
-                    # Add quick stats if trace/session shaped
-                    if isinstance(_rd, dict):
-                        if _rd.get("span_count"):
-                            tool_scaffolding += (
-                                f"  Spans: {_rd['span_count']}, "
-                                f"Errors: {_rd.get('error_count', 0)}, "
-                                f"Latency: {_rd.get('total_latency_ms', 0)}ms\n"
-                            )
-                            # Show span type breakdown if spans loaded
-                            _spans_list = _rd.get("spans", [])
-                            if _spans_list:
-                                _type_counts = {}
-                                for _sp in _spans_list:
-                                    _t = _sp.get("observation_type", "?")
-                                    _type_counts[_t] = _type_counts.get(_t, 0) + 1
-                                tool_scaffolding += (
-                                    f"  Span types: {_json_disc.dumps(_type_counts)}\n"
-                                )
-                        elif _rd.get("trace_count"):
-                            tool_scaffolding += (
-                                f"  Traces: {_rd['trace_count']}, "
-                                f"Total spans: {_rd.get('total_spans', 0)}, "
-                                f"Errors: {_rd.get('error_count', 0)}, "
-                                f"Duration: {_rd.get('duration_seconds', '?')}s\n"
-                            )
+                    # Add quick stats only for trusted trace/session roots with numeric metadata
+                    tool_scaffolding += _format_root_quick_stats(_root, _rd)
 
                 # Action menu + per-root traversal recipes. Strings live in
                 # module-level EXPLORE_TRACE_ACTIONS_MENU + TRAVERSAL_BY_ROOT.
@@ -1371,15 +1564,25 @@ class AgentEvaluator:
                         else f"**{_root}**:\n"
                     )
                     if isinstance(_rd, dict):
-                        if _root == "trace" and _rd.get("span_count"):
+                        if (
+                            _root == "trace"
+                            and _is_numeric_stat(_rd.get("span_count"))
+                            and _rd["span_count"] > 0
+                        ):
+                            _exp_err = _rd.get("error_count", 0)
+                            _exp_err = _exp_err if _is_numeric_stat(_exp_err) else 0
                             tool_scaffolding += (
                                 f"  Spans: {_rd['span_count']}, "
-                                f"Errors: {_rd.get('error_count', 0)}\n"
+                                f"Errors: {_exp_err}\n"
                                 f"  Path: iterate `trace_context.spans[N]` (each has "
                                 f"`id`, `name`, `observation_type`, `status`) → "
                                 f'`span_detail` query="<id>" for input/output.\n'
                             )
-                        elif _root == "session" and _rd.get("trace_count"):
+                        elif (
+                            _root == "session"
+                            and _is_numeric_stat(_rd.get("trace_count"))
+                            and _rd["trace_count"] > 0
+                        ):
                             tool_scaffolding += (
                                 f"  Traces: {_rd['trace_count']}, "
                                 f"Spans: {_rd.get('total_spans', 0)}\n"
@@ -1438,6 +1641,13 @@ class AgentEvaluator:
         )
 
         _input_dict = {key: kwargs.get(key, "") for key in required_keys}
+        # The sniff keeps judge media so it is fetched once. Protect and
+        # text-only reads never send media, so they skip keeping media bytes.
+        _call_kind = kwargs.get("call_type", "")
+        _protect = self._is_protect or _call_kind in ("protect", "protect_flash")
+        _kept_media: dict | None = (
+            None if (_protect or self.read_inputs_as_text) else {}
+        )
         _detected_urls: list[str]
         _url_media_types: dict[str, str]
         _url_to_key: dict[str, str]
@@ -1445,7 +1655,9 @@ class AgentEvaluator:
             _detected_urls, _url_media_types, _url_to_key = [], {}, {}
         else:
             _detected_urls, _url_media_types, _url_to_key = (
-                AgentEvaluator.detect_eval_media(_input_dict, raise_on_unfetchable=True)
+                AgentEvaluator.detect_eval_media(
+                    _input_dict, raise_on_unfetchable=True, kept_media=_kept_media
+                )
             )
         for u in _detected_urls:
             if u not in image_urls:
@@ -1470,6 +1682,16 @@ class AgentEvaluator:
             )
             self.agent_mode = "auto"
 
+        # A nested evaluation can replace the instance's current ID and flags.
+        eval_id = self._current_eval_id
+        has_context = _has_trace_data or self._has_context_data
+
+        def clear_eval_context():
+            if has_context:
+                from ai_tools.tools.web.trace_explorer import clear_context_data
+
+                clear_context_data(eval_id)
+
         # 2b. Protect fast path — single gateway call, no agent loop.
         call_type = kwargs.get("call_type", "")
         if self._is_protect or call_type in ("protect", "protect_flash"):
@@ -1490,6 +1712,8 @@ class AgentEvaluator:
                     **e.diagnostics,
                 )
                 raise
+            finally:
+                clear_eval_context()
 
         # 3. Run the agent loop
         logger.info(
@@ -1500,6 +1724,10 @@ class AgentEvaluator:
             has_trace_data=_has_trace_data,
             has_context_data=self._has_context_data,
             image_url_count=len(image_urls) if image_urls else 0,
+        )
+
+        from agentic_eval.core_evals.run_prompt.litellm_models import (
+            MissingProviderKeyError,
         )
 
         try:
@@ -1515,11 +1743,20 @@ class AgentEvaluator:
                 url_to_key=_url_to_key,
                 tool_scaffolding=tool_scaffolding,
                 hosted_roots=_scaffold_roots if _hosted else None,
+                kept_media=_kept_media,
             )
             return self._build_result(
                 agent_result, int((time.time() - start_time) * 1000)
             )
         except (MediaNotAccessibleError, EvalConfigError):
+            raise
+        except MissingProviderKeyError as exc:
+            logger.warning(
+                "agent_eval_missing_provider_key",
+                provider=exc.provider,
+                model=self._effective_model or self._model,
+                eval_id=self._current_eval_id,
+            )
             raise
         except ManagedGatewayRequiredError:
             # Managed-only model on a deployment without the gateway: a clean
@@ -1550,14 +1787,20 @@ class AgentEvaluator:
             )
             raise
         except Exception as e:
-            err_msg = str(e).strip() or type(e).__name__
-            logger.exception(
+            from tfc.utils.safe_traceback import sanitized_exception_traceback
+
+            diagnostics = _extract_gateway_diagnostics(e)
+            logger.error(
                 "agent_evaluator_error",
-                error=err_msg,
                 error_type=type(e).__name__,
                 eval_id=self._current_eval_id,
                 model=self._model,
-                **_extract_gateway_diagnostics(e),
+                exception_traceback=sanitized_exception_traceback(e),
+                **{
+                    k: v
+                    for k, v in diagnostics.items()
+                    if k in {"upstream_status_code", "gateway_request_id"}
+                },
             )
             # Preserve the specific generic message raised from inner
             # paths (USER_FACING_EVAL_FAILED). Re-wrapping here would
@@ -1566,14 +1809,7 @@ class AgentEvaluator:
                 raise
             raise ValueError(USER_FACING_EVAL_FAILED) from e
         finally:
-            # Clean up any context data from the store. The legacy
-            # clear_trace_data wrapper routes to clear_context_data, which
-            # removes every root for this eval_id — covers both the
-            # legacy row-context path and the new auto-context roots.
-            if _has_trace_data or self._has_context_data:
-                from ai_tools.tools.web.trace_explorer import clear_trace_data
-
-                clear_trace_data(self._current_eval_id)
+            clear_eval_context()
 
     def _run_protect(
         self,
@@ -1622,6 +1858,7 @@ class AgentEvaluator:
             input_types,
             is_flash=is_flash,
             max_tokens=protect_max_tokens,
+            organization_id=self.organization_id,
         )
 
         logger.info(
@@ -1633,25 +1870,49 @@ class AgentEvaluator:
         )
 
         # Single LLM call using the resolved alias
-        from agentic_eval.core.llm.llm import LLM
+        from agentic_eval.core.llm.llm import (
+            LLM,
+            GatewayDeadlineExceeded,
+            GatewayTransportError,
+        )
 
+        # The budget starts before the client is built: resolving the
+        # gateway client can itself fetch a service token.
+        timeout_seconds = _protect_timeout_seconds()
+        deadline_monotonic = time.monotonic() + timeout_seconds
         llm = LLM(
             provider="protect" if not is_flash else "protect_flash",
             model_name=alias,
             temperature=0.0,
             max_tokens=protect_max_tokens,
         )
-        response = llm._try_gateway_completion(
-            {
-                "model": alias,
-                "messages": messages,
-                "temperature": 0.0,
-                "max_tokens": protect_max_tokens,
-                "stream": False,
-            }
-        )
+        try:
+            response = llm._try_gateway_completion(
+                {
+                    "model": alias,
+                    "messages": messages,
+                    "temperature": 0.0,
+                    "max_tokens": protect_max_tokens,
+                    "stream": False,
+                },
+                deadline_monotonic=deadline_monotonic,
+                raise_on_transport_failure=True,
+            )
+        except GatewayDeadlineExceeded as exc:
+            raise GradingError(
+                "upstream_timeout", timeout_seconds=timeout_seconds
+            ) from exc
+        except GatewayTransportError as exc:
+            # Only a transport outage (connection, timeout, gateway 5xx after
+            # the retries) is retryable upstream unavailability.
+            raise UpstreamUnavailableError(
+                "Protect evaluation failed: gateway unreachable "
+                "(connection, timeout or 5xx)."
+            ) from exc
 
         if response is None:
+            # No gateway client, a skipped gateway, or a 4xx/auth error: a
+            # configuration fault, kept on the server-error path.
             raise ValueError(
                 "Protect evaluation failed: gateway unavailable or returned no response."
             )
@@ -1763,14 +2024,11 @@ class AgentEvaluator:
         return None
 
     @staticmethod
-    def _jinja_render(template_str: str, context: dict, finalize=None) -> str:
-        """Render a Jinja2 template; preserve unknown ``{{key}}`` and fall back to str.replace on syntax errors."""
-        import jinja2
-        from jinja2.sandbox import SandboxedEnvironment
-
+    def _jinja_env(finalize: Any = None) -> SandboxedEnvironment:
+        """Build the sandboxed Jinja2 environment used for eval prompt rendering."""
         from agentic_eval.core_evals.fi_utils.utils import PreserveUndefined
 
-        env_kwargs: dict = {
+        env_kwargs: dict[str, Any] = {
             "variable_start_string": "{{",
             "variable_end_string": "}}",
             "undefined": PreserveUndefined,
@@ -1780,17 +2038,31 @@ class AgentEvaluator:
         # Sandboxed: templates are user-authored; a plain Environment lets
         # `{{ ''.__class__.__mro__[1].__subclasses__() }}` reach subprocess/os
         # (SSTI -> RCE).
-        env = SandboxedEnvironment(**env_kwargs)
+        return SandboxedEnvironment(**env_kwargs)
+
+    @staticmethod
+    def _jinja_render(
+        template_str: str,
+        context: dict,
+        finalize: Any = None,
+        bindings: dict[str, str] | None = None,
+        env: SandboxedEnvironment | None = None,
+    ) -> str:
+        """Render a Jinja2 template, preserving unknown ``{{key}}`` placeholders.
+
+        Falls back to literal placeholder substitution on syntax or sandbox
+        errors so mapped payloads still reach the model as plain text.
+        """
+        jinja_env = env if env is not None else AgentEvaluator._jinja_env(finalize)
+        render_ctx = (
+            render_variables(context, bindings, jinja_env) if bindings else context
+        )
         try:
-            return env.from_string(template_str).render(**context)
+            return jinja_env.from_string(template_str).render(**render_ctx)
         except (jinja2.TemplateSyntaxError, jinja2.exceptions.SecurityError):
-            # Sandbox rejection or parse failure: str.replace fallback so the
-            # payload reaches the LLM as literal text instead of crashing.
-            rendered = template_str
-            for key, value in context.items():
-                rendered = rendered.replace("{{" + key + "}}", str(value))
-                rendered = rendered.replace("{{ " + key + " }}", str(value))
-            return rendered
+            # Sandbox rejection or parse failure: literal substitution fallback
+            # so the payload reaches the LLM as literal text instead of crashing.
+            return replace_placeholders_literally(template_str, context, bindings)
 
     @staticmethod
     def render_eval_prompt(
@@ -1889,9 +2161,8 @@ class AgentEvaluator:
 
         # Bedrock first: explicit `bedrock/…` ids AND bare cross-region
         # inference-profile ids (`us.` / `eu.` / `apac.` / `global.` prefix,
-        # e.g. `us.anthropic.claude-…`). Bedrock authenticates with SigV4 and
-        # needs no API key — the one provider that works with zero user setup,
-        # so its ids must never fall through to None.
+        # e.g. `us.anthropic.claude-…`). Direct calls resolve saved workspace
+        # or organization AWS Bedrock credentials before inference.
         if name.startswith("bedrock/") or name.startswith(
             ("us.", "eu.", "apac.", "global.")
         ):
@@ -1904,6 +2175,143 @@ class AgentEvaluator:
         if base.startswith(("gpt", "o1", "o3", "o4", "chatgpt")):
             return "openai"
         return None
+
+    def _resolve_direct_provider_client_kwargs(
+        self, provider: str, model: str
+    ) -> tuple[str, dict[str, Any]]:
+        """Resolve saved workspace/org provider credentials for direct evals.
+
+        Workspace credentials take precedence over organization-level fallback
+        via ``LiteLLMModelManager.get_provider_api_key``. Never uses process
+        environment keys or ambient AWS identities; raises
+        ``MissingProviderKeyError`` or ``InvalidProviderKeyError`` before
+        constructing the LLM client when no usable credential is saved.
+        """
+        from agentic_eval.core_evals.run_prompt.litellm_models import (
+            InvalidProviderKeyError,
+            LiteLLMModelManager,
+            MissingProviderKeyError,
+        )
+        from model_hub.utils.custom_model_credentials import (
+            API_KEY_REQUIRED,
+            AWS_CREDENTIALS_REQUIRED,
+            VERTEX_CREDENTIALS_REQUIRED,
+            has_aws_credentials,
+            is_filled_secret,
+            normalize_saved_key_config,
+            service_account_info,
+            vertex_location,
+        )
+
+        if not self.organization_id:
+            raise MissingProviderKeyError(provider)
+
+        manager = LiteLLMModelManager(model)
+        lookup_provider = provider
+        if provider == "vertex_ai":
+            try:
+                raw_creds = manager.get_provider_api_key(
+                    self.organization_id, "vertex_ai", self.workspace_id
+                )
+            except MissingProviderKeyError as exc:
+                is_explicit_vertex = model.lower().startswith("vertex_ai/")
+                if isinstance(exc, InvalidProviderKeyError) or is_explicit_vertex:
+                    raise
+                try:
+                    raw_creds = manager.get_provider_api_key(
+                        self.organization_id, "gemini", self.workspace_id
+                    )
+                    lookup_provider = "gemini"
+                except MissingProviderKeyError as gemini_exc:
+                    if isinstance(gemini_exc, InvalidProviderKeyError):
+                        raise
+                    raise exc from None
+        else:
+            raw_creds = manager.get_provider_api_key(
+                self.organization_id, provider, self.workspace_id
+            )
+
+        creds = normalize_saved_key_config(raw_creds)
+        native_model = model
+        for prefix in ("openai/", "anthropic/", "bedrock/", "vertex_ai/", "gemini/"):
+            if native_model.lower().startswith(prefix):
+                native_model = native_model[len(prefix) :]
+                break
+
+        if provider == "bedrock":
+            if not isinstance(creds, dict) or not has_aws_credentials(creds):
+                raise InvalidProviderKeyError("bedrock", AWS_CREDENTIALS_REQUIRED)
+            return native_model, {
+                "bedrock_region": str(creds["aws_region_name"]).strip(),
+                "aws_access_key_id": str(creds["aws_access_key_id"]).strip(),
+                "aws_secret_access_key": str(creds["aws_secret_access_key"]).strip(),
+                "aws_session_token": (
+                    str(creds["aws_session_token"]).strip()
+                    if is_filled_secret(creds.get("aws_session_token"))
+                    else None
+                ),
+                "require_explicit_credentials": True,
+            }
+
+        if provider == "vertex_ai":
+            if lookup_provider == "gemini":
+                if isinstance(creds, str):
+                    api_key = creds.strip()
+                elif isinstance(creds, dict):
+                    api_key = str(creds.get("api_key") or "").strip()
+                else:
+                    api_key = ""
+                if not api_key:
+                    raise InvalidProviderKeyError("gemini", API_KEY_REQUIRED)
+                gemini_url = "https://generativelanguage.googleapis.com/v1beta/openai"
+                return native_model, {
+                    "api_key": api_key,
+                    "api_url": gemini_url,
+                    "require_explicit_credentials": True,
+                }
+            sa_info = service_account_info(creds)
+            if sa_info is None:
+                raise InvalidProviderKeyError("vertex_ai", VERTEX_CREDENTIALS_REQUIRED)
+            loc = vertex_location(creds)
+            loc_str = str(loc).strip() if loc else "us-central1"
+            from ee.falcon_ai.llm_client import _vertex_openai_base_url
+
+            try:
+                vertex_url = _vertex_openai_base_url(
+                    str(sa_info["project_id"]), loc_str
+                )
+            except ValueError:
+                raise InvalidProviderKeyError(
+                    "vertex_ai", VERTEX_CREDENTIALS_REQUIRED
+                ) from None
+            vertex_model = (
+                native_model if "/" in native_model else f"google/{native_model}"
+            )
+            return vertex_model, {
+                "api_url": vertex_url,
+                "vertex_credentials": sa_info,
+                "vertex_location": loc_str,
+                "require_explicit_credentials": True,
+            }
+
+        default_url = (
+            "https://api.anthropic.com"
+            if provider == "anthropic"
+            else "https://api.openai.com"
+        )
+        if isinstance(creds, str):
+            api_key = creds.strip()
+        elif isinstance(creds, dict):
+            api_key = str(creds.get("api_key") or "").strip()
+        else:
+            api_key = ""
+        if not api_key:
+            raise InvalidProviderKeyError(provider, API_KEY_REQUIRED)
+        return native_model, {
+            "api_key": api_key,
+            "api_url": default_url,
+            "require_explicit_credentials": True,
+        }
 
     def _resolve_multimodal_override(self, media_type: str) -> dict:
         """Resolve the LLM override for audio/PDF inputs.
@@ -2052,24 +2460,32 @@ class AgentEvaluator:
         else:
             data_section = ""
 
-        # Pre-process: handle variable names with spaces (Jinja2 doesn't allow them)
-        prompt_to_render = self.rule_prompt
+        # Pre-process: variable names with spaces are not valid Jinja
+        # identifiers. Bind their values as render variables so mapped data
+        # is never compiled as template text.
+        jinja_env = AgentEvaluator._jinja_env(finalize=_finalize)
+        source_prompt = self.rule_prompt or ""
         safe_context = dict(template_context)
-        raw_vars = re.findall(r"\{\{\s*([^{}]+?)\s*\}\}", prompt_to_render)
-        for var_name in raw_vars:
+        unreadable = False
+        try:
+            prompt_to_render, bound_values = bind_spaced_placeholders(
+                source_prompt, safe_context, kwargs, env=jinja_env
+            )
+        except SpacedPlaceholderUnclassifiableError as exc:
+            unreadable = True
+            logger.warning("agent_eval_template_fallback", reason=exc.reason)
+            prompt_to_render, bound_values = bind_spaced_placeholders_as_text(
+                source_prompt, safe_context, kwargs
+            )
+        except SpacedPlaceholderPositionError as exc:
+            raise ValueError(
+                "A variable whose name contains spaces can only be used on its "
+                "own, as {{Variable Name}}."
+            ) from exc
+
+        for var_name in PLACEHOLDER_PATTERN.findall(prompt_to_render):
             stripped = var_name.strip()
-            if " " in stripped:
-                if stripped in safe_context:
-                    replacement = str(safe_context.pop(stripped))
-                else:
-                    replacement = str(kwargs.get(stripped, "{{" + stripped + "}}"))
-                prompt_to_render = prompt_to_render.replace(
-                    "{{" + var_name + "}}", replacement
-                )
-                prompt_to_render = prompt_to_render.replace(
-                    "{{ " + stripped + " }}", replacement
-                )
-            elif "." in stripped and stripped in safe_context:
+            if " " not in stripped and "." in stripped and stripped in safe_context:
                 # Jinja parses dots as nested access; numeric segments become
                 # list indices. Skip auto-context roots (bound separately).
                 root = stripped.split(".")[0]
@@ -2130,8 +2546,9 @@ class AgentEvaluator:
             safe_context[root] = data
             self._rendered_auto_roots.add(root)
 
-            # For bare `{{root}}`, substitute a size-aware string BEFORE
-            # Jinja runs, so rendering doesn't produce a Python repr.
+            # For bare `{{root}}`, bind a size-aware string as render data so
+            # rendering doesn't produce a Python repr and dataset/trace text
+            # is never compiled as Jinja template syntax.
             if bare_pattern_by_root[root].search(prompt_to_render):
                 try:
                     as_json = _json.dumps(data, default=str, ensure_ascii=False)
@@ -2150,8 +2567,12 @@ class AgentEvaluator:
                         f"'Eval Context Available For Exploration' section "
                         f"below.]"
                     )
-                prompt_to_render = bare_pattern_by_root[root].sub(
-                    lambda _m, r=replacement: r, prompt_to_render
+                prompt_to_render = _bind_bare_auto_root(
+                    prompt_to_render,
+                    bare_pattern_by_root[root],
+                    replacement,
+                    {str(k) for k in safe_context} | {str(k) for k in kwargs},
+                    bound_values,
                 )
 
         # In Jinja mode, parse JSON strings in safe_context to native objects
@@ -2171,9 +2592,18 @@ class AgentEvaluator:
                         except (ValueError, _json.JSONDecodeError):
                             pass
 
-        rendered = AgentEvaluator._jinja_render(
-            prompt_to_render, safe_context, finalize=_finalize
-        )
+        if unreadable:
+            rendered = replace_placeholders_literally(
+                prompt_to_render, safe_context, bound_values
+            )
+        else:
+            rendered = AgentEvaluator._jinja_render(
+                prompt_to_render,
+                safe_context,
+                finalize=_finalize,
+                bindings=bound_values,
+                env=jinja_env,
+            )
 
         # Append the data section with XML-tagged values
         rendered += data_section
@@ -2201,6 +2631,7 @@ class AgentEvaluator:
         url_to_key: dict | None = None,
         tool_scaffolding: str = "",
         hosted_roots: set[str] | None = None,
+        kept_media: dict | None = None,
     ) -> dict:
         """
         Run Falcon AI AgentLoop synchronously for evaluation.
@@ -2244,16 +2675,22 @@ class AgentEvaluator:
             _default = agent.llm_client
             _provider = None if _default.use_managed_gateway else _default.provider
             _model = _default.model
+            _client_kwargs: dict[str, Any] = {}
             if _default.use_managed_gateway and not self._managed_ai_available():
                 # Self-hosted without cloud/license can't reach the managed
                 # gateway (activation would fail). Route the eval's own
-                # model through its native provider with the user's keys.
+                # model through its native provider with the org/workspace's
+                # saved provider credentials.
                 derived = self._provider_for_user_model(
                     self._effective_model or self._model
                 )
                 if derived is not None:
+                    raw_model = str(self._effective_model or self._model or "")
                     _provider = derived
-                    _model = self._effective_model or self._model
+                    resolved = self._resolve_direct_provider_client_kwargs(
+                        derived, raw_model
+                    )
+                    _model, _client_kwargs = resolved
                     logger.info(
                         "agent_eval_managed_unavailable_direct_provider",
                         provider=_provider,
@@ -2265,6 +2702,7 @@ class AgentEvaluator:
                 model=_model,
                 max_tokens=_default.max_tokens,
                 temperature=_default.temperature,
+                **_client_kwargs,
             )
             # Preserve any response_format set externally before this point
             agent.llm_client.response_format = getattr(
@@ -2314,12 +2752,10 @@ class AgentEvaluator:
             kb_ids = _coerce_kb_ids(self.knowledge_bases)
             if self.knowledge_base_id and self.knowledge_base_id not in kb_ids:
                 kb_ids.append(self.knowledge_base_id)
-            if kb_ids:
-                kb_tool = tool_registry.get("search_knowledge_base")
-                if kb_tool:
-                    eval_tools.append(kb_tool)
-            # Stash the list on the evaluator so the system prompt knows about it.
-            self._effective_kb_ids = kb_ids
+            bound_kb_tool, effective_kb_ids = self._build_bound_kb_tool(kb_ids)
+            if bound_kb_tool is not None:
+                eval_tools.append(bound_kb_tool)
+            self._effective_kb_ids = effective_kb_ids
         else:
             self._effective_kb_ids = []
 
@@ -2383,7 +2819,12 @@ class AgentEvaluator:
             []
             if self.read_inputs_as_text
             else _build_openai_media_blocks(
-                image_urls, url_media_types, url_to_key, strict_audio=True
+                image_urls,
+                url_media_types,
+                url_to_key,
+                strict_audio=True,
+                kept_media=kept_media,
+                organization_id=self.organization_id,
             )
         )
         # Kept separate from file_images so GT lands before the case prompt.
@@ -2628,16 +3069,21 @@ class AgentEvaluator:
                 # Keep the configured response schema on the recovery call.
                 # It is the last attempt even if its transport fails.
                 final_text = ""
-                async for chunk in agent.llm_client.stream_completion(
-                    clean_messages, tools=None
-                ):
-                    usage = chunk.get("usage") or {}
-                    agent.total_input_tokens += usage.get("prompt_tokens", 0)
-                    agent.total_output_tokens += usage.get("completion_tokens", 0)
-                    for choice in chunk.get("choices", []) or []:
-                        final_text += (choice.get("delta") or {}).get("content") or ""
-                        if choice.get("finish_reason"):
-                            agent_result["finish_reason"] = choice["finish_reason"]
+                # Close the stream in this task, not later from the loop's
+                # async-generator finalizer, so a cancelled call's tracing
+                # context is detached in the context that attached it.
+                async with aclosing(
+                    agent.llm_client.stream_completion(clean_messages, tools=None)
+                ) as stream:
+                    async for chunk in stream:
+                        usage = chunk.get("usage") or {}
+                        agent.total_input_tokens += usage.get("prompt_tokens", 0)
+                        agent.total_output_tokens += usage.get("completion_tokens", 0)
+                        for choice in chunk.get("choices", []) or []:
+                            delta = choice.get("delta") or {}
+                            final_text += delta.get("content") or ""
+                            if choice.get("finish_reason"):
+                                agent_result["finish_reason"] = choice["finish_reason"]
                 agent_result["content"] = final_text
                 agent_result["input_tokens"] = agent.total_input_tokens
                 agent_result["output_tokens"] = agent.total_output_tokens
@@ -2788,40 +3234,161 @@ class AgentEvaluator:
 
         return result
 
-    def _build_tool_context(self):
-        """Build a ToolContext from stored org/workspace IDs."""
+    @staticmethod
+    def build_kb_binding(caller, kb_ids: list[str]) -> dict | None:
+        """Create a trusted KB binding at selection/enqueue time for ``caller``."""
+        from ai_tools.tools.web.kb_search import kb_visible_to_context
+        from tfc.utils.base_viewset import workspace_read_allowed
+
+        if caller is None:
+            return None
+        user = getattr(caller, "user", None)
+        org = getattr(caller, "organization", None)
+        workspace = getattr(caller, "workspace", None)
+        if user is None or org is None:
+            return None
+        if getattr(user, "is_authenticated", False) is not True:
+            return None
+        can_access_org = getattr(user, "can_access_organization", None)
+        if not callable(can_access_org) or not can_access_org(org):
+            return None
+        if workspace is not None:
+            can_access_ws = getattr(user, "can_access_workspace", None)
+            if not callable(can_access_ws) or not can_access_ws(workspace):
+                return None
+        if not workspace_read_allowed(caller, org):
+            return None
+        approved = [
+            str(kb_id)
+            for kb_id in _coerce_kb_ids(kb_ids)
+            if kb_visible_to_context(str(kb_id), caller)
+        ]
+        if not approved:
+            return None
+        return {
+            "actor_id": str(user.id),
+            "organization_id": str(org.id),
+            "workspace_id": str(workspace.id) if workspace is not None else None,
+            "approved_kb_ids": approved,
+        }
+
+    def _resolve_bound_kb_context(self, binding: dict):
+        """Re-validate a trusted KB binding against live actor, org, and workspace."""
         from accounts.models import User
         from accounts.models.organization import Organization
+        from accounts.models.workspace import Workspace
+        from ai_tools.base import ToolContext
+        from tfc.utils.base_viewset import workspace_read_allowed
+
+        actor_id = binding.get("actor_id")
+        org_id = binding.get("organization_id")
+        ws_id = binding.get("workspace_id")
+        if not actor_id or not org_id:
+            return None
+        if self.organization_id and str(self.organization_id) != str(org_id):
+            return None
+        try:
+            org = Organization.objects.get(id=org_id)
+        except (Organization.DoesNotExist, ValueError, TypeError):
+            return None
+        actor = User.objects.filter(id=actor_id, is_active=True).first()
+        if actor is None or not actor.can_access_organization(org):
+            return None
+        workspace = None
+        if ws_id is not None:
+            workspace = Workspace.no_workspace_objects.filter(
+                id=ws_id, organization=org, is_active=True
+            ).first()
+            if workspace is None or not actor.can_access_workspace(workspace):
+                return None
+        ctx = ToolContext(user=actor, organization=org, workspace=workspace)
+        if not workspace_read_allowed(ctx, org):
+            return None
+        return ctx
+
+    def _build_bound_kb_tool(self, requested_kb_ids: list[str]):
+        """Build a restricted KB tool bound to re-validated approved KB IDs."""
+        from ai_tools.base import BaseTool, ToolResult
+        from ai_tools.registry import registry as tool_registry
+        from ai_tools.tools.web.kb_search import KBSearchInput, kb_visible_to_context
+
+        if not requested_kb_ids or not isinstance(self.kb_binding, dict):
+            return None, []
+        approved_raw = self.kb_binding.get("approved_kb_ids") or []
+        approved_set = {str(kid) for kid in approved_raw if kid}
+        effective_ids = [kid for kid in requested_kb_ids if kid in approved_set]
+        if not effective_ids:
+            return None, []
+        bound_ctx = self._resolve_bound_kb_context(self.kb_binding)
+        if bound_ctx is None:
+            return None, []
+        visible_ids = [
+            kid for kid in effective_ids if kb_visible_to_context(kid, bound_ctx)
+        ]
+        if not visible_ids:
+            return None, []
+        base_kb_tool = tool_registry.get("search_knowledge_base")
+        if base_kb_tool is None:
+            return None, []
+        delegate_kb_tool: BaseTool = base_kb_tool
+        allowed_ids = frozenset(visible_ids)
+        evaluator_ref = self
+        binding_snapshot = dict(self.kb_binding)
+
+        class _BoundKBSearchTool(BaseTool):
+            name = "search_knowledge_base"
+            description = getattr(
+                delegate_kb_tool, "description", "Search an authorized knowledge base."
+            )
+            category = getattr(delegate_kb_tool, "category", "web")
+            input_model = KBSearchInput
+
+            def execute(self, params, context) -> ToolResult:
+                kb_id = str(getattr(params, "kb_id", ""))
+                if kb_id not in allowed_ids:
+                    return ToolResult.permission_denied(
+                        f"Knowledge base '{kb_id}' is not authorized for this evaluation."
+                    )
+                live_ctx = evaluator_ref._resolve_bound_kb_context(binding_snapshot)
+                if live_ctx is None or not kb_visible_to_context(kb_id, live_ctx):
+                    return ToolResult.permission_denied(
+                        f"Knowledge base '{kb_id}' is not accessible."
+                    )
+                return delegate_kb_tool.execute(params, live_ctx)
+
+        return _BoundKBSearchTool(), visible_ids
+
+    def _build_tool_context(self):
+        """Build a fail-closed ToolContext from stored org/workspace/user IDs."""
+        from accounts.models import User
+        from accounts.models.organization import Organization
+        from accounts.models.workspace import Workspace
         from ai_tools.base import ToolContext
 
-        org = None
-        workspace = None
+        if not self.organization_id:
+            return ToolContext(user=None, organization=None, workspace=None)
+
+        try:
+            org = Organization.objects.get(id=self.organization_id)
+        except (Organization.DoesNotExist, ValueError, TypeError):
+            return ToolContext(user=None, organization=None, workspace=None)
+
         user = None
-
-        if self.organization_id:
-            try:
-                org = Organization.objects.get(id=self.organization_id)
-            except Organization.DoesNotExist:
-                pass
-
-        if self.workspace_id and org:
-            try:
-                from accounts.models.workspace import Workspace
-
-                workspace = Workspace.objects.get(
-                    id=self.workspace_id, organization=org
-                )
-            except Exception:
-                pass
-
         if self.user_id:
-            try:
-                user = User.objects.get(id=self.user_id)
-            except User.DoesNotExist:
-                pass
-        elif org:
-            # Fallback to first user in org
-            user = User.objects.filter(organization=org).first()
+            candidate = User.objects.filter(id=self.user_id, is_active=True).first()
+            if candidate is None or not candidate.can_access_organization(org):
+                return ToolContext(user=None, organization=None, workspace=None)
+            user = candidate
+
+        workspace = None
+        if self.workspace_id:
+            if user is None:
+                return ToolContext(user=None, organization=None, workspace=None)
+            workspace = Workspace.no_workspace_objects.filter(
+                id=self.workspace_id, organization=org, is_active=True
+            ).first()
+            if workspace is None or not user.can_access_workspace(workspace):
+                return ToolContext(user=None, organization=None, workspace=None)
 
         return ToolContext(user=user, organization=org, workspace=workspace)
 
@@ -2851,14 +3418,21 @@ class AgentEvaluator:
             except (ValueError, TypeError):
                 raise GradingError("invalid_output") from None
             result_value = clamp_unit_score(result_value)
-        elif self._output_type == "Pass/Fail":
-            if str(result_value).lower() not in ("pass", "fail"):
-                raise GradingError("invalid_output")
         elif self._output_type == "choices" and self._choices:
             if not is_valid_choices_result(
                 result_value, self._choices, multi_choice=self._multi_choice
             ):
                 raise GradingError("invalid_output")
+        elif self._output_type in ("Pass/Fail", "choices"):
+            # "choices" without any choices is prompted as Pass/Fail.
+            if str(result_value).lower() not in ("pass", "fail"):
+                raise GradingError("invalid_output")
+        elif self._output_type == "reason":
+            # A reason-only eval records the explanation and has no verdict.
+            pass
+        else:
+            # An unrecognised type must not pass unvalidated.
+            raise GradingError("invalid_output")
 
         # Build metadata
         tool_calls = agent_result.get("tool_calls", [])
@@ -2892,15 +3466,7 @@ class AgentEvaluator:
         )
 
         # Determine failure based on output type
-        if self._output_type == "Pass/Fail":
-            failure = str(result_value).lower() in ("fail", "failed", "false", "0")
-        elif self._output_type in ("score", "numeric"):
-            try:
-                score = float(result_value)
-                failure = score < self._pass_threshold
-            except (ValueError, TypeError):
-                failure = True
-        elif self._output_type == "choices" and self._choices:
+        if self._output_type == "choices" and self._choices:
             failure = compute_choices_failure(
                 result_value,
                 self._choices,
@@ -2908,8 +3474,18 @@ class AgentEvaluator:
                 self._pass_threshold,
                 multi_choice=self._multi_choice,
             )
-        else:
+        elif self._output_type in ("Pass/Fail", "choices"):
+            failure = str(result_value).lower() in ("fail", "failed", "false", "0")
+        elif self._output_type in ("score", "numeric"):
+            try:
+                score = float(result_value)
+                failure = score < self._pass_threshold
+            except (ValueError, TypeError):
+                failure = True
+        elif self._output_type == "reason":
             failure = False
+        else:
+            raise GradingError("invalid_output")
 
         # reverse_output flips the final failure bit. Used by evals where the
         # LLM is instructed to return "Pass" when the undesirable condition
