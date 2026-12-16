@@ -571,4 +571,19 @@ describe("Run from code", () => {
     expect(snippet).not.toContain("/tools/call");
     expect(snippet).not.toContain("/finish");
   });
+
+  it("never describes CLI run costs at list rates or with a monthly free tier", () => {
+    for (const maxCredits of [null, 500]) {
+      const text = cliSteps({
+        envId: "env-1",
+        trials: 2,
+        epochs: false,
+        maxCredits,
+      })
+        .map((step) => `${step.title} ${step.body} ${step.hint ?? ""}`)
+        .join("\n");
+      expect(text).not.toMatch(/list[- ]rates?/i);
+      expect(text).not.toMatch(/monthly free tier/i);
+    }
+  });
 });

@@ -144,7 +144,7 @@ export function cliSteps({
     },
     {
       title: "Preview and estimate cost",
-      body: "Prints what would run and the list-rate credit estimate from earlier runs of this environment. Nothing runs.",
+      body: "Prints what would run and the credit estimate at standard rates from earlier runs of this environment. Nothing runs.",
       cmd: `fagi sim run --env ${envId} --suite <suite-version-id> --trials ${trials} --dry-run`,
       hint: `Find a suite version ID with: fagi sim suites list --env ${envId}`,
     },
