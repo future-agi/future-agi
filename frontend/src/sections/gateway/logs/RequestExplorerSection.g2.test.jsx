@@ -95,7 +95,9 @@ beforeEach(() => {
   window.history.pushState({}, "", "/dashboard/gateway/logs");
 });
 
-const SEGMENT_NAMES = ["Quick filters", "Time range"];
+// The time range is one button and its menu (TimeRangeMenu), beside the
+// quick filters, not a second row of segments.
+const SEGMENT_NAMES = ["Quick filters"];
 
 // 1122 ruling: one-of-many list filters are a segmented control, not ~22px chips.
 describe("Logs filters are segmented controls (G2)", () => {

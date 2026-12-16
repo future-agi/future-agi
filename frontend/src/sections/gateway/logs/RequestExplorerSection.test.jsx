@@ -140,6 +140,12 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+// The time range is one button and its menu (TimeRangeMenu).
+function pickTimeRange(name) {
+  fireEvent.click(screen.getByRole("button", { name: /^Time range:/ }));
+  fireEvent.click(screen.getByRole("menuitemradio", { name }));
+}
+
 describe("Logs page frame", () => {
   it("shows the request volume above the table", () => {
     window.history.pushState({}, "", "/dashboard/gateway/logs");
@@ -168,7 +174,7 @@ describe("Logs page frame", () => {
     expect(table.props.filters.sort).toBe("started_at");
     expect(
       screen.getByText(
-        /^Model requests, and tool calls the gateway refused\. Times are in /,
+        /^Every model request through the gateway, and the tool calls it refused\. Times are in /,
       ),
     ).toBeInTheDocument();
   });
@@ -442,8 +448,7 @@ describe("Logs page frame", () => {
     window.history.pushState({}, "", "/dashboard/gateway/logs");
     render(<Page />);
     const toggle = screen.getByRole("switch", { name: /Auto-refresh/ });
-    const timeRange = screen.getByRole("group", { name: "Time range" });
-    await user.click(within(timeRange).getByText("Last 15 minutes"));
+    pickTimeRange("Last 15 minutes");
     expect(params().get("started_before")).toBeTruthy();
     expect(toggle).toBeChecked();
     await user.hover(toggle);
@@ -454,12 +459,20 @@ describe("Logs page frame", () => {
       "Reloads this time range every 10 seconds. The range has a fixed end, so newer requests do not appear.",
     );
     expect(tooltip).not.toHaveTextContent("Reloads the newest requests");
+    // The button names the window, and the menu checks it.
+    const button = screen.getByRole("button", {
+      name: "Time range: Last 15 minutes",
+    });
+    fireEvent.click(button);
     expect(
-      screen.getByRole("button", { name: "Last 15 minutes", pressed: true }),
+      screen.getByRole("menuitemradio", {
+        name: "Last 15 minutes",
+        checked: true,
+      }),
     ).toBeInTheDocument();
     for (const name of ["Last hour", "Last 24 hours", "Last 7 days"]) {
       expect(
-        screen.getByRole("button", { name, pressed: false }),
+        screen.getByRole("menuitemradio", { name, checked: false }),
       ).toBeInTheDocument();
     }
   });
@@ -1124,7 +1137,7 @@ describe("Incident investigation", () => {
       realResults();
       window.history.pushState({}, "", investigation);
       render(<Page />);
-      fireEvent.click(screen.getByRole("button", { name: label }));
+      pickTimeRange(label);
       const bounds = {
         started_after: new Date(now.getTime() - minutes * 60000).toISOString(),
         started_before: now.toISOString(),
@@ -1205,7 +1218,7 @@ describe("Incident investigation", () => {
       screen.getByPlaceholderText("Search model, provider, request id, error"),
       { target: { value: "timeout server" } },
     );
-    fireEvent.click(screen.getByRole("button", { name: "Last hour" }));
+    pickTimeRange("Last hour");
     const start = params().get("started_after");
     const end = params().get("started_before");
     await waitFor(() => expect(params().get("search")).toBe("timeout server"));
@@ -1215,18 +1228,16 @@ describe("Incident investigation", () => {
     expect(params().get("is_error")).toBe("true");
   });
 
-  it("names each time-range button by its window; no tooltip covers them", () => {
+  it("names each time window in the time-range menu; no tooltip covers them", () => {
     realResults();
     window.history.pushState({}, "", investigation);
     render(<Page />);
-    const group = screen.getByRole("group", { name: "Time range" });
-    const hint = "Applies a fixed time window ending now";
-    const buttons = (name) => within(group).queryAllByRole("button", { name });
-    expect(buttons(hint)).toHaveLength(0);
-    // The explanation sits on the label; no tooltip opens over the options.
+    fireEvent.click(screen.getByRole("button", { name: /^Time range:/ }));
     expect(screen.queryByRole("tooltip")).toBeNull();
     for (const { label } of REQUEST_TIME_WINDOWS) {
-      expect(buttons(label)).toHaveLength(1);
+      expect(
+        screen.getAllByRole("menuitemradio", { name: label }),
+      ).toHaveLength(1);
     }
   });
 
@@ -1234,7 +1245,7 @@ describe("Incident investigation", () => {
     realResults();
     window.history.pushState({}, "", investigation);
     render(<Page />);
-    fireEvent.click(screen.getByRole("button", { name: "Custom" }));
+    pickTimeRange("Custom range…");
     expect(window.location.search).toBe(
       new URL(investigation, window.location.origin).search,
     );

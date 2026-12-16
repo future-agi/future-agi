@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef } from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
+import Button from "@mui/material/Button";
 import Skeleton from "@mui/material/Skeleton";
 import Typography from "@mui/material/Typography";
 import { useTheme } from "@mui/material/styles";
@@ -74,7 +75,7 @@ export default function RequestVolumeStrip({ filters, now }) {
       ),
     [startedAfter, startedBefore, oldest.data, now],
   );
-  const { data, isLoading, isError, isFetching, dataUpdatedAt } =
+  const { data, isLoading, isError, isFetching, dataUpdatedAt, refetch } =
     useRequestVolume(
       filters,
       { start: range.start, end: range.end, granularity: range.granularity },
@@ -167,6 +168,8 @@ export default function RequestVolumeStrip({ filters, now }) {
     [theme, okColor, errorColor, refusedColor, hasRefused, buckets, day, utc],
   );
 
+  // The legend names the chart's bars: shown only with the chart.
+  let chartShown = false;
   let body;
   if (none) {
     body = (
@@ -177,10 +180,28 @@ export default function RequestVolumeStrip({ filters, now }) {
   } else if ((waiting || isLoading) && !displayed) {
     body = <Skeleton variant="rounded" height={CHART_HEIGHT} />;
   } else if ((isError || oldest.isError) && !displayed) {
+    // One line with its way out, in place of a chart that is not there.
     body = (
-      <Typography typography="s2" color="text.secondary">
-        Request volume could not be loaded.
-      </Typography>
+      <Box
+        role="alert"
+        sx={{ display: "flex", alignItems: "center", gap: 1 }}
+      >
+        <Typography typography="s2" color="warning.dark">
+          Request volume could not be loaded.
+        </Typography>
+        <Button
+          size="small"
+          color="inherit"
+          disabled={isFetching}
+          onClick={() => {
+            if (oldest.isError) oldest.refetch?.();
+            refetch?.();
+          }}
+          sx={{ minHeight: 24, py: 0, typography: "s2" }}
+        >
+          Try again
+        </Button>
+      </Box>
     );
   } else if (volume.requests === 0) {
     body = (
@@ -189,6 +210,7 @@ export default function RequestVolumeStrip({ filters, now }) {
       </Typography>
     );
   } else {
+    chartShown = true;
     body = (
       <Box
         role="img"
@@ -246,15 +268,17 @@ export default function RequestVolumeStrip({ filters, now }) {
             </Typography>
           )}
         </Typography>
-        <Box
-          component="ul"
-          aria-label="Legend"
-          sx={{ display: "flex", gap: 1.5, m: 0, p: 0, listStyle: "none" }}
-        >
-          <LegendItem color={okColor} label="OK" />
-          <LegendItem color={errorColor} label="Errors" />
-          {hasRefused && <LegendItem color={refusedColor} label="Refused" />}
-        </Box>
+        {chartShown && (
+          <Box
+            component="ul"
+            aria-label="Legend"
+            sx={{ display: "flex", gap: 1.5, m: 0, p: 0, listStyle: "none" }}
+          >
+            <LegendItem color={okColor} label="OK" />
+            <LegendItem color={errorColor} label="Errors" />
+            {hasRefused && <LegendItem color={refusedColor} label="Refused" />}
+          </Box>
+        )}
       </Box>
       {isFetching && (
         <Typography role="status" typography="s2" color="text.secondary">

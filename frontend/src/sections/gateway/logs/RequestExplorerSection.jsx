@@ -50,6 +50,7 @@ import RequestVolumeStrip from "./RequestVolumeStrip";
 import RequestDetailDrawer from "./RequestDetailDrawer";
 import FilterPanel from "./FilterPanel";
 import CustomRangeDialog from "./CustomRangeDialog";
+import TimeRangeMenu from "./TimeRangeMenu";
 import CopyReference from "./CopyReference";
 import useRequestColumns from "./columns/useRequestColumns";
 import ColumnsPickerPopover from "./columns/ColumnsPickerPopover";
@@ -78,7 +79,6 @@ import { isManagedMode } from "../utils/providerLabel";
 import { localZoneName } from "./logDates";
 import {
   MIN_LOG_SEARCH_LENGTH,
-  REQUEST_TIME_WINDOWS,
   activeTimeWindow,
   withTimeWindow,
 } from "./explorerFilters";
@@ -632,10 +632,6 @@ const RequestExplorerSection = () => {
 
   const quick = activeQuickFilter(listFilters);
   const timeWindow = activeTimeWindow(listFilters);
-  // A From or To that is not one of the Last … windows: Custom is the choice.
-  const customRange =
-    timeWindow == null &&
-    Boolean(listFilters.startedAfter || listFilters.startedBefore);
   const chips = useMemo(() => appliedFilterChips(listFilters), [listFilters]);
 
   const page = parseInt(listFilters.page, 10) || 1;
@@ -763,7 +759,8 @@ const RequestExplorerSection = () => {
       }}
       description={
         <>
-          Model requests, and tool calls the gateway refused.
+          Every model request through the gateway, and the tool calls it
+          refused.
           {toolCallsAvailable && (
             <>
               {" "}
@@ -815,13 +812,23 @@ const RequestExplorerSection = () => {
               label="Auto-refresh"
             />
           </Tooltip>
-          <Tooltip title="Refresh">
-            <IconButton size="small" aria-label="Refresh" onClick={refresh}>
-              <GatewayIcon name="refresh" size={16} />
-            </IconButton>
-          </Tooltip>
+          <Button
+            variant="outlined"
+            aria-label="Refresh"
+            startIcon={<GatewayIcon name="refresh" size={16} />}
+            onClick={refresh}
+          >
+            Refresh
+          </Button>
 
-          <Button onClick={copyView} sx={phone ? { minHeight: 44 } : undefined}>
+          {/* The header's actions share one shape: an outlined button with
+              its icon, as Export is. */}
+          <Button
+            variant="outlined"
+            startIcon={<GatewayIcon name="copy" size={16} />}
+            onClick={copyView}
+            sx={phone ? { minHeight: 44 } : undefined}
+          >
             Copy view link
           </Button>
 
@@ -923,50 +930,16 @@ const RequestExplorerSection = () => {
               handleQuick(QUICK_FILTERS.find((q) => q.key === key))
             }
           />
-          <Box
-            sx={{
-              display: phone ? "contents" : "flex",
-              alignItems: "center",
-              flexWrap: "wrap",
-              gap: 0.75,
-            }}
-          >
-            {!phone && (
-              <Typography
-                typography="s2"
-                color="text.secondary"
-                title="A fixed time window ending now"
-              >
-                Time range
-              </Typography>
-            )}
-            <Box component="span" sx={{ display: "inline-flex" }}>
-              <SegmentedFilter
-                aria-label="Time range"
-                value={timeWindow == null ? "" : String(timeWindow)}
-                options={REQUEST_TIME_WINDOWS.map(({ label, minutes }) => ({
-                  value: String(minutes),
-                  label,
-                }))}
-                onChange={(minutes) =>
-                  setFilters(withTimeWindow(filters, Number(minutes)))
-                }
-              />
-            </Box>
-            <Button
-              variant="outlined"
-              aria-pressed={customRange}
-              onClick={() => setCustomRangeOpen(true)}
-              sx={{
-                ...TOOLBAR_BUTTON_SX,
-                borderColor: "border.default",
-                color: customRange ? "primary.main" : "text.primary",
-                bgcolor: customRange ? "action.selected" : "transparent",
-              }}
-            >
-              Custom
-            </Button>
-          </Box>
+          <TimeRangeMenu
+            timeWindow={timeWindow ?? undefined}
+            startedAfter={listFilters.startedAfter}
+            startedBefore={listFilters.startedBefore}
+            onWindow={(minutes) =>
+              setFilters(withTimeWindow(filters, minutes))
+            }
+            onCustom={() => setCustomRangeOpen(true)}
+            sx={TOOLBAR_BUTTON_SX}
+          />
         </Box>
       </GatewayFilterBar>
       <Typography

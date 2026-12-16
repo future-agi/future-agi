@@ -129,6 +129,9 @@ export default function GatewayGrid({
     () =>
       baseTheme.withParams({
         ...AG_THEME_OVERRIDES.noHeaderBorder,
+        // No column borders in the design system's table, a pinned
+        // column's edge included.
+        pinnedColumnBorder: false,
         rowHeight,
         headerHeight,
       }),
