@@ -50,7 +50,7 @@ class TestAgentccProviderCredentialModelDiscovery:
         )
         safe_session.get.assert_called_once_with(
             "https://models.example.com/v1beta/models",
-            params={"key": "custom-api-key"},
+            headers={"x-goog-api-key": "custom-api-key"},
             timeout=(3.05, 15),
         )
 
@@ -89,7 +89,7 @@ class TestAgentccProviderCredentialModelDiscovery:
 
         safe_session.get.assert_called_once_with(
             expected,
-            params={"key": "custom-api-key"},
+            headers={"x-goog-api-key": "custom-api-key"},
             timeout=(3.05, 15),
         )
 
@@ -109,7 +109,7 @@ class TestAgentccProviderCredentialModelDiscovery:
 
         mock_get.assert_called_once_with(
             "https://generativelanguage.googleapis.com/v1beta/models",
-            params={"key": "google-api-key"},
+            headers={"x-goog-api-key": "google-api-key"},
             timeout=(3.05, 15),
         )
 
@@ -133,7 +133,7 @@ class TestAgentccProviderCredentialModelDiscovery:
 
         safe_session.get.assert_called_once_with(
             "https://generativelanguage.googleapis.com/v1beta/models",
-            params={"key": "google-api-key"},
+            headers={"x-goog-api-key": "google-api-key"},
             timeout=(3.05, 15),
         )
 
@@ -163,6 +163,6 @@ class TestAgentccProviderCredentialModelDiscovery:
         assert models == ["gemini-2.5-flash"]
         safe_session.get.assert_called_once_with(
             "https://generativelanguage.googleapis.com/v1beta/models",
-            params={"key": "google-api-key"},
+            headers={"x-goog-api-key": "google-api-key"},
             timeout=(3.05, 15),
         )

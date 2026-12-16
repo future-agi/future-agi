@@ -1034,7 +1034,7 @@ def sdk_protect_post(monkeypatch, protect_engine):
     monkeypatch.setattr(eval_views, "get_mixpanel_properties", Mock(return_value={}))
     monkeypatch.setattr(eval_views, "track_mixpanel_event_in_background", Mock())
 
-    def post(content, *, protect_flash=False, unavailable=False):
+    def post(content, *, protect_flash=False, unavailable=False, timed_out=False):
         call_type = "protect_flash" if protect_flash else "protect"
         request = SimpleNamespace(
             method="POST",
@@ -1062,6 +1062,12 @@ def sdk_protect_post(monkeypatch, protect_engine):
             completion.return_value = (
                 None if unavailable else _protect_response(content)
             )
+            if timed_out:
+                from agentic_eval.core.llm.llm import GatewayDeadlineExceeded
+
+                completion.side_effect = GatewayDeadlineExceeded(
+                    "gateway completion deadline exceeded"
+                )
             response = eval_views.StandaloneEvalView().post(request)
         completion.assert_called_once()
         payload = completion.call_args.args[0]
@@ -1263,7 +1269,13 @@ def _sdk_v1_post(monkeypatch, template, completion_value, *, protect_flash):
             "protect_flash": protect_flash,
         },
     )
-    with patch("agentic_eval.core.llm.llm.LLM") as llm:
+    with (
+        patch(
+            "tfc.middleware.workspace_context.get_current_organization",
+            return_value=request.user.organization,
+        ),
+        patch("agentic_eval.core.llm.llm.LLM") as llm,
+    ):
         completion = llm.return_value._try_gateway_completion
         completion.return_value = completion_value
         response = eval_views.StandaloneEvalView().post(request)
@@ -1530,3 +1542,12 @@ def test_protect_runtime_verdict_never_returns_an_empty_output(
     assert response.get("reason") == reason
     if isinstance(expected, str):
         assert response["output"] == "Pass/Fail"
+
+
+@pytest.mark.parametrize("protect_flash", [False, True])
+def test_protect_sdk_runtime_deadline_exceeded_still_errors(
+    sdk_protect_post, protect_flash
+):
+    """A Protect timeout stays an error, so fail_open admission still applies."""
+    response = sdk_protect_post(None, protect_flash=protect_flash, timed_out=True)
+    assert response.status_code == 500
