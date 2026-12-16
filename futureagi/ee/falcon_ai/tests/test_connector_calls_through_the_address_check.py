@@ -425,6 +425,9 @@ def callback(record, state):
     request = APIRequestFactory().get(
         "/callback/", {"code": "test-code", "state": state}
     )
+    request.COOKIES[views_connectors.oauth_browser_cookie_name()] = (
+        views_connectors.bind_oauth_browser(record.pk, state)
+    )
     view = views_connectors.MCPConnectorOAuthCallbackView.as_view()
     return view(request, connector_id=record.pk)
 
