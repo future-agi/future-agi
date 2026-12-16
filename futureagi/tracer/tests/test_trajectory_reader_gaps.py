@@ -240,7 +240,8 @@ def test_observe_lists_and_export_answer_503_for_trajectory_errors(error, retry_
     view = TraceView()
     view.request = voice_request
     with (
-        patch("tracer.views.trace._project_queryset_for_request"),
+        # The voice list reads the project in the request's own scope.
+        patch("tracer.views.trace.request_project_queryset"),
         patch("tracer.views.trace.V2AnalyticsQueryService"),
         patch.object(
             TraceView, "_list_voice_calls_clickhouse", side_effect=error
