@@ -1923,6 +1923,7 @@ def test_a_fresh_install_generates_every_secret_and_a_rerun_keeps_them(
     fernet_key = first["INTEGRATION_ENCRYPTION_KEY"]
     assert len(base64.urlsafe_b64decode(fernet_key)) == 32
     assert re.fullmatch(r"[0-9a-f]{64}", first["AGENTCC_WEBHOOK_SECRET"])
+    assert re.fullmatch(r"[0-9a-f]{64}", first["FI_COLLECTOR_ADMIN_TOKEN"])
     assert "Generated SECRET_KEY" in stdout
 
     code, stdout, stderr = _run_installer(script, environment, "--no-up")
@@ -1970,6 +1971,7 @@ def test_an_existing_install_keeps_its_secrets_and_fills_only_stateless_keys(
     assert len(base64.urlsafe_b64decode(values["INTEGRATION_ENCRYPTION_KEY"])) == 32
     # Without it the app refuses the gateway's request logs.
     assert re.fullmatch(r"[0-9a-f]{64}", values["AGENTCC_WEBHOOK_SECRET"])
+    assert re.fullmatch(r"[0-9a-f]{64}", values["FI_COLLECTOR_ADMIN_TOKEN"])
 
 
 CLICKHOUSE_BEFORE_CH_PASSWORD = (
@@ -2308,7 +2310,7 @@ def test_power_shell_installer_compares_the_clickhouse_password_the_same_way(
                 "FI_COLLECTOR_ADMIN_PORT",
                 "PEERDB_PORT",
             },
-            {"PEERDB_UI_PORT"},
+            {"PEERDB_UI_PORT", "TEMPORAL_PORT"},
         ),
     ],
 )
@@ -2336,7 +2338,8 @@ def _published_ports(compose: Path, profile: str) -> set[str]:
             continue
         for mapping in service.get("ports", []):
             found = re.fullmatch(
-                r"(?:127\.0\.0\.1:)?\$\{([A-Z_]+):-(\d+)\}:\d+", mapping
+                r"(?:(?:127\.0\.0\.1|\$\{[A-Z_]+:-127\.0\.0\.1\}):)?\$\{([A-Z_]+):-(\d+)\}:\d+",
+                mapping,
             )
             assert found, (
                 f"{compose.name}: a port the installers cannot check: {mapping}"
@@ -2401,6 +2404,24 @@ def test_the_installers_check_every_port_the_compose_file_publishes(
     )
     assert powershell.returncode == 0, powershell.stderr
     assert set(powershell.stdout.split()) == expected
+
+
+def test_installer_preserves_custom_ui_and_gateway_bind_settings(
+    tmp_path: Path,
+) -> None:
+    script, environment, _ = _installer_sandbox(tmp_path, CI="1")
+    repo = script.parents[1]
+    (repo / ".env").write_text(
+        SANDBOX_ENV_EXAMPLE + "FI_UI_BIND=0.0.0.0\nFI_GATEWAY_BIND=0.0.0.0\n",
+        encoding="utf-8",
+    )
+
+    code, _, stderr = _run_installer(script, environment, "--no-up")
+
+    assert code == 0, stderr
+    values = _env_values(repo)
+    assert values["FI_UI_BIND"] == "0.0.0.0"
+    assert values["FI_GATEWAY_BIND"] == "0.0.0.0"
 
 
 def test_from_source_builds_every_image_in_order_and_never_pulls_them(

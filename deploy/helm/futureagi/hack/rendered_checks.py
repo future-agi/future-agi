@@ -974,17 +974,22 @@ def check_render(name: str, docs: list[dict]) -> list[str]:
             for entry in container.get("env", []):
                 if entry["name"] == "CODE_EXECUTOR_API_TOKEN":
                     ref = entry.get("valueFrom", {}).get("secretKeyRef", {})
-                    token_refs[doc["metadata"]["name"]] = (ref.get("name"), ref.get("key"))
-    executors = [d["metadata"]["name"] for d in workloads if component(d) == "code-executor"]
+                    token_refs[doc["metadata"]["name"]] = (
+                        ref.get("name"),
+                        ref.get("key"),
+                    )
+    executors = [
+        d["metadata"]["name"] for d in workloads if component(d) == "code-executor"
+    ]
     for executor in executors:
         expected = token_refs.get(executor)
         if not expected or None in expected:
-            failed.append(f"{name}: {executor} reads no CODE_EXECUTOR_API_TOKEN from a Secret")
+            failed.append(
+                f"{name}: {executor} reads no CODE_EXECUTOR_API_TOKEN from a Secret"
+            )
             continue
         for doc in workloads:
-            calls = any(
-                env_values(c).get("CODE_EXECUTOR_URL") for c in containers(doc)
-            )
+            calls = any(env_values(c).get("CODE_EXECUTOR_URL") for c in containers(doc))
             if calls and token_refs.get(doc["metadata"]["name"]) != expected:
                 failed.append(
                     f"{name}: {doc['metadata']['name']} calls code-executor without "
@@ -997,8 +1002,50 @@ def check_render(name: str, docs: list[dict]) -> list[str]:
         for key in d.get("data") or {}
     }
     for ref in set(token_refs.values()):
-        if ref[0] in {d["metadata"]["name"] for d in docs if d["kind"] == "Secret"} and ref not in rendered:
+        if (
+            ref[0] in {d["metadata"]["name"] for d in docs if d["kind"] == "Secret"}
+            and ref not in rendered
+        ):
             failed.append(f"{name}: no Secret holds CODE_EXECUTOR_API_TOKEN {ref}")
+    collector_token_refs = {}
+    for doc in workloads:
+        if component(doc) != "fi-collector":
+            continue
+        for container in containers(doc):
+            for entry in container.get("env", []):
+                if entry["name"] == "FI_COLLECTOR_ADMIN_TOKEN":
+                    ref = entry.get("valueFrom", {}).get("secretKeyRef", {})
+                    collector_token_refs[doc["metadata"]["name"]] = (
+                        ref.get("name"),
+                        ref.get("key"),
+                    )
+    for collector_name in [
+        d["metadata"]["name"] for d in workloads if component(d) == "fi-collector"
+    ]:
+        ref = collector_token_refs.get(collector_name)
+        if not ref or None in ref:
+            failed.append(
+                f"{name}: {collector_name} reads no FI_COLLECTOR_ADMIN_TOKEN from a Secret"
+            )
+        elif (
+            ref[0] in {d["metadata"]["name"] for d in docs if d["kind"] == "Secret"}
+            and ref not in rendered
+        ):
+            failed.append(f"{name}: no Secret holds FI_COLLECTOR_ADMIN_TOKEN {ref}")
+    if name in ("bundled", "all-components"):
+        for doc in (d for d in workloads if d["kind"] in ("Deployment", "Job")):
+            for container in containers(doc):
+                vals = env_values(container)
+                if "DJANGO_SETTINGS_MODULE" not in vals:
+                    continue
+                if vals.get("ADMIN_ENABLED") != "false":
+                    failed.append(
+                        f"{name}: {doc['metadata']['name']}/{container['name']} ADMIN_ENABLED={vals.get('ADMIN_ENABLED')!r}, expected 'false'"
+                    )
+                if vals.get("ADMIN_REQUIRE_2FA") != "true":
+                    failed.append(
+                        f"{name}: {doc['metadata']['name']}/{container['name']} ADMIN_REQUIRE_2FA={vals.get('ADMIN_REQUIRE_2FA')!r}, expected 'true'"
+                    )
     # The gateway and the backend refuse or allow private provider URLs alike.
     private_urls = {
         component(doc): env_values(container).get("AGENTCC_ALLOW_PRIVATE_PROVIDER_URLS")
