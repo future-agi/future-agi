@@ -755,6 +755,11 @@ def _fetch_prompt_versions(
                     "original_template__name": prompt_template_name,
                     "original_template__organization": organization_id,
                     "labels__name": prompt_template_label,
+                    # Same filter() call as the name, so one live label row must match both.
+                    "labels__deleted": False,
+                    # A soft-deleted version or template never resolves.
+                    "deleted": False,
+                    "original_template__deleted": False,
                 }
 
                 if prompt_template_version:
@@ -779,13 +784,14 @@ def _fetch_prompt_versions(
                 ).values_list("promptlabel_id", flat=True)
 
                 req_label = PromptLabel.no_workspace_objects.filter(
-                    id__in=prompt_labels_ids, name=label_name
+                    id__in=prompt_labels_ids, name=label_name, deleted=False
                 ).first()
 
-                prompt_versions_cache[key] = {
-                    "prompt_version_id": str(prompt_version.id),
-                    "prompt_label_id": str(req_label.id),
-                }
+                if req_label is not None:
+                    prompt_versions_cache[key] = {
+                        "prompt_version_id": str(prompt_version.id),
+                        "prompt_label_id": str(req_label.id),
+                    }
 
     return prompt_versions_cache
 
@@ -941,6 +947,10 @@ def _link_prompt_version(
                 "original_template__name": prompt_template_name,
                 "original_template__organization": organization_id,
                 "labels__name": prompt_template_label,
+                # Must match the filters built in _fetch_prompt_versions (same cache key).
+                "labels__deleted": False,
+                "deleted": False,
+                "original_template__deleted": False,
             }
 
             if prompt_template_version:
@@ -1026,9 +1036,13 @@ def _prepare_trace_update_data(
 
     if not parent_span_id:
         if observation_span_data.get("input"):
-            traces_to_update[trace_id_str]["input"] = observation_span_data["input"]
+            traces_to_update[trace_id_str]["input"] = _strip_null_chars(
+                observation_span_data["input"]
+            )
         if observation_span_data.get("output"):
-            traces_to_update[trace_id_str]["output"] = observation_span_data["output"]
+            traces_to_update[trace_id_str]["output"] = _strip_null_chars(
+                observation_span_data["output"]
+            )
 
     if parsed_data.get("session_name"):
         session_name = parsed_data["session_name"]
@@ -1651,10 +1665,11 @@ def bulk_create_observation_span_task(
             # 1.5. Normalize foreign attribute formats (OpenInference, etc.) to fi.*
             normalize_span_attributes(otel_data_list)
 
-            # 1.6. PII scrubbing (per-project, after normalization). A project is
-            # identified as the conversion below resolves it: by name, project
-            # type and the batch's workspace. A name sent as a number or bool is
-            # made a string once, so the lookup, scrub and conversion all agree.
+            # 1.6. PII scrubbing (per-project, after normalization). The setting
+            # is read per name in the batch's workspace, across project types:
+            # any project with the name and redaction on redacts it. A name sent
+            # as a number or bool is made a string once, so the lookup, scrub and
+            # conversion all agree.
             pii_projects: set[tuple[str, str | None]] = set()
             for s in otel_data_list:
                 name = s.get("project_name")

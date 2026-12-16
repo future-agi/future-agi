@@ -10495,6 +10495,12 @@ export const ApiDeploymentInfoListResponse = zod.object({
     ]),
     public_signup_open: zod.union([zod.boolean(), zod.null()]).optional(),
     account_exists: zod.union([zod.boolean(), zod.null()]).optional(),
+    oauth_providers: zod
+      .object({
+        google: zod.boolean(),
+        github: zod.boolean(),
+      })
+      .optional(),
   }),
 });
 
@@ -24218,6 +24224,7 @@ export const ModelHubDevelopsGetRowDataCreateParams = zod.object({
 });
 
 export const modelHubDevelopsGetRowDataCreateBodyFiltersDefault = [];
+export const modelHubDevelopsGetRowDataCreateBodySearchDefault = {};
 export const modelHubDevelopsGetRowDataCreateBodySortDefault = [];
 export const modelHubDevelopsGetRowDataCreateBodySortMax = 1;
 
@@ -24283,6 +24290,9 @@ export const ModelHubDevelopsGetRowDataCreateBody = zod.object({
       }),
     )
     .default(modelHubDevelopsGetRowDataCreateBodyFiltersDefault),
+  search: zod
+    .record(zod.string(), zod.unknown())
+    .default(modelHubDevelopsGetRowDataCreateBodySearchDefault),
   sort: zod
     .array(
       zod.object({

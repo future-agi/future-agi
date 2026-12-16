@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "google-secops"
-version: "1.0.0"
+version: "1.0.1"
 name: "Google SecOps"
 description: "Hyperscale cloud SIEM and SOAR with YARA-L detection rules and UDM telemetry search."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://cloud.google.com/chronicle/docs/reference/rest"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://cloud.google.com/chronicle/docs/reference/rest"

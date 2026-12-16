@@ -134,7 +134,7 @@ def resolve_org_role(user, organization):
     # Fallback: legacy field (only for truly legacy accounts)
     # Users with deactivated memberships should NOT get this fallback.
     if user.organization_id and user.organization_id == organization.id:
-        has_any_membership = OrganizationMembership._base_manager.filter(
+        has_any_membership = OrganizationMembership.all_objects.filter(
             user=user, organization=organization
         ).exists()
         if not has_any_membership:
@@ -831,11 +831,13 @@ def build_invite_links(invites):
             db_lower_by_pk.get(invite.pk, invite.target_email.lower()),
         )
         offers_by_lower.setdefault(key, []).append(invite)
+    org_ids = {invite.organization_id for invite in pending}
     users = list(
         User.objects.using("default")
         .annotate(email_lower=Lower("email"))
         .filter(
             ~User.ever_activated_q(),
+            organization_id__in=org_ids,
             email_lower__in=[email for _, email in offers_by_lower],
             is_active=False,
         )

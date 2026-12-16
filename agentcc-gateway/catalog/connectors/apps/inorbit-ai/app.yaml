@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "inorbit-ai"
-version: "1.0.0"
+version: "1.0.1"
 name: "InOrbit"
 description: "Orchestrate heterogeneous warehouse AMR missions, VDA5050 maps, and RobOps KPIs via InOrbit."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developer.inorbit.ai/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.inorbit.ai/"

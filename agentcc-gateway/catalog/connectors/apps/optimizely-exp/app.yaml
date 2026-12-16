@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "optimizely-exp"
-version: "1.0.0"
+version: "1.0.1"
 name: "Optimizely Experimentation"
 description: "Enterprise A/B testing, multivariate experiments, and statistical results API."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.developers.optimizely.com"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.developers.optimizely.com"
