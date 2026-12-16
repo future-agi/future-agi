@@ -112,8 +112,8 @@ def start_scheduled_run(experiment, version, execution_key):
 
     The execution key makes a repeated start of the same slot a no-op.
     """
-    from model_hub.models.native_experiment_runs import NativeExperimentSnapshot
     import model_hub.services.experiment_target_admission as target_admission
+    from model_hub.models.native_experiment_runs import NativeExperimentSnapshot
     from model_hub.services.experiment_submit import admit_submission, stage_rerun_batch
 
     if not NativeExperimentSnapshot.objects.filter(
