@@ -89,7 +89,6 @@ from agentcc.serializers.contracts import (
 from agentcc.serializers.org_config import (
     InvalidKeyPolicy,
     MissingEvalId,
-    futureagi_check_config,
     futureagi_checks,
     prepare_guardrail_eval_ids,
     prepare_inline_policy_eval_ids,
@@ -371,45 +370,31 @@ def _guardrail_rule_slot(
     checks = guardrails.get("checks")
     raw_rules = guardrails.get("rules")
     rules: list[dict[str, Any]] = raw_rules if isinstance(raw_rules, list) else []
-    has_checks_list = isinstance(checks, list) and bool(checks)
-    field: str
-    rows: list[dict[str, Any]]
-    if isinstance(checks, list) and checks:
-        field, rows = "checks", checks
-    else:
-        field, rows = "rules", rules
     canonical = canonical_check_name(name)
-    # Both list projections keep the last matching name, regardless of provider.
-    # A row under an accepted alias is the same check, so it is found, not
-    # shadowed by an appended second row.
-    for i in reversed(range(len(rows))):
-        old = rows[i]
-        if (
-            isinstance(old, dict)
-            and isinstance(old.get("name"), str)
-            and canonical_check_name(old["name"]) == canonical
-        ):
-            if futureagi_check_config(name, old, rule=True) is not None:
-                return field, rows, i
-            # Checks merge; a rules update replaces, and a toggle keeps the row.
-            changes = {**old, **changes} if field == "checks" else changes or old
-            break
-    else:
+    if isinstance(checks, list) and checks:
+        # Push runs only this list while it is non-empty and ignores rules[],
+        # so every provider's edit goes here when listed. Like push, which keys
+        # rows by canonical registry name, the last matching row wins.
+        for i in reversed(range(len(checks))):
+            entry = checks[i]
+            row_name = entry.get("name") if isinstance(entry, dict) else None
+            if (
+                isinstance(row_name, str)
+                and canonical_check_name(row_name) == canonical
+            ):
+                return "checks", checks, i
         # When policy checks live in `checks` alongside standalone `rules`,
-        # an existing rule in `rules` (including a futureagi-provider rule)
-        # must be updated in place in `rules` rather than copied into `checks`.
-        if has_checks_list:
-            for r_idx in reversed(range(len(rules))):
-                old_rule = rules[r_idx]
-                if (
-                    isinstance(old_rule, dict)
-                    and isinstance(old_rule.get("name"), str)
-                    and canonical_check_name(old_rule["name"]) == canonical
-                ):
-                    return "rules", rules, r_idx
-        i = len(rows)
-    if futureagi_check_config(name, changes, rule=True) is not None:
-        return field, rows, i
+        # an existing rule in `rules` (not in `checks`) is updated in place in
+        # `rules` rather than copied into `checks`.
+        for r_idx in reversed(range(len(rules))):
+            old_rule = rules[r_idx]
+            if (
+                isinstance(old_rule, dict)
+                and isinstance(old_rule.get("name"), str)
+                and canonical_check_name(old_rule["name"]) == canonical
+            ):
+                return "rules", rules, r_idx
+        return "checks", checks, len(checks)
     # Use the last matching rule in `rules` so editor, update-guardrail, and
     # config push agree on the same entry when legacy duplicates exist.
     for r_idx in reversed(range(len(rules))):
@@ -1937,7 +1922,9 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                         }
                     )
 
-                guardrails[field] = rules
+                guardrails[field] = _dedupe_guardrail_rows(
+                    rules, canonical_check_name(guardrail_name), index
+                )
                 guardrails.setdefault("checks", {})
                 cfg.guardrails = guardrails
                 target_field = field
@@ -2140,7 +2127,9 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                     rules[index] = updated
                 else:
                     rules.append(updated)
-                guardrails[field] = rules
+                guardrails[field] = _dedupe_guardrail_rows(
+                    rules, canonical_check_name(guardrail_name), index
+                )
                 cfg.guardrails = guardrails
                 target_field = field
 
