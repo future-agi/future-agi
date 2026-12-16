@@ -127,6 +127,7 @@ from agentcc.services.config_push import (
     GATEWAY_SYNC_WARNING,
     error_log_fields,
     kept_extra_config_secrets,
+    lock_org_payload,
     measure_org_payload,
     provider_write_error,
     push_all_org_configs_activity,
@@ -1548,6 +1549,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             ):
                 return self._gm.bad_request("models must be a list of model names.")
             with transaction.atomic():
+                lock_org_payload(org.id)
                 try:
                     cred = providers.select_for_update().get()
                 except AgentccProviderCredential.DoesNotExist:
@@ -1784,7 +1786,11 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                     deleted=False,
                 ),
             )
-            deleted_count = providers.update(deleted=True, deleted_at=timezone.now())
+            with transaction.atomic():
+                lock_org_payload(org.id)
+                deleted_count = providers.update(
+                    deleted=True, deleted_at=timezone.now()
+                )
 
             if not deleted_count:
                 return self._gm.not_found(f"Provider '{provider_name}' not found")
@@ -2901,6 +2907,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
 
     def _update_org_config(self, org, updater_fn, user=None, desc=""):
         with transaction.atomic():
+            lock_org_payload(org.id)
             versions = org_config_versions(org)
             active_config = lock_active_org_config(org)
             max_version = versions.aggregate(Max("version"))["version__max"] or 0

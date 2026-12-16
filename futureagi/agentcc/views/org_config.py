@@ -48,6 +48,7 @@ from agentcc.serializers.org_config import (
 from agentcc.services.config_push import (
     GATEWAY_SYNC_WARNING,
     error_log_fields,
+    lock_org_payload,
     validate_org_config,
 )
 from agentcc.services.guardrail_sync import (
@@ -282,6 +283,7 @@ class AgentccOrgConfigViewSet(
             rules_list_input = raw_rules if isinstance(raw_rules, list) else []
 
             with transaction.atomic():
+                lock_org_payload(org.id)
                 policy = None
                 if checks_map or checks_list_input or rules_list_input:
                     # Keep the same lock order as policy saves: policy, then config.
@@ -506,9 +508,6 @@ class AgentccOrgConfigViewSet(
             reason = reason or guardrails_remediation_error(instance.guardrails or {})
             if reason:
                 return self._gm.bad_request(reason)
-            # Fail closed: an older version can hold keys the gateway contract
-            # no longer accepts.
-            validate_org_config(instance)
             # The key-policy rules a save applies: an older version can hold an
             # inline key policy the key-policy API refuses, or one that names
             # a key the gateway will not match.
@@ -520,6 +519,11 @@ class AgentccOrgConfigViewSet(
                 return self._gm.bad_request(exc.detail)
 
             with transaction.atomic():
+                lock_org_payload(org.id)
+                # Fail closed: an older version can hold keys the gateway
+                # contract no longer accepts, or exceed the org size limit
+                # alongside concurrent writes.
+                validate_org_config(instance)
                 active = lock_active_org_config(org)
                 # Compare with what runs now. The version is pushed as stored,
                 # so a selection that only works once rewritten is refused.
