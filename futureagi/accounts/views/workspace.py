@@ -942,6 +942,30 @@ class WorkspaceManagementView(APIView):
         if workspace.is_default:
             return self._gm.bad_request("Cannot delete default workspace")
 
+        # The workspace's gateway keys are revoked first, each recorded as soon as
+        # the gateway confirms it, so none keeps working once the workspace is gone.
+        # When the gateway does not confirm one, nothing below runs and the delete
+        # can be retried.
+        from django.utils import timezone
+
+        from agentcc.services.auth_bridge import retire_workspace_keys
+        from agentcc.services.gateway_client import GatewayClientError
+
+        delete_started_at = timezone.now()
+        confirmed_key_ids: set[object] = set()
+        try:
+            retire_workspace_keys(workspace, confirmed_ids=confirmed_key_ids)
+        except GatewayClientError as e:
+            logger.warning(
+                "workspace_delete_gateway_keys_not_revoked",
+                workspace_id=str(workspace.id),
+                status_code=e.status_code,
+            )
+            return self._gm.bad_request(
+                "The workspace's gateway keys could not be revoked, so the "
+                "workspace was not deleted. Try again."
+            )
+
         # Both writes land together or not at all, so a failure part way never
         # leaves active memberships in an inactive workspace. Lock affected
         # members in deterministic ascending id order (matching member-removal
@@ -1059,6 +1083,24 @@ class WorkspaceManagementView(APIView):
             WorkspaceMembership.no_workspace_objects.filter(
                 workspace=locked_workspace
             ).update(is_active=False)
+
+        # Revoke any keys stored while the delete ran; keys already confirmed in
+        # the first pass are skipped, and each late key is attempted on the
+        # gateway and marked revoked locally.
+        try:
+            retire_workspace_keys(
+                workspace,
+                resend_revoked=False,
+                resend_revoked_since=delete_started_at,
+                skip_revoked_ids=confirmed_key_ids,
+                continue_on_error=True,
+            )
+        except GatewayClientError as e:
+            logger.warning(
+                "workspace_delete_late_gateway_key_not_revoked",
+                workspace_id=str(workspace.id),
+                status_code=e.status_code,
+            )
 
         return self._gm.success_response({"message": "Workspace deleted successfully"})
 

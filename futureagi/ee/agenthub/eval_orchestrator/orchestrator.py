@@ -1302,18 +1302,19 @@ class EvalOrchestrator:
             if guard is not None:
                 guard.check()
 
-            # Find an accessible connector that currently exposes this tool
-            connectors = MCPConnector.objects.filter(
+            from ee.agenthub.eval_orchestrator.utils import resolve_mcp_workspace_id
+
+            workspace_id = resolve_mcp_workspace_id(org_id, workspace)
+            if workspace_id is None:
+                return unavailable
+
+            # Find an accessible connector in the current workspace that currently exposes this tool
+            connectors = MCPConnector.no_workspace_objects.filter(
                 organization_id=org_id,
+                workspace_id=workspace_id,
                 is_active=True,
                 is_verified=True,
             ).select_related("organization")
-            if workspace is not None:
-                from model_hub.utils.workspace_scope import workspace_filter
-
-                connectors = connectors.filter(
-                    workspace_filter(workspace, field_name="workspace")
-                )
 
             connector: MCPConnector | None = None
             for candidate in connectors:
