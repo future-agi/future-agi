@@ -1,6 +1,7 @@
 """Reviewed, bounded imports using the existing generator and Observe batch writer."""
 
 import hashlib
+import importlib.util
 import json
 import math
 import re
@@ -65,6 +66,23 @@ WRITE_BATCH = 1000
 class ImportConflict(APIException):
     status_code = 409
     default_detail = "The import changed. Preview again or use a new request key."
+
+
+class VersionedMatchUnavailable(APIException):
+    status_code = 409
+    default_detail = (
+        "Matching traces into a dataset with saved versions is not available "
+        "yet. Match into a dataset without versions."
+    )
+
+
+def version_save_available() -> bool:
+    """Whether the dataset version save path a versioned match writes through
+    is installed. Until it is, a match into a versioned grid is refused with a
+    409 instead of failing in the worker."""
+    return (
+        importlib.util.find_spec("model_hub.services.dataset_version_save") is not None
+    )
 
 
 class ImportUnavailable(APIException):
@@ -775,6 +793,8 @@ def write_matches(request, dataset, items, columns):
         .first()
     )
     if latest is not None:
+        if not version_save_available():
+            raise VersionedMatchUnavailable()
         from model_hub.services.dataset_version_save import SaveError, save_version
 
         operations = []
@@ -1206,14 +1226,23 @@ def commit_preview(request, data, *, dispatch_now=True):
     with transaction.atomic():
         dataset = dataset_for(request, data["target"]["dataset_id"], lock=True)
         authorize_source(request, dataset, data["source"])
+        # The worker writes as the person who made the preview, so only that
+        # person may commit it (as commit_new_target binds the caller too).
         job = (
             jobs_for(request)
             .select_for_update()
-            .filter(id=data["preview_id"], dataset=dataset)
+            .filter(id=data["preview_id"], dataset=dataset, user=request.user)
             .first()
         )
         if job is None:
             raise NotFound("Preview not found")
+        if (
+            job.state == "preview"
+            and data.get("shape") == "match_rows"
+            and not version_save_available()
+            and DatasetVersion.objects.filter(dataset=dataset).exists()
+        ):
+            raise VersionedMatchUnavailable()
         fingerprint = digest(data)
         existing = DatasetImportJob.objects.filter(
             dataset=dataset, idempotency_key=data["idempotency_key"]

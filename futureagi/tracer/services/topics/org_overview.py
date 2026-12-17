@@ -1,0 +1,712 @@
+"""The All projects page (E21): every Observe project the caller can see,
+side by side, with what Topics found in each.
+
+Per project: its units in the window (and before it), the last 7 days, how
+its conversations ended, its resolution rate and change, the one thing worth
+a look, and its new topics. Across projects: the topics that show up in more
+than one (same name, case and spaces aside) and the topics whose resolution
+rate moved most.
+
+Everything is read through the Topics store and the overview's analytics,
+recomputed on the units the filters keep. At most 50 live projects are read
+(the busiest); the rest are listed without numbers. An answer is kept for
+five minutes.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import inspect
+import json
+from datetime import UTC, datetime, time, timedelta
+from types import SimpleNamespace
+from typing import Any
+
+import structlog
+from django.core.cache import cache
+from django.db.models import Count
+from django.db.models.functions import TruncDate
+
+from tracer.services.topics import scope
+
+logger = structlog.get_logger(__name__)
+
+MAX_LIVE_PROJECTS = 50
+CACHE_SECONDS = 300
+SHARED_GROUPS = 6
+MOVERS = 5
+DAYS = 7
+SPARKLINE_DAYS = 14
+MEASURE_ID = "resolution_rate"
+MEASURE_LABEL = "Resolution rate"
+WANT = "want"
+SHORT = "short"
+LENS_NAMES = {WANT: "What users want", SHORT: "Where it falls short"}
+OUTCOME_BUCKETS = ("resolved", "partial", "escalated", "unresolved", "unclear")
+# Fact outcomes as the API's buckets (CONTRACT §2.2).
+BUCKET_OF = {
+    "resolved": "resolved",
+    "partially_resolved": "partial",
+    "escalated": "escalated",
+    "unresolved": "unresolved",
+    "abandoned": "unresolved",
+    "unclear": "unclear",
+}
+LIVE_STATUSES = ("live", "paused_credits")
+BACKFILLING = "backfilling"
+DEFAULT_LENSES = ("want", "short", "feel")
+
+
+# ─── Small helpers ───────────────────────────────────────────────────────────
+def unit_label_for(project, config) -> dict:
+    """The words for one and many units (CONTRACT C2): sessions, calls on a
+    voice project, runs on any other trace project."""
+    unit = getattr(config, "unit", None) or "sessions"
+    if unit == "sessions":
+        return {"one": "session", "many": "sessions"}
+    if str(getattr(project, "source", "") or "") == "simulator":
+        return {"one": "call", "many": "calls"}
+    return {"one": "run", "many": "runs"}
+
+
+def empty() -> dict:
+    return {
+        "projects": [],
+        "total": {"sessions": 0, "matched_sessions": 0},
+        "shared_topics": [],
+        "movers": [],
+    }
+
+
+def _modules():
+    """The overview's analytics, or None in a build without them."""
+    try:
+        from tracer.services.topics import analytics, changes, measures, stats
+    except ImportError:
+        return None
+    return SimpleNamespace(
+        analytics=analytics, changes=changes, measures=measures, stats=stats
+    )
+
+
+def _store():
+    try:
+        from tracer.services.topics import store
+    except ImportError:
+        return None
+    return store
+
+
+def _accepts(func, name: str) -> bool:
+    """Whether ``func`` takes the keyword ``name``."""
+    try:
+        return name in inspect.signature(func).parameters
+    except (TypeError, ValueError):
+        return False
+
+
+def _as_datetime(value) -> datetime | None:
+    if isinstance(value, datetime):
+        return value if value.tzinfo else value.replace(tzinfo=UTC)
+    if isinstance(value, str) and value:
+        try:
+            parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+        return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+    return None
+
+
+def _status(config) -> str:
+    return getattr(config, "status", None) or "off"
+
+
+def _unit(config) -> str:
+    return getattr(config, "unit", None) or "sessions"
+
+
+def _lens_enabled(config, lens_id: str) -> bool:
+    """Whether the project sorts by ``lens_id``: its saved lenses (a bare id
+    or an entry not turned off), else the built-in ones."""
+    lenses = (getattr(config, "lenses", None) or []) or list(DEFAULT_LENSES)
+    for lens in lenses:
+        if isinstance(lens, str) and lens == lens_id:
+            return True
+        if isinstance(lens, dict) and str(lens.get("id")) == lens_id:
+            return lens.get("enabled", True) is not False
+    return False
+
+
+def _outcomes(facts) -> dict:
+    counts = dict.fromkeys(OUTCOME_BUCKETS, 0)
+    for row in facts.order_by().values("outcome").annotate(n=Count("pk")):
+        counts[BUCKET_OF.get(row["outcome"], "unclear")] += int(row["n"])
+    return counts
+
+
+def _row_outcomes(row: dict) -> dict:
+    raw = row.get("outcomes") or {}
+    return {bucket: int(raw.get(bucket) or 0) for bucket in OUTCOME_BUCKETS}
+
+
+def _daily(facts, end: datetime) -> list[int]:
+    """Units per UTC day over the 7 days ending on ``end``'s day, zero-filled."""
+    last = end.astimezone(UTC).date()
+    days = [last - timedelta(days=DAYS - 1 - index) for index in range(DAYS)]
+    since = datetime.combine(days[0], time.min, tzinfo=UTC)
+    rows = (
+        facts.filter(started_at__gte=since)
+        .order_by()
+        .annotate(day=TruncDate("started_at", tzinfo=UTC))
+        .values("day")
+        .annotate(n=Count("pk"))
+    )
+    by_day = {row["day"]: int(row["n"]) for row in rows}
+    return [by_day.get(day, 0) for day in days]
+
+
+def _shifted(window, compare):
+    shift = {"prev7": timedelta(days=7), "prev30": timedelta(days=30)}.get(compare)
+    if shift is None:
+        return None
+    return window[0] - shift, window[1] - shift
+
+
+def _project_compare(mods, project, window, compare) -> tuple[str, tuple | None]:
+    """The compare a project is read with, and its compared window (None for
+    compare none). A release belongs to one project: any other project, or a
+    release out of range, is compared with the week before."""
+    if mods is None:
+        if compare.startswith("release:"):
+            compare = "prev7"
+        return compare, _shifted(window, compare)
+    try:
+        info = mods.analytics.compare_window(project, window, compare) or {}
+    except ValueError:
+        compare = "prev7"
+        info = mods.analytics.compare_window(project, window, compare) or {}
+    start, end = _as_datetime(info.get("start")), _as_datetime(info.get("end"))
+    return compare, ((start, end) if start and end and start < end else None)
+
+
+def _resolution(outcomes: dict, total: int) -> float | None:
+    return outcomes["resolved"] / total if total else None
+
+
+def _cache_key(projects, window, compare, filters) -> str:
+    raw = json.dumps(
+        [
+            str(getattr(projects[0], "organization_id", "") or ""),
+            sorted(str(project.id) for project in projects),
+            # Minute precision: a page's requests within the minute share one read.
+            window[0].isoformat()[:16],
+            window[1].isoformat()[:16],
+            compare,
+            sorted(json.dumps(item, sort_keys=True, default=str) for item in filters),
+        ]
+    )
+    return "topics-org:" + hashlib.sha1(raw.encode("utf-8")).hexdigest()
+
+
+def _cache_get(key):
+    try:
+        return cache.get(key)
+    except Exception:  # noqa: BLE001 - a cache outage only costs a read
+        logger.warning("topics_org_cache_unreadable", exc_info=True)
+        return None
+
+
+def _cache_set(key, value) -> None:
+    try:
+        cache.set(key, value, CACHE_SECONDS)
+    except Exception:  # noqa: BLE001 - a cache outage only costs a read
+        logger.warning("topics_org_cache_unwritable", exc_info=True)
+
+
+# ─── One project ─────────────────────────────────────────────────────────────
+def _blank_row(project, config) -> dict:
+    status = _status(config)
+    return {
+        "project_id": str(project.id),
+        "name": project.name,
+        "source": str(getattr(project, "source", "") or ""),
+        "unit_label": unit_label_for(project, config),
+        "status": status,
+        "topics_live": status in LIVE_STATUSES,
+        "paused": status == "paused_credits",
+        "matched": True,
+        "sessions": None,
+        "sessions_all": None,
+        "previous_sessions": None,
+        "daily": None,
+        "outcomes": None,
+        "measure": None,
+        "worth_a_look": None,
+        "new_topics": None,
+        "suggested": None,
+        "sorting_pct": None,
+    }
+
+
+def _sorting_pct(store, project) -> float | None:
+    if store is None:
+        return None
+    sorting = (store.coverage(project) or {}).get("sorting") or {}
+    pct = sorting.get("pct")
+    return float(pct) if pct is not None else None
+
+
+def _worth(card: dict | None, filters: list) -> dict | None:
+    if not card or not card.get("title"):
+        return None
+    kind = str(card.get("kind") or "")
+    delta = None
+    if kind == "regression" and not filters:
+        delta = (card.get("value") or {}).get("delta")
+    return {
+        "text": card["title"],
+        "topic_id": card.get("topic_id"),
+        "lens": WANT,
+        "kind": kind,
+        "tooltip": str(card.get("tooltip") or ""),
+        "delta": delta,
+    }
+
+
+def _hero(cards: dict | None) -> dict | None:
+    items = list((cards or {}).get("cards") or [])
+    hero_id = (cards or {}).get("hero_id")
+    return next((card for card in items if card.get("id") == hero_id), None) or (
+        items[0] if items else None
+    )
+
+
+def _live_row(
+    project, config, *, window, compare, filters, store, mods
+) -> tuple[dict, dict]:
+    """The row of a live project, and what the cross-project parts need."""
+    from tracer.models.topics import TopicReviewItem
+
+    row = _blank_row(project, config)
+    unit = _unit(config)
+    matching = scope.matching_unit_ids(str(project.id), unit, filters, window)
+    facts = store.facts(project, unit=unit, window=window, unit_ids=matching)
+    sessions = facts.count()
+    sessions_all = (
+        sessions
+        if matching is None
+        else store.facts(project, unit=unit, window=window).count()
+    )
+    outcomes = _outcomes(facts)
+    compare, previous = _project_compare(mods, project, window, compare)
+    previous_facts = None
+    previous_ids = None
+    previous_sessions = 0
+    if previous is not None:
+        if filters:
+            previous_ids = scope.matching_unit_ids(
+                str(project.id), unit, filters, previous
+            )
+        previous_facts = store.facts(
+            project, unit=unit, window=previous, unit_ids=previous_ids
+        )
+        previous_sessions = previous_facts.count()
+    previous_outcomes = (
+        _outcomes(previous_facts)
+        if previous_facts is not None
+        else dict.fromkeys(OUTCOME_BUCKETS, 0)
+    )
+
+    if mods is not None:
+        value = mods.measures.value(MEASURE_ID, facts) if sessions else None
+        before = (
+            mods.measures.value(MEASURE_ID, previous_facts)
+            if previous_facts is not None and previous_sessions
+            else None
+        )
+    else:
+        value = _resolution(outcomes, sessions)
+        before = _resolution(previous_outcomes, previous_sessions)
+    delta = value - before if value is not None and before is not None else None
+    significant = False
+    if mods is not None and delta is not None:
+        significant = bool(
+            mods.stats.significant_rate_change(
+                outcomes["resolved"],
+                sessions,
+                previous_outcomes["resolved"],
+                previous_sessions,
+            )
+        )
+    suggested = TopicReviewItem._base_manager.filter(
+        project_id=project.id, deleted=False, state="open"
+    ).count()
+    row.update(
+        {
+            "matched": (not filters) or sessions > 0,
+            "sessions": sessions,
+            "sessions_all": sessions_all,
+            "previous_sessions": previous_sessions,
+            "daily": _daily(facts, window[1]),
+            "outcomes": outcomes,
+            "measure": {
+                "id": MEASURE_ID,
+                "label": MEASURE_LABEL,
+                "value": value,
+                "previous": before,
+                "delta": delta,
+                "significant": significant,
+            },
+            "new_topics": 0,
+            "suggested": suggested,
+        }
+    )
+    extra: dict[str, Any] = {
+        "want": [],
+        "short": [],
+        "matching": matching,
+        "unit": unit,
+    }
+    if mods is None:
+        return row, extra
+    # The filters narrow the compared window too: hand over its units, read
+    # above, where topic_rows takes them (beyond the contract's signature).
+    narrowed = {}
+    rows_of = mods.analytics.topic_rows
+    if filters and _accepts(rows_of, "filters"):
+        narrowed["filters"] = filters
+    if previous_ids is not None and _accepts(rows_of, "prev_unit_ids"):
+        narrowed["prev_unit_ids"] = previous_ids
+    try:
+        want = list(
+            mods.analytics.topic_rows(
+                project,
+                WANT,
+                window=window,
+                compare=compare,
+                measure_id=MEASURE_ID,
+                unit_ids=matching,
+                **narrowed,
+            )
+            or []
+        )
+        short = (
+            list(
+                mods.analytics.topic_rows(
+                    project,
+                    SHORT,
+                    window=window,
+                    compare=compare,
+                    measure_id=MEASURE_ID,
+                    unit_ids=matching,
+                    **narrowed,
+                )
+                or []
+            )
+            if _lens_enabled(config, SHORT)
+            else []
+        )
+        card = None
+        if not (filters and sessions == 0):
+            card = _hero(
+                mods.changes.cards(
+                    project,
+                    WANT,
+                    window=window,
+                    compare=compare,
+                    measure_id=MEASURE_ID,
+                    unit_ids=matching,
+                    filters=filters,
+                )
+            )
+    except scope.ScopeUnavailable:
+        raise
+    except Exception:  # noqa: BLE001 - one project's topics never blank the page
+        logger.exception("topics_org_project_unread", project_id=str(project.id))
+        return row, extra
+    row["new_topics"] = sum(
+        1 for topic in [*want, *short] if "new" in (topic.get("chips") or [])
+    )
+    row["worth_a_look"] = _worth(card, filters)
+    extra.update({"want": want, "short": short})
+    return row, extra
+
+
+# ─── Across projects ─────────────────────────────────────────────────────────
+def _is_topic(topic: dict) -> bool:
+    topic_id = topic.get("id")
+    return bool(topic_id) and str(topic_id) != "other"
+
+
+def _shared_topics(live: list[tuple]) -> list[dict]:
+    """Topics of the same name (case and outer spaces aside) in two or more
+    projects: one part per project (its largest), the 6 largest groups."""
+    from tracer.models.topics import Topic
+
+    groups: dict[str, dict[str, dict]] = {}
+    for project, row, extra in live:
+        for lens_id in (WANT, SHORT):
+            for topic in extra.get(lens_id) or []:
+                if not _is_topic(topic) or topic.get("status", "active") != "active":
+                    continue
+                sessions = int(topic.get("sessions") or 0)
+                key = str(topic.get("name") or "").strip().casefold()
+                if not key or sessions <= 0:
+                    continue
+                outcomes = _row_outcomes(topic)
+                part = {
+                    "project_id": str(project.id),
+                    "project_name": project.name,
+                    "topic_id": str(topic["id"]),
+                    "lens": str(topic.get("lens") or lens_id),
+                    "name": str(topic.get("name") or "").strip(),
+                    "sessions": sessions,
+                    "outcomes": outcomes,
+                    "resolved_rate": outcomes["resolved"] / sessions,
+                    "unit_label": row["unit_label"],
+                }
+                parts = groups.setdefault(key, {})
+                kept = parts.get(part["project_id"])
+                if kept is None or sessions > kept["sessions"]:
+                    parts[part["project_id"]] = part
+    shared = []
+    for parts in groups.values():
+        if len(parts) < 2:
+            continue
+        ordered = sorted(parts.values(), key=lambda part: -part["sessions"])
+        shared.append(
+            (sum(part["sessions"] for part in ordered), ordered[0]["name"], ordered)
+        )
+    shared.sort(key=lambda group: (-group[0], group[1].casefold()))
+    shared = shared[:SHARED_GROUPS]
+    biggest = [ordered[0]["topic_id"] for _, _, ordered in shared]
+    descriptions = {
+        str(pk): description or ""
+        for pk, description in Topic._base_manager.filter(id__in=biggest).values_list(
+            "id", "description"
+        )
+    }
+    return [
+        {
+            "name": name,
+            "description": descriptions.get(ordered[0]["topic_id"], ""),
+            "per_project": ordered,
+        }
+        for _, name, ordered in shared
+    ]
+
+
+def _handoff_ids(live: list[tuple]) -> set[str]:
+    """Topics where handing over to a person is expected. Rows carry at most
+    two chips, so the chip alone can be crowded out; the topic says it too."""
+    from tracer.models.topics import Topic
+
+    ids = [
+        str(topic["id"])
+        for _, _, extra in live
+        for topic in extra.get(WANT) or []
+        if _is_topic(topic)
+    ]
+    if not ids:
+        return set()
+    return {
+        str(pk)
+        for pk in Topic._base_manager.filter(
+            id__in=ids, expected_handoff=True
+        ).values_list("id", flat=True)
+    }
+
+
+def _mover_candidates(live: list[tuple]) -> list[dict]:
+    handoffs = _handoff_ids(live)
+    candidates = []
+    for project, row, extra in live:
+        for topic in extra.get(WANT) or []:
+            measure = topic.get("measure") or {}
+            value, before = measure.get("value"), measure.get("previous")
+            if not _is_topic(topic) or not measure.get("significant"):
+                continue
+            if value is None or before is None:
+                continue
+            # Handing over to a person is expected there: never ranked.
+            if "expected_handoff" in (topic.get("chips") or []):
+                continue
+            if str(topic["id"]) in handoffs:
+                continue
+            delta = measure.get("delta")
+            delta = float(delta) if delta is not None else float(value) - float(before)
+            candidates.append(
+                {
+                    "project": project,
+                    "matching": extra.get("matching"),
+                    "unit": extra.get("unit") or "sessions",
+                    "project_id": str(project.id),
+                    "project_name": project.name,
+                    "topic_id": str(topic["id"]),
+                    "lens": WANT,
+                    "lens_name": LENS_NAMES[WANT],
+                    "name": str(topic.get("name") or ""),
+                    "sessions": int(topic.get("sessions") or 0),
+                    "unit_label": row["unit_label"],
+                    "measure_label": MEASURE_LABEL,
+                    "from": float(before),
+                    "to": float(value),
+                    "delta": delta,
+                    "improved": delta > 0,
+                    "sparkline": [],
+                }
+            )
+    return candidates
+
+
+def _pick_movers(candidates: list[dict]) -> list[dict]:
+    """The 5 largest moves, with at least one improvement when one exists."""
+    ranked = sorted(candidates, key=lambda mover: -abs(mover["delta"]))
+    top = ranked[:MOVERS]
+    if top and not any(mover["improved"] for mover in top):
+        better = next((mover for mover in ranked if mover["improved"]), None)
+        if better is not None:
+            if len(top) < MOVERS:
+                top.append(better)
+            else:
+                top[MOVERS - 1] = better
+    return top
+
+
+def _sparklines(movers: list[dict], *, window, filters, mods) -> None:
+    end = window[1]
+    spark_window = (end - timedelta(days=SPARKLINE_DAYS), end)
+    by_project: dict[str, list[dict]] = {}
+    for mover in movers:
+        by_project.setdefault(mover["project_id"], []).append(mover)
+    for group in by_project.values():
+        project = group[0]["project"]
+        try:
+            unit_ids = (
+                scope.matching_unit_ids(
+                    str(project.id), group[0]["unit"], filters, spark_window
+                )
+                if filters
+                else None
+            )
+            series = mods.analytics.daily(
+                project,
+                WANT,
+                [mover["topic_id"] for mover in group],
+                window=spark_window,
+                measure_id=MEASURE_ID,
+                unit_ids=unit_ids,
+            )
+        except Exception:  # noqa: BLE001 - a mover without its line still shows
+            logger.exception("topics_org_sparkline_unread", project_id=str(project.id))
+            continue
+        for mover in group:
+            days = (series or {}).get(mover["topic_id"]) or []
+            mover["sparkline"] = [day.get("measure") for day in days][-SPARKLINE_DAYS:]
+
+
+def _movers(live: list[tuple], *, window, filters, mods) -> list[dict]:
+    top = _pick_movers(_mover_candidates(live))
+    if mods is not None and top:
+        _sparklines(top, window=window, filters=filters, mods=mods)
+    for mover in top:
+        mover.pop("project", None)
+        mover.pop("matching", None)
+        mover.pop("unit", None)
+    return top
+
+
+def _order(row: dict) -> tuple:
+    name = str(row["name"]).casefold()
+    if row["topics_live"]:
+        sessions = row["sessions"] if row["sessions"] is not None else -1
+        return (0, -sessions, name)
+    if row["status"] == BACKFILLING:
+        return (1, 0, name)
+    return (2, 0, name)
+
+
+# ─── The page ────────────────────────────────────────────────────────────────
+def _busiest(store, live_projects, configs, window) -> set[str]:
+    """The ids of the live projects read in full: all of them, or the 50
+    with the most units in the window."""
+    if len(live_projects) <= MAX_LIVE_PROJECTS:
+        return {str(project.id) for project in live_projects}
+    counted = []
+    for project in live_projects:
+        config = configs.get(str(project.id))
+        counted.append(
+            (store.facts(project, unit=_unit(config), window=window).count(), project)
+        )
+    counted.sort(key=lambda pair: (-pair[0], str(pair[1].name).casefold()))
+    return {str(project.id) for _, project in counted[:MAX_LIVE_PROJECTS]}
+
+
+def _compute(projects, *, window, compare, filters) -> dict:
+    from tracer.models.topics import TopicConfig
+
+    configs = {
+        str(config.project_id): config
+        for config in TopicConfig._base_manager.filter(
+            project_id__in=[project.id for project in projects], deleted=False
+        )
+    }
+    store = _store()
+    mods = _modules()
+    live_projects = [
+        project
+        for project in projects
+        if _status(configs.get(str(project.id))) in LIVE_STATUSES
+    ]
+    read = _busiest(store, live_projects, configs, window) if store else set()
+    rows = []
+    live = []
+    for project in projects:
+        config = configs.get(str(project.id))
+        status = _status(config)
+        if status in LIVE_STATUSES and str(project.id) in read:
+            row, extra = _live_row(
+                project,
+                config,
+                window=window,
+                compare=compare,
+                filters=filters,
+                store=store,
+                mods=mods,
+            )
+            live.append((project, row, extra))
+        else:
+            row = _blank_row(project, config)
+            if status == BACKFILLING:
+                row["sorting_pct"] = _sorting_pct(store, project)
+        rows.append(row)
+    rows.sort(key=_order)
+    counted = [row for _, row, _ in live]
+    return {
+        "projects": rows,
+        "total": {
+            "sessions": sum(row["sessions_all"] or 0 for row in counted),
+            "matched_sessions": sum(row["sessions"] or 0 for row in counted),
+        },
+        "shared_topics": _shared_topics(live) if mods is not None else [],
+        "movers": _movers(live, window=window, filters=filters, mods=mods)
+        if mods is not None
+        else [],
+    }
+
+
+def overview(projects, *, window, compare: str = "prev7", filters=None) -> dict:
+    """The E21 result for ``projects`` (the caller's Observe projects) over
+    ``window``, compared as ``compare``, on the units ``filters`` keep.
+    Raises scope.ScopeUnavailable when the filters can't be read."""
+    projects = list(projects)
+    filters = list(filters or [])
+    if not projects:
+        return empty()
+    key = _cache_key(projects, window, compare, filters)
+    hit: dict | None = _cache_get(key)
+    if hit is not None:
+        return hit
+    result = _compute(projects, window=window, compare=compare, filters=filters)
+    _cache_set(key, result)
+    return result

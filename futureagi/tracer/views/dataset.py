@@ -35,7 +35,11 @@ from tracer.serializers.dataset import (
     AddToNewDatasetObserveSerializer,
     ObserveDatasetSerializer,
 )
-from tracer.services.clickhouse.read_budget import ReadDeadline, ReadDeadlineExceeded
+from tracer.services.clickhouse.read_budget import (
+    ReadDeadline,
+    ReadDeadlineExceeded,
+    is_read_budget_error,
+)
 from tracer.services.clickhouse.v2 import get_reader
 from tracer.services.clickhouse.v2.trajectory_hydration import (
     TrajectoryContentUnavailable,
@@ -91,6 +95,8 @@ _FILTERED_SELECT_ALL_WALL_MS = getattr(
 )
 # Trace ids per ClickHouse root-span lookup.
 _ROOT_SPAN_LOOKUP_CHUNK_SIZE = 1_000
+# One answer for a session that is missing, deleted or outside the project.
+_SESSIONS_NOT_FOUND = "Some selected sessions could not be found."
 
 
 class DatasetView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
@@ -518,7 +524,12 @@ def _resolve_selected_span_ids(
             return [str(span_id) for span_id in span_ids]
         return _span_ids_for_span_ids(request, span_ids, project_id=project)
     if session_ids and len(session_ids) > 0:
-        return _root_span_ids_for_session_ids(request, session_ids, project_id=project)
+        resolved = _root_span_ids_for_session_ids(
+            request, session_ids, project_id=project
+        )
+        if not resolved and not raw_span_ids_for_bulk:
+            raise ValueError("No rows match the selection.")
+        return resolved
     raise ValueError("No trace or span ids provided")
 
 
@@ -649,32 +660,93 @@ def _span_ids_for_span_ids(request, span_ids, project_id=None):
 
 
 def _root_span_ids_for_session_ids(request, session_ids, project_id=None):
-    session_id_list = [str(session_id) for session_id in session_ids or []]
-    if not session_id_list:
+    """Return one root span id per trace in the given sessions.
+
+    Sessions come in the order asked, each session's traces oldest first.
+    When ``project_id`` is omitted, derives it from the request's workspace
+    projects. Reads ids only, at most the row ceiling plus one trace, under
+    one request wall, so a larger selection is refused before any span
+    content is read.
+
+    Every session asked for must hold a retained trace of the project, and
+    every root id must name a single trace there; otherwise the request is
+    refused before a dataset exists. A trace with several parentless spans
+    gives a single row (the earliest root), and a trace that comes back under
+    two asked ids of one merged session is added once.
+    """
+    from tracer.services.analysis_retention import retained_spans
+
+    wanted = list(dict.fromkeys(str(session_id) for session_id in (session_ids or [])))
+    if not wanted:
         return []
 
-    org = _request_organization(request)
-    workspace = _request_workspace(request)
-    if not project_id:
+    if not project_id and request is not None:
+        org = _request_organization(request)
+        workspace = _request_workspace(request)
         project_id = _project_id_from_selected_ids(
-            None, None, org, workspace, session_ids=session_id_list
+            None, None, org, workspace, session_ids=wanted
         )
     if not project_id:
         return []
 
-    with get_reader() as reader:
-        ch_spans = reader.roots_by_session_ids(
-            session_id_list, project_id=str(project_id)
-        )
+    # The same row ceiling as a filtered select-all.
+    row_ceiling = _FILTERED_SELECT_ALL_PAGE_SIZE * _FILTERED_SELECT_ALL_MAX_PAGES
+    deadline = ReadDeadline.start(_FILTERED_SELECT_ALL_WALL_MS)
+    try:
+        with get_reader() as reader:
+            roots = reader.root_ids_by_session_ids(
+                wanted,
+                project_id=str(project_id),
+                limit=row_ceiling + 1,
+                deadline=deadline,
+            )
+            if len({str(root.trace_id) for root in roots}) > row_ceiling:
+                raise ValueError(
+                    "The selection is too large to add at once. Pick fewer "
+                    "sessions and try again."
+                )
+            roots = retained_spans(project_id, roots)
 
-    seen: set[str] = set()
-    ordered: list[str] = []
-    for span in ch_spans:
-        sid = str(span.id)
-        if sid not in seen:
-            seen.add(sid)
-            ordered.append(sid)
-    return ordered
+            roots_by_session: dict[str, list] = {}
+            for root in roots:
+                roots_by_session.setdefault(str(root.trace_session_id), []).append(root)
+            if any(session_id not in roots_by_session for session_id in wanted):
+                raise ValueError(_SESSIONS_NOT_FOUND)
+
+            span_id_list: list[str] = []
+            seen_traces: set[str] = set()
+            for session_id in wanted:
+                for root in roots_by_session[session_id]:
+                    trace_id = str(root.trace_id)
+                    if trace_id in seen_traces:
+                        continue
+                    seen_traces.add(trace_id)
+                    span_id_list.append(str(root.id))
+
+            # The copy reads each row by its span id, so that id must name
+            # one trace of the project.
+            if reader.span_ids_in_several_traces(
+                span_id_list, project_id=str(project_id), deadline=deadline
+            ):
+                raise ValueError("Some selected sessions could not be added.")
+    except ReadDeadlineExceeded as exc:
+        raise ValueError(
+            "The selection took too long to read. Pick fewer sessions and try again."
+        ) from exc
+    except ValueError:
+        raise
+    except Exception as exc:
+        if not is_read_budget_error(exc):
+            raise
+        logger.warning(
+            "dataset_session_resolve_over_budget",
+            project_id=str(project_id),
+            error_type=type(exc).__name__,
+        )
+        raise ValueError(
+            "The selection took too long to read. Pick fewer sessions and try again."
+        ) from exc
+    return span_id_list
 
 
 def _span_ids_for_select_all(request, project_id, trace_ids, span_ids, filters=None):

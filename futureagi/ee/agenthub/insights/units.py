@@ -33,6 +33,8 @@ from tracer.services.analysis_retention import retained_spans
 # output is the agent's reply, read as the session view reads it.
 from tracer.services.instant_eval_rows import agent_text as _agent_text
 from tracer.services.instant_eval_rows import message_text as _message_text
+from tracer.utils import pii_scrubber
+from tracer.utils.pii_scrubber import STRADDLE_CHARS
 
 logger = structlog.get_logger(__name__)
 
@@ -105,9 +107,38 @@ class _Turn:
     failed: bool = False
 
 
-def _clip(text: str, limit: int) -> str:
+def _cut_clear(text: str, limit: int) -> str:
+    """``text`` cut to at most ``limit`` characters, moved back before any
+    value redaction would replace that the cut would split. Redaction applies
+    Presidio and then the fixed-shape patterns, so the cut is clear of what
+    either finds. Only the STRADDLE_CHARS on each side of the cut are
+    scanned."""
+    if len(text) <= limit:
+        return text
+    if limit <= 0:
+        return ""
+    start = max(0, limit - STRADDLE_CHARS)
+    window = text[start : limit + STRADDLE_CHARS]
+    hits = pii_scrubber.find_pii_basic([window])[0]
+    found = pii_scrubber.find_pii([window])
+    if found is not None:
+        hits += found[0]
+    cut = end = limit - start
+    # The two can find overlapping values: move back until none holds the cut.
+    while inside := [hit.start for hit in hits if hit.start < end < hit.end]:
+        end = min(inside)
+    return text[: start + end] if end == cut else text[: start + end].rstrip()
+
+
+def _clip(text: str, limit: int, clear: bool = False) -> str:
+    """``text`` on one line, cut to fit ``limit`` characters with "…" when
+    longer. ``clear`` moves the cut back before any value redaction would replace
+    (``_cut_clear``), so no part of one is kept for redaction to miss."""
     text = " ".join(str(text or "").split())
-    return text if len(text) <= limit else f"{text[: limit - 1]}…"
+    if len(text) <= limit:
+        return text
+    kept = _cut_clear(text, limit - 1) if clear else text[: limit - 1]
+    return f"{kept}…"
 
 
 def _parts_text(text: str) -> str | None:
@@ -368,33 +399,40 @@ def _is_shown(step: dict) -> bool:
     return step.get("observation_type") == "tool" or _step_failed(step)
 
 
-def _field(step: dict, key: str, chars: int) -> str:
+def _field(step: dict, key: str, chars: int, clear: bool = False) -> str:
     """A step's input or output as it was sent: a tool's arguments and
-    result are data, not a chat message."""
+    result are data, not a chat message. ``clear``: every cut, the read's
+    own end too, is clear of a value redaction would replace."""
     raw = str(step.get(key) or "")
-    text = _clip(_scrub(raw), chars)
     # Read cut short, so more of it exists than the text could show.
-    if (step.get(f"{key}_chars") or 0) > len(raw) and not text.endswith("…"):
+    cut_short = (step.get(f"{key}_chars") or 0) > len(raw)
+    if clear and cut_short:
+        # A value is seen whole only with STRADDLE_CHARS read past it.
+        raw = _cut_clear(raw, len(raw) - STRADDLE_CHARS)
+    text = _clip(_scrub(raw), chars, clear)
+    if cut_short and not text.endswith("…"):
         text += "…"
     return text
 
 
-def _step_line(step: dict, chars: int) -> str:
+def _step_line(step: dict, chars: int, clear: bool = False) -> str:
     """``Tool name {args} -> result``, or ``Step name (kind) -> ERROR ...``,
     with what it returned below it when ``_call`` says so."""
     kind = str(step.get("observation_type") or "") or "span"
-    name = _name(_clip(step.get("name") or kind, 80))
+    name = _name(_clip(step.get("name") or kind, 80, clear))
     if kind == "tool":
-        head, args = f"Tool {name}", _field(step, "input", chars)
+        head, args = f"Tool {name}", _field(step, "input", chars, clear)
     else:
         head, args = f"Step {name} ({kind})", ""
     error = None
     if _step_failed(step):
-        error = _clip(step.get("status_message") or "", 200)
-    return _call(head, args, _field(step, "output", chars), error)
+        error = _clip(step.get("status_message") or "", 200, clear)
+    return _call(head, args, _field(step, "output", chars, clear), error)
 
 
-def _step_lines(steps: list[dict], *, chars: int, budget: int, total: int) -> list:
+def _step_lines(
+    steps: list[dict], *, chars: int, budget: int, total: int, clear: bool = False
+) -> list:
     """The steps a turn shows, in order: the failed ones, then the first and
     the last, while their lines fit ``budget`` characters; ``total`` is how
     many the trace holds."""
@@ -403,7 +441,7 @@ def _step_lines(steps: list[dict], *, chars: int, budget: int, total: int) -> li
     shown: dict[int, str] = {}
     used = 0
     for index in dict.fromkeys(failed + [i for pair in ends for i in pair]):
-        line = _step_line(steps[index], chars)
+        line = _step_line(steps[index], chars, clear)
         if used + len(line) <= budget:
             shown[index] = line
             used += len(line)
@@ -432,12 +470,15 @@ def _exchange(
     step_budget: int,
     indent: str = "",
     head: str = "",
+    clear: bool = False,
 ) -> _Turn:
     """One trace as ``User:``, its steps, then ``Assistant:``. ``seen`` holds
     the most images and audio parts any earlier turn's input carried: a chat
-    input repeats the history, so only a turn bringing more gets the note."""
+    input repeats the history, so only a turn bringing more gets the note.
+    ``clear``: every cut is clear of a value redaction would replace."""
     text_in, text_out = _io(root)
-    user, answer = _clip(text_in, text_chars), _clip(text_out, text_chars)
+    user = _clip(text_in, text_chars, clear)
+    answer = _clip(text_out, text_chars, clear)
     steps = steps or []
     raw_in = str((root.attrs_string or {}).get("input.value") or root.input or "")
     attrs = root.attrs_string or {}
@@ -463,13 +504,17 @@ def _exchange(
     lines += [
         indent + line.replace("\n", f"\n{indent}")
         for line in _step_lines(
-            shown, chars=step_chars, budget=step_budget, total=max(total, len(shown))
+            shown,
+            chars=step_chars,
+            budget=step_budget,
+            total=max(total, len(shown)),
+            clear=clear,
         )
     ]
     failed = _is_error(root) or any(_step_failed(s) for s in shown)
     if _is_error(root):
-        name = _name(_clip(root.name or "turn", 80))
-        message = _clip(root.status_message or "", 200)
+        name = _name(_clip(root.name or "turn", 80, clear))
+        message = _clip(root.status_message or "", 200, clear)
         lines.append(indent + _call(f"Step {name} (turn)", "", "", message))
     lines.append(f"{indent}Assistant: {answer}")
     return _Turn("\n".join(lines), failed)
@@ -623,7 +668,11 @@ def load_sessions(
     keep_empty: bool = False,
     read_steps: bool = True,
     version_cutoff: int | None = None,
+    clear_cuts: bool = False,
 ) -> dict[str, UnitText]:
+    """Each session's text and metrics. ``clear_cuts`` is for text that will
+    be redacted: every cut in it is clear of a value redaction would replace
+    (``_cut_clear``), so no part of one is kept."""
     from tracer.services.clickhouse.v2 import get_reader
 
     with get_reader() as reader:
@@ -664,6 +713,7 @@ def load_sessions(
                 step_chars=STEP_CHARS,
                 step_budget=STEP_BUDGET,
                 head=f"[Turn {number}] ",
+                clear=clear_cuts,
             )
             for number, span in enumerate(spans, start=1)
         ]

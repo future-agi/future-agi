@@ -9,7 +9,10 @@ import { trackEvent, Events } from "src/utils/Mixpanel";
 import logger from "src/utils/logger";
 import TabSvgIcon from "src/components/tabs/tab-svg-icon";
 import { useAuthContext } from "src/auth/hooks";
+import usePhone from "src/sections/common/ux/usePhone";
+import { isDatasetTabShown } from "src/launch/launchSwitch";
 
+// D1 tab order: Data · Experiments · Summary · Optimization.
 const TabOptions = [
   { label: "Data", value: "data", icons: "/assets/icons/summary/database.svg" },
   {
@@ -18,14 +21,14 @@ const TabOptions = [
     icons: "/assets/icons/navbar/ic_experiment.svg",
   },
   {
-    label: "Optimization",
-    value: "optimization",
-    icons: "/assets/icons/action_buttons/ic_optimize.svg",
-  },
-  {
     label: "Summary",
     value: "summary",
     icons: "/assets/icons/ic_summary.svg",
+  },
+  {
+    label: "Optimization",
+    value: "optimization",
+    icons: "/assets/icons/action_buttons/ic_optimize.svg",
   },
 ];
 
@@ -35,11 +38,12 @@ const DevelopBar = ({
   setCurrentTab,
   rowSelected,
   setRowSelected,
-  rightSection: _rightSection,
+  rightSection,
   tabRef,
   hideScenarioFeatures,
 }) => {
   const theme = useTheme();
+  const phone = usePhone();
   const [_openDialog, setOpenDialog] = useState(null); // Tracks which dialog is open
   const { role: _role } = useAuthContext();
   const _handleButtonClick = (action) => {
@@ -103,6 +107,13 @@ const DevelopBar = ({
 
   const closeDialog = () => setOpenDialog(null);
 
+  // Compare datasets, Data tab: its toolbar (columns, diff, Evaluate,
+  // download) sits on the tab strip's row. A single dataset's Data tab
+  // renders its own toolbar row below the strip instead.
+  const showCompareToolbar = Boolean(
+    isCompareDataset && currentTab === "data" && rightSection,
+  );
+
   return (
     <Box
       sx={{
@@ -117,16 +128,28 @@ const DevelopBar = ({
           alignItems: "center",
           justifyContent: "space-between",
           minHeight: theme.spacing(3.75),
+          // Phone: the compare toolbar takes its own line under the tabs.
+          ...(phone &&
+            showCompareToolbar && {
+              flexWrap: "wrap",
+              rowGap: theme.spacing(1),
+              pb: theme.spacing(1),
+            }),
         }}
       >
         <Box
           sx={{
             padding: theme.spacing(0),
             margin: theme.spacing(0),
+            minWidth: 0,
+            maxWidth: "100%",
           }}
         >
           <Tabs
             sx={{ boxShadow: "none" }}
+            // Phone: the four tabs scroll inside the strip, not the page.
+            variant={phone ? "scrollable" : "standard"}
+            scrollButtons={false}
             value={currentTab}
             onChange={(e, value) => {
               setCurrentTab(value);
@@ -139,6 +162,14 @@ const DevelopBar = ({
             {TabOptions.map((tab) => {
               // If hideScenarioFeatures is true, only show the Data tab
               if (hideScenarioFeatures && tab.value !== "data") {
+                return null;
+              }
+              // L6 launch switch: a tab the launch hides (Experiments,
+              // Summary) has no button; compare datasets keeps its Summary.
+              if (
+                !isDatasetTabShown(tab.value) &&
+                !(isCompareDataset && tab.value === "summary")
+              ) {
                 return null;
               }
               // Existing logic for compareDataset
@@ -155,11 +186,14 @@ const DevelopBar = ({
                   key={tab.value}
                   label={tab.label}
                   value={tab.value}
+                  // Phone: labels only, so every tab fits without clipping.
                   icon={
-                    <TabSvgIcon
-                      src={tab.icons}
-                      active={tab.value === currentTab}
-                    />
+                    phone ? undefined : (
+                      <TabSvgIcon
+                        src={tab.icons}
+                        active={tab.value === currentTab}
+                      />
+                    )
                   }
                   iconPosition="start"
                 />
@@ -167,6 +201,8 @@ const DevelopBar = ({
             })}
           </Tabs>
         </Box>
+
+        {showCompareToolbar ? rightSection : null}
 
         {/* {rowSelected.length > 0 && (
           <Box
@@ -225,9 +261,6 @@ const DevelopBar = ({
             ))}
           </Box>
         )} */}
-        {/* <ShowComponent condition={currentTab !== "data" || isCompareDataset}>
-          {rightSection}
-        </ShowComponent> */}
 
         {/* Delete Confirmation Dialog */}
         {/* <CustomDialog

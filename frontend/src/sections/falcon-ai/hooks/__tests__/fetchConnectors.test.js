@@ -63,4 +63,149 @@ describe("fetchConnectors catalog resilience", () => {
     expect(result.partial).toBe(true);
     expect(result.results).toEqual([]);
   });
+
+  it("lists Gateway catalog and active org-config custom servers without calling Falcon connectors when includeLegacy=false", async () => {
+    mocks.endpoints.gateway.connectorCatalog = "/gateway/connector-catalog";
+    mocks.get.mockImplementation((url) => {
+      if (url === "/gateway/connector-catalog") {
+        return Promise.resolve({
+          data: {
+            results: [
+              {
+                id: "github",
+                name: "GitHub",
+                connected: true,
+                servers: [{ server_id: "github-gw", connected: true }],
+              },
+            ],
+          },
+        });
+      }
+      if (url === "/gateway/org-config/active") {
+        return Promise.resolve({
+          data: {
+            result: {
+              mcp: {
+                enabled: true,
+                servers: {
+                  "github-gw": { enabled: true, name: "GitHub" },
+                  "internal-wiki": { enabled: true, name: "Internal Wiki" },
+                  "disabled-srv": { enabled: false, name: "Disabled Server" },
+                },
+              },
+            },
+          },
+        });
+      }
+      return Promise.reject(new Error(`Unexpected URL: ${url}`));
+    });
+
+    const result = await fetchConnectors({ includeLegacy: false });
+    expect(mocks.get).not.toHaveBeenCalledWith(
+      "/falcon/connectors",
+      expect.anything(),
+    );
+    expect(mocks.get).not.toHaveBeenCalledWith("/falcon/connectors");
+    expect(result.partial).toBe(false);
+    expect(result.results.map((c) => c.id)).toEqual([
+      "github-gw",
+      "internal-wiki",
+    ]);
+    expect(result.byId["github"]?.name).toBe("GitHub");
+    expect(result.byId["github-gw"]?.name).toBe("GitHub");
+    expect(result.byId["internal-wiki"]?.name).toBe("Internal Wiki");
+    expect(result.byId["disabled-srv"]).toBeUndefined();
+  });
+
+  it("omits org-config custom servers when org MCP is disabled and preserves legacy byId on name overlap", async () => {
+    mocks.endpoints.gateway.connectorCatalog = "/gateway/connector-catalog";
+    mocks.get.mockImplementation((url) => {
+      if (url === "/gateway/connector-catalog") {
+        return Promise.resolve({
+          data: {
+            results: [
+              {
+                id: "slack",
+                name: "Slack",
+                connected: true,
+                servers: [{ server_id: "slack-gw", connected: true }],
+              },
+            ],
+          },
+        });
+      }
+      if (url === "/gateway/org-config/active") {
+        return Promise.resolve({
+          data: {
+            result: {
+              mcp: {
+                enabled: false,
+                servers: {
+                  "disabled-org-srv": { enabled: true, name: "Should Hide" },
+                },
+              },
+            },
+          },
+        });
+      }
+      if (url === "/falcon/connectors") {
+        return Promise.resolve({
+          data: {
+            results: [
+              { id: "saved-falcon-slack", name: "Slack", is_verified: true },
+              { id: "saved-falcon-jira", name: "Jira", is_verified: true },
+            ],
+          },
+        });
+      }
+      return Promise.reject(new Error(`Unexpected URL: ${url}`));
+    });
+
+    const result = await fetchConnectors();
+    expect(result.partial).toBe(false);
+    expect(result.results.map((c) => c.id)).toEqual([
+      "slack-gw",
+      "saved-falcon-jira",
+    ]);
+    expect(result.byId["saved-falcon-slack"]?.name).toBe("Slack");
+    expect(result.byId["disabled-org-srv"]).toBeUndefined();
+  });
+
+  it("omits org-config custom servers when mcp.enabled is omitted (matches backend mcp.enabled === true)", async () => {
+    mocks.get.mockImplementation((url) => {
+      if (url === "/gateway/org-config/active") {
+        return Promise.resolve({
+          data: {
+            result: {
+              mcp: {
+                servers: {
+                  "implicit-srv": { enabled: true, name: "Implicit Server" },
+                },
+              },
+            },
+          },
+        });
+      }
+      return Promise.reject(new Error(`Unexpected URL: ${url}`));
+    });
+
+    const result = await fetchConnectors({ includeLegacy: false });
+    expect(result.partial).toBe(false);
+    expect(result.results).toEqual([]);
+    expect(result.byId["implicit-srv"]).toBeUndefined();
+  });
+
+  it("returns empty without throwing when no connector endpoints are enabled", async () => {
+    const savedOrgConfig = mocks.endpoints.gateway.orgConfig;
+    mocks.endpoints.gateway.orgConfig = undefined;
+    try {
+      const result = await fetchConnectors({ includeLegacy: false });
+      expect(mocks.get).not.toHaveBeenCalled();
+      expect(result.results).toEqual([]);
+      expect(result.partial).toBe(false);
+      expect(result.catalogUnsupported).toBe(true);
+    } finally {
+      mocks.endpoints.gateway.orgConfig = savedOrgConfig;
+    }
+  });
 });
