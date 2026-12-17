@@ -240,7 +240,7 @@ def test_every_caller_states_make_default():
     # 18 includes the external metric versions (model_hub/services/
     # external_metrics.py), the Insights demo seed's Ask evaluators
     # (tracer/management/commands/_insights_demo_ask.py) and the remote scorer
-    # create (model_hub/services/remote_eval.py).
+    # create (model_hub/views/remote_eval.py).
     assert len(calls) == 18, (
         f"expected 18 EvalTemplateVersion.objects.create_version calls, "
         f"found {len(calls)}: {[(str(r), ln) for r, ln, _ in calls]}"
