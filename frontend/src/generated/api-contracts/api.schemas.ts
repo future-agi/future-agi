@@ -3051,6 +3051,109 @@ export interface AgentccBlocklistApi {
   readonly updated_at?: string;
 }
 
+export type MCPOAuthConfigurationApiMode =
+  (typeof MCPOAuthConfigurationApiMode)[keyof typeof MCPOAuthConfigurationApiMode];
+
+export const MCPOAuthConfigurationApiMode = {
+  shared: "shared",
+  per_user: "per_user",
+} as const;
+
+export type MCPOAuthConfigurationApiRegistration =
+  (typeof MCPOAuthConfigurationApiRegistration)[keyof typeof MCPOAuthConfigurationApiRegistration];
+
+export const MCPOAuthConfigurationApiRegistration = {
+  dcr: "dcr",
+  manual: "manual",
+} as const;
+
+export interface MCPOAuthConfigurationApi {
+  configured: boolean;
+  mode: MCPOAuthConfigurationApiMode;
+  registration: MCPOAuthConfigurationApiRegistration;
+  has_secret: boolean;
+  /** @minLength 1 */
+  discovery_url: string;
+  /** @minLength 1 */
+  redirect_uri: string;
+  version?: number;
+  gateway_synced?: boolean;
+  mcp_enabled?: boolean;
+  mcp_turned_on?: boolean;
+}
+
+export interface MCPOAuthConfigurationResponseApi {
+  status: boolean;
+  result: MCPOAuthConfigurationApi;
+}
+
+export type MCPOAuthAppRequestApiMode =
+  (typeof MCPOAuthAppRequestApiMode)[keyof typeof MCPOAuthAppRequestApiMode];
+
+export const MCPOAuthAppRequestApiMode = {
+  shared: "shared",
+  per_user: "per_user",
+} as const;
+
+export type MCPOAuthAppRequestApiRegistration =
+  (typeof MCPOAuthAppRequestApiRegistration)[keyof typeof MCPOAuthAppRequestApiRegistration];
+
+export const MCPOAuthAppRequestApiRegistration = {
+  dcr: "dcr",
+  manual: "manual",
+} as const;
+
+export type MCPOAuthAppRequestApiUrlVariables = { [key: string]: string };
+
+export interface MCPOAuthAppRequestApi {
+  /**
+   * @minLength 1
+   * @maxLength 64
+   */
+  provider_id?: string;
+  mode: MCPOAuthAppRequestApiMode;
+  registration: MCPOAuthAppRequestApiRegistration;
+  url_variables?: MCPOAuthAppRequestApiUrlVariables;
+  /**
+   * @minLength 1
+   * @maxLength 2048
+   */
+  client_id?: string;
+  client_secret?: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  registration_host?: string;
+}
+
+export type MCPOAuthDiscoveryRequestApiUrlVariables = { [key: string]: string };
+
+export interface MCPOAuthDiscoveryRequestApi {
+  /**
+   * @minLength 1
+   * @maxLength 64
+   */
+  provider_id?: string;
+  url_variables?: MCPOAuthDiscoveryRequestApiUrlVariables;
+}
+
+export interface MCPOAuthDiscoveryApi {
+  /** @minLength 1 */
+  issuer: string;
+  dcr_supported: boolean;
+  pkce_s256: boolean;
+  /** @minLength 1 */
+  redirect_uri: string;
+  /** @minLength 1 */
+  registration_host?: string;
+}
+
+export interface MCPOAuthDiscoveryResponseApi {
+  status: boolean;
+  result: MCPOAuthDiscoveryApi;
+}
+
 export type ConnectorCatalogListResponseApiResultsItem = {
   [key: string]: string;
 };
@@ -3078,6 +3181,64 @@ export type ConnectorCatalogAppResponseApiResult = { [key: string]: string };
 export interface ConnectorCatalogAppResponseApi {
   status: boolean;
   result: ConnectorCatalogAppResponseApiResult;
+}
+
+export interface OAuthClientApi {
+  id: string;
+  /** @minLength 1 */
+  client_group: string;
+  /** @minLength 1 */
+  server_id: string;
+  /** @minLength 1 */
+  client_id: string;
+  label: string;
+  /** @minLength 1 */
+  status: string;
+  version: number;
+  created_at: string;
+  rotated_at: string;
+  has_secret: boolean;
+}
+
+export interface OAuthClientListResponseApi {
+  count: number;
+  /** @minLength 1 */
+  next: string;
+  /** @minLength 1 */
+  previous: string;
+  total_pages: number;
+  current_page: number;
+  results: OAuthClientApi[];
+}
+
+export interface OAuthClientCreateRequestApi {
+  /**
+   * @minLength 1
+   * @maxLength 40
+   */
+  client_group?: string;
+  /**
+   * @minLength 1
+   * @maxLength 64
+   */
+  server_id?: string;
+  /**
+   * @minLength 1
+   * @maxLength 2048
+   */
+  client_id: string;
+  client_secret: string;
+  /** @maxLength 255 */
+  label?: string;
+}
+
+export interface OAuthClientResponseApi {
+  status: boolean;
+  result: OAuthClientApi;
+}
+
+export interface OAuthClientRotateRequestApi {
+  client_secret: string;
 }
 
 export type ConnectorVirtualBundleSummaryApiApproval = {
@@ -70395,6 +70556,18 @@ export const AgentccConnectorsCatalogListConnected = {
   true: "true",
   false: "false",
 } as const;
+
+export type AgentccConnectorsOauthClientsListParams = {
+  /**
+   * @minimum 1
+   */
+  page?: number;
+  /**
+   * @minimum 1
+   * @maximum 200
+   */
+  limit?: number;
+};
 
 export type AgentccCustomPropertiesListParams = {
   /**

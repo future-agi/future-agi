@@ -71,11 +71,12 @@ from agentcc.contracts.gateway_admin import (
     MCPOrgConfig,
     MCPServerCredential,
 )
-from agentcc.models.mcp_credential import AgentccMCPCredential
+from agentcc.models.mcp_credential import URL_MAX_LENGTH, AgentccMCPCredential
 from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.services import (
     config_push,
     connector_catalog_parts,
+    connector_oauth_clients,
     mcp_credential_placement,
     org_config_secrets,
 )
@@ -208,6 +209,16 @@ class MCPCredentialExists(MCPCredentialError):
 
 class MCPCredentialNotActive(MCPCredentialError):
     code = "mcp_credential_not_active"
+
+
+class OrgOAuthClientInvalid(MCPCredentialError):
+    """An organization OAuth client write was refused."""
+
+    code = "invalid_connector_oauth_client"
+
+
+class OrgOAuthClientExists(MCPCredentialExists):
+    code = "connector_oauth_client_exists"
 
 
 class ManagedToolsDisabled(MCPCredentialError):
@@ -1167,6 +1178,272 @@ def credentials_for_org(org: Organization, server_id: str | None = None, *, user
     if server_id:
         rows = rows.filter(server_id=server_id)
     return list(rows.order_by("server_id", "-created_at"))
+
+
+class SealedSecret:
+    """An OAuth client secret kept out of repr, str, copy, and pickle output."""
+
+    __slots__ = ("_value",)
+
+    def __init__(self, value: str) -> None:
+        self._value = value
+
+    def __repr__(self) -> str:
+        return "<redacted>"
+
+    def __str__(self) -> str:
+        return "<redacted>"
+
+    def __copy__(self) -> "SealedSecret":
+        return self
+
+    def __deepcopy__(self, memo: dict[int, object]) -> "SealedSecret":
+        return self
+
+    def __reduce__(self) -> tuple[object, ...]:
+        raise TypeError("a sealed OAuth client secret is not serialisable")
+
+
+def create_oauth_client(
+    org: Organization,
+    *,
+    client_group: str | None = None,
+    server_id: str | None = None,
+    client_id: str,
+    client_secret: SealedSecret,
+    actor: User | None,
+    label: str = "",
+) -> AgentccMCPCredential:
+    """Store an org's encrypted BYO OAuth client row in the vault.
+
+    Nothing is pushed to the gateway. Raises ``OrgOAuthClientInvalid`` for an
+    invalid key/client_id/secret/label or excluded provider,
+    ``MCPServerNotFound`` when ``server_id`` is not in the org's active MCP
+    config, and ``OrgOAuthClientExists`` when an active client already exists
+    for that key.
+    """
+    key = _oauth_client_key(client_group, server_id)
+    problem = (
+        _client_id_problem(client_id)
+        or _sealed_problem(client_secret)
+        or _label_problem(label)
+    )
+    if problem is not None:
+        raise OrgOAuthClientInvalid(problem)
+    with transaction.atomic():
+        lock_org(org.pk)
+        if server_id is not None:
+            _require_server(_active_mcp(org.pk), server_id)
+        if _active_oauth_client(org.pk, key).exists():
+            raise OrgOAuthClientExists(
+                "an active OAuth client is stored for this key: rotate or revoke it"
+            )
+        encrypted, error_type = _sealed_ciphertext(client_secret)
+        if encrypted is None:
+            raise RuntimeError(
+                f"the client secret could not be encrypted ({error_type})"
+            )
+        row = AgentccMCPCredential.objects.create(
+            organization=org,
+            server_id=key,
+            scope=Scope.SHARED,
+            kind=Kind.OAUTH_CLIENT,
+            oauth_client_id=client_id,
+            encrypted_secret=encrypted,
+            label=label,
+            created_by=actor,
+        )
+    _log_oauth_client("connector_oauth_client_created", row, actor)
+    return row
+
+
+def rotate_oauth_client(
+    credential: AgentccMCPCredential,
+    client_secret: SealedSecret,
+    actor: User | None,
+) -> AgentccMCPCredential:
+    """Replace an active org OAuth client's secret in place and bump version."""
+    problem = _sealed_problem(client_secret)
+    if problem is not None:
+        raise OrgOAuthClientInvalid(problem)
+    with transaction.atomic():
+        lock_org(credential.organization_id)
+        row = _locked_oauth_client(credential)
+        if row.status != Status.ACTIVE:
+            raise MCPCredentialNotActive("only an active OAuth client can be rotated")
+        encrypted, error_type = _sealed_ciphertext(client_secret)
+        if encrypted is None:
+            raise RuntimeError(
+                f"the client secret could not be encrypted ({error_type})"
+            )
+        row.encrypted_secret = encrypted
+        row.version += 1
+        row.rotated_at = timezone.now()
+        row.save(update_fields=["encrypted_secret", "version", "rotated_at"])
+    _log_oauth_client("connector_oauth_client_rotated", row, actor)
+    return row
+
+
+def revoke_oauth_client(
+    credential: AgentccMCPCredential,
+    actor: User | None,
+) -> AgentccMCPCredential:
+    """Revoke an org OAuth client row idempotently."""
+    with transaction.atomic():
+        lock_org(credential.organization_id)
+        row = _locked_oauth_client(credential)
+        if row.status != Status.REVOKED:
+            row.status = Status.REVOKED
+            row.save(update_fields=["status"])
+            changed = True
+        else:
+            changed = False
+    if changed:
+        _log_oauth_client("connector_oauth_client_revoked", row, actor)
+    return row
+
+
+def oauth_clients_queryset_for_org(org: Organization):
+    """Return the org-managed OAuth client queryset for ``org`` without loading ciphertext."""
+    return (
+        AgentccMCPCredential.objects.filter(
+            organization=org,
+            kind=Kind.OAUTH_CLIENT,
+            scope=Scope.SHARED,
+            user__isnull=True,
+            account_label="",
+        )
+        .defer("encrypted_secret", "encrypted_refresh")
+        .order_by("server_id", "-created_at")
+    )
+
+
+def oauth_clients_for_org(org: Organization) -> list[AgentccMCPCredential]:
+    """Return all org-managed OAuth client rows for ``org`` without loading ciphertext."""
+    return list(oauth_clients_queryset_for_org(org))
+
+
+def oauth_client_for_org(
+    org: Organization, credential_id: uuid.UUID | str
+) -> AgentccMCPCredential | None:
+    """Return one org-managed OAuth client row belonging to ``org``, or None."""
+    return (
+        AgentccMCPCredential.objects.filter(
+            pk=credential_id,
+            organization=org,
+            kind=Kind.OAUTH_CLIENT,
+            scope=Scope.SHARED,
+            user__isnull=True,
+            account_label="",
+        )
+        .defer("encrypted_secret", "encrypted_refresh")
+        .first()
+    )
+
+
+def describe_oauth_client(credential: AgentccMCPCredential) -> dict[str, object]:
+    """Return the public metadata projection of an org OAuth client (never the secret)."""
+    key = credential.server_id
+    group_prefix = connector_oauth_clients.GROUP_KEY_PREFIX
+    server_prefix = connector_oauth_clients.SERVER_KEY_PREFIX
+    return {
+        "id": str(credential.pk),
+        "client_group": key[len(group_prefix) :]
+        if key.startswith(group_prefix)
+        else None,
+        "server_id": key[len(server_prefix) :]
+        if key.startswith(server_prefix)
+        else None,
+        "client_id": credential.oauth_client_id,
+        "label": credential.label,
+        "status": credential.status,
+        "version": credential.version,
+        "created_at": credential.created_at,
+        "rotated_at": credential.rotated_at,
+        "has_secret": True,
+    }
+
+
+def _oauth_client_key(client_group: str | None, server_id: str | None) -> str:
+    if server_id is not None and (
+        not isinstance(server_id, str)
+        or not SERVER_ID.fullmatch(server_id)
+        or is_managed(server_id)
+    ):
+        raise OrgOAuthClientInvalid(
+            "server_id must be one of the org's MCP server ids, never a managed "
+            f"(fagi.*) one, and match {SERVER_ID.pattern}"
+        )
+    try:
+        return connector_oauth_clients.org_client_key(
+            client_group=client_group, server_id=server_id
+        )
+    except connector_oauth_clients.ConnectorOAuthClientError as exc:
+        raise OrgOAuthClientInvalid(str(exc)) from None
+
+
+def _client_id_problem(client_id: object) -> str | None:
+    if _plain_text(client_id, URL_MAX_LENGTH):
+        return None
+    return (
+        f"client_id must be a non-empty string of at most {URL_MAX_LENGTH} "
+        "characters, with no surrounding spaces or control characters"
+    )
+
+
+def _sealed_problem(sealed: object) -> str | None:
+    if isinstance(sealed, SealedSecret) and _plain_text(
+        sealed._value, MAX_SECRET_CHARS
+    ):
+        return None
+    return (
+        "client_secret must be a non-empty string of at most "
+        f"{MAX_SECRET_CHARS} characters, with no surrounding spaces, control "
+        f"characters or {ENCRYPTED_PREFIX} prefix"
+    )
+
+
+def _label_problem(label: object) -> str | None:
+    if isinstance(label, str) and len(label) <= 255:
+        return None
+    return "label must be a string of at most 255 characters"
+
+
+def _plain_text(value: object, max_chars: int) -> bool:
+    return (
+        isinstance(value, str)
+        and bool(value)
+        and value == value.strip()
+        and not any(ord(c) < 32 or ord(c) == 127 for c in value)
+        and len(value) <= max_chars
+        and not value.startswith(ENCRYPTED_PREFIX)
+    )
+
+
+def _sealed_ciphertext(sealed: SealedSecret) -> tuple[str | None, str]:
+    try:
+        return encrypt_token(sealed._value), ""
+    except (ValueError, TypeError, RuntimeError, OSError) as exc:
+        return None, type(exc).__name__
+
+
+def _active_oauth_client(org_id: uuid.UUID | str, key: str):
+    return AgentccMCPCredential.objects.filter(
+        organization_id=org_id,
+        server_id=key,
+        kind=Kind.OAUTH_CLIENT,
+        scope=Scope.SHARED,
+        user__isnull=True,
+        account_label="",
+        status=Status.ACTIVE,
+    )
+
+
+def _locked_oauth_client(credential: AgentccMCPCredential) -> AgentccMCPCredential:
+    row = _locked(credential)
+    if row.kind != Kind.OAUTH_CLIENT:
+        raise MCPCredentialError("this credential is not an org OAuth client")
+    return row
 
 
 def _revoke_server_clients(org: Organization, server_ids, reason: str) -> list:

@@ -2615,16 +2615,11 @@ export const endpoints = {
       }),
     connectorCatalog: apiPath("/agentcc/connectors/catalog/"),
     connectorVirtualBundles: apiPath("/agentcc/connectors/virtual-bundles/"),
-    connectorOAuthClients: uncontractedApiPath(
-      "/agentcc/connectors/oauth-clients/",
-    ),
+    connectorOAuthClients: apiPath("/agentcc/connectors/oauth-clients/"),
     connectorOAuthClient: (credentialId) =>
-      uncontractedApiPath(
-        "/agentcc/connectors/oauth-clients/{credential_id}/",
-        {
-          credential_id: credentialId,
-        },
-      ),
+      apiPath("/agentcc/connectors/oauth-clients/{credential_id}/", {
+        credential_id: credentialId,
+      }),
     connectorAdd: (appId) =>
       uncontractedApiPath("/agentcc/connectors/apps/{app_id}/add/", {
         app_id: appId,
