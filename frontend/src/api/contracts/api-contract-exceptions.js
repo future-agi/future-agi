@@ -104,8 +104,6 @@ export const API_CONTRACT_EXCEPTIONS = Object.freeze({
   "/agentcc/mcp/credentials/{credential_id}/": GATEWAY_MCP,
   "/agentcc/mcp/credentials/{credential_id}/rotate/": GATEWAY_MCP,
   "/agentcc/mcp/probe/": GATEWAY_MCP,
-  "/agentcc/gateways/{gateway_id}/mcp-analytics/": GATEWAY_MCP,
-  "/agentcc/mcp/analytics/": GATEWAY_MCP,
   "/agentcc/siem/destinations/": GATEWAY_SIEM,
   "/agentcc/siem/destinations/test-connection/": GATEWAY_SIEM,
   "/agentcc/siem/destinations/{id}/": GATEWAY_SIEM,

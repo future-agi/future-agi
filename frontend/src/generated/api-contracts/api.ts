@@ -216,6 +216,7 @@ import type {
   AgentccEmailAlertsListParams,
   AgentccEmptyRequestApi,
   AgentccErrorResponseApi,
+  AgentccGatewaysMcpAnalyticsListParams,
   AgentccGuardrailConfigsPiiEntitiesParams,
   AgentccGuardrailConfigsTopicsParams,
   AgentccGuardrailFeedbackApi,
@@ -227,6 +228,7 @@ import type {
   AgentccGuardrailPoliciesListParams,
   AgentccGuardrailPolicyApi,
   AgentccListResultResponseApi,
+  AgentccMcpAnalyticsListParams,
   AgentccMcpRegistryListParams,
   AgentccOrgConfigApi,
   AgentccOrgConfigsActive200,
@@ -1067,6 +1069,8 @@ import type {
   LocalFileDatasetCreateStartedResponseApi,
   LoginRequestApi,
   LogoutRequestApi,
+  MCPAnalyticsErrorResponseApi,
+  MCPAnalyticsResponseApi,
   MCPAnalyticsSummaryResponseApi,
   MCPAnalyticsTimelineResponseApi,
   MCPAnalyticsToolsResponseApi,
@@ -15280,6 +15284,88 @@ export const agentccGatewaysProtectTemplates = async (
   );
 };
 
+export type agentccGatewaysMcpAnalyticsListResponse200 = {
+  data: MCPAnalyticsResponseApi;
+  status: 200;
+};
+
+export type agentccGatewaysMcpAnalyticsListResponse400 = {
+  data: MCPAnalyticsErrorResponseApi;
+  status: 400;
+};
+
+export type agentccGatewaysMcpAnalyticsListResponse401 = {
+  data: MCPAnalyticsErrorResponseApi;
+  status: 401;
+};
+
+export type agentccGatewaysMcpAnalyticsListResponse403 = {
+  data: MCPAnalyticsErrorResponseApi;
+  status: 403;
+};
+
+export type agentccGatewaysMcpAnalyticsListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403>;
+};
+
+export type agentccGatewaysMcpAnalyticsListResponseSuccess =
+  agentccGatewaysMcpAnalyticsListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccGatewaysMcpAnalyticsListResponseError = (
+  | agentccGatewaysMcpAnalyticsListResponse400
+  | agentccGatewaysMcpAnalyticsListResponse401
+  | agentccGatewaysMcpAnalyticsListResponse403
+  | agentccGatewaysMcpAnalyticsListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccGatewaysMcpAnalyticsListResponse =
+  | agentccGatewaysMcpAnalyticsListResponseSuccess
+  | agentccGatewaysMcpAnalyticsListResponseError;
+
+export const getAgentccGatewaysMcpAnalyticsListUrl = (
+  gatewayId: string,
+  params?: AgentccGatewaysMcpAnalyticsListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/agentcc/gateways/${gatewayId}/mcp-analytics/?${stringifiedParams}`
+    : `/agentcc/gateways/${gatewayId}/mcp-analytics/`;
+};
+
+/**
+ * GET /agentcc/mcp/analytics/ and GET /agentcc/gateways/<gateway_id>/mcp-analytics/
+ */
+export const agentccGatewaysMcpAnalyticsList = async (
+  gatewayId: string,
+  params?: AgentccGatewaysMcpAnalyticsListParams,
+  options?: RequestInit,
+): Promise<agentccGatewaysMcpAnalyticsListResponse> => {
+  return apiMutator<agentccGatewaysMcpAnalyticsListResponse>(
+    getAgentccGatewaysMcpAnalyticsListUrl(gatewayId, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
 export type agentccGatewaysReadResponse200 = {
   data: GatewayDetailResponseApi;
   status: 200;
@@ -17901,6 +17987,86 @@ export const agentccMcpRegistryDelete = async (
     {
       ...options,
       method: "DELETE",
+    },
+  );
+};
+
+export type agentccMcpAnalyticsListResponse200 = {
+  data: MCPAnalyticsResponseApi;
+  status: 200;
+};
+
+export type agentccMcpAnalyticsListResponse400 = {
+  data: MCPAnalyticsErrorResponseApi;
+  status: 400;
+};
+
+export type agentccMcpAnalyticsListResponse401 = {
+  data: MCPAnalyticsErrorResponseApi;
+  status: 401;
+};
+
+export type agentccMcpAnalyticsListResponse403 = {
+  data: MCPAnalyticsErrorResponseApi;
+  status: 403;
+};
+
+export type agentccMcpAnalyticsListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403>;
+};
+
+export type agentccMcpAnalyticsListResponseSuccess =
+  agentccMcpAnalyticsListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccMcpAnalyticsListResponseError = (
+  | agentccMcpAnalyticsListResponse400
+  | agentccMcpAnalyticsListResponse401
+  | agentccMcpAnalyticsListResponse403
+  | agentccMcpAnalyticsListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccMcpAnalyticsListResponse =
+  | agentccMcpAnalyticsListResponseSuccess
+  | agentccMcpAnalyticsListResponseError;
+
+export const getAgentccMcpAnalyticsListUrl = (
+  params?: AgentccMcpAnalyticsListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/agentcc/mcp/analytics/?${stringifiedParams}`
+    : `/agentcc/mcp/analytics/`;
+};
+
+/**
+ * GET /agentcc/mcp/analytics/ and GET /agentcc/gateways/<gateway_id>/mcp-analytics/
+ */
+export const agentccMcpAnalyticsList = async (
+  params?: AgentccMcpAnalyticsListParams,
+  options?: RequestInit,
+): Promise<agentccMcpAnalyticsListResponse> => {
+  return apiMutator<agentccMcpAnalyticsListResponse>(
+    getAgentccMcpAnalyticsListUrl(params),
+    {
+      ...options,
+      method: "GET",
     },
   );
 };

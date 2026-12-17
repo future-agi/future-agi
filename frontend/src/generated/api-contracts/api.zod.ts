@@ -6042,6 +6042,158 @@ export const AgentccGatewaysProtectTemplatesResponse = zod.object({
 });
 
 /**
+ * GET /agentcc/mcp/analytics/ and GET /agentcc/gateways/<gateway_id>/mcp-analytics/
+ */
+export const AgentccGatewaysMcpAnalyticsListParams = zod.object({
+  gateway_id: zod.string(),
+});
+
+export const agentccGatewaysMcpAnalyticsListQueryRangeDefault = `7d`;
+
+export const agentccGatewaysMcpAnalyticsListQueryScopeDefault = `all`;
+
+export const AgentccGatewaysMcpAnalyticsListQueryParams = zod.object({
+  range: zod
+    .string()
+    .min(1)
+    .default(agentccGatewaysMcpAnalyticsListQueryRangeDefault)
+    .describe("Time window: one of 24h, 7d, 30d."),
+  scope: zod
+    .string()
+    .min(1)
+    .default(agentccGatewaysMcpAnalyticsListQueryScopeDefault)
+    .describe("Credential scope filter: one of all, personal, workspace."),
+  connector_id: zod.string().optional(),
+  server_id: zod.string().optional(),
+  api_key_id: zod.string().optional(),
+  user_id: zod.string().optional(),
+  gateway_id: zod.string().optional(),
+});
+
+export const AgentccGatewaysMcpAnalyticsListResponse = zod.object({
+  source: zod.string().min(1),
+  range: zod.string().min(1),
+  scope: zod.string().min(1),
+  gateway_id: zod.string().optional(),
+  summary: zod.object({
+    total_calls: zod.number(),
+    success_rate: zod.number(),
+    p50_latency_ms: zod.number(),
+    p95_latency_ms: zod.number(),
+    guardrail_blocks: zod.number(),
+    errors: zod.number(),
+    error_count: zod.number(),
+    unique_users: zod.number(),
+    unique_api_keys: zod.number(),
+    active_connectors: zod.number(),
+    estimated_spend_usd: zod.number(),
+    byo_calls: zod.number(),
+    managed_oauth_calls: zod.number(),
+  }),
+  buckets: zod.array(
+    zod.object({
+      ts: zod.string().min(1),
+      label: zod.string().min(1),
+      total_calls: zod.number(),
+      success_calls: zod.number(),
+      errors: zod.number(),
+      guardrail_blocks: zod.number(),
+      p50_latency_ms: zod.number(),
+      p95_latency_ms: zod.number(),
+    }),
+  ),
+  apps: zod.array(
+    zod.object({
+      id: zod.string().min(1),
+      name: zod.string().min(1),
+      scope: zod.string().min(1),
+      calls: zod.number(),
+      success_rate: zod.number(),
+      p50_latency_ms: zod.number(),
+      p95_latency_ms: zod.number(),
+      guardrail_blocks: zod.number(),
+      errors: zod.number(),
+      top_tool: zod.string(),
+      unique_users: zod.number(),
+      unique_api_keys: zod.number(),
+    }),
+  ),
+  top_apps: zod.array(
+    zod.object({
+      id: zod.string().min(1),
+      name: zod.string().min(1),
+      scope: zod.string().min(1),
+      calls: zod.number(),
+      success_rate: zod.number(),
+      p50_latency_ms: zod.number(),
+      p95_latency_ms: zod.number(),
+      guardrail_blocks: zod.number(),
+      errors: zod.number(),
+      top_tool: zod.string(),
+      unique_users: zod.number(),
+      unique_api_keys: zod.number(),
+    }),
+  ),
+  top_clients: zod.array(
+    zod.object({
+      client_id: zod.string().min(1),
+      name: zod.string().min(1),
+      calls: zod.number(),
+      success_rate: zod.number(),
+      errors: zod.number(),
+      guardrail_blocks: zod.number(),
+      p50_latency_ms: zod.number(),
+      p95_latency_ms: zod.number(),
+    }),
+  ),
+  by_user: zod.array(
+    zod.object({
+      user_id: zod.string().min(1),
+      email: zod.string(),
+      display_name: zod.string(),
+      calls: zod.number(),
+      success_rate: zod.number(),
+      errors: zod.number(),
+      guardrail_blocks: zod.number(),
+      top_connector: zod.string(),
+      top_tool: zod.string(),
+      last_called_at: zod.string(),
+    }),
+  ),
+  by_api_key: zod.array(
+    zod.object({
+      api_key_id: zod.string().min(1),
+      key_name: zod.string(),
+      key_prefix: zod.string(),
+      calls: zod.number(),
+      success_rate: zod.number(),
+      errors: zod.number(),
+      guardrail_blocks: zod.number(),
+      top_connector: zod.string(),
+      top_tool: zod.string(),
+      last_called_at: zod.string(),
+    }),
+  ),
+  recent_calls: zod.array(
+    zod.object({
+      id: zod.number(),
+      created_at: zod.string(),
+      connector_id: zod.string().min(1),
+      connector_name: zod.string().min(1),
+      tool_name: zod.string(),
+      api_key_id: zod.string(),
+      api_key_name: zod.string(),
+      user_id: zod.string(),
+      user_email: zod.string(),
+      status: zod.string().min(1),
+      decision: zod.string().min(1),
+      latency_ms: zod.number(),
+      error_code: zod.string(),
+    }),
+  ),
+});
+
+/**
  * Accept any pk and ignore it — there is only one gateway.
  */
 export const AgentccGatewaysReadParams = zod.object({
@@ -7596,6 +7748,154 @@ export const AgentccMcpRegistryDeleteResponse = zod.object({
     deleted: zod.boolean(),
     id: zod.number(),
   }),
+});
+
+/**
+ * GET /agentcc/mcp/analytics/ and GET /agentcc/gateways/<gateway_id>/mcp-analytics/
+ */
+export const agentccMcpAnalyticsListQueryRangeDefault = `7d`;
+
+export const agentccMcpAnalyticsListQueryScopeDefault = `all`;
+
+export const AgentccMcpAnalyticsListQueryParams = zod.object({
+  range: zod
+    .string()
+    .min(1)
+    .default(agentccMcpAnalyticsListQueryRangeDefault)
+    .describe("Time window: one of 24h, 7d, 30d."),
+  scope: zod
+    .string()
+    .min(1)
+    .default(agentccMcpAnalyticsListQueryScopeDefault)
+    .describe("Credential scope filter: one of all, personal, workspace."),
+  connector_id: zod.string().optional(),
+  server_id: zod.string().optional(),
+  api_key_id: zod.string().optional(),
+  user_id: zod.string().optional(),
+  gateway_id: zod.string().optional(),
+});
+
+export const AgentccMcpAnalyticsListResponse = zod.object({
+  source: zod.string().min(1),
+  range: zod.string().min(1),
+  scope: zod.string().min(1),
+  gateway_id: zod.string().optional(),
+  summary: zod.object({
+    total_calls: zod.number(),
+    success_rate: zod.number(),
+    p50_latency_ms: zod.number(),
+    p95_latency_ms: zod.number(),
+    guardrail_blocks: zod.number(),
+    errors: zod.number(),
+    error_count: zod.number(),
+    unique_users: zod.number(),
+    unique_api_keys: zod.number(),
+    active_connectors: zod.number(),
+    estimated_spend_usd: zod.number(),
+    byo_calls: zod.number(),
+    managed_oauth_calls: zod.number(),
+  }),
+  buckets: zod.array(
+    zod.object({
+      ts: zod.string().min(1),
+      label: zod.string().min(1),
+      total_calls: zod.number(),
+      success_calls: zod.number(),
+      errors: zod.number(),
+      guardrail_blocks: zod.number(),
+      p50_latency_ms: zod.number(),
+      p95_latency_ms: zod.number(),
+    }),
+  ),
+  apps: zod.array(
+    zod.object({
+      id: zod.string().min(1),
+      name: zod.string().min(1),
+      scope: zod.string().min(1),
+      calls: zod.number(),
+      success_rate: zod.number(),
+      p50_latency_ms: zod.number(),
+      p95_latency_ms: zod.number(),
+      guardrail_blocks: zod.number(),
+      errors: zod.number(),
+      top_tool: zod.string(),
+      unique_users: zod.number(),
+      unique_api_keys: zod.number(),
+    }),
+  ),
+  top_apps: zod.array(
+    zod.object({
+      id: zod.string().min(1),
+      name: zod.string().min(1),
+      scope: zod.string().min(1),
+      calls: zod.number(),
+      success_rate: zod.number(),
+      p50_latency_ms: zod.number(),
+      p95_latency_ms: zod.number(),
+      guardrail_blocks: zod.number(),
+      errors: zod.number(),
+      top_tool: zod.string(),
+      unique_users: zod.number(),
+      unique_api_keys: zod.number(),
+    }),
+  ),
+  top_clients: zod.array(
+    zod.object({
+      client_id: zod.string().min(1),
+      name: zod.string().min(1),
+      calls: zod.number(),
+      success_rate: zod.number(),
+      errors: zod.number(),
+      guardrail_blocks: zod.number(),
+      p50_latency_ms: zod.number(),
+      p95_latency_ms: zod.number(),
+    }),
+  ),
+  by_user: zod.array(
+    zod.object({
+      user_id: zod.string().min(1),
+      email: zod.string(),
+      display_name: zod.string(),
+      calls: zod.number(),
+      success_rate: zod.number(),
+      errors: zod.number(),
+      guardrail_blocks: zod.number(),
+      top_connector: zod.string(),
+      top_tool: zod.string(),
+      last_called_at: zod.string(),
+    }),
+  ),
+  by_api_key: zod.array(
+    zod.object({
+      api_key_id: zod.string().min(1),
+      key_name: zod.string(),
+      key_prefix: zod.string(),
+      calls: zod.number(),
+      success_rate: zod.number(),
+      errors: zod.number(),
+      guardrail_blocks: zod.number(),
+      top_connector: zod.string(),
+      top_tool: zod.string(),
+      last_called_at: zod.string(),
+    }),
+  ),
+  recent_calls: zod.array(
+    zod.object({
+      id: zod.number(),
+      created_at: zod.string(),
+      connector_id: zod.string().min(1),
+      connector_name: zod.string().min(1),
+      tool_name: zod.string(),
+      api_key_id: zod.string(),
+      api_key_name: zod.string(),
+      user_id: zod.string(),
+      user_email: zod.string(),
+      status: zod.string().min(1),
+      decision: zod.string().min(1),
+      latency_ms: zod.number(),
+      error_code: zod.string(),
+    }),
+  ),
 });
 
 /**
