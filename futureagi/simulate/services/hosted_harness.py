@@ -17,6 +17,7 @@ from django.db import transaction
 from django.db.models import BooleanField, ExpressionWrapper, Q, QuerySet
 from django.utils import timezone
 
+from simulate.constants.hosted_harness import EGRESS_BLOCKED
 from simulate.models import (
     AgentFixRun,
     AgentVersion,
@@ -6937,14 +6938,15 @@ def project_terminal_job_onto_run(job: HostedHarnessJob, now: datetime) -> None:
     coding_agent_run = bool(
         ((job.payload or {}).get("metadata") or {}).get("coding_agent_key_id")
     )
+    has_egress_code = failure.get("code") == EGRESS_BLOCKED
     if attribution_enabled() and job.state == HostedHarnessJob.State.FAILED:
         pub = public_failure(job)
         message = pub["message"] if pub else None
-    elif message and coding_agent_run:
+    elif (message or has_egress_code) and coding_agent_run:
         # A coding agent reads only fixed text: the stored message can end with guest output,
         # which can quote a held-back case. It stays on the job.
         message = coding_agent_failure_message(failure)
-    elif message and has_plain_words(failure):
+    elif (message or has_egress_code) and has_plain_words(failure):
         # A person's own run reads the plain words too, with what their agent printed after
         # them. A coding agent's key reads only the runs it started.
         message = person_failure_message(failure)

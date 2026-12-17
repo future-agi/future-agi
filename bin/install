@@ -406,7 +406,7 @@ fi
 
 # ---------------- telemetry and unsafe settings ----------------
 # Written before anything starts, so the first account's registration is
-# already the minimal opt-out one.
+# never sent.
 if (( NO_TELEMETRY == 1 )); then
   # set_env_var says why it refused, naming only the key.
   set_env_var FUTURE_AGI_TELEMETRY_DISABLED true \
@@ -494,7 +494,15 @@ telemetry_notice() {
     say "  When the first account is created, this install registers with ${host}:"
     say "  instance id, version, deployment type, and the emails and domains of owners,"
     say "  admins and staff/superuser accounts. Then it"
-    say "  sends usage counts every ${hours} h; never traces, prompts or other content."
+    say "  sends usage counts every ${hours} h and content-free journey events, such as"
+    say "  sign-ins, API key creation and one per request made with a sign-in, an API"
+    say "  key, or an agent or MCP client header (including route template, method,"
+    say "  status, duration, auth method, a pseudonymous actor id, organization and"
+    say "  workspace ids). Recording an event starts a best-effort send; events not yet"
+    say "  sent are retried every 60 s by default. Never traces, prompts or other content."
+    if [[ -n "${DO_NOT_TRACK:-}${FUTURE_AGI_ANALYTICS:-}" ]]; then
+      say "  The app reads DO_NOT_TRACK and FUTURE_AGI_ANALYTICS from .env, not this shell."
+    fi
     say "  Opt out: --no-telemetry, or FUTURE_AGI_TELEMETRY_DISABLED=true in .env."
     say "  With telemetry off, this install sends nothing, no registration included."
   fi

@@ -505,10 +505,19 @@ def _file_summary(item: object) -> object:
         summary["size_bytes"] = len(data)
         summary["sha256"] = hashlib.sha256(data).hexdigest()
     elif content is None:
-        # A file sent by reference carries only its hash; keep a well-formed one.
+        # A file sent by reference carries its hash and may carry its size;
+        # keep only well-formed values, never a caller-forged string. Keeping
+        # the size also leaves an already-scrubbed record unchanged.
+        size_bytes = item.get("size_bytes")
+        if (
+            isinstance(size_bytes, int)
+            and not isinstance(size_bytes, bool)
+            and size_bytes >= 0
+        ):
+            summary["size_bytes"] = size_bytes
         digest = item.get("sha256")
-        if isinstance(digest, str) and _SHA256_HEX.fullmatch(digest):
-            summary["sha256"] = digest
+        if isinstance(digest, str) and _SHA256_HEX.fullmatch(digest.lower()):
+            summary["sha256"] = digest.lower()
     return summary
 
 
@@ -555,6 +564,53 @@ def _keep_file_digests_only(tool_name: str, params: object) -> object:
     if filtered_names:
         kept[FILTERED_NAMES_KEY] = filtered_names
     return kept
+
+
+def scrub_publish_skill_usage_records(
+    *, using: str = "default", batch_size: int = 500
+) -> int:
+    """Idempotently scrub raw file contents/invalid-arg leaks from legacy publish_skill MCPUsageRecords."""
+    from django.db import transaction
+
+    scrubbed = 0
+    last_id: uuid.UUID | None = None
+    while True:
+        qs = MCPUsageRecord._base_manager.using(using).filter(
+            tool_name__in=FILE_TEXT_TOOLS,
+        )
+        if last_id is not None:
+            qs = qs.filter(id__gt=last_id)
+        batch = list(qs.order_by("id")[:batch_size])
+        if not batch:
+            break
+        last_id = batch[-1].id
+        to_update = []
+        for row in batch:
+            sanitized = _keep_file_digests_only(
+                row.tool_name, _sanitize_params(row.request_params)
+            )
+            err = row.error_message
+            if (
+                err
+                and row.tool_name in FILE_TEXT_TOOLS
+                and err.startswith(ARGUMENT_ERROR_PREFIX)
+            ):
+                err = "Tool call failed; invalid arguments omitted from audit log."
+            if sanitized != row.request_params or err != row.error_message:
+                row.request_params = sanitized
+                row.error_message = err
+                to_update.append(row)
+        if to_update:
+            with transaction.atomic(using=using):
+                MCPUsageRecord._base_manager.using(using).bulk_update(
+                    to_update,
+                    ["request_params", "error_message"],
+                    batch_size=batch_size,
+                )
+            scrubbed += len(to_update)
+        if len(batch) < batch_size:
+            break
+    return scrubbed
 
 
 def record_usage(session, tool_name, tool_group, params, status, error_msg, latency_ms):

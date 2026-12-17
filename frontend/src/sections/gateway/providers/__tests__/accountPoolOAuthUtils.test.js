@@ -1,0 +1,100 @@
+import { describe, expect, it } from "vitest";
+import {
+  extractPoolError,
+  hasSavedOAuthClient,
+  isBrowserOAuthCallbackSupported,
+  isLoopbackHostname,
+  normalizeOAuthProviderId,
+  parseOAuthCallbackInput,
+} from "../accountPoolOAuthUtils";
+
+describe("accountPoolOAuthUtils", () => {
+  it("recognizes loopback hostnames", () => {
+    expect(isLoopbackHostname("localhost")).toBe(true);
+    expect(isLoopbackHostname("app.localhost")).toBe(true);
+    expect(isLoopbackHostname("127.0.0.1")).toBe(true);
+    expect(isLoopbackHostname("[::1]")).toBe(true);
+    expect(isLoopbackHostname("192.168.1.50")).toBe(false);
+    expect(isLoopbackHostname("app.example.com")).toBe(false);
+  });
+
+  it("enforces RFC 8252 §7.3 browser OAuth callback rules", () => {
+    expect(
+      isBrowserOAuthCallbackSupported("https://app.example.com/dashboard/gateway/accounts"),
+    ).toBe(true);
+    expect(
+      isBrowserOAuthCallbackSupported("http://localhost:3031/dashboard/gateway/accounts"),
+    ).toBe(true);
+    expect(
+      isBrowserOAuthCallbackSupported("http://127.0.0.1:3031/dashboard/gateway/accounts"),
+    ).toBe(true);
+    expect(
+      isBrowserOAuthCallbackSupported("http://[::1]:3031/dashboard/gateway/accounts"),
+    ).toBe(true);
+    expect(
+      isBrowserOAuthCallbackSupported("http://192.168.1.50:3000/dashboard/gateway/accounts"),
+    ).toBe(false);
+    expect(
+      isBrowserOAuthCallbackSupported("http://app.example.com/dashboard/gateway/accounts"),
+    ).toBe(false);
+    expect(
+      isBrowserOAuthCallbackSupported("https://10.0.0.5/dashboard/gateway/accounts"),
+    ).toBe(false);
+    expect(isBrowserOAuthCallbackSupported("ftp://app.example.com/callback")).toBe(false);
+  });
+
+  it("normalizes OAuth provider aliases and matches saved client configs", () => {
+    expect(normalizeOAuthProviderId("codex")).toBe("openai-codex");
+    expect(normalizeOAuthProviderId("gemini")).toBe("google-oauth");
+    expect(normalizeOAuthProviderId("github")).toBe("github-models");
+    expect(normalizeOAuthProviderId("grok")).toBe("xai-oauth");
+    expect(normalizeOAuthProviderId("moonshot")).toBe("kimi-oauth");
+    expect(normalizeOAuthProviderId("openrouter")).toBe("openrouter-oauth");
+
+    const configs = [
+      { provider: "google", client_id: "g-cid-1", configured: true },
+      { provider: "github-models", client_id: "", configured: false },
+    ];
+    expect(hasSavedOAuthClient(configs, "google-oauth")).toBe(true);
+    expect(hasSavedOAuthClient(configs, "github-models")).toBe(false);
+    expect(hasSavedOAuthClient([], "google-oauth")).toBe(false);
+  });
+
+  it("parses pasted callback URLs and bare authorization codes", () => {
+    expect(
+      parseOAuthCallbackInput("http://localhost:1455/auth/callback?code=cdx_42&state=st-1"),
+    ).toEqual({ code: "cdx_42", state: "st-1", error: "" });
+    expect(
+      parseOAuthCallbackInput("http://localhost:1455/auth/callback?error=access_denied", "st-2"),
+    ).toEqual({ code: "", state: "st-2", error: "access_denied" });
+    expect(parseOAuthCallbackInput("bare-code-99", "st-3")).toEqual({
+      code: "bare-code-99",
+      state: "st-3",
+      error: "",
+    });
+  });
+
+  it("translates raw gateway errors while keeping caller fallback when message is empty", () => {
+    expect(extractPoolError({}, "Custom provider next step")).toBe("Custom provider next step");
+    expect(
+      extractPoolError({
+        error: { message: "invalid input: unsupported scope requested" },
+      }),
+    ).toBe("Unsupported scope requested");
+    expect(
+      extractPoolError({
+        error: {
+          code: "invalid_request",
+          message: "invalid input: redirect_uri must use https and a public host",
+        },
+      }),
+    ).toContain("requires a public HTTPS HOST_API");
+    expect(
+      extractPoolError(
+        { error: { code: "oauth_client_not_configured", message: "oauth client_id is not configured" } },
+        "fallback",
+        "Google Gemini",
+      ),
+    ).toContain("Google Gemini needs an OAuth client app");
+  });
+});

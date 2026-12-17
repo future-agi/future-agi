@@ -31,7 +31,7 @@
         },
         "airgap": {
           "type": "boolean",
-          "description": "Air-gapped install: turns off the platform's own calls to the internet. Turns telemetry off [FUTURE_AGI_TELEMETRY_DISABLED=true] (one minimal registration attempt remains; offline it fails harmlessly and is retried), the license heartbeat off unless `license.heartbeat` is `true` [FUTURE_AGI_ENTERPRISE_HEARTBEAT_DISABLED=true], sets [LITELLM_LOCAL_MODEL_COST_MAP=True] on the Python pods and serving, and [HF_HUB_OFFLINE=1, TRANSFORMERS_OFFLINE=1] on serving, whose models must then be pre-seeded on `serving.persistence` (examples/airgap.yaml). Mirror the images first (`hack/list-images.sh`) and set `global.imageRegistry` and `global.imagePullSecrets`."
+          "description": "Air-gapped install: turns off the platform's own calls to the internet. Turns telemetry off [FUTURE_AGI_TELEMETRY_DISABLED=true] (nothing is sent, not even a registration), the license heartbeat off unless `license.heartbeat` is `true` [FUTURE_AGI_ENTERPRISE_HEARTBEAT_DISABLED=true], sets [LITELLM_LOCAL_MODEL_COST_MAP=True] on the Python pods and serving, and [HF_HUB_OFFLINE=1, TRANSFORMERS_OFFLINE=1] on serving, whose models must then be pre-seeded on `serving.persistence` (examples/airgap.yaml). Mirror the images first (`hack/list-images.sh`) and set `global.imageRegistry` and `global.imagePullSecrets`."
         },
         "proxy": {
           "type": "object",
@@ -219,7 +219,7 @@
         },
         "telemetry": {
           "type": "boolean",
-          "description": "Opt-in deployment telemetry (default `false`): when `true` (and not air-gapped), sets FUTURE_AGI_ANALYTICS=true and FUTURE_AGI_TELEMETRY_DISABLED=false to send pseudonymized usage counts and version metadata every 6 hours, never traces, prompts or other content."
+          "description": "Opt-in deployment telemetry (default `false`): when `true` (and not air-gapped), sets FUTURE_AGI_ANALYTICS=true and FUTURE_AGI_TELEMETRY_DISABLED=false to send an instance id, the version, admin emails, usage counts every 6 hours and content-free journey events, such as sign-ins, API key creation and one per request made with a sign-in, an API key, or an agent or MCP client header (including the route template, method, status, duration, auth method, and pseudonymous actor, organization and workspace ids); recording an event starts a best-effort send, and events not yet sent are retried every 60 seconds by default. Never traces, prompts or other content. `false` sets FUTURE_AGI_TELEMETRY_DISABLED=true: no telemetry registration, heartbeats or journey events are sent. The telemetry opt-outs do not cover licensing: using a managed model (Turing, Falcon AI or Protect) sends the instance id and version, plus a hash of the license key when one is set, for license activation, and an install with an Enterprise license key sends a daily license heartbeat with its instance id, license id, version, deployment type and usage counts unless `license.heartbeat: false` or `global.airgap` turns it off."
         },
         "recaptcha": {
           "type": "boolean",
@@ -814,7 +814,7 @@
         },
         "user": {
           "type": "string",
-          "description": "[CH_USERNAME] needs CREATE on the database; the bootstrap also creates the observed-attribute index (CREATE DATABASE, CREATE USER, GRANT) unless `bootstrap.propertyCatalog` is false. Bundled: `default`, the bundled server's only user."
+          "description": "[CH_USERNAME] needs CREATE on the database and ALTER on its `spans` table (on an existing install the bootstrap adds the trajectory store's columns to it); the bootstrap also creates the observed-attribute index (CREATE DATABASE, CREATE USER, GRANT) unless `bootstrap.propertyCatalog` is false. Bundled: `default`, the bundled server's only user."
         },
         "password": {
           "type": "string",
@@ -1408,6 +1408,38 @@
         "collectStatic": {
           "type": "boolean",
           "description": "Run collectstatic into an emptyDir before the API starts (static files of /admin and /docs)."
+        },
+        "trajectoryStore": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "readMode": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "",
+                    "auto",
+                    "true",
+                    "false"
+                  ]
+                }
+              ],
+              "description": "[FI_TRAJECTORY_STORE_READ_ENABLED] empty (unset: the release default, readers off), `auto` (hydrate once the 040 schema is on every probed replica), `true` (the same probe, logged when it refuses) or `false` (readers off, honoured only while trajectory_items is empty)."
+            },
+            "probeCluster": {
+              "type": "string",
+              "description": "[FI_TRAJECTORY_READ_PROBE_CLUSTER] ClickHouse cluster whose every replica must have the 040 columns before readers turn on; also the canary report's cluster. Empty: this server only."
+            },
+            "canaryReportProjects": {
+              "type": "string",
+              "pattern": "^[0-9A-Fa-f, -]*$",
+              "description": "[FI_TRAJECTORY_CANARY_PROJECTS] projects of the hourly canary report (needs `fiCollector.trajectory.dedupMode` canary or on). Empty: `fiCollector.trajectory.canaryProjects` while `dedupMode: canary`, else the report is off. Its alerts go to the internal alerts channel (ERROR_LOGS_WEBHOOK), or to a Slack webhook in `secrets.extra.FI_TRAJECTORY_CANARY_ALERT_WEBHOOK`."
+            }
+          }
         },
         "service": {
           "type": "object",
@@ -2345,6 +2377,58 @@
         "maxConnections": {
           "type": "integer",
           "description": "[FI_OTLP_MAX_CONNECTIONS] open connections each OTLP listener (gRPC and HTTP) accepts. 0: no cap."
+        },
+        "trajectory": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "dedupMode": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "off",
+                    "canary",
+                    "on"
+                  ]
+                }
+              ],
+              "description": "[FI_TRAJECTORY_DEDUP_MODE] `off`, `canary` (only `canaryProjects`) or `on`. This release accepts only `off`: its collector refuses the others at startup, so the chart does too; dedup arrives with the next release. Not `off` needs `backend.trajectoryStore.readMode` auto or true; with `redis.external.tls` it also gives the collector the Redis connection (FI_AUTH_REDIS_ADDR, FI_REDIS_TLS) the gate key needs, and so needs `acceptCollectorRedisMetering`."
+            },
+            "canaryProjects": {
+              "type": "string",
+              "pattern": "^[0-9A-Fa-f, -]*$",
+              "description": "[FI_TRAJECTORY_DEDUP_PROJECTS] comma-separated project UUIDs deduplicated with `dedupMode: canary` (env only; the collector's YAML list is not used)."
+            },
+            "billDedupedBytes": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "",
+                    "true",
+                    "false"
+                  ]
+                }
+              ],
+              "description": "[FI_BILL_DEDUPED_BYTES] storage billing of deduplicated requests: empty (unset; bills the bytes stored after dedup whenever dedup runs), `true`, or `false` (the billing kill switch: bill raw bytes while dedup keeps storing)."
+            },
+            "maxReuseAge": {
+              "type": "string",
+              "pattern": "^([0-9]+([.][0-9]*)?(ns|us|\u00b5s|\u03bcs|ms|s|m|h))*$",
+              "description": "[FI_TRAJECTORY_MAX_REUSE_AGE] longest a stored item may be pointed at again, a Go duration from `1h` to `48h`. Empty: 24h."
+            },
+            "acceptCollectorRedisMetering": {
+              "type": "boolean",
+              "description": "With `redis.external.tls` the collector has no Redis today, so it neither enforces quotas nor meters usage. Dedup gives it one, which turns both on; the chart refuses dedup with `redis.external.tls` unless this is true."
+            }
+          }
         },
         "resources": {
           "type": "object",

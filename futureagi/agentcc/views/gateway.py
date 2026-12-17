@@ -139,6 +139,7 @@ from agentcc.services.config_push import (
     push_org_config,
     validate_org_config,
 )
+from agentcc.services.connector_virtual_bundles import virtual_servers_enabled
 from agentcc.services.credential_manager import (
     CREDENTIAL_FIELD_SPELLINGS,
     SECRET_CREDENTIAL_FIELDS,
@@ -2911,9 +2912,10 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             "servers": [{"id": sid, "status": "configured"} for sid in servers],
             "features": {
                 "approvals": _env_flag("AGENTCC_MCP_APPROVALS_ENABLED", True),
-                "virtual_servers": _env_flag(
-                    "AGENTCC_MCP_VIRTUAL_SERVERS_ENABLED", True
-                ),
+                # The same switch the virtual-bundle save checks, so the console
+                # offers a saved, enforced bundle exactly when the save would be
+                # accepted.
+                "virtual_servers": virtual_servers_enabled(),
                 "catalog": _env_flag("AGENTCC_MCP_CATALOG_ENABLED", True),
                 "credential_vault": _env_flag(
                     "AGENTCC_MCP_CREDENTIAL_VAULT_ENABLED", True
