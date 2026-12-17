@@ -50,14 +50,16 @@ test('DASH-E2E-001: an imported numeric dataset column works in a saved widget',
   const widgetName = `e2e-dash1-sum-${suffix}`;
 
   await page.goto('/dashboard/develop', { waitUntil: 'domcontentloaded' });
-  await page.getByRole('button', { name: /^add dataset$/i }).first().click();
-  await page.getByText('Upload a file (JSON, CSV)', { exact: true }).click();
-  const uploadDialog = page.getByRole('dialog').filter({ has: page.getByText('Upload a File', { exact: true }) });
+  // The datasets page's labels: the "New dataset" button (DevelopView.jsx), the "Upload a file" option
+  // (importOptions.js), and the upload dialog's "Upload a file" title, "Dataset name" field and Import button.
+  await page.getByRole('button', { name: /^new dataset$/i }).first().click();
+  await page.getByText('Upload a file', { exact: true }).click();
+  const uploadDialog = page.getByRole('dialog').filter({ has: page.getByText('Upload a file', { exact: true }) });
   await uploadFixture(uploadDialog.locator('input[type="file"]'), 'catalog-regions.csv');
-  await uploadDialog.getByPlaceholder('Dataset Name').fill(datasetName);
+  await uploadDialog.getByPlaceholder('Dataset name').fill(datasetName);
   const uploaded = page.waitForResponse(r => new URL(r.url()).pathname === UPLOAD &&
     r.request().method() === 'POST', { timeout: UI_READY });
-  await uploadDialog.getByRole('button', { name: 'Upload', exact: true }).click();
+  await uploadDialog.getByRole('button', { name: /^Import/ }).click();
   const uploadResponse = await uploaded;
   expect(uploadResponse.status()).toBe(200);
   const datasetId = ((await uploadResponse.json()) as { result: { dataset_id: string } }).result.dataset_id;

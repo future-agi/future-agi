@@ -14,6 +14,7 @@ from tracer.services.clickhouse.query_builders.base import BaseQueryBuilder
 from tracer.services.clickhouse.query_builders.filters import (
     ClickHouseFilterBuilder,
     build_literal_text_predicate,
+    canonicalize_native_trace_tag_filter,
     normalize_filter_op,
 )
 from tracer.utils.attribute_suggestion_contract import (
@@ -2589,6 +2590,8 @@ def partition_trace_filter_plans(
         validate_skill_filter_groups(filters)
     except ValueError as exc:
         raise UnsupportedFilterShapeError(str(exc)) from exc
+    # The panel's scalar native ``tag`` leaf shares the ``tags`` residual.
+    filters = [canonicalize_native_trace_tag_filter(item) for item in filters]
     supported: list[dict[str, Any]] = []
     residual: list[dict[str, Any]] = []
     for item in filters:
@@ -2631,6 +2634,8 @@ def partition_span_filter_plans(
         validate_skill_filter_groups(filters)
     except ValueError as exc:
         raise UnsupportedFilterShapeError(str(exc)) from exc
+    # The panel's scalar native ``tag`` leaf shares the ``tags`` residual.
+    filters = [canonicalize_native_trace_tag_filter(item) for item in filters]
     supported: list[dict[str, Any]] = []
     residual: list[dict[str, Any]] = []
     for item in filters:

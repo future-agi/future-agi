@@ -7,7 +7,6 @@ import {
   Chip,
   CircularProgress,
   Divider,
-  Drawer,
   IconButton,
   LinearProgress,
   MenuItem,
@@ -24,7 +23,7 @@ import PropTypes from "prop-types";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useDropzone } from "react-dropzone";
 import { useSnackbar } from "notistack";
-import { AgGridReact } from "ag-grid-react";
+import { AgGridReact } from "src/components/ag-grid/AgGridReact";
 import "src/utils/ag-grid-setup";
 import { useAgTheme } from "src/hooks/use-ag-theme";
 import Iconify from "src/components/iconify";
@@ -55,7 +54,7 @@ import {
   createEmptyGroundTruthDatasetRead,
   readNextGroundTruthDatasetPage,
 } from "./ground_truth_dataset_pagination";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
+import SideDrawer from "src/components/side-drawer";
 import { ROW_HEIGHT } from "src/theme/sizes";
 import ContentSkeleton from "src/components/content-skeleton";
 import { LoadingScreen } from "src/components/loading-screen";
@@ -664,7 +663,6 @@ export const UploadDrawer = ({
   const activeColumns = step === 1 ? parsedColumns : datasetColumnNames;
   const isConfigStep = step === 1 || step === 3;
   const isSubmitting = upload.isPending || loadingDatasetData;
-  const covered = useDrawerCovered(open);
 
   const datasetRowsProgress =
     datasetRead.totalRows === null
@@ -688,19 +686,15 @@ export const UploadDrawer = ({
       : "Import";
 
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size="sm"
       open={open}
-      sx={coveredDrawerSx(covered)}
       onClose={handleClose}
       PaperProps={{
         sx: {
-          width: 480,
           height: "100vh",
           position: "fixed",
           zIndex: 9999,
-          borderRadius: "12px 0 0 12px",
-          backgroundColor: "background.paper",
         },
       }}
       ModalProps={{
@@ -1359,7 +1353,7 @@ export const UploadDrawer = ({
           </Box>
         )}
       </Box>
-    </Drawer>
+    </SideDrawer>
   );
 };
 

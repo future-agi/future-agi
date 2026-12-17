@@ -213,6 +213,22 @@ class OTLPTraceView(APIView):
                     ),
                 )
 
+            from tracer.utils.gateway_zdr import strip_gateway_spans_from_otlp_payload
+
+            request_dict, span_count, dropped_zdr = (
+                strip_gateway_spans_from_otlp_payload(request_dict, organization_id)
+            )
+            if dropped_zdr:
+                logger.info(
+                    "gateway_otel_spans_dropped_zdr",
+                    org_id=str(organization_id),
+                    dropped_count=dropped_zdr,
+                )
+                if span_count == 0:
+                    return self._success_response(
+                        request, OTLPExportResult(accepted_spans=0)
+                    )
+
             # Store payload in Redis and queue for async processing
             request_json = json.dumps(request_dict)
             payload_key = payload_storage.store(request_json, ttl=PAYLOAD_DEFAULT_TTL)

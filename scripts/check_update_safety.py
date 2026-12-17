@@ -118,8 +118,15 @@ def layout_projection(model):
     require(not any(model.get(key) for key in ("configs", "secrets", "include")),
             "docker-compose.yml: unqualified config/secret/include mounts", DATA / "automatic-layout.json and backup coverage together")
     for name, service in model.get("services", {}).items():
-        require(not any(service.get(k) for k in ("volumes_from", "tmpfs", "configs", "secrets")),
+        require(not any(service.get(k) for k in ("volumes_from", "configs", "secrets")),
                 f"docker-compose.yml {name}: unqualified indirect/temporary mount", DATA / "automatic-layout.json and backup coverage together")
+        tmpfs = service.get("tmpfs") or []
+        tmpfs = [tmpfs] if isinstance(tmpfs, str) else tmpfs
+        require(isinstance(tmpfs, list) and all(isinstance(t, str) and t.startswith("/") for t in tmpfs),
+                f"docker-compose.yml {name}: unsupported tmpfs entry", DATA / "automatic-layout.json and backup coverage together")
+        tmpfs_targets = sorted(t.split(":", 1)[0] for t in tmpfs)
+        require(len(set(tmpfs_targets)) == len(tmpfs_targets),
+                f"docker-compose.yml {name}: duplicate tmpfs target", DATA / "automatic-layout.json and backup coverage together")
         require(not service.get("deploy", {}).get("restart_policy"),
                 f"docker-compose.yml {name}: deploy.restart_policy is unsupported", "docker-compose.yml (restart: unless-stopped or 'no')")
         restart = service.get("restart", "no")
@@ -142,6 +149,8 @@ def layout_projection(model):
                     f"docker-compose.yml {name}: unsupported volume options", DATA / "automatic-layout.json and backup coverage together")
         result["services"][name] = {"profiles": sorted(service.get("profiles", [])), "restart": restart,
                                      "mounts": sorted(mounts, key=lambda m: m["target"])}
+        if tmpfs_targets:
+            result["services"][name]["tmpfs"] = tmpfs_targets
     for name, volume in model.get("volumes", {}).items():
         # Compose synthesizes the default physical name; an explicit nondefault
         # name, external volume, driver or options must change the contract.
@@ -157,8 +166,20 @@ def check_layout(model, contract):
     for key in ("services", "volumes"):
         require(actual[key] == contract.get(key), f"docker-compose.yml: {key} differ from reviewed automatic layout", update)
     require(contract.get("automatic_profiles") == [], "only base Standalone is qualified", update)
+    # Known services and volumes that automatic updates do not cover yet, each by name with
+    # a reason. The updater refuses an install that runs one; everything else stays covered.
+    unsupported = contract.get("automatic_unsupported")
+    require(isinstance(unsupported, dict) and set(unsupported) == {"services", "volumes"},
+            "automatic_unsupported must list services and volumes by name", update)
+    for kind in ("services", "volumes"):
+        rows = unsupported[kind]
+        require(isinstance(rows, dict) and all(isinstance(r, str) and r.strip() for r in rows.values()),
+                f"automatic_unsupported {kind}: every entry needs a reason", update)
+        require(set(rows) <= set(actual[kind]), f"automatic_unsupported {kind}: names one that Compose does not define", update)
+    unsupported_volumes = set(unsupported["volumes"])
     coverage = contract.get("backup_coverage", {})
-    require(set(coverage) == set(actual["volumes"]), "named volume missing/extraneous backup coverage", update)
+    require(set(coverage) == set(actual["volumes"]) - unsupported_volumes,
+            "named volume missing/extraneous backup coverage", update)
     covered = set()
     for name, row in coverage.items():
         require(row.get("method") == "cold_archive" and row.get("domains") and
@@ -173,6 +194,8 @@ def check_layout(model, contract):
         require(set(storage[name].get("volumes", [])) == volumes and
                 storage[name].get("ephemeral") is (not bool(volumes)) and storage[name].get("reason"),
                 f"service {name}: storage coverage disagrees with Compose", update)
+        require(not set(entry.get("tmpfs", [])) & {m["target"] for m in entry["mounts"]},
+                f"service {name}: a tmpfs target is also a mount target", update)
     binds = {f"{service}:{m['target']}" for service, entry in actual["services"].items()
              for m in entry["mounts"] if m["type"] == "bind"}
     require(set(contract.get("bind_coverage", {})) == binds, "bind backup coverage does not match Compose", update)
@@ -181,7 +204,12 @@ def check_layout(model, contract):
                 f"bind {name}: missing coverage reason/method", update)
     for name, entry in actual["services"].items():
         for mount in entry["mounts"]:
-            if mount["type"] == "volume":
+            if mount["type"] != "volume":
+                continue
+            if mount["source"] in unsupported_volumes:
+                require(name in unsupported["services"],
+                        f"service {name}: mounts {mount['source']}, which automatic updates do not cover", update)
+            else:
                 require(mount["source"] in coverage, f"service {name}: unknown named volume {mount['source']}", update)
 
 

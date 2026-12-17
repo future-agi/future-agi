@@ -490,7 +490,7 @@ def _attempt_scope(
             ),
             surfaces=allowed_surfaces,
             locked_paths=list(constraints.locked_paths),
-            budget_usd=BUDGET_CREDITS_MAX / 100,
+            budget_usd=float(BUDGET_CREDITS_MAX),
             max_minutes=default_max_minutes(len(ran)),
             evidence=evidence_origins(environment, targets),
             allowed_models=seen,
@@ -662,7 +662,7 @@ def outside_attempt_request(
                 "locked_paths": merge_locked_paths(
                     constraints.locked_paths, scope.locked_paths, locked_paths
                 ),
-                "budget_usd": budget_credits / 100,
+                "budget_usd": float(budget_credits),
                 "outside_candidate": OutsideCandidate(
                     summary=summary, number=number, reader=reader
                 ).model_dump(mode="json"),
@@ -683,9 +683,7 @@ def attempt_budget_credits(
     up to what an Epoch may use. Given, at least the hold, or the attempt's own check runs
     would be refused. An attempt whose hold is more than an Epoch may use is refused,
     never cut short."""
-    hold = max(
-        1, math.ceil(outside_attempt_hold_usd(source_run, scope, previous) * 100)
-    )
+    hold = max(1, math.ceil(outside_attempt_hold_usd(source_run, scope, previous)))
     if hold > BUDGET_CREDITS_MAX:
         raise HostedHarnessError(
             "fix_attempt_too_large",

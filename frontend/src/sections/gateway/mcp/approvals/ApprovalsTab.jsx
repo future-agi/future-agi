@@ -26,6 +26,7 @@ import {
 import { ClosableDialog } from "src/components/custom-dialog";
 import { Link as RouterLink } from "react-router-dom";
 import { paths } from "src/routes/paths";
+import { buildMcpCallLogsHref } from "../calls/mcpAnalyticsData";
 import { FAB_GUTTER_VAR } from "src/sections/common/ux/useFabGutter";
 import { GatewayStatusChip } from "../../components/frame";
 import EventTime from "../../components/EventTime";
@@ -265,7 +266,7 @@ function CallSummary({
     <Link
       component={RouterLink}
       sx={{ color: "var(--ds-fg-link)" }}
-      to={`${paths.dashboard.gateway.mcp}?tab=calls&call=${encodeURIComponent(call.call_id)}`}
+      to={buildMcpCallLogsHref({ callId: call.call_id })}
     >
       See the full arguments in Tool calls
     </Link>
@@ -324,7 +325,7 @@ CallSummary.propTypes = {
 // that enables the Tool calls tab), as the card's full-arguments link does.
 function UsedCall({ used, toolCalls = false }) {
   if (!used) return null;
-  const href = `${paths.dashboard.gateway.mcp}?tab=calls&call=${encodeURIComponent(used.call_id)}`;
+  const href = buildMcpCallLogsHref({ callId: used.call_id });
   let detail = "Its result was not recorded.";
   if (used.recorded)
     detail = [

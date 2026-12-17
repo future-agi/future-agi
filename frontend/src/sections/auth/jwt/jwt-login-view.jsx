@@ -51,6 +51,7 @@ import { consumePasswordSuccessNotice } from "./password-success-notice";
 import { redirectHostForLog } from "./sso-redirect";
 import { isValidUtm } from "src/utils/utmUtils";
 import { safeInAppPath } from "src/utils/safeInAppPath";
+import { resolvePostLoginTarget } from "src/utils/postLoginTarget";
 import { SS_KEY_USER_ID } from "src/utils/sessionKeys";
 import {
   useDeploymentMode,
@@ -86,7 +87,23 @@ export default function JwtLoginView() {
   const router = useRouter();
   const [errorMsg, setErrorMsg] = useState("");
   const [searchParams] = useSearchParams();
-  const returnTo = safeInAppPath(searchParams.get("returnTo"));
+  // Only apply OSS treatment on a confirmed "oss" response; a failed
+  // deployment-info read falls back to the full login (social/SSO shown).
+  const {
+    isOSS,
+    isCloud,
+    accountExists,
+    publicSignupOpen,
+    oauthProviders = { google: true, github: true },
+    isSuccess: modeConfirmed,
+  } = useDeploymentMode();
+  const showSocial = !(modeConfirmed && isOSS);
+  const requireWorkEmail = modeConfirmed && isCloud;
+  const selfHostedSignupClosed =
+    modeConfirmed && isOSS && accountExists && !publicSignupOpen;
+  const returnTo = resolvePostLoginTarget(searchParams.get("returnTo"), {
+    isOSS,
+  });
   // Persist returnTo on a login action so it survives flows that drop the
   // URL param (OAuth round-trip, login → setup-org).
   const persistReturnTo = () => {
@@ -114,21 +131,6 @@ export default function JwtLoginView() {
     localStorage.removeItem("redirectUrl");
     navigateAfterSignIn(returnTo || postLoginPath);
   };
-
-  // Only apply OSS treatment on a confirmed "oss" response; a failed
-  // deployment-info read falls back to the full login (social/SSO shown).
-  const {
-    isOSS,
-    isCloud,
-    accountExists,
-    publicSignupOpen,
-    oauthProviders = { google: true, github: true },
-    isSuccess: modeConfirmed,
-  } = useDeploymentMode();
-  const showSocial = !(modeConfirmed && isOSS);
-  const requireWorkEmail = modeConfirmed && isCloud;
-  const selfHostedSignupClosed =
-    modeConfirmed && isOSS && accountExists && !publicSignupOpen;
 
   const [inviteFailed, setInviteFailed] = useState(false);
   // No reCAPTCHA token could be obtained for the last submit.
@@ -613,21 +615,28 @@ export default function JwtLoginView() {
   const nextStep = marketplaceRefusal ? null : shownDenial;
 
   const noAccount = errorMsg === NO_ACCOUNT;
-  const showPasskey = showSocial && browserSupportsWebAuthn();
+  const showPasskey = browserSupportsWebAuthn();
+  const showSso = showSocial;
   const showGoogle = showSocialSignIn && oauthProviders.google;
   const showGithub = showSocialSignIn && oauthProviders.github;
   // Google and GitHub go when unconfigured or a Marketplace refusal is held;
-  // the remaining providers fill the row.
+  // the remaining providers fill the row. On OSS/self-hosted installs where
+  // social sign-in is off, passkey sign-in still stays available whenever the
+  // browser supports WebAuthn.
   const providerCount =
-    (showGoogle ? 1 : 0) + (showGithub ? 1 : 0) + 1 + (showPasskey ? 1 : 0);
+    (showGoogle ? 1 : 0) +
+    (showGithub ? 1 : 0) +
+    (showSso ? 1 : 0) +
+    (showPasskey ? 1 : 0);
+  const activeProviderCount = providerCount;
   const providerGrid =
-    providerCount === 3
+    activeProviderCount === 3
       ? "sg-grid3"
-      : providerCount > 1
+      : activeProviderCount > 1
         ? "sg-grid2"
         : undefined;
 
-  const renderProviders = showSocial && (
+  const renderProviders = (showSocial || showPasskey) && (
     <>
       <div className={providerGrid}>
         {showGoogle && (
@@ -652,14 +661,16 @@ export default function JwtLoginView() {
             onClick={() => handleServiceProvider("github")}
           />
         )}
-        <Provider
-          icon={Ic.sso(16)}
-          label="SSO"
-          ariaLabel="Continue with SSO/SAML"
-          last={lastUsed === "sso"}
-          disabled={!!socialLoading || passkeyLoading}
-          onClick={handleSsoLogin}
-        />
+        {showSso && (
+          <Provider
+            icon={Ic.sso(16)}
+            label="SSO"
+            ariaLabel="Continue with SSO/SAML"
+            last={lastUsed === "sso"}
+            disabled={!!socialLoading || passkeyLoading}
+            onClick={handleSsoLogin}
+          />
+        )}
         {showPasskey && (
           <Provider
             icon={Ic.key(16)}
