@@ -5958,7 +5958,9 @@ def test_stop_cancels_a_voice_call_the_coordinator_relaunched(run_test, monkeypa
     coordinator = rcw.RerunCoordinatorWorkflow()
     coordinator._all_call_ids = [str(relaunched.id), str(once.id)]
     coordinator._launch_counts = {str(relaunched.id): 2, str(once.id): 1}
-    child_ids = coordinator._child_workflow_ids_to_cancel(SimpleNamespace(rerun_id="r1"))
+    child_ids = coordinator._child_workflow_ids_to_cancel(
+        SimpleNamespace(rerun_id="r1")
+    )
 
     handles = {}
 
