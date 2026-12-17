@@ -91349,6 +91349,26 @@
                         "type": "string"
                     },
                     {
+                        "name": "tags",
+                        "in": "query",
+                        "description": "Only scenarios whose Tag is one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "tags_not",
+                        "in": "query",
+                        "description": "Only scenarios whose Tag is not one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
                         "name": "name",
                         "in": "query",
                         "description": "Only scenarios whose Scenario is one of these values.",
@@ -91362,6 +91382,36 @@
                         "name": "name_not",
                         "in": "query",
                         "description": "Only scenarios whose Scenario is not one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "name__contains",
+                        "in": "query",
+                        "description": "Only scenarios whose Scenario contains one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "name__not_contains",
+                        "in": "query",
+                        "description": "Only scenarios whose Scenario not contains one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "name__starts_with",
+                        "in": "query",
+                        "description": "Only scenarios whose Scenario starts with one of these values.",
                         "required": false,
                         "type": "array",
                         "items": {
@@ -91402,6 +91452,36 @@
                         "name": "instruction_not",
                         "in": "query",
                         "description": "Only scenarios whose Situation is not one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "instruction__contains",
+                        "in": "query",
+                        "description": "Only scenarios whose Situation contains one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "instruction__not_contains",
+                        "in": "query",
+                        "description": "Only scenarios whose Situation not contains one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "instruction__starts_with",
+                        "in": "query",
+                        "description": "Only scenarios whose Situation starts with one of these values.",
                         "required": false,
                         "type": "array",
                         "items": {

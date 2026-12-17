@@ -105108,6 +105108,14 @@ export const SimulateApiHarnessJobsScenariosQueryParams = zod.object({
     .string()
     .optional()
     .describe("Absent or empty: the environment's default."),
+  tags: zod
+    .array(zod.string())
+    .optional()
+    .describe("Only scenarios whose Tag is one of these values."),
+  tags_not: zod
+    .array(zod.string())
+    .optional()
+    .describe("Only scenarios whose Tag is not one of these values."),
   name: zod
     .array(zod.string())
     .optional()
@@ -105116,6 +105124,20 @@ export const SimulateApiHarnessJobsScenariosQueryParams = zod.object({
     .array(zod.string())
     .optional()
     .describe("Only scenarios whose Scenario is not one of these values."),
+  name__contains: zod
+    .array(zod.string())
+    .optional()
+    .describe("Only scenarios whose Scenario contains one of these values."),
+  name__not_contains: zod
+    .array(zod.string())
+    .optional()
+    .describe(
+      "Only scenarios whose Scenario not contains one of these values.",
+    ),
+  name__starts_with: zod
+    .array(zod.string())
+    .optional()
+    .describe("Only scenarios whose Scenario starts with one of these values."),
   use_case: zod
     .array(zod.string())
     .optional()
@@ -105132,6 +105154,22 @@ export const SimulateApiHarnessJobsScenariosQueryParams = zod.object({
     .array(zod.string())
     .optional()
     .describe("Only scenarios whose Situation is not one of these values."),
+  instruction__contains: zod
+    .array(zod.string())
+    .optional()
+    .describe("Only scenarios whose Situation contains one of these values."),
+  instruction__not_contains: zod
+    .array(zod.string())
+    .optional()
+    .describe(
+      "Only scenarios whose Situation not contains one of these values.",
+    ),
+  instruction__starts_with: zod
+    .array(zod.string())
+    .optional()
+    .describe(
+      "Only scenarios whose Situation starts with one of these values.",
+    ),
   "persona.name": zod
     .array(zod.string())
     .optional()

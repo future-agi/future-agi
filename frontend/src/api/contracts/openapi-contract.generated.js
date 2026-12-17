@@ -48814,6 +48814,24 @@ export const OPENAPI_CONTRACT = Object.freeze({
               type: "string",
             },
           },
+          tags: {
+            required: false,
+            schema: {
+              type: "array",
+              items: {
+                type: "string",
+              },
+            },
+          },
+          tags_not: {
+            required: false,
+            schema: {
+              type: "array",
+              items: {
+                type: "string",
+              },
+            },
+          },
           name: {
             required: false,
             schema: {
@@ -48824,6 +48842,33 @@ export const OPENAPI_CONTRACT = Object.freeze({
             },
           },
           name_not: {
+            required: false,
+            schema: {
+              type: "array",
+              items: {
+                type: "string",
+              },
+            },
+          },
+          name__contains: {
+            required: false,
+            schema: {
+              type: "array",
+              items: {
+                type: "string",
+              },
+            },
+          },
+          name__not_contains: {
+            required: false,
+            schema: {
+              type: "array",
+              items: {
+                type: "string",
+              },
+            },
+          },
+          name__starts_with: {
             required: false,
             schema: {
               type: "array",
@@ -48860,6 +48905,33 @@ export const OPENAPI_CONTRACT = Object.freeze({
             },
           },
           instruction_not: {
+            required: false,
+            schema: {
+              type: "array",
+              items: {
+                type: "string",
+              },
+            },
+          },
+          instruction__contains: {
+            required: false,
+            schema: {
+              type: "array",
+              items: {
+                type: "string",
+              },
+            },
+          },
+          instruction__not_contains: {
+            required: false,
+            schema: {
+              type: "array",
+              items: {
+                type: "string",
+              },
+            },
+          },
+          instruction__starts_with: {
             required: false,
             schema: {
               type: "array",

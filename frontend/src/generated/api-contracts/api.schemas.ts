@@ -74587,6 +74587,14 @@ export type SimulateApiHarnessJobsScenariosParams = {
    */
   suite_version_id?: string;
   /**
+   * Only scenarios whose Tag is one of these values.
+   */
+  tags?: string[];
+  /**
+   * Only scenarios whose Tag is not one of these values.
+   */
+  tags_not?: string[];
+  /**
    * Only scenarios whose Scenario is one of these values.
    */
   name?: string[];
@@ -74594,6 +74602,18 @@ export type SimulateApiHarnessJobsScenariosParams = {
    * Only scenarios whose Scenario is not one of these values.
    */
   name_not?: string[];
+  /**
+   * Only scenarios whose Scenario contains one of these values.
+   */
+  name__contains?: string[];
+  /**
+   * Only scenarios whose Scenario not contains one of these values.
+   */
+  name__not_contains?: string[];
+  /**
+   * Only scenarios whose Scenario starts with one of these values.
+   */
+  name__starts_with?: string[];
   /**
    * Only scenarios whose Use case is one of these values.
    */
@@ -74610,6 +74630,18 @@ export type SimulateApiHarnessJobsScenariosParams = {
    * Only scenarios whose Situation is not one of these values.
    */
   instruction_not?: string[];
+  /**
+   * Only scenarios whose Situation contains one of these values.
+   */
+  instruction__contains?: string[];
+  /**
+   * Only scenarios whose Situation not contains one of these values.
+   */
+  instruction__not_contains?: string[];
+  /**
+   * Only scenarios whose Situation starts with one of these values.
+   */
+  instruction__starts_with?: string[];
   /**
    * Only scenarios whose Name is one of these values.
    */
