@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { periodChoices, periodDays, reportWindow } from "../liveModel";
+import {
+  periodChoices,
+  periodDays,
+  periodOfWindow,
+  reportWindow,
+} from "../liveModel";
 
 // The Topics time range offers the hub's presets: Today, Yesterday, Past
 // 7D, Past 30D and Past 3M. Older links' Past 14D and Past 24h still read.
@@ -63,6 +68,16 @@ describe("a preset's window", () => {
       start: "2026-09-18T09:30:00.000Z",
       end: "2026-12-17T09:30:00.000Z",
     });
+  });
+
+  it("names a window by its preset, Yesterday before Past 24h", () => {
+    const yesterday = reportWindow("yesterday", NOW);
+    expect(periodOfWindow(yesterday.start, yesterday.end)).toBe("yesterday");
+    const today = reportWindow("today", NOW);
+    expect(periodOfWindow(today.start, today.end)).toBe("today");
+    const past = reportWindow("14", NOW);
+    expect(periodOfWindow(past.start, past.end)).toBe("14");
+    expect(periodOfWindow("2026-11-20T00:00:00Z", past.end)).toBeNull();
   });
 
   it("counts a calendar day as one day of bars", () => {

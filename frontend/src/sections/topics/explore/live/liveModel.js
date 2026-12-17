@@ -43,6 +43,18 @@ export function periodChoices(days, shortView = false) {
   return { options, chosen };
 }
 
+/** The preset whose window is exactly `start` to `end`, else null. */
+export function periodOfWindow(start, end) {
+  const from = Date.parse(start);
+  const to = Date.parse(end);
+  if (!Number.isFinite(from) || !Number.isFinite(to)) return null;
+  const match = PERIODS.find((period) => {
+    const window = reportWindow(period.id, to);
+    return Date.parse(window.start) === from && Date.parse(window.end) === to;
+  });
+  return match?.id ?? null;
+}
+
 /** The days a preset spans, for a row's daily bars: a calendar day is 1. */
 export const periodDays = (id) =>
   CALENDAR_DAYS.has(id) ? 1 : Number(id) || Number(DEFAULT_PERIOD);

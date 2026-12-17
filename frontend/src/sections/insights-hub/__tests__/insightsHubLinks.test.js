@@ -81,6 +81,8 @@ describe("Insights hub links", () => {
     expect(topicsTabSearch("short", "?days=30&start=x&end=y")).toBe(
       "lens=short&days=30",
     );
+    // Past 3M goes back too.
+    expect(topicsTabSearch("want", "?days=90")).toBe("lens=want&days=90");
     expect(topicsTabSearch("short", "")).toBe("lens=short");
     expect(topicsTabSearch("short")).toBe("lens=short");
   });

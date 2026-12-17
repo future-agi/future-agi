@@ -58,8 +58,8 @@ export const defaultHubTab = (source, topics = false) =>
   HUB_TABS.ASK;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-// The periods the Topics tab offers, in days.
-const TOPICS_PERIOD_DAYS = [1, 7, 14, 30];
+// The periods the Topics tab offers, in days (Past 3M reads 90).
+const TOPICS_PERIOD_DAYS = [1, 7, 14, 30, 90];
 
 /**
  * The query string a topic page hands back to the Topics tab: the topic's

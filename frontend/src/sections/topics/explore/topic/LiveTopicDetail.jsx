@@ -44,7 +44,12 @@ import TopicsActionSlot from "../../TopicsActionSlot";
 import { useTopicsConfig } from "../api/configApi";
 import { useTopicDetail, fetchTopicUnits } from "../api/topicApi";
 import { useTranscript } from "../api/topicSessionsApi";
-import { PERIODS, liveTopicPath, reportWindow } from "../live/liveModel";
+import {
+  PERIODS,
+  liveTopicPath,
+  periodOfWindow,
+  reportWindow,
+} from "../live/liveModel";
 import { useLiveCohort } from "../live/liveCohort";
 import { deltaText, metric, shortDay } from "../exploreModel";
 import { panel, titleStyle } from "../TopicAttention";
@@ -767,8 +772,10 @@ export default function LiveTopicDetail() {
   const [initial] = useState(() => reportWindow("14", Date.now()));
   const start = params.get("start") || initial.start;
   const end = params.get("end") || initial.end;
-  const days = (Date.parse(end) - Date.parse(start)) / DAY;
-  const current = PERIODS.find((period) => Number(period.id) === days);
+  // The preset whose window this is (Yesterday, not Past 24h, for a whole
+  // day before today).
+  const shownPeriod = periodOfWindow(start, end);
+  const current = PERIODS.find((period) => period.id === shownPeriod);
   const periods = current
     ? PERIODS
     : [
@@ -941,7 +948,8 @@ function ScopedTopic({
   const backParams = new URLSearchParams({ lens, measure, compare });
   if (cohort) backParams.set("cohort", cohort);
   const days = (Date.parse(range.end) - Date.parse(range.start)) / DAY;
-  if ([1, 7, 14, 30].includes(days)) backParams.set("days", String(days));
+  const backPeriod = periodOfWindow(range.start, range.end);
+  if (backPeriod) backParams.set("days", backPeriod);
   const back =
     paths.dashboard.insightsHub.overview(projectId) + "?" + backParams;
   const lensName =
