@@ -46,6 +46,8 @@ class AuditAction:
     OBSERVE_COMMENT_CREATED = "observe_comment.created"
     OTLP_FORWARDING_CHANGED = "otlp_forwarding.changed"
     DATASET_ITEMS_ADDED_FROM_TRACES = "dataset.items_added_from_traces"
+    WAITLIST_GRANTED = "waitlist.granted"
+    WAITLIST_REJECTED = "waitlist.rejected"
 
     # Omega product rollout changes (omega_rollout/audit.py). Not in CHOICES:
     # `action` is a CharField with no DB constraint, so no accounts migration is needed.
@@ -85,6 +87,8 @@ class AuditAction:
         (WS_MEMBER_ADDED, "Workspace Member Added"),
         (WS_MEMBER_REMOVED, "Workspace Member Removed"),
         (WS_MEMBER_ROLE_UPDATED, "Workspace Member Role Updated"),
+        (WAITLIST_GRANTED, "Waitlist Granted"),
+        (WAITLIST_REJECTED, "Waitlist Rejected"),
     ]
 
 
