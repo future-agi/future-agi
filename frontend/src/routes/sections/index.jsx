@@ -30,6 +30,18 @@ let useSentryRoutes;
 const SOSLoginPage = lazyWithRetry(() => import("src/pages/SOSLoginPage"));
 const OAuthConsent = lazyWithRetry(() => import("src/pages/mcp/OAuthConsent"));
 const SharedView = lazyWithRetry(() => import("src/pages/shared/SharedView"));
+import { SHOW_UNRELEASED_PARTS } from "src/launch/launchSwitch";
+import { madeRealSurfaceIds } from "src/launch/madeReal";
+
+const PROTOTYPE_BUILD =
+  import.meta.env.VITE_ENVIRONMENT === "local" &&
+  import.meta.env.VITE_PROTOTYPE_MODE === "true";
+const ReviewLinkPage =
+  PROTOTYPE_BUILD ||
+  SHOW_UNRELEASED_PARTS ||
+  madeRealSurfaceIds().has("dataset.collab.reviews")
+    ? lazyWithRetry(() => import("src/pages/review-link/ReviewLinkPage"))
+    : null;
 const OssSetupView = lazyWithRetry(
   () => import("src/sections/oss-first-run/OssSetupView"),
 );
@@ -170,6 +182,32 @@ export default function Router() {
             <SharedView />
           </Suspense>
         ),
+      },
+      // Outside reviewer's capability link (public; launch claim required).
+      ...(ReviewLinkPage
+        ? [
+            {
+              path: "/review/:token",
+              element: (
+                <Suspense fallback={<SplashScreen />}>
+                  <ReviewLinkPage />
+                </Suspense>
+              ),
+            },
+          ]
+        : []),
+      // CLI & TUI billing shortcuts
+      {
+        path: "/billing",
+        element: <Navigate to="/dashboard/settings/billing" replace />,
+      },
+      {
+        path: "/billing/credits",
+        element: <Navigate to="/dashboard/settings/billing#credits" replace />,
+      },
+      {
+        path: "/billing/subscribe",
+        element: <Navigate to="/dashboard/settings/pricing" replace />,
       },
 
       // Main routes

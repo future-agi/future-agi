@@ -12,7 +12,6 @@ import { NavSectionMini } from "src/components/nav-section";
 import { NAV } from "../config-layout";
 import {
   useNavDashBoardData,
-  useNavData,
   useNavGatewayData,
   useNavSettingsData,
   useNavUpgradeData,
@@ -27,13 +26,22 @@ import { useSettingsContext } from "src/components/settings";
 import WorkspaceSwitcher from "./WorkspaceSwitcher/WorkspaceSwitcher";
 import { useSettingsOpen, syncSettingsOpen } from "./states";
 import { useNavigate } from "react-router";
+import { useShellNavData } from "./useShellNavData";
+import SearchCommandsButton from "src/sections/common/CommandPalette/SearchCommandsButton";
 
 // ----------------------------------------------------------------------
+
+const PANEL_LIST_SX = {
+  flex: 1,
+  minHeight: 0,
+  overflowX: "hidden",
+  ...hideScroll.y,
+};
 
 export default function NavMini() {
   const { user } = useAuthContext();
   const settings = useSettingsContext();
-  const navData = useNavData();
+  const navData = useShellNavData();
   const navUpgradeData = useNavUpgradeData();
 
   const navDashboardData = useNavDashBoardData();
@@ -113,6 +121,9 @@ export default function NavMini() {
             />
           </IconButton>
           <WorkspaceSwitcher collapsed />
+          <Box sx={{ pt: "12px" }}>
+            <SearchCommandsButton collapsed />
+          </Box>
           {!onGateway && (
             <NavSectionMini
               data={navDashboardData}
@@ -217,7 +228,7 @@ export default function NavMini() {
                 {workspaceNav.name}
               </Typography>
             </Box>
-            <Box sx={{ flex: 1, overflow: "hidden" }}>
+            <Box sx={PANEL_LIST_SX}>
               <NavSectionMini
                 data={workspaceNav.data}
                 slotProps={{
@@ -266,7 +277,7 @@ export default function NavMini() {
                 </IconButton>
               </Box>
             </Box>
-            <Box sx={{ flex: 1, overflow: "hidden" }}>
+            <Box sx={PANEL_LIST_SX}>
               <NavSectionMini
                 data={navSettingsData}
                 slotProps={{
