@@ -46,6 +46,8 @@ from typing import TYPE_CHECKING
 import structlog
 from django.conf import settings
 
+from tracer.utils.skill_files_read import nonspan_attributes, stored_events
+
 if TYPE_CHECKING:
     from tracer.models.observation_span import ObservationSpan
     from tracer.models.project import Project
@@ -325,7 +327,10 @@ def _ch_span_metadata(raw) -> dict | None:
             value = json.loads(value)
         except (ValueError, TypeError, RecursionError):
             return None
-    return value if isinstance(value, dict) else None
+    if not isinstance(value, dict):
+        return None
+    metadata: dict = nonspan_attributes(value)
+    return metadata
 
 
 def _construct_from_chspan(ch_row) -> ObservationSpan:
@@ -378,13 +383,11 @@ def _construct_from_chspan(ch_row) -> ObservationSpan:
     # blanks only itself, so the simulation mark and run references held in
     # the resource attributes still reach the recording gate.
     try:
-        obj.span_events = _j.loads(ch_row.span_events) if ch_row.span_events else []
+        obj.span_events = stored_events(ch_row.span_events)
     except Exception:  # noqa: BLE001 - undecodable events are served empty
         obj.span_events = []
     try:
-        obj.resource_attributes = (
-            _j.loads(ch_row.resource_attrs) if ch_row.resource_attrs else {}
-        )
+        obj.resource_attributes = nonspan_attributes(ch_row.resource_attrs)
     except Exception:  # noqa: BLE001 - undecodable resource attributes read empty
         obj.resource_attributes = {}
 

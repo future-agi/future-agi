@@ -30,6 +30,7 @@ from tracer.utils.filter_operators import (
     normalize_span_attribute_filter_type,
     validate_json_map_filter_value,
 )
+from tracer.utils.skill_files_read import RESERVED_KEY_MESSAGE, reserved_value_key
 
 _MAX_ATTRIBUTE_KEY_UTF8_BYTES = ATTRIBUTE_KEY_MAX_UTF8_BYTES
 _MAX_LEGACY_ASCII_BLOOM_VARIANTS = 256
@@ -181,12 +182,20 @@ def _legacy_ascii_lower_bloom_predicate(
 
 
 def _validate_attribute_key(key: str) -> str:
-    """Preserve the ingested UTF-8 key; callers bind it as data, not an identifier."""
+    """Preserve the ingested UTF-8 key; callers bind it as data, not an identifier.
+
+    Skill file-read evidence keys (and the containers that hold them) are never
+    matched, grouped or aggregated on: a filter or breakdown over one would
+    reveal the evidence values one comparison or label at a time.
+    """
 
     try:
-        return validate_exact_attribute_key(key)
+        validated = validate_exact_attribute_key(key)
     except ValueError as exc:
         raise UnsupportedFilterShapeError(str(exc)) from exc
+    if reserved_value_key(validated):
+        raise UnsupportedFilterShapeError(RESERVED_KEY_MESSAGE)
+    return validated
 
 
 def _strict_bool(value: object) -> int:
