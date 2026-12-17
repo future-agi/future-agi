@@ -14,11 +14,11 @@ from datetime import timedelta
 from unittest.mock import patch
 
 import pytest
-from accounts.models import Organization
 from django.core.cache import cache
 from django.utils import timezone
 from structlog.testing import capture_logs
 
+from accounts.models import Organization
 from simulate.models import SandboxSlot
 from simulate.services import sandbox_admission, sandbox_alerts
 from simulate.services.hosted_harness import create_hosted_job

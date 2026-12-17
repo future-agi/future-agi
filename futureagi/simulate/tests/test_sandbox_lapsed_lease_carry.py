@@ -13,9 +13,9 @@ import uuid
 from datetime import timedelta
 
 import pytest
-from accounts.models import Organization
 from django.utils import timezone
 
+from accounts.models import Organization
 from simulate.models import SandboxSlot
 from simulate.services import sandbox_admission, sandbox_alerts
 from simulate.services.hosted_harness import create_hosted_job
