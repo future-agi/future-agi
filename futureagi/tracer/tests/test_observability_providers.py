@@ -3500,3 +3500,122 @@ class TestGetCallLogsForRowsWithoutHostedHistory:
 
         with pytest.raises(NotImplementedError):
             ObservabilityService.get_call_logs(provider)
+
+@pytest.mark.django_db
+class TestRetellCopyBaseAndDiscardedPredecessor:
+    """Copy-base recording on UI saves and discarded production predecessor checks."""
+
+    def test_copy_resending_provider_without_credentials_records_retell_copy_base(
+        self, organization, workspace, settings
+    ):
+        from simulate.models.agent_definition import (
+            AgentDefinition,
+            ProviderCredentials,
+        )
+        from simulate.services.voice_binding_writer import load_source, plan_write
+        from simulate.types.agent_definition import ProviderCredentialsInput
+
+        settings.VOICE_CREDENTIAL_REENTRY_ENFORCED = False
+        agent = AgentDefinition.objects.create(
+            name="Retell UI Copy Agent",
+            organization=organization,
+            workspace=workspace,
+            provider="retell",
+            assistant_id="retell-agent-1",
+        )
+        v1 = agent.create_version(
+            description="v1", commit_message="v1", status="active"
+        )
+        ProviderCredentials.objects.create(
+            agent_version=v1,
+            provider_type=ProviderCredentials.ProviderType.RETELL,
+            api_key="v1-key",
+            assistant_id="retell-agent-1",
+        )
+
+        data = ProviderCredentialsInput.from_request({"provider": "retell"})
+        plan = plan_write(load_source(agent, v1), data, copying=True)
+
+        assert plan.row_values is None
+        assert plan.retell_copy_base == v1.version_number
+
+    def test_copy_switching_provider_to_retell_without_credentials_omits_copy_base(
+        self, organization, workspace, settings
+    ):
+        from simulate.models.agent_definition import AgentDefinition
+        from simulate.services.voice_binding_writer import load_source, plan_write
+        from simulate.types.agent_definition import ProviderCredentialsInput
+
+        settings.VOICE_CREDENTIAL_REENTRY_ENFORCED = False
+        agent = AgentDefinition.objects.create(
+            name="Vapi To Retell Copy Agent",
+            organization=organization,
+            workspace=workspace,
+            provider="vapi",
+            assistant_id="vapi-agent-1",
+        )
+        v1 = agent.create_version(
+            description="v1", commit_message="v1", status="active"
+        )
+
+        data = ProviderCredentialsInput.from_request({"provider": "retell"})
+        plan = plan_write(load_source(agent, v1), data, copying=True)
+
+        assert plan.row_values is None
+        assert plan.retell_copy_base is None
+
+    def test_discarded_production_version_prevents_unchecked_draft_predecessor(
+        self, test_project, organization, workspace, settings
+    ):
+        from simulate.models import HarnessAgentVersionRuntime
+        from simulate.models.agent_definition import (
+            AgentDefinition,
+            ProviderCredentials,
+        )
+
+        settings.VOICE_CREDENTIAL_REENTRY_ENFORCED = False
+        agent = AgentDefinition.objects.create(
+            name="Retell Discarded Prod Agent",
+            organization=organization,
+            workspace=workspace,
+            provider="retell",
+            assistant_id="retell-agent-prod",
+        )
+        provider = ObservabilityProvider.objects.create(
+            project=test_project,
+            provider=ProviderChoices.RETELL,
+            name="Retell Discarded Prod Connection",
+            agent_definition=agent,
+            is_active=True,
+        )
+        v1 = agent.create_version(
+            description="v1", commit_message="v1", status="archived"
+        )
+        ProviderCredentials.objects.create(
+            agent_version=v1,
+            provider_type=ProviderCredentials.ProviderType.RETELL,
+            api_key="v1-prod-key",
+            assistant_id="retell-agent-v1",
+        )
+        HarnessAgentVersionRuntime.objects.create(
+            agent_definition=agent,
+            agent_version=v1,
+            organization=organization,
+            workspace=workspace,
+            source_kind=HarnessAgentVersionRuntime.SourceKind.PROVIDER,
+            preflight_status=HarnessAgentVersionRuntime.PreflightStatus.DISCARDED,
+            agent_payload={"connector": "retell", "config": {}},
+        )
+        v2 = agent.create_version(
+            description="v2", commit_message="v2", status="archived"
+        )
+        ProviderCredentials.objects.create(
+            agent_version=v2,
+            provider_type=ProviderCredentials.ProviderType.RETELL,
+            api_key="v2-draft-key",
+            assistant_id="retell-agent-v2",
+        )
+        agent.create_version(description="v3", commit_message="v3", status="active")
+
+        with pytest.raises(RetellConfigurationError, match="ambiguous"):
+            ObservabilityService._resolve_retell_key(provider)

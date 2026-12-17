@@ -273,7 +273,8 @@ def _retell_version_row(agent, version, scope, rows):
             continue
 
         # Old copies have no recorded base. Activation archives drafts AND
-        # production, so count possible owners, including those with no row.
+        # production, so count possible owners, including those with no row
+        # and versions that were later discarded after serving production.
         possible = (
             AgentVersion._base_manager.using("default")
             .filter(
@@ -285,7 +286,6 @@ def _retell_version_row(agent, version, scope, rows):
                 harness_runtime__preflight_status__in=[
                     preflight.PENDING,
                     preflight.FAILED,
-                    preflight.DISCARDED,
                 ]
             )
         )
