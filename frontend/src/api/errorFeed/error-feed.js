@@ -96,9 +96,17 @@ export const useUpdateErrorFeedEscalationSettings = () => {
   });
 };
 
+// The kinds list_projects names a project by ("chat", "agent", "voice"),
+// from its source or the unit Topics reads for it.
+export const PROJECT_KINDS = Object.freeze(["chat", "agent", "voice"]);
+const projectKind = (project) =>
+  PROJECT_KINDS.includes(project.kind) ? project.kind : null;
+
 /**
  * Fetch the list of observe projects the user has access to.
- * Used to populate the Project filter dropdown.
+ * Used to populate the Project filter dropdown. `source` is the project's
+ * source ("simulator" for voice) and `kind` its kind ("chat", "agent" or
+ * "voice"), each null where the list does not say.
  */
 export const useObserveProjectList = (options = {}) => {
   return useQuery({
@@ -111,6 +119,8 @@ export const useObserveProjectList = (options = {}) => {
         label: project.name,
         last30DaysVol: project.last_30_days_vol ?? null,
         lastActive: project.last_active ?? null,
+        source: project.source ?? null,
+        kind: projectKind(project),
       })),
     staleTime: 5 * 60 * 1000,
     retry: false,
@@ -161,6 +171,40 @@ export const useObserveProjectScanStatus = (
       };
     }),
   };
+};
+
+// The activity fields are null when the server could not read activity
+// (activity_query_complete false), so a missing count never reads as 0.
+const toCatalogRow = (project) => ({
+  id: String(project.id),
+  name: project.name,
+  last_30_days_vol: Number.isFinite(project.last_30_days_vol)
+    ? project.last_30_days_vol
+    : null,
+  daily_volume: Array.isArray(project.daily_volume)
+    ? project.daily_volume
+    : null,
+  last_active: project.last_active ?? null,
+  source: project.source ?? null,
+  kind: projectKind(project),
+});
+const selectProjectCatalog = (rows) => rows.map(toCatalogRow);
+
+/**
+ * The same observe projects as useObserveProjectList (one cache entry, one
+ * request), with each project's 30-day trace count, daily counts, last
+ * activity, source and kind:
+ * `{ id, name, last_30_days_vol, daily_volume, last_active, source, kind }`.
+ */
+export const useObserveProjectCatalog = (options = {}) => {
+  return useQuery({
+    ...options,
+    queryKey: KEYS.projects,
+    queryFn: ({ signal }) => fetchAllObserveProjects({ signal }),
+    select: selectProjectCatalog,
+    staleTime: 5 * 60 * 1000,
+    retry: false,
+  });
 };
 
 /**

@@ -3800,6 +3800,11 @@
             ],
             "default": "exclude",
             "description": "Controls visibility of marked simulated traces: 'exclude' (default) hides simulated traces from Tracing, 'only' shows only simulated traces (Simulation view), and 'include' returns both."
+          },
+          "topic": {
+            "type": "string",
+            "maxLength": 128,
+            "description": "A topic from Insights \u203a Topics as <lens>:<topic id>: the list shows that topic's newest 10,000 units in its window."
           }
         },
         "additionalProperties": false
@@ -3829,7 +3834,8 @@
             "attribute_keys",
             "allow_sampled",
             "interval",
-            "simulation_filter"
+            "simulation_filter",
+            "topic"
           ],
           "body": []
         }
@@ -4147,6 +4153,11 @@
           "allow_sampled": {
             "type": "boolean",
             "description": "Omit for backward-compatible complete bounded pages, which may label total_rows as a lower bound. Send false to require an exact total, or true to opt in explicitly to lower-bound totals."
+          },
+          "topic": {
+            "type": "string",
+            "maxLength": 128,
+            "description": "A topic from Insights \u203a Topics as <lens>:<topic id>: the list shows that topic's newest 10,000 units in its window."
           }
         },
         "additionalProperties": false
@@ -4173,7 +4184,8 @@
             "cursor",
             "cursor_mode",
             "interval",
-            "allow_sampled"
+            "allow_sampled",
+            "topic"
           ],
           "body": []
         }
@@ -4774,6 +4786,10 @@
                 "type": "null"
               }
             ]
+          },
+          "reuse_existing": {
+            "title": "Reuse existing",
+            "type": "boolean"
           }
         },
         "additionalProperties": false,
@@ -5070,7 +5086,8 @@
             "status",
             "evals_details",
             "evals",
-            "failed_spans"
+            "failed_spans",
+            "reuse_existing"
           ]
         }
       },

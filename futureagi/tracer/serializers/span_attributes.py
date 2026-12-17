@@ -11,6 +11,16 @@ SPAN_ATTRIBUTE_TYPES = ("string", "number", "boolean", "array", "map", "json")
 SPAN_ATTRIBUTE_KEY_TYPES = SPAN_ATTRIBUTE_TYPES
 
 
+def _readable_attribute_key(value):
+    """``value``, unless it is a key of the attachment namespace, whose values
+    are served only through the attachment routes."""
+    from simulate.utils.recording_visibility import names_attachment
+
+    if names_attachment(value):
+        raise serializers.ValidationError("This attribute key cannot be read.")
+    return value
+
+
 class SpanAttributeProjectQuerySerializer(serializers.Serializer):
     project_id = serializers.UUIDField(required=False)
     workspace_scope = serializers.BooleanField(required=False, default=False)
@@ -64,6 +74,9 @@ class SpanAttributeValuesQuerySerializer(serializers.Serializer):
     )
     limit = serializers.IntegerField(required=False, min_value=1, max_value=500)
 
+    def validate_key(self, value):
+        return _readable_attribute_key(value)
+
     def validate_q(self, value):
         try:
             return validate_attribute_search(value)
@@ -75,6 +88,9 @@ class SpanAttributeDetailQuerySerializer(serializers.Serializer):
     project_id = serializers.UUIDField()
     key = ExactValueAttributeKeyField()
     refresh = serializers.BooleanField(required=False, default=False)
+
+    def validate_key(self, value):
+        return _readable_attribute_key(value)
 
 
 class SpanAttributeKeySerializer(serializers.Serializer):
