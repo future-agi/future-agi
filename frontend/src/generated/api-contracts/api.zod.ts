@@ -103166,7 +103166,7 @@ export const SimulateApiHarnessJobsListResponseItem = zod.object({
       title: zod.string().min(1),
       summary: zod.string(),
       kind: zod.string().min(1),
-      data: zod.looseObject({}),
+      data: jsonValueSchema.describe("Any valid JSON value."),
     }),
   ),
   scenarios: zod.array(
@@ -105501,7 +105501,7 @@ export const SimulateApiHarnessJobsReadResponse = zod.object({
       title: zod.string().min(1),
       summary: zod.string(),
       kind: zod.string().min(1),
-      data: zod.looseObject({}),
+      data: jsonValueSchema.describe("Any valid JSON value."),
     }),
   ),
   scenarios: zod.array(
@@ -106181,7 +106181,7 @@ export const SimulateApiHarnessJobsCancelResponse = zod.object({
       title: zod.string().min(1),
       summary: zod.string(),
       kind: zod.string().min(1),
-      data: zod.looseObject({}),
+      data: jsonValueSchema.describe("Any valid JSON value."),
     }),
   ),
   scenarios: zod.array(
