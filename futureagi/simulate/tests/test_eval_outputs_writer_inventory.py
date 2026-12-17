@@ -126,7 +126,10 @@ WRITERS = {
         GRADES, "the Temporal grader; dispatched as the one above"
     ),
     f"{_XL}::_run_evaluations_standalone": Filed(
-        GRADES, "marks evals skipped when the call has no transcript, as above"
+        GRADES,
+        "marks evals skipped when the call has no transcript, or failed when "
+        "whole-grading raises, leaving existing dict rows and cancelled or "
+        "in-call-phase rows untouched",
     ),
     f"{_EXECUTOR}::TestExecutor._mark_processing_skipped_for_eval_rerun": Filed(
         GRADES, "the grader's skip outcome; skip_existing keeps a stored verdict"

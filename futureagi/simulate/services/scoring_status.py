@@ -131,6 +131,7 @@ REASON_EVAL_EXPIRED = "Scoring did not finish."
 REASON_EVAL_RUN_CANCELLED = "Not scored: the run was cancelled."
 REASON_EVAL_NO_RESULT = "The evaluator returned no result."
 REASON_EVAL_CALL_ERRORED = "Not run: the call errored."
+REASON_EVAL_GRADING_FAILED = "Not scored: grading failed before this evaluator ran."
 REASON_CSAT_TIMED_OUT_RUNNING = "CSAT timed out: no result within 10 minutes."
 REASON_CSAT_TIMED_OUT_NOT_STARTED = (
     "CSAT timed out: scoring did not start within 30 minutes."

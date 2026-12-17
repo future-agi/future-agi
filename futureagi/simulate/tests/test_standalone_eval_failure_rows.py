@@ -28,6 +28,7 @@ from simulate.models import (
 )
 from simulate.services.harness_run_evals import stamp_eval_queued
 from simulate.services.scoring_status import (
+    REASON_EVAL_GRADING_FAILED,
     needs_write,
     normalize_eval_entry,
     scoring_due,
@@ -38,10 +39,6 @@ from simulate.utils.eval_summary import derive_kpi_output_type
 from simulate.utils.verdicts import pending_placeholder
 
 pytestmark = pytest.mark.django_db(transaction=True)
-
-EXPECTED_GRADING_FAILED_REASON = (
-    "Not scored: grading failed before this evaluator ran."
-)
 
 SAMPLE_TRANSCRIPT_DATA = {
     "transcript": "Hello. Yes, order 123 shipped.",
@@ -210,13 +207,17 @@ def test_standalone_whole_grading_error_writes_failed_rows_and_prevents_timeout(
     ):
         xl._run_evaluations_standalone(call)
 
+    assert (
+        REASON_EVAL_GRADING_FAILED
+        == "Not scored: grading failed before this evaluator ran."
+    )
     reloaded = CallExecution.objects.get(id=call.id)
     expected_output_type = derive_kpi_output_type(template)
     for cfg in (cfg1, cfg2):
         row = reloaded.eval_outputs[str(cfg.id)]
         assert row["status"] == StatusType.FAILED.value
         assert row["error"] == "error"
-        assert row["reason"] == EXPECTED_GRADING_FAILED_REASON
+        assert row["reason"] == REASON_EVAL_GRADING_FAILED
         assert row["output"] is None
         assert row["output_type"] == expected_output_type
         assert row["name"] == cfg.name
@@ -271,7 +272,7 @@ def test_standalone_pre_fetch_error_closes_connections_and_writes_failed_rows(
     for cfg in (cfg1, cfg2):
         row = reloaded.eval_outputs[str(cfg.id)]
         assert row["status"] == StatusType.FAILED.value
-        assert row["reason"] == EXPECTED_GRADING_FAILED_REASON
+        assert row["reason"] == REASON_EVAL_GRADING_FAILED
     assert reloaded.call_metadata["eval_completed"] is True
 
 
@@ -345,7 +346,7 @@ def test_standalone_whole_grading_error_preserves_rows_and_fixes_non_dict(
     for cfg in (cfg_f, cfg_g, cfg_h):
         row = reloaded.eval_outputs[str(cfg.id)]
         assert row["status"] == StatusType.FAILED.value
-        assert row["reason"] == EXPECTED_GRADING_FAILED_REASON
+        assert row["reason"] == REASON_EVAL_GRADING_FAILED
     assert reloaded.call_metadata.get("eval_completed") is False
 
     call2, _te2, _rt2, configs2, _template2 = _make_call_fixture(
@@ -385,7 +386,7 @@ def test_standalone_whole_grading_error_preserves_rows_and_fixes_non_dict(
     for cfg in (c_f, c_g, c_h):
         row = reloaded2.eval_outputs[str(cfg.id)]
         assert row["status"] == StatusType.FAILED.value
-        assert row["reason"] == EXPECTED_GRADING_FAILED_REASON
+        assert row["reason"] == REASON_EVAL_GRADING_FAILED
     assert reloaded2.call_metadata["eval_completed"] is True
 
 
@@ -520,7 +521,7 @@ def test_standalone_loop_pre_single_eval_error_batches_fallback_and_isolates_con
     for cfg in (cfg1, cfg3):
         row = reloaded.eval_outputs[str(cfg.id)]
         assert row["status"] == StatusType.FAILED.value
-        assert row["reason"] == EXPECTED_GRADING_FAILED_REASON
+        assert row["reason"] == REASON_EVAL_GRADING_FAILED
     assert (
         reloaded.eval_outputs[str(cfg1.id)]["timestamp"]
         == reloaded.eval_outputs[str(cfg3.id)]["timestamp"]
@@ -654,12 +655,9 @@ def test_standalone_empty_and_subset_eval_config_ids_on_outer_error(
 
     reloaded_subset = CallExecution.objects.get(id=call_subset.id)
     assert set(reloaded_subset.eval_outputs.keys()) == {str(sub_cfg1.id)}
-    assert reloaded_subset.eval_outputs[str(sub_cfg1.id)]["status"] == (
-        StatusType.FAILED.value
-    )
-    assert reloaded_subset.eval_outputs[str(sub_cfg1.id)]["reason"] == (
-        EXPECTED_GRADING_FAILED_REASON
-    )
+    sub_row = reloaded_subset.eval_outputs[str(sub_cfg1.id)]
+    assert sub_row["status"] == StatusType.FAILED.value
+    assert sub_row["reason"] == REASON_EVAL_GRADING_FAILED
     assert str(sub_cfg2.id) not in reloaded_subset.eval_outputs
     assert reloaded_subset.call_metadata["eval_completed"] is True
 
@@ -691,7 +689,7 @@ def test_single_eval_error_uses_failed_evaluation_reason_without_fallback_tx(
     val_row = reloaded_val.eval_outputs[str(cfg_val.id)]
     assert val_row["status"] == StatusType.FAILED.value
     assert val_row["reason"] == EVALUATION_FAILED_REASON
-    assert val_row["reason"] != EXPECTED_GRADING_FAILED_REASON
+    assert val_row["reason"] != REASON_EVAL_GRADING_FAILED
     assert mock_close_old_connections.call_count == 2
 
     call_cfg, _te2, _rt2, (cfg_setup,), _tpl2 = _make_call_fixture(
@@ -718,7 +716,7 @@ def test_single_eval_error_uses_failed_evaluation_reason_without_fallback_tx(
     cfg_row = reloaded_cfg.eval_outputs[str(cfg_setup.id)]
     assert cfg_row["status"] == StatusType.FAILED.value
     assert cfg_row["reason"] == "custom setup error"
-    assert cfg_row["reason"] != EXPECTED_GRADING_FAILED_REASON
+    assert cfg_row["reason"] != REASON_EVAL_GRADING_FAILED
     assert mock_close_old_connections.call_count == 2
 
 
@@ -745,7 +743,7 @@ def test_fresh_active_analyzing_run_writes_failed_rows_on_outer_error(
     for cfg in (cfg1, cfg2):
         row = reloaded.eval_outputs[str(cfg.id)]
         assert row["status"] == StatusType.FAILED.value
-        assert row["reason"] == EXPECTED_GRADING_FAILED_REASON
+        assert row["reason"] == REASON_EVAL_GRADING_FAILED
     assert reloaded.call_metadata["eval_completed"] is True
 
 
