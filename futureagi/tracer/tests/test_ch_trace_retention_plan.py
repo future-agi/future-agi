@@ -46,6 +46,10 @@ class FakeCH:
         self.disks = disks
         self.engine = engine
         self.calls: list[tuple[str, dict, dict | None]] = []
+        self.disconnected = False
+
+    def disconnect(self):
+        self.disconnected = True
 
     @property
     def alters(self):
@@ -507,6 +511,11 @@ def test_policy_mode_needs_cloud_retention_and_control_plane(settings):
         assert retention.enforcement_mode() == "fixed"
 
 
+CONTRACT_DAYS = (
+    "ee.usage.services.retention_policy._resolve_active_contract_retention_days"
+)
+
+
 @pytest.mark.parametrize(
     "limit, expected",
     [(30, 30), (-1, -1), (0, None), (-2, None), (True, None), ("30", None)],
@@ -515,12 +524,38 @@ def test_policy_window_is_a_strict_plan_read(limit, expected):
     entitlements = mock.Mock()
     entitlements.get_limit.return_value = limit
     module = mock.Mock(Entitlements=entitlements)
-    with mock.patch.dict("sys.modules", {"ee.usage.services.entitlements": module}):
+    with (
+        mock.patch.dict("sys.modules", {"ee.usage.services.entitlements": module}),
+        mock.patch(CONTRACT_DAYS, return_value=None),
+    ):
         assert retention.policy_window("org") == expected
     entitlements.get_limit.assert_called_once_with(
         "org", "retention_traces_days", use_cache=False
     )
     entitlements.get_retention_days.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "plan, contract, expected",
+    [
+        (30, 365, 365),
+        (90, 30, 90),
+        (30, None, 30),
+        (-1, 30, -1),
+        (0, 365, None),
+    ],
+)
+def test_policy_window_keeps_the_longer_of_plan_and_contract(plan, contract, expected):
+    entitlements = mock.Mock()
+    entitlements.get_limit.return_value = plan
+    module = mock.Mock(Entitlements=entitlements)
+    with (
+        mock.patch.dict("sys.modules", {"ee.usage.services.entitlements": module}),
+        mock.patch(CONTRACT_DAYS, return_value=contract) as contract_days,
+    ):
+        assert retention.policy_window("org") == expected
+    if plan > 0:
+        contract_days.assert_called_once_with("org", "traces")
 
 
 def test_policy_run_never_reads_the_metrics_provider(settings):

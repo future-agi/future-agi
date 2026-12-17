@@ -24,9 +24,7 @@ def fixed_store(settings):
         }
     )
     with (
-        mock.patch(
-            "tracer.services.clickhouse.client.get_clickhouse_client", return_value=ch
-        ),
+        mock.patch.object(retention, "v2_client", return_value=ch),
         mock.patch.object(retention, "enforcement_mode", return_value="fixed"),
     ):
         yield ch
@@ -93,10 +91,22 @@ def test_off_mode_plans_nothing(settings):
     settings.TRACE_RETENTION_DAYS = 0
     ch = FakeCH(partitions={"spans": [("20200101", 10)]})
     with (
-        mock.patch(
-            "tracer.services.clickhouse.client.get_clickhouse_client", return_value=ch
-        ),
+        mock.patch.object(retention, "v2_client", return_value=ch),
         mock.patch.object(retention, "has_ee", return_value=False),
     ):
         output = _call("--apply")
     assert "mode: off" in output and ch.alters == []
+
+
+def test_default_client_targets_the_v2_database(settings):
+    settings.TRACE_RETENTION_DAYS = 0
+    settings.CLICKHOUSE = {**settings.CLICKHOUSE, "CH_DATABASE": "legacydb"}
+    settings.CLICKHOUSE_V2 = {**settings.CLICKHOUSE_V2, "CH25_DATABASE": "v2db"}
+    ch = FakeCH()
+    with (
+        mock.patch("clickhouse_driver.Client", return_value=ch) as client_cls,
+        mock.patch.object(retention, "has_ee", return_value=False),
+    ):
+        _call("--check")
+    assert client_cls.call_args.kwargs["database"] == "v2db"
+    assert ch.disconnected

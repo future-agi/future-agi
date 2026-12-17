@@ -2,7 +2,7 @@
 
 Run only by ``manage.py ch_trace_retention`` (a dry run unless ``--apply``).
 A partition is dropped when every project in it has expired; otherwise one
-``ALTER TABLE ... DELETE IN PARTITION`` removes the expired projects' rows.
+delete mutation, scoped to that partition, removes the expired projects' rows.
 Anything that cannot be resolved strictly is kept.
 """
 
@@ -111,12 +111,26 @@ def enforcement_mode() -> Mode:
 
 
 def policy_window(org_id: str) -> int | None:
-    """The org's plan window, uncached; None when it is not strictly configured."""
+    """The org's plan window, uncached; None when it is not strictly configured.
+
+    An active billing contract's window only ever lengthens it.
+    """
+    from ee.usage.models.retention_policy import RetentionDataTypeChoices
     from ee.usage.services.entitlements import Entitlements
+    from ee.usage.services.retention_policy import (
+        _resolve_active_contract_retention_days,
+    )
 
     days = Entitlements.get_limit(org_id, "retention_traces_days", use_cache=False)
     if type(days) is not int or days == 0 or days < UNLIMITED:
         return None
+    if days == UNLIMITED:
+        return days
+    contract = _resolve_active_contract_retention_days(
+        org_id, RetentionDataTypeChoices.TRACES
+    )
+    if type(contract) is int and contract > days:
+        return contract
     return days
 
 
@@ -433,6 +447,24 @@ def _log(event: str, action: PartitionAction) -> None:
     logger.info(event, **action.describe())
 
 
+def v2_client() -> Any:
+    """A native client on the v2 trace schema (``CH25_*``), not ``CH_*``."""
+    from clickhouse_driver import Client
+
+    from tracer.services.clickhouse.v2 import get_v2_config
+
+    config = get_v2_config()
+    return Client(
+        host=config["host"],
+        port=config["tcp_port"],
+        user=config["user"],
+        password=config["password"],
+        database=config["database"],
+        connect_timeout=10,
+        send_receive_timeout=300,
+    )
+
+
 def run(
     *,
     apply: bool,
@@ -449,56 +481,59 @@ def run(
     executor: Callable[..., None] = execute,
 ) -> dict[str, Any]:
     """Plan every table; with ``apply`` run the actions one at a time."""
+    owned = client is None
     if client is None:
-        from tracer.services.clickhouse.client import get_clickhouse_client
-
-        client = get_clickhouse_client()
-    mode = mode or enforcement_mode()
-    cluster = settings.TRACE_RETENTION_CH_CLUSTER if cluster is None else cluster
-    planner = Planner(
-        client,
-        mode=mode,
-        now=now or datetime.now(UTC),
-        grace_days=settings.TRACE_RETENTION_GRACE_DAYS,
-        fixed_days=settings.TRACE_RETENTION_DAYS,
-        resolver=resolver or policy_window,
-        project_orgs=project_orgs or project_organizations,
-    )
-    actions = [
-        action
-        for table in tables
-        for action in planner.plan(table, partition=partition)
-    ]
-    if oldest_first:
-        actions.sort(key=lambda a: partition_bounds(a.table, a.partition_id)[0])
-    summary: dict[str, Any] = {
-        "mode": mode,
-        "actions": [action.describe() for action in actions],
-        "applied": 0,
-        "stopped": None,
-        **planner.stats.counts(),
-    }
-    logger.info(
-        "ch_trace_retention_planned",
-        mode=mode,
-        actions=len(actions),
-        apply=apply,
-        **planner.stats.counts(),
-    )
-    if not apply:
+        client = v2_client()
+    try:
+        mode = mode or enforcement_mode()
+        cluster = settings.TRACE_RETENTION_CH_CLUSTER if cluster is None else cluster
+        planner = Planner(
+            client,
+            mode=mode,
+            now=now or datetime.now(UTC),
+            grace_days=settings.TRACE_RETENTION_GRACE_DAYS,
+            fixed_days=settings.TRACE_RETENTION_DAYS,
+            resolver=resolver or policy_window,
+            project_orgs=project_orgs or project_organizations,
+        )
+        actions = [
+            action
+            for table in tables
+            for action in planner.plan(table, partition=partition)
+        ]
+        if oldest_first:
+            actions.sort(key=lambda a: partition_bounds(a.table, a.partition_id)[0])
+        summary: dict[str, Any] = {
+            "mode": mode,
+            "actions": [action.describe() for action in actions],
+            "applied": 0,
+            "stopped": None,
+            **planner.stats.counts(),
+        }
+        logger.info(
+            "ch_trace_retention_planned",
+            mode=mode,
+            actions=len(actions),
+            apply=apply,
+            **planner.stats.counts(),
+        )
+        if not apply:
+            return summary
+        rewritten = 0
+        for action in actions:
+            if action.kind == "delete" and rewritten + action.bytes_on_disk > max_bytes:
+                summary["stopped"] = "budget"
+                break
+            try:
+                executor(client, action, cluster=cluster)
+            except RetentionRefused as exc:
+                logger.warning("ch_trace_retention_refused", reason=str(exc))
+                summary["stopped"] = str(exc)
+                break
+            if action.kind == "delete":
+                rewritten += action.bytes_on_disk
+            summary["applied"] += 1
         return summary
-    rewritten = 0
-    for action in actions:
-        if action.kind == "delete" and rewritten + action.bytes_on_disk > max_bytes:
-            summary["stopped"] = "budget"
-            break
-        try:
-            executor(client, action, cluster=cluster)
-        except RetentionRefused as exc:
-            logger.warning("ch_trace_retention_refused", reason=str(exc))
-            summary["stopped"] = str(exc)
-            break
-        if action.kind == "delete":
-            rewritten += action.bytes_on_disk
-        summary["applied"] += 1
-    return summary
+    finally:
+        if owned:
+            client.disconnect()
