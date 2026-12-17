@@ -32,7 +32,9 @@ def test_optional_key_omitted_renders_empty_while_missing_required_key_raises():
     assert result["data"]["result"] == "Pass"
     assert mock_call.called
 
-    with pytest.raises(ValueError, match="Missing required key in kwargs: context"):
+    with pytest.raises(
+        ValueError, match=r"Missing required input\(s\) for eval: context\."
+    ):
         evaluator._evaluate(
             output="Paris is the capital of France.",
             required_keys=["output", "input", "context"],
