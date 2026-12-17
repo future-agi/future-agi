@@ -32233,6 +32233,586 @@ export const ModelHubKnowledgeBaseReadinessListResponse = zod.object({
   }),
 });
 
+export const leaderboardsListQuerySnapshotRegExp = new RegExp("^[a-f0-9]{64}$");
+export const leaderboardsListQueryLimitDefault = 100;
+export const leaderboardsListQueryLimitMax = 500;
+
+export const leaderboardsListQueryOffsetDefault = 0;
+export const leaderboardsListQueryOffsetMin = 0;
+export const leaderboardsListQueryOffsetMax = 1000000;
+
+export const LeaderboardsListQueryParams = zod.object({
+  snapshot: zod
+    .string()
+    .min(1)
+    .regex(leaderboardsListQuerySnapshotRegExp)
+    .optional(),
+  limit: zod
+    .number()
+    .min(1)
+    .max(leaderboardsListQueryLimitMax)
+    .default(leaderboardsListQueryLimitDefault),
+  offset: zod
+    .number()
+    .min(leaderboardsListQueryOffsetMin)
+    .max(leaderboardsListQueryOffsetMax)
+    .default(leaderboardsListQueryOffsetDefault),
+});
+
+export const leaderboardsListResponseResultResultsItemNameMax = 200;
+
+export const leaderboardsListResponseResultResultsItemDatasetIdsMax = 20;
+
+export const leaderboardsListResponseResultResultsItemColumnsItemKeyMax = 256;
+
+export const leaderboardsListResponseResultResultsItemColumnsItemLabelMax = 200;
+
+export const leaderboardsListResponseResultResultsItemRunFilterDefault = ``;
+export const leaderboardsListResponseResultResultsItemRunFilterMax = 2000;
+
+export const leaderboardsListResponseResultResultsItemSortColumnMax = 256;
+
+export const LeaderboardsListResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    snapshot: zod.string().min(1),
+    count: zod.number(),
+    limit: zod.number(),
+    offset: zod.number(),
+    next: zod.number(),
+    results: zod.array(
+      zod.object({
+        name: zod
+          .string()
+          .min(1)
+          .max(leaderboardsListResponseResultResultsItemNameMax),
+        dataset_ids: zod
+          .array(zod.guid())
+          .min(1)
+          .max(leaderboardsListResponseResultResultsItemDatasetIdsMax),
+        columns: zod.array(
+          zod.object({
+            key: zod
+              .string()
+              .min(1)
+              .max(leaderboardsListResponseResultResultsItemColumnsItemKeyMax),
+            label: zod
+              .string()
+              .max(leaderboardsListResponseResultResultsItemColumnsItemLabelMax)
+              .optional(),
+          }),
+        ),
+        run_filter: zod
+          .string()
+          .max(leaderboardsListResponseResultResultsItemRunFilterMax)
+          .default(leaderboardsListResponseResultResultsItemRunFilterDefault),
+        sort: zod
+          .object({
+            column: zod
+              .string()
+              .min(1)
+              .max(leaderboardsListResponseResultResultsItemSortColumnMax),
+            dir: zod.enum(["asc", "desc"]),
+          })
+          .optional(),
+        id: zod.guid(),
+        created_by: zod.string(),
+        created_at: zod.iso.datetime({ offset: true }),
+        updated_at: zod.iso.datetime({ offset: true }),
+        unavailable_dataset_count: zod
+          .number()
+          .describe(
+            "Sources the caller cannot read (deleted, moved or not shared with them). They are counted, not named, and left out of dataset_ids.",
+          ),
+        datasets: zod.array(
+          zod.object({
+            id: zod.guid(),
+            name: zod.string().min(1),
+          }),
+        ),
+        row_count: zod
+          .number()
+          .describe(
+            "Ranked rows; null when the board's runs could not be read.",
+          ),
+        read_error: zod
+          .string()
+          .min(1)
+          .describe(
+            "Why the board's runs could not be read; null when they were.",
+          ),
+      }),
+    ),
+  }),
+});
+
+export const leaderboardsCreateBodyNameMax = 200;
+
+export const leaderboardsCreateBodyDatasetIdsMax = 20;
+
+export const leaderboardsCreateBodyColumnsItemKeyMax = 256;
+
+export const leaderboardsCreateBodyColumnsItemLabelMax = 200;
+
+export const leaderboardsCreateBodyRunFilterDefault = ``;
+export const leaderboardsCreateBodyRunFilterMax = 2000;
+
+export const leaderboardsCreateBodySortColumnMax = 256;
+
+export const LeaderboardsCreateBody = zod.object({
+  name: zod.string().min(1).max(leaderboardsCreateBodyNameMax),
+  dataset_ids: zod
+    .array(zod.guid())
+    .min(1)
+    .max(leaderboardsCreateBodyDatasetIdsMax),
+  columns: zod.array(
+    zod.object({
+      key: zod.string().min(1).max(leaderboardsCreateBodyColumnsItemKeyMax),
+      label: zod
+        .string()
+        .max(leaderboardsCreateBodyColumnsItemLabelMax)
+        .optional(),
+    }),
+  ),
+  run_filter: zod
+    .string()
+    .max(leaderboardsCreateBodyRunFilterMax)
+    .default(leaderboardsCreateBodyRunFilterDefault),
+  sort: zod
+    .object({
+      column: zod.string().min(1).max(leaderboardsCreateBodySortColumnMax),
+      dir: zod.enum(["asc", "desc"]),
+    })
+    .optional(),
+});
+
+export const leaderboardsCreateResponseResultDefinitionNameMax = 200;
+
+export const leaderboardsCreateResponseResultDefinitionDatasetIdsMax = 20;
+
+export const leaderboardsCreateResponseResultDefinitionColumnsItemKeyMax = 256;
+
+export const leaderboardsCreateResponseResultDefinitionColumnsItemLabelMax = 200;
+
+export const leaderboardsCreateResponseResultDefinitionRunFilterDefault = ``;
+export const leaderboardsCreateResponseResultDefinitionRunFilterMax = 2000;
+
+export const leaderboardsCreateResponseResultDefinitionSortColumnMax = 256;
+
+export const LeaderboardsCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    snapshot: zod.string().min(1),
+    count: zod.number(),
+    limit: zod.number(),
+    offset: zod.number(),
+    next: zod.number(),
+    definition: zod.object({
+      name: zod
+        .string()
+        .min(1)
+        .max(leaderboardsCreateResponseResultDefinitionNameMax),
+      dataset_ids: zod
+        .array(zod.guid())
+        .min(1)
+        .max(leaderboardsCreateResponseResultDefinitionDatasetIdsMax),
+      columns: zod.array(
+        zod.object({
+          key: zod
+            .string()
+            .min(1)
+            .max(leaderboardsCreateResponseResultDefinitionColumnsItemKeyMax),
+          label: zod
+            .string()
+            .max(leaderboardsCreateResponseResultDefinitionColumnsItemLabelMax)
+            .optional(),
+        }),
+      ),
+      run_filter: zod
+        .string()
+        .max(leaderboardsCreateResponseResultDefinitionRunFilterMax)
+        .default(leaderboardsCreateResponseResultDefinitionRunFilterDefault),
+      sort: zod
+        .object({
+          column: zod
+            .string()
+            .min(1)
+            .max(leaderboardsCreateResponseResultDefinitionSortColumnMax),
+          dir: zod.enum(["asc", "desc"]),
+        })
+        .optional(),
+      id: zod.guid(),
+      created_by: zod.string(),
+      created_at: zod.iso.datetime({ offset: true }),
+      updated_at: zod.iso.datetime({ offset: true }),
+    }),
+    unavailable_dataset_count: zod
+      .number()
+      .describe(
+        "Sources the caller cannot read (deleted, moved or not shared with them). They are counted, not named, and left out of dataset_ids.",
+      ),
+    datasets: zod.array(
+      zod.object({
+        id: zod.guid(),
+        name: zod.string().min(1),
+      }),
+    ),
+    columns: zod.array(zod.record(zod.string(), zod.string())),
+    rows: zod.array(
+      zod.object({
+        rank: zod.number(),
+        run_id: zod.guid(),
+        label: zod.string().min(1),
+        name: zod.string(),
+        experiment_id: zod.guid(),
+        experiment_name: zod.string(),
+        dataset_id: zod.guid(),
+        dataset: zod.string().min(1),
+        tags: zod.array(zod.string().min(1)),
+        status: zod.string().min(1),
+        created_at: zod.iso.datetime({ offset: true }),
+        values: zod.record(zod.string(), zod.number()),
+        n: zod.record(zod.string(), zod.number()),
+      }),
+    ),
+    unranked: zod.array(
+      zod.object({
+        rank: zod.number(),
+        run_id: zod.guid(),
+        label: zod.string().min(1),
+        name: zod.string(),
+        experiment_id: zod.guid(),
+        experiment_name: zod.string(),
+        dataset_id: zod.guid(),
+        dataset: zod.string().min(1),
+        tags: zod.array(zod.string().min(1)),
+        status: zod.string().min(1),
+        created_at: zod.iso.datetime({ offset: true }),
+        values: zod.record(zod.string(), zod.number()),
+        n: zod.record(zod.string(), zod.number()),
+      }),
+    ),
+    left_out: zod.record(zod.string(), zod.number()),
+    matched: zod.number(),
+    filter_error: zod.string().min(1),
+  }),
+});
+
+export const LeaderboardsReadParams = zod.object({
+  leaderboard_id: zod.string(),
+});
+
+export const leaderboardsReadQuerySnapshotRegExp = new RegExp("^[a-f0-9]{64}$");
+export const leaderboardsReadQueryLimitDefault = 100;
+export const leaderboardsReadQueryLimitMax = 500;
+
+export const leaderboardsReadQueryOffsetDefault = 0;
+export const leaderboardsReadQueryOffsetMin = 0;
+export const leaderboardsReadQueryOffsetMax = 1000000;
+
+export const LeaderboardsReadQueryParams = zod.object({
+  snapshot: zod
+    .string()
+    .min(1)
+    .regex(leaderboardsReadQuerySnapshotRegExp)
+    .optional(),
+  limit: zod
+    .number()
+    .min(1)
+    .max(leaderboardsReadQueryLimitMax)
+    .default(leaderboardsReadQueryLimitDefault),
+  offset: zod
+    .number()
+    .min(leaderboardsReadQueryOffsetMin)
+    .max(leaderboardsReadQueryOffsetMax)
+    .default(leaderboardsReadQueryOffsetDefault),
+});
+
+export const leaderboardsReadResponseResultDefinitionNameMax = 200;
+
+export const leaderboardsReadResponseResultDefinitionDatasetIdsMax = 20;
+
+export const leaderboardsReadResponseResultDefinitionColumnsItemKeyMax = 256;
+
+export const leaderboardsReadResponseResultDefinitionColumnsItemLabelMax = 200;
+
+export const leaderboardsReadResponseResultDefinitionRunFilterDefault = ``;
+export const leaderboardsReadResponseResultDefinitionRunFilterMax = 2000;
+
+export const leaderboardsReadResponseResultDefinitionSortColumnMax = 256;
+
+export const LeaderboardsReadResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    snapshot: zod.string().min(1),
+    count: zod.number(),
+    limit: zod.number(),
+    offset: zod.number(),
+    next: zod.number(),
+    definition: zod.object({
+      name: zod
+        .string()
+        .min(1)
+        .max(leaderboardsReadResponseResultDefinitionNameMax),
+      dataset_ids: zod
+        .array(zod.guid())
+        .min(1)
+        .max(leaderboardsReadResponseResultDefinitionDatasetIdsMax),
+      columns: zod.array(
+        zod.object({
+          key: zod
+            .string()
+            .min(1)
+            .max(leaderboardsReadResponseResultDefinitionColumnsItemKeyMax),
+          label: zod
+            .string()
+            .max(leaderboardsReadResponseResultDefinitionColumnsItemLabelMax)
+            .optional(),
+        }),
+      ),
+      run_filter: zod
+        .string()
+        .max(leaderboardsReadResponseResultDefinitionRunFilterMax)
+        .default(leaderboardsReadResponseResultDefinitionRunFilterDefault),
+      sort: zod
+        .object({
+          column: zod
+            .string()
+            .min(1)
+            .max(leaderboardsReadResponseResultDefinitionSortColumnMax),
+          dir: zod.enum(["asc", "desc"]),
+        })
+        .optional(),
+      id: zod.guid(),
+      created_by: zod.string(),
+      created_at: zod.iso.datetime({ offset: true }),
+      updated_at: zod.iso.datetime({ offset: true }),
+    }),
+    unavailable_dataset_count: zod
+      .number()
+      .describe(
+        "Sources the caller cannot read (deleted, moved or not shared with them). They are counted, not named, and left out of dataset_ids.",
+      ),
+    datasets: zod.array(
+      zod.object({
+        id: zod.guid(),
+        name: zod.string().min(1),
+      }),
+    ),
+    columns: zod.array(zod.record(zod.string(), zod.string())),
+    rows: zod.array(
+      zod.object({
+        rank: zod.number(),
+        run_id: zod.guid(),
+        label: zod.string().min(1),
+        name: zod.string(),
+        experiment_id: zod.guid(),
+        experiment_name: zod.string(),
+        dataset_id: zod.guid(),
+        dataset: zod.string().min(1),
+        tags: zod.array(zod.string().min(1)),
+        status: zod.string().min(1),
+        created_at: zod.iso.datetime({ offset: true }),
+        values: zod.record(zod.string(), zod.number()),
+        n: zod.record(zod.string(), zod.number()),
+      }),
+    ),
+    unranked: zod.array(
+      zod.object({
+        rank: zod.number(),
+        run_id: zod.guid(),
+        label: zod.string().min(1),
+        name: zod.string(),
+        experiment_id: zod.guid(),
+        experiment_name: zod.string(),
+        dataset_id: zod.guid(),
+        dataset: zod.string().min(1),
+        tags: zod.array(zod.string().min(1)),
+        status: zod.string().min(1),
+        created_at: zod.iso.datetime({ offset: true }),
+        values: zod.record(zod.string(), zod.number()),
+        n: zod.record(zod.string(), zod.number()),
+      }),
+    ),
+    left_out: zod.record(zod.string(), zod.number()),
+    matched: zod.number(),
+    filter_error: zod.string().min(1),
+  }),
+});
+
+export const LeaderboardsUpdateParams = zod.object({
+  leaderboard_id: zod.string(),
+});
+
+export const leaderboardsUpdateBodyNameMax = 200;
+
+export const leaderboardsUpdateBodyDatasetIdsMax = 20;
+
+export const leaderboardsUpdateBodyColumnsItemKeyMax = 256;
+
+export const leaderboardsUpdateBodyColumnsItemLabelMax = 200;
+
+export const leaderboardsUpdateBodyRunFilterDefault = ``;
+export const leaderboardsUpdateBodyRunFilterMax = 2000;
+
+export const leaderboardsUpdateBodySortColumnMax = 256;
+
+export const LeaderboardsUpdateBody = zod.object({
+  name: zod.string().min(1).max(leaderboardsUpdateBodyNameMax),
+  dataset_ids: zod
+    .array(zod.guid())
+    .min(1)
+    .max(leaderboardsUpdateBodyDatasetIdsMax),
+  columns: zod.array(
+    zod.object({
+      key: zod.string().min(1).max(leaderboardsUpdateBodyColumnsItemKeyMax),
+      label: zod
+        .string()
+        .max(leaderboardsUpdateBodyColumnsItemLabelMax)
+        .optional(),
+    }),
+  ),
+  run_filter: zod
+    .string()
+    .max(leaderboardsUpdateBodyRunFilterMax)
+    .default(leaderboardsUpdateBodyRunFilterDefault),
+  sort: zod
+    .object({
+      column: zod.string().min(1).max(leaderboardsUpdateBodySortColumnMax),
+      dir: zod.enum(["asc", "desc"]),
+    })
+    .optional(),
+  updated_at: zod.iso
+    .datetime({ offset: true })
+    .optional()
+    .describe(
+      "The updated_at the edit was made from. When it no longer matches, the edit is refused with 409 instead of reverting a newer save.",
+    ),
+});
+
+export const leaderboardsUpdateResponseResultDefinitionNameMax = 200;
+
+export const leaderboardsUpdateResponseResultDefinitionDatasetIdsMax = 20;
+
+export const leaderboardsUpdateResponseResultDefinitionColumnsItemKeyMax = 256;
+
+export const leaderboardsUpdateResponseResultDefinitionColumnsItemLabelMax = 200;
+
+export const leaderboardsUpdateResponseResultDefinitionRunFilterDefault = ``;
+export const leaderboardsUpdateResponseResultDefinitionRunFilterMax = 2000;
+
+export const leaderboardsUpdateResponseResultDefinitionSortColumnMax = 256;
+
+export const LeaderboardsUpdateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    snapshot: zod.string().min(1),
+    count: zod.number(),
+    limit: zod.number(),
+    offset: zod.number(),
+    next: zod.number(),
+    definition: zod.object({
+      name: zod
+        .string()
+        .min(1)
+        .max(leaderboardsUpdateResponseResultDefinitionNameMax),
+      dataset_ids: zod
+        .array(zod.guid())
+        .min(1)
+        .max(leaderboardsUpdateResponseResultDefinitionDatasetIdsMax),
+      columns: zod.array(
+        zod.object({
+          key: zod
+            .string()
+            .min(1)
+            .max(leaderboardsUpdateResponseResultDefinitionColumnsItemKeyMax),
+          label: zod
+            .string()
+            .max(leaderboardsUpdateResponseResultDefinitionColumnsItemLabelMax)
+            .optional(),
+        }),
+      ),
+      run_filter: zod
+        .string()
+        .max(leaderboardsUpdateResponseResultDefinitionRunFilterMax)
+        .default(leaderboardsUpdateResponseResultDefinitionRunFilterDefault),
+      sort: zod
+        .object({
+          column: zod
+            .string()
+            .min(1)
+            .max(leaderboardsUpdateResponseResultDefinitionSortColumnMax),
+          dir: zod.enum(["asc", "desc"]),
+        })
+        .optional(),
+      id: zod.guid(),
+      created_by: zod.string(),
+      created_at: zod.iso.datetime({ offset: true }),
+      updated_at: zod.iso.datetime({ offset: true }),
+    }),
+    unavailable_dataset_count: zod
+      .number()
+      .describe(
+        "Sources the caller cannot read (deleted, moved or not shared with them). They are counted, not named, and left out of dataset_ids.",
+      ),
+    datasets: zod.array(
+      zod.object({
+        id: zod.guid(),
+        name: zod.string().min(1),
+      }),
+    ),
+    columns: zod.array(zod.record(zod.string(), zod.string())),
+    rows: zod.array(
+      zod.object({
+        rank: zod.number(),
+        run_id: zod.guid(),
+        label: zod.string().min(1),
+        name: zod.string(),
+        experiment_id: zod.guid(),
+        experiment_name: zod.string(),
+        dataset_id: zod.guid(),
+        dataset: zod.string().min(1),
+        tags: zod.array(zod.string().min(1)),
+        status: zod.string().min(1),
+        created_at: zod.iso.datetime({ offset: true }),
+        values: zod.record(zod.string(), zod.number()),
+        n: zod.record(zod.string(), zod.number()),
+      }),
+    ),
+    unranked: zod.array(
+      zod.object({
+        rank: zod.number(),
+        run_id: zod.guid(),
+        label: zod.string().min(1),
+        name: zod.string(),
+        experiment_id: zod.guid(),
+        experiment_name: zod.string(),
+        dataset_id: zod.guid(),
+        dataset: zod.string().min(1),
+        tags: zod.array(zod.string().min(1)),
+        status: zod.string().min(1),
+        created_at: zod.iso.datetime({ offset: true }),
+        values: zod.record(zod.string(), zod.number()),
+        n: zod.record(zod.string(), zod.number()),
+      }),
+    ),
+    left_out: zod.record(zod.string(), zod.number()),
+    matched: zod.number(),
+    filter_error: zod.string().min(1),
+  }),
+});
+
+export const LeaderboardsDeleteParams = zod.object({
+  leaderboard_id: zod.string(),
+});
+
+export const LeaderboardsDeleteResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    deleted: zod.guid(),
+  }),
+});
+
 export const ModelHubMetricsByColumnListResponse = zod.object({
   status: zod.boolean(),
   result: zod.array(

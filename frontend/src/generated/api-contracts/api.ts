@@ -320,6 +320,12 @@ import type {
   AutomationRuleEvaluateResponseApi,
   BaseColumnsResponseApi,
   BillingPortalResponseApi,
+  BoardDeletedResponseApi,
+  BoardErrorResponseApi,
+  BoardListResponseApi,
+  BoardPatchApi,
+  BoardResponseApi,
+  BoardWriteApi,
   BuildSecretAnswerApi,
   BuildSecretAnswerResponseApi,
   BulkAnnotationRequestApi,
@@ -1054,6 +1060,8 @@ import type {
   LangfuseProjectsResponseApi,
   LangfuseTracesResponseApi,
   LastFourDigitsResponseApi,
+  LeaderboardsListParams,
+  LeaderboardsReadParams,
   LegacyEvalTemplateUpdateResponseApi,
   LegacyEvalTemplatesRequestApi,
   LegacyEvalTemplatesResponseApi,
@@ -52700,6 +52708,394 @@ export const modelHubKnowledgeBaseReadinessList = async (
     {
       ...options,
       method: "GET",
+    },
+  );
+};
+
+export type leaderboardsListResponse200 = {
+  data: BoardListResponseApi;
+  status: 200;
+};
+
+export type leaderboardsListResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type leaderboardsListResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type leaderboardsListResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type leaderboardsListResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type leaderboardsListResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type leaderboardsListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type leaderboardsListResponseSuccess = leaderboardsListResponse200 & {
+  headers: ApiResponseHeaders;
+};
+export type leaderboardsListResponseError = (
+  | leaderboardsListResponse400
+  | leaderboardsListResponse403
+  | leaderboardsListResponse404
+  | leaderboardsListResponse409
+  | leaderboardsListResponse500
+  | leaderboardsListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type leaderboardsListResponse =
+  | leaderboardsListResponseSuccess
+  | leaderboardsListResponseError;
+
+export const getLeaderboardsListUrl = (params?: LeaderboardsListParams) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/model-hub/leaderboards/?${stringifiedParams}`
+    : `/model-hub/leaderboards/`;
+};
+
+export const leaderboardsList = async (
+  params?: LeaderboardsListParams,
+  options?: RequestInit,
+): Promise<leaderboardsListResponse> => {
+  return apiMutator<leaderboardsListResponse>(getLeaderboardsListUrl(params), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export type leaderboardsCreateResponse200 = {
+  data: BoardResponseApi;
+  status: 200;
+};
+
+export type leaderboardsCreateResponse400 = {
+  data: BoardErrorResponseApi;
+  status: 400;
+};
+
+export type leaderboardsCreateResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type leaderboardsCreateResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type leaderboardsCreateResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type leaderboardsCreateResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type leaderboardsCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type leaderboardsCreateResponseSuccess =
+  leaderboardsCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type leaderboardsCreateResponseError = (
+  | leaderboardsCreateResponse400
+  | leaderboardsCreateResponse403
+  | leaderboardsCreateResponse404
+  | leaderboardsCreateResponse409
+  | leaderboardsCreateResponse500
+  | leaderboardsCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type leaderboardsCreateResponse =
+  | leaderboardsCreateResponseSuccess
+  | leaderboardsCreateResponseError;
+
+export const getLeaderboardsCreateUrl = () => {
+  return `/model-hub/leaderboards/`;
+};
+
+export const leaderboardsCreate = async (
+  boardWriteApi: BoardWriteApi,
+  options?: RequestInit,
+): Promise<leaderboardsCreateResponse> => {
+  return apiMutator<leaderboardsCreateResponse>(getLeaderboardsCreateUrl(), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...options?.headers },
+    body: JSON.stringify(boardWriteApi),
+  });
+};
+
+export type leaderboardsReadResponse200 = {
+  data: BoardResponseApi;
+  status: 200;
+};
+
+export type leaderboardsReadResponse400 = {
+  data: BoardErrorResponseApi;
+  status: 400;
+};
+
+export type leaderboardsReadResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type leaderboardsReadResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type leaderboardsReadResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type leaderboardsReadResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type leaderboardsReadResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type leaderboardsReadResponseSuccess = leaderboardsReadResponse200 & {
+  headers: ApiResponseHeaders;
+};
+export type leaderboardsReadResponseError = (
+  | leaderboardsReadResponse400
+  | leaderboardsReadResponse403
+  | leaderboardsReadResponse404
+  | leaderboardsReadResponse409
+  | leaderboardsReadResponse500
+  | leaderboardsReadResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type leaderboardsReadResponse =
+  | leaderboardsReadResponseSuccess
+  | leaderboardsReadResponseError;
+
+export const getLeaderboardsReadUrl = (
+  leaderboardId: string,
+  params?: LeaderboardsReadParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/model-hub/leaderboards/${leaderboardId}/?${stringifiedParams}`
+    : `/model-hub/leaderboards/${leaderboardId}/`;
+};
+
+export const leaderboardsRead = async (
+  leaderboardId: string,
+  params?: LeaderboardsReadParams,
+  options?: RequestInit,
+): Promise<leaderboardsReadResponse> => {
+  return apiMutator<leaderboardsReadResponse>(
+    getLeaderboardsReadUrl(leaderboardId, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type leaderboardsUpdateResponse200 = {
+  data: BoardResponseApi;
+  status: 200;
+};
+
+export type leaderboardsUpdateResponse400 = {
+  data: BoardErrorResponseApi;
+  status: 400;
+};
+
+export type leaderboardsUpdateResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type leaderboardsUpdateResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type leaderboardsUpdateResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type leaderboardsUpdateResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type leaderboardsUpdateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type leaderboardsUpdateResponseSuccess =
+  leaderboardsUpdateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type leaderboardsUpdateResponseError = (
+  | leaderboardsUpdateResponse400
+  | leaderboardsUpdateResponse403
+  | leaderboardsUpdateResponse404
+  | leaderboardsUpdateResponse409
+  | leaderboardsUpdateResponse500
+  | leaderboardsUpdateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type leaderboardsUpdateResponse =
+  | leaderboardsUpdateResponseSuccess
+  | leaderboardsUpdateResponseError;
+
+export const getLeaderboardsUpdateUrl = (leaderboardId: string) => {
+  return `/model-hub/leaderboards/${leaderboardId}/`;
+};
+
+export const leaderboardsUpdate = async (
+  leaderboardId: string,
+  boardPatchApi: BoardPatchApi,
+  options?: RequestInit,
+): Promise<leaderboardsUpdateResponse> => {
+  return apiMutator<leaderboardsUpdateResponse>(
+    getLeaderboardsUpdateUrl(leaderboardId),
+    {
+      ...options,
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(boardPatchApi),
+    },
+  );
+};
+
+export type leaderboardsDeleteResponse200 = {
+  data: BoardDeletedResponseApi;
+  status: 200;
+};
+
+export type leaderboardsDeleteResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type leaderboardsDeleteResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type leaderboardsDeleteResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type leaderboardsDeleteResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type leaderboardsDeleteResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type leaderboardsDeleteResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type leaderboardsDeleteResponseSuccess =
+  leaderboardsDeleteResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type leaderboardsDeleteResponseError = (
+  | leaderboardsDeleteResponse400
+  | leaderboardsDeleteResponse403
+  | leaderboardsDeleteResponse404
+  | leaderboardsDeleteResponse409
+  | leaderboardsDeleteResponse500
+  | leaderboardsDeleteResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type leaderboardsDeleteResponse =
+  | leaderboardsDeleteResponseSuccess
+  | leaderboardsDeleteResponseError;
+
+export const getLeaderboardsDeleteUrl = (leaderboardId: string) => {
+  return `/model-hub/leaderboards/${leaderboardId}/`;
+};
+
+export const leaderboardsDelete = async (
+  leaderboardId: string,
+  options?: RequestInit,
+): Promise<leaderboardsDeleteResponse> => {
+  return apiMutator<leaderboardsDeleteResponse>(
+    getLeaderboardsDeleteUrl(leaderboardId),
+    {
+      ...options,
+      method: "DELETE",
     },
   );
 };

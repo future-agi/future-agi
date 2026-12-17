@@ -24829,6 +24829,216 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/model-hub/leaderboards/": {
+      get: {
+        operationId: "leaderboards_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          snapshot: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+            },
+          },
+          limit: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 500,
+              default: 100,
+            },
+          },
+          offset: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 0,
+              maximum: 1000000,
+              default: 0,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/BoardListResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId: "leaderboards_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/BoardWrite",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/BoardResponse",
+          },
+          400: {
+            $ref: "#/definitions/BoardErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/leaderboards/{leaderboard_id}/": {
+      get: {
+        operationId: "leaderboards_read",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          snapshot: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+            },
+          },
+          limit: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 500,
+              default: 100,
+            },
+          },
+          offset: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 0,
+              maximum: 1000000,
+              default: 0,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/BoardResponse",
+          },
+          400: {
+            $ref: "#/definitions/BoardErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      patch: {
+        operationId: "leaderboards_update",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/BoardPatch",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/BoardResponse",
+          },
+          400: {
+            $ref: "#/definitions/BoardErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      delete: {
+        operationId: "leaderboards_delete",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/BoardDeletedResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/model-hub/metrics/by-column/": {
       get: {
         operationId: "model-hub_metrics_by-column_list",
@@ -87290,6 +87500,207 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           format: "uri",
           minLength: 1,
+        },
+      },
+    },
+    BoardDeletedResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/BoardDeleted",
+        },
+      },
+    },
+    BoardErrorResponse: {
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        type: {
+          title: "Type",
+          type: "string",
+          enum: [
+            "validation_error",
+            "authentication_error",
+            "payment_required",
+            "entitlement_error",
+            "permission_error",
+            "not_found",
+            "conflict",
+            "client_error",
+            "rate_limit",
+            "server_error",
+            "service_unavailable",
+            "timeout",
+            "api_error",
+          ],
+          "x-nullable": true,
+        },
+        code: {
+          title: "Code",
+          type: "string",
+          "x-nullable": true,
+        },
+        detail: {
+          title: "Detail",
+          type: "string",
+          "x-nullable": true,
+        },
+        result: {
+          title: "Result",
+          type: "object",
+          "x-nullable": true,
+          "x-string-or-object": true,
+          properties: {
+            message: {
+              type: "string",
+            },
+            errors: {
+              type: "object",
+              additionalProperties: {
+                type: "string",
+              },
+            },
+          },
+          required: ["message", "errors"],
+        },
+        message: {
+          title: "Message",
+          type: "string",
+          "x-nullable": true,
+        },
+        error: {
+          title: "Error",
+          type: "string",
+          "x-nullable": true,
+        },
+        attr: {
+          title: "Attr",
+          type: "string",
+          "x-nullable": true,
+        },
+        details: {
+          title: "Details",
+          type: "object",
+          additionalProperties: {
+            type: "array",
+            items: {
+              type: "string",
+              minLength: 1,
+            },
+          },
+        },
+      },
+    },
+    BoardListResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/BoardList",
+        },
+      },
+    },
+    BoardPatch: {
+      required: ["name", "dataset_ids", "columns"],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          maxLength: 200,
+          minLength: 1,
+        },
+        dataset_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+          maxItems: 20,
+          minItems: 1,
+        },
+        columns: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/BoardColumn",
+          },
+        },
+        run_filter: {
+          title: "Run filter",
+          type: "string",
+          default: "",
+          maxLength: 2000,
+        },
+        sort: {
+          $ref: "#/definitions/BoardSort",
+        },
+        updated_at: {
+          title: "Updated at",
+          description:
+            "The updated_at the edit was made from. When it no longer matches, the edit is refused with 409 instead of reverting a newer save.",
+          type: "string",
+          format: "date-time",
+        },
+      },
+    },
+    BoardResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/BoardRead",
+        },
+      },
+    },
+    BoardWrite: {
+      required: ["name", "dataset_ids", "columns"],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          maxLength: 200,
+          minLength: 1,
+        },
+        dataset_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+          maxItems: 20,
+          minItems: 1,
+        },
+        columns: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/BoardColumn",
+          },
+        },
+        run_filter: {
+          title: "Run filter",
+          type: "string",
+          default: "",
+          maxLength: 2000,
+        },
+        sort: {
+          $ref: "#/definitions/BoardSort",
         },
       },
     },
@@ -150612,6 +151023,184 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    BoardDeleted: {
+      required: ["deleted"],
+      type: "object",
+      properties: {
+        deleted: {
+          title: "Deleted",
+          type: "string",
+          format: "uuid",
+        },
+      },
+    },
+    BoardList: {
+      required: ["snapshot", "count", "limit", "offset", "next", "results"],
+      type: "object",
+      properties: {
+        snapshot: {
+          title: "Snapshot",
+          type: "string",
+          minLength: 1,
+        },
+        count: {
+          title: "Count",
+          type: "integer",
+        },
+        limit: {
+          title: "Limit",
+          type: "integer",
+        },
+        offset: {
+          title: "Offset",
+          type: "integer",
+        },
+        next: {
+          title: "Next",
+          type: "integer",
+          "x-nullable": true,
+        },
+        results: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/BoardSummary",
+          },
+        },
+      },
+    },
+    BoardColumn: {
+      required: ["key"],
+      type: "object",
+      properties: {
+        key: {
+          title: "Key",
+          type: "string",
+          maxLength: 256,
+          minLength: 1,
+        },
+        label: {
+          title: "Label",
+          type: "string",
+          maxLength: 200,
+          "x-nullable": true,
+        },
+      },
+    },
+    BoardSort: {
+      required: ["column", "dir"],
+      type: "object",
+      properties: {
+        column: {
+          title: "Column",
+          type: "string",
+          maxLength: 256,
+          minLength: 1,
+        },
+        dir: {
+          title: "Dir",
+          type: "string",
+          enum: ["asc", "desc"],
+        },
+      },
+      "x-nullable": true,
+    },
+    BoardRead: {
+      required: [
+        "snapshot",
+        "count",
+        "limit",
+        "offset",
+        "next",
+        "definition",
+        "unavailable_dataset_count",
+        "datasets",
+        "columns",
+        "rows",
+        "unranked",
+        "left_out",
+        "matched",
+        "filter_error",
+      ],
+      type: "object",
+      properties: {
+        snapshot: {
+          title: "Snapshot",
+          type: "string",
+          minLength: 1,
+        },
+        count: {
+          title: "Count",
+          type: "integer",
+        },
+        limit: {
+          title: "Limit",
+          type: "integer",
+        },
+        offset: {
+          title: "Offset",
+          type: "integer",
+        },
+        next: {
+          title: "Next",
+          type: "integer",
+          "x-nullable": true,
+        },
+        definition: {
+          $ref: "#/definitions/BoardDefinition",
+        },
+        unavailable_dataset_count: {
+          title: "Unavailable dataset count",
+          description:
+            "Sources the caller cannot read (deleted, moved or not shared with them). They are counted, not named, and left out of dataset_ids.",
+          type: "integer",
+        },
+        datasets: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/BoardDataset",
+          },
+        },
+        columns: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: {
+              type: "string",
+              "x-nullable": true,
+            },
+          },
+        },
+        rows: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/BoardRow",
+          },
+        },
+        unranked: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/BoardRow",
+          },
+        },
+        left_out: {
+          title: "Left out",
+          type: "object",
+          additionalProperties: {
+            type: "integer",
+          },
+        },
+        matched: {
+          title: "Matched",
+          type: "integer",
+        },
+        filter_error: {
+          title: "Filter error",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
+    },
     BulkAnnotationRecordRequest: {
       required: ["observation_span_id"],
       type: "object",
@@ -201987,6 +202576,276 @@ export const OPENAPI_CONTRACT = Object.freeze({
         remove_simulation_calls: {
           title: "Remove simulation calls",
           type: "boolean",
+        },
+      },
+    },
+    BoardSummary: {
+      required: [
+        "name",
+        "dataset_ids",
+        "columns",
+        "id",
+        "created_by",
+        "created_at",
+        "updated_at",
+        "unavailable_dataset_count",
+        "datasets",
+        "row_count",
+        "read_error",
+      ],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          maxLength: 200,
+          minLength: 1,
+        },
+        dataset_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+          maxItems: 20,
+          minItems: 1,
+        },
+        columns: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/BoardColumn",
+          },
+        },
+        run_filter: {
+          title: "Run filter",
+          type: "string",
+          default: "",
+          maxLength: 2000,
+        },
+        sort: {
+          $ref: "#/definitions/BoardSort",
+        },
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        created_by: {
+          title: "Created by",
+          type: "string",
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          format: "date-time",
+        },
+        updated_at: {
+          title: "Updated at",
+          type: "string",
+          format: "date-time",
+        },
+        unavailable_dataset_count: {
+          title: "Unavailable dataset count",
+          description:
+            "Sources the caller cannot read (deleted, moved or not shared with them). They are counted, not named, and left out of dataset_ids.",
+          type: "integer",
+        },
+        datasets: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/BoardDataset",
+          },
+        },
+        row_count: {
+          title: "Row count",
+          description:
+            "Ranked rows; null when the board's runs could not be read.",
+          type: "integer",
+          "x-nullable": true,
+        },
+        read_error: {
+          title: "Read error",
+          description:
+            "Why the board's runs could not be read; null when they were.",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
+    },
+    BoardDataset: {
+      required: ["id", "name"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
+    BoardDefinition: {
+      required: [
+        "name",
+        "dataset_ids",
+        "columns",
+        "id",
+        "created_by",
+        "created_at",
+        "updated_at",
+      ],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          maxLength: 200,
+          minLength: 1,
+        },
+        dataset_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+          maxItems: 20,
+          minItems: 1,
+        },
+        columns: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/BoardColumn",
+          },
+        },
+        run_filter: {
+          title: "Run filter",
+          type: "string",
+          default: "",
+          maxLength: 2000,
+        },
+        sort: {
+          $ref: "#/definitions/BoardSort",
+        },
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        created_by: {
+          title: "Created by",
+          type: "string",
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          format: "date-time",
+        },
+        updated_at: {
+          title: "Updated at",
+          type: "string",
+          format: "date-time",
+        },
+      },
+    },
+    BoardRow: {
+      required: [
+        "rank",
+        "run_id",
+        "label",
+        "name",
+        "experiment_id",
+        "experiment_name",
+        "dataset_id",
+        "dataset",
+        "tags",
+        "status",
+        "created_at",
+        "values",
+        "n",
+      ],
+      type: "object",
+      properties: {
+        rank: {
+          title: "Rank",
+          type: "integer",
+          "x-nullable": true,
+        },
+        run_id: {
+          title: "Run id",
+          type: "string",
+          format: "uuid",
+        },
+        label: {
+          title: "Label",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          "x-nullable": true,
+        },
+        experiment_id: {
+          title: "Experiment id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        experiment_name: {
+          title: "Experiment name",
+          type: "string",
+          "x-nullable": true,
+        },
+        dataset_id: {
+          title: "Dataset id",
+          type: "string",
+          format: "uuid",
+        },
+        dataset: {
+          title: "Dataset",
+          type: "string",
+          minLength: 1,
+        },
+        tags: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        values: {
+          title: "Values",
+          type: "object",
+          additionalProperties: {
+            type: "number",
+            "x-nullable": true,
+          },
+        },
+        n: {
+          title: "N",
+          type: "object",
+          additionalProperties: {
+            type: "integer",
+            "x-nullable": true,
+          },
         },
       },
     },
