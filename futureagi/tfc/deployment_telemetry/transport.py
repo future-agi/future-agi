@@ -87,12 +87,14 @@ class TelemetryClient:
         if self._secret:
             headers[SIGNATURE_HEADER] = compute_signature(self._secret, body)
 
+        last_status_code: int | None = None
         url = f"{self._base_url}{path}"
         for attempt in range(_MAX_ATTEMPTS):
             try:
                 response = requests.post(
                     url, data=body, headers=headers, timeout=self._timeout
                 )
+                last_status_code = response.status_code
                 if 200 <= response.status_code < 300:
                     data = None
                     try:
@@ -120,4 +122,4 @@ class TelemetryClient:
 
             if attempt < len(_RETRY_DELAYS_SECONDS):
                 time.sleep(_RETRY_DELAYS_SECONDS[attempt])
-        return TelemetryResponse(ok=False)
+        return TelemetryResponse(ok=False, status_code=last_status_code)

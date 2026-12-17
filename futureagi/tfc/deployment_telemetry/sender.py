@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import threading
+import time
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 import structlog
 from django.db import close_old_connections, transaction
+from django.db.models import Q
 from django.utils import timezone as django_timezone
 
 from tfc.deployment_telemetry.buffer import (
@@ -20,6 +22,7 @@ from tfc.deployment_telemetry.collectors import collect_counts
 from tfc.deployment_telemetry.config import (
     REGISTRATION_CLAIM_TIMEOUT_SECONDS,
     get_telemetry_interval_hours,
+    get_telemetry_jitter_seconds,
     get_telemetry_url,
     is_self_hosted_deployment,
     telemetry_is_disabled,
@@ -207,6 +210,10 @@ def ensure_registration() -> tuple[bool, UUID | None]:
         # heartbeats forever.
         is_full = registration_kind == DeploymentTelemetryState.RegistrationKind.FULL
         if is_full and not issued_secret and not state.instance_secret:
+            logger.warning(
+                "deployment_telemetry_registration_missing_secret",
+                instance_id=str(state.instance_id),
+            )
             _release_registration_claim(state.instance_id, "missing_secret")
             return False, state.instance_id
 
@@ -283,6 +290,8 @@ def attempt_registration() -> bool:
             if is_self_hosted_deployment():
                 _log_disclosure()
             is_full, _ = ensure_registration()
+            if is_full:
+                maybe_trigger_fallback_heartbeat()
             return is_full
         except Exception:
             logger.warning("deployment_telemetry_registration_failed", exc_info=True)
@@ -342,7 +351,10 @@ def _flush_buffer() -> tuple[int, bool]:
         # ``request_failed`` log lines give no clue why. Surface the root
         # cause once per flush and leave the buffer intact for the next
         # cycle, which will retry registration and (re)mint a secret.
-        logger.error("deployment_telemetry_secret_missing_at_flush")
+        logger.error(
+            "deployment_telemetry_secret_missing_at_flush",
+            instance_id=str(state["instance_id"]) if state else None,
+        )
         return 0, False
     client = TelemetryClient(secret=secret)
     owner_instance_id = UUID(str(state["instance_id"]))
@@ -375,7 +387,14 @@ def _flush_buffer() -> tuple[int, bool]:
             continue
 
         _record_heartbeat_attempt(payload_instance_id)
-        if not client.post("/telemetry/heartbeat/", payload).ok:
+        response = client.post("/telemetry/heartbeat/", payload)
+        if not response.ok:
+            if response.status_code == 401:
+                logger.warning(
+                    "deployment_telemetry_heartbeat_unauthorized",
+                    instance_id=str(owner_instance_id),
+                    status_code=response.status_code,
+                )
             return sent_count, False
 
         _record_heartbeat_success(payload)
@@ -446,3 +465,152 @@ def run_telemetry_cycle() -> dict:
     except Exception:
         logger.warning("deployment_telemetry_cycle_failed", exc_info=True)
         return {"sent": False, "error": "internal_error"}
+
+
+FALLBACK_HEARTBEAT_CHECK_COOLDOWN_SECONDS = 5 * 60
+FALLBACK_HEARTBEAT_RETRY_SECONDS = 15 * 60
+
+_fallback_heartbeat_lock = threading.Lock()
+_fallback_heartbeat_thread: threading.Thread | None = None
+_last_fallback_check_monotonic: float | None = None
+
+
+def _reset_fallback_heartbeat_state() -> None:
+    """Reset in-process fallback throttle state (used by tests)."""
+    global _fallback_heartbeat_thread, _last_fallback_check_monotonic
+    with _fallback_heartbeat_lock:
+        _fallback_heartbeat_thread = None
+        _last_fallback_check_monotonic = None
+
+
+def _run_fallback_heartbeat() -> None:
+    global _fallback_heartbeat_thread
+    close_old_connections()
+    try:
+        run_telemetry_cycle()
+    finally:
+        close_old_connections()
+        with _fallback_heartbeat_lock:
+            _fallback_heartbeat_thread = None
+
+
+def maybe_trigger_fallback_heartbeat(now: datetime | None = None) -> bool:
+    """Trigger a non-blocking, rate-limited heartbeat when the schedule is overdue.
+
+    Installs that run without Temporal or without the heartbeat schedule active
+    still register on signup and flush events in-process, but never run
+    ``send_deployment_telemetry_heartbeat``. This fallback checks whether a
+    registered install is overdue for its current UTC window and, if so, claims
+    the attempt in the database and runs ``run_telemetry_cycle`` on a daemon
+    thread. Respects all telemetry opt-out flags and never races a healthy
+    Temporal schedule.
+    """
+    global _fallback_heartbeat_thread, _last_fallback_check_monotonic
+
+    if not is_self_hosted_deployment() or telemetry_is_disabled():
+        return False
+
+    with _fallback_heartbeat_lock:
+        if (
+            _fallback_heartbeat_thread is not None
+            and _fallback_heartbeat_thread.is_alive()
+        ):
+            return False
+        mono_now = time.monotonic()
+        if (
+            _last_fallback_check_monotonic is not None
+            and (mono_now - _last_fallback_check_monotonic)
+            < FALLBACK_HEARTBEAT_CHECK_COOLDOWN_SECONDS
+        ):
+            return False
+        _last_fallback_check_monotonic = mono_now
+
+    try:
+        state = DeploymentTelemetryState.objects.values(
+            "instance_id",
+            "registered_at",
+            "registration_kind",
+            "instance_secret",
+            "last_heartbeat_at",
+            "last_heartbeat_attempt_at",
+            "last_heartbeat_window_end",
+        ).first()
+        if (
+            state is None
+            or state["registered_at"] is None
+            or state["registration_kind"]
+            != DeploymentTelemetryState.RegistrationKind.FULL
+        ):
+            return False
+
+        current = (now or django_timezone.now()).astimezone(UTC)
+        _, window_end = compute_previous_utc_window(now=current)
+        if (
+            state["last_heartbeat_window_end"] is not None
+            and state["last_heartbeat_window_end"] >= window_end
+        ):
+            return False
+
+        retry_cutoff = current - timedelta(seconds=FALLBACK_HEARTBEAT_RETRY_SECONDS)
+        if (
+            state["last_heartbeat_attempt_at"] is not None
+            and state["last_heartbeat_attempt_at"] > retry_cutoff
+        ):
+            return False
+
+        if state["last_heartbeat_at"] is not None:
+            overdue_after = timedelta(hours=get_telemetry_interval_hours()) + timedelta(
+                seconds=get_telemetry_jitter_seconds()
+            )
+            if (current - state["last_heartbeat_at"]) < overdue_after:
+                return False
+
+        claimed = (
+            DeploymentTelemetryState.objects.filter(
+                instance_id=state["instance_id"],
+            )
+            .filter(
+                Q(last_heartbeat_attempt_at__isnull=True)
+                | Q(last_heartbeat_attempt_at__lte=retry_cutoff)
+            )
+            .update(
+                last_heartbeat_attempt_at=current,
+                updated_at=current,
+            )
+        )
+        if not claimed:
+            return False
+
+        logger.warning(
+            "deployment_telemetry_heartbeat_fallback_triggered",
+            instance_id=str(state["instance_id"]),
+            reason=(
+                "never_sent"
+                if state["last_heartbeat_at"] is None
+                else "schedule_overdue"
+            ),
+            has_secret=bool(state["instance_secret"]),
+            last_heartbeat_at=(
+                state["last_heartbeat_at"].isoformat()
+                if state["last_heartbeat_at"] is not None
+                else None
+            ),
+            window_end=window_end.isoformat(),
+        )
+
+        with _fallback_heartbeat_lock:
+            if (
+                _fallback_heartbeat_thread is not None
+                and _fallback_heartbeat_thread.is_alive()
+            ):
+                return False
+            _fallback_heartbeat_thread = threading.Thread(
+                target=_run_fallback_heartbeat,
+                name="deployment-telemetry-heartbeat-fallback",
+                daemon=True,
+            )
+            _fallback_heartbeat_thread.start()
+        return True
+    except Exception:
+        logger.warning("deployment_telemetry_heartbeat_fallback_failed", exc_info=True)
+        return False
