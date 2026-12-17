@@ -111,7 +111,11 @@ from model_hub.utils.llm_providers import is_model_in_catalog
 from model_hub.utils.model_provider_update import (
     one_time_model_providers_update,
 )
-from model_hub.utils.prompt_config import canonical_template_format
+from model_hub.utils.prompt_config import (
+    canonical_template_format,
+    edit_run_prompt_config,
+    resolve_prompt_template_format,
+)
 from model_hub.utils.prompt_sandbox import (
     DEFAULT_MAX_JINJA_RENDER_CHARS,
     JsonStr,
@@ -1894,8 +1898,8 @@ class RunPrompts:
                     row_id=row.id,
                     col_id=column.id,
                     model_name=self.run_prompt_model.model,
-                    template_format=(self.run_prompt_model.run_prompt_config or {}).get(
-                        "template_format"
+                    template_format=resolve_prompt_template_format(
+                        self.run_prompt_model.run_prompt_config
                     ),
                 )
                 messages = remove_empty_text_from_messages(messages)
@@ -2620,8 +2624,15 @@ class EditRunPromptColumnView(APIView):
                     StatusType.RUNNING.value
                 )  # Set to RUNNING immediately
 
-                run_prompter.run_prompt_config = config.get(
-                    "run_prompt_config", run_prompter.run_prompt_config
+                # The edit form always sends the whole run_prompt_config it
+                # renders and removes keys by leaving them out, so the patch
+                # stands alone: only a saved template_format (issue #5948)
+                # carries over when the patch omits it. A patch that includes
+                # "template_format": null clears it, and an empty dict is an
+                # explicit clear.
+                run_prompter.run_prompt_config = edit_run_prompt_config(
+                    run_prompter.run_prompt_config,
+                    config.get("run_prompt_config"),
                 )
 
                 run_prompter.tools.set(tools)
