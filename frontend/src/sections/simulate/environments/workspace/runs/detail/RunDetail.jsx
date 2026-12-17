@@ -827,9 +827,7 @@ export default function RunDetail({
               startIcon={
                 <Iconify icon="solar:download-minimalistic-linear" width={15} />
               }
-              endIcon={
-                <Iconify icon="solar:alt-arrow-down-linear" width={14} />
-              }
+              endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
             >
               {exporting ? "Exporting…" : "Export"}
             </Button>
