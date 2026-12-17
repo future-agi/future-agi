@@ -8,6 +8,7 @@ import WorkspaceHeader from "../WorkspaceHeader";
 import LivePill from "../LivePill";
 import EnvVersionPin from "../EnvVersionPin";
 import VersionBar from "../VersionBar";
+import { WORKSPACE_COPY } from "../workspace.constants";
 
 // The versions query is stubbed: each test sets the response it wants here,
 // or "loading" / "error" / "disabled" for those states. "disabled" is the
@@ -176,7 +177,11 @@ describe("LivePill", () => {
     [{ buildStatus: "building", status: "expired" }, "Expired"],
     [{ buildStatus: "building", status: "needs_changes" }, "Can't approve"],
     [
-      { buildStatus: "building", status: "cancelled", statusLabel: "Cancelled" },
+      {
+        buildStatus: "building",
+        status: "cancelled",
+        statusLabel: "Cancelled",
+      },
       "Cancelled",
     ],
   ])("labels %o as %s, not Building or Failed", (env, label) => {
@@ -268,6 +273,23 @@ describe("EnvVersionPin", () => {
     expect(
       screen.getByRole("button", { name: "env Unnumbered version" }),
     ).toBeInTheDocument();
+  });
+
+  it("explains the draft row and opens the review from it", async () => {
+    const user = userEvent.setup();
+    const onReview = vi.fn();
+    versionsResponse.current = {
+      ...VERSIONS,
+      environment: [
+        ...VERSIONS.environment,
+        item({ id: "e3", label: null, status: "draft" }),
+      ],
+    };
+    render(<EnvVersionPin env={VERSIONED_ENV} onReview={onReview} />);
+    await user.click(screen.getByRole("button", { name: /env v2/ }));
+    expect(screen.getByText(WORKSPACE_COPY.pin.draftNote)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Review and save" }));
+    expect(onReview).toHaveBeenCalledTimes(1);
   });
 
   it("opens from the keyboard and returns focus to the pin on close", async () => {

@@ -1626,6 +1626,7 @@ export default function EnvironmentWorkspace() {
         )}
         locked={locked}
         backed={source === "harness"}
+        onReviewChanges={openReview}
         onFork={onFork}
         // Where runs go through the plan, Run brings back an open plan as it was left instead of starting it over.
         onStartRun={planned ? openRunPlan : startRun}
