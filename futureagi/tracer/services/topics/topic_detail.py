@@ -25,14 +25,27 @@ to the window's end, whatever the window).
 from __future__ import annotations
 
 import bisect
+import hashlib
 import importlib
+import json
 import math
 from datetime import datetime, timedelta
 from functools import cached_property
 from typing import Any
 
 import structlog
-from django.db.models import Avg, Count, FloatField, Q, Sum
+from django.core.cache import cache
+from django.db.models import (
+    Avg,
+    Case,
+    Count,
+    FloatField,
+    IntegerField,
+    Q,
+    Sum,
+    Value,
+    When,
+)
 from django.db.models.fields.json import KeyTextTransform, KeyTransform
 from django.db.models.functions import Cast
 from django.utils.dateparse import parse_datetime
@@ -55,6 +68,13 @@ ALERT_TYPES = ("topic_measure", "topic_volume", "topic_new")
 STORIES = ("silent", "concentrated", "falls_short", "default")
 
 SERIES_DAYS = 14
+# A page is kept per exact window and request, keyed by the newest read and
+# the topics, so its life only bounds what neither catches (as the Topics
+# list's copy, analytics.OVERVIEW_CACHE_S). The list links its topics with
+# windows that end on the hour, so a page opened again within the hour is
+# read from the copy.
+DETAIL_CACHE_S = 600
+DETAIL_CACHE_PREFIX = "topics-detail:v1"
 COMPARE_DAYS = {"prev7": 7, "prev30": 30}
 # With no compare, the goal reads the period before as the change cards do:
 # the 7 days before a window of up to 8 days, else the 30 days before.
@@ -518,6 +538,8 @@ class _Context:
         self.measure_id = measure_id or default_measure(self.lens)
         self.unit_ids = unit_ids
         self.filters = list(filters or [])
+        # What the topic's row read left behind (its series), once read.
+        self.row_context: dict | None = None
 
     @cached_property
     def store(self):
@@ -585,24 +607,63 @@ class _Context:
             return None
         return self._facts(self.prev_window, self.asg_prev)
 
+    def _measures_read(self) -> list[str]:
+        """The measures the page reads on the topic's facts: its own, Ended
+        badly on a falls-short topic and the cost per unit."""
+        wanted = [self.measure_id]
+        if self.lens == SHORT:
+            wanted.append(ENDED_BADLY)
+        wanted.append("cost_per_session")
+        return list(dict.fromkeys(wanted))
+
+    @cached_property
+    def summary_now(self) -> dict:
+        return _summary(self.facts_now, self._measures_read())
+
+    @cached_property
+    def summary_prev(self) -> dict | None:
+        if self.facts_prev is None:
+            return None
+        return _summary(self.facts_prev, self._measures_read())
+
+    @cached_property
+    def summary_scope(self) -> dict:
+        """Every unit in scope (the project, narrowed as the page is)."""
+        return _summary(self.scope_now, [self.measure_id], scope=True)
+
     @cached_property
     def n_now(self) -> int:
-        n: int = self.facts_now.count()
+        n: int = self.summary_now["n"]
         return n
 
     @cached_property
     def n_prev(self):
-        return None if self.facts_prev is None else self.facts_prev.count()
+        return None if self.summary_prev is None else self.summary_prev["n"]
+
+    @cached_property
+    def n_scope(self) -> int:
+        n: int = self.summary_scope["n"]
+        return n
+
+    def value_now(self, measure_id: str):
+        """A measure over the topic's facts in the window (None without
+        any): read in the page's one pass when it could be."""
+        if not self.n_now:
+            return None
+        return _summary_value(self.summary_now, measure_id, self.facts_now)
+
+    def value_prev(self, measure_id: str):
+        if not self.n_prev:
+            return None
+        return _summary_value(self.summary_prev, measure_id, self.facts_prev)
 
     @cached_property
     def measure_now(self):
-        return measure_value(self.measure_id, self.facts_now) if self.n_now else None
+        return self.value_now(self.measure_id)
 
     @cached_property
     def measure_prev(self):
-        if not self.n_prev:
-            return None
-        return measure_value(self.measure_id, self.facts_prev)
+        return self.value_prev(self.measure_id)
 
 
 def _outcomes(qs) -> dict:
@@ -612,9 +673,83 @@ def _outcomes(qs) -> dict:
     return out
 
 
-def _users(qs) -> int:
-    n: int = qs.exclude(user_id="").order_by().values("user_id").distinct().count()
-    return n
+def _count_if(condition):
+    return Sum(
+        Case(
+            When(condition, then=Value(1)),
+            default=Value(0),
+            output_field=IntegerField(),
+        )
+    )
+
+
+def _measure_plan(measure_ids, prefix: str) -> tuple[dict, dict]:
+    """``(annotations, plans)`` that read each measure inside a larger
+    aggregate: the measures module's own aggregates, renamed per measure.
+    A measure the module can't express that way (thumbs-down, whose
+    attribute is read from the facts first, or one it refuses) is left out
+    and read on its own as before."""
+    measures = _optional("measures")
+    annotations: dict = {}
+    plans: dict = {}
+    if measures is None:
+        return annotations, plans
+    for index, measure_id in enumerate(measure_ids):
+        try:
+            parsed = measures.parse_id(measure_id)
+            if parsed == "thumbs_down_rate":
+                continue
+            found = measures.aggregates(parsed, prefix)
+        except Exception:  # noqa: BLE001 - read on its own instead
+            continue
+        # No double underscore: Django reads one in a name as a lookup.
+        tag = f"measure{index}_"
+        annotations.update({tag + key: value for key, value in found.items()})
+        plans[measure_id] = (parsed, tag)
+    return annotations, plans
+
+
+def _plan_values(row: dict, plans: dict) -> dict:
+    measures = _optional("measures")
+    values = {}
+    for measure_id, (parsed, tag) in plans.items():
+        part = {k[len(tag) :]: v for k, v in row.items() if k.startswith(tag)}
+        values[measure_id] = _number(measures.from_aggregates(parsed, part))
+    return values
+
+
+def _summary(qs, measure_ids, *, scope: bool = False) -> dict:
+    """One pass over a fact queryset for everything the page reads on it:
+    how many units, each signal's count and the measures; on the topic's
+    own facts also its users, the escalated, whether any was read with a
+    model and whether any logged an error. The same numbers the page's
+    separate counts gave."""
+    annotations: dict = {"n": Count("id")}
+    for key in SIGNAL_KEYS:
+        annotations[f"signal_{key}"] = _count_if(Q(**{f"signals__{key}": 1}))
+    if not scope:
+        annotations.update(
+            users=Count("user_id", distinct=True, filter=~Q(user_id="")),
+            escalated=_count_if(Q(outcome="escalated")),
+            model_read=_count_if(~Q(reading_mode="basic")),
+            erroring=_count_if(
+                Q(failure_present=True) | Q(metrics__error_count__gt=0)
+            ),
+        )
+    counts = list(annotations)
+    measured, plans = _measure_plan(measure_ids, "")
+    row = qs.order_by().aggregate(**annotations, **measured)
+    out: dict = {key: int(row.get(key) or 0) for key in counts}
+    out["values"] = _plan_values(row, plans)
+    return out
+
+
+def _summary_value(summary: dict, measure_id: str, qs):
+    """A measure from a summary, or read on its own when the summary could
+    not hold it."""
+    if measure_id in summary["values"]:
+        return summary["values"][measure_id]
+    return measure_value(measure_id, qs)
 
 
 def _sorting(topic):
@@ -646,7 +781,7 @@ def _fallback_row(ctx) -> dict:
     """The TopicRow built here when analytics.topic_rows is missing or
     leaves the topic out (a hidden topic may be)."""
     n = ctx.n_now
-    total = ctx.scope_now.count()
+    total = ctx.n_scope
     value = ctx.measure_now
     previous = ctx.measure_prev
     cost_total = _metric_sum(ctx.facts_now, "cost_usd") if n else None
@@ -659,7 +794,7 @@ def _fallback_row(ctx) -> dict:
         "origin": ctx.topic.origin,
         "sessions": n,
         "share": _r4(n / total) if total else None,
-        "users": _users(ctx.facts_now),
+        "users": ctx.summary_now["users"],
         "outcomes": _outcomes(ctx.facts_now),
         "feelings": None,
         "measure": {
@@ -694,6 +829,12 @@ def _analytics_row(ctx):
     analytics = _optional("analytics")
     if analytics is None:
         return None
+    # The row's read also draws the measure a day (the page's series) and
+    # takes the units in scope the page reads anyway, so neither is read
+    # twice.
+    context: dict[str, Any] = {"config": ctx.config, "daily_measure": True}
+    if getattr(analytics, "_unit", None) and analytics._unit(ctx.config) == ctx.unit:
+        context["matched"] = ctx.n_scope
     rows = analytics.topic_rows(
         ctx.project,
         ctx.lens,
@@ -702,8 +843,11 @@ def _analytics_row(ctx):
         measure_id=ctx.measure_id,
         unit_ids=ctx.unit_ids,
         topic_ids=[ctx.tid],
-        with_why=True,
+        # The why link is looked up on every request (``_attach_why``).
+        with_why=False,
+        _context=context,
     )
+    ctx.row_context = context
     for row in rows or []:
         if str(row.get("id")) == ctx.tid:
             return dict(row)
@@ -840,10 +984,8 @@ def _cell(
 
 def _measure_cell(ctx, cell_id, label, measure_id, unit, higher, **extra) -> dict:
     compare_on = ctx.facts_prev is not None
-    value = measure_value(measure_id, ctx.facts_now) if ctx.n_now else None
-    previous = (
-        measure_value(measure_id, ctx.facts_prev) if compare_on and ctx.n_prev else None
-    )
+    value = ctx.value_now(measure_id)
+    previous = ctx.value_prev(measure_id) if compare_on else None
     return _cell(
         cell_id,
         label,
@@ -909,8 +1051,8 @@ def _metrics(ctx, row: dict) -> list[dict]:
             )
         )
     # 4. Users (callers on a voice project); never coloured.
-    users_now = _users(ctx.facts_now)
-    users_prev = _users(ctx.facts_prev) if compare_on else None
+    users_now = ctx.summary_now["users"]
+    users_prev = ctx.summary_prev["users"] if compare_on else None
     cells.append(
         _cell(
             "users",
@@ -923,10 +1065,8 @@ def _metrics(ctx, row: dict) -> list[dict]:
         )
     )
     # 5. Escalated: the count, moved by its rate in points.
-    escalated_now = ctx.facts_now.filter(outcome="escalated").count()
-    escalated_prev = (
-        ctx.facts_prev.filter(outcome="escalated").count() if compare_on else None
-    )
+    escalated_now = ctx.summary_now["escalated"]
+    escalated_prev = ctx.summary_prev["escalated"] if compare_on else None
     rate_now = escalated_now / n_now if n_now else None
     rate_prev = (
         escalated_prev / n_prev if escalated_prev is not None and n_prev else None
@@ -969,14 +1109,18 @@ def _series(ctx) -> list[dict]:
     if analytics is None:
         return []
     end = ctx.window[1]
-    daily = analytics.daily(
-        ctx.project,
-        ctx.lens,
-        [ctx.tid],
-        window=(end - timedelta(days=SERIES_DAYS), end),
-        measure_id=ctx.measure_id,
-        unit_ids=ctx.unit_ids,
-    )
+    # The topic's row read the same 14 days with the measure (same topic,
+    # units and end); a hidden topic has no row, so its days are read here.
+    daily = (ctx.row_context or {}).get("series")
+    if daily is None or ctx.tid not in daily:
+        daily = analytics.daily(
+            ctx.project,
+            ctx.lens,
+            [ctx.tid],
+            window=(end - timedelta(days=SERIES_DAYS), end),
+            measure_id=ctx.measure_id,
+            unit_ids=ctx.unit_ids,
+        )
     points = (daily or {}).get(ctx.tid) or []
     return [
         {
@@ -1092,7 +1236,7 @@ def _goal(ctx) -> dict:
     out: dict[str, Any] = {"goal": None, "measure_average": None}
     if not ctx.n_now:
         return out
-    average = measure_value(ctx.measure_id, ctx.scope_now)
+    average = _summary_value(ctx.summary_scope, ctx.measure_id, ctx.scope_now)
     out["measure_average"] = _r4(average)
     changes = _optional("changes")
     if changes is None or ctx.measure["unit"] != "pct" or ctx.lens == SHORT:
@@ -1133,10 +1277,91 @@ def _sub_worse(
     return gap / abs(topic_value) >= SUB_WORSE_RELATIVE - 1e-9
 
 
-def _subtopics(ctx) -> list[dict]:
-    subs = Topic.objects.filter(
-        project=ctx.project, lens=ctx.lens, parent=ctx.topic, status__in=OPEN_TOPICS
+def _sub_groups(asg, facts, sub_ids, measure_id: str) -> dict | None:
+    """{sub-topic id: {"n", "outcomes", "value"}} over one window in one
+    read: the sub-topics' assignments whose facts are the page's. A fact
+    has one live assignment a lens, so its rows count the facts. None when
+    the measure can't be read inside it (read per sub-topic instead)."""
+    annotations, plans = _measure_plan([measure_id], "fact__")
+    if measure_id not in plans:
+        return None
+    for outcome in OUTCOME_BUCKET:
+        annotations[f"outcome_{outcome}"] = _count_if(Q(fact__outcome=outcome))
+    rows = (
+        asg.filter(sub_topic_id__in=sub_ids, fact_id__in=facts.values("id"))
+        .order_by()
+        .values("sub_topic_id")
+        .annotate(n=Count("id"), **annotations)
     )
+    out = {}
+    for row in rows:
+        n = int(row["n"] or 0)
+        outcomes = dict.fromkeys(BUCKETS, 0)
+        known = 0
+        for outcome, bucket in OUTCOME_BUCKET.items():
+            count = int(row.get(f"outcome_{outcome}") or 0)
+            outcomes[bucket] += count
+            known += count
+        # An outcome the page has no bucket for counts as unclear.
+        outcomes["unclear"] += n - known
+        out[str(row["sub_topic_id"])] = {
+            "n": n,
+            "outcomes": outcomes,
+            "value": _plan_values(row, plans)[measure_id] if n else None,
+        }
+    return out
+
+
+def _subtopics(ctx) -> list[dict]:
+    subs = list(
+        Topic.objects.filter(
+            project=ctx.project,
+            lens=ctx.lens,
+            parent=ctx.topic,
+            status__in=OPEN_TOPICS,
+        )
+    )
+    if not subs:
+        return []
+    ids = [sub.id for sub in subs]
+    now = _sub_groups(ctx.asg_now, ctx.facts_now, ids, ctx.measure_id)
+    before = None
+    if now is not None and ctx.facts_prev is not None:
+        before = _sub_groups(ctx.asg_prev, ctx.facts_prev, ids, ctx.measure_id)
+    if now is None or (ctx.facts_prev is not None and before is None):
+        return _subtopics_one_by_one(ctx, subs)
+    unit = ctx.measure["unit"]
+    higher = ctx.measure["higher_is_better"]
+    out = []
+    for sub in subs:
+        found = now.get(str(sub.id)) or {}
+        n = int(found.get("n") or 0)
+        value = found.get("value") if n else None
+        previous = None
+        if before is not None:
+            prior = before.get(str(sub.id)) or {}
+            if prior.get("n"):
+                previous = prior.get("value")
+        out.append(
+            {
+                "id": str(sub.id),
+                "name": sub.name,
+                "sessions": n,
+                "outcomes": found.get("outcomes") or dict.fromkeys(BUCKETS, 0),
+                "measure": {
+                    "value": _r4(value),
+                    "delta": _r4(delta_of(value, previous, unit)),
+                },
+                "worse": _sub_worse(n, value, ctx.measure_now, unit, higher),
+            }
+        )
+    out.sort(key=lambda item: (-item["sessions"], item["name"]))
+    return out
+
+
+def _subtopics_one_by_one(ctx, subs) -> list[dict]:
+    """Each sub-topic read on its own: the measure could not be read in one
+    pass (thumbs-down, or no measures module)."""
     unit = ctx.measure["unit"]
     higher = ctx.measure["higher_is_better"]
     out = []
@@ -1198,7 +1423,7 @@ def _cross_lens(ctx) -> list[dict]:
         .annotate(n=Count("id"))
         if row["topic_id"] is not None
     }
-    total = ctx.scope_now.count()
+    total = ctx.n_scope
     top = sorted(in_topic.items(), key=lambda kv: (-kv[1], kv[0]))[:CROSS_TOP]
     names = {
         str(t.id): t.name
@@ -1226,14 +1451,13 @@ def _cross_lens(ctx) -> list[dict]:
 
 def _signals(ctx) -> dict:
     n = ctx.n_now
-    if not n or not ctx.facts_now.exclude(reading_mode="basic").exists():
+    if not n or not ctx.summary_now["model_read"]:
         return {}
-    total = ctx.scope_now.count()
+    total = ctx.n_scope
     out = {}
     for key in SIGNAL_KEYS:
-        hit = {f"signals__{key}": 1}
-        rate = ctx.facts_now.filter(**hit).count() / n
-        project_rate = ctx.scope_now.filter(**hit).count() / total if total else 0.0
+        rate = ctx.summary_now[f"signal_{key}"] / n
+        project_rate = ctx.summary_scope[f"signal_{key}"] / total if total else 0.0
         out[key] = {"rate": _r4(rate), "project_rate": _r4(project_rate)}
     return out
 
@@ -1243,9 +1467,7 @@ def _silent_failure(ctx, signals: dict) -> bool:
     5 points above the project (SPEC.md:92)."""
     if ctx.n_now < MIN_N or not signals:
         return False
-    erroring = ctx.facts_now.filter(
-        Q(failure_present=True) | Q(metrics__error_count__gt=0)
-    ).exists()
+    erroring = ctx.summary_now["erroring"] > 0
     if erroring:
         return False
     return any(
@@ -1756,6 +1978,33 @@ def detail(
     )
     if topic.status == TopicStatus.MERGED:
         return _minimal_merged(ctx)
+    key = _detail_key(ctx)
+    cached = None
+    if key is not None:
+        try:
+            cached = cache.get(key)
+        except Exception:  # noqa: BLE001 - a cache outage only costs a read
+            cached = None
+    if isinstance(cached, dict) and "topic" in cached:
+        result = cached
+    else:
+        result = _detail_body(ctx)
+        if key is not None:
+            try:
+                cache.set(key, result, DETAIL_CACHE_S)
+            except Exception:  # noqa: BLE001 - a cache outage only costs a read
+                logger.warning("topic_detail_cache_unwritable", exc_info=True)
+    # Read on every request, outside the copy: an alert set, a release
+    # marked or an explanation saved a minute ago shows at once.
+    result["markers"] = _safe("markers", [], _markers, ctx)
+    result["alert"] = _safe("alert", None, _alert, ctx)
+    _safe("why", None, _attach_why, ctx, result)
+    result["story"] = story_of(result)
+    return result
+
+
+def _detail_body(ctx) -> dict:
+    """The page apart from its markers, alert and why links (``detail``)."""
     row = _topic_row(ctx)
     result = _envelope(ctx, row)
     signals = _safe("signals", {}, _signals, ctx)
@@ -1768,15 +2017,83 @@ def detail(
         measure_average=goal.get("measure_average"),
         metrics=_safe("metrics", [], _metrics, ctx, row),
         series=_safe("series", [], _series, ctx),
-        markers=_safe("markers", [], _markers, ctx),
-        alert=_safe("alert", None, _alert, ctx),
         subtopics=_safe("subtopics", [], _subtopics, ctx),
         cross_lens=_safe("cross_lens", [], _cross_lens, ctx),
         signals=signals,
         concentration=_safe("concentration", [], _auto_concentration, ctx),
     )
-    result["story"] = story_of(result)
     return result
+
+
+def _attach_why(ctx, result: dict) -> None:
+    """The topic's why link, on its row and its measure's cell, looked up
+    now (the lookup keeps its own copies)."""
+    row = result.get("topic") or {}
+    # Only an open topic's row comes from the Topics list, which links why.
+    if not row.get("measure") or ctx.topic.status not in OPEN_TOPICS:
+        return
+    analytics = _optional("analytics")
+    if analytics is None or not hasattr(analytics, "why_refs"):
+        return
+    refs = analytics.why_refs(
+        ctx.project, ctx.lens, [row], ctx.window, _parsed_measure(ctx.measure_id)
+    )
+    ref = refs.get(str(row.get("id")))
+    row["why"] = ref
+    for cell in result.get("metrics") or []:
+        if cell.get("id") == "measure":
+            cell["why"] = ref
+
+
+def _parsed_measure(measure_id: str) -> str:
+    """The measure id as the measures module spells it (its alias resolved),
+    or as given without the module."""
+    measures = _optional("measures")
+    if measures is None:
+        return measure_id
+    try:
+        parsed: str = measures.parse_id(measure_id)
+    except Exception:  # noqa: BLE001 - kept as given
+        return measure_id
+    return parsed
+
+
+def _detail_key(ctx) -> str | None:
+    """The page's cache key: the topic, the request (window, compare,
+    measure, filtered units) and what the page shows of the data: the newest
+    read, the taxonomy version and both lenses' topics (``topics_stamp``,
+    which also catches a moved session and the settings). None without the
+    analytics module, or when any of them can't be read: then nothing is
+    kept."""
+    analytics = _optional("analytics")
+    if analytics is None or not hasattr(analytics, "topics_stamp"):
+        return None
+    other = SHORT if ctx.lens == WANT else WANT
+    try:
+        payload = {
+            "topic": ctx.tid,
+            "window": [_iso(ctx.window[0]), _iso(ctx.window[1])],
+            "compare": ctx.compare,
+            "measure": ctx.measure_id,
+            "ids": (
+                None
+                if ctx.unit_ids is None
+                else hashlib.sha1(
+                    "\n".join(sorted(str(u) for u in ctx.unit_ids)).encode(),
+                    usedforsecurity=False,
+                ).hexdigest()
+            ),
+            "read": _iso(analytics._latest_read(ctx.project)),
+            "version": analytics._taxonomy_version(ctx.project, ctx.lens),
+            "topics": analytics.topics_stamp(ctx.project, ctx.lens),
+            "other": analytics.topics_stamp(ctx.project, other),
+        }
+    except Exception:  # noqa: BLE001 - read without a copy
+        logger.warning("topic_detail_cache_key_failed", exc_info=True)
+        return None
+    raw = json.dumps(payload, sort_keys=True, default=str)
+    digest = hashlib.sha1(raw.encode(), usedforsecurity=False).hexdigest()
+    return f"{DETAIL_CACHE_PREFIX}:{ctx.project.id}:{digest}"
 
 
 def concentration_card(
