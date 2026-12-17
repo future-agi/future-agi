@@ -203,5 +203,10 @@ def read_evaluation_workspace(row: Row) -> Workspace | None:
     # the Dataset's or Workspace's, and cached relations need no retry boundary.
     # Row.dataset is a required foreign key, and Dataset.workspace points at
     # Workspace; the generic relation reader cannot express either.
-    dataset = cast(Model, _read_metadata_relation(row, "dataset"))
+    # Stored (native, external and summary) evaluations pass a transient row
+    # object that carries an already-loaded Dataset instead of a Row model.
+    if isinstance(row, Model):
+        dataset = cast(Model, _read_metadata_relation(row, "dataset"))
+    else:
+        dataset = cast(Model, row.dataset)
     return cast("Workspace | None", _read_metadata_relation(dataset, "workspace"))

@@ -1,4 +1,5 @@
 """Request and response contracts for copying selected canonical results."""
+
 from rest_framework import serializers
 
 
@@ -6,17 +7,23 @@ class ResultsToDatasetRequestSerializer(serializers.Serializer):
     source_dataset_id = serializers.UUIDField()
     run_id = serializers.UUIDField()
     example_ids = serializers.ListField(
-        child=serializers.UUIDField(), min_length=1, max_length=1000,
+        child=serializers.UUIDField(),
+        min_length=1,
+        max_length=1000,
         help_text="Distinct canonical example IDs, in the order to append. Not result or row IDs.",
     )
     trial = serializers.IntegerField(default=1, min_value=1, max_value=10000)
     mode = serializers.ChoiceField(choices=["copy"], default="copy")
     new_dataset_name = serializers.CharField(
-        required=False, default="", allow_blank=True, max_length=2000,
+        required=False,
+        default="",
+        allow_blank=True,
+        max_length=2000,
         help_text="Required for target new; omitted for an existing dataset.",
     )
     column_map = serializers.DictField(
-        child=serializers.CharField(max_length=2000, allow_null=True), required=False,
+        child=serializers.CharField(max_length=2000, allow_null=True),
+        required=False,
         help_text=(
             "Source selector to existing target column UUID or, for target new, new column name. "
             "Selectors: inputs (whole JSON), input:<literal top-level key>, output, expected, "
@@ -27,18 +34,30 @@ class ResultsToDatasetRequestSerializer(serializers.Serializer):
         ),
     )
     score_columns = serializers.ListField(
-        child=serializers.UUIDField(), default=list, max_length=100,
+        child=serializers.UUIDField(),
+        default=list,
+        max_length=100,
         help_text="Chosen pinned metrics. With column_map, each must have a non-null score:<UUID> mapping.",
     )
-    expected_from = serializers.ChoiceField(choices=["keep", "empty", "output"], default="keep")
+    expected_from = serializers.ChoiceField(
+        choices=["keep", "empty", "output"], default="keep"
+    )
     needs_review = serializers.BooleanField(default=False)
-    expected_source = serializers.ChoiceField(choices=["production_output"], required=False)
+    expected_source = serializers.ChoiceField(
+        choices=["production_output"], required=False
+    )
     version_description = serializers.CharField(
-        default="", allow_blank=True, max_length=2000,
+        default="",
+        allow_blank=True,
+        max_length=2000,
         help_text="Recorded as the import note on copied rows; does not create a dataset version.",
     )
-    split_ids = serializers.ListField(child=serializers.UUIDField(), default=list, max_length=0)
-    new_splits = serializers.ListField(child=serializers.DictField(), default=list, max_length=0)
+    split_ids = serializers.ListField(
+        child=serializers.UUIDField(), default=list, max_length=0
+    )
+    new_splits = serializers.ListField(
+        child=serializers.DictField(), default=list, max_length=0
+    )
     save_version = serializers.BooleanField(default=False)
 
     def to_internal_value(self, data):
@@ -71,18 +90,27 @@ class ResultsToDatasetRequestSerializer(serializers.Serializer):
 
     def validate(self, attrs):
         if attrs["save_version"]:
-            raise serializers.ValidationError({
-                "save_version": "Copy rows without saving a version. Use the dataset version action separately."
-            })
+            raise serializers.ValidationError(
+                {
+                    "save_version": "Copy rows without saving a version. Use the dataset version action separately."
+                }
+            )
         return attrs
 
 
 class ResultImportFailureSerializer(serializers.Serializer):
     example_id = serializers.UUIDField()
-    code = serializers.ChoiceField(choices=[
-        "example_unavailable", "result_unavailable", "output_unavailable",
-        "score_unavailable", "input_unavailable", "invalid_result", "invalid_value",
-    ])
+    code = serializers.ChoiceField(
+        choices=[
+            "example_unavailable",
+            "result_unavailable",
+            "output_unavailable",
+            "score_unavailable",
+            "input_unavailable",
+            "invalid_result",
+            "invalid_value",
+        ]
+    )
     message = serializers.CharField()
 
 
@@ -123,7 +151,8 @@ class ResultsToDatasetErrorSerializer(serializers.Serializer):
     result = serializers.CharField()
     attr = serializers.CharField(required=False)
     details = serializers.DictField(
-        child=serializers.ListField(child=serializers.CharField()), required=False,
+        child=serializers.ListField(child=serializers.CharField()),
+        required=False,
     )
 
 
