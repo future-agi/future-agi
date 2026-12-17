@@ -657,9 +657,11 @@ def _write_span_rows_and_cells(
     """Read ``span_ids`` and write one dataset row (and its cells) per span.
 
     A span whose full input/output, or a mapped child span's, is unavailable
-    would be written as its preview: that row is refused (never a silent
-    preview), logged, and its id added to ``rejected`` when given; the other
-    rows are still created.
+    would be written as its preview, which is never done. With ``rejected``
+    given, that row is refused and logged, its id is added to ``rejected``
+    and the other rows are still created. Without it (a caller that pairs
+    every span with a row), ``TrajectoryContentUnavailable`` is raised before
+    anything is written.
     """
     from model_hub.models.develop_dataset import Cell, Row
     from tracer.services.clickhouse.v2 import get_reader
@@ -714,6 +716,12 @@ def _write_span_rows_and_cells(
             f"Action: let Celery retry, OR re-run after rebackfill if "
             f"misses are sustained beyond the dual-write window."
         )
+    if rejected_ids and rejected is None:
+        raise TrajectoryContentUnavailable(
+            "span content unavailable",
+            span_ids=tuple(sorted(rejected_ids)[:10]),
+            surface="dataset",
+        )
 
     rows_to_create = []
     cells_to_create = []
@@ -729,7 +737,8 @@ def _write_span_rows_and_cells(
             span_ids,
             project_id=project_id,
             org_id=org_id,
-            rejected=rejected_ids,
+            # Without ``rejected`` an unavailable child span raises.
+            rejected=rejected_ids if rejected is not None else None,
         )
     if rejected_ids:
         logger.error(
@@ -825,8 +834,12 @@ def write_spans_to_dataset(
     *,
     source_context=None,
 ):
-    """Synchronously write ClickHouse spans into dataset rows and cells."""
-    rejected_ids: set[str] = set()
+    """Synchronously write ClickHouse spans into dataset rows and cells.
+
+    Every span gets a row (callers pair ``row_ids`` with ``span_ids``), so a
+    span whose full content is unavailable raises
+    ``TrajectoryContentUnavailable`` before anything is written.
+    """
     created_rows, cells_to_create = _write_span_rows_and_cells(
         span_ids,
         dataset_id,
@@ -834,16 +847,12 @@ def write_spans_to_dataset(
         project_id=project_id,
         org_id=org_id,
         source_context=source_context,
-        rejected=rejected_ids,
     )
-    summary = {
+    return {
         "row_ids": [row.id for row in created_rows],
         "rows_created": len(created_rows),
         "cells_created": len(cells_to_create),
     }
-    if rejected_ids:
-        summary["rows_rejected"] = len(rejected_ids)
-    return summary
 
 
 @temporal_activity(
