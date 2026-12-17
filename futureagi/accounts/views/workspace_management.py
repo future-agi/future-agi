@@ -110,8 +110,8 @@ from analytics.utils import (
     mixpanel_tracker,
     track_mixpanel_event,
 )
-from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 from common.utils.page_limits import clamp_page_size
+from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 from tfc.constants.levels import Level
 from tfc.constants.roles import RoleMapping
 from tfc.ee_gating import FeatureUnavailable
