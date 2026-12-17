@@ -5790,7 +5790,7 @@ def _persist_composite_evaluation(
                 "summary": outcome.summary,
                 **(
                     {"jury": outcome.jury_report}
-                    if outcome.jury_report is not None
+                    if getattr(outcome, "jury_report", None) is not None
                     else {}
                 ),
             },
