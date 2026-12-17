@@ -9097,6 +9097,258 @@ export const AgentccMcpToolCallsReadResponse = zod.object({
     outcomes: zod.string().optional(),
     arguments: zod.looseObject({}).optional(),
     result: zod.looseObject({}).optional(),
+export const agentccMcpCredentialsListQueryServerIdMax = 64;
+
+export const agentccMcpCredentialsListQueryLimitMax = 200;
+
+export const AgentccMcpCredentialsListQueryParams = zod.object({
+  server_id: zod
+    .string()
+    .min(1)
+    .max(agentccMcpCredentialsListQueryServerIdMax)
+    .optional(),
+  page: zod.number().min(1).optional(),
+  limit: zod
+    .number()
+    .min(1)
+    .max(agentccMcpCredentialsListQueryLimitMax)
+    .optional(),
+});
+
+export const AgentccMcpCredentialsListResponse = zod.object({
+  count: zod.number(),
+  next: zod.string().min(1),
+  previous: zod.string().min(1),
+  total_pages: zod.number(),
+  current_page: zod.number(),
+  results: zod.array(
+    zod.object({
+      id: zod.guid(),
+      server_id: zod.string().min(1),
+      scope: zod.string().min(1),
+      kind: zod.string().min(1),
+      header_name: zod.string(),
+      name: zod
+        .string()
+        .describe(
+          "The header, query parameter or URL variable the key goes in.",
+        ),
+      status: zod.string().min(1),
+      version: zod.number(),
+      label: zod.string(),
+      created_at: zod.iso.datetime({ offset: true }),
+      rotated_at: zod.iso.datetime({ offset: true }),
+      last_used_at: zod.iso.datetime({ offset: true }),
+      has_value: zod.boolean(),
+      in: zod
+        .string()
+        .min(1)
+        .describe("Where the key goes: header, query or url_variable."),
+    }),
+  ),
+});
+
+export const agentccMcpCredentialsCreateBodyServerIdMax = 64;
+
+export const agentccMcpCredentialsCreateBodyValueMax = 8192;
+
+export const agentccMcpCredentialsCreateBodyHeaderNameDefault = ``;
+export const agentccMcpCredentialsCreateBodyHeaderNameMax = 128;
+
+export const agentccMcpCredentialsCreateBodyLabelDefault = ``;
+export const agentccMcpCredentialsCreateBodyLabelMax = 255;
+
+export const agentccMcpCredentialsCreateBodyScopeDefault = `shared`;
+export const agentccMcpCredentialsCreateBodyNameMax = 128;
+
+export const AgentccMcpCredentialsCreateBody = zod.object({
+  server_id: zod
+    .string()
+    .min(1)
+    .max(agentccMcpCredentialsCreateBodyServerIdMax),
+  kind: zod.enum(["bearer", "api_key"]),
+  value: zod.string().min(1).max(agentccMcpCredentialsCreateBodyValueMax),
+  header_name: zod
+    .string()
+    .max(agentccMcpCredentialsCreateBodyHeaderNameMax)
+    .default(agentccMcpCredentialsCreateBodyHeaderNameDefault),
+  label: zod
+    .string()
+    .max(agentccMcpCredentialsCreateBodyLabelMax)
+    .default(agentccMcpCredentialsCreateBodyLabelDefault),
+  scope: zod
+    .enum(["shared"])
+    .default(agentccMcpCredentialsCreateBodyScopeDefault),
+  in: zod
+    .enum(["header", "query", "url_variable"])
+    .optional()
+    .describe(
+      "Where the key goes: header (the default), query or url_variable.",
+    ),
+  name: zod
+    .string()
+    .min(1)
+    .max(agentccMcpCredentialsCreateBodyNameMax)
+    .optional()
+    .describe("The header, query parameter or URL variable the key goes in."),
+});
+
+export const AgentccMcpCredentialsDeleteParams = zod.object({
+  credential_id: zod.string(),
+});
+
+export const AgentccMcpCredentialsDeleteResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    id: zod.guid(),
+    server_id: zod.string().min(1),
+    scope: zod.string().min(1),
+    kind: zod.string().min(1),
+    header_name: zod.string(),
+    name: zod
+      .string()
+      .describe("The header, query parameter or URL variable the key goes in."),
+    status: zod.string().min(1),
+    version: zod.number(),
+    label: zod.string(),
+    created_at: zod.iso.datetime({ offset: true }),
+    rotated_at: zod.iso.datetime({ offset: true }),
+    last_used_at: zod.iso.datetime({ offset: true }),
+    has_value: zod.boolean(),
+    gateway_synced: zod.boolean(),
+    in: zod
+      .string()
+      .min(1)
+      .describe("Where the key goes: header, query or url_variable."),
+  }),
+});
+
+export const AgentccMcpCredentialsRotateCreateParams = zod.object({
+  credential_id: zod.string(),
+});
+
+export const agentccMcpCredentialsRotateCreateBodyValueMax = 8192;
+
+export const agentccMcpCredentialsRotateCreateBodyHeaderNameMax = 128;
+
+export const agentccMcpCredentialsRotateCreateBodyNameMax = 128;
+
+export const AgentccMcpCredentialsRotateCreateBody = zod.object({
+  value: zod.string().min(1).max(agentccMcpCredentialsRotateCreateBodyValueMax),
+  header_name: zod
+    .string()
+    .min(1)
+    .max(agentccMcpCredentialsRotateCreateBodyHeaderNameMax)
+    .optional(),
+  in: zod
+    .enum(["header", "query", "url_variable"])
+    .optional()
+    .describe(
+      "Where the key goes: header (the default), query or url_variable.",
+    ),
+  name: zod
+    .string()
+    .min(1)
+    .max(agentccMcpCredentialsRotateCreateBodyNameMax)
+    .optional()
+    .describe("The header, query parameter or URL variable the key goes in."),
+});
+
+export const AgentccMcpCredentialsRotateCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    id: zod.guid(),
+    server_id: zod.string().min(1),
+    scope: zod.string().min(1),
+    kind: zod.string().min(1),
+    header_name: zod.string(),
+    name: zod
+      .string()
+      .describe("The header, query parameter or URL variable the key goes in."),
+    status: zod.string().min(1),
+    version: zod.number(),
+    label: zod.string(),
+    created_at: zod.iso.datetime({ offset: true }),
+    rotated_at: zod.iso.datetime({ offset: true }),
+    last_used_at: zod.iso.datetime({ offset: true }),
+    has_value: zod.boolean(),
+    gateway_synced: zod.boolean(),
+    in: zod
+      .string()
+      .min(1)
+      .describe("Where the key goes: header, query or url_variable."),
+  }),
+});
+
+/**
+ * Move a ``fagi.*`` server to managed billing: the one explicit action
+that removes the record that the org had its own credential (decision 27).
+Written as a config version by the acting admin, and logged.
+ */
+export const AgentccMcpCredentialsUseManagedCreateParams = zod.object({
+  server_id: zod.string(),
+});
+
+export const AgentccMcpCredentialsUseManagedCreateBody = zod.object({});
+
+export const AgentccMcpCredentialsUseManagedCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    server_id: zod.string().min(1),
+    version: zod.number(),
+    revoked: zod.array(zod.guid()),
+    gateway_synced: zod.boolean(),
+  }),
+});
+
+export const agentccMcpProbeCreateBodyUrlMax = 2048;
+
+export const agentccMcpProbeCreateBodyAuthHeaderMax = 128;
+
+export const agentccMcpProbeCreateBodyAuthValueMax = 8192;
+
+export const AgentccMcpProbeCreateBody = zod.object({
+  url: zod.string().min(1).max(agentccMcpProbeCreateBodyUrlMax),
+  transport: zod.enum(["http", "sse"]).optional(),
+  credential_id: zod.guid().optional(),
+  auth: zod
+    .object({
+      type: zod.enum(["bearer", "api_key"]),
+      header: zod
+        .string()
+        .min(1)
+        .max(agentccMcpProbeCreateBodyAuthHeaderMax)
+        .optional(),
+      value: zod.string().min(1).max(agentccMcpProbeCreateBodyAuthValueMax),
+    })
+    .optional(),
+});
+
+export const agentccMcpProbeCreateResponseResultToolCountMin = 0;
+
+export const agentccMcpProbeCreateResponseResultLatencyMsMin = 0;
+
+export const AgentccMcpProbeCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    ok: zod.boolean(),
+    era: zod.string().min(1).optional(),
+    server_info: zod
+      .object({
+        name: zod.string().min(1),
+        title: zod.string().min(1).optional(),
+        version: zod.string().min(1).optional(),
+      })
+      .optional(),
+    tool_count: zod
+      .number()
+      .min(agentccMcpProbeCreateResponseResultToolCountMin)
+      .optional(),
+    tools_hash: zod.string().min(1).optional(),
+    latency_ms: zod
+      .number()
+      .min(agentccMcpProbeCreateResponseResultLatencyMsMin),
+    error: zod.string().min(1),
   }),
 });
 

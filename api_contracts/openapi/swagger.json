@@ -135280,6 +135280,14 @@
                         "schema": {
                             "$ref": "#/definitions/TraceSessionListTopicQuery"
                         }
+                    },
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/TraceSessionListQuery"
+                        }
                     }
                 ],
                 "responses": {
@@ -135926,13 +135934,53 @@
                         "in": "query",
                         "required": false,
                         "type": "string"
+                    },
+                    {
+                        "name": "page",
+                        "in": "query",
+                        "description": "A page number within the paginated result set.",
+                        "required": false,
+                        "type": "integer"
+                    },
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "description": "Number of results to return per page.",
+                        "required": false,
+                        "type": "integer"
                     }
                 ],
                 "responses": {
                     "200": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/TraceEvalNamesResponse"
+                            "$ref": "#/definitions/TraceEvalNamesResponse",
+                            "required": [
+                                "count",
+                                "results"
+                            ],
+                            "type": "object",
+                            "properties": {
+                                "count": {
+                                    "type": "integer"
+                                },
+                                "next": {
+                                    "type": "string",
+                                    "format": "uri",
+                                    "x-nullable": true
+                                },
+                                "previous": {
+                                    "type": "string",
+                                    "format": "uri",
+                                    "x-nullable": true
+                                },
+                                "results": {
+                                    "type": "array",
+                                    "items": {
+                                        "$ref": "#/definitions/Trace"
+                                    }
+                                }
+                            }
                         }
                     },
                     "400": {
@@ -136483,6 +136531,14 @@
                         "schema": {
                             "$ref": "#/definitions/TraceListTopicQuery"
                         }
+                    },
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/TraceListQuery"
+                        }
                     }
                 ],
                 "responses": {
@@ -136710,6 +136766,14 @@
                         "required": true,
                         "schema": {
                             "$ref": "#/definitions/TraceObserveListTopicQuery"
+                        }
+                    },
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/TraceObserveListQuery"
                         }
                     }
                 ],
@@ -153537,6 +153601,359 @@
                 "tags": [
                     "workspace-config"
                 ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/agentcc/mcp/credentials/": {
+            "get": {
+                "operationId": "agentcc_mcp_credentials_list",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "server_id",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 64,
+                        "minLength": 1
+                    },
+                    {
+                        "name": "page",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "minimum": 1
+                    },
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "maximum": 200,
+                        "minimum": 1
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/MCPCredentialListResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "post": {
+                "operationId": "agentcc_mcp_credentials_create",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/MCPCredentialCreateRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/MCPCredentialResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/agentcc/mcp/credentials/{credential_id}/": {
+            "delete": {
+                "operationId": "agentcc_mcp_credentials_delete",
+                "description": "",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/MCPCredentialResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "credential_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/agentcc/mcp/credentials/{credential_id}/rotate/": {
+            "post": {
+                "operationId": "agentcc_mcp_credentials_rotate_create",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/MCPCredentialRotateRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/MCPCredentialResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "credential_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/agentcc/mcp/credentials/{server_id}/use-managed/": {
+            "post": {
+                "operationId": "agentcc_mcp_credentials_use-managed_create",
+                "description": "Move a ``fagi.*`` server to managed billing: the one explicit action\nthat removes the record that the org had its own credential (decision 27).\nWritten as a config version by the acting admin, and logged.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/AgentccEmptyRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/MCPUseManagedResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "server_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/agentcc/mcp/probe/": {
+            "post": {
+                "operationId": "agentcc_mcp_probe_create",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/MCPProbeRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/MCPProbeResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
                 "x-runtime-response-validation": true
             },
             "parameters": []
@@ -353067,7 +353484,8 @@
         },
         "WhyMetric": {
             "required": [
-                "type"
+                "type",
+                "id"
             ],
             "type": "object",
             "properties": {
@@ -362364,6 +362782,787 @@
                 },
                 "document": {
                     "$ref": "#/definitions/WorkspaceSettingsDocument"
+                }
+            }
+        },
+        "MCPCredential": {
+            "required": [
+                "id",
+                "server_id",
+                "scope",
+                "kind",
+                "header_name",
+                "name",
+                "status",
+                "version",
+                "label",
+                "created_at",
+                "rotated_at",
+                "last_used_at",
+                "has_value",
+                "in"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "server_id": {
+                    "title": "Server id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "scope": {
+                    "title": "Scope",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "header_name": {
+                    "title": "Header name",
+                    "type": "string"
+                },
+                "name": {
+                    "title": "Name",
+                    "description": "The header, query parameter or URL variable the key goes in.",
+                    "type": "string"
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "version": {
+                    "title": "Version",
+                    "type": "integer"
+                },
+                "label": {
+                    "title": "Label",
+                    "type": "string"
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "rotated_at": {
+                    "title": "Rotated at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "last_used_at": {
+                    "title": "Last used at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "has_value": {
+                    "title": "Has value",
+                    "type": "boolean"
+                },
+                "in": {
+                    "title": "In",
+                    "description": "Where the key goes: header, query or url_variable.",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "MCPCredentialListResponse": {
+            "required": [
+                "count",
+                "next",
+                "previous",
+                "total_pages",
+                "current_page",
+                "results"
+            ],
+            "type": "object",
+            "properties": {
+                "count": {
+                    "title": "Count",
+                    "type": "integer"
+                },
+                "next": {
+                    "title": "Next",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "previous": {
+                    "title": "Previous",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "total_pages": {
+                    "title": "Total pages",
+                    "type": "integer"
+                },
+                "current_page": {
+                    "title": "Current page",
+                    "type": "integer"
+                },
+                "results": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/MCPCredential"
+                    }
+                }
+            }
+        },
+        "MCPCredentialCreateRequest": {
+            "required": [
+                "server_id",
+                "kind",
+                "value"
+            ],
+            "type": "object",
+            "properties": {
+                "server_id": {
+                    "title": "Server id",
+                    "type": "string",
+                    "maxLength": 64,
+                    "minLength": 1
+                },
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "enum": [
+                        "bearer",
+                        "api_key"
+                    ]
+                },
+                "value": {
+                    "title": "Value",
+                    "type": "string",
+                    "maxLength": 8192,
+                    "minLength": 1
+                },
+                "header_name": {
+                    "title": "Header name",
+                    "type": "string",
+                    "default": "",
+                    "maxLength": 128
+                },
+                "label": {
+                    "title": "Label",
+                    "type": "string",
+                    "default": "",
+                    "maxLength": 255
+                },
+                "scope": {
+                    "title": "Scope",
+                    "type": "string",
+                    "enum": [
+                        "shared"
+                    ],
+                    "default": "shared"
+                },
+                "in": {
+                    "title": "In",
+                    "description": "Where the key goes: header (the default), query or url_variable.",
+                    "type": "string",
+                    "enum": [
+                        "header",
+                        "query",
+                        "url_variable"
+                    ]
+                },
+                "name": {
+                    "title": "Name",
+                    "description": "The header, query parameter or URL variable the key goes in.",
+                    "type": "string",
+                    "maxLength": 128,
+                    "minLength": 1
+                }
+            }
+        },
+        "MCPCredentialWriteResult": {
+            "required": [
+                "id",
+                "server_id",
+                "scope",
+                "kind",
+                "header_name",
+                "name",
+                "status",
+                "version",
+                "label",
+                "created_at",
+                "rotated_at",
+                "last_used_at",
+                "has_value",
+                "gateway_synced",
+                "in"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "server_id": {
+                    "title": "Server id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "scope": {
+                    "title": "Scope",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "header_name": {
+                    "title": "Header name",
+                    "type": "string"
+                },
+                "name": {
+                    "title": "Name",
+                    "description": "The header, query parameter or URL variable the key goes in.",
+                    "type": "string"
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "version": {
+                    "title": "Version",
+                    "type": "integer"
+                },
+                "label": {
+                    "title": "Label",
+                    "type": "string"
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "rotated_at": {
+                    "title": "Rotated at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "last_used_at": {
+                    "title": "Last used at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "has_value": {
+                    "title": "Has value",
+                    "type": "boolean"
+                },
+                "gateway_synced": {
+                    "title": "Gateway synced",
+                    "type": "boolean",
+                    "x-nullable": true
+                },
+                "in": {
+                    "title": "In",
+                    "description": "Where the key goes: header, query or url_variable.",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "MCPCredentialResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/MCPCredentialWriteResult"
+                }
+            }
+        },
+        "MCPCredentialRotateRequest": {
+            "required": [
+                "value"
+            ],
+            "type": "object",
+            "properties": {
+                "value": {
+                    "title": "Value",
+                    "type": "string",
+                    "maxLength": 8192,
+                    "minLength": 1
+                },
+                "header_name": {
+                    "title": "Header name",
+                    "type": "string",
+                    "maxLength": 128,
+                    "minLength": 1
+                },
+                "in": {
+                    "title": "In",
+                    "description": "Where the key goes: header (the default), query or url_variable.",
+                    "type": "string",
+                    "enum": [
+                        "header",
+                        "query",
+                        "url_variable"
+                    ]
+                },
+                "name": {
+                    "title": "Name",
+                    "description": "The header, query parameter or URL variable the key goes in.",
+                    "type": "string",
+                    "maxLength": 128,
+                    "minLength": 1
+                }
+            }
+        },
+        "MCPUseManagedResult": {
+            "required": [
+                "server_id",
+                "version",
+                "revoked",
+                "gateway_synced"
+            ],
+            "type": "object",
+            "properties": {
+                "server_id": {
+                    "title": "Server id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "version": {
+                    "title": "Version",
+                    "type": "integer"
+                },
+                "revoked": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    }
+                },
+                "gateway_synced": {
+                    "title": "Gateway synced",
+                    "type": "boolean"
+                }
+            }
+        },
+        "MCPUseManagedResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/MCPUseManagedResult"
+                }
+            }
+        },
+        "MCPProbeAuth": {
+            "required": [
+                "type",
+                "value"
+            ],
+            "type": "object",
+            "properties": {
+                "type": {
+                    "title": "Type",
+                    "type": "string",
+                    "enum": [
+                        "bearer",
+                        "api_key"
+                    ]
+                },
+                "header": {
+                    "title": "Header",
+                    "type": "string",
+                    "maxLength": 128,
+                    "minLength": 1
+                },
+                "value": {
+                    "title": "Value",
+                    "type": "string",
+                    "maxLength": 8192,
+                    "minLength": 1
+                }
+            }
+        },
+        "MCPProbeRequest": {
+            "required": [
+                "url"
+            ],
+            "type": "object",
+            "properties": {
+                "url": {
+                    "title": "Url",
+                    "type": "string",
+                    "maxLength": 2048,
+                    "minLength": 1
+                },
+                "transport": {
+                    "title": "Transport",
+                    "type": "string",
+                    "enum": [
+                        "http",
+                        "sse"
+                    ]
+                },
+                "credential_id": {
+                    "title": "Credential id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "auth": {
+                    "$ref": "#/definitions/MCPProbeAuth"
+                }
+            }
+        },
+        "MCPProbeServerInfo": {
+            "required": [
+                "name"
+            ],
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "title": {
+                    "title": "Title",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "version": {
+                    "title": "Version",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "MCPProbeResult": {
+            "required": [
+                "ok",
+                "latency_ms",
+                "error"
+            ],
+            "type": "object",
+            "properties": {
+                "ok": {
+                    "title": "Ok",
+                    "type": "boolean"
+                },
+                "era": {
+                    "title": "Era",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "server_info": {
+                    "$ref": "#/definitions/MCPProbeServerInfo"
+                },
+                "tool_count": {
+                    "title": "Tool count",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "tools_hash": {
+                    "title": "Tools hash",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "latency_ms": {
+                    "title": "Latency ms",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "error": {
+                    "title": "Error",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            }
+        },
+        "MCPProbeResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/MCPProbeResult"
+                }
+            }
+        },
+        "TraceSessionListQuery": {
+            "type": "object",
+            "properties": {
+                "project_id": {
+                    "title": "Project id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "user_id": {
+                    "title": "User id",
+                    "type": "string"
+                },
+                "bookmarked": {
+                    "title": "Bookmarked",
+                    "type": "boolean",
+                    "x-nullable": true
+                },
+                "filters": {
+                    "title": "Filters",
+                    "type": "string",
+                    "default": "[]",
+                    "minLength": 1,
+                    "description": "JSON-encoded canonical filter list. On trace, span, session, graph, and eval-task bounded reads, created_at/start_time datetime filters support equals, greater_than, greater_than_or_equal, less_than, less_than_or_equal, between, not_equals, not_between, is_null, and is_not_null. Missing bounds retain the finite default window: 30 days ago for the lower bound and request-time now for the upper bound. Between and not_between use half-open [start, end) ranges; not_equals excludes one DateTime64(6) microsecond. Because the physical created_at/start_time field is non-null, is_null returns an exact empty result without a ClickHouse read and is_not_null preserves the base window. Valid contradictions also return an exact empty result.",
+                    "x-boundedDatetimeOperators": [
+                        "between",
+                        "equals",
+                        "greater_than",
+                        "greater_than_or_equal",
+                        "is_not_null",
+                        "is_null",
+                        "less_than",
+                        "less_than_or_equal",
+                        "not_between",
+                        "not_equals"
+                    ]
+                },
+                "sort_params": {
+                    "title": "Sort params",
+                    "type": "string",
+                    "default": "[]",
+                    "minLength": 1,
+                    "description": "JSON-encoded list of sort params."
+                },
+                "page_number": {
+                    "title": "Page number",
+                    "description": "Zero-based numbered page. Pages whose required ordered work exceeds the finite read contract return HTTP 422 with code page_depth_exceeded; request an earlier page or narrow the time range.",
+                    "type": "integer",
+                    "default": 0,
+                    "minimum": 0
+                },
+                "page_size": {
+                    "title": "Page size",
+                    "type": "integer",
+                    "default": 30,
+                    "maximum": 500,
+                    "minimum": 1
+                },
+                "cursor": {
+                    "title": "Cursor",
+                    "description": "Opaque continuation token returned by the previous page. When supplied, do not also send the numbered-page parameter.",
+                    "type": "string",
+                    "maxLength": 4096,
+                    "minLength": 1
+                },
+                "cursor_mode": {
+                    "title": "Cursor mode",
+                    "type": "boolean",
+                    "default": false
+                },
+                "interval": {
+                    "title": "Interval",
+                    "type": "string"
+                },
+                "allow_sampled": {
+                    "title": "Allow sampled",
+                    "description": "Omit for backward-compatible complete bounded pages, which may label total_rows as a lower bound. Send false to require an exact total, or true to opt in explicitly to lower-bound totals.",
+                    "type": "boolean"
+                }
+            }
+        },
+        "TraceListQuery": {
+            "required": [
+                "project_version_id"
+            ],
+            "type": "object",
+            "properties": {
+                "project_version_id": {
+                    "title": "Project version id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "trace_ids": {
+                    "title": "Trace ids",
+                    "type": "string",
+                    "default": ""
+                },
+                "filters": {
+                    "title": "Filters",
+                    "type": "string",
+                    "default": "[]",
+                    "minLength": 1,
+                    "description": "JSON-encoded canonical filter list. On trace, span, session, graph, and eval-task bounded reads, created_at/start_time datetime filters support equals, greater_than, greater_than_or_equal, less_than, less_than_or_equal, between, not_equals, not_between, is_null, and is_not_null. Missing bounds retain the finite default window: 30 days ago for the lower bound and request-time now for the upper bound. Between and not_between use half-open [start, end) ranges; not_equals excludes one DateTime64(6) microsecond. Because the physical created_at/start_time field is non-null, is_null returns an exact empty result without a ClickHouse read and is_not_null preserves the base window. Valid contradictions also return an exact empty result.",
+                    "x-boundedDatetimeOperators": [
+                        "between",
+                        "equals",
+                        "greater_than",
+                        "greater_than_or_equal",
+                        "is_not_null",
+                        "is_null",
+                        "less_than",
+                        "less_than_or_equal",
+                        "not_between",
+                        "not_equals"
+                    ]
+                },
+                "sort_params": {
+                    "title": "Sort params",
+                    "type": "string",
+                    "default": "[]",
+                    "minLength": 1,
+                    "description": "JSON-encoded list of sort params."
+                },
+                "page_number": {
+                    "title": "Page number",
+                    "description": "Zero-based numbered page. Pages whose required ordered work exceeds the finite read contract return HTTP 422 with code page_depth_exceeded; request an earlier page or narrow the time range.",
+                    "type": "integer",
+                    "default": 0,
+                    "minimum": 0
+                },
+                "page_size": {
+                    "title": "Page size",
+                    "type": "integer",
+                    "default": 30,
+                    "maximum": 500,
+                    "minimum": 1
+                },
+                "allow_sampled": {
+                    "title": "Allow sampled",
+                    "description": "Omit for backward-compatible complete bounded pages, which may label total_rows as a lower bound. Send false to require an exact total, or true to opt in explicitly to lower-bound totals.",
+                    "type": "boolean"
+                }
+            }
+        },
+        "TraceObserveListQuery": {
+            "type": "object",
+            "properties": {
+                "include_skill_links": {
+                    "title": "Include skill links",
+                    "type": "boolean"
+                },
+                "sort_params": {
+                    "title": "Sort params",
+                    "type": "string",
+                    "default": "[]",
+                    "minLength": 1,
+                    "description": "JSON-encoded list of sort params."
+                },
+                "project_id": {
+                    "title": "Project id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "project_version_id": {
+                    "title": "Project version id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "session_id": {
+                    "title": "Session id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "filters": {
+                    "title": "Filters",
+                    "type": "string",
+                    "default": "[]",
+                    "minLength": 1,
+                    "description": "JSON-encoded canonical filter list. On trace, span, session, graph, and eval-task bounded reads, created_at/start_time datetime filters support equals, greater_than, greater_than_or_equal, less_than, less_than_or_equal, between, not_equals, not_between, is_null, and is_not_null. Missing bounds retain the finite default window: 30 days ago for the lower bound and request-time now for the upper bound. Between and not_between use half-open [start, end) ranges; not_equals excludes one DateTime64(6) microsecond. Because the physical created_at/start_time field is non-null, is_null returns an exact empty result without a ClickHouse read and is_not_null preserves the base window. Valid contradictions also return an exact empty result.",
+                    "x-boundedDatetimeOperators": [
+                        "between",
+                        "equals",
+                        "greater_than",
+                        "greater_than_or_equal",
+                        "is_not_null",
+                        "is_null",
+                        "less_than",
+                        "less_than_or_equal",
+                        "not_between",
+                        "not_equals"
+                    ]
+                },
+                "page_number": {
+                    "title": "Page number",
+                    "description": "Zero-based numbered page. Pages whose required ordered work exceeds the finite read contract return HTTP 422 with code page_depth_exceeded; request an earlier page or narrow the time range.",
+                    "type": "integer",
+                    "default": 0,
+                    "minimum": 0
+                },
+                "page_size": {
+                    "title": "Page size",
+                    "type": "integer",
+                    "default": 30,
+                    "maximum": 500,
+                    "minimum": 1
+                },
+                "cursor": {
+                    "title": "Cursor",
+                    "description": "Opaque continuation token returned by the previous page. When supplied, do not also send the numbered-page parameter.",
+                    "type": "string",
+                    "maxLength": 4096,
+                    "minLength": 1
+                },
+                "cursor_mode": {
+                    "title": "Cursor mode",
+                    "type": "boolean",
+                    "default": false
+                },
+                "attribute_keys": {
+                    "title": "Attribute keys",
+                    "description": "JSON-encoded list of custom attribute keys to hydrate; only requested keys are returned. Each key resolves to its latest live span value by (start_time, span_id). Comma-separated simple keys remain supported.",
+                    "type": "string"
+                },
+                "allow_sampled": {
+                    "title": "Allow sampled",
+                    "description": "Omit for backward-compatible complete bounded pages, which may label total_rows as a lower bound. Send false to require an exact total. Send true to opt in explicitly to lower-bound totals and, on the first page, a clearly labelled bounded partial result when the full ordered prefix cannot be proven inside the read budget.",
+                    "type": "boolean"
+                },
+                "interval": {
+                    "title": "Interval",
+                    "type": "string"
+                },
+                "simulation_filter": {
+                    "title": "Simulation filter",
+                    "description": "Controls visibility of marked simulated traces: 'exclude' (default) hides simulated traces from Tracing, 'only' shows only simulated traces (Simulation view), and 'include' returns both.",
+                    "type": "string",
+                    "enum": [
+                        "exclude",
+                        "include",
+                        "only"
+                    ],
+                    "default": "exclude"
                 }
             }
         }
