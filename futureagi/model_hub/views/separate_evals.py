@@ -4860,6 +4860,17 @@ class SetDefaultVersionView(APIView):
             else:
                 # Unset all defaults, then set this one
                 with transaction.atomic():
+                    remote = template.eval_type == "remote"
+                    live_config = None
+                    if remote:
+                        # A remote scorer's credential binding is read and
+                        # applied under one lock (see remote_eval.version_config).
+                        template = (
+                            EvalTemplate.no_workspace_objects.select_for_update().get(
+                                pk=template.pk
+                            )
+                        )
+                        live_config = copy.deepcopy(template.config)
                     EvalTemplateVersion.objects.filter(
                         eval_template=template, is_default=True
                     ).update(is_default=False)
@@ -4870,6 +4881,10 @@ class SetDefaultVersionView(APIView):
                     update_fields = _apply_version_snapshot_to_template(
                         template, version
                     )
+                    if remote:
+                        from model_hub.services.remote_eval import version_config
+
+                        template.config = version_config(live_config, version)
                     template.save(update_fields=update_fields)
 
             return self._gm.success_response(
@@ -4948,6 +4963,15 @@ class RestoreVersionView(APIView):
             else:
                 # Mirror source, align live row, promote mirror to default — atomic.
                 with transaction.atomic():
+                    remote = template.eval_type == "remote"
+                    live_config = None
+                    if remote:
+                        template = (
+                            EvalTemplate.no_workspace_objects.select_for_update().get(
+                                pk=template.pk
+                            )
+                        )
+                        live_config = copy.deepcopy(template.config)
                     new_version = EvalTemplateVersion.objects.create_version(
                         eval_template=template,
                         prompt_messages=source_version.prompt_messages or [],
@@ -4981,6 +5005,12 @@ class RestoreVersionView(APIView):
                     update_fields = _apply_version_snapshot_to_template(
                         template, source_version
                     )
+                    if remote:
+                        from model_hub.services.remote_eval import version_config
+
+                        # The live remote config names the mirror, the version
+                        # that is now active.
+                        template.config = version_config(live_config, new_version)
                     template.save(update_fields=update_fields)
 
             return self._gm.success_response(

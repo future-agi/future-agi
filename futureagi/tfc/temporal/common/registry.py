@@ -49,6 +49,7 @@ TEMPORAL_ACTIVITY_MODULES = [
     "model_hub.tasks.annotation_automation",
     "model_hub.tasks.skills_hub_v11",
     "model_hub.tasks.sdk_evaluation_reconciler",
+    "model_hub.tasks.remote_eval",
     # model_hub views
     "model_hub.views.run_prompt",
     "model_hub.views.experiment_runner",
