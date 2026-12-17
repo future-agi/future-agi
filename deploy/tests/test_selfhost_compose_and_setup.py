@@ -43,7 +43,11 @@ class SelfHostComposeAndSetupTests(unittest.TestCase):
         standalone = (ROOT / "docker-compose.yml").read_text()
         distributed = (ROOT / "docker-compose.distributed.yml").read_text()
 
-        for var in ("VITE_AG_GRID_LICENSE_KEY", "VITE_OMEGA_CONSOLE_URL"):
+        for var in (
+            "VITE_AG_GRID_LICENSE_KEY",
+            "VITE_OMEGA_CONSOLE",
+            "VITE_OMEGA_CONSOLE_URL",
+        ):
             with self.subTest(var=var):
                 self.assertIn(var, entrypoint)
                 self.assertIn(f"{var}: ${{{var}:-}}", standalone)
