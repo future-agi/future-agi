@@ -73,7 +73,7 @@ async function waitFor(check, ms = 10_000) {
   }
 }
 
-test("OME-1879: a stop while the test-run container is in flight ends in InfraError, with no judge finding and no demo container", async () => {
+test("a stop while the test-run container is in flight ends in InfraError, with no judge finding and no demo container", async () => {
   const dir = mkdtempSync(path.join(tmpdir(), "ohc-stop-"));
   try {
     const docker = fakeDocker(dir);
@@ -109,7 +109,7 @@ test("OME-1879: a stop while the test-run container is in flight ends in InfraEr
   }
 });
 
-test("OME-1879: a restarted checker reaps only its own leftover containers, never a peer replica's", () => {
+test("a restarted checker reaps only its own leftover containers, never a peer replica's", () => {
   const dir = mkdtempSync(path.join(tmpdir(), "ohc-reap-"));
   try {
     const docker = fakeDocker(dir);
@@ -129,7 +129,7 @@ test("OME-1879: a restarted checker reaps only its own leftover containers, neve
   }
 });
 
-test("OME-1879: the container owner survives a worker restart: OMEGA_HUB_CHECKER_ID, else the host name, never the pid", () => {
+test("the container owner survives a worker restart: OMEGA_HUB_CHECKER_ID, else the host name, never the pid", () => {
   const base = { OMEGA_HUB_CHECKER_TOKEN: "tok", OMEGA_HUB_RUNNER_IMAGE: "img:1" };
   assert.equal(loadConfig(base).containerOwner, hostname());
   assert.equal(loadConfig({ ...base, OMEGA_HUB_CHECKER_ID: "hub-checker-7d9f-x2" }).containerOwner, "hub-checker-7d9f-x2");
@@ -137,7 +137,7 @@ test("OME-1879: the container owner survives a worker restart: OMEGA_HUB_CHECKER
 
 const HAVE_TIMEOUT = spawnSync("/bin/sh", ["-c", "command -v timeout"]).status === 0;
 
-test("OME-1879: the judge's in-container deadline starts the judge node (through env, not as a program named HOME=...) and kills a CLI past it", { skip: HAVE_TIMEOUT ? false : "no timeout(1) on this host" }, () => {
+test("the judge's in-container deadline starts the judge node (through env, not as a program named HOME=...) and kills a CLI past it", { skip: HAVE_TIMEOUT ? false : "no timeout(1) on this host" }, () => {
   const dir = mkdtempSync(path.join(tmpdir(), "ohc-deadline-"));
   try {
     mkdirSync(path.join(dir, "home"));
