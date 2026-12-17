@@ -93,6 +93,9 @@ class EvalResult:
     evaluator: Any = field(default=None, repr=False, compare=False)
 
 
+_PROTECT_CALL_TYPES = ("protect", "protect_flash")
+
+
 def run_eval(request: EvalRequest) -> EvalResult:
     """
     Run a single evaluation.
@@ -188,6 +191,21 @@ def run_eval(request: EvalRequest) -> EvalResult:
             organization_id=request.organization_id,
             workspace_id=request.workspace_id,
         )
+
+    # A Protect model (for example model "protect" from SDK new-eval) runs the
+    # agent evaluator's Protect path with no call_type in the inputs. Give it
+    # the call type of the model it runs, so it grades the rule under the
+    # template's name below rather than its rule prompt, and Protect Flash as
+    # Flash.
+    if call_type not in _PROTECT_CALL_TYPES and getattr(
+        eval_instance, "_is_protect", False
+    ):
+        model_provider = getattr(
+            getattr(eval_instance, "_model_cfg", None), "provider", None
+        )
+        if model_provider in _PROTECT_CALL_TYPES:
+            call_type = model_provider
+            run_params.setdefault("call_type", call_type)
 
     # Ensure eval_name is available for protect calls.
     # Also forward max_tokens from inputs if present.

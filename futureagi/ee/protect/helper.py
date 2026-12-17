@@ -45,6 +45,14 @@ _METRIC_TO_ALIAS = {
     "prompt_injection": "protect_prompt_injection",
 }
 
+# A rule name per metric that resolve_metric maps back to that metric.
+_METRIC_TO_RULE = {
+    "toxicity": "toxicity",
+    "bias": "bias_detection",
+    "privacy": "pii",
+    "prompt_injection": "prompt_injection",
+}
+
 _ALLOWED_INPUT_TYPES = {"text", "image", "audio"}
 
 # Response parsing patterns.
@@ -60,10 +68,43 @@ _FLASH_OUTPUT_RE = re.compile(r".*:(.*)\n.*:(.*)\n.*:(.*)")
 # Field names of the three Flash output lines, in the order the parser reads.
 _FLASH_FIELDS = ("harmful request", "response refusal", "harmful response")
 
+# Longest rule name repeated back in an unsupported-rule message.
+_MAX_RULE_NAME_IN_ERROR = 64
+
 
 # ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------
+
+
+class UnsupportedProtectRule(ValueError):
+    """The requested rule has no Protect model (for example, tone).
+
+    A client error: the request names a rule Protect cannot evaluate, so
+    callers reject it instead of reporting an internal failure.
+    """
+
+
+class ProtectGatewayError(ValueError):
+    """The model gateway answered a Protect check with no completion.
+
+    Not a transport outage (that is UpstreamUnavailableError): the gateway is
+    not configured, or it refused the request (4xx). ``status_code`` is the
+    gateway's HTTP status when it sent one. The message is the backend's own
+    and never quotes the gateway's reply.
+    """
+
+    def __init__(self, alias: str, *, configured: bool, status_code=None):
+        self.alias = alias
+        self.configured = configured
+        self.status_code = status_code
+        if not configured:
+            detail = "no model gateway is configured for Protect"
+        elif status_code is not None:
+            detail = f"the model gateway refused {alias} (HTTP {status_code})"
+        else:
+            detail = f"the model gateway returned no completion for {alias}"
+        super().__init__(f"Protect could not run this check: {detail}.")
 
 
 class ProtectHelper:
@@ -95,16 +136,43 @@ class ProtectHelper:
     def resolve_metric(eval_name: str) -> str:
         """Map an eval name to a metric key.
 
-        Raises ValueError if the eval name is not a valid protect metric.
+        Raises UnsupportedProtectRule (a ValueError) if the eval name is not a
+        valid protect metric.
         """
         key = (eval_name or "").strip().lower()
         metric = _UI_TO_METRIC.get(key)
         if metric is None:
-            raise ValueError(
+            # eval_name can fall back to a rule prompt: keep the echo short.
+            rule = " ".join(key.split())
+            if len(rule) > _MAX_RULE_NAME_IN_ERROR:
+                rule = rule[:_MAX_RULE_NAME_IN_ERROR] + "..."
+            raise UnsupportedProtectRule(
+                f"Unsupported Protect rule: {rule or '(none)'}. "
                 "Protect model supports only toxicity, bias_detection, "
                 "pii, and prompt_injection evals."
             )
         return metric
+
+    @staticmethod
+    def metric_for_model(model: object) -> str | None:
+        """The metric a single-metric Protect model (protect_privacy, ...) checks."""
+        for metric, alias in _METRIC_TO_ALIAS.items():
+            if model == alias:
+                return metric
+        return None
+
+    @staticmethod
+    def rule_for_model(eval_name: str, model: object) -> str:
+        """The rule to check when ``model`` may name one metric.
+
+        A single-metric model (protect_privacy, ...) decides the rule, so any
+        eval, a custom one included, is checked for that model's metric. Any
+        other model keeps ``eval_name``.
+        """
+        metric = ProtectHelper.metric_for_model(model)
+        if metric is None:
+            return eval_name
+        return _METRIC_TO_RULE[metric]
 
     @staticmethod
     def resolve_alias(eval_name: str, *, is_flash: bool) -> str:

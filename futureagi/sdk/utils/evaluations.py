@@ -63,6 +63,15 @@ class StandaloneEvalRequestError(ValueError):
         self.message = message
 
 
+def _is_unsupported_protect_rule(error) -> bool:
+    """Whether ``error`` is a Protect model's refusal of a rule it has no model for."""
+    try:
+        from ee.protect.helper import UnsupportedProtectRule
+    except ImportError:
+        return False
+    return isinstance(error, UnsupportedProtectRule)
+
+
 def _mark_log_row_error(api_call_log_row, reason):
     """Best effort: end the cost row in ERROR, never leave it PROCESSING.
 
@@ -521,6 +530,15 @@ def _run_eval(
                 "Standalone Eval | Refused: input too large to grade",
                 user_id=str(user.id),
                 error_code=INPUT_TOO_LARGE_NOT_SENT,
+            )
+        elif _is_unsupported_protect_rule(e):
+            # A Protect model asked for a rule it has no model for: the
+            # caller's error (answered with a 400), not a server failure.
+            logger.warning(
+                "Standalone Eval | Unsupported Protect rule",
+                user_id=str(user.id),
+                template_id=str(eval_template.id),
+                model=model,
             )
         else:
             # The judge's text can quote a provider's reply: log the class only.

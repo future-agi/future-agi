@@ -228,6 +228,14 @@ _NON_INPUT_KWARGS = frozenset(
     }
 )
 
+# A Pass/Fail judge's verdict words, and the verdict each one records.
+_PASS_FAIL_VERDICTS = {
+    "pass": "Pass",
+    "fail": "Fail",
+    "passed": "Pass",
+    "failed": "Fail",
+}
+
 # Maximum chars of context that get injected into the eval prompt. Larger
 # values let huge transcripts/raw_logs flow in fully, at the cost of higher
 # TPM/cost per eval. Tuned for the 200K-window judge models. See TH-4905.
@@ -1680,6 +1688,9 @@ class AgentEvaluator:
 
         is_flash = call_type == "protect_flash"
         eval_name = kwargs.get("eval_name") or self.rule_prompt or ""
+        if not is_flash:
+            # A single-metric model (protect_privacy, ...) names the rule.
+            eval_name = ProtectHelper.rule_for_model(eval_name, self._model)
 
         # Validate input types
         input_types = kwargs.get("input_type") or []
@@ -1753,11 +1764,25 @@ class AgentEvaluator:
             ) from exc
 
         if response is None:
-            # No gateway client, a skipped gateway, or a 4xx/auth error: a
-            # configuration fault, kept on the server-error path.
-            raise ValueError(
-                "Protect evaluation failed: gateway unavailable or returned no response."
-            )
+            # No gateway client, or the gateway refused the request (4xx).
+            from ee.protect.helper import ProtectGatewayError
+
+            gateway_error = getattr(llm, "last_gateway_error", None)
+            if not isinstance(gateway_error, BaseException):
+                gateway_error = None
+            status_code = getattr(gateway_error, "status_code", None)
+            if not isinstance(status_code, int):
+                status_code = None
+            if status_code == 429:
+                # Rate limited: retryable, like a transport outage.
+                raise UpstreamUnavailableError(
+                    "Protect evaluation failed: gateway rate limited (429)."
+                ) from gateway_error
+            raise ProtectGatewayError(
+                alias,
+                configured=getattr(llm, "_gateway_client", None) is not None,
+                status_code=status_code,
+            ) from gateway_error
 
         # Extract content from gateway response
         content = ""
@@ -3117,9 +3142,13 @@ class AgentEvaluator:
             ):
                 raise GradingError("invalid_output")
         elif self._output_type in ("Pass/Fail", "choices"):
-            # "choices" without any choices is prompted as Pass/Fail.
-            if str(result_value).lower() not in ("pass", "fail"):
+            # "choices" without any choices is prompted as Pass/Fail. Many
+            # system templates tell the judge to return 'Passed' / 'Failed',
+            # so those words are the same verdict, recorded as Pass / Fail.
+            verdict = _PASS_FAIL_VERDICTS.get(str(result_value).strip().lower())
+            if verdict is None:
                 raise GradingError("invalid_output")
+            result_value = verdict
         elif self._output_type == "reason":
             # A reason-only eval records the explanation and has no verdict.
             pass

@@ -590,7 +590,7 @@ def test_protect_releases_full_row(call_type, outcome):
     ):
         llm.return_value._try_gateway_completion.side_effect = complete
         if outcome == "unavailable":
-            with pytest.raises(ValueError, match="gateway unavailable"):
+            with pytest.raises(ValueError, match="Protect could not run this check"):
                 evaluator.run(**inputs)
         elif outcome == "invalid_output":
             with pytest.raises(GradingError) as exc:
@@ -834,7 +834,7 @@ def test_protect_runtime_context_does_not_leak_to_next_run(call_type, unavailabl
         completion = llm.return_value._try_gateway_completion
         if unavailable:
             completion.return_value = None
-            with pytest.raises(ValueError, match="gateway unavailable"):
+            with pytest.raises(ValueError, match="Protect could not run this check"):
                 evaluator.run_protect_runtime(inputs)
         else:
             completion.return_value = _protect_response("garbage")
@@ -1106,7 +1106,9 @@ def test_protect_sdk_runtime_gateway_unavailable_still_errors(
     sdk_protect_post, protect_flash
 ):
     response = sdk_protect_post(None, protect_flash=protect_flash, unavailable=True)
-    assert response.status_code == 500
+    # The gateway, not the request, is at fault: a 502 that says so.
+    assert response.status_code == 502
+    assert response.data["code"] == "protect_gateway_error"
 
 
 @pytest.mark.parametrize(

@@ -61,6 +61,12 @@ PLAYGROUND_CALL_ID_LOG_KEY = "playground_call_id"
 # reply, so it is never recorded or logged; the log names the error class.
 EVALUATION_FAILED_REASON = "Evaluation could not be completed. Please retry."
 
+try:
+    from ee.protect.helper import ProtectGatewayError, UnsupportedProtectRule
+except ImportError:
+    ProtectGatewayError = None  # type: ignore[assignment,misc]
+    UnsupportedProtectRule = None  # type: ignore[assignment,misc]
+
 # Setup errors whose text is always the backend's own and says what to change
 # (the views show it as it is), so a failed run records that text.
 _SETUP_ERRORS = (
@@ -70,6 +76,11 @@ _SETUP_ERRORS = (
     MissingProviderKeyError,
     ProviderKeyRejectedError,
     ServingUnavailableError,
+    # A Protect model asked for a rule it has no model for; names the rules
+    # it supports.
+    *((UnsupportedProtectRule,) if UnsupportedProtectRule is not None else ()),
+    # The model gateway gave a Protect check no completion; says which.
+    *((ProtectGatewayError,) if ProtectGatewayError is not None else ()),
 )
 
 # The agent evaluator refuses a mapping that lacks a required input with a
