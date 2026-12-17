@@ -1694,6 +1694,9 @@ NON_EVIDENCE_EXPORT_COLUMNS = {
     "item_scope_id",
     "payload_encoding",
     "payload_envelope",
+    "trace_session_id",
+    "created_at",
+    "saved_tags_project",
 }
 
 

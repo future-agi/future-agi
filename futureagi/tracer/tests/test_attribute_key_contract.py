@@ -398,7 +398,9 @@ def test_ast_value_endpoints_refuse_skill_file_evidence_keys(
     read_wrappers, serializer_name, key
 ):
     namespace = selected_source(
-        "tracer/serializers/span_attributes.py", {serializer_name}, read_wrappers
+        "tracer/serializers/span_attributes.py",
+        {serializer_name, "_readable_attribute_key"},
+        read_wrappers,
     )
     project_id = "11111111-1111-4111-8111-111111111111"
     query = namespace[serializer_name](data={"project_id": project_id, "key": key})
@@ -413,6 +415,7 @@ def test_ast_key_search_and_neighbouring_keys_are_not_refused(read_wrappers):
         {
             "SpanAttributeValuesQuerySerializer",
             "SpanAttributeProjectQuerySerializer",
+            "_readable_attribute_key",
         },
         read_wrappers,
     )
