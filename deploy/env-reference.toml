@@ -961,6 +961,18 @@ keeps its default below, so parallelism stays off until you turn it on.
     text = "`true` offers the build's suggested evals for review, lets each be marked required, and in a run with an eval marked required fails a call that passed the harness only when a required eval fails; other evals only score. A required eval with a score fails when that score is below its pass threshold (from 0 to 1, set per eval, else the eval template's own, else 0.5); a pass/fail eval is decided by its verdict. A run with no eval marked required, such as every run made before the flag, keeps its grading. `false` attaches the chosen evals as before."
 
     [[part.section.row]]
+    keys = ["HARNESS_CONTAINER_IMAGE_EXECUTOR"]
+    default = "`sandbox`"
+    setups = ["S", "D", "H"]
+    text = "Where container-image world inspection and build pre-check run: `sandbox` (default, runs pure-Python OCI pulls and schema validation inside an isolated helper sandbox) or `in_process` (runs `fi.alk` and Docker inside the backend process for local development and locally built images). Any other value is refused with HTTP 503."
+
+    [[part.section.row]]
+    keys = ["HARNESS_CONTAINER_IMAGE_INSPECT_EGRESS_DOMAINS"]
+    default = "empty"
+    setups = ["S", "D", "H"]
+    text = "Extra egress domains, comma-separated, that the isolated container-image inspection sandbox may reach on top of the per-registry allowlist (for example, a custom registry CDN or mirror; wildcards like `*.example.com` are supported). The build pre-check sandbox never receives network access."
+
+    [[part.section.row]]
     keys = ["HARNESS_PLATFORM_TELEPHONY_PAUSED"]
     default = "`false`"
     setups = ["S", "D", "H"]
@@ -2460,6 +2472,12 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     default = "unset (hosted MCP and tools stay fail-closed); Helm: `agentccGateway.hostedMcpQualification`, `agentccGateway.hostedToolsQualification`, `agentccGateway.deploymentEnvironment`"
     setups = ["H"]
     text = "Operator-owned 64-hex SHA-256 digests of sealed security qualification records and the typed deployment environment (`staging`, `production`, ...) required to admit hosted MCP, managed servers, connector triggers, and tools on hosted profiles. Leaving any digest empty keeps the corresponding hosted surface closed."
+
+    [[part.section.row]]
+    keys = ["AGENTCC_MCP_DJANGO_SECRET"]
+    default = "empty"
+    setups = ["S", "D", "H"]
+    text = "Secret the LLM gateway and the app share for MCP connectors: at least 32 bytes, and never the same value as an admin token. With it and the gateway's `mcp.django.base_url` (or `AGENTCC_MCP_DJANGO_BASE_URL`) set, a call on a per-user MCP server runs with the caller's own upstream token, which the gateway fetches from the app as the call is sent, and connect links are sealed with a key derived from it. The gateway also sends it as `X-Agentcc-MCP-Internal` when it loads managed MCP tool prices from the app. Empty: per-user MCP servers refuse their calls and shared OAuth MCP servers do not connect. Set without a base URL, or shorter than 32 bytes, the gateway does not start. Helm: the key of that name in the chart's app Secret, or in `secrets.existingSecret` when that is set (optional there)."
 
     [[part.section.row]]
     keys = ["AGENTCC_PLATFORM_EVAL_ORIGINS"]

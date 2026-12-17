@@ -34,6 +34,11 @@ type SelectRequest struct {
 	// AccountID, when set, pins selection to that one account. It is applied
 	// after CanAccess, so a caller can never reach an account it cannot see.
 	AccountID string
+	// EstimatedTokens / EstimatedUSD are this request's pre-dispatch estimate (max output tokens plus
+	// counted prompt tokens, and its price). Select reserves them against the chosen account's caps
+	// atomically; an account whose reservation is refused is skipped like a capped one.
+	EstimatedTokens int64
+	EstimatedUSD    float64
 }
 
 // ComputePrefixFingerprint computes a deterministic SHA-256 hex digest over the stable prompt prefix
@@ -60,6 +65,9 @@ type SelectedAccount struct {
 	HeadroomPct          float64
 	StickyAccountHit     bool
 	ManagedPromptCaching bool
+	// ReservationID is the quota reservation taken for this request ("" when the account has no
+	// caps). The caller must Settle it on success or Release it on any failure path.
+	ReservationID string
 }
 
 // AttemptResult captures the outcome of one upstream attempt inside ExecuteWithFailover.
@@ -140,6 +148,9 @@ func NewManager(vault *Vault, store Store, oauth *OAuthManager, quota *QuotaTrac
 	}
 	if quota == nil {
 		quota = NewQuotaTracker()
+	}
+	if qs, ok := store.(QuotaStore); ok {
+		quota.SetStore(qs)
 	}
 	policies := make(map[string]PoolPolicy)
 	defaultStrategy := make(map[string]Strategy)
@@ -1049,9 +1060,32 @@ func (m *Manager) Select(ctx context.Context, caller Caller, req SelectRequest) 
 		prefixHash = ComputePrefixFingerprint(req.SystemPrompt, req.Tools, req.OpeningMessages)
 	}
 	scopeKey := strings.ToLower(strings.TrimSpace(req.Provider)) + ":" + strings.ToLower(strings.TrimSpace(req.Model))
-	chosen, stickyHit := m.pickCandidateWithAffinity(caller.WorkspaceID, caller.UserID, scopeKey, candidates, strategy, prefixHash, policy)
+	var chosen scoredCandidate
+	var stickyHit bool
+	reservationID := ""
+	for {
+		chosen, stickyHit = m.pickCandidateWithAffinity(caller.WorkspaceID, caller.UserID, scopeKey, candidates, strategy, prefixHash, policy)
+		// reserve the request's estimate atomically before dispatch, so concurrent requests
+		// cannot all pass a cap check made on a stale snapshot. A refused account is skipped.
+		id, ok := m.quota.Reserve(chosen.acct, req.EstimatedTokens, req.EstimatedUSD)
+		if ok {
+			reservationID = id
+			break
+		}
+		remaining := candidates[:0:0]
+		for _, c := range candidates {
+			if c.acct.ID != chosen.acct.ID {
+				remaining = append(remaining, c)
+			}
+		}
+		candidates = remaining
+		if len(candidates) == 0 {
+			return nil, ErrNoEligibleAccount
+		}
+	}
 	mat, err := m.vault.Decrypt(chosen.acct.WorkspaceID, chosen.acct.ID, chosen.acct.Ciphertext)
 	if err != nil {
+		m.quota.Release(reservationID)
 		return nil, err
 	}
 
@@ -1102,6 +1136,7 @@ func (m *Manager) Select(ctx context.Context, caller Caller, req SelectRequest) 
 		HeadroomPct:          chosen.headroom,
 		StickyAccountHit:     stickyHit,
 		ManagedPromptCaching: policy.ManagedPromptCaching,
+		ReservationID:        reservationID,
 	}, nil
 }
 
@@ -1515,6 +1550,8 @@ func (m *Manager) ExecuteWithFailover(
 		} else if res.TokensUsed > 0 || res.USDUsed > 0 {
 			m.quota.RecordUsage(sel.Account.ID, res.TokensUsed, res.USDUsed)
 		}
+		// Usage (if any) is recorded above, so the reservation is settled; drop it on every outcome.
+		m.quota.Release(sel.ReservationID)
 
 		isRetryableStatus := res.StatusCode == http.StatusTooManyRequests ||
 			res.StatusCode == 529 ||
