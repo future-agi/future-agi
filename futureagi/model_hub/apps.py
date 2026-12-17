@@ -77,6 +77,9 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
         # Distributed SERVICE_TYPE=bootstrap: single-process Postgres bootstrap.
         "bootstrap_postgres",
         "createcachetable",
+        # Explicit unreleased media cutover; command also requires the feature
+        # disabled, quiescence acknowledgement and a fixed legacy cutoff.
+        "cutover_attachment_media_sessions",
         "drop_legacy_observation_span",
         # Converts plaintext agent provider keys to ciphertext after a deploy.
         "encrypt_agent_api_keys",
@@ -116,6 +119,7 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
         "seed_ready_environments",
         "purge_sql_results",
         "erase_metric_data",
+        "topics_erase",
         # Cloud receiver only: records one telemetry activation step.
         "telemetry_record_act_step",
         # Trajectory store operations on the collectors' Redis: the gate sets or

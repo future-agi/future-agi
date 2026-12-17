@@ -271,6 +271,8 @@ class CreateSyntheticDataset(APIView):
                         config_data["kb_id"] = str(config_data["kb_id"])
 
                     dataset.synthetic_dataset_config = config_data
+                    dataset.failure_reason = None
+                    dataset.status = StatusType.RUNNING.value
                     dataset.save()
 
                     column_order = []

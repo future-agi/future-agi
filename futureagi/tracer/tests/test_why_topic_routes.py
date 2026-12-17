@@ -1,0 +1,126 @@
+"""The signed-in Why entry points enforce a scoped, bounded contract."""
+
+from datetime import timedelta
+from uuid import uuid4
+
+import pytest
+from django.utils import timezone
+
+from tracer.models.why import COMPLETED, WhyExplanation
+from tracer.services.why import events, gate, lanes
+from tracer.tests.test_why_markers import EDITOR, _member, _session
+
+pytestmark = pytest.mark.django_db
+
+
+@pytest.fixture
+def editor(organization, workspace, monkeypatch, settings):
+    from tfc.capabilities import service
+    from tfc.capabilities.service import CapabilityDecision
+
+    settings.TOPICS_TAB = settings.TOPICS_LIVE = True
+    monkeypatch.setattr(service, "_configured", True)
+    monkeypatch.setattr(
+        service,
+        "check",
+        lambda feature_id, **_: CapabilityDecision(allowed=True, feature_id=feature_id),
+    )
+    monkeypatch.setattr(gate, "why_enabled", lambda request: True)
+    return _session(_member(organization, workspace, **EDITOR), organization, workspace)
+
+
+def test_marker_kinds_round_trip_without_changing_default_release_menu(
+    editor, observe_project
+):
+    at = timezone.now() - timedelta(hours=2)
+    path = "/tracer/why/markers/"
+    body = {
+        "project_id": str(observe_project.pk),
+        "name": "New prompt",
+        "kind": "prompt",
+        "at": at.isoformat(),
+        "metadata": {"url": "https://example.org/versions/2"},
+    }
+    created = editor.post(path, body, format="json")
+    assert created.status_code == 201, created.content
+    row = created.json()["result"]
+    assert row["kind"] == "prompt" and row["metadata"] == body["metadata"]
+    marked = events.marked_changes(
+        observe_project, at - timedelta(hours=1), at + timedelta(hours=1)
+    )
+    assert len(marked) == 1 and marked[0]["kind"] == "prompt"
+    assert marked[0]["ramp"] is None and not marked[0]["ref"]
+    query = {"project_id": str(observe_project.pk)}
+    assert editor.get(path, query).json()["result"]["markers"] == []
+    assert editor.get(path, {**query, "kinds": "all"}).json()["result"]["markers"] == [
+        row
+    ]
+    assert (
+        editor.post(path, {**body, "kind": "expected"}, format="json").status_code
+        == 400
+    )
+    assert editor.get(path, {**query, "kinds": "expected"}).status_code == 400
+    assert editor.delete(f"{path}{row['id']}/").status_code == 200
+
+
+def test_why_refs_never_invent_a_topic_or_unavailable_change(
+    editor, observe_project, monkeypatch
+):
+    now = timezone.now()
+    window = {"start": (now - timedelta(days=7)).isoformat(), "end": now.isoformat()}
+    pid = str(observe_project.pk)
+    monkeypatch.setattr(
+        events, "collect", lambda *_: {"events": [], "sources": lanes.source_states({})}
+    )
+    query = {
+        "key": "x",
+        "metric": {"type": "topic_measure", "id": "resolution_rate"},
+        "topic_id": str(uuid4()),
+        "lens": "want",
+        **window,
+    }
+    lookup = "/tracer/why/lookup/"
+    response = editor.post(
+        lookup, {"project_id": pid, "queries": [query]}, format="json"
+    )
+    assert response.status_code == 200, response.content
+    assert response.json()["result"]["results"]["x"]["clickable"] is False
+    repeated = editor.post(
+        lookup, {"project_id": pid, "queries": [query, query]}, format="json"
+    )
+    assert repeated.status_code == 400
+    response = editor.get("/tracer/why/changes-summary/", {"project_id": pid, **window})
+    assert response.status_code == 200, response.content
+    assert response.json()["result"]["changes"] == 0
+
+
+@pytest.mark.parametrize(
+    "route,options",
+    [
+        ("replay", {"sample": 200}),
+        ("actions/revert-eval", {"confirm": True}),
+        ("actions/guard", {"max_sessions": 200}),
+    ],
+)
+def test_no_side_effects_for_unavailable_replays_or_evidence(
+    editor, observe_project, route, options
+):
+    path = f"/tracer/why/{route}/"
+    assert (
+        editor.post(
+            path, {**options, "explanation_id": str(uuid4())}, format="json"
+        ).status_code
+        == 404
+    )
+    saved = WhyExplanation.no_workspace_objects.create(
+        project=observe_project,
+        organization_id=observe_project.organization_id,
+        workspace_id=observe_project.workspace_id,
+        status=COMPLETED,
+        request={},
+        result={},
+    )
+    refused = editor.post(
+        path, {**options, "explanation_id": str(saved.pk)}, format="json"
+    )
+    assert refused.status_code == 409, refused.content

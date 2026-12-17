@@ -321,9 +321,12 @@ const ObservePage = React.memo(() => {
 
   // The legacy 400 can also mean a transient failure. Keep cached content in
   // that case, but honor a definitive refusal even after a successful load.
-  const projectUnavailableKind = getResourceUnavailableKind(projectDetailError, {
-    acceptLegacy400: !projectDetail,
-  });
+  const projectUnavailableKind = getResourceUnavailableKind(
+    projectDetailError,
+    {
+      acceptLegacy400: !projectDetail,
+    },
+  );
   if (projectUnavailableKind) {
     return (
       <Box sx={containerStyles}>
@@ -362,6 +365,7 @@ const ObservePage = React.memo(() => {
           activeTab={activeTab}
           onTabChange={handleTabChange}
           projectSource={projectDetail?.source}
+          projectName={projectDetail?.name}
           // The Ask page (Instant eval) has no list config to save as a view.
           canSaveView={currentRouteSegment !== "ask"}
         />
@@ -374,10 +378,7 @@ const ObservePage = React.memo(() => {
       />
 
       {/* The old Insights and Ask pages point to their Insights hub tabs. */}
-      <OldPageMovedNotice
-        segment={currentRouteSegment}
-        projectId={observeId}
-      />
+      <OldPageMovedNotice segment={currentRouteSegment} projectId={observeId} />
 
       {/* Content Section */}
       <Box sx={contentStyles}>

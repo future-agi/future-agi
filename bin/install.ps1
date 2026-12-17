@@ -639,6 +639,16 @@ if ($null -ne $installRender.Records) {
     }
     if ($installState.State -ne 'off') {
       Warn "  Possible causes: FUTURE_AGI_TELEMETRY_DISABLED, DO_NOT_TRACK or FUTURE_AGI_ANALYTICS set in your shell, an env file listed in COMPOSE_ENV_FILES, or a compose override that sets one of them."
+      $exportedTelemetryVars = @()
+      foreach ($telemetryVar in @('FUTURE_AGI_TELEMETRY_DISABLED', 'DO_NOT_TRACK', 'FUTURE_AGI_ANALYTICS')) {
+        if ($null -ne [Environment]::GetEnvironmentVariable($telemetryVar)) {
+          $exportedTelemetryVars += $telemetryVar
+        }
+      }
+      if ($exportedTelemetryVars.Count -gt 0) {
+        $clearTelemetryCmds = @($exportedTelemetryVars | ForEach-Object { "Remove-Item Env:$_" })
+        Warn "  Exported in your shell: $($exportedTelemetryVars -join ', '). Clear with: $($clearTelemetryCmds -join '; ')"
+      }
     }
   }
 } elseif ($wipe) {
@@ -705,6 +715,12 @@ Test-HostPorts $IsDistributed $projectName
 if ($NoUp) {
   Save-Mode
   Show-TelemetryNotice
+  if ($TelemetryRenderState -ne 'on') {
+    $noUpInventory = Get-ComposeInventory $projectName
+    if ($null -ne $noUpInventory.Records -and @($noUpInventory.Records).Count -gt 0) {
+      Show-TelemetryContainersNotice $projectName
+    }
+  }
   Step "Done (-NoUp)"
   if ($FromSource) { Warn "-FromSource builds nothing with -NoUp; re-run without -NoUp to build." }
   Say "  .env is ready. Bring up the stack with:"

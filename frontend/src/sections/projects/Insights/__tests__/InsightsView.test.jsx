@@ -795,6 +795,27 @@ describe("InsightsView", () => {
     expect(screen.getByText("Who are our users?")).toBeInTheDocument();
   });
 
+  it("names the hub rail Reports and keeps its collapse preference separate", async () => {
+    setViewport(1280);
+    globalThis.localStorage.setItem("insights-rail-collapsed", "1");
+    renderAt(`?report=${CONFIG_ID}`, { hub: true });
+    const rail = within(screen.getByRole("navigation", { name: "Reports" }));
+    expect(rail.getByRole("heading", { name: "Reports" })).toBeInTheDocument();
+    expect(await rail.findByText("Start from a template")).toBeInTheDocument();
+    expect(
+      rail.queryByRole("link", {
+        name: "Ask a yes/no or category question for every session",
+      }),
+    ).toBeNull();
+    fireEvent.click(rail.getByRole("button", { name: "Hide reports" }));
+    expect(globalThis.localStorage.getItem("hub-insights-rail-collapsed")).toBe(
+      "1",
+    );
+    expect(globalThis.localStorage.getItem("insights-rail-collapsed")).toBe(
+      "1",
+    );
+  });
+
   it("starts with the reports rail closed on a narrow screen", async () => {
     setViewport(1280);
     renderAt(`?report=${CONFIG_ID}`);
@@ -2577,6 +2598,51 @@ describe("InsightsView", () => {
     expect(seed.questions[0].question).toMatch(
       /^Is this an example of “Unresponsive Support and No Escalation”\?/,
     );
+  });
+
+  describe("a new report handed over from a topic", () => {
+    const TOPIC_PAGE = `/dashboard/insights/${PROJECT}/topics/short/t-refund`;
+    const FROM = "From Topics: Where it falls short · Refund delayed";
+    const back = { label: "Back to topic", href: TOPIC_PAGE, from: FROM };
+    // The topic's sessions, as its New report hands them over.
+    const stash = (key, way = back) =>
+      sessionStorage.setItem(
+        `observe-handoff:${key}`,
+        JSON.stringify({
+          unit: "sessions",
+          population: population.slice(0, 12),
+          source: "Topics: Refund delayed",
+          back: way,
+        }),
+      );
+    const opened = () =>
+      screen.findByRole("button", { name: "Run report" }, { timeout: 5000 });
+
+    it("says where it came from in the hub, with a link back to the topic", async () => {
+      stash("seedback1");
+      renderAt("?new=1&seed=seedback1", { hub: true });
+      await opened();
+      const alert = screen.getByText(FROM).closest('[role="alert"]');
+      expect(alert).not.toBeNull();
+      const link = within(alert).getByRole("link", { name: "Back to topic" });
+      expect(link).toHaveAttribute("href", TOPIC_PAGE);
+    });
+
+    it("offers no way back that leaves the app", async () => {
+      stash("seedback2", { ...back, href: "https://example.com/topic" });
+      renderAt("?new=1&seed=seedback2", { hub: true });
+      await opened();
+      expect(screen.queryByText(FROM)).toBeNull();
+      expect(screen.queryByRole("link", { name: "Back to topic" })).toBeNull();
+    });
+
+    it("leaves the Observe page without it", async () => {
+      stash("seedback3");
+      renderAt("?new=1&seed=seedback3");
+      await opened();
+      expect(screen.queryByText(FROM)).toBeNull();
+      expect(screen.queryByRole("link", { name: "Back to topic" })).toBeNull();
+    });
   });
 
   // Three or fewer themes make each its own top with a same-named sub.

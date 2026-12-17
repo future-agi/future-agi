@@ -203,6 +203,8 @@ export async function startGateway(
     config,
     handler = {},
     rateLimiter,
+    apiKeyPreExchangeLimiter,
+    apiKeyIdentityCache,
     log = quiet,
     manifest,
     exportFetch,
@@ -218,6 +220,8 @@ export async function startGateway(
   const gateway = createGateway({
     config,
     rateLimiter: rateLimiter ?? createRateLimiter(),
+    ...(apiKeyPreExchangeLimiter ? { apiKeyPreExchangeLimiter } : {}),
+    ...(apiKeyIdentityCache ? { apiKeyIdentityCache } : {}),
     log,
     // The fixture manifest unless the test compiled its own: never fetched from an EE.
     manifest: manifest ?? fixtureManifest((raw) => raw, routePolicy),
