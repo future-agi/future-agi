@@ -23,13 +23,12 @@ KEY_DIR = "/var/run/secrets/futureagi/omega-issuer"
 HOST_EVENTS_DIR = "/var/run/secrets/futureagi/omega-host-events"
 HOST_EVENTS_CA_DIR = "/etc/futureagi/omega-host-events-ca"
 GATEWAY_CA = "/etc/omega-gateway/ca/ca.crt"
-GATEWAY_HOST_EVENTS_KEYRING_DIR = "/var/run/secrets/futureagi/omega-host-events-keyring"
 OMEGA_VOLUMES = {
     "omega-issuer",
     "omega-tls",
     "omega-host-events",
     "omega-host-events-ca",
-    "host-events-keyring",
+    "omega-host-events-raw",
 }
 # The gateway refuses every one of these unless it is an https URL to a
 # non-loopback host (cloud mode).
@@ -210,15 +209,32 @@ def _check_gateway(docs: list[dict]) -> list[str]:
             failed.append(f"omega: gateway {key}={env.get(key)!r} is not under {path}")
     keyring_file = env.get("OMEGA_HOST_EVENTS_SECRETS_FILE")
     if keyring_file:
-        mount = mounts.get(GATEWAY_HOST_EVENTS_KEYRING_DIR)
+        mount = mounts.get(HOST_EVENTS_DIR)
         if not mount or not mount.get("readOnly"):
+            failed.append(f"omega: gateway {HOST_EVENTS_DIR} is not mounted read-only")
+        if not keyring_file.startswith(HOST_EVENTS_DIR + "/"):
             failed.append(
-                f"omega: gateway {GATEWAY_HOST_EVENTS_KEYRING_DIR} is not mounted read-only"
+                f"omega: gateway OMEGA_HOST_EVENTS_SECRETS_FILE={keyring_file!r} is not under {HOST_EVENTS_DIR}"
             )
-        if not keyring_file.startswith(GATEWAY_HOST_EVENTS_KEYRING_DIR + "/"):
+        pod_spec = _pod_spec(deployment)
+        volumes = {v["name"]: v for v in pod_spec.get("volumes", [])}
+        keyring_vol = volumes.get("omega-host-events", {})
+        if "emptyDir" not in keyring_vol:
             failed.append(
-                f"omega: gateway OMEGA_HOST_EVENTS_SECRETS_FILE={keyring_file!r} is not under {GATEWAY_HOST_EVENTS_KEYRING_DIR}"
+                "omega: gateway omega-host-events volume must be an emptyDir populated with mode 0600"
             )
+        init_by_name = {c["name"]: c for c in pod_spec.get("initContainers", [])}
+        prep = init_by_name.get("prepare-host-events-keyring")
+        if prep is None:
+            failed.append(
+                "omega: gateway missing prepare-host-events-keyring initContainer"
+            )
+        else:
+            cmd = " ".join(str(part) for part in prep.get("command", []))
+            if "0o600" not in cmd:
+                failed.append(
+                    "omega: gateway prepare-host-events-keyring initContainer does not set mode 0600"
+                )
     security = container.get("securityContext", {})
     if not security.get("readOnlyRootFilesystem") or security.get(
         "allowPrivilegeEscalation"

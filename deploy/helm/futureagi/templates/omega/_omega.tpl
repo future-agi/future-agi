@@ -345,8 +345,6 @@ The gateway
 {{- define "futureagi.omega.gateway.routePolicyConfigMapName" -}}{{ include "futureagi.component" (dict "root" . "component" "omega-gateway-route-policy") }}{{- end -}}
 {{- define "futureagi.omega.gateway.caPath" -}}/etc/omega-gateway/ca/ca.crt{{- end -}}
 {{- define "futureagi.omega.gateway.otlpPath" -}}/var/run/secrets/futureagi/omega-otlp/credentials.json{{- end -}}
-{{- define "futureagi.omega.gateway.hostEventsKeyringDir" -}}/var/run/secrets/futureagi/omega-host-events-keyring{{- end -}}
-{{- define "futureagi.omega.gateway.hostEventsKeyringPath" -}}{{ include "futureagi.omega.gateway.hostEventsKeyringDir" . }}/host-events-secrets.json{{- end -}}
 
 {{/* The gateway's ServiceAccount (omega.gateway.serviceAccount): its own unless
 `create` is off and no name is set, then the API's. */}}
@@ -413,13 +411,6 @@ non-loopback upstreams, signatures checked, limits in Redis. */}}
 {{- $_ := set $plain "OMEGA_GATEWAY_OTLP_PROJECT" $g.otlp.project -}}
 {{- if $g.otlp.credentials.existingSecret -}}
 {{- $_ := set $plain "OMEGA_GATEWAY_OTLP_CREDENTIALS_FILE" (include "futureagi.omega.gateway.otlpPath" $root) -}}
-{{- end -}}
-{{- end -}}
-{{- $keyring := $g.hostEventsKeyring | default dict -}}
-{{- if ($keyring.existingSecret | default "" | toString | trim) -}}
-{{- $_ := set $plain "OMEGA_HOST_EVENTS_SECRETS_FILE" (include "futureagi.omega.gateway.hostEventsKeyringPath" $root) -}}
-{{- with ($keyring.keyId | default "" | toString | trim) -}}
-{{- $_ := set $plain "OMEGA_GATEWAY_HOST_EVENTS_KEY_ID" . -}}
 {{- end -}}
 {{- end -}}
 {{- $plain = mergeOverwrite $plain (include "futureagi.env.platform" (dict "root" $root "kind" "omega-gateway") | fromYaml) (omit $overrides "OMEGA_GATEWAY_RATE_LIMIT_REDIS_URL") -}}

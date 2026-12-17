@@ -3,14 +3,15 @@
 from __future__ import annotations
 
 import copy
+import importlib
 import json
 import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
-import jsonschema
 import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -191,7 +192,7 @@ class TestHelmOmegaWiring(unittest.TestCase):
         self.assertNotEqual(bad_label.returncode, 0)
         self.assertIn("omega.futureagi.ai/host-events-sender", bad_label.stderr)
 
-    def test_gateway_host_events_keyring_disabled_by_default_and_wired_when_set(
+    def test_gateway_host_events_keyring_uses_init_copy_empty_dir_0600_without_duplicates(
         self,
     ) -> None:
         base_args = (
@@ -202,98 +203,86 @@ class TestHelmOmegaWiring(unittest.TestCase):
             "-f",
             str(CHART / "ci" / "omega.yaml"),
         )
-        default_docs = _load_docs(_helm_template(*base_args).stdout)
-        self.assertEqual(roc.check_omega(default_docs), [])
-        default_gw = next(
-            d
-            for d in default_docs
-            if d["kind"] == "Deployment"
-            and d["metadata"]["name"] == "futureagi-omega-gateway"
-        )
-        default_container = default_gw["spec"]["template"]["spec"]["containers"][0]
-        default_env = _env_map(default_container)
-        self.assertNotIn("OMEGA_HOST_EVENTS_SECRETS_FILE", default_env)
-        self.assertNotIn("OMEGA_GATEWAY_HOST_EVENTS_KEY_ID", default_env)
-        self.assertNotIn(
-            "host-events-keyring",
-            {m["name"] for m in default_container.get("volumeMounts", [])},
-        )
-        self.assertNotIn(
-            "host-events-keyring",
-            {
-                v["name"]
-                for v in default_gw["spec"]["template"]["spec"].get("volumes", [])
-            },
-        )
-
-        # Enabled with secret + explicit keyId + custom secretKey
-        set_docs = _load_docs(
-            _helm_template(
-                *base_args,
-                "--set",
-                "omega.gateway.hostEventsKeyring.existingSecret=omega-gateway-keyring",
-                "--set",
-                "omega.gateway.hostEventsKeyring.secretKey=custom-keyring.json",
-                "--set",
-                "omega.gateway.hostEventsKeyring.keyId=gw-key-1",
-            ).stdout
-        )
-        self.assertEqual(roc.check_omega(set_docs), [])
+        docs = _load_docs(_helm_template(*base_args).stdout)
+        self.assertEqual(roc.check_omega(docs), [])
         gw = next(
             d
-            for d in set_docs
+            for d in docs
             if d["kind"] == "Deployment"
             and d["metadata"]["name"] == "futureagi-omega-gateway"
         )
-        container = gw["spec"]["template"]["spec"]["containers"][0]
+        pod_spec = gw["spec"]["template"]["spec"]
+        container = pod_spec["containers"][0]
+        env_names = [e["name"] for e in container["env"]]
+        self.assertEqual(env_names.count("OMEGA_HOST_EVENTS_SECRETS_FILE"), 1)
+        self.assertEqual(env_names.count("OMEGA_GATEWAY_HOST_EVENTS_KEY_ID"), 1)
         env = _env_map(container)
         self.assertEqual(
             env["OMEGA_HOST_EVENTS_SECRETS_FILE"]["value"],
-            "/var/run/secrets/futureagi/omega-host-events-keyring/host-events-secrets.json",
+            "/var/run/secrets/futureagi/omega-host-events/keyring.json",
         )
-        self.assertEqual(env["OMEGA_GATEWAY_HOST_EVENTS_KEY_ID"]["value"], "gw-key-1")
+        self.assertEqual(
+            env["OMEGA_GATEWAY_HOST_EVENTS_KEY_ID"]["value"],
+            "fa-host-events-1",
+        )
+
+        # Main container mounts the memory emptyDir read-only (never a 0440 Secret directly).
         mount = next(
-            m for m in container["volumeMounts"] if m["name"] == "host-events-keyring"
+            m for m in container["volumeMounts"] if m["name"] == "omega-host-events"
         )
         self.assertEqual(
             mount["mountPath"],
-            "/var/run/secrets/futureagi/omega-host-events-keyring",
+            "/var/run/secrets/futureagi/omega-host-events",
         )
         self.assertTrue(mount["readOnly"])
-        vol = next(
-            v
-            for v in gw["spec"]["template"]["spec"]["volumes"]
-            if v["name"] == "host-events-keyring"
-        )
-        self.assertEqual(vol["secret"]["secretName"], "omega-gateway-keyring")
-        self.assertEqual(vol["secret"]["defaultMode"], 0o440)
+
+        volumes = {v["name"]: v for v in pod_spec["volumes"]}
+        self.assertEqual(volumes["omega-host-events"]["emptyDir"], {"medium": "Memory"})
         self.assertEqual(
-            vol["secret"]["items"],
-            [{"key": "custom-keyring.json", "path": "host-events-secrets.json"}],
+            volumes["omega-host-events-raw"]["secret"]["secretName"],
+            "omega-host-events",
+        )
+        self.assertEqual(
+            volumes["omega-host-events-raw"]["secret"]["defaultMode"], 0o440
         )
 
-        # Enabled with existingSecret only: OMEGA_GATEWAY_HOST_EVENTS_KEY_ID omitted
-        no_kid_docs = _load_docs(
-            _helm_template(
-                *base_args,
-                "--set",
-                "omega.gateway.hostEventsKeyring.existingSecret=omega-gateway-keyring",
-            ).stdout
+        # Init container copies raw secret into emptyDir with mode 0600 (no group/other bits).
+        prep = next(
+            c
+            for c in pod_spec["initContainers"]
+            if c["name"] == "prepare-host-events-keyring"
         )
-        no_kid_gw = next(
-            d
-            for d in no_kid_docs
-            if d["kind"] == "Deployment"
-            and d["metadata"]["name"] == "futureagi-omega-gateway"
-        )
-        no_kid_env = _env_map(no_kid_gw["spec"]["template"]["spec"]["containers"][0])
-        self.assertEqual(
-            no_kid_env["OMEGA_HOST_EVENTS_SECRETS_FILE"]["value"],
-            "/var/run/secrets/futureagi/omega-host-events-keyring/host-events-secrets.json",
-        )
-        self.assertNotIn("OMEGA_GATEWAY_HOST_EVENTS_KEY_ID", no_kid_env)
+        script = prep["command"][2]
+        self.assertIn("0o600", script)
+        if shutil.which("node"):
+            with tempfile.TemporaryDirectory() as tmp:
+                tmp_path = Path(tmp)
+                raw_file = tmp_path / "secret"
+                out_file = tmp_path / "keyring.json"
+                raw_file.write_text("s" * 40, encoding="utf-8")
+                adapted = script.replace(
+                    "/var/run/secrets/futureagi/omega-host-events-raw/secret",
+                    str(raw_file),
+                ).replace(
+                    "/var/run/secrets/futureagi/omega-host-events/keyring.json",
+                    str(out_file),
+                )
+                subprocess.run(
+                    ["node", "-e", adapted],
+                    check=True,
+                    env={"OMEGA_GATEWAY_HOST_EVENTS_KEY_ID": "fa-host-events-1"},
+                )
+                self.assertEqual(out_file.stat().st_mode & 0o777, 0o600)
+                parsed = json.loads(out_file.read_text(encoding="utf-8"))
+                self.assertEqual(
+                    parsed["schemaVersion"], "omega-host-events-secrets/v1"
+                )
+                self.assertEqual(
+                    parsed["keys"],
+                    [{"keyId": "fa-host-events-1", "secret": "s" * 40}],
+                )
 
-    def test_gateway_host_events_keyring_validation_rejects_invalid_config(
+    def test_omega_host_events_and_internal_token_validation_rejects_invalid_config(
         self,
     ) -> None:
         base_args = (
@@ -304,28 +293,28 @@ class TestHelmOmegaWiring(unittest.TestCase):
             "-f",
             str(CHART / "ci" / "omega.yaml"),
         )
-        missing_secret = _helm_template(
+        blank_token_key = _helm_template(
             *base_args,
             "--set",
-            "omega.gateway.hostEventsKeyring.keyId=gw-key-1",
+            "omega.internalToken.existingSecret=omega-ee-internal-secret",
+            "--set",
+            "omega.internalToken.secretKey=",
             check=False,
         )
-        self.assertNotEqual(missing_secret.returncode, 0)
+        self.assertNotEqual(blank_token_key.returncode, 0)
         self.assertIn(
-            "omega.gateway.hostEventsKeyring.keyId requires",
-            missing_secret.stderr,
+            "omega.internalToken.secretKey is required",
+            blank_token_key.stderr,
         )
 
         bad_kid = _helm_template(
             *base_args,
             "--set",
-            "omega.gateway.hostEventsKeyring.existingSecret=omega-gateway-keyring",
-            "--set",
-            "omega.gateway.hostEventsKeyring.keyId=bad key!",
+            "omega.hostEvents.keyId=bad key!",
             check=False,
         )
         self.assertNotEqual(bad_kid.returncode, 0)
-        self.assertIn("omega.gateway.hostEventsKeyring.keyId must be", bad_kid.stderr)
+        self.assertIn("omega.hostEvents.keyId must be", bad_kid.stderr)
 
     def test_omega_internal_token_existing_secret_renders_on_backend_and_workers(
         self,
@@ -368,7 +357,12 @@ class TestHelmOmegaWiring(unittest.TestCase):
 
 
 class TestHelmOmegaValuesSchema(unittest.TestCase):
-    def test_values_schema_accepts_omega_keyring_and_internal_token(self) -> None:
+    def test_values_schema_accepts_omega_host_events_and_internal_token(self) -> None:
+        try:
+            jsonschema = importlib.import_module("jsonschema")
+        except ImportError:
+            self.skipTest("jsonschema is not installed")
+
         schema = json.loads((CHART / "values.schema.json").read_text())
         values = yaml.safe_load((CHART / "values.yaml").read_text())
         jsonschema.Draft7Validator(schema).validate(values)
@@ -378,17 +372,21 @@ class TestHelmOmegaValuesSchema(unittest.TestCase):
             "existingSecret": "omega-ee-internal-secret",
             "secretKey": "token",
         }
-        configured["omega"]["gateway"]["hostEventsKeyring"] = {
-            "existingSecret": "omega-gateway-keyring",
-            "secretKey": "host-events-secrets.json",
-            "keyId": "gw-key-1",
-        }
+        configured["omega"]["hostEvents"]["existingSecret"] = "omega-host-events"
+        configured["omega"]["hostEvents"]["keyId"] = "gw-key-1"
         jsonschema.Draft7Validator(schema).validate(configured)
 
-        bad = copy.deepcopy(values)
-        bad["omega"]["gateway"]["hostEventsKeyring"]["unexpectedField"] = "nope"
+        bad_token = copy.deepcopy(values)
+        bad_token["omega"]["internalToken"]["unexpectedField"] = "nope"
         with self.assertRaises(jsonschema.ValidationError):
-            jsonschema.Draft7Validator(schema).validate(bad)
+            jsonschema.Draft7Validator(schema).validate(bad_token)
+
+        bad_dup_surface = copy.deepcopy(values)
+        bad_dup_surface["omega"]["gateway"]["hostEventsKeyring"] = {
+            "existingSecret": "omega-gateway-keyring",
+        }
+        with self.assertRaises(jsonschema.ValidationError):
+            jsonschema.Draft7Validator(schema).validate(bad_dup_surface)
 
 
 if __name__ == "__main__":
