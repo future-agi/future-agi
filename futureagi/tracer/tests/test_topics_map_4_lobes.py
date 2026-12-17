@@ -516,3 +516,132 @@ def test_names_and_unit_words_come_from_the_database(observe_project):
     TopicConfig.objects.create(project=observe_project, unit="traces")
 
     assert REAL_UNIT_MANY(observe_project) == "calls"
+
+
+# ─── The support story's failing part ────────────────────────────────────────
+def release_group():
+    """Refund status after a release: 85 of 100 dots on Prompt v2.4, 15 on
+    v2.3. 30 of the v2.4 dots said done while the tool said pending (27
+    bad); the other 55 v2.4 dots fail 5 times, v2.3 once."""
+    points = []
+    for i in range(30):
+        points.append(
+            pt(
+                f"done{i}",
+                "A",
+                outcome=BAD if i < 27 else OK,
+                attrs={"prompt_version": "v2.4"},
+                links={"short": TID},
+            )
+        )
+    for i in range(55):
+        points.append(
+            pt(
+                f"new{i}",
+                "A",
+                outcome=BAD if i < 5 else OK,
+                attrs={"prompt_version": "v2.4"},
+                links={"short": None},
+            )
+        )
+    for i in range(15):
+        points.append(
+            pt(
+                f"old{i}",
+                "A",
+                outcome=BAD if i < 1 else OK,
+                attrs={"prompt_version": "v2.3"},
+                links={"short": None},
+            )
+        )
+    return points
+
+
+def test_a_value_on_most_of_a_group_is_its_body_not_a_part(monkeypatch):
+    monkeypatch.setattr(
+        map_lobes, "_topic_names", lambda project, ids: {TID: LINK_NAME}
+    )
+    points = release_group()
+
+    found = map_lobes.lobes_for(None, "want", {"A": points})
+
+    # Prompt v2.4 is on 85% of the group: the failing part is the slice that
+    # said done while pending, and every one of its dots is drawn in it.
+    (lobe,) = found["A"]
+    assert lobe["name"] == LINK_NAME
+    assert lobe["rule"] == {"source": "link", "key": "short", "v": TID}
+    assert lobe["dots"] == 30
+    tagged = {p["id"] for p in points if p["lobe_id"] == "A:fail"}
+    assert tagged == {f"done{i}" for i in range(30)}
+    # Its fact is the attribute on all of its dots, against the whole map.
+    assert lobe["why"] == "Prompt v2.4 100% here vs 85% overall · 90% failed"
+    lead = next(r for r in lobe["top_attrs"] if r["key"] == "prompt_version")
+    assert lead["share"] == 1.0 and lead["overall"] == 0.85
+
+
+def test_parts_rank_by_how_much_more_they_fail():
+    # Tool a: 40 dots, 60% bad against 20% (3×, the bigger score). Tool b:
+    # 12 dots, all bad against 27% (3.7×). Tool c: 48 dots, none bad.
+    points = [
+        pt(f"a{i}", "A", outcome=BAD if i < 24 else OK, attrs={"tool_name": "a"})
+        for i in range(40)
+    ]
+    points += [
+        pt(f"b{i}", "A", outcome=BAD, attrs={"tool_name": "b"}) for i in range(12)
+    ]
+    points += [pt(f"c{i}", "A", attrs={"tool_name": "c"}) for i in range(48)]
+
+    found = map_lobes.lobes_for(None, "want", {"A": points})
+
+    assert [lobe["name"] for lobe in found["A"]] == ["Tool b part", "Tool a part"]
+    assert all(p["lobe_id"] == "A:fail" for p in points if p["id"].startswith("b"))
+    assert all(p["lobe_id"] == "A:fail2" for p in points if p["id"].startswith("a"))
+
+
+def test_a_part_inside_a_better_part_is_dropped():
+    # Tool refund: 30 dots, 27 bad. Its 12 email dots all fail, but every one
+    # is inside the refund part, so drawing it would show no dots of its own.
+    points = []
+    for i in range(30):
+        channel = "email" if i < 12 else "chat"
+        points.append(
+            pt(
+                f"r{i}",
+                "A",
+                outcome=BAD if i < 27 else OK,
+                attrs={"tool_name": "refund", "channel": channel},
+            )
+        )
+    for i in range(70):
+        points.append(
+            pt(
+                f"l{i}",
+                "A",
+                outcome=BAD if i < 7 else OK,
+                attrs={"tool_name": "lookup", "channel": "chat"},
+            )
+        )
+
+    found = map_lobes.lobes_for(None, "want", {"A": points})
+
+    assert [lobe["name"] for lobe in found["A"]] == ["Tool refund part"]
+
+
+def test_a_hand_over_is_not_a_failure_where_it_is_expected():
+    # 30 dots that all escalate against 70 that escalate 20 times.
+    points = [
+        pt(f"h{i}", "H", outcome="escalated", attrs={"tool_name": "chat"})
+        for i in range(30)
+    ]
+    points += [
+        pt(
+            f"o{i}",
+            "H",
+            outcome="escalated" if i < 20 else OK,
+            attrs={"tool_name": "lookup"},
+        )
+        for i in range(70)
+    ]
+
+    assert map_lobes.lobes_for(None, "want", {"H": copy.deepcopy(points)})
+    assert map_lobes.lobes_for(None, "want", {"H": points}, handoff={"H"}) == {}
