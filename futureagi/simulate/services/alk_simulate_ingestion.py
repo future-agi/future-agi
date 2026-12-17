@@ -149,6 +149,11 @@ _RESERVED_CALL_METADATA_KEYS = frozenset(
         "chat_session_id",
         "voice_cost_charged_attempt",
         "text_cost_charged_attempt",
+        # Server-owned template-row reconciliation markers used for batch slot
+        # deduplication and serializer leak guards.
+        "persona_attribution",
+        "template_row_id_replaced",
+        "template_row_data_replaced",
     }
 )
 
@@ -2237,12 +2242,24 @@ def _build_manifest_call_executions(
 
 
 def _call_execution_key(call_execution: CallExecution) -> tuple[str, ...]:
-    execution_key = (call_execution.call_metadata or {}).get("harness_execution_key")
+    call_metadata = (
+        call_execution.call_metadata
+        if isinstance(call_execution.call_metadata, dict)
+        else {}
+    )
+    execution_key = call_metadata.get("harness_execution_key")
     if execution_key:
         return ("harness", str(execution_key))
+    row_id = call_execution.row_id
+    if not row_id:
+        replaced_row_id = call_metadata.get("template_row_id_replaced")
+        if replaced_row_id is not None and not isinstance(
+            replaced_row_id, (bool, dict, list, tuple, set)
+        ):
+            row_id = str(replaced_row_id).strip() or None
     return (
         str(call_execution.scenario_id),
-        str(call_execution.row_id) if call_execution.row_id else "",
+        str(row_id) if row_id else "",
     )
 
 
@@ -2713,7 +2730,9 @@ def _reconcile_template_row_attribution(
         merged["row_data"] = replaced
         merged["persona_name"] = submitted_name or "Unknown persona"
         merged["persona_attribution"] = "mapped"
-        existing_row_id = getattr(call_execution, "row_id", None) or merged.get("row_id")
+        existing_row_id = getattr(call_execution, "row_id", None) or merged.get(
+            "row_id"
+        )
         if existing_row_id and "template_row_id_replaced" not in merged:
             merged["template_row_id_replaced"] = str(existing_row_id)
         merged.pop("row_id", None)
@@ -2737,7 +2756,9 @@ def _reconcile_template_row_attribution(
         merged["row_data"] = {"persona": "Unknown persona"}
         merged["persona_name"] = "Unknown persona"
         merged["persona_attribution"] = "unknown"
-        existing_row_id = getattr(call_execution, "row_id", None) or merged.get("row_id")
+        existing_row_id = getattr(call_execution, "row_id", None) or merged.get(
+            "row_id"
+        )
         if existing_row_id and "template_row_id_replaced" not in merged:
             merged["template_row_id_replaced"] = str(existing_row_id)
         merged.pop("row_id", None)
