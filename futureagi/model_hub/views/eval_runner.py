@@ -1,4 +1,3 @@
-import gc
 import json
 import re
 import uuid
@@ -2683,8 +2682,6 @@ class EvaluationRunner:
                 }
             else:
                 value = choice_result
-
-        gc.collect()
 
         return value
 
