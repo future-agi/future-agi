@@ -165,9 +165,14 @@ export default function PagedScenarioViews({
     groupBy === "batch" ||
     hasImportedProvenance;
   const batchedGroups = hasPerScenarioBatches
-    ? groupScenariosByBatch(
-        shownGroups.flatMap((section) => section.rows || []),
-      )
+    ? groupScenariosByBatch([
+        // Grouping by a list field (sub-goals, tags) repeats a row in each of its groups; a batch counts it once.
+        ...new Map(
+          shownGroups
+            .flatMap((section) => section.rows || [])
+            .map((row) => [row.id, row]),
+        ).values(),
+      ])
     : [];
 
   const versionLevelBatch =
@@ -198,7 +203,12 @@ export default function PagedScenarioViews({
   }, [page, bounded]);
   // This box is the ONE scroll container for the table — both axes — so the
   // sticky column/group headers pin to it.
-  const scrollSx = { flex: 1, minHeight: 0, overflow: "auto" };
+  const scrollSx = {
+    flex: 1,
+    minHeight: 0,
+    overflow: "auto",
+    containerType: "inline-size",
+  };
   // As wide as the table, so batch rows and their lines span every column.
   const batchStackSx = { p: 0, width: "max-content", minWidth: "100%" };
 

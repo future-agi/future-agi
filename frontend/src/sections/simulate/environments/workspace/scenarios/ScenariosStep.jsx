@@ -685,6 +685,14 @@ export default function ScenariosStep({
       (pageData.proofCounts.not_proved ?? 0)
     : 0;
   const hiddenCount = hiddenGroupIds.length;
+  // shortcut: a row in several hidden list-field groups (sub-goals, tags) is subtracted once per group; exact needs a server count.
+  const shownAfterHiding = Math.max(
+    0,
+    (pageData.total ?? 0) -
+      (pageData.pageGroups || [])
+        .filter((group) => hiddenGroupIds.includes(group.id))
+        .reduce((sum, group) => sum + (group.totalInGroup ?? 0), 0),
+  );
   const hasSearchOrFilters = query.length > 0 || filterCount > 0;
   const showingArchived = filters[STATE_FIELD]?.[0] === ARCHIVED_LABEL;
   const toggleArchived = () => {
@@ -1901,12 +1909,17 @@ export default function ScenariosStep({
               onToggleMustPassFilter={handleToggleMustPassFilter}
               onFilterNotProved={hasStates ? handleFilterNotProved : undefined}
               showValidateControls={Boolean(
-                versioningEnabled && !rowsLocked && env?.id && pageData.proofCounts,
+                versioningEnabled &&
+                  !rowsLocked &&
+                  env?.id &&
+                  pageData.proofCounts,
               )}
               reproveCount={reproveCount}
             />
             {!rowsLocked && env?.id && !versioningEnabled && (
-              <Typography sx={{ typography: "s3", color: "text.secondary", pb: 1 }}>
+              <Typography
+                sx={{ typography: "s3", color: "text.secondary", pb: 1 }}
+              >
                 Validating scenarios requires environment versioning.
               </Typography>
             )}
@@ -1966,7 +1979,7 @@ export default function ScenariosStep({
                 readout={
                   hasSearchOrFilters || hiddenCount > 0
                     ? {
-                        shown: pageData.total,
+                        shown: shownAfterHiding,
                         total: suiteTotal,
                         hiddenCount,
                         onShowAll: () => setHiddenGroupIds([]),

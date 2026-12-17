@@ -1,3 +1,4 @@
+import OverflowTooltip from "src/components/tooltip/OverflowTooltip";
 import PropTypes from "prop-types";
 import { TagChip } from "src/components/tag-picker";
 import ScenarioBatchRow from "./ScenarioBatchRow";
@@ -408,8 +409,7 @@ export default function ScenarioTable({
             />
           )}
           {shownSections.map((section) => {
-            const showBand =
-              Boolean(section.label) && section.label !== "Ungrouped";
+            const showBand = Boolean(section.label);
             const bandCount = section.totalInGroup ?? section.rows.length;
             return (
               <Fragment key={section.id}>
@@ -437,17 +437,23 @@ export default function ScenarioTable({
                           position: "sticky",
                           left: 12,
                           width: "max-content",
+                          // The scroll box's visible width, so the hide button never lands past its edge.
+                          maxWidth: "calc(100cqw - 24px)",
                         }}
                       >
-                        <Typography
-                          sx={{
-                            typography: "s3",
-                            fontWeight: "fontWeightMedium",
-                            color: "text.primary",
-                          }}
-                        >
-                          {section.label}
-                        </Typography>
+                        <OverflowTooltip title={section.label}>
+                          <Typography
+                            noWrap
+                            sx={{
+                              typography: "s3",
+                              fontWeight: "fontWeightMedium",
+                              color: "text.primary",
+                              minWidth: 0,
+                            }}
+                          >
+                            {section.label}
+                          </Typography>
+                        </OverflowTooltip>
                         <Typography
                           sx={{
                             typography: "s3",
