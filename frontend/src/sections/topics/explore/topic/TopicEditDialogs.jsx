@@ -29,8 +29,8 @@ import OutcomeBar from "../OutcomeBars";
 // keeps the dialog open (the page says why).
 
 const MAX_NAME = 255;
-export const MIN_PARTS = 2;
-export const MAX_PARTS = 6;
+const MIN_PARTS = 2;
+const MAX_PARTS = 6;
 const tabular = { fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" };
 
 // A submit that stays pending until the change answers, and closes on

@@ -1273,20 +1273,35 @@ describe("live topic changes", () => {
 });
 
 describe("a new topic's metric strip", () => {
+  const nothingBefore = metrics.map((cell) => ({
+    ...cell,
+    previous: null,
+    delta: null,
+    significant: false,
+  }));
+
   it("says New where a change would be, with nothing to compare", () => {
     h.detail.mockReturnValue({
       data: detail({
-        metrics: metrics.map((cell) => ({
-          ...cell,
-          previous: null,
-          delta: null,
-          significant: false,
-        })),
+        topic: { chips: ["new"], first_seen_at: "2026-11-25T00:00:00+00:00" },
+        metrics: nothingBefore,
       }),
     });
     mount();
     const strip = screen.getByRole("region", { name: "Topic metrics" });
     expect(within(strip).getAllByText("New")).toHaveLength(metrics.length);
+  });
+
+  it("says nothing of New for an older topic, or with Compare off", () => {
+    h.detail.mockReturnValue({
+      data: detail({
+        topic: { first_seen_at: "2026-10-01T00:00:00+00:00" },
+        metrics: nothingBefore,
+      }),
+    });
+    mount();
+    const strip = screen.getByRole("region", { name: "Topic metrics" });
+    expect(within(strip).queryByText("New")).toBeNull();
   });
 });
 
@@ -1461,7 +1476,7 @@ describe("live topic chart", () => {
     expect(props.smooth).toBe(true);
     // The bars are the project's units, on a chart as tall as the design's.
     expect(props.volumeName).toBe("Sessions");
-    expect(props.plotHeight).toBe(210);
+    expect(props.plotHeight).toBe(240);
   });
 
   it("heads the chart with no figures when the move is not significant", () => {

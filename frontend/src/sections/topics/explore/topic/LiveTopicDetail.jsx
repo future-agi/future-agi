@@ -119,11 +119,12 @@ function againstOf(compared, compare) {
 // ("↑ 6%"), so every chip carries its unit. Colour only when the server
 // calls the move significant; the colour says better or worse, not up or
 // down.
-function changeOf(cell, against) {
+function changeOf(cell, against, fresh = false) {
   if (!cell) return null;
   // Nothing to compare with: a topic new in this time range says so where
   // its change would be.
   if (
+    fresh &&
     !Number.isFinite(cell.delta) &&
     Number.isFinite(cell.value) &&
     cell.previous == null
@@ -1075,8 +1076,14 @@ function ScopedTopic({
     from: "topics",
     subject: { topic: true, name: topic.name, lens },
   };
+  // A topic first seen in this time range has nothing before it to compare.
+  const firstSeen = Date.parse(topic.first_seen_at);
+  const fresh =
+    compare !== "none" &&
+    ((topic.chips ?? []).includes("new") ||
+      (Number.isFinite(firstSeen) && firstSeen >= Date.parse(range.start)));
   const strip = (data.metrics ?? []).map((cell) => {
-    const change = changeOf(cell, against);
+    const change = changeOf(cell, against, fresh);
     const explained =
       explains && change?.moved && cell.why?.explanation_id
         ? paths.dashboard.insightsHub.why(projectId, cell.why.explanation_id)
@@ -1189,7 +1196,7 @@ function ScopedTopic({
             threshold={alertLine}
             endpoints={false}
             volumeName={units.charAt(0).toUpperCase() + units.slice(1)}
-            plotHeight={210}
+            plotHeight={240}
             fit
             smooth
           />
