@@ -101,6 +101,7 @@ def test_revoke_on_gateway_and_sync_keys_handle_tombstoned_vs_codeless_503():
                 "id": revoked_key.gateway_key_id,
                 "key_prefix": revoked_key.key_prefix,
                 "status": "active",
+                "source": "sync",
                 "metadata": {"org_id": str(org.id)},
             }
         ]

@@ -16,6 +16,7 @@ import time
 import uuid
 from collections.abc import Mapping
 from dataclasses import replace
+from decimal import Decimal
 from typing import TYPE_CHECKING, Any, NotRequired, TypedDict, cast
 
 from django.conf import settings
@@ -525,6 +526,66 @@ def _unstored_version_refusal(
     return _named_version_unbuildable(version, VERSION_UNCHECKED)
 
 
+def _unowned_named_version_refusal(
+    organization_id: Any, workspace: Workspace | None, payload: dict[str, Any]
+) -> Any:
+    """The refusal of a build naming a version of an agent that was never connected
+    on the Agents page and not made by environments: the bind never builds one, so
+    the creation refuses it before it is held, and the preflight reports it. A
+    version that can't be read as one of that agent's is refused as unreadable."""
+    from simulate.models import AgentVersion
+    from simulate.services.harness_agent_versions import (
+        VERSION_UNOWNED,
+        connected_agent,
+        environment_owned,
+    )
+    from simulate.services.harness_versioning.versions import versioning_enabled
+    from simulate.services.hosted_harness import HostedHarnessError
+    from simulate.services.voice_binding import workspace_scope_q
+
+    metadata = payload.get("metadata") or {}
+    if (
+        not versioning_enabled()
+        or not metadata.get("agent_version_id")
+        or metadata.get("adaptation")
+    ):
+        return None
+    try:
+        definition_id = uuid.UUID(str(metadata.get("agent_definition_id") or ""))
+    except ValueError:
+        return None
+    if (
+        not AgentDefinition.no_workspace_objects.filter(
+            workspace_scope_q(workspace, organization_id),
+            id=definition_id,
+            organization_id=organization_id,
+            deleted=False,
+        ).exists()
+        or connected_agent(definition_id)
+        or environment_owned(definition_id)
+    ):
+        return None
+    try:
+        version_id = uuid.UUID(str(metadata.get("agent_version_id")))
+    except ValueError:
+        return _named_version_unreadable(metadata)
+    if not AgentVersion.no_workspace_objects.filter(
+        id=version_id, agent_definition_id=definition_id, deleted=False
+    ).exists():
+        return _named_version_unreadable(metadata)
+    return HostedHarnessError(
+        "version_not_buildable",
+        "This agent version can't be built from here: its agent is not"
+        " connected on the Agents page. Connect the agent to make a version"
+        " that can be built",
+        status_code=409,
+        details={
+            "reason": VERSION_UNOWNED,
+            "agent_version_id": str(metadata.get("agent_version_id")),
+        },
+    )
+
+
 def _unstored_agent_refusal(
     organization_id: Any, workspace: Workspace | None, payload: dict[str, Any]
 ) -> Any:
@@ -536,6 +597,7 @@ def _unstored_agent_refusal(
     from simulate.services.harness_agent_versions import (
         VERSION_UNCHECKED,
         _connector_agent_type,
+        _production_version,
         environment_owned,
     )
     from simulate.services.harness_versioning.versions import versioning_enabled
@@ -574,7 +636,7 @@ def _unstored_agent_refusal(
         or environment_owned(definition.id)
     ):
         return None
-    version = definition.active_version or definition.latest_version
+    version = _production_version(definition.id)
     if (
         version is None
         or HarnessAgentVersionRuntime._base_manager.filter(
@@ -648,6 +710,18 @@ def _unchecked_version_refusal(
             "agent_version_id": str(metadata.get("agent_version_id") or ""),
         },
     )
+
+
+def _unbuilt_version_fix(refusal: Any) -> str:
+    """What the preflight tells the person to do about a version the creation
+    refuses."""
+    from simulate.services.harness_agent_versions import VERSION_UNOWNED
+
+    if refusal.code == "version_not_readable":
+        return "Pick the version again, or another version, then build again"
+    if (refusal.details or {}).get("reason") == VERSION_UNOWNED:
+        return "Connect the agent on the Agents page, then build a version of it"
+    return "Pick a version that has stored settings, then build again"
 
 
 def _named_version_unreadable(metadata: dict[str, Any]) -> Any:
@@ -2024,6 +2098,16 @@ def _connector_credential_readiness(
         if len(candidates) > 1:
             llm_options = candidates
             required_api_keys -= set(llm_options)
+    elif not remote:
+        # When at least one model provider key is unconditionally required
+        # elsewhere in the repo (e.g. OPENAI_API_KEY in voice/embedding helpers),
+        # other model-provider keys that appeared only via nullable alternatives
+        # (e.g. a multi-provider selector file) remain optional rather than required.
+        required_api_keys -= (
+            (safe_nullable_keys & MODEL_PROVIDER_API_KEYS)
+            - strict_model_keys
+            - safe_scan_required
+        )
     api_keys = (
         []
         if remote
@@ -2192,7 +2276,9 @@ def _analyze_source_archive(
     )
 
 
-def _preflight_source_connectors(organization, payload, workspace_id=None):
+def _preflight_source_connectors(
+    organization, payload, workspace_id=None, *, refuse_blocked: bool = False
+):
     """Scan the submitted source the same way authoring will, so preflight asks for the
     credential family the agent actually uses instead of every family."""
     # Remote/provider/website targets have no source tree to acquire. Provider metadata
@@ -2201,6 +2287,19 @@ def _preflight_source_connectors(organization, payload, workspace_id=None):
     if payload["source"]["kind"] in {"remote", "provider", "website"}:
         return [], [], 0, [], [], []
     archive = _acquire_preflight_source_archive(organization, payload, workspace_id)
+    if refuse_blocked and _source_inspection_enabled():
+        from simulate.services.harness_source_inspection import (
+            blocker_error,
+            inspect_source,
+        )
+
+        blocker = inspect_source(
+            archive,
+            subfolder=payload["source"].get("subfolder"),
+            entry=_picked_entry_text(payload),
+        ).first_blocker
+        if blocker is not None:
+            raise blocker_error(blocker)
     return _analyze_source_archive(archive, payload)
 
 
@@ -2303,12 +2402,15 @@ def _validate_required_credential_files(
     *,
     values: Mapping[str, Any] | None = None,
     stored_secrets: Mapping[str, Any] | Callable[[], Mapping[str, Any]] | None = None,
+    refuse_blocked: bool = False,
 ):
     """Refuse a launch whose source explicitly requires an absent credential file:
     one neither its refs nor ``available_names`` (a connected version's) hold."""
     from simulate.services.hosted_harness import HostedHarnessError
 
-    analysis = _preflight_source_connectors(organization, payload, workspace_id)
+    analysis = _preflight_source_connectors(
+        organization, payload, workspace_id, refuse_blocked=refuse_blocked
+    )
     (
         _,
         file_aliases,
@@ -2535,6 +2637,13 @@ _SOURCE_FIX_HINTS = {
     ),
 }
 
+_GITHUB_SOURCE_FIX_HINTS = {
+    "source_archive_too_large": (
+        "Upload only the agent's folder as an archive instead of connecting"
+        " the full repository"
+    ),
+}
+
 
 def _check(
     check_id,
@@ -2666,13 +2775,18 @@ def _preflight_checks(
             )
         )
     elif source_error is not None:
+        fix = (
+            _GITHUB_SOURCE_FIX_HINTS.get(source_error.code)
+            if source_kind == "github"
+            else None
+        ) or _SOURCE_FIX_HINTS.get(source_error.code, source_error.message)
         checks.append(
             _check(
                 "source",
                 "Source reachable",
                 "failed",
                 source_error.message,
-                fix=_SOURCE_FIX_HINTS.get(source_error.code, source_error.message),
+                fix=fix,
             )
         )
     else:
@@ -3482,6 +3596,7 @@ def _rerun_credentials_agent(
         changed_set_runnable,
         own_credential_set,
         preflight_agent_version,
+        preflight_failure_attribution,
         public_preflight_report,
     )
     from simulate.services.harness_versioning.versions import pins_runs
@@ -3536,6 +3651,7 @@ def _rerun_credentials_agent(
             "The changed credentials didn't pass their check, so nothing was rerun",
             status_code=422,
             details={
+                "attribution": preflight_failure_attribution(result.report),
                 "agent_version_id": str(version.id),
                 "preflight_report": public_preflight_report(result.report),
             },
@@ -3894,7 +4010,10 @@ class HostedHarnessProvider:
         """Start adapting an agent to a release suite (contract §7.5): a hosted job like any
         other, whose payload carries `metadata.adaptation`."""
         from simulate.services.harness_agent_versions import _require_ready
-        from simulate.services.harness_fit import resolved_pairing
+        from simulate.services.harness_fit import (
+            is_chat_endpoint_agent,
+            resolved_pairing,
+        )
         from simulate.services.harness_releases import (
             _run_measurable,
             adaptation_payload,
@@ -3992,6 +4111,9 @@ class HostedHarnessProvider:
                 agent_version,
                 agent=agent,
                 credential_values=data.get("credential_values"),
+                # A self-hosted chat endpoint has no tools of its own; the world's
+                # tools stay unpaired and it is reached through its URL.
+                allow_empty_tools=is_chat_endpoint_agent(agent_version),
             )
             secret_values = resolved_secrets.secret_values
             payload = adaptation_payload(
@@ -4849,10 +4971,16 @@ class HostedHarnessProvider:
                     organization.id, workspace, payload.get("metadata") or {}
                 )
             return Response(refusal.as_dict(), status=refusal.status_code)
+        # As the build preflight refuses it: a version, or an agent named with no
+        # version, that has nothing stored to build from.
         unstored = (
             None
             if connected_build or replay is not None
-            else _unstored_version_refusal(organization.id, workspace, payload)
+            else (
+                _unstored_version_refusal(organization.id, workspace, payload)
+                or _unowned_named_version_refusal(organization.id, workspace, payload)
+                or _unstored_agent_refusal(organization.id, workspace, payload)
+            )
         )
         if unstored is not None:
             return Response(unstored.as_dict(), status=unstored.status_code)
@@ -4996,6 +5124,7 @@ class HostedHarnessProvider:
                 stored_secrets=_stored_secrets_for(
                     connected_runtime if connected_build else None
                 ),
+                refuse_blocked=replayed is None,
             )
         except HostedHarnessError as exc:
             return Response(exc.as_dict(), status=exc.status_code)
@@ -5386,6 +5515,7 @@ class HostedHarnessProvider:
         unstored = (
             (
                 _unstored_version_refusal(org_id, workspace, payload)
+                or _unowned_named_version_refusal(org_id, workspace, payload)
                 or _unstored_agent_refusal(org_id, workspace, payload)
             )
             if connected_runtime is None and named is None
@@ -5481,7 +5611,7 @@ class HostedHarnessProvider:
                     "Agent version is checked",
                     "failed",
                     unstored.message,
-                    fix="Pick a version that has stored settings, then build again",
+                    fix=_unbuilt_version_fix(unstored),
                     reason_code=unstored.code,
                 )
             )
@@ -6276,7 +6406,7 @@ class HostedHarnessProvider:
         )
         from simulate.services.harness_usage import is_cloud_billing_active
 
-        inherited_max_credits: int | None = (
+        inherited_max_credits: Decimal | int | None = (
             job.max_credits
             if job.environment_id is not None
             and job.max_credits is not None

@@ -1400,7 +1400,7 @@ class TestUnscrubbedBatchRetry:
 
     RAW = "Email: a@b.com"
 
-    def _run(self, *, attempt=0, store=None, enqueue=None):
+    def _run(self, *, attempt=0, store=None, enqueue=None, extra_kwargs=None):
         from tracer.utils import trace_ingestion
         from tracer.utils.pii_scrubber import PIIScrubError
 
@@ -1441,7 +1441,13 @@ class TestUnscrubbedBatchRetry:
             # The task body without its Temporal wrapper, whose connection cleanup
             # touches the database when an earlier test left a connection open.
             task._original_func(
-                "payload:in", "org", "user", "ws", "protobuf", pii_scrub_attempt=attempt
+                "payload:in",
+                "org",
+                "user",
+                "ws",
+                "protobuf",
+                pii_scrub_attempt=attempt,
+                **(extra_kwargs or {}),
             )
 
         converted.assert_not_called()
@@ -1472,6 +1478,19 @@ class TestUnscrubbedBatchRetry:
         stored.assert_not_called()
         enqueued.assert_not_called()
         assert log.warning.call_args.args == ("pii_scrub_batch_dropped",)
+
+    def test_unknown_retry_kwargs_are_ignored_for_rolling_deploy_compatibility(self):
+        stored, enqueued, log = self._run(
+            attempt=0, extra_kwargs={"future_retry_flag": True}
+        )
+
+        stored.assert_called_once_with(self.RAW.encode())
+        enqueued.assert_called_once()
+        assert log.warning.call_args.args == ("pii_scrub_batch_retried",)
+        log.debug.assert_any_call(
+            "trace_ingestion_ignored_unknown_kwargs",
+            keys=["future_retry_flag"],
+        )
 
     @pytest.mark.parametrize(
         "failure",

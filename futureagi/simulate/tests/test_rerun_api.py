@@ -1316,12 +1316,12 @@ class TestTestExecutionRerunView:
 
         snapshot_of = run_test_view.call_snapshot
 
-        def snapshot_then_written(call):
+        def snapshot_then_written(call, **kwargs):
             # A worker read lands on the row after the rerun loaded it.
             CallExecution.objects.filter(id=call.id).update(
                 call_metadata={**(call.call_metadata or {}), "written_meanwhile": True}
             )
-            return snapshot_of(call)
+            return snapshot_of(call, **kwargs)
 
         with patch.object(run_test_view, "call_snapshot", snapshot_then_written):
             response = auth_client.post(

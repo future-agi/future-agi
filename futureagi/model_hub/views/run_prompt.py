@@ -19,6 +19,7 @@ from django.http import Http404
 from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import viewsets
+from rest_framework.decorators import action
 from rest_framework.generics import CreateAPIView
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -44,7 +45,11 @@ from agentic_eval.core_evals.run_prompt.litellm_response import RunPrompt
 from agentic_eval.core_evals.run_prompt.other_services.manager import (
     get_model_parameters,
 )
-from model_hub.models.api_key import ApiKey, mask_key
+from model_hub.models.api_key import (
+    DISCOVERY_CONFIG_KEYS,
+    ApiKey,
+    mask_key,
+)
 from model_hub.models.choices import (
     CellStatus,
     LiteLlmModelProvider,
@@ -383,7 +388,10 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
         if credential_error:
             raise _DisallowedProviderKeyFields(credential_error)
 
-        payload["config_json"] = config_json
+        # The model-discovery keys are written by the server only.
+        payload["config_json"] = {
+            k: v for k, v in config_json.items() if k not in DISCOVERY_CONFIG_KEYS
+        }
         payload["key"] = None
         return payload
 
@@ -538,6 +546,11 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
                         pk=scope["organization"].pk
                     )
                     api_key = ApiKey.no_workspace_objects.filter(**lookup).first()
+                    previous = (
+                        api_key.discovered_models
+                        if api_key is not None
+                        else ([], False)
+                    )
                     if api_key is None:
                         api_key = ApiKey(**lookup)
                     else:
@@ -555,6 +568,7 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
             except Exception:
                 return self._gm.bad_request(get_error_message("UNABLE_TO_ADD_API_KEY"))
 
+            self._refresh_model_discovery(api_key, previous)
             return self._gm.success_response(
                 {
                     "id": str(api_key.id),
@@ -585,11 +599,67 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
         # here nor by the save signals that fill an empty workspace.
         if serializer.instance.workspace_id is None:
             serializer.instance.disable_auto_workspace_assignment = True
+        previous = serializer.instance.discovered_models
+        new_provider = serializer.validated_data.get("provider")
+        if new_provider and new_provider != serializer.instance.provider:
+            # The old provider's catalog does not describe the new one.
+            previous = ([], False)
+            instance = serializer.instance
+            instance.config_json = instance.actual_json or None
         if replaces_saved_key(self.request.data):
             # A replaced key starts healthy; a metadata-only edit keeps state.
             serializer.save(**cleared_auth_state())
         else:
             serializer.save()
+        self._refresh_model_discovery(serializer.instance, previous)
+
+    @staticmethod
+    def _refresh_model_discovery(api_key, previous):
+        """List the provider's models with the saved key and store them on it.
+        A save rewrites config_json, so when the listing fails or
+        does not apply, the listing stored before the save is put back: a
+        failed discovery never clears a stored list."""
+        from model_hub.services.gateway_provider_keys import (
+            refresh_native_key_discovery,
+        )
+
+        if refresh_native_key_discovery(api_key):
+            return True
+        previous_models, previous_authoritative = previous
+        if previous_models and not api_key.discovered_models[0]:
+            try:
+                api_key.record_discovered_models(
+                    previous_models, authoritative=previous_authoritative
+                )
+            except Exception as exc:  # noqa: BLE001 - never fail the save
+                logger.warning(
+                    "native_key_model_discovery_not_restored",
+                    error_type=type(exc).__name__,
+                )
+        return False
+
+    @swagger_auto_schema(
+        responses={200: ApiKeySuccessResponseSerializer, **MODEL_HUB_ERROR_RESPONSES}
+    )
+    @action(detail=True, methods=["post"], url_path="refresh-models")
+    def refresh_models(self, request, *args, **kwargs):
+        """Refresh the models this saved native key can use from the
+        provider's model listing. Answers whether a listing was stored."""
+        instance = self.get_object()
+        refused = self._org_key_refusal(request, instance)
+        if refused is not None:
+            return refused
+        refreshed = self._refresh_model_discovery(instance, instance.discovered_models)
+        models, authoritative = instance.discovered_models
+        return self._gm.success_response(
+            {
+                "id": str(instance.id),
+                "provider": instance.provider,
+                "refreshed": refreshed,
+                "models_count": len(models),
+                "models_catalog_authoritative": authoritative,
+            }
+        )
 
     def _update_provider_key(self, request, *, partial):
         instance = self.get_object()
@@ -1577,6 +1647,40 @@ class LitellmAPIView(CreateAPIView):
         return self._gm.success_response("success")
 
 
+def _persist_run_prompt_api_call_status(api_call_log_row, status):
+    """Retry terminal status writes, then bypass model save hooks as a fallback."""
+    api_call_pk = getattr(api_call_log_row, "pk", None)
+    if api_call_pk is None:
+        api_call_pk = getattr(api_call_log_row, "id", None)
+    api_call_log_row.status = status
+    for attempt in range(2):
+        try:
+            api_call_log_row.save(update_fields=["status"])
+            return
+        except Exception:
+            logger.warning(
+                "RunPrompts_api_call_status_save_failed",
+                api_call_id=str(api_call_pk),
+                status=status,
+                attempt=attempt + 1,
+                exc_info=True,
+            )
+
+    try:
+        updated = (
+            type(api_call_log_row).objects.filter(pk=api_call_pk).update(status=status)
+        )
+        if updated != 1:
+            raise RuntimeError("API call row was not updated")
+    except Exception as error:
+        logger.exception(
+            "RunPrompts_api_call_terminal_status_failed",
+            api_call_id=str(api_call_pk),
+            status=status,
+        )
+        raise RuntimeError("Unable to persist run-prompt API call status") from error
+
+
 class RunPrompts:
     def __init__(self, run_prompt_id):
         self.run_prompt_id = run_prompt_id
@@ -1766,6 +1870,10 @@ class RunPrompts:
             raise
 
     def process_row(self, row, column, edit_mode=False):
+        api_call_log_row = None
+        api_call_started = False
+        api_call_succeeded = False
+        usage_declined = False
         row_id = str(row.id)
         logger.info(
             "RunPrompts_process_row_started",
@@ -1780,8 +1888,6 @@ class RunPrompts:
                 self.is_editing = True
             status = CellStatus.PASS.value
             is_llm_error = False
-            usage_declined = False
-            # api_call_log_row = None
             try:
                 logger.info(
                     "RunPrompts_process_row_validating_api_call",
@@ -1841,41 +1947,7 @@ class RunPrompts:
                             error_message=error_message,
                         )
                         raise ValueError(error_message)
-                    elif (
-                        api_call_log_row.status == APICallStatusChoices.PROCESSING.value
-                    ):
-                        api_call_log_row.status = APICallStatusChoices.SUCCESS.value
-                        api_call_log_row.save()
-                        logger.info(
-                            "RunPrompts_process_row_api_call_status_set_success",
-                            run_prompt_id=str(self.run_prompt_id),
-                            row_id=row_id,
-                        )
-
-                # Dual-write: emit usage event for new billing system
-                try:
-                    try:
-                        from ee.usage.schemas.events import UsageEvent
-                    except ImportError:
-                        UsageEvent = None
-                    try:
-                        from ee.usage.services.emitter import emit
-                    except ImportError:
-                        emit = None
-
-                    if emit is not None and UsageEvent is not None:
-                        emit(
-                            UsageEvent(
-                                org_id=str(self.run_prompt_model.organization.id),
-                                event_type=APICallTypeChoices.DATASET_RUN_PROMPT.value,
-                                properties={
-                                    "source": "dataset_run_prompt",
-                                    "source_id": str(self.run_prompt_id),
-                                },
-                            )
-                        )
-                except Exception:
-                    pass  # Metering failure must not break the action
+                    api_call_started = True
 
                 logger.info(
                     "RunPrompts_process_row_populating_placeholders",
@@ -1979,26 +2051,6 @@ class RunPrompts:
                 response = str(e)
                 value_info = {"reason": error_message}
                 status = CellStatus.ERROR.value
-
-            # if status == CellStatus.ERROR.value:
-            #     try:
-            #         if api_call_log_row:
-            #             api_call_log_row.status = APICallStatusChoices.ERROR.value
-            #             api_call_log_row.save()
-            #         refund_config = {"evaluation_id": str(self.user_eval_metric_id)}
-            #         refund_cost_for_api_call(api_call_log_row, config=refund_config)
-            #     except Exception as e:
-            #         print(f"Error refunding cost for api call: {str(e)}")
-            # else:
-            #     try:
-            #         if api_call_log_row:
-            #             api_call_log_row.status = APICallStatusChoices.SUCCESS.value
-            #             api_call_log_row.save()
-            #             print(
-            #                 f"Updated api call status to processed: {api_call_log_row.id}"
-            #             )
-            #     except Exception as e:
-            #         print(f"Error updating api call status to processed: {str(e)}")
 
             if self.is_editing:
                 logger.info(
@@ -2142,14 +2194,22 @@ class RunPrompts:
                     run_prompt_id=str(self.run_prompt_id),
                     status=status,
                 )
+            if (
+                api_call_started
+                and api_call_log_row is not None
+                and status == CellStatus.PASS.value
+            ):
+                _persist_run_prompt_api_call_status(
+                    api_call_log_row, APICallStatusChoices.SUCCESS.value
+                )
+                api_call_succeeded = True
+
             logger.info(
                 "RunPrompts_process_row_completed",
                 run_prompt_id=str(self.run_prompt_id),
                 row_id=row_id,
                 status=status,
             )
-            # True tells the caller the usage limiter declined this row.
-            return usage_declined
         except Exception as e:
             logger.exception(
                 "RunPrompts_process_row_fatal_error",
@@ -2159,12 +2219,63 @@ class RunPrompts:
             )
             raise
         finally:
-            logger.info(
-                "RunPrompts_process_row_cleanup",
-                run_prompt_id=str(self.run_prompt_id),
-                row_id=row_id,
+            try:
+                if (
+                    api_call_started
+                    and not api_call_succeeded
+                    and api_call_log_row is not None
+                ):
+                    _persist_run_prompt_api_call_status(
+                        api_call_log_row, APICallStatusChoices.ERROR.value
+                    )
+            finally:
+                logger.info(
+                    "RunPrompts_process_row_cleanup",
+                    run_prompt_id=str(self.run_prompt_id),
+                    row_id=row_id,
+                )
+                close_old_connections()
+
+        if api_call_succeeded and api_call_log_row is not None:
+            event_key = (
+                getattr(api_call_log_row, "log_id", None)
+                or getattr(api_call_log_row, "pk", None)
+                or getattr(api_call_log_row, "id", None)
             )
-            close_old_connections()
+            usage_event_id = str(event_key or uuid.uuid4())
+
+            def emit_usage():
+                try:
+                    try:
+                        from ee.usage.schemas.events import UsageEvent
+                        from ee.usage.services.emitter import emit
+                    except ImportError:
+                        return
+
+                    emit(
+                        UsageEvent(
+                            event_id=usage_event_id,
+                            org_id=str(self.run_prompt_model.organization.id),
+                            event_type=APICallTypeChoices.DATASET_RUN_PROMPT.value,
+                            properties={
+                                "source": "dataset_run_prompt",
+                                "source_id": str(self.run_prompt_id),
+                            },
+                        )
+                    )
+                except Exception:
+                    # A metering outage must not roll back or rerun a saved result.
+                    logger.exception(
+                        "RunPrompts_process_row_usage_event_failed",
+                        run_prompt_id=str(self.run_prompt_id),
+                        row_id=row_id,
+                    )
+
+            # Also honor any enclosing transaction: rolled-back cells are not usage.
+            transaction.on_commit(emit_usage)
+
+        # True tells the caller the usage limiter declined this row.
+        return usage_declined
 
     def empty_column(self, column):
         cells = Cell.objects.filter(
@@ -3056,6 +3167,13 @@ class LiteLLMModelListView(APIView):
                         ),
                         None,
                     )
+                    if matched_model is None:
+                        matched_model = model_manager.find_hidden_model(canonical_name)
+            if matched_model is None:
+                # A saved prompt, experiment or eval naming an id hidden from
+                # new choices (retired, or no longer listed by the provider)
+                # still opens with its model shown.
+                matched_model = model_manager.find_hidden_model(model_name)
             available_models = [matched_model]
         else:
             # Search functionality - only fetch all models if needed

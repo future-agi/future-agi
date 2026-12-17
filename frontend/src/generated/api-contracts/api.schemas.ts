@@ -9370,6 +9370,26 @@ export interface ApiKeySuccessResponseApi {
   result: ApiKeyResponseApi;
 }
 
+export type ApiKeyApiConfigJson = { [key: string]: unknown };
+
+export interface ApiKeyApi {
+  readonly id?: string;
+  /**
+   * @minLength 1
+   * @maxLength 50
+   */
+  provider: string;
+  /** @maxLength 2500 */
+  key?: string;
+  readonly organization?: string;
+  readonly masked_actual_key?: string;
+  config_json?: ApiKeyApiConfigJson;
+  readonly auth_failed_at?: string;
+  /** @minLength 1 */
+  readonly auth_error_class?: string;
+  readonly source?: string;
+}
+
 export type ModelParameterSliderApiDefault = { [key: string]: unknown };
 
 export interface ModelParameterSliderApi {
@@ -26028,7 +26048,7 @@ export interface AgentEpochConstraintsApi {
   model: AgentEpochModelConstraintApi;
   /**
    * @minimum 1
-   * @maximum 50000
+   * @maximum 500
    */
   budget_credits: number;
   /**
@@ -26497,7 +26517,7 @@ export interface AgentEpochConstraintsPatchApi {
   model?: AgentEpochModelConstraintPatchApi;
   /**
    * @minimum 1
-   * @maximum 50000
+   * @maximum 500
    */
   budget_credits?: number;
   /**
@@ -29411,7 +29431,7 @@ export interface AgentFixIssueRunApi {
   locked_paths?: string[];
   /**
    * @minimum 1
-   * @maximum 50000
+   * @maximum 500
    */
   budget_credits: number;
   /**
@@ -29791,7 +29811,7 @@ export interface AgentFixLaunchApi {
   locked_paths?: string[];
   /**
    * @minimum 1
-   * @maximum 50000
+   * @maximum 500
    */
   budget_credits: number;
   /**
@@ -29843,9 +29863,9 @@ export interface AgentFixCodingAgentChangesApi {
   base_commit?: string;
   locked_paths?: string[];
   /**
-   * The attempt's limit in credits. Left out, the attempt's hold × 1.25, capped at 50,000 credits. Its hold is the most its check runs can hold at once.
+   * The attempt's limit in credits. Left out, the attempt's hold × 1.25, capped at 500 credits. Its hold is the most its check runs can hold at once.
    * @minimum 1
-   * @maximum 50000
+   * @maximum 500
    */
   budget_credits?: number;
   /** Each file the change adds or changes, with its full new text. Send the exact files you tested. A binary file needs `fagi epoch submit`. */
@@ -31460,6 +31480,7 @@ export const HarnessPublicFailureApiActionsItem = {
   answer: "answer",
   edit_source: "edit_source",
   contact_support: "contact_support",
+  continue: "continue",
 } as const;
 
 export interface HarnessPublicFailureApi {
@@ -39437,7 +39458,7 @@ export interface EvidenceImportRunEpochApi {
   locked_paths?: string[];
   /**
    * @minimum 1
-   * @maximum 50000
+   * @maximum 500
    */
   budget_credits: number;
   /**
@@ -44002,6 +44023,8 @@ export type HarnessUsageRecordApiAction =
 export const HarnessUsageRecordApiAction = {
   text_call: "text_call",
   voice_call: "voice_call",
+  rl_environment_model_usd: "rl_environment_model_usd",
+  rl_environment_model_micros: "rl_environment_model_micros",
 } as const;
 
 export type HarnessUsageRecordApiFunding =
@@ -44050,6 +44073,8 @@ export interface HarnessUsageRecordApi {
   funding: HarnessUsageRecordApiFunding;
   outcome?: HarnessUsageRecordApiOutcome;
   failure_domain?: HarnessUsageRecordApiFailureDomain;
+  /** @minimum 0 */
+  provider_cost_usd?: number;
 }
 
 export interface HarnessUsageRequestApi {
@@ -45117,23 +45142,43 @@ export interface PersonaFieldOptionsApi {
   readonly regional_mix_choices?: string;
 }
 
-export type RlAccessResponseApiSurface = { [key: string]: string };
+export type RlAccessResponseApiSurface = { [key: string]: string } | null;
 
 export interface RlAccessLockApi {
-  label?: string;
+  id: string;
+  label?: string | null;
+  locked_at: string;
+  stale: boolean;
+  changed_at: string | null;
   train_tasks: number;
   test_tasks: number;
   servable_train_tasks: number;
   unserved_count: number;
   served_to_trainers: boolean;
-  /** @minLength 1 */
-  env_name?: string;
-  /** @minLength 1 */
-  model_env_name?: string;
+  env_name?: string | null;
+  model_env_name?: string | null;
   /** @minLength 1 */
   base_url: string;
+  reward_version?: string | null;
+}
+
+export type RlAccessTrainerKeyApiScope =
+  (typeof RlAccessTrainerKeyApiScope)[keyof typeof RlAccessTrainerKeyApiScope];
+
+export const RlAccessTrainerKeyApiScope = {
+  environment: "environment",
+  workspace: "workspace",
+} as const;
+
+export interface RlAccessTrainerKeyApi {
+  id: string;
   /** @minLength 1 */
-  reward_version?: string;
+  name: string;
+  /** @minLength 1 */
+  api_key: string;
+  scope: RlAccessTrainerKeyApiScope;
+  created_at: string;
+  expires_at: string | null;
 }
 
 export type RlAccessSessionApiRelease = { [key: string]: unknown } | null;
@@ -45165,8 +45210,12 @@ export interface RlAccessSessionApi {
 export interface RlAccessResponseApi {
   environment_id: string;
   locked: boolean;
-  lock: RlAccessLockApi;
+  lock: RlAccessLockApi | null;
   surface?: RlAccessResponseApiSurface;
+  trainer_key: RlAccessTrainerKeyApi | null;
+  /** Whether trainer sessions can run (voice, CUA, unlocked, and built-lock bundle refusals). Hosted runs are not gated by this. */
+  rl_available: boolean;
+  reason: string | null;
   sessions: RlAccessSessionApi[];
 }
 
@@ -45310,8 +45359,7 @@ export const RlUiCompareTrainingApiVerdict = {
  * The training change and its own call, whichever basis the headline takes.
  */
 export interface RlUiCompareTrainingApi {
-  /** Last run's training pass rate minus the first's; null when either has none scored. */
-  delta: number;
+  delta: number | null;
   /** A change of 10 points or more with 3 or more scored on each side is a call. */
   verdict: RlUiCompareTrainingApiVerdict;
 }
@@ -45321,7 +45369,7 @@ export interface RlUiCompareHeadlineApi {
   basis: string;
   /** @minLength 1 */
   baseline: string;
-  delta: number;
+  delta: number | null;
   /**
    * The call on ``delta``: "no_held_out" when the basis is training.
    * @minLength 1
@@ -45481,22 +45529,20 @@ export interface RlUiRunRowApi {
   name: string;
   /** @minLength 1 */
   state: string;
-  lock: RlUiLockRefApi;
+  lock: RlUiLockRefApi | null;
   rounds: number;
-  /** @minLength 1 */
-  last_checkpoint: string;
+  last_checkpoint: string | null;
   attempts: number;
   scored: number;
   passed: number;
   not_scored: number;
-  training_pass_rate: number;
+  training_pass_rate: number | null;
   trend: number[];
-  /** @minLength 1 */
-  credits: string;
+  credits: string | null;
   credits_partial: boolean;
-  held_out: RlUiHeldOutSummaryApi;
+  held_out: RlUiHeldOutSummaryApi | null;
   started_at: string;
-  ended_at: string;
+  ended_at: string | null;
 }
 
 export interface RlUiRunListApi {
@@ -45553,7 +45599,7 @@ export interface RlUiRunDetailApi {
   name: string;
   /** @minLength 1 */
   state: string;
-  lock: RlUiLockRefApi;
+  lock: RlUiLockRefApi | null;
   tiles: RlUiRunTilesApi;
   by_round: RlUiByRoundApi[];
   held_out: RlUiRunHeldOutItemApi[];
@@ -45658,7 +45704,7 @@ export interface RlUiHeldOutSupportApi {
 
 export interface RlUiSupportApi {
   locked: boolean;
-  lock: RlUiSupportLockApi;
+  lock: RlUiSupportLockApi | null;
   outside_agent: RlUiOutsideAgentSupportApi;
   hosted_agent: RlUiHostedAgentSupportApi;
   held_out: RlUiHeldOutSupportApi;
@@ -45668,8 +45714,8 @@ export interface RlUiWorkspaceRunRowApi {
   environment_id: string;
   /** @minLength 1 */
   environment_name: string;
-  active_lock: RlUiLockRefApi;
-  run: RlUiRunRowApi;
+  active_lock: RlUiLockRefApi | null;
+  run: RlUiRunRowApi | null;
 }
 
 export interface RlUiWorkspaceRunListApi {
@@ -65593,7 +65639,7 @@ export interface AutoReloadUpdateResponseApi {
   message: string;
 }
 
-export interface UpdateOrganizationBillingRequestApi {
+export interface UpdateBillingDetailsV2RequestApi {
   name?: string;
   email?: string;
   company?: string;
@@ -65604,6 +65650,8 @@ export interface UpdateOrganizationBillingRequestApi {
   country?: string;
   postal_code?: string;
   tax_id?: string;
+  hard_cap_usd?: string;
+  alert_thresholds?: number[];
 }
 
 export interface UpdateBillingDetailsResultApi {
@@ -65623,17 +65671,48 @@ export interface UsageSummaryResponseApi {
   result: UsageSummaryResponseApiResult;
 }
 
-export type AddonRequestApiPlan =
-  (typeof AddonRequestApiPlan)[keyof typeof AddonRequestApiPlan];
+export type AddonV2RequestApiPlan =
+  (typeof AddonV2RequestApiPlan)[keyof typeof AddonV2RequestApiPlan];
 
-export const AddonRequestApiPlan = {
+export const AddonV2RequestApiPlan = {
   boost: "boost",
   scale: "scale",
   enterprise: "enterprise",
+  security_pack: "security_pack",
 } as const;
 
-export interface AddonRequestApi {
-  plan?: AddonRequestApiPlan;
+export interface AddonV2RequestApi {
+  plan?: AddonV2RequestApiPlan;
+  /**
+   * @minLength 1
+   * @maxLength 64
+   */
+  addon?: string;
+  /**
+   * @minimum 1
+   * @maximum 100
+   */
+  quantity?: number;
+  /**
+   * @minimum 0
+   * @maximum 100
+   */
+  target?: number;
+  /**
+   * @minimum 0
+   * @maximum 100
+   */
+  target_quantity?: number;
+  /**
+   * @minimum 0
+   * @maximum 100
+   */
+  expected_current?: number;
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  idempotency_key?: string;
 }
 
 export interface AddonPostResultApi {
@@ -65646,6 +65725,23 @@ export interface AddonPostResultApi {
 export interface AddonPostResponseApi {
   status: boolean;
   result: AddonPostResultApi;
+}
+
+export interface AutoReloadSettingsV2RequestApi {
+  enabled: boolean;
+  threshold_usd?: string;
+  amount_usd?: string;
+  low_balance_threshold_usd?: string;
+  /** @maxLength 64 */
+  consent_version?: string;
+  /** @maxLength 128 */
+  payment_method_id?: string;
+  /**
+   * @minimum 1
+   * @maximum 20
+   */
+  daily_count_cap?: number;
+  daily_amount_cap_usd?: string;
 }
 
 export type UsageInvoiceLineItemApiTierBreakdown = { [key: string]: unknown };
@@ -65800,6 +65896,33 @@ export interface UsageBudgetDeleteResponseApi {
   result: UsageBudgetDeleteResultApi;
 }
 
+export interface CheckLimitV2RequestApi {
+  /**
+   * @minLength 1
+   * @maxLength 64
+   */
+  resource?: string;
+  current?: string;
+  increment?: string;
+  /**
+   * @minLength 1
+   * @maxLength 64
+   */
+  feature?: string;
+  /**
+   * @minLength 1
+   * @maxLength 64
+   */
+  dimension?: string;
+  amount?: string;
+  current_period_usage?: string;
+  /**
+   * @minLength 1
+   * @maxLength 7
+   */
+  period?: string;
+}
+
 export interface PlanResultApi {
   /** @minLength 1 */
   plan: string;
@@ -65933,6 +66056,57 @@ export interface PaymentMethodConfirmResponseApi {
   result: PaymentMethodConfirmResultApi;
 }
 
+export type PlanChangeV2RequestApiPlan =
+  (typeof PlanChangeV2RequestApiPlan)[keyof typeof PlanChangeV2RequestApiPlan];
+
+export const PlanChangeV2RequestApiPlan = {
+  developer: "developer",
+  team: "team",
+  business: "business",
+  enterprise: "enterprise",
+} as const;
+
+export type PlanChangeV2RequestApiBillingInterval =
+  (typeof PlanChangeV2RequestApiBillingInterval)[keyof typeof PlanChangeV2RequestApiBillingInterval];
+
+export const PlanChangeV2RequestApiBillingInterval = {
+  monthly: "monthly",
+  annual: "annual",
+} as const;
+
+export interface PlanChangeV2RequestApi {
+  plan: PlanChangeV2RequestApiPlan;
+  billing_interval?: PlanChangeV2RequestApiBillingInterval;
+}
+
+export type PlanChangePreviewV2RequestApiPlan =
+  (typeof PlanChangePreviewV2RequestApiPlan)[keyof typeof PlanChangePreviewV2RequestApiPlan];
+
+export const PlanChangePreviewV2RequestApiPlan = {
+  developer: "developer",
+  team: "team",
+  business: "business",
+  enterprise: "enterprise",
+  free: "free",
+  payg: "payg",
+  boost: "boost",
+  scale: "scale",
+  custom: "custom",
+} as const;
+
+export type PlanChangePreviewV2RequestApiBillingInterval =
+  (typeof PlanChangePreviewV2RequestApiBillingInterval)[keyof typeof PlanChangePreviewV2RequestApiBillingInterval];
+
+export const PlanChangePreviewV2RequestApiBillingInterval = {
+  monthly: "monthly",
+  annual: "annual",
+} as const;
+
+export interface PlanChangePreviewV2RequestApi {
+  plan: PlanChangePreviewV2RequestApiPlan;
+  billing_interval?: PlanChangePreviewV2RequestApiBillingInterval;
+}
+
 export type UsagePlanOptionApiFeatures = {
   [key: string]: { [key: string]: unknown };
 };
@@ -66004,6 +66178,84 @@ export interface UsagePlansAndAddonsResponseApi {
   result: UsagePlansAndAddonsResultApi;
 }
 
+export type RetentionPreviewV2RequestApiDataType =
+  (typeof RetentionPreviewV2RequestApiDataType)[keyof typeof RetentionPreviewV2RequestApiDataType];
+
+export const RetentionPreviewV2RequestApiDataType = {
+  traces: "traces",
+  gateway_logs: "gateway_logs",
+  eval_results: "eval_results",
+  simulation_recordings: "simulation_recordings",
+} as const;
+
+export type RetentionPreviewV2RequestApiGatewayLogStorageMode =
+  (typeof RetentionPreviewV2RequestApiGatewayLogStorageMode)[keyof typeof RetentionPreviewV2RequestApiGatewayLogStorageMode];
+
+export const RetentionPreviewV2RequestApiGatewayLogStorageMode = {
+  off: "off",
+  raw_050: "raw_050",
+  observe_100: "observe_100",
+} as const;
+
+export interface RetentionPreviewV2RequestApi {
+  data_type?: RetentionPreviewV2RequestApiDataType;
+  /**
+   * @minimum 1
+   * @maximum 3650
+   */
+  days?: number;
+  /**
+   * @minLength 1
+   * @maxLength 7
+   */
+  period?: string;
+  gateway_log_storage_mode?: RetentionPreviewV2RequestApiGatewayLogStorageMode;
+}
+
+export type RetentionUpdateV2RequestApiDataType =
+  (typeof RetentionUpdateV2RequestApiDataType)[keyof typeof RetentionUpdateV2RequestApiDataType];
+
+export const RetentionUpdateV2RequestApiDataType = {
+  traces: "traces",
+  gateway_logs: "gateway_logs",
+  eval_results: "eval_results",
+  simulation_recordings: "simulation_recordings",
+} as const;
+
+export type RetentionUpdateV2RequestApiGatewayLogStorageMode =
+  (typeof RetentionUpdateV2RequestApiGatewayLogStorageMode)[keyof typeof RetentionUpdateV2RequestApiGatewayLogStorageMode];
+
+export const RetentionUpdateV2RequestApiGatewayLogStorageMode = {
+  off: "off",
+  raw_050: "raw_050",
+  observe_100: "observe_100",
+} as const;
+
+export interface RetentionUpdateV2RequestApi {
+  data_type?: RetentionUpdateV2RequestApiDataType;
+  /**
+   * @minimum 1
+   * @maximum 3650
+   */
+  days?: number;
+  /**
+   * @minLength 1
+   * @maxLength 7
+   */
+  period?: string;
+  gateway_log_storage_mode?: RetentionUpdateV2RequestApiGatewayLogStorageMode;
+  /**
+   * @minimum 1
+   * @maximum 3650
+   */
+  confirm_days?: number;
+}
+
+export interface SpendLimitV2RequestApi {
+  hard_cap_usd?: string;
+  alert_thresholds?: number[];
+}
+
 export type StripeWebhookRequestApiData = { [key: string]: string };
 
 export interface StripeWebhookRequestApi {
@@ -66027,6 +66279,30 @@ export interface StripeWebhookResponseApi {
   result?: StripeWebhookResultApi;
 }
 
+export type UpgradeRequestApiPlan =
+  (typeof UpgradeRequestApiPlan)[keyof typeof UpgradeRequestApiPlan];
+
+export const UpgradeRequestApiPlan = {
+  developer: "developer",
+  team: "team",
+  business: "business",
+  enterprise: "enterprise",
+  payg: "payg",
+} as const;
+
+export type UpgradeRequestApiBillingInterval =
+  (typeof UpgradeRequestApiBillingInterval)[keyof typeof UpgradeRequestApiBillingInterval];
+
+export const UpgradeRequestApiBillingInterval = {
+  monthly: "monthly",
+  annual: "annual",
+} as const;
+
+export interface UpgradeRequestApi {
+  plan?: UpgradeRequestApiPlan;
+  billing_interval?: UpgradeRequestApiBillingInterval;
+}
+
 export interface UpgradeToPaygPostResponseApi {
   status: boolean;
   result: UpgradeToPaygPostResultApi;
@@ -66035,6 +66311,16 @@ export interface UpgradeToPaygPostResponseApi {
 export interface UpgradeToPaygConfirmRequestApi {
   /** @minLength 1 */
   session_id: string;
+}
+
+export type V2UsageIngestRequestApiEventsItem = { [key: string]: string };
+
+export interface V2UsageIngestRequestApi {
+  /**
+   * @minItems 1
+   * @maxItems 1000
+   */
+  events: V2UsageIngestRequestApiEventsItem[];
 }
 
 export interface UsageTierBreakdownApi {
@@ -71659,7 +71945,7 @@ export type SimulateApiAgentFixRunsSubmitAttemptBody = {
   /** A GitHub agent's change is refused unless this is the brief's base_commit. */
   base_commit?: string;
   locked_paths?: string[];
-  /** The attempt's limit in credits. Left out, the attempt's hold × 1.25, capped at 50,000 credits. Its hold is the most its check runs can hold at once. */
+  /** The attempt's limit in credits. Left out, the attempt's hold × 1.25, capped at 500 credits. Its hold is the most its check runs can hold at once. */
   budget_credits?: number;
   /** A `source/`-rooted tar.gz: each file of the brief it keeps, changed or not, and any new file. A file of the brief left out is deleted. */
   tree: Blob;
