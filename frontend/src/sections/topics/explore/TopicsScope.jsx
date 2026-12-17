@@ -284,11 +284,13 @@ Choice.propTypes = {
 };
 
 // The hub's Ask AI example asks for what the project counts.
+// eslint-disable-next-line react-refresh/only-export-components
 export const hubAiPlaceholder = (many = "sessions") =>
   `Ask AI — e.g. 'show ${many} with errors'`;
 
 // The panel's fields for a project: a voice project's calls (Call ID, call
 // Status, Duration) on top of its trace catalog, else the unit's own.
+// eslint-disable-next-line react-refresh/only-export-components
 export function hubFilterConfig(unit, voice = false) {
   if (!voice) return filterConfigFor(unit);
   return { ...filterConfigFor("traces"), ...VOICE_FILTER_CONFIG };
