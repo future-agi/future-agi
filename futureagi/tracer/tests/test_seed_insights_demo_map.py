@@ -182,10 +182,17 @@ def test_the_story_units_carry_the_story_value():
 
 def test_every_behaviour_has_its_region_and_short_label():
     regions = {"failed_quietly", "loops", "dead_ends", "hand_over", "worked"}
+    # The design's tables (SPEC-v9-map §4.1): a voice agent never says it
+    # did what it didn't, so voice has no quiet failures.
+    expected = {
+        "support": regions,
+        "coding": regions,
+        "voice": regions - {"failed_quietly"},
+    }
     for key, spec in seed.DID_SPECS.items():
         shapes = seed.DID_SHAPES[key]
         assert {b[0] for b in spec.behaviours} == set(shapes), key
-        assert {region for region, _ in shapes.values()} == regions, key
+        assert {region for region, _ in shapes.values()} == expected[key], key
         assert all(len(label) <= 30 for _, label in shapes.values()), key
     assert seed.did_ref("loops", "Asked again") == {
         "region": "loops",
