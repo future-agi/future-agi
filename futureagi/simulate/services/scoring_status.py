@@ -803,16 +803,23 @@ def live_and_runnable_eval_names(
     """``(live, runnable)``, each ``{run_test_id: {config_id: name}}``.
 
     Live is every config still on the run test; runnable is the part of it a
-    receipt grades, the configs with a mapping of their own. One query.
+    receipt grades, the non-harness-managed configs with a mapping of their
+    own. One query.
     """
     live: dict[Any, dict[str, str]] = defaultdict(dict)
     runnable: dict[Any, dict[str, str]] = defaultdict(dict)
-    for run_test_id, config_id, name, mapping in SimulateEvalConfig.objects.filter(
+    for (
+        run_test_id,
+        config_id,
+        name,
+        mapping,
+        harness_managed,
+    ) in SimulateEvalConfig.objects.filter(
         run_test_id__in=list(run_test_ids), deleted=False
-    ).values_list("run_test_id", "id", "name", "mapping"):
+    ).values_list("run_test_id", "id", "name", "mapping", "harness_managed"):
         label = str(name or config_id)
         live[run_test_id][str(config_id)] = label
-        if mapping:
+        if not harness_managed and isinstance(mapping, dict) and bool(mapping):
             runnable[run_test_id][str(config_id)] = label
     return live, runnable
 

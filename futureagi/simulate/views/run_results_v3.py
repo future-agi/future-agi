@@ -80,6 +80,7 @@ from simulate.serializers.run_dashboard_v3 import RunDashboardV3Serializer
 from simulate.serializers.test_execution import CallExecutionDetailSerializer
 from simulate.serializers.trial_pass import TrialPassFieldsSerializer, TrialSerializer
 from simulate.services.browser_surface import build_visual_evidence
+from simulate.services.eval_config_edit import has_own_mapping, is_harness_managed
 from simulate.services.harness_cancel import stop_summary
 from simulate.services.harness_evals import runnable_eval_config_ids
 from simulate.services.harness_trial_routes import TrialNotCompared
@@ -1434,10 +1435,12 @@ class RunCallsV3View(APIView):
         # scoring counts. A finished run's pass can be minutes old, but it holds
         # stored state only, so both still read the scoring clocks as of now.
         now = timezone.now()
-        # The live configs are loaded once per request; a runnable one has a
-        # mapping, as ``runnable_eval_config_ids`` reads it.
+        # The live configs are loaded once per request; a runnable one is user-owned
+        # and has a mapping, matching ``runnable_eval_config_ids``.
         runnable_ids = {
-            eval_id for eval_id, live in live_evals.items() if live.config.mapping
+            eval_id
+            for eval_id, live in live_evals.items()
+            if not is_harness_managed(live.config) and has_own_mapping(live.config)
         }
         page_rows, columns = build_call_rows(
             execution,

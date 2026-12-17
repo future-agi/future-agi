@@ -26,6 +26,7 @@ from simulate.models import (
     TestExecution,
 )
 from simulate.services import run_compare
+from simulate.services.eval_config_edit import has_own_mapping, is_harness_managed
 from simulate.services.harness_scenarios import scenario_fields
 from simulate.services.hosted_harness_ingestion import live_web_run_metrics_from_rows
 from simulate.services.run_call_match import (
@@ -638,7 +639,9 @@ def build_compare_page(
     # Runs of one environment share its run test, so its evals are read once.
     live_evals = live_eval_specs(baseline.run_test_id)
     runnable_ids = {
-        eval_id for eval_id, live in live_evals.items() if live.config.mapping
+        eval_id
+        for eval_id, live in live_evals.items()
+        if not is_harness_managed(live.config) and has_own_mapping(live.config)
     }
     now = timezone.now()
     configs = list(
