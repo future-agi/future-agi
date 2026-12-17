@@ -21,7 +21,7 @@ import (
 // model, as before.
 func (h *Handlers) ListModels(w http.ResponseWriter, r *http.Request) {
 	if key, orgCfg, scoped := h.modelsScope(r); scoped {
-		writeModelList(w, h.mergeAccountPoolModels(r, h.orgModelObjects(key, orgCfg)))
+		writeModelList(w, h.mergeAccountPoolModels(r, h.orgModelObjects(key, orgCfg), key))
 		return
 	}
 
@@ -44,7 +44,7 @@ func (h *Handlers) ListModels(w http.ResponseWriter, r *http.Request) {
 	enriched := h.unscopedModelObjects(r)
 
 	enriched = append(enriched, h.extraModelObjects(r, enriched)...)
-	enriched = h.mergeAccountPoolModels(r, enriched)
+	enriched = h.mergeAccountPoolModels(r, enriched, h.lookupHeaderKey(r))
 	writeModelList(w, enriched)
 }
 
@@ -178,30 +178,23 @@ func (h *Handlers) orgModelObjectsForID(orgID string, key *authpkg.APIKey, orgCf
 		// Filter servable by key provider ACL.
 		allowedServable := make([]string, 0, len(servable))
 		for _, id := range servable {
-			if key == nil || key.CanAccessProvider(id) {
+			if keyAllowsProvider(key, id) {
 				allowedServable = append(allowedServable, id)
 			}
 		}
 		allIDs := append(append([]string(nil), servable...), unservable...)
 		db := h.ModelDB()
 		for _, providerID := range allIDs {
-			if key != nil && !key.CanAccessProvider(providerID) {
+			if !keyAllowsProvider(key, providerID) {
 				continue
 			}
 			for _, m := range orgCfg.Providers[providerID].Models {
 				if m == "" {
 					continue
 				}
-				displayID := m
-				if key != nil && !key.CanAccessModel(m) {
-					qualified := ""
-					if !strings.HasPrefix(m, providerID+"/") {
-						qualified = providerID + "/" + m
-					}
-					if qualified == "" || !key.CanAccessModel(qualified) {
-						continue
-					}
-					displayID = qualified
+				displayID, allowed := resolveAllowedModelID(key, providerID, m)
+				if !allowed {
+					continue
 				}
 				if seen[displayID] {
 					continue
@@ -256,11 +249,17 @@ func (h *Handlers) orgModelObjectsForID(orgID string, key *authpkg.APIKey, orgCf
 	}
 	if h.catalog != nil && orgCfg.ManagedModelsEnabled() {
 		for _, m := range h.managedModelObjects(orgCfg) {
-			if seen[m.ID] || (key != nil && (!key.CanAccessProvider(m.OwnedBy) || !key.CanAccessModel(m.ID))) {
+			if !keyAllowsProvider(key, m.OwnedBy) {
 				continue
 			}
-			seen[m.ID] = true
-			applyOrgLimitsAndSwitches(&m, orgdb.Override(orgCfg, m.OwnedBy, m.ID))
+			displayID, allowed := resolveAllowedModelID(key, m.OwnedBy, m.ID)
+			if !allowed || seen[displayID] {
+				continue
+			}
+			seen[displayID] = true
+			ov := orgdb.Override(orgCfg, m.OwnedBy, m.ID)
+			m.ID = displayID
+			applyOrgLimitsAndSwitches(&m, ov)
 			out = append(out, m)
 		}
 	}
@@ -367,7 +366,7 @@ func (h *Handlers) GetModel(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if key, orgCfg, scoped := h.modelsScope(r); scoped {
-		orgModels := h.mergeAccountPoolModels(r, h.orgModelObjects(key, orgCfg))
+		orgModels := h.mergeAccountPoolModels(r, h.orgModelObjects(key, orgCfg), key)
 		for _, m := range orgModels {
 			if m.ID == modelID {
 				w.Header().Set("Content-Type", "application/json")
@@ -607,4 +606,27 @@ func (h *Handlers) lookupHeaderKey(r *http.Request) *authpkg.APIKey {
 		return nil
 	}
 	return h.keyStore.Lookup(rawKey)
+}
+
+// keyAllowsProvider checks whether key permits provider using exact ACL matching
+// consistent with request-time enforcement (APIKey.CanAccessProvider / CSVContains).
+func keyAllowsProvider(key *authpkg.APIKey, provider string) bool {
+	return key == nil || key.CanAccessProvider(provider)
+}
+
+// resolveAllowedModelID returns the externally visible model ID permitted by
+// key's AllowedModels list using exact ACL matching (supporting either bare or
+// exact provider-qualified form).
+func resolveAllowedModelID(key *authpkg.APIKey, providerID, modelID string) (string, bool) {
+	if key == nil || len(key.AllowedModels) == 0 || key.CanAccessModel(modelID) {
+		return modelID, true
+	}
+	if providerID == "" || strings.HasPrefix(modelID, providerID+"/") {
+		return "", false
+	}
+	qualified := providerID + "/" + modelID
+	if key.CanAccessModel(qualified) {
+		return qualified, true
+	}
+	return "", false
 }

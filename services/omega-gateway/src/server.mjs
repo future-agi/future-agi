@@ -21,6 +21,7 @@
 // Console-origin listener (static Console build, assertions only; console-origin.mjs).
 // Every answer the gateway gives itself instead of EE's also writes one refusal line with its
 // reason (refusal-log.mjs), beside the access record of every request.
+import crypto from "node:crypto";
 import http from "node:http";
 import { pathToFileURL } from "node:url";
 import { loadConfig } from "./config.mjs";
@@ -35,6 +36,7 @@ import {
   mintFromCredential,
   presentedCredential,
   sameIdentity,
+  selectionHeaders,
 } from "./credential.mjs";
 import {
   CSP_REPORT_PATH,
@@ -52,7 +54,7 @@ import {
 } from "./channel-token/serve.mjs";
 import { createLifecycle } from "./lifecycle.mjs";
 import { createSpanExporter } from "./otlp.mjs";
-import { createMemoryStore, createRateLimiter } from "./ratelimit.mjs";
+import { createMemoryStore, createRateLimiter, rateLimitDescriptor } from "./ratelimit.mjs";
 import { createRedisStore } from "./ratelimit-redis.mjs";
 import { decideIdentity, decidePreflight, decideRoute } from "./routes.mjs";
 import {
@@ -120,6 +122,57 @@ const EXPOSED_HEADERS =
 // and assertion, split over several header lines, pass 16 KiB, Node's default).
 const SERVER_OPTIONS = Object.freeze({ maxHeaderSize: 32 * 1024 });
 // Liveness and readiness: the gateway's own paths, outside the route manifest.
+// API-key identity cache, used only to rate-limit a key before its exchange (OME-1989): the
+// exchange stays authoritative for admission, so an entry only decides whether a cached key may
+// spend (or be refused) a token without paying the exchange. Every successful exchange refreshes
+// it. An entry outlives a short idle gap on purpose: the key's (user, workspace) buckets may be
+// spent by that person's other keys or sessions meanwhile, and a key back from a pause is then
+// refused before its exchange too. Stale claims never admit a call (the exchange still runs for
+// every call the limiter lets through, and a token taken for an identity the exchange no longer
+// returns is refunded); the size bound evicts the least recently exchanged key first.
+const API_KEY_IDENTITY_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+const API_KEY_IDENTITY_CACHE_MAX = 4096;
+
+function apiKeyCacheKey(presented, request) {
+  const selected = selectionHeaders(request);
+  return crypto
+    .createHash("sha256")
+    .update(
+      `${presented.apiKey}\u0000${presented.secretKey}\u0000${selected["x-organization-id"] ?? ""}\u0000${selected["x-workspace-id"] ?? ""}`,
+    )
+    .digest("hex");
+}
+
+function getCachedApiKeyIdentity(cache, key, now = Date.now()) {
+  if (!cache) return null;
+  const entry = cache.get(key);
+  if (!entry) return null;
+  if (entry.expiresAt <= now) {
+    cache.delete(key);
+    return null;
+  }
+  return entry;
+}
+
+function setCachedApiKeyIdentity(cache, key, claims, now = Date.now()) {
+  if (!cache || !claims?.sub || !claims?.org_id || !claims?.workspace_id) return;
+  if (cache.size >= API_KEY_IDENTITY_CACHE_MAX) {
+    const oldest = cache.keys().next().value;
+    if (oldest !== undefined) cache.delete(oldest);
+  }
+  cache.delete(key);
+  cache.set(key, {
+    sub: claims.sub,
+    orgId: claims.org_id,
+    workspaceId: claims.workspace_id,
+    plan: typeof claims.plan === "string" && claims.plan ? claims.plan : "default",
+    // The verified claims, so the pre-limit runs only where the route, verb and product
+    // decisions would admit the key (a refused verb spends no token).
+    claims,
+    expiresAt: now + API_KEY_IDENTITY_CACHE_TTL_MS,
+  });
+}
+
 const PROBE_PATHS = Object.freeze(["/healthz", "/readyz"]);
 const CLIENT_ERRORS = {
   HPE_HEADER_OVERFLOW: [431, "request_headers_too_large"],
@@ -293,7 +346,13 @@ export function createGateway({
     maxPerKeyBytes: maxWorkspaceJsonBufferedBytes,
   });
   const proxyWarningState = { warned: false };
+  const apiKeyIdentityCache = new Map();
+  // One exchange per cold key at a time: concurrent first calls wait for it, then go
+  // through the cached pre-limit instead of each paying an exchange.
+  const apiKeyIdentityInflight = new Map();
   const deps = {
+    apiKeyIdentityCache,
+    apiKeyIdentityInflight,
     config,
     fetchImpl,
     limiter,
@@ -405,6 +464,8 @@ async function handle(
     jsonBodyBudget,
     log,
     proxyWarningState,
+    apiKeyIdentityCache,
+    apiKeyIdentityInflight,
   },
 ) {
   const isConsole = context.listener === "console";
@@ -506,6 +567,8 @@ async function handle(
       Object.assign(body, {
         rateClass: refusal.rateClass,
         retryAfterSeconds: refusal.retryAfterSeconds,
+        ...(refusal.limit ? { limit: refusal.limit } : {}),
+        ...(refusal.plan ? { plan: refusal.plan } : {}),
       });
     if (refusal.rateClass === "trigger-ingress") body.budgets = TRIGGER_BUDGETS;
     respond(refusal.status, body, extra);
@@ -845,9 +908,24 @@ async function handle(
   if (isConsole && presented.kind !== "assertion")
     return respond(401, { error: "omega_assertion_required" });
 
+  let preLimitedIdentity = null;
+  // A token taken on cached claims is given back when the verified claims refuse the call or
+  // speak for another identity, so a refused call never spends one.
+  const refundPreLimit = async () => {
+    if (!preLimitedIdentity) return;
+    const spent = preLimitedIdentity;
+    preLimitedIdentity = null;
+    await limiter.refund?.(rateClass, {
+      sub: spent.sub,
+      orgId: spent.orgId,
+      workspaceId: spent.workspaceId,
+      ip: derivedIp,
+    });
+  };
   const admit = async (claims) => {
     const identity = decideIdentity(decision, claims);
-    if (!identity.allowed)
+    if (!identity.allowed) {
+      await refundPreLimit();
       return {
         status: 403,
         error:
@@ -856,7 +934,17 @@ async function handle(
             : "omega_scope_mismatch",
         reason: identity.reason,
       };
+    }
     context.tenant = { org: claims.org_id, workspace: claims.workspace_id };
+    if (
+      preLimitedIdentity &&
+      preLimitedIdentity.sub === claims.sub &&
+      preLimitedIdentity.orgId === claims.org_id &&
+      preLimitedIdentity.workspaceId === claims.workspace_id
+    ) {
+      return null;
+    }
+    await refundPreLimit();
     const limit = await limiter.take(rateClass, {
       sub: claims.sub,
       orgId: claims.org_id,
@@ -879,6 +967,8 @@ async function handle(
         error: "omega_rate_limited",
         reason: "rate_limited",
         rateClass,
+        limit: rateLimitDescriptor(rateClass),
+        plan: typeof claims.plan === "string" && claims.plan ? claims.plan : "default",
         retryAfterSeconds: limit.retryAfterSeconds,
       };
     return null;
@@ -978,14 +1068,90 @@ async function handle(
     );
     return product.ok ? null : product;
   };
-  let credential =
-    presented.kind === "assertion"
-      ? checkPresentedAssertion(presented.token, request, config)
-      : await mint();
-  if (!credential.token) return refuse(credential);
+  let apiKeyDigest = null;
+  let finishColdExchange = null;
+  if (presented.kind === "api-key") {
+    apiKeyDigest = apiKeyCacheKey(presented, request);
+    let cached = getCachedApiKeyIdentity(apiKeyIdentityCache, apiKeyDigest);
+    if (!cached && apiKeyIdentityInflight) {
+      const pending = apiKeyIdentityInflight.get(apiKeyDigest);
+      if (pending) {
+        await pending;
+        cached = getCachedApiKeyIdentity(apiKeyIdentityCache, apiKeyDigest);
+      } else {
+        let resolveExchange;
+        const exchange = new Promise((resolve) => {
+          resolveExchange = resolve;
+        });
+        apiKeyIdentityInflight.set(apiKeyDigest, exchange);
+        finishColdExchange = () => {
+          if (apiKeyIdentityInflight.get(apiKeyDigest) === exchange)
+            apiKeyIdentityInflight.delete(apiKeyDigest);
+          resolveExchange();
+        };
+      }
+    }
+    // Pre-limit only a call the cached claims would admit: a session-only verb, a role below
+    // the floor, a scope pivot or a closed product is refused below on the verified claims,
+    // before the limiter, and spends nothing.
+    const cachedAdmits =
+      cached?.claims &&
+      !productWall(cached.claims) &&
+      !decideSessionOnly(decision.route, cached.claims, sessionOnly) &&
+      decideIdentity(decision, cached.claims).allowed;
+    if (cachedAdmits) {
+      const preRouteLimit = await limiter.take(rateClass, {
+        sub: cached.sub,
+        orgId: cached.orgId,
+        workspaceId: cached.workspaceId,
+        ip: derivedIp,
+      });
+      context.rateStore = preRouteLimit.store;
+      if (preRouteLimit.unavailable) {
+        return refuse({
+          status: 503,
+          error: "omega_rate_limit_unavailable",
+          reason: "rate_store_unavailable",
+          rateClass,
+          retryAfterSeconds: preRouteLimit.retryAfterSeconds,
+        });
+      }
+      if (!preRouteLimit.allowed) {
+        return refuse({
+          status: 429,
+          error: "omega_rate_limited",
+          reason: "rate_limited",
+          rateClass,
+          limit: rateLimitDescriptor(rateClass),
+          plan: cached.plan || "default",
+          retryAfterSeconds: preRouteLimit.retryAfterSeconds,
+        });
+      }
+      preLimitedIdentity = cached;
+    }
+  }
+  let credential;
+  try {
+    credential =
+      presented.kind === "assertion"
+        ? checkPresentedAssertion(presented.token, request, config)
+        : await mint();
+    if (apiKeyDigest && credential.token) {
+      setCachedApiKeyIdentity(apiKeyIdentityCache, apiKeyDigest, credential.claims);
+    }
+  } finally {
+    finishColdExchange?.();
+  }
+  if (!credential.token) {
+    await refundPreLimit();
+    return refuse(credential);
+  }
   knownClaims = credential.claims;
   const closed = productWall(credential.claims);
-  if (closed) return refuse(closed);
+  if (closed) {
+    await refundPreLimit();
+    return refuse(closed);
+  }
   // Approvals, share links, sharing and settings take a person, never a key (session-only.mjs);
   // refused before the limiter and the body, so a refused verb spends nothing.
   const humanOnly = decideSessionOnly(
@@ -993,7 +1159,10 @@ async function handle(
     credential.claims,
     sessionOnly,
   );
-  if (humanOnly) return refuse(humanOnly);
+  if (humanOnly) {
+    await refundPreLimit();
+    return refuse(humanOnly);
+  }
   const refusal = await admit(credential.claims);
   if (refusal) return refuse(refusal);
   // Proven, admitted to the product and limited like any request; never read or forwarded.

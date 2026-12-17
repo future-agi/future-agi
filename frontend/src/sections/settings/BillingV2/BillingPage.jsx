@@ -123,6 +123,22 @@ export function formatInvoiceLineDescription(item) {
   return raw;
 }
 
+// The plan's own price, as the billing overview sends it from the pricing_v2
+// catalog (plan_fee_interval_usd is the catalog monthly or annual price for
+// the billing interval). No catalog price, no line: Billing keeps no price
+// list of its own to drift from the Plans page. A contract sets its own
+// price (shown in the contract card), so a contract org gets no list price.
+export function billingPlanPriceLabel(data) {
+  if (data?.is_custom_contract || data?.custom_contract?.active) return null;
+  const fee = Number(data?.plan_fee_interval_usd);
+  if (!(fee > 0)) return null;
+  const interval = data?.billing_interval === "annual" ? "yr" : "mo";
+  const price = `${fCurrency(fee)}/${interval} minimum`;
+  return data?.plan_display_name
+    ? `${data.plan_display_name} plan: ${price}`
+    : price;
+}
+
 function CurrentPeriodSummary({ data }) {
   if (!data || data.plan === "free") {
     return (
@@ -145,6 +161,8 @@ function CurrentPeriodSummary({ data }) {
     );
   }
 
+  const planPrice = billingPlanPriceLabel(data);
+
   return (
     <Section variant="panel" sx={{ p: 3 }}>
       <Stack
@@ -160,6 +178,16 @@ function CurrentPeriodSummary({ data }) {
           <Typography variant="body2" color="text.secondary">
             {data.period}
           </Typography>
+          {planPrice && (
+            <Typography
+              variant="body2"
+              color="text.primary"
+              mt={0.5}
+              data-testid="billing-plan-price"
+            >
+              {planPrice}
+            </Typography>
+          )}
         </Box>
         <Box textAlign="right">
           <Typography variant="caption" color="text.secondary">
@@ -231,6 +259,11 @@ function CurrentPeriodSummary({ data }) {
 CurrentPeriodSummary.propTypes = {
   data: PropTypes.shape({
     plan: PropTypes.string,
+    plan_display_name: PropTypes.string,
+    plan_fee_interval_usd: PropTypes.number,
+    billing_interval: PropTypes.string,
+    is_custom_contract: PropTypes.bool,
+    custom_contract: PropTypes.object,
     period: PropTypes.string,
     total: PropTypes.number,
     line_items: PropTypes.arrayOf(
