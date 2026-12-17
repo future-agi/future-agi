@@ -39,6 +39,8 @@ STARTUP_SAFE_MANAGEMENT_COMMANDS = frozenset(
         "showmigrations",
         "sqlmigrate",
         "rl_ready_roster",
+        # RL billing lane preflight: reads settings and writes nothing.
+        "rl_billing_preflight",
         "run_standalone_temporal_worker",
         "start_temporal_worker",
     }
@@ -51,6 +53,8 @@ HOSTED_ENV_TYPES = frozenset({"prod", "production", "staging"})
 # mutation hooks during AppConfig initialization.
 OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
     {
+        "migrate_simulate_credit_caps",
+        "sync_billing_config",
         "ch25_apply_schema",
         "ch25_remove_pg",
         "backfill_harness_agent_prompts",
@@ -65,9 +69,11 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
         "drop_legacy_observation_span",
         # Converts plaintext agent provider keys to ciphertext after a deploy.
         "encrypt_agent_api_keys",
+        "encrypt_provider_credentials",
         "harness_versions_backfill",
         "integrations_reencrypt",
         "migrate",
+        "seal_org_api_keys",
         "omega_hub_import_official",
         "omega_hub_ensure_official_publisher",
         "omega_hub_outbox",
@@ -282,6 +288,27 @@ def _is_uuid(value: str) -> bool:
     return True
 
 
+def _seal_org_api_keys_read_only(options: list[str]) -> bool:
+    """Permit read-only ``seal_org_api_keys --status`` / ``--dry-run`` inspections."""
+    if not any(tok in {"--status", "--dry-run"} for tok in options):
+        return False
+    index = 0
+    while index < len(options):
+        token = options[index]
+        following = options[index + 1] if index + 1 < len(options) else ""
+        if token in {"--status", "--dry-run"}:
+            index += 1
+        elif (
+            token in {"--database", "--batch-size"}
+            and following
+            and not following.startswith("-")
+        ):
+            index += 2
+        else:
+            return False
+    return True
+
+
 def _harness_backfill_check_only(options: list[str]) -> bool:
     """The read-only ``harness_versions_backfill --check`` form, and nothing else.
 
@@ -314,6 +341,10 @@ def guarded_management_command(argv: list[str]) -> str | None:
     if os.getenv("SERVICE_TYPE") == SEARCH_ATTRIBUTE_REGISTRAR_SERVICE_TYPE:
         return command
     if command is None or command in STARTUP_SAFE_MANAGEMENT_COMMANDS:
+        return None
+    if command == "seal_org_api_keys" and _seal_org_api_keys_read_only(
+        argv[argv.index(command) + 1 :]
+    ):
         return None
     if command == "harness_versions_backfill" and _harness_backfill_check_only(
         argv[argv.index(command) + 1 :]
@@ -416,7 +447,10 @@ class ModelHubConfig(AppConfig):
                     f"allows {sorted(LOCAL_DEVELOPER_COMMANDS)}. "
                     "For operator account and rollout tasks without a shell, "
                     "use `manage.py create_user --staff --superuser` and "
-                    "`manage.py omega_rollout`."
+                    "`manage.py omega_rollout`. "
+                    "For break-glass self-hosted operator recovery (never allowed on Cloud), "
+                    "run `manage.py shell` with NO_STARTUP_DB_MUTATIONS=false and "
+                    "ALLOW_OPERATOR_SHELL=true."
                 )
             if command == "migrate":
                 post_migrate.connect(

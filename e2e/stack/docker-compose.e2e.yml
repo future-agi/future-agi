@@ -1,6 +1,19 @@
 # Overlay on docker-compose.distributed.yml (the distributed topology) for the futureagi-e2e stack.
 services:
+  # The E2E stack pulls docker-compose.distributed.yml's Docker Hub images
+  # through Google's Docker Hub mirror (mirror.gcr.io: same tags and digests,
+  # no registry login). These stanzas and the mirror.gcr.io image: lines below
+  # only change the registry; docker-compose.distributed.yml keeps Docker Hub.
+  property-catalog-clickhouse-bootstrap:
+    image: mirror.gcr.io/clickhouse/clickhouse-server:25.3-alpine
+  property-catalog-kafka-volume-init:
+    image: mirror.gcr.io/apache/kafka:4.1.0
+  property-catalog-runtime-volume-init:
+    image: mirror.gcr.io/library/alpine:3.21
+  property-catalog-topic-init:
+    image: mirror.gcr.io/apache/kafka:4.1.0
   postgres:
+    image: mirror.gcr.io/library/postgres:16
     # Preserves docker-compose.distributed.yml's CDC/connection settings and
     # disables crash-safety fsyncs: E2E Postgres is throwaway per run, and
     # Postgres 16 otherwise fsyncs every DDL/index across 880+ migrations.
@@ -23,6 +36,7 @@ services:
       start_period: 30s
       start_interval: 1s
   redis:
+    image: mirror.gcr.io/library/redis:7-alpine
     healthcheck:
       interval: 5s
       start_period: 30s
@@ -33,6 +47,7 @@ services:
       start_period: 30s
       start_interval: 1s
   clickhouse:
+    image: mirror.gcr.io/clickhouse/clickhouse-server:25.3-alpine
     # Seatbelt on 16GB CI runners: CH is the first OOM-kill victim otherwise.
     mem_limit: 3g
     volumes:
@@ -42,9 +57,15 @@ services:
       start_period: 30s
       start_interval: 1s
   property-catalog-kafka:
+    image: mirror.gcr.io/apache/kafka:4.1.0
     healthcheck:
       start_interval: 1s
   temporal:
+    image: mirror.gcr.io/temporalio/auto-setup:1.29.7@sha256:f14912b699cf73015ad5c4fc18d522d4b014db90e794039214dfb7c022c2644f
+    # Distributed does not publish Temporal on the host; the E2E suite connects
+    # to TEMPORAL_PORT directly for workflow/schedule assertions.
+    ports:
+      - "127.0.0.1:${TEMPORAL_PORT:-7233}:7233"
     # Temporal opens a pool per internal service. Its default 20/10 pools can
     # exhaust the shared 100-connection test Postgres alongside CDC and the API.
     environment:
@@ -56,6 +77,7 @@ services:
       interval: 5s
       start_interval: 1s
   peerdb-catalog:
+    image: mirror.gcr.io/library/postgres:16-alpine
     healthcheck:
       interval: 5s
       start_period: 30s
@@ -67,6 +89,7 @@ services:
       start_interval: 1s
   # A live process is not namespace readiness; the one-shot must not race it.
   peerdb-temporal:
+    image: mirror.gcr.io/temporalio/auto-setup:1.29.7@sha256:f14912b699cf73015ad5c4fc18d522d4b014db90e794039214dfb7c022c2644f
     healthcheck:
       test:
         [
@@ -119,6 +142,9 @@ services:
       FI_HOST_UPDATE_STATUS_SLOT: "0123456789abcdef0123456789abcdef"
       REQUESTS_CA_BUNDLE: /run/google-fixture-tls/ca.pem
       BASE_URL: http://localhost:8100
+      # DATA-E2E-007 serves the UI on app.localhost, a non-local origin for AG Grid;
+      # trust it so sign-in keeps its refresh cookie (accounts/middleware/refresh_cookie.py).
+      EXTRA_CSRF_ORIGINS: http://app.localhost:${FRONTEND_PORT:-3100}
       MODEL_SERVING_URL: http://mock-llm:8080
       FUTURE_AGI_TELEMETRY_DISABLED: "true"
       FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
@@ -127,6 +153,9 @@ services:
       AGENTCC_WEBHOOK_SECRET: ${AGENTCC_WEBHOOK_SECRET:-e2e-agentcc-webhook-secret}
       AGENTCC_ADMIN_URL: http://agentcc-gateway:8080
       DJANGO_SETTINGS_MODULE: tfc.settings.e2e
+      # The admin flows sign staff in with a password only.
+      ADMIN_ENABLED: "true"
+      ADMIN_REQUIRE_2FA: "false"
       E2E_SKILLS_FIXTURES: "1"
       SKILLS_CONTEXT_CAMPAIGNS_ENABLED: ${E2E_SKILLS_CAMPAIGNS_ENABLED:-false}
       LITELLM_LOCAL_MODEL_COST_MAP: "True"
@@ -183,8 +212,8 @@ services:
       FAST_STARTUP: "true"
       GRANIAN_RELOAD: "false"
       ENABLE_GRPC: "false"
-      GRANIAN_WORKERS: "2"
-      GRANIAN_THREADS: "2"
+      GRANIAN_WORKERS: ${E2E_GRANIAN_WORKERS:-2}
+      GRANIAN_THREADS: ${E2E_GRANIAN_THREADS:-2}
       CH_POOL_SIZE: "16"
       FI_SCHEDULE_PROCESS_INLINE_EVALS_SECONDS: "3"
       FI_SCHEDULE_CHECK_ALERTS_SECONDS: "10"
@@ -306,6 +335,9 @@ services:
     environment:
       FUTURE_AGI_TELEMETRY_DISABLED: "true"
       FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
+      # Readings, scans and the scenario writer run on this queue; their sandbox reaches
+      # models through the platform's endpoint, so it needs the backend's public base URL.
+      HARNESS_PUBLIC_BASE_URL: https://platform.e2e.invalid
   worker-reading:
     extends:
       file: ./docker-compose.distributed.yml
@@ -319,6 +351,10 @@ services:
       HARNESS_ACTORS_ENABLED: "true"
       HARNESS_BUNDLE_CERTIFY_ENABLED: "true"
       HARNESS_AGENT_READING_ENABLED: "true"
+      # The reading sandbox's model endpoint is under the backend's public base URL.
+      HARNESS_PUBLIC_BASE_URL: https://platform.e2e.invalid
+      # The run token's one model: one the e2e gateway serves (gateway.e2e.yaml, on mock-llm).
+      ALK_HARNESS_MODEL: gpt-4o
       MODEL_SERVING_URL: http://mock-llm:8080
       FUTURE_AGI_TELEMETRY_DISABLED: "true"
       FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
@@ -345,8 +381,12 @@ services:
         condition: service_started
     healthcheck: *worker-health
   mock-daytona:
-    image: node:22-alpine
+    image: mirror.gcr.io/library/node:22-alpine
     command: ["node", "/srv/server.mjs"]
+    environment:
+      # A reading session makes one model call on its run's token, at the backend as the
+      # compose network reaches it (the token's material names the public base URL).
+      PLATFORM_URL: http://backend
     volumes:
       - ./e2e/stack/mock-daytona/server.mjs:/srv/server.mjs:ro
     ports:
@@ -423,7 +463,7 @@ services:
       FUTURE_AGI_TELEMETRY_DISABLED: "true"
       FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
   skills-fakes:
-    image: node:22-alpine
+    image: mirror.gcr.io/library/node:22-alpine
     command: ["node", "/srv/server.mjs"]
     volumes:
       - ./e2e/stack/skills-fakes/server.mjs:/srv/server.mjs:ro
@@ -431,7 +471,7 @@ services:
       - "127.0.0.1:${E2E_SKILLS_FIXTURE_PORT:-28085}:8080"
     restart: "no"
   mock-llm:
-    image: node:22-alpine
+    image: mirror.gcr.io/library/node:22-alpine
     command: ["node", "/srv/server.mjs"]
     volumes:
       # Compose resolves paths in an override file against the project
@@ -440,7 +480,7 @@ services:
       - ./e2e/stack/mock-llm/wire.mjs:/srv/wire.mjs:ro
     restart: "no"
   mock-slack:
-    image: node:22-alpine
+    image: mirror.gcr.io/library/node:22-alpine
     command: ["node", "/srv/server.mjs"]
     volumes:
       - ./e2e/stack/mock-slack/server.mjs:/srv/server.mjs:ro
@@ -491,7 +531,7 @@ services:
       - "private.example:172.30.91.10"
     restart: "no"
   link-canary:
-    image: node:22-alpine
+    image: mirror.gcr.io/library/node:22-alpine
     command: ["node", "/srv/server.mjs"]
     volumes:
       - ./e2e/stack/link-canary/server.mjs:/srv/server.mjs:ro
@@ -515,7 +555,7 @@ services:
   # Separate listeners identify browser versus Temporal regressions; both
   # journals must stay empty because the shipped link evaluators are offline.
   link-worker-canary:
-    image: node:22-alpine
+    image: mirror.gcr.io/library/node:22-alpine
     command: ["node", "/srv/server.mjs"]
     volumes:
       - ./e2e/stack/link-canary/server.mjs:/srv/server.mjs:ro
@@ -563,6 +603,13 @@ services:
       VITE_TOPICS_LIVE: ${VITE_TOPICS_LIVE:-off}
       VITE_WHY_EXPLAINER: ${VITE_WHY_EXPLAINER:-}
       VITE_SKILL_TRACES: ${VITE_SKILL_TRACES:-}
+      VITE_SKILL_CONFLICT_COMPARE: ${VITE_SKILL_CONFLICT_COMPARE:-}
+      VITE_SKILL_LINK_TOOLS: ${VITE_SKILL_LINK_TOOLS:-}
+      VITE_SKILL_INSTALL_DECISIONS: ${VITE_SKILL_INSTALL_DECISIONS:-}
+      VITE_SKILL_ROTATION: ${VITE_SKILL_ROTATION:-}
+      VITE_SKILLS_IMPORT_REVIEW: ${VITE_SKILLS_IMPORT_REVIEW:-}
+      VITE_PROMPT_SKILL_NAV: ${VITE_PROMPT_SKILL_NAV:-}
+      VITE_SKILL_LIBRARY_ORDERING: ${VITE_SKILL_LIBRARY_ORDERING:-}
 
 networks:
   link-public:

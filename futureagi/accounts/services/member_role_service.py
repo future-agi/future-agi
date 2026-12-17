@@ -139,11 +139,18 @@ def update_member_role(
     workspace_id: Optional[UUID] = None,
     workspace_access: Optional[list[dict]] = None,
     workspace_access_provided: bool = False,
+    require_active_membership: bool = False,
+    min_actor_level: int | None = None,
 ) -> dict[str, Any]:
     """Apply an org-level and/or workspace-level role update for a target user.
 
     ``workspace_access_provided`` distinguishes "key omitted" from "key sent
     empty"; the DRF serializer defaults to ``[]`` so the caller has to tell us.
+
+    ``min_actor_level`` is for a caller that admits only actors at that
+    organization level and, below Owner, only targets below the actor (the
+    assistant's workspace grant). Both are read again under the locks, so a
+    demotion or promotion committed meanwhile refuses the update.
 
     Returns a ``changes`` dict for audit log + response.
     """
@@ -217,6 +224,10 @@ def update_member_role(
         if target_row is None or target_row.deleted:
             raise MemberRoleUpdateError("MEMBER_NOT_IN_ORG")
         target_membership.refresh_from_db(fields=["level", "role", "is_active"])
+        # The Members page can edit a pending invitation. A workspace grant
+        # to an existing member needs an active row even if an invite exists.
+        if require_active_membership and not target_membership.is_active:
+            raise MemberRoleUpdateError("MEMBER_DEACTIVATED_ROLE_UPDATE")
         if not target_membership.is_active and not _has_pending_invite(
             organization, target_user_id
         ):
@@ -224,6 +235,17 @@ def update_member_role(
 
         actor_membership = get_org_membership(actor, organization=organization)
         actor_level = actor_membership.level_or_legacy if actor_membership else 0
+        if min_actor_level is not None:
+            locked_actor_level = locked_org_level(
+                actor, organization, locked_state.org_memberships
+            )
+            if locked_actor_level < min_actor_level:
+                raise MemberRoleUpdateError("UNAUTHORIZED_ACCESS", status_code=403)
+            if (
+                locked_actor_level < Level.OWNER
+                and target_membership.level_or_legacy >= locked_actor_level
+            ):
+                raise MemberRoleUpdateError("UNAUTHORIZED_ACCESS", status_code=403)
         if org_level is not None:
             _apply_org_level_change(
                 organization=organization,
@@ -937,6 +959,28 @@ def _apply_ws_level_change(
     ws_level: int,
 ) -> int | None:
     """Set one seat's level in the role edit transaction and return its old level."""
+    if actor_level < Level.ADMIN:
+        if ws_level >= Level.WORKSPACE_ADMIN:
+            raise MemberRoleUpdateError("WS_ROLE_ASSIGN_FORBIDDEN", status_code=403)
+        locked_seats = list(
+            WorkspaceMembership._base_manager.select_for_update(of=("self",))
+            .filter(
+                workspace_id=workspace_id,
+                user_id__in=[actor.pk, target_membership.user_id],
+            )
+            .order_by("pk")
+        )
+        actor_seat = next(
+            (
+                row
+                for row in locked_seats
+                if row.user_id == actor.pk and row.is_active and not row.deleted
+            ),
+            None,
+        )
+        if actor_seat is None or not seat_admits_workspace_admin(actor_seat):
+            raise MemberRoleUpdateError("WS_ADMIN_REQUIRED", status_code=403)
+
     defaults = _active_ws_membership_defaults(ws_level, target_membership, actor)
     # Include deleted seats and seats outside the request's current workspace.
     # get_or_create retries on the same locking queryset if another insert wins.

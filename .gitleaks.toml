@@ -16,6 +16,8 @@ paths = [
     '''(?i)/templates/.*\.html$''',       # email templates (figmeta + Mailgun placeholders)
     '''docs/.*\.md$''',                   # documentation examples
     '''\.env\.example$''',
+    '''^frontend/src/sections/projects/LLMTracing/__tests__/BulkExportWarehouse\.test\.jsx$''',
+    '''^frontend/src/sections/projects/LLMTracing/__tests__/BulkExportWarehouseEdit\.test\.jsx$''',
 ]
 
 # Specific stopwords that are clearly placeholder values anywhere they appear.
@@ -44,6 +46,7 @@ regexes = [
     # checked on load (futureagi/ee/agenthub/topics/embed.py LOCAL_FILES).
     '''6fd5d72fe4589f189f8ebc006442dbb529bb7ce38f8082112682524616046452''',
     '''be50c3628f2bf5bb5e3a7f17b1f74611b2561a3a27eeab05e5aa30f411572037''',
+    '''^__encrypted__[0-9a-z]{8}$''',     # masked saved-secret sentinel in gateway settings test fixtures
 ]
 
 [[rules]]
@@ -55,5 +58,5 @@ tags = ["pii", "financial", "bank-wire"]
 [[rules.allowlists]]
 description = "Synthetic ABA-invalid test wire fixture (000000001 / 000000000001)"
 regexes = [
-    '''(?i)Routing:\s*000000001[\s\S]{0,80}Account:\s*000000000001''',
+    '''(?i)Routing:\s*000000001[\s\S]{0,80}Account:\s*000000000001\b''',
 ]

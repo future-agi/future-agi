@@ -46,6 +46,23 @@ build_local_images() { # standalone|distributed, [what], [tag]
   fi
 }
 
+# The code-evaluation sandbox, tagged TAG (default `local`). The stack runs it
+# as a non-root user on a read-only root filesystem, settings a published
+# executor of another release may not support. Its Dockerfile builds FROM the
+# base image it pins (ARG CODE_EXECUTOR_BASE); a pin that is neither on this
+# host nor published yet is built first, under that tag, from Dockerfile.base.
+build_local_code_executor() { # [tag]
+  local base
+  [[ -f futureagi/code-executor/Dockerfile ]] ||
+    die "futureagi/code-executor/Dockerfile is missing, so the code executor cannot be built from this checkout."
+  base="$(sed -n 's/^ARG CODE_EXECUTOR_BASE=//p' futureagi/code-executor/Dockerfile | head -n 1)"
+  [[ -n "$base" ]] || die "futureagi/code-executor/Dockerfile pins no CODE_EXECUTOR_BASE, so the code executor cannot be built from this checkout."
+  if ! docker image inspect "$base" >/dev/null 2>&1 && ! docker manifest inspect "$base" >/dev/null 2>&1; then
+    build_local_image "$base" -f futureagi/code-executor/Dockerfile.base futureagi/code-executor
+  fi
+  build_local_image "futureagi/code-executor:${1:-local}" futureagi/code-executor
+}
+
 # Standalone's app image alone, over the four component images already built
 # with TAG.
 build_local_standalone_app() { # [tag]

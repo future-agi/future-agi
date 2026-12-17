@@ -4421,7 +4421,7 @@
     {
       "name": "create_eval_task",
       "description": "Create an online evaluation task.",
-      "group": "observability",
+      "group": "observability_eval_writes",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -5101,7 +5101,7 @@
     {
       "name": "update_eval_task",
       "description": "Update and rerun an online evaluation task using eval_task_id and edit_type. Pause a running task first. edit_rerun preserves existing results; fresh_run DELETES previous results and starts again. May incur evaluation charges.",
-      "group": "observability",
+      "group": "observability_eval_writes",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -5783,7 +5783,7 @@
     {
       "name": "create_eval_config",
       "description": "Create a custom evaluation configuration from an eval template so it can be attached to an online evaluation task. Use when list_eval_configs has no entry for the template you want to run over spans.",
-      "group": "observability",
+      "group": "observability_eval_writes",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -6244,7 +6244,7 @@
     {
       "name": "pause_eval_task",
       "description": "Pause a running online evaluation task by eval_task_id. Already-launched evaluations may finish before the worker stops.",
-      "group": "observability",
+      "group": "observability_eval_writes",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -6285,7 +6285,7 @@
     {
       "name": "resume_eval_task",
       "description": "Resume a paused online evaluation task by eval_task_id, scheduling remaining evaluations. May incur evaluation charges.",
-      "group": "observability",
+      "group": "observability_eval_writes",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -8344,6 +8344,18 @@
                 "type": "null"
               }
             ]
+          },
+          "vapi_public_key": {
+            "anyOf": [
+              {
+                "title": "Vapi public key",
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -8396,7 +8408,8 @@
             "livekit_api_secret",
             "livekit_agent_name",
             "livekit_config_json",
-            "livekit_max_concurrency"
+            "livekit_max_concurrency",
+            "vapi_public_key"
           ]
         }
       },
@@ -8476,15 +8489,8 @@
             ]
           },
           "description": {
-            "anyOf": [
-              {
-                "title": "Description",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "title": "Description",
+            "type": "string"
           },
           "provider": {
             "anyOf": [
@@ -8710,6 +8716,18 @@
               }
             ]
           },
+          "vapi_public_key": {
+            "anyOf": [
+              {
+                "title": "Vapi public key",
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "epoch_constraints": {
             "$ref": "#/definitions/AgentEpochConstraintsPatch"
           }
@@ -8751,7 +8769,7 @@
                   "budget_credits": {
                     "title": "Budget credits",
                     "type": "integer",
-                    "maximum": 50000,
+                    "maximum": 500,
                     "minimum": 1
                   },
                   "max_minutes": {
@@ -8854,6 +8872,7 @@
             "livekit_agent_name",
             "livekit_config_json",
             "livekit_max_concurrency",
+            "vapi_public_key",
             "epoch_constraints"
           ]
         }
@@ -14622,9 +14641,10 @@
               {
                 "title": "Max credits",
                 "description": "Per-run credit limit at list rates. Omitting it uses the workspace maximum if one is configured; a value above the workspace maximum is refused.",
-                "type": "integer",
-                "maximum": 2147483647,
-                "minimum": 1
+                "type": "number",
+                "format": "decimal",
+                "maximum": 2147483647.0,
+                "minimum": 0.01
               },
               {
                 "type": "null"
@@ -20542,7 +20562,7 @@
           "budget_credits": {
             "title": "Budget credits",
             "type": "integer",
-            "maximum": 50000,
+            "maximum": 500,
             "minimum": 1
           },
           "max_minutes": {
@@ -20806,9 +20826,9 @@
           },
           "budget_credits": {
             "title": "Budget credits",
-            "description": "The attempt's limit in credits. Left out, the attempt's hold \u00d7 1.25, capped at 50,000 credits. Its hold is the most its check runs can hold at once.",
+            "description": "The attempt's limit in credits. Left out, the attempt's hold \u00d7 1.25, capped at 500 credits. Its hold is the most its check runs can hold at once.",
             "type": "integer",
-            "maximum": 50000,
+            "maximum": 500,
             "minimum": 1
           },
           "files": {
@@ -21345,7 +21365,7 @@
           "budget_credits": {
             "title": "Budget credits",
             "type": "integer",
-            "maximum": 50000,
+            "maximum": 500,
             "minimum": 1
           },
           "max_minutes": {
@@ -21625,6 +21645,10 @@
             "type": "string",
             "description": "Comma-separated connected account pool IDs."
           },
+          "billing_mode": {
+            "type": "string",
+            "description": "Comma-separated billing modes (managed, byok)."
+          },
           "request_id": {
             "type": "string"
           },
@@ -21718,6 +21742,7 @@
             "session_id",
             "api_key_id",
             "account_pool_id",
+            "billing_mode",
             "request_id",
             "model",
             "provider",
@@ -23449,6 +23474,28 @@
             ],
             "default": "desc"
           },
+          "content_search": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 128,
+            "description": "Literal text in eligible latest-version files. Narrow large searches with other filters."
+          },
+          "latest_test_failed": {
+            "type": "boolean"
+          },
+          "no_runtime_load_days": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 30,
+            "description": "Recording-capable published skills with no verified load in the preceding N days."
+          },
+          "regressed_after_last_label_move": {
+            "type": "boolean"
+          },
+          "used_by_agent_id": {
+            "type": "string",
+            "format": "uuid"
+          },
           "frontmatter_key": {
             "type": "string",
             "maxLength": 128,
@@ -23460,17 +23507,19 @@
             "enum": [
               "equals",
               "contains",
+              "starts_with",
+              "ends_with",
               "is_set",
               "not_equals",
               "not_contains",
               "is_not_set"
             ],
-            "description": "How frontmatter_key is matched; defaults to equals. contains ignores case. not_equals and not_contains also match skills whose latest frontmatter lacks the key. Skills without a published version never match."
+            "description": "How frontmatter_key is matched; defaults to equals. Contains, prefix and suffix matches ignore case. not_equals and not_contains also match skills whose latest frontmatter lacks the key. Skills without a published version never match."
           },
           "frontmatter_value": {
             "type": "string",
             "maxLength": 200,
-            "description": "Value for equals, contains and their negations; omit it for is_set and is_not_set. Non-text values compare by their JSON text."
+            "description": "Value for a text match; omit it for is_set and is_not_set. Non-text values compare by their JSON text."
           }
         },
         "additionalProperties": false
@@ -23494,6 +23543,11 @@
             "label",
             "sort",
             "order",
+            "content_search",
+            "latest_test_failed",
+            "no_runtime_load_days",
+            "regressed_after_last_label_move",
+            "used_by_agent_id",
             "frontmatter_key",
             "frontmatter_op",
             "frontmatter_value"

@@ -353,7 +353,7 @@ def _trace_any_span_filter_descriptors(
     """Return ``(column_id, col_type)`` in classifier witness order."""
 
     from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
-        compile_trace_filter_plans,
+        partition_trace_filter_plans,
     )
 
     descriptors: list[tuple[str, str]] = []
@@ -364,7 +364,8 @@ def _trace_any_span_filter_descriptors(
         try:
             # The compiler itself skips native windows. A raw attribute with
             # the same name still occupies a classifier witness ordinal.
-            plans = compile_trace_filter_plans([item])
+            # Candidate residuals (e.g. native trace tags) project no witness.
+            plans, _ = partition_trace_filter_plans([item])
         except (TypeError, ValueError):
             continue
         for plan in plans:

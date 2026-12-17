@@ -852,3 +852,69 @@ def test_units_only_select_content_for_small_explicit_reads(
     ]
     assert len(pages) == 1
     assert ('"content"' in pages[0]) is expected
+
+
+@pytest.mark.django_db
+def test_delete_config_stops_active_run_charges_spend_and_cancels_workflow(
+    auth_client, observe_project, user, cancelled, monkeypatch
+):
+    from decimal import Decimal
+
+    from ee.agenthub.insights import billing
+
+    charged = []
+    monkeypatch.setattr(
+        billing,
+        "charge",
+        lambda org_id, cost_usd, **kwargs: (
+            charged.append((str(org_id), float(cost_usd), kwargs)) or float(cost_usd)
+        ),
+    )
+
+    run_id = running_run(auth_client, observe_project)
+    run = InsightRun.objects.get(id=run_id)
+    run.cost_usd = Decimal("1.250000")
+    run.save(update_fields=["cost_usd"])
+    config_id = run.config_id
+
+    response = auth_client.delete(f"{CONFIGS}{config_id}/")
+    assert response.status_code == status.HTTP_200_OK
+
+    # Active run is stopped, workflow is cancelled, and accumulated spend is charged once.
+    assert cancelled == ["insight-run-wf"]
+    assert len(charged) == 1
+    assert charged[0][1] == pytest.approx(1.25)
+    assert charged[0][2]["source"] == "insights_report"
+    assert charged[0][2]["source_id"] == str(run_id)
+
+    deleted_run = InsightRun.all_objects.get(id=run_id)
+    assert deleted_run.deleted is True
+    assert deleted_run.status == "failed"
+    assert (deleted_run.progress or {}).get("error_code") == "stopped"
+
+
+@pytest.mark.django_db
+def test_delete_config_does_not_cancel_already_finished_runs(
+    auth_client, observe_project, cancelled, monkeypatch
+):
+    from ee.agenthub.insights import billing
+
+    charged = []
+    monkeypatch.setattr(
+        billing,
+        "charge",
+        lambda org_id, cost_usd, **kwargs: (
+            charged.append(float(cost_usd)) or float(cost_usd)
+        ),
+    )
+
+    run_id = running_run(auth_client, observe_project)
+    run = InsightRun.objects.get(id=run_id)
+    run.status = "completed"
+    run.save(update_fields=["status"])
+
+    response = auth_client.delete(f"{CONFIGS}{run.config_id}/")
+    assert response.status_code == status.HTTP_200_OK
+    assert cancelled == []
+    assert charged == []
+    assert InsightRun.all_objects.get(id=run_id).deleted is True

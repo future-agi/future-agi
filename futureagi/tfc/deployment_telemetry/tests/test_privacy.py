@@ -232,6 +232,8 @@ def test_sentry_scrubs_a_transcript_import_request_and_frame_variables():
         "harness/conversations/{id}/session-store/append/",
         "agent-fix-engine/{id}/v1/chat/completions",
         "agent-fix-engine/{id}/check-runs/",
+        "agent-reading-model/v1/messages",
+        "agent-reading-model/v1/chat/completions",
     ],
 )
 def test_guest_and_fix_engine_bodies_stay_off_spans_and_sentry(suffix):

@@ -47,15 +47,16 @@ describe("frontend runtime environment contract", () => {
   });
 
   // Read by insightsHubFlag.js, topicsTabFlag.js, topicsExploreFlag.js,
-  // why/whyExplainerFlag.js and skillTracesFlag.js (runtime first, then
-  // build), so one shared frontend image serves all E2E and self-hosted
-  // setups.
+  // why/whyExplainerFlag.js, skillTracesFlag.js, and config-global.js
+  // (runtime first, then build), so one shared frontend image serves all
+  // E2E and self-hosted setups.
   it.each([
     "VITE_INSIGHTS_HUB",
     "VITE_TOPICS_TAB",
     "VITE_TOPICS_EXPLORE",
     "VITE_WHY_EXPLAINER",
     "VITE_SKILL_TRACES",
+    "VITE_CONTAINER_IMAGE_WORLDS_ENABLED",
   ])("exposes %s through the container entrypoint", (name) => {
     expect(containerEntrypointSource).toMatch(new RegExp(`^${name}$`, "m"));
   });

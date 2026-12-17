@@ -33,6 +33,10 @@ class AddToNewDatasetObserveSerializer(serializers.Serializer):
     mapping_config = serializers.ListField(child=serializers.DictField(), required=True)
     new_dataset_name = serializers.CharField(required=True)
     select_all = serializers.BooleanField(required=False)
+    bulk_sync = serializers.BooleanField(required=False, default=False)
+    source_kind = serializers.ChoiceField(
+        choices=["trace", "span", "session"], required=False
+    )
     # With select_all: the grid's list filters (time window included). The
     # server resolves exactly the rows the grid counted, minus the ids sent
     # as exclusions. Omitted means the legacy whole-project select-all.
@@ -65,7 +69,7 @@ class AddToNewDatasetObserveSerializer(serializers.Serializer):
                 raise serializers.ValidationError(
                     {"session_ids": "Send session ids without trace or span ids."}
                 )
-            if not attrs.get("project"):
+            if not attrs.get("project") and not attrs.get("bulk_sync"):
                 raise serializers.ValidationError(
                     {"project": "A project is required with session ids."}
                 )
@@ -75,7 +79,14 @@ class AddToNewDatasetObserveSerializer(serializers.Serializer):
 class AddToExistingDatasetObserveSerializer(serializers.Serializer):
     span_ids = serializers.ListField(child=serializers.CharField(), required=False)
     trace_ids = serializers.ListField(child=serializers.UUIDField(), required=False)
+    session_ids = serializers.ListField(
+        child=serializers.CharField(max_length=255), required=False
+    )
     select_all = serializers.BooleanField(required=False)
+    bulk_sync = serializers.BooleanField(required=False, default=False)
+    source_kind = serializers.ChoiceField(
+        choices=["trace", "span", "session"], required=False
+    )
     # See AddToNewDatasetObserveSerializer.filters.
     filters = serializers.ListField(child=serializers.DictField(), required=False)
     project = serializers.UUIDField(required=False)

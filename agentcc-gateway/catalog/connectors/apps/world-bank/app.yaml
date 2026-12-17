@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "world-bank"
-version: "1.0.0"
+version: "1.0.1"
 name: "World Bank Open Data"
 description: "Query 16,000+ global World Development Indicators, sovereign debt, climate, and country metrics."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://datahelpdesk.worldbank.org/knowledgebase/topics/125589"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://datahelpdesk.worldbank.org/knowledgebase/topics/125589"
