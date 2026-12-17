@@ -140,6 +140,10 @@ else
     local|latest|local@*|latest@*) err "FI_COLLECTOR_VERSION must select a reviewed release, not local/latest"; exit 1 ;;
   esac
   AGENTCC_GATEWAY_VERSION=$(prompt_required AGENTCC_GATEWAY_VERSION "Gateway release (futureagi/agentcc-gateway)")
+  if ! gw_order_err=$(python3 -I "${REPO_ROOT}/deploy/update/gateway_order.py" --backend "$FUTURE_AGI_VERSION" --gateway "$AGENTCC_GATEWAY_VERSION" 2>&1); then
+    err "$gw_order_err"
+    exit 1
+  fi
   SERVING_VERSION=$(prompt_required SERVING_VERSION "Serving release (futureagi/serving)")
   CODE_EXECUTOR_VERSION=$(prompt_required CODE_EXECUTOR_VERSION "Code-executor release (futureagi/code-executor)")
   SIMULATION_RUNNER_VERSION=$(prompt_required SIMULATION_RUNNER_VERSION "Simulation SDK runner release (futureagi/future-agi-simulation-runner)")
@@ -232,6 +236,10 @@ while IFS= read -r image; do
   esac
 done <<< "$images"
 (( collector_found )) || { err "Missing production collector image"; exit 1; }
+if ! gw_order_err=$(python3 -I "${REPO_ROOT}/deploy/update/gateway_order.py" --env-file "$ENV_FILE" 2>&1); then
+  err "$gw_order_err"
+  exit 1
+fi
 
 if (( SKIP_UP )); then
   say ""

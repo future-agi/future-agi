@@ -1275,6 +1275,19 @@ if (( ${#pull_services[@]} > 0 )); then
   fi
 fi
 
+# Enforce gateway-first upgrade order before pulling or starting the stack.
+effective_backend_ver=$(compose_env_value FUTURE_AGI_VERSION "")
+effective_gateway_ver=$(compose_env_value AGENTCC_GATEWAY_VERSION "")
+if (( FROM_SOURCE == 1 )); then
+  [[ -z "${FUTURE_AGI_VERSION+x}" ]] && effective_backend_ver=local
+  if (( DISTRIBUTED == 1 )) && [[ -z "${AGENTCC_GATEWAY_VERSION+x}" ]]; then
+    effective_gateway_ver=local
+  fi
+fi
+if ! gw_order_err=$(check_gateway_version_order "$effective_backend_ver" "$effective_gateway_ver" 2>&1); then
+  die "$gw_order_err"
+fi
+
 if [[ "$(env_value FUTURE_AGI_VERSION "")" == local ]] && (( FROM_SOURCE == 0 )); then
   say "  ${DIM}FUTURE_AGI_VERSION=local: using the images last built by --from-source${RESET}"
 fi
