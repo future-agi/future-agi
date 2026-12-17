@@ -1435,6 +1435,77 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/accounts/organization/invite/accept/": {
+      get: {
+        operationId: "accounts_organization_invite_accept_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {
+          token: {
+            required: true,
+            schema: {
+              type: "string",
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/ExistingUserInvitePreviewResponse",
+          },
+          400: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId: "accounts_organization_invite_accept_create",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: {
+          $ref: "#/definitions/ExistingUserInviteAcceptRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/ExistingUserInviteAcceptResponse",
+          },
+          400: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/accounts/organization/invite/cancel/": {
       delete: {
         operationId: "accounts_organization_invite_cancel_delete",
@@ -98716,6 +98787,85 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           readOnly: true,
           minLength: 1,
+        },
+      },
+    },
+    ExistingUserInviteAcceptRequest: {
+      required: ["token"],
+      type: "object",
+      properties: {
+        token: {
+          title: "Token",
+          description: "Signed invite token from the invitation email.",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
+    ExistingUserInviteAcceptResponse: {
+      required: ["accepted", "invite_id", "organization_id", "org_name"],
+      type: "object",
+      properties: {
+        accepted: {
+          title: "Accepted",
+          type: "boolean",
+        },
+        invite_id: {
+          title: "Invite id",
+          type: "string",
+          format: "uuid",
+        },
+        organization_id: {
+          title: "Organization id",
+          type: "string",
+          format: "uuid",
+        },
+        org_name: {
+          title: "Org name",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
+    ExistingUserInvitePreviewResponse: {
+      required: [
+        "valid",
+        "invite_id",
+        "organization_id",
+        "org_name",
+        "email",
+        "invited_by",
+      ],
+      type: "object",
+      properties: {
+        valid: {
+          title: "Valid",
+          type: "boolean",
+        },
+        invite_id: {
+          title: "Invite id",
+          type: "string",
+          format: "uuid",
+        },
+        organization_id: {
+          title: "Organization id",
+          type: "string",
+          format: "uuid",
+        },
+        org_name: {
+          title: "Org name",
+          type: "string",
+          minLength: 1,
+        },
+        email: {
+          title: "Email",
+          type: "string",
+          format: "email",
+          minLength: 1,
+        },
+        invited_by: {
+          title: "Invited by",
+          type: "string",
         },
       },
     },

@@ -66,6 +66,7 @@ import type {
   AccountsNotificationsSnoozeCreateParams,
   AccountsNotificationsSnoozeListParams,
   AccountsNotificationsUnsubscribeListParams,
+  AccountsOrganizationInviteAcceptListParams,
   AccountsOrganizationMembersListParams,
   AccountsStringResultResponseApi,
   AccountsTokenPairResponseApi,
@@ -647,6 +648,9 @@ import type {
   ExecuteRequestApi,
   ExecuteRunTestApi,
   ExecutionStatusOnlyApi,
+  ExistingUserInviteAcceptRequestApi,
+  ExistingUserInviteAcceptResponseApi,
+  ExistingUserInvitePreviewResponseApi,
   ExperimentAddEvalResponseApi,
   ExperimentAdditionalEvaluationsRequestApi,
   ExperimentComparisonDetailsResponseApi,
@@ -5986,6 +5990,188 @@ export const accountsOrganizationInviteCreate = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(inviteCreateApi),
+    },
+  );
+};
+
+export type accountsOrganizationInviteAcceptListResponse200 = {
+  data: ExistingUserInvitePreviewResponseApi;
+  status: 200;
+};
+
+export type accountsOrganizationInviteAcceptListResponse400 = {
+  data: AccountsErrorResponseApi;
+  status: 400;
+};
+
+export type accountsOrganizationInviteAcceptListResponse401 = {
+  data: AccountsErrorResponseApi;
+  status: 401;
+};
+
+export type accountsOrganizationInviteAcceptListResponse403 = {
+  data: AccountsErrorResponseApi;
+  status: 403;
+};
+
+export type accountsOrganizationInviteAcceptListResponse404 = {
+  data: AccountsErrorResponseApi;
+  status: 404;
+};
+
+export type accountsOrganizationInviteAcceptListResponse500 = {
+  data: AccountsErrorResponseApi;
+  status: 500;
+};
+
+export type accountsOrganizationInviteAcceptListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 500>;
+};
+
+export type accountsOrganizationInviteAcceptListResponseSuccess =
+  accountsOrganizationInviteAcceptListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type accountsOrganizationInviteAcceptListResponseError = (
+  | accountsOrganizationInviteAcceptListResponse400
+  | accountsOrganizationInviteAcceptListResponse401
+  | accountsOrganizationInviteAcceptListResponse403
+  | accountsOrganizationInviteAcceptListResponse404
+  | accountsOrganizationInviteAcceptListResponse500
+  | accountsOrganizationInviteAcceptListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type accountsOrganizationInviteAcceptListResponse =
+  | accountsOrganizationInviteAcceptListResponseSuccess
+  | accountsOrganizationInviteAcceptListResponseError;
+
+export const getAccountsOrganizationInviteAcceptListUrl = (
+  params: AccountsOrganizationInviteAcceptListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/accounts/organization/invite/accept/?${stringifiedParams}`
+    : `/accounts/organization/invite/accept/`;
+};
+
+/**
+ * GET  /accounts/organization/invite/accept/?token=<token>
+    Validate the signed invite token for the authenticated user without
+    mutating membership or invite state.
+
+POST /accounts/organization/invite/accept/
+    Accept the pending organization invite bound to the signed token and
+    activate the user's organization and workspace memberships.
+ * @summary Preview or accept a pending organization invite for an existing user.
+ */
+export const accountsOrganizationInviteAcceptList = async (
+  params: AccountsOrganizationInviteAcceptListParams,
+  options?: RequestInit,
+): Promise<accountsOrganizationInviteAcceptListResponse> => {
+  return apiMutator<accountsOrganizationInviteAcceptListResponse>(
+    getAccountsOrganizationInviteAcceptListUrl(params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type accountsOrganizationInviteAcceptCreateResponse200 = {
+  data: ExistingUserInviteAcceptResponseApi;
+  status: 200;
+};
+
+export type accountsOrganizationInviteAcceptCreateResponse400 = {
+  data: AccountsErrorResponseApi;
+  status: 400;
+};
+
+export type accountsOrganizationInviteAcceptCreateResponse401 = {
+  data: AccountsErrorResponseApi;
+  status: 401;
+};
+
+export type accountsOrganizationInviteAcceptCreateResponse403 = {
+  data: AccountsErrorResponseApi;
+  status: 403;
+};
+
+export type accountsOrganizationInviteAcceptCreateResponse404 = {
+  data: AccountsErrorResponseApi;
+  status: 404;
+};
+
+export type accountsOrganizationInviteAcceptCreateResponse500 = {
+  data: AccountsErrorResponseApi;
+  status: 500;
+};
+
+export type accountsOrganizationInviteAcceptCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 500>;
+};
+
+export type accountsOrganizationInviteAcceptCreateResponseSuccess =
+  accountsOrganizationInviteAcceptCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type accountsOrganizationInviteAcceptCreateResponseError = (
+  | accountsOrganizationInviteAcceptCreateResponse400
+  | accountsOrganizationInviteAcceptCreateResponse401
+  | accountsOrganizationInviteAcceptCreateResponse403
+  | accountsOrganizationInviteAcceptCreateResponse404
+  | accountsOrganizationInviteAcceptCreateResponse500
+  | accountsOrganizationInviteAcceptCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type accountsOrganizationInviteAcceptCreateResponse =
+  | accountsOrganizationInviteAcceptCreateResponseSuccess
+  | accountsOrganizationInviteAcceptCreateResponseError;
+
+export const getAccountsOrganizationInviteAcceptCreateUrl = () => {
+  return `/accounts/organization/invite/accept/`;
+};
+
+/**
+ * GET  /accounts/organization/invite/accept/?token=<token>
+    Validate the signed invite token for the authenticated user without
+    mutating membership or invite state.
+
+POST /accounts/organization/invite/accept/
+    Accept the pending organization invite bound to the signed token and
+    activate the user's organization and workspace memberships.
+ * @summary Preview or accept a pending organization invite for an existing user.
+ */
+export const accountsOrganizationInviteAcceptCreate = async (
+  existingUserInviteAcceptRequestApi: ExistingUserInviteAcceptRequestApi,
+  options?: RequestInit,
+): Promise<accountsOrganizationInviteAcceptCreateResponse> => {
+  return apiMutator<accountsOrganizationInviteAcceptCreateResponse>(
+    getAccountsOrganizationInviteAcceptCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(existingUserInviteAcceptRequestApi),
     },
   );
 };
@@ -22048,7 +22234,9 @@ export const getApiHealthClickhouseListUrl = () => {
   sampling does.
 - routing: per-query-type routing configuration
 
-No authentication required (intended for infrastructure monitoring).
+Unauthenticated readiness checks receive only the readiness status.
+Internal monitoring callers authenticated with ``INTERNAL_API_SECRET``
+receive the full replication and routing diagnostics.
  * @summary Health check endpoint for the ClickHouse analytics backend.
  */
 export const apiHealthClickhouseList = async (

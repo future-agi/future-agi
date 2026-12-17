@@ -883,6 +883,56 @@ export const AccountsOrganizationInviteCreateResponse = zod.object({
 });
 
 /**
+ * GET  /accounts/organization/invite/accept/?token=<token>
+    Validate the signed invite token for the authenticated user without
+    mutating membership or invite state.
+
+POST /accounts/organization/invite/accept/
+    Accept the pending organization invite bound to the signed token and
+    activate the user's organization and workspace memberships.
+ * @summary Preview or accept a pending organization invite for an existing user.
+ */
+export const AccountsOrganizationInviteAcceptListQueryParams = zod.object({
+  token: zod
+    .string()
+    .describe("Signed invite token from the invitation email."),
+});
+
+export const AccountsOrganizationInviteAcceptListResponse = zod.object({
+  valid: zod.boolean(),
+  invite_id: zod.guid(),
+  organization_id: zod.guid(),
+  org_name: zod.string().min(1),
+  email: zod.email().min(1),
+  invited_by: zod.string(),
+});
+
+/**
+ * GET  /accounts/organization/invite/accept/?token=<token>
+    Validate the signed invite token for the authenticated user without
+    mutating membership or invite state.
+
+POST /accounts/organization/invite/accept/
+    Accept the pending organization invite bound to the signed token and
+    activate the user's organization and workspace memberships.
+ * @summary Preview or accept a pending organization invite for an existing user.
+ */
+
+export const AccountsOrganizationInviteAcceptCreateBody = zod.object({
+  token: zod
+    .string()
+    .min(1)
+    .describe("Signed invite token from the invitation email."),
+});
+
+export const AccountsOrganizationInviteAcceptCreateResponse = zod.object({
+  accepted: zod.boolean(),
+  invite_id: zod.guid(),
+  organization_id: zod.guid(),
+  org_name: zod.string().min(1),
+});
+
+/**
  * DELETE /accounts/organization/invite/cancel/
 Hard deletes the invite record.
  */
@@ -11446,7 +11496,9 @@ export const ApiDeploymentInfoListResponse = zod.object({
   sampling does.
 - routing: per-query-type routing configuration
 
-No authentication required (intended for infrastructure monitoring).
+Unauthenticated readiness checks receive only the readiness status.
+Internal monitoring callers authenticated with ``INTERNAL_API_SECRET``
+receive the full replication and routing diagnostics.
  * @summary Health check endpoint for the ClickHouse analytics backend.
  */
 
