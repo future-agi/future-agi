@@ -11,6 +11,7 @@ from collections.abc import Mapping
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from datetime import timedelta
+from decimal import Decimal
 from functools import wraps
 from types import SimpleNamespace
 from typing import Any, Literal
@@ -1457,7 +1458,7 @@ class RunTestExecutionView(APIView):
         run_test: RunTest,
         scenario_ids: list[str],
         simulator_id: str | None,
-        max_credits: int | None = None,
+        max_credits: Decimal | int | None = None,
         track_run_budget: bool = False,
     ) -> dict:
         """
@@ -1494,9 +1495,12 @@ class RunTestExecutionView(APIView):
             if track_run_budget and (
                 max_credits is not None or is_cloud_billing_active()
             ):
+                from simulate.services.harness_usage import json_credit_value
+
                 exec_metadata[NATIVE_RUN_BUDGET_KEY] = {
-                    "max_credits": max_credits,
+                    "max_credits": json_credit_value(max_credits),
                     "eval_cost_usd": "0.0000",
+                    "unit": "usd_1",
                 }
             # Create TestExecution record
             test_execution = TestExecution.objects.create(

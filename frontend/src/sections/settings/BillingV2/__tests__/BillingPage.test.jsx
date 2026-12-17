@@ -533,7 +533,7 @@ describe("BillingPageV2", () => {
     expect(formatInvoiceLineDescription({ description: "" })).toBe(
       "Usage charge",
     );
-    // Never expose internal pricing multipliers in the invoice label.
+    // The invoice names RL usage by its product, not its dimension key.
     expect(
       formatInvoiceLineDescription({ description: "rl_environment_model_usd" }),
     ).toBe("RL Environments");

@@ -16,6 +16,7 @@ from accounts.views.gcp_marketplace import (
 )
 from accounts.views.handoff_exchange import HandoffRedeemView, WebSocketTicketView
 from accounts.views.keys import GetKeysView, SecretKeyAPIViewSet
+from accounts.views.omega_session import OmegaSessionExchangeView
 from accounts.views.organization_selection import (
     OrganizationSelectionView,
     SwitchOrganizationView,
@@ -427,8 +428,17 @@ org_2fa_urls = [
     ),
 ]
 
+omega_session_urls = [
+    path(
+        "omega/session-exchange/",
+        OmegaSessionExchangeView.as_view(),
+        name="omega_session_exchange",
+    ),
+]
+
 urlpatterns = (
-    auth_urls
+    omega_session_urls
+    + auth_urls
     + signup_urls
     + user_urls
     + keys_urls
