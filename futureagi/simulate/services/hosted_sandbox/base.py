@@ -82,6 +82,17 @@ class SandboxPreview:
     headers: Mapping[str, str] = field(default_factory=dict)
 
 
+@dataclass(frozen=True)
+class SandboxSnapshotInfo:
+    """Metadata describing a provider runtime snapshot."""
+
+    id: str
+    name: str | None = None
+    names: tuple[str, ...] = ()
+    mode: str | None = None
+    created_at: str | None = None
+
+
 class SandboxProviderError(RuntimeError):
     def __init__(
         self,
@@ -190,6 +201,11 @@ class SandboxRuntimeProvider(ABC):
     supports_public_ingress = False
     # False when renew_ttl cannot extend a sandbox that already exists.
     supports_lease_renewal = True
+    supports_memory_pause = False
+
+    @property
+    def supports_coding_agent_template(self) -> bool:
+        return False
 
     def renew_ttl(self, sandbox: Any, ttl_seconds: int) -> None:
         """Re-arm the sandbox lease after provisioning, when supported.
@@ -229,3 +245,66 @@ class SandboxRuntimeProvider(ABC):
         self, sandbox: Any, port: int, *, expires_in_seconds: int
     ) -> SandboxPreview:
         raise NotImplementedError
+
+    def pause(
+        self,
+        sandbox: Any,
+        *,
+        keep_memory: bool = False,
+        retention_seconds: int | None = None,
+    ) -> bool:
+        del sandbox, keep_memory, retention_seconds
+        raise SandboxProviderConfigurationError(
+            f"{self.name} does not support pausing sandboxes"
+        )
+
+    def resume(
+        self,
+        sandbox_id: str,
+        *,
+        timeout: int = 60,
+        request_timeout: int | None = None,
+    ) -> Any:
+        del sandbox_id, timeout, request_timeout
+        raise SandboxProviderConfigurationError(
+            f"{self.name} does not support resuming paused sandboxes"
+        )
+
+    def set_paused_retention(self, sandbox: Any, retention_seconds: int) -> None:
+        del sandbox, retention_seconds
+        raise SandboxProviderConfigurationError(
+            f"{self.name} does not support paused retention configuration"
+        )
+
+    def create_snapshot(
+        self,
+        sandbox: Any,
+        *,
+        name: str | None = None,
+        mode: str = "filesystem",
+    ) -> SandboxSnapshotInfo:
+        del sandbox, name, mode
+        raise SandboxProviderConfigurationError(
+            f"{self.name} does not support creating runtime snapshots"
+        )
+
+    def list_snapshots(
+        self,
+        *,
+        sandbox: Any = None,
+        sandbox_id: str | None = None,
+        name: str | None = None,
+        limit: int | None = None,
+    ) -> list[SandboxSnapshotInfo]:
+        del sandbox, sandbox_id, name, limit
+        raise SandboxProviderConfigurationError(
+            f"{self.name} does not support listing runtime snapshots"
+        )
+
+    def delete_snapshot(
+        self, snapshot_id: str, *, sandbox_id: str | None = None
+    ) -> bool:
+        del snapshot_id, sandbox_id
+        raise SandboxProviderConfigurationError(
+            f"{self.name} does not support deleting runtime snapshots"
+        )

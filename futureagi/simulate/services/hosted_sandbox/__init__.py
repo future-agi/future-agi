@@ -17,6 +17,7 @@ from .base import (
     SandboxProviderError,
     SandboxProviderUnavailableError,
     SandboxRuntimeProvider,
+    SandboxSnapshotInfo,
 )
 from .daytona import DaytonaSandboxRuntimeProvider
 from .e2b import E2BSandboxRuntimeProvider
@@ -55,6 +56,7 @@ __all__ = [
     "SandboxProviderConfigurationError",
     "SandboxProviderUnavailableError",
     "SandboxRuntimeProvider",
+    "SandboxSnapshotInfo",
     "get_sandbox_provider",
     "read_event_window",
     "read_file_head",

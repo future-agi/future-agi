@@ -2631,14 +2631,27 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                 {"prompt_tokens": input_tokens, "completion_tokens": output_tokens},
             )
             gateway_cost_usd = float(gateway_cost_usd or 0)
-            actual_cost_usd = (
-                gateway_cost_usd if gateway_cost_usd > 0 else cost_result["total_cost"]
-            )
-            pricing_source = (
-                "gateway"
-                if gateway_cost_usd > 0
-                else cost_result.get("pricing_source", "")
-            )
+            catalog_cost = cost_result.get("total_cost")
+            if gateway_cost_usd > 0:
+                actual_cost_usd = gateway_cost_usd
+                pricing_source = "gateway"
+            elif catalog_cost is not None:
+                actual_cost_usd = float(catalog_cost)
+                pricing_source = cost_result.get("pricing_source", "")
+            else:
+                # Fail-closed conservative ceiling for unknown models so Falcon AI
+                # turns are never silently dropped on InvalidOperation(Decimal(None)).
+                actual_cost_usd = (
+                    input_tokens * 5.0 + output_tokens * 15.0
+                ) / 1_000_000.0
+                pricing_source = "unknown_ceiling"
+                logger.warning(
+                    "falcon_ai_unknown_model_pricing_fallback",
+                    model=model_used,
+                    input_tokens=input_tokens,
+                    output_tokens=output_tokens,
+                    fallback_cost_usd=actual_cost_usd,
+                )
 
             config = BillingConfig.get()
             credits = config.calculate_ai_credits(actual_cost_usd)

@@ -443,12 +443,12 @@ class TestSubmit:
         # more than its estimate holds what it costs: a quarter more is room for that.
         assert hold == Decimal("1.00")
         assert response.json()["request"]["budget_credits"] == math.ceil(
-            hold * Decimal("1.25") * 100
+            hold * Decimal("1.25")
         )
         # The submit route's docs state the same default.
         budget = AgentFixCodingAgentAttemptSerializer().fields["budget_credits"]
         assert (
-            "Left out, the attempt's hold × 1.25, capped at 50,000 credits."
+            "Left out, the attempt's hold × 1.25, capped at 500 credits."
             in budget.help_text
         )
 
@@ -470,7 +470,7 @@ class TestSubmit:
             422,
             "fix_attempt_too_large",
         )
-        assert "50,100 credits" in response.json()["message"]
+        assert "501 credits" in response.json()["message"]
         assert brief["blocked"]["code"] == "fix_attempt_too_large"
         assert not AgentFixRun.no_workspace_objects.exists()
 
@@ -491,7 +491,7 @@ class TestSubmit:
 
         assert brief["blocked"] is None
         assert response.status_code == 201, response.content
-        assert response.json()["request"]["budget_credits"] == 50_000
+        assert response.json()["request"]["budget_credits"] == 500
 
     def test_a_summary_may_be_left_out(self, auth_client, source_run):
         response = auth_client.post(
@@ -655,17 +655,17 @@ class TestSubmit:
         assert read["counted"] is None
 
     def test_a_given_budget_is_kept(self, auth_client, source_run):
-        response = _submit(auth_client, source_run, budget_credits=900)
+        response = _submit(auth_client, source_run, budget_credits=9)
 
-        assert response.json()["request"]["budget_credits"] == 900
+        assert response.json()["request"]["budget_credits"] == 9
 
     @pytest.mark.parametrize(
         ("hold", "given", "code"),
         [
             # The fixture's $1.00 hold is 100 credits: 99 would refuse its own runs.
-            (None, 99, "fix_budget_below_hold"),
+            (Decimal("5"), 4, "fix_budget_below_hold"),
             # $501 of holds is past the 50,000 credits an Epoch may use, whatever is given.
-            (Decimal("501"), 50_000, "fix_attempt_too_large"),
+            (Decimal("501"), 500, "fix_attempt_too_large"),
         ],
         ids=["below-the-hold", "past-the-limit"],
     )

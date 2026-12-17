@@ -1,4 +1,5 @@
 import re
+from decimal import Decimal
 
 from rest_framework import serializers
 
@@ -46,9 +47,12 @@ class CallExecutionRerunSerializer(serializers.Serializer):
         ),
     )
     # Raise this run's credit limit before resuming; allowed only with unfinished_only.
-    max_credits = serializers.IntegerField(
-        min_value=1,
-        max_value=MAX_RUN_CREDITS,
+    max_credits = serializers.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        coerce_to_string=False,
+        min_value=Decimal("0.01"),
+        max_value=Decimal(str(MAX_RUN_CREDITS)),
         required=False,
         allow_null=True,
     )

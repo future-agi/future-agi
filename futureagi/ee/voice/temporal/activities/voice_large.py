@@ -1518,15 +1518,21 @@ async def deduct_call_cost(input: DeductCostInput) -> None:
         except ImportError:
             return
 
+        from simulate.services.voice_billing import billable_voice_sim_seconds
+
         org_id = str(call.test_execution.run_test.organization_id)
         is_voice = call.simulation_call_type == CallExecution.SimulationCallType.VOICE
-        billable_minutes = billable_voice_sim_minutes(call.duration_seconds)
 
         # One event per call execution and workflow run: activity retries share
         # it, and a rerun that reuses the row gets its own.
         run_id = activity.info().workflow_run_id
         event_id = str(uuid5(NAMESPACE_URL, f"simulate:call-usage:{call.id}:{run_id}"))
+        emitted_amount: float | int = 1
         if is_voice:
+            billable_secs = billable_voice_sim_seconds(call.duration_seconds)
+            billable_mins = billable_voice_sim_minutes(call.duration_seconds)
+            if billable_secs <= 0 or billable_mins <= 0:
+                return
             from asgiref.sync import sync_to_async
 
             from simulate.services.test_executor import (
@@ -1544,20 +1550,26 @@ async def deduct_call_cost(input: DeductCostInput) -> None:
                             f"Voice call {input.call_id} already charged for this attempt, skipping usage emit"
                         )
                         return
-            emitted_amount: float | int = float(billable_minutes)
-            emit(
-                UsageEvent(
-                    event_id=voice_event_id,
-                    org_id=org_id,
-                    event_type=BillingEventType.VOICE_CALL,
-                    amount=emitted_amount,
-                    properties={
-                        "source": "simulate",
-                        "source_id": str(call.id),
-                        "duration_seconds": call.duration_seconds,
-                    },
+            emitted_amount = float(billable_mins)
+            if (
+                emit is not None
+                and UsageEvent is not None
+                and BillingEventType is not None
+            ):
+                emit(
+                    UsageEvent(
+                        event_id=voice_event_id,
+                        org_id=org_id,
+                        event_type=BillingEventType.VOICE_CALL,
+                        amount=emitted_amount,
+                        properties={
+                            "source": "simulate",
+                            "source_id": str(call.id),
+                            "duration_seconds": call.duration_seconds,
+                            "billable_seconds": float(billable_secs),
+                        },
+                    )
                 )
-            )
         else:
             emitted_amount = _resolve_text_call_tokens(call)
             if emitted_amount <= 0:
@@ -1565,20 +1577,25 @@ async def deduct_call_cost(input: DeductCostInput) -> None:
                     f"No token count for text_call {input.call_id}, skipping usage emit"
                 )
                 return
-            emit(
-                UsageEvent(
-                    event_id=event_id,
-                    org_id=org_id,
-                    event_type=BillingEventType.TEXT_CALL,
-                    amount=emitted_amount,
-                    properties={
-                        "source": "simulate",
-                        "source_id": str(call.id),
-                        "unit": "tokens",
-                        "total_tokens": emitted_amount,
-                    },
+            if (
+                emit is not None
+                and UsageEvent is not None
+                and BillingEventType is not None
+            ):
+                emit(
+                    UsageEvent(
+                        event_id=event_id,
+                        org_id=org_id,
+                        event_type=BillingEventType.TEXT_CALL,
+                        amount=emitted_amount,
+                        properties={
+                            "source": "simulate",
+                            "source_id": str(call.id),
+                            "unit": "tokens",
+                            "total_tokens": emitted_amount,
+                        },
+                    )
                 )
-            )
 
         activity.logger.info(
             f"Emitted {'voice_call' if is_voice else 'text_call'} usage: "
