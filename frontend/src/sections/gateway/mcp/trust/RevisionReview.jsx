@@ -248,7 +248,8 @@ export default function RevisionReview({ gatewayId, organizationId, canEdit }) {
             definition.
           </Typography>
         </Box>
-        {!empty && (
+        {/* On a failed load the error's Try again is the one way out. */}
+        {!empty && !failed && (
           <Button
             variant="outlined"
             onClick={refresh}
@@ -300,9 +301,13 @@ export default function RevisionReview({ gatewayId, organizationId, canEdit }) {
       {failed && (
         <Alert
           severity="error"
-          action={<Button onClick={refresh}>Try again</Button>}
+          action={
+            <Button variant="outlined" onClick={refresh}>
+              Try again
+            </Button>
+          }
         >
-          Could not load tool revisions or pins. Refresh to try again.
+          Could not load tool revisions or pins.
         </Alert>
       )}
       {stale && (
@@ -379,6 +384,7 @@ export default function RevisionReview({ gatewayId, organizationId, canEdit }) {
                 <Box>
                   <CopyReferenceButton value={String(revision)} />
                   <Button
+                    variant="outlined"
                     disabled={disabled}
                     onClick={() => choose("unpin", { key: name, revision })}
                   >

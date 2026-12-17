@@ -21,11 +21,8 @@ import StackedRowCards from "../components/StackedRowCards";
 import useCardLayout from "../components/useCardLayout";
 import StackedCardsSkeleton from "../components/StackedCardsSkeleton";
 
-import {
-  GatewayEmptyState,
-  GatewayGrid,
-  GatewayStatusChip,
-} from "../components/frame";
+import StatusBadge from "src/components/status-badge/StatusBadge";
+import { GatewayEmptyState, GatewayGrid } from "../components/frame";
 import { GatewayIcon } from "../shell/gateway-icons";
 import { EMPTY, NO_PRICE, costTooltip, isUnpriced } from "../utils/formatters";
 import { REQUEST_TAG } from "../constants/requestTags";
@@ -45,7 +42,8 @@ import {
 import { formatMs, statusOf } from "./logStatus";
 import { callEndOf } from "./callEnd";
 import { NO_CHARGE, formatLogCostCell, noChargeComputed } from "./logCost";
-import { providerLabel } from "../utils/providerLabel";
+import { isManagedMode, providerLabel } from "../utils/providerLabel";
+import { providerDisplayName } from "../providers/providerDisplayName";
 import { deniedLayerOf, deniedToolOf, denialReason } from "./enforcement";
 
 // The Logs table: one dense row per request on the Future AGI grid (AG Grid
@@ -103,8 +101,10 @@ function Text({ children, title, sx }) {
     children === null || children === undefined || children === ""
       ? EMPTY
       : children;
+  // The design system's table mutes a cell with nothing to say.
+  const quiet = value === EMPTY && { color: "text.tertiary" };
   return (
-    <Box component="span" title={title} sx={{ ...textSx, ...sx }}>
+    <Box component="span" title={title} sx={{ ...textSx, ...sx, ...quiet }}>
       {value}
     </Box>
   );
@@ -195,6 +195,8 @@ RefusalStatus.propTypes = { status: PropTypes.object.isRequired };
 // The cell's spans take the click themselves (a chip would pass pointer
 // events through to what lies under it), so a click on "Denied" opens the
 // row like a click anywhere else on it.
+const STATUS_BADGE_ROLE = { error: "danger", warning: "warning" };
+
 function StatusCell({ data }) {
   const status = statusOf(data);
   const callEnd = callEndOf(data);
@@ -222,10 +224,12 @@ function StatusCell({ data }) {
           {status.label}
         </Box>
       ) : (
-        <GatewayStatusChip
-          tone={status.tone}
+        // The same badge the Guardrails Logs gives a status code: a dot
+        // and the code, coloured by its class.
+        <StatusBadge
+          status={status.label}
           label={status.label}
-          showIcon={false}
+          role={STATUS_BADGE_ROLE[status.tone] || "neutral"}
         />
       )}
       {callEnd && (
@@ -300,7 +304,13 @@ const BUILTIN_RENDERERS = {
     return <Text title={model}>{model}</Text>;
   },
   provider: ({ data }) => {
-    const label = providerLabel(data.provider, data.billing_mode);
+    // A brand name ("OpenAI", "AWS Bedrock"), as the Providers tab names
+    // it, not the id the gateway records.
+    const label = isManagedMode(data.billing_mode)
+      ? providerLabel(data.provider, data.billing_mode)
+      : data.provider
+        ? providerDisplayName({ name: data.provider })
+        : "";
     return <Text title={label || undefined}>{label}</Text>;
   },
   application: ({ data }) => (
@@ -334,7 +344,11 @@ const BUILTIN_RENDERERS = {
       title={`Total ${data.total_tokens ?? 0} tokens`}
       sx={{ fontVariantNumeric: "tabular-nums" }}
     >
-      {`${data.input_tokens ?? 0} / ${data.output_tokens ?? 0}`}
+      {/* A request that used no tokens (refused, failed) has none to
+          count: the empty mark, not "0 / 0". */}
+      {!Number(data.input_tokens) && !Number(data.output_tokens)
+        ? EMPTY
+        : `${data.input_tokens ?? 0} / ${data.output_tokens ?? 0}`}
     </Text>
   ),
   sessionId: ({ data }) => (
@@ -385,6 +399,8 @@ const withoutColumnChooser = ({ defaultItems }) =>
 // shades the right edge while columns lie past it. A phone pins nothing: a
 // pinned column would take most of its little room. null unpins: AG Grid
 // keeps a pin a column def leaves undefined.
+const NUMERIC_KEYS = new Set(["latencyMs", "cost", "totalTokens"]);
+
 const PINNED_TIME = {
   pinned: "left",
   width: GRID_MIN_WIDTH.startedAt,
@@ -486,6 +502,8 @@ function toColDef(
   const active = field && sort.replace(/^-/, "") === field;
   return {
     ...base,
+    // Figures right-aligned, as the design system's table sets numbers.
+    ...(NUMERIC_KEYS.has(col.key) && { type: "rightAligned" }),
     cellRenderer: BUILTIN_RENDERERS[col.key],
     ...(field && {
       sortable: true,
@@ -747,6 +765,7 @@ const RequestTable = ({
           severity="warning"
           action={
             <Button
+              variant="outlined"
               color="inherit"
               disabled={isFetching}
               onClick={() => (onRetryRefresh ?? refetch)()}
@@ -779,8 +798,6 @@ const RequestTable = ({
           onGridReady={onGridReady}
           onSortChanged={handleSortChanged}
           getMainMenuItems={withoutColumnChooser}
-          rowHeight={32}
-          headerHeight={36}
           suppressMovableColumns
           scrollCue
           rowStyle={{ cursor: "pointer" }}
@@ -827,7 +844,14 @@ const RequestTable = ({
               page: "1",
             })
           }
-          sx={{ flexShrink: 0, borderTop: 0 }}
+          sx={{
+            flexShrink: 0,
+            borderTop: 0,
+            // The page drops the frame's floating-button room for the grid:
+            // the pager row sits beside the button instead (FalconAIFab:
+            // 84 px up, 40 px tall, 16 px in), clear of its right edge.
+            ...(!cards && { pr: "56px", mb: `${84 + 40 + 8 - 16 - 52}px` }),
+          }}
         />
       )}
     </Box>

@@ -93,12 +93,14 @@ describe("Integrations stays while MCP status loads, fails or a switch is off", 
     expect(screen.queryByText(OFF_SENTENCE)).toBeNull();
     const loading = screen.getByRole("status", { name: "Loading apps" });
     expect(loading).toBeVisible();
-    expect(loading.querySelectorAll(".MuiSkeleton-root").length).toBeGreaterThan(0);
+    expect(
+      loading.querySelectorAll(".MuiSkeleton-root").length,
+    ).toBeGreaterThan(0);
     expect(screen.queryByText("catalogue filters")).toBeNull();
     expect(screen.queryByTestId("catalogue-drawer")).toBeNull();
   });
 
-  it("status read error without usable rows shows Retry, not setup or empty copy", async () => {
+  it("status read error without usable rows shows Try again, not setup or empty copy", async () => {
     api.get.mockResolvedValue({ data: { results: [] } });
     state.current = { isError: true };
     render(tree());
@@ -107,7 +109,7 @@ describe("Integrations stays while MCP status loads, fails or a switch is off", 
     expect(
       await screen.findByRole("heading", { name: "Apps could not be loaded" }),
     ).toBeVisible();
-    expect(screen.getByRole("button", { name: "Retry" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeVisible();
     expect(screen.queryByTestId("catalogue-drawer")).toBeNull();
   });
 

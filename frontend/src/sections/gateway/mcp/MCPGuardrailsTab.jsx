@@ -168,7 +168,7 @@ const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId }) => {
       <Stack spacing={3}>
         <Section variant="panel">
           <Typography variant="subtitle1" fontWeight={600} gutterBottom>
-            General Settings
+            General settings
           </Typography>
           <Stack spacing={1}>
             <FormControlLabel
@@ -205,7 +205,7 @@ const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId }) => {
 
         <Section variant="panel">
           <Typography variant="subtitle1" fontWeight={600} gutterBottom>
-            Blocked Tools
+            Blocked tools
           </Typography>
           <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
             Tools in this list will be blocked from execution. Use the
@@ -245,7 +245,7 @@ const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId }) => {
 
         <Section variant="panel">
           <Typography variant="subtitle1" fontWeight={600} gutterBottom>
-            Allowed Servers
+            Allowed servers
           </Typography>
           <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
             If set, only tools from these servers will be accessible. Leave
@@ -285,7 +285,7 @@ const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId }) => {
 
         <Section variant="panel">
           <Typography variant="subtitle1" fontWeight={600} gutterBottom>
-            Per-Tool Rate Limits
+            Per-tool rate limits
           </Typography>
           <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
             Limit how many times a specific tool can be called per minute.

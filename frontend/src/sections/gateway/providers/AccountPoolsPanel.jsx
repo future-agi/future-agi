@@ -553,7 +553,7 @@ export default function AccountPoolsPanel({
         <Alert
           severity="warning"
           action={
-            <Button color="inherit" onClick={() => poolsQuery.refetch()}>
+            <Button variant="outlined" color="inherit" onClick={() => poolsQuery.refetch()}>
               Try again
             </Button>
           }

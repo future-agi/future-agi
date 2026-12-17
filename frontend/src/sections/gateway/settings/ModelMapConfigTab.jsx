@@ -127,7 +127,7 @@ const ModelMapConfigTab = ({ modelMap, onChange, gatewayId }) => {
           <Alert severity="info" sx={{ mb: 2 }}>Select a gateway to choose a configured provider.</Alert>
         ) : providerReadFailed ? (
           <Alert severity="warning" sx={{ mb: 2 }} action={
-            <Button onClick={() => providerQuery.refetch()} disabled={providerQuery.isFetching}>Try providers again</Button>
+            <Button variant="outlined" onClick={() => providerQuery.refetch()} disabled={providerQuery.isFetching}>Try providers again</Button>
           }>
             Could not load configured providers. Existing mappings are unchanged.
           </Alert>

@@ -223,7 +223,11 @@ export default function RuleDrawer({
                 stats.feedbackState === "error") &&
                 onRetryStats && (
                   <Box sx={{ gridColumn: "1 / -1" }}>
-                    <Button size="small" onClick={onRetryStats}>
+                    <Button
+                      variant="outlined"
+                      size="small"
+                      onClick={onRetryStats}
+                    >
                       Retry activity
                     </Button>
                   </Box>
@@ -293,6 +297,7 @@ export default function RuleDrawer({
             {row && onRemove && (
               <GatewayAdminOnly allowed={canEdit}>
                 <Button
+                  variant="outlined"
                   color="error"
                   disabled={busy || !canEdit || !canRemove}
                   title={

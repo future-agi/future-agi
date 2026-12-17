@@ -80,6 +80,10 @@ const ORG_MCP = {
 // MCP is off.
 const ORG_OFF_LINE =
   "What you add here is saved and connects when you turn MCP on.";
+// The line is now the end of the banner's message, not an element of its own.
+const ORG_OFF_RE = new RegExp(
+  ORG_OFF_LINE.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
+);
 // The text a tab's aria-describedby points at.
 const descriptionOf = (el) =>
   document.getElementById(el.getAttribute("aria-describedby"))?.textContent;
@@ -760,7 +764,7 @@ describe("MCP status", () => {
       );
       for (const slug of slugs) {
         const { unmount } = renderShell(`/dashboard/gateway/mcp?tab=${slug}`);
-        expect(screen.getAllByText(ORG_OFF_LINE)).toHaveLength(1);
+        expect(screen.getAllByText(ORG_OFF_RE)).toHaveLength(1);
         expect(
           screen.getAllByText(/MCP is off for this organization/i),
         ).toHaveLength(1);
@@ -771,14 +775,14 @@ describe("MCP status", () => {
     it("keeps the banner's Turn on MCP the first action; the line offers none", () => {
       org.level = 8;
       renderShell("/dashboard/gateway/mcp?tab=servers");
-      const line = screen.getByText(ORG_OFF_LINE);
+      const line = screen.getByText(ORG_OFF_RE);
       expect(within(line).queryByRole("button")).toBeNull();
       const turnOn = screen.getAllByRole("button", { name: "Turn on MCP" });
       expect(turnOn).toHaveLength(1);
-      expect(
-        turnOn[0].compareDocumentPosition(line) &
-          Node.DOCUMENT_POSITION_FOLLOWING,
-      ).toBeTruthy();
+      // The line is the banner's own message, beside its one action.
+      expect(line.closest(".MuiAlert-root")).toBe(
+        turnOn[0].closest(".MuiAlert-root"),
+      );
     });
 
     // The gateway lists and serves the org's tools only while MCP is on, so
@@ -801,7 +805,7 @@ describe("MCP status", () => {
         "Turn on MCP to test",
       );
       expect(screen.queryByText("playground tab")).toBeNull();
-      expect(screen.getByText(ORG_OFF_LINE)).toBeInTheDocument();
+      expect(screen.getByText(ORG_OFF_RE)).toBeInTheDocument();
       const calls = screen.getByRole("tab", { name: "Tool calls" });
       expect(calls).toBeEnabled();
       expect(calls).not.toHaveAttribute("aria-disabled");
@@ -840,7 +844,7 @@ describe("MCP status", () => {
     statusQuery.current = { data: status, isError: false };
     configQuery.current = { data };
     renderShell("/dashboard/gateway/mcp?tab=servers");
-    expect(screen.queryByText(ORG_OFF_LINE)).toBeNull();
+    expect(screen.queryByText(ORG_OFF_RE)).toBeNull();
   });
 
   it.each([false, true])(

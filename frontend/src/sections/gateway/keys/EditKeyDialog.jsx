@@ -284,6 +284,7 @@ const EditKeyDialog = ({ open, onClose, keyData, gatewayId }) => {
                 )}
               </Typography>
               <Button
+                variant="outlined"
                 size="small"
                 onClick={clearExpiry}
                 disabled={!expiry && (!expiryChanged || expiryCleared)}

@@ -16,6 +16,7 @@ import Skeleton from "@mui/material/Skeleton";
 import Tab from "@mui/material/Tab";
 import { tabsClasses } from "@mui/material/Tabs";
 import TextField from "@mui/material/TextField";
+import Alert from "@mui/material/Alert";
 import Tooltip from "@mui/material/Tooltip";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { enqueueSnackbar } from "notistack";
@@ -40,7 +41,6 @@ import { MCPClientsBlockedNotice } from "./clients/MCPClientsAccessNotice";
 import { isClientOAuthStatusKnown } from "./clients/clientStatus";
 import MCPStatusBanner, {
   MCP_ORG_OFF_HINT,
-  MCP_ORG_OFF_LINE,
   MCP_TURN_ON_TO_TEST,
   mcpVerdict,
 } from "./MCPStatusBanner";
@@ -252,7 +252,11 @@ OffNoticeTab.propTypes = {
 };
 
 const MCPManagementSection = () => {
-  const { gatewayId, hosted: gatewayHosted, deploymentModeConfirmed } = useGatewayContext();
+  const {
+    gatewayId,
+    hosted: gatewayHosted,
+    deploymentModeConfirmed,
+  } = useGatewayContext();
   const { currentOrganizationId } = useOrganization();
   // Drafts and answers live only in this mounted session, never in URLs or
   // browser storage. A different organization or gateway starts a new session.
@@ -266,7 +270,11 @@ const MCPManagementSection = () => {
   );
 };
 
-const MCPManagementSession = ({ gatewayId, gatewayHosted, deploymentModeConfirmed }) => {
+const MCPManagementSession = ({
+  gatewayId,
+  gatewayHosted,
+  deploymentModeConfirmed,
+}) => {
   const { tab: pathSlug } = useParams();
   const [searchParams] = useSearchParams();
   const fromConnector = Boolean(
@@ -685,7 +693,8 @@ const MCPManagementSession = ({ gatewayId, gatewayHosted, deploymentModeConfirme
       // Explorer/download gates are independent and do not hide base MCP controls.
       actions={
         <>
-          {verdict.label && (
+          {/* A state with a banner says it there, not in a chip as well. */}
+          {verdict.label && !verdict.title && (
             <GatewayStatusChip tone={verdict.tone} label={verdict.label} />
           )}
           {siemAvailable && (
@@ -737,11 +746,12 @@ const MCPManagementSession = ({ gatewayId, gatewayHosted, deploymentModeConfirme
       ))}
 
       {turnOnReasonShown && (
+        // The tab's hover hint shows this; kept for screen readers only.
         <Typography
           typography="s2"
           color="text.secondary"
           data-testid="mcp-try-tool-off-reason"
-          sx={{ my: 0 }}
+          sx={visuallyHidden}
         >
           Try a tool:{" "}
           <Box component="span" id={turnOnNoticeId}>
@@ -766,16 +776,6 @@ const MCPManagementSession = ({ gatewayId, gatewayHosted, deploymentModeConfirme
           />
         ) : (
           <>
-            {orgOff && (
-              <Typography
-                typography="s2"
-                color="text.secondary"
-                data-testid="mcp-org-off-line"
-                sx={{ mb: offNotice ? 0.5 : 1.5 }}
-              >
-                {MCP_ORG_OFF_LINE}
-              </Typography>
-            )}
             {offNotice && (
               <Typography
                 typography="s2"

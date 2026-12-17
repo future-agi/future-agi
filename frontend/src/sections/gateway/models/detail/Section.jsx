@@ -7,8 +7,10 @@ import SvgColor from "src/components/svg-color";
 import { GatewayGrid } from "../../components/frame";
 import { copyText } from "../copyText";
 import { GATEWAY_MONO } from "../../utils/fonts";
+import { ROW_HEIGHT, TABLE_HEADER_HEIGHT } from "src/theme/sizes";
 
-// A bordered block of the model page, with an s1 medium title, an optional
+// A bordered block of the model page, with an m3 semibold title (as in
+// models/auto/AutoSection), an optional
 // one-line note and actions on the right.
 export function Section({ title, note, actions, children, sx }) {
   return (
@@ -37,8 +39,9 @@ export function Section({ title, note, actions, children, sx }) {
       >
         <Box sx={{ minWidth: 0 }}>
           <Typography
-            typography="s1"
-            fontWeight="fontWeightMedium"
+            typography="m3"
+            fontWeight="fontWeightSemiBold"
+            color="text.primary"
             component="h2"
           >
             {title}
@@ -91,11 +94,11 @@ CopyButton.propTypes = {
   message: PropTypes.string,
 };
 
-export function Mono({ children, sx }) {
+export function Mono({ children, typography = "s2", sx }) {
   return (
     <Typography
       component="span"
-      typography="s2"
+      typography={typography}
       sx={{ fontFamily: GATEWAY_MONO, overflowWrap: "anywhere", ...sx }}
     >
       {children}
@@ -103,7 +106,11 @@ export function Mono({ children, sx }) {
   );
 }
 
-Mono.propTypes = { children: PropTypes.node, sx: PropTypes.object };
+Mono.propTypes = {
+  children: PropTypes.node,
+  typography: PropTypes.string,
+  sx: PropTypes.object,
+};
 
 // A table that scrolls sideways inside its section on a narrow screen
 // instead of clipping its last column.
@@ -136,7 +143,11 @@ const NO_MIN_BODY = {
 
 // A small fact table on the model page: a gateway grid (AG Grid on the
 // Future AGI theme, as on run detail) sized to its rows, read-only.
-export function FactGrid({ rowData, columnDefs, rowHeight = 36 }) {
+export function FactGrid({
+  rowData,
+  columnDefs,
+  rowHeight = ROW_HEIGHT.default,
+}) {
   return (
     <Box sx={NO_MIN_BODY}>
       <GatewayGrid
@@ -146,7 +157,7 @@ export function FactGrid({ rowData, columnDefs, rowHeight = 36 }) {
         defaultColDef={FACT_COL_DEF}
         domLayout="autoHeight"
         height="auto"
-        headerHeight={36}
+        headerHeight={TABLE_HEADER_HEIGHT.default}
         rowHeight={rowHeight}
         suppressMovableColumns
       />

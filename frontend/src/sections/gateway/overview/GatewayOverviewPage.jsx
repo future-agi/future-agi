@@ -13,7 +13,9 @@ import TextField from "@mui/material/TextField";
 import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
 
+import MetricStrip from "src/components/metric-strip";
 import { RouterLink } from "src/routes/components";
+import { ROW_HEIGHT, TABLE_HEADER_HEIGHT } from "src/theme/sizes";
 import { paths } from "src/routes/paths";
 import axios, { endpoints } from "src/utils/axios";
 import {
@@ -53,12 +55,7 @@ import { modelPath } from "../models/modelLinks";
 import GettingStarted from "../onboarding/GettingStarted";
 import { setupReadiness } from "../onboarding/setupReadiness";
 import { useRequestCount } from "../onboarding/useRequestCount";
-import {
-  CopyButton,
-  Figure,
-  GatewayHealthChip,
-  SettingsPanel,
-} from "../settings/ui";
+import { CopyButton, GatewayHealthChip, SettingsPanel } from "../settings/ui";
 import { isPermissionError } from "../settings/useSettingsWriteAccess";
 import CostTotal from "../components/CostTotal";
 import { overviewCost, val } from "../utils/analyticsHelpers";
@@ -205,8 +202,8 @@ const ERROR_RATE_LIMIT = 5;
 function errorRateHint(requests, errorRate) {
   if (!requests || errorRate == null) return null;
   return errorRate > ERROR_RATE_LIMIT
-    ? { text: "Above 5%", color: "status.danger.fg" }
-    : { text: "Under 5%", color: "status.success.fg" };
+    ? { text: "Above 5%", role: "danger" }
+    : { text: "Under 5%", role: "success" };
 }
 
 // Each figure opens the Analytics view it sums up.
@@ -218,95 +215,63 @@ const KPI_ANALYTICS = {
   cache: `${gw.providers}?tab=cache`,
 };
 
-function KpiLink({ href, children }) {
-  return (
-    <Link
-      component={RouterLink}
-      href={href}
-      color="inherit"
-      underline="hover"
-      sx={{ display: "block", minWidth: 0 }}
-    >
-      {children}
-    </Link>
-  );
-}
-
-KpiLink.propTypes = {
-  href: PropTypes.string.isRequired,
-  children: PropTypes.node.isRequired,
-};
-
 function Kpis({ overview }) {
+  const navigate = useNavigate();
   const requests = num(val(overview?.total_requests));
   const latency = num(val(overview?.avg_latency_ms));
   const errorRate = num(val(overview?.error_rate));
   const cacheHitRate = num(val(overview?.cache_hit_rate));
   const cacheHits = num(val(overview?.cache_hits));
   const errorHint = errorRateHint(requests, errorRate);
+  const open = (key) => () => navigate(KPI_ANALYTICS[key]);
   return (
-    <Box
-      data-testid="overview-kpis"
-      sx={{
-        display: "grid",
-        gridTemplateColumns: {
-          xs: "1fr 1fr",
-          md: "repeat(3, minmax(0, 1fr))",
-          lg: "repeat(5, minmax(0, 1fr))",
-        },
-        gap: 2,
-      }}
-    >
-      <KpiLink href={KPI_ANALYTICS.requests}>
-        <Figure
-          label="Requests"
-          value={requests == null ? "—" : requests.toLocaleString()}
-        />
-      </KpiLink>
-      <KpiLink href={KPI_ANALYTICS.cost}>
-        <Figure
-          label="Cost"
-          value={overview ? <CostTotal {...overviewCost(overview)} /> : "—"}
-        />
-      </KpiLink>
-      <KpiLink href={KPI_ANALYTICS.latency}>
-        <Figure
-          label="Avg latency"
-          value={
-            latency == null || !requests ? "—" : `${Math.round(latency)} ms`
-          }
-        />
-      </KpiLink>
-      <KpiLink href={KPI_ANALYTICS.errors}>
-        <Figure
-          label="Error rate"
-          value={
-            errorRate == null || !requests ? "—" : `${errorRate.toFixed(1)}%`
-          }
-          caption={
-            errorHint && (
-              <Box component="span" sx={{ color: errorHint.color }}>
-                {errorHint.text}
-              </Box>
-            )
-          }
-        />
-      </KpiLink>
-      <KpiLink href={KPI_ANALYTICS.cache}>
-        <Figure
-          label="Cache hit rate"
-          value={
-            cacheHitRate == null || !requests
-              ? "—"
-              : `${cacheHitRate.toFixed(1)}%`
-          }
-          caption={
-            cacheHits != null && cacheHits > 0
-              ? `${cacheHits.toLocaleString()} cached`
-              : undefined
-          }
-        />
-      </KpiLink>
+    <Box data-testid="overview-kpis">
+      <MetricStrip
+        wrap
+        items={[
+          {
+            key: "requests",
+            label: "Requests",
+            value: requests == null ? "—" : requests.toLocaleString(),
+            onClick: open("requests"),
+          },
+          {
+            key: "cost",
+            label: "Cost",
+            value: overview ? <CostTotal {...overviewCost(overview)} /> : "—",
+            onClick: open("cost"),
+          },
+          {
+            key: "latency",
+            label: "Avg latency",
+            value:
+              latency == null || !requests ? "—" : `${Math.round(latency)} ms`,
+            onClick: open("latency"),
+          },
+          {
+            key: "errors",
+            label: "Error rate",
+            value:
+              errorRate == null || !requests ? "—" : `${errorRate.toFixed(1)}%`,
+            hint: errorHint?.text,
+            hintRole: errorHint?.role,
+            onClick: open("errors"),
+          },
+          {
+            key: "cache",
+            label: "Cache hit rate",
+            value:
+              cacheHitRate == null || !requests
+                ? "—"
+                : `${cacheHitRate.toFixed(1)}%`,
+            hint:
+              cacheHits != null && cacheHits > 0
+                ? `${cacheHits.toLocaleString()} cached`
+                : undefined,
+            onClick: open("cache"),
+          },
+        ]}
+      />
     </Box>
   );
 }
@@ -325,7 +290,7 @@ function ReadPanel({ query, label, children }) {
         severity="warning"
         action={
           <Button
-            color="inherit"
+            variant="outlined"
             size="small"
             disabled={query.isFetching}
             onClick={() => query.refetch?.()}
@@ -582,7 +547,7 @@ export default function GatewayOverviewPage() {
     <GatewayAdminOnly allowed={canEdit}>
       <Button
         size="small"
-        color="inherit"
+        variant="outlined"
         onClick={() => healthCheck.mutate(gatewayId)}
         disabled={!canEdit || !gatewayId || healthCheck.isPending}
       >
@@ -616,7 +581,9 @@ export default function GatewayOverviewPage() {
         actions={
           <Stack direction="row" alignItems="center" gap={1}>
             <GatewayHealthChip
-              status={!endpointConfigured && healthy ? "degraded" : gateway.status}
+              status={
+                !endpointConfigured && healthy ? "degraded" : gateway.status
+              }
             />
             {healthy &&
               (canEdit ? (
@@ -671,7 +638,7 @@ export default function GatewayOverviewPage() {
             action={
               !deploymentModeConfirmed && retryDeploymentMode ? (
                 <Button
-                  color="inherit"
+                  variant="outlined"
                   size="small"
                   onClick={() => retryDeploymentMode()}
                 >
@@ -715,7 +682,9 @@ export default function GatewayOverviewPage() {
               <Button
                 size="small"
                 variant="outlined"
-                sx={{ bgcolor: recipe === "request" ? "action.selected" : undefined }}
+                sx={{
+                  bgcolor: recipe === "request" ? "action.selected" : undefined,
+                }}
                 color={recipe === "request" ? "primary" : "inherit"}
                 aria-pressed={recipe === "request"}
                 onClick={() => setRecipe("request")}
@@ -725,7 +694,10 @@ export default function GatewayOverviewPage() {
               <Button
                 size="small"
                 variant="outlined"
-                sx={{ bgcolor: recipe === "discover" ? "action.selected" : undefined }}
+                sx={{
+                  bgcolor:
+                    recipe === "discover" ? "action.selected" : undefined,
+                }}
                 color={recipe === "discover" ? "primary" : "inherit"}
                 aria-pressed={recipe === "discover"}
                 onClick={() => setRecipe("discover")}
@@ -836,12 +808,8 @@ export default function GatewayOverviewPage() {
               AGENTCC_API_KEY
             </Box>{" "}
             to one of your API keys.{" "}
-            <Link
-              component={RouterLink}
-              href={`${gw.keys}?create=1`}
-              underline="hover"
-            >
-              Create a key
+            <Link component={RouterLink} href={gw.keys} underline="hover">
+              Manage keys
             </Link>
           </Typography>
         )}
@@ -957,7 +925,13 @@ export default function GatewayOverviewPage() {
                 columnDefs={PROVIDER_COLUMNS}
                 stateKey="gateway-overview-providers"
                 getRowId={(params) => String(params.data.id)}
-                height={Math.max(providerRows.length, 1) * 40 + 42}
+                // The product's row and header heights, plus the grid's
+                // 1px top and bottom border.
+                height={
+                  Math.max(providerRows.length, 1) * ROW_HEIGHT.default +
+                  TABLE_HEADER_HEIGHT.default +
+                  2
+                }
                 tooltipShowDelay={300}
                 emptyState={{
                   icon: "providers",

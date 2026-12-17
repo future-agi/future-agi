@@ -183,7 +183,7 @@ export default function OverviewTab({ gatewayId }) {
         <Alert
           severity={config ? "warning" : "error"}
           action={
-            <Button
+            <Button variant="outlined"
               aria-label="Try loading server configuration again"
               disabled={configQuery.isFetching}
               onClick={() => configQuery.refetch()}
@@ -294,7 +294,7 @@ export default function OverviewTab({ gatewayId }) {
             <SectionTitle
               title="Server health"
               actions={
-                <Button variant="text" onClick={() => goTab("servers")}>
+                <Button variant="outlined" onClick={() => goTab("servers")}>
                   All servers
                 </Button>
               }
@@ -410,7 +410,7 @@ export default function OverviewTab({ gatewayId }) {
               <SectionTitle
                 title="Recent tool calls"
                 actions={
-                  <Button variant="text" onClick={() => goTab("calls")}>
+                  <Button variant="outlined" onClick={() => goTab("calls")}>
                     View all
                   </Button>
                 }
@@ -419,7 +419,7 @@ export default function OverviewTab({ gatewayId }) {
                 <Alert
                   severity={firstPage ? "warning" : "error"}
                   action={
-                    <Button
+                    <Button variant="outlined"
                       aria-label="Try loading tool calls again"
                       disabled={callsQuery.isFetching}
                       onClick={() => callsQuery.refetch()}

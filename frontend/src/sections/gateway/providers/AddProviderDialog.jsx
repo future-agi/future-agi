@@ -1746,7 +1746,7 @@ const AddProviderDialog = ({
                 )}
               </Typography>
               {modelOptions.length > 0 && (
-                <Button onClick={handleSelectAll}>
+                <Button variant="outlined" onClick={handleSelectAll}>
                   {allSelected ? "Deselect all" : "Select all"}
                 </Button>
               )}
@@ -1765,6 +1765,7 @@ const AddProviderDialog = ({
                 sx={{ mb: 1 }}
                 action={
                   <Button
+                    variant="outlined"
                     color="inherit"
                     onClick={() => loadSavedModels(provider.name)}
                   >

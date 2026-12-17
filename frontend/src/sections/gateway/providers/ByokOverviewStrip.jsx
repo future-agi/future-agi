@@ -5,6 +5,8 @@ import ButtonBase from "@mui/material/ButtonBase";
 import Typography from "@mui/material/Typography";
 import { alpha, useTheme } from "@mui/material/styles";
 
+import MetricStrip from "src/components/metric-strip";
+
 import { LogoMark } from "../components/frame";
 import { GatewayIcon } from "../shell/gateway-icons";
 import {
@@ -12,88 +14,6 @@ import {
   PROVIDER_BRANDS,
   providerBrandSrc,
 } from "./providerBrands";
-
-function KpiCard({ label, value, detail, icon, accent, children }) {
-  const theme = useTheme();
-  const isDark = theme.palette.mode === "dark";
-  const tone = accent || theme.palette.primary.main;
-
-  return (
-    <Box
-      sx={{
-        p: 1.75,
-        borderRadius: 1,
-        border: "1px solid",
-        borderColor: "divider",
-        bgcolor: "background.paper",
-        display: "flex",
-        flexDirection: "column",
-        justifyContent: "space-between",
-        gap: 1,
-        minWidth: 0,
-      }}
-    >
-      <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
-        <Box
-          aria-hidden
-          sx={{
-            width: 26,
-            height: 26,
-            borderRadius: 1,
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            bgcolor: alpha(tone, isDark ? 0.18 : 0.1),
-            color: tone,
-            flexShrink: 0,
-          }}
-        >
-          <GatewayIcon name={icon} size={14} />
-        </Box>
-        <Typography
-          variant="caption"
-          color="text.secondary"
-          sx={{ fontWeight: 600, fontSize: 12, lineHeight: 1.2 }}
-          noWrap
-        >
-          {label}
-        </Typography>
-      </Box>
-
-      {children || (
-        <Box sx={{ display: "flex", flexDirection: "column", gap: 0.25 }}>
-          <Typography
-            variant="h6"
-            color="text.primary"
-            sx={{ fontWeight: 600, lineHeight: 1.2 }}
-            noWrap
-          >
-            {value}
-          </Typography>
-          {detail && (
-            <Typography
-              variant="caption"
-              color="text.secondary"
-              sx={{ fontSize: 11 }}
-              noWrap
-            >
-              {detail}
-            </Typography>
-          )}
-        </Box>
-      )}
-    </Box>
-  );
-}
-
-KpiCard.propTypes = {
-  label: PropTypes.string.isRequired,
-  value: PropTypes.node,
-  detail: PropTypes.string,
-  icon: PropTypes.string.isRequired,
-  accent: PropTypes.string,
-  children: PropTypes.node,
-};
 
 /**
  * Unified BYOK overview strip: 4 compact KPI cards + 1-click Popular Providers
@@ -152,36 +72,26 @@ export default function ByokOverviewStrip({
 
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
-      {/* Compact live KPI summary cards */}
-      <Box
-        data-testid="byok-kpi-strip"
-        sx={{
-          display: "grid",
-          gridTemplateColumns: {
-            xs: "1fr",
-            sm: "repeat(2, minmax(0, 1fr))",
-          },
-          gap: 1.5,
-        }}
-      >
-        <KpiCard
-          label="Connected providers"
-          value={connectedCount}
-          detail={
-            connectedCount === 0
-              ? "Add your first BYOK key"
-              : `${healthyCount} active in gateway`
-          }
-          icon="providers"
-          accent={theme.palette.primary.main}
-        />
-
-        <KpiCard
-          label="Available models"
-          value={totalModels}
-          detail="Routable across all workspaces"
-          icon="catalog"
-          accent={theme.palette.info.main}
+      {/* The headline counts: one compact metric strip, as on other pages. */}
+      <Box data-testid="byok-kpi-strip">
+        <MetricStrip
+          items={[
+            {
+              key: "connected",
+              label: "Connected providers",
+              value: connectedCount,
+              hint:
+                connectedCount === 0
+                  ? "Add your first BYOK key"
+                  : `${healthyCount} active in gateway`,
+            },
+            {
+              key: "models",
+              label: "Available models",
+              value: totalModels,
+              hint: "Routable across all workspaces",
+            },
+          ]}
         />
       </Box>
 

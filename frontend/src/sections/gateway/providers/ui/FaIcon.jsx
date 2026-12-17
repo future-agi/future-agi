@@ -11,6 +11,7 @@ const SOURCES = {
   copy: "/assets/icons/ic_copy.svg",
   delete: "/assets/icons/ic_delete.svg",
   edit: "/assets/icons/ic_edit.svg",
+  info: "/assets/icons/ic_info.svg",
   more: "/assets/icons/ic_ellipsis.svg",
   open: "/assets/icons/ic_arrow_top_right.svg",
   reload: "/assets/icons/ic_reload.svg",

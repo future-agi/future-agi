@@ -91,25 +91,9 @@ const BAD = (theme) =>
     ? theme.palette.accent.fail
     : theme.palette.error.dark;
 
-const NO_EARLIER_PERIOD = "No earlier period to compare";
-
-function NoTrend() {
-  return (
-    <Tooltip title={NO_EARLIER_PERIOD} describeChild placement="top">
-      <Typography
-        component="span"
-        typography="s3"
-        aria-label={NO_EARLIER_PERIOD}
-        sx={{ ml: 0.75, color: "text.secondary", whiteSpace: "nowrap" }}
-      >
-        {EMPTY}
-      </Typography>
-    </Tooltip>
-  );
-}
-
 function Trend({ value, costly, period }) {
-  if (value == null) return <NoTrend />;
+  // No earlier period: no change to show, so nothing trails the number.
+  if (value == null) return null;
   if (!Number.isFinite(Number(value))) return null;
   const n = Number(value);
   const color = !costly || n === 0 ? "text.secondary" : n > 0 ? BAD : GOOD;
@@ -191,19 +175,18 @@ export default function AnalyticsKpis({
                 }}
               >
                 {render ? render(overview) : format(value)}
+                {/* With no earlier period there is no change: nothing
+                    trails the number. */}
                 {value != null &&
                   comparable &&
-                  (noEarlierPeriod ? (
-                    <NoTrend />
-                  ) : (
-                    sampleOk && (
-                      <Trend
-                        value={trend(overview?.[key])}
-                        costly={costly}
-                        period={period}
-                      />
-                    )
-                  ))}
+                  !noEarlierPeriod &&
+                  sampleOk && (
+                    <Trend
+                      value={trend(overview?.[key])}
+                      costly={costly}
+                      period={period}
+                    />
+                  )}
               </Typography>
             )}
             {/* NEW placement for site: retain period data alongside current state. */}

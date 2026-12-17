@@ -3,7 +3,6 @@ import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import ButtonBase from "@mui/material/ButtonBase";
 import Typography from "@mui/material/Typography";
-import { alpha, useTheme } from "@mui/material/styles";
 
 import Iconify from "src/components/iconify";
 
@@ -28,7 +27,10 @@ export function ConnectionScopeBadge({
   return (
     <Box
       component="span"
-      data-testid={testId || `connection-scope-badge-${isPersonal ? "personal" : "workspace"}`}
+      data-testid={
+        testId ||
+        `connection-scope-badge-${isPersonal ? "personal" : "workspace"}`
+      }
       sx={{
         display: "inline-flex",
         alignItems: "center",
@@ -48,7 +50,11 @@ export function ConnectionScopeBadge({
       }}
     >
       <Iconify
-        icon={isPersonal ? "solar:lock-keyhole-bold" : "solar:users-group-rounded-bold"}
+        icon={
+          isPersonal
+            ? "solar:lock-keyhole-bold"
+            : "solar:users-group-rounded-bold"
+        }
         width={size === "medium" ? 13 : 12}
       />
       <span>{label}</span>
@@ -72,9 +78,7 @@ export default function ConnectionScopePicker({
   defaultScope,
   disabled = false,
 }) {
-  const theme = useTheme();
   const labelId = useId();
-  const isDark = theme.palette.mode === "dark";
 
   return (
     <Box
@@ -136,9 +140,7 @@ export default function ConnectionScopePicker({
                 borderRadius: 1.5,
                 border: "1px solid",
                 borderColor: selected ? "primary.main" : "divider",
-                bgcolor: selected
-                  ? alpha(theme.palette.primary.main, isDark ? 0.14 : 0.06)
-                  : "background.paper",
+                bgcolor: selected ? "action.selected" : "background.paper",
                 opacity: disabled ? 0.6 : 1,
                 transition:
                   "border-color 140ms ease, background-color 140ms ease",
@@ -180,9 +182,7 @@ export default function ConnectionScopePicker({
                       alignItems: "center",
                       justifyContent: "center",
                       flexShrink: 0,
-                      bgcolor: selected
-                        ? alpha(theme.palette.primary.main, isDark ? 0.25 : 0.14)
-                        : alpha(theme.palette.text.primary, 0.06),
+                      bgcolor: selected ? "action.selected" : "action.hover",
                       color: selected ? "primary.main" : "text.secondary",
                     }}
                   >

@@ -43,7 +43,6 @@ import {
   GatewayFilterBar,
   GatewayGrid,
   GatewayPageFrame,
-  GatewayStatusChip,
 } from "../components/frame";
 import ConfirmDialog from "../components/ConfirmDialog";
 import GatewayAdminOnly from "../components/GatewayAdminOnly";
@@ -53,6 +52,7 @@ import StackedCardsSkeleton from "../components/StackedCardsSkeleton";
 import { useGatewayContext } from "../context/useGatewayContext";
 import { useGatewayAdmin } from "../hooks/useGatewayAdmin";
 import EventTime from "../components/EventTime";
+import StatusBadge from "src/components/status-badge/StatusBadge";
 import SegmentedFilter from "../components/SegmentedFilter";
 import CreditBalanceChip from "../providers/ui/CreditBalanceChip";
 import { fromControl } from "../providers/grid-events";
@@ -94,6 +94,7 @@ import { GATEWAY_MONO } from "../utils/fonts";
 import { PLACEHOLDER_REQUEST_NOTE } from "../utils/snippetBaseUrl";
 import { requestBaseUrl } from "../utils/gatewayEndpoint";
 import { typography } from "src/theme/typography";
+import { ROW_HEIGHT, TABLE_HEADER_HEIGHT } from "src/theme/sizes";
 
 // A grid cell's monospace text at the FA s2 token (cellStyle is plain CSS).
 const MONO_CELL = {
@@ -103,6 +104,25 @@ const MONO_CELL = {
 
 // The row action is a 32px square (button rule A3); the grid rows are 40px.
 const ROW_ICON_BUTTON_SX = { width: 32, height: 32, borderRadius: "6px" };
+
+// A name on one line: a longer one ends in an ellipsis, whole on hover.
+const ONE_LINE_SX = {
+  overflow: "hidden",
+  textOverflow: "ellipsis",
+  whiteSpace: "nowrap",
+  textAlign: "left",
+};
+
+// Key statuses on the product's dot badge, as Logs and Sessions show them.
+const BADGE_ROLE = {
+  healthy: "success",
+  pending: "info",
+  error: "danger",
+  warning: "warning",
+};
+
+// A value every row shares ("All", "—", "Never") reads quiet.
+const QUIET = "text.tertiary";
 
 // A name or owner longer than its column wraps onto a second line inside the
 // 40px row; past two lines it ends in an ellipsis, and the whole value is on
@@ -140,6 +160,11 @@ function NameCell({ data, context }) {
         sx={{
           justifyContent: "flex-start",
           minWidth: 0,
+          maxWidth: "100%",
+          // The name lines up with the Name header.
+          px: 0,
+          fontWeight: "fontWeightMedium",
+          "&:hover": { bgcolor: "transparent", textDecoration: "underline" },
           "&.Mui-focusVisible": {
             outline: (theme) => `2px solid ${theme.palette.primary.main}`,
             outlineOffset: 2,
@@ -147,7 +172,7 @@ function NameCell({ data, context }) {
         }}
       >
         {named ? (
-          <Box component="span" sx={TWO_LINE_SX}>
+          <Box component="span" sx={ONE_LINE_SX}>
             {data.name}
           </Box>
         ) : (
@@ -170,11 +195,18 @@ function StatusCell({ data }) {
   return (
     <Box sx={{ display: "flex", alignItems: "center", height: "100%" }}>
       {status ? (
-        <GatewayStatusChip tone={status.tone} label={status.label} />
+        <StatusBadge
+          variant="dot"
+          status={effectiveStatus}
+          label={status.label}
+          role={BADGE_ROLE[status.tone] || "neutral"}
+        />
       ) : effectiveStatus && effectiveStatus !== "unknown" ? (
-        <GatewayStatusChip
-          tone="neutral"
+        <StatusBadge
+          variant="dot"
+          status={effectiveStatus}
           label={sentenceCase(effectiveStatus)}
+          role="neutral"
         />
       ) : null}
     </Box>
@@ -191,7 +223,15 @@ function accessCell(field, noun, everything) {
       <Box
         component="span"
         title={accessLabel(list, everything)}
-        sx={{ overflow: "hidden", textOverflow: "ellipsis" }}
+        sx={{
+          display: "flex",
+          alignItems: "center",
+          height: "100%",
+          overflow: "hidden",
+          textOverflow: "ellipsis",
+          // "All" is every key's default: quiet; a real limit reads.
+          color: Array.isArray(list) && list.length ? undefined : QUIET,
+        }}
       >
         {accessCount(list, noun)}
       </Box>
@@ -206,7 +246,11 @@ function OwnerCell({ data }) {
   const owner = String(data?.owner ?? "").trim();
   return (
     <Box sx={{ display: "flex", alignItems: "center", height: "100%" }}>
-      <Box component="span" title={owner || undefined} sx={TWO_LINE_SX}>
+      <Box
+        component="span"
+        title={owner || undefined}
+        sx={{ ...TWO_LINE_SX, color: owner ? undefined : QUIET }}
+      >
         {owner || "—"}
       </Box>
     </Box>
@@ -225,9 +269,17 @@ function GuardrailPoliciesCell({ value }) {
   const list = Array.isArray(value) ? value : [];
   if (list.length === 0) {
     return (
-      <Typography typography="s2" color="text.secondary">
+      <Box
+        component="span"
+        sx={{
+          display: "flex",
+          alignItems: "center",
+          height: "100%",
+          color: QUIET,
+        }}
+      >
         —
-      </Typography>
+      </Box>
     );
   }
   return (
@@ -411,6 +463,13 @@ function timeCell(empty) {
 const CreatedCell = timeCell("—");
 const LastUsedCell = timeCell("Never");
 const ExpiresCell = timeCell("Never");
+
+// Header, rows and the sideways scrollbar; a long list fills the page.
+function gridHeight(rows) {
+  const count = rows?.length ?? 0;
+  if (count === 0 || count > 15) return undefined;
+  return TABLE_HEADER_HEIGHT.default + count * ROW_HEIGHT.default + 16;
+}
 
 function rotationFeedback(result) {
   // A locally revoked key isn't necessarily rejected by the gateway, and a
@@ -929,11 +988,13 @@ export default function KeyManagementSection() {
             ) : null
           }
         >
+          {/* The label sits beside the filter, so the filter stays on the
+              search box's line. */}
           <Box
             sx={{
               display: "flex",
-              flexDirection: "column",
-              gap: 0.5,
+              alignItems: "center",
+              gap: 1,
               minWidth: 0,
               maxWidth: "100%",
             }}
@@ -989,6 +1050,9 @@ export default function KeyManagementSection() {
             columnDefs={columnDefs}
             context={gridContext}
             stateKey="gateway-api-keys"
+            // The grid ends at its last row: no scrollbar floating over
+            // empty space below a short list.
+            height={gridHeight(rows)}
             getRowId={(p) => p.data.id}
             onRowClicked={(event) => {
               // A click on the row menu is not a click on the row.

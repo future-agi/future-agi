@@ -1,5 +1,6 @@
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fireEvent } from "@testing-library/react";
 import { render, screen, userEvent } from "src/utils/test-utils";
 import axiosInstance from "src/utils/axios";
 import { enqueueSnackbar } from "notistack";
@@ -134,7 +135,10 @@ describe("Logs custom time range", () => {
   it("opens From/To and Apply, not the Filters drawer", async () => {
     const user = userEvent.setup();
     render(<Page />);
-    await user.click(screen.getByRole("button", { name: "Custom" }));
+    await user.click(screen.getByRole("button", { name: /^Time range:/ }));
+    await user.click(
+      screen.getByRole("menuitemradio", { name: "Custom range…" }),
+    );
     expect(
       await screen.findByRole("dialog", { name: "Custom range" }),
     ).toBeInTheDocument();
@@ -149,10 +153,10 @@ describe("Logs custom time range", () => {
       "/dashboard/gateway/logs?startedAfter=2026-11-20T10:00:00.000Z&startedBefore=2026-11-20T13:00:00.000Z",
     );
     render(<Page />);
-    expect(screen.getByRole("button", { name: "Custom" })).toHaveAttribute(
-      "aria-pressed",
-      "true",
-    );
+    fireEvent.click(screen.getByRole("button", { name: /^Time range:/ }));
+    expect(
+      screen.getByRole("menuitemradio", { name: "Custom range…" }),
+    ).toHaveAttribute("aria-checked", "true");
   });
 
   it("does not show Custom as chosen for a Last hour window", () => {
@@ -162,10 +166,13 @@ describe("Logs custom time range", () => {
       "/dashboard/gateway/logs?startedAfter=2026-11-20T10:00:00.000Z&startedBefore=2026-11-20T11:00:00.000Z",
     );
     render(<Page />);
-    expect(screen.getByRole("button", { name: "Custom" })).toHaveAttribute(
-      "aria-pressed",
-      "false",
-    );
+    expect(
+      screen.getByRole("button", { name: "Time range: Last hour" }),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /^Time range:/ }));
+    expect(
+      screen.getByRole("menuitemradio", { name: "Custom range…" }),
+    ).toHaveAttribute("aria-checked", "false");
   });
 });
 

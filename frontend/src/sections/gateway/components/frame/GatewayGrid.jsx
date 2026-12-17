@@ -7,8 +7,10 @@ import "src/utils/ag-grid-setup";
 
 import { useAgThemeWith } from "src/hooks/use-ag-theme";
 import { AG_THEME_OVERRIDES } from "src/theme/ag-theme";
+import { ROW_HEIGHT, TABLE_HEADER_HEIGHT } from "src/theme/sizes";
 
 import GatewayEmptyState from "../GatewayEmptyState";
+import { isQuietCell } from "./quiet-cell";
 import { loadColumnState, saveColumnState } from "./column-state";
 import { fromControl, opensRow } from "./grid-events";
 
@@ -25,6 +27,12 @@ const CHROME_SX = {
   },
   "& .ag-header-cell:hover .ag-header-cell-resize::after": {
     opacity: 1,
+  },
+  // The design system's table mutes a value with nothing to say (0, the
+  // empty mark) to the tertiary text colour, so the figures that matter
+  // stand out. isQuietCell decides which.
+  "& .ag-cell.gw-quiet": {
+    color: (t) => t.palette.text.tertiary || t.palette.text.disabled,
   },
 };
 
@@ -45,6 +53,7 @@ const DEFAULT_COL_DEF = {
   minWidth: 80,
   flex: 1,
   suppressHeaderMenuButton: true,
+  cellClassRules: { "gw-quiet": isQuietCell },
 };
 
 const widthOf = (columns) =>
@@ -109,7 +118,24 @@ export default function GatewayGrid({
   scrollCueAtPinned = false,
   ...gridProps
 }) {
-  const theme = useAgThemeWith(AG_THEME_OVERRIDES.noHeaderBorder);
+  // The product's table sizes (src/theme/sizes.js): 32 px header, 36 px
+  // row, unless the page asks for another (a two-line row). The theme gets
+  // the same heights, so plain-text cells sit on the row's centre line
+  // instead of at its top.
+  const rowHeight = gridProps.rowHeight ?? ROW_HEIGHT.default;
+  const headerHeight = gridProps.headerHeight ?? TABLE_HEADER_HEIGHT.default;
+  const themeParams = useMemo(
+    () => ({
+      ...AG_THEME_OVERRIDES.noHeaderBorder,
+      // No column borders in the design system's table, a pinned
+      // column's edge included.
+      pinnedColumnBorder: false,
+      rowHeight,
+      headerHeight,
+    }),
+    [rowHeight, headerHeight],
+  );
+  const theme = useAgThemeWith(themeParams);
   const [moreRight, setMoreRight] = useState(false);
   const [pinnedRight, setPinnedRight] = useState(0);
   const colDef = useMemo(
@@ -208,8 +234,8 @@ export default function GatewayGrid({
         columnDefs={columnDefs}
         defaultColDef={colDef}
         loading={loading}
-        headerHeight={40}
-        rowHeight={40}
+        headerHeight={headerHeight}
+        rowHeight={rowHeight}
         tooltipShowDelay={400}
         suppressCellFocus={!onRowClicked}
         onGridReady={handleGridReady}

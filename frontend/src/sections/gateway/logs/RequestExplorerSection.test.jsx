@@ -140,6 +140,12 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+// The time range is one button and its menu (TimeRangeMenu).
+function pickTimeRange(name) {
+  fireEvent.click(screen.getByRole("button", { name: /^Time range:/ }));
+  fireEvent.click(screen.getByRole("menuitemradio", { name }));
+}
+
 describe("Logs page frame", () => {
   it("shows the request volume above the table", () => {
     window.history.pushState({}, "", "/dashboard/gateway/logs");
@@ -168,7 +174,7 @@ describe("Logs page frame", () => {
     expect(table.props.filters.sort).toBe("started_at");
     expect(
       screen.getByText(
-        /^Model requests, and tool calls the gateway refused\. Times are in /,
+        /^Every model request through the gateway, and the tool calls it refused\.$/,
       ),
     ).toBeInTheDocument();
   });
@@ -234,8 +240,8 @@ describe("Logs page frame", () => {
     await user.click(screen.getByRole("button", { name: "Errors" }));
     expect(params().get("is_error")).toBe("true");
     expect(params().get("page")).toBeNull();
-    await user.click(screen.getByRole("button", { name: "Fallbacks" }));
-    expect(params().get("fallback_used")).toBe("true");
+    await user.click(screen.getByRole("button", { name: "Denied" }));
+    expect(params().get("error_category")).toBe("denied");
     expect(params().get("is_error")).toBeNull();
     await user.click(screen.getByRole("button", { name: "All" }));
     expect(window.location.search).toBe("");
@@ -398,18 +404,19 @@ describe("Logs page frame", () => {
     ).not.toContain("Errors only");
   });
 
-  // At 390 px the three toolbar buttons share 358 px: "Saved filters" broke
-  // onto two lines. Labels never wrap inside a button, and on a phone the
-  // button reads "Saved" (its name stays "Saved filters").
-  it("keeps each toolbar button on one line, with a short Saved label for phones", () => {
+  // At 390 px the toolbar buttons share one row: Saved filters and Columns
+  // are 32 px icon buttons named by aria-label, and Filters never wraps.
+  it("keeps the toolbar to one row: Saved filters and Columns are icons", () => {
     render(<Page />);
-    const saved = screen.getByRole("button", { name: "Saved filters" });
-    for (const name of ["Saved filters", "Filters", "Columns"]) {
-      expect(
-        getComputedStyle(screen.getByRole("button", { name })).whiteSpace,
-      ).toBe("nowrap");
+    for (const name of ["Saved filters", "Columns"]) {
+      const button = screen.getByRole("button", { name });
+      expect(button.textContent).toBe("");
+      expect(getComputedStyle(button).width).toBe("32px");
     }
-    expect(within(saved).getByText("Saved")).toBeInTheDocument();
+    expect(
+      getComputedStyle(screen.getByRole("button", { name: /^Filters/ }))
+        .whiteSpace,
+    ).toBe("nowrap");
   });
 
   it("auto-refreshes the newest page only when turned on", async () => {
@@ -442,8 +449,7 @@ describe("Logs page frame", () => {
     window.history.pushState({}, "", "/dashboard/gateway/logs");
     render(<Page />);
     const toggle = screen.getByRole("switch", { name: /Auto-refresh/ });
-    const timeRange = screen.getByRole("group", { name: "Time range" });
-    await user.click(within(timeRange).getByText("Last 15 minutes"));
+    pickTimeRange("Last 15 minutes");
     expect(params().get("started_before")).toBeTruthy();
     expect(toggle).toBeChecked();
     await user.hover(toggle);
@@ -454,12 +460,20 @@ describe("Logs page frame", () => {
       "Reloads this time range every 10 seconds. The range has a fixed end, so newer requests do not appear.",
     );
     expect(tooltip).not.toHaveTextContent("Reloads the newest requests");
+    // The button names the window, and the menu checks it.
+    const button = screen.getByRole("button", {
+      name: "Time range: Last 15 minutes",
+    });
+    fireEvent.click(button);
     expect(
-      screen.getByRole("button", { name: "Last 15 minutes", pressed: true }),
+      screen.getByRole("menuitemradio", {
+        name: "Last 15 minutes",
+        checked: true,
+      }),
     ).toBeInTheDocument();
     for (const name of ["Last hour", "Last 24 hours", "Last 7 days"]) {
       expect(
-        screen.getByRole("button", { name, pressed: false }),
+        screen.getByRole("menuitemradio", { name, checked: false }),
       ).toBeInTheDocument();
     }
   });
@@ -577,7 +591,7 @@ describe("Truthful saved filters", () => {
       "Not saved in this browser",
     );
     await user.click(screen.getByRole("button", { name: "All" }));
-    await user.click(screen.getByRole("button", { name: "Fallbacks" }));
+    await user.click(screen.getByRole("button", { name: "Denied" }));
     await openViewNaming(user, "Shared");
     const latest = [
       { name: "Shared", query: "model=other-tab" },
@@ -593,7 +607,7 @@ describe("Truthful saved filters", () => {
     );
     await user.click(within(dialog).getByRole("button", { name: "Replace" }));
     expect(JSON.parse(window.localStorage.getItem(SAVED_VIEWS_KEY))).toEqual([
-      { name: "Shared", query: "fallback_used=true" },
+      { name: "Shared", query: "error_category=denied" },
       latest[1],
     ]);
     // Saving a different filter must not silently persist or discard this one.
@@ -611,7 +625,7 @@ describe("Truthful saved filters", () => {
       screen.getByRole("menuitem", { name: /^Temporary errors/ }),
     );
     expect(params().get("is_error")).toBe("true");
-    expect(params().get("fallback_used")).toBeNull();
+    expect(params().get("error_category")).toBeNull();
   });
 
   it("keeps a failed save usable in memory, warns and can still copy its view link", async () => {
@@ -1124,7 +1138,7 @@ describe("Incident investigation", () => {
       realResults();
       window.history.pushState({}, "", investigation);
       render(<Page />);
-      fireEvent.click(screen.getByRole("button", { name: label }));
+      pickTimeRange(label);
       const bounds = {
         started_after: new Date(now.getTime() - minutes * 60000).toISOString(),
         started_before: now.toISOString(),
@@ -1205,7 +1219,7 @@ describe("Incident investigation", () => {
       screen.getByPlaceholderText("Search model, provider, request id, error"),
       { target: { value: "timeout server" } },
     );
-    fireEvent.click(screen.getByRole("button", { name: "Last hour" }));
+    pickTimeRange("Last hour");
     const start = params().get("started_after");
     const end = params().get("started_before");
     await waitFor(() => expect(params().get("search")).toBe("timeout server"));
@@ -1215,18 +1229,16 @@ describe("Incident investigation", () => {
     expect(params().get("is_error")).toBe("true");
   });
 
-  it("names each time-range button by its window; no tooltip covers them", () => {
+  it("names each time window in the time-range menu; no tooltip covers them", () => {
     realResults();
     window.history.pushState({}, "", investigation);
     render(<Page />);
-    const group = screen.getByRole("group", { name: "Time range" });
-    const hint = "Applies a fixed time window ending now";
-    const buttons = (name) => within(group).queryAllByRole("button", { name });
-    expect(buttons(hint)).toHaveLength(0);
-    // The explanation sits on the label; no tooltip opens over the options.
+    fireEvent.click(screen.getByRole("button", { name: /^Time range:/ }));
     expect(screen.queryByRole("tooltip")).toBeNull();
     for (const { label } of REQUEST_TIME_WINDOWS) {
-      expect(buttons(label)).toHaveLength(1);
+      expect(
+        screen.getAllByRole("menuitemradio", { name: label }),
+      ).toHaveLength(1);
     }
   });
 
@@ -1234,7 +1246,7 @@ describe("Incident investigation", () => {
     realResults();
     window.history.pushState({}, "", investigation);
     render(<Page />);
-    fireEvent.click(screen.getByRole("button", { name: "Custom" }));
+    pickTimeRange("Custom range…");
     expect(window.location.search).toBe(
       new URL(investigation, window.location.origin).search,
     );

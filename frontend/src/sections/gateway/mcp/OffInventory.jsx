@@ -93,6 +93,7 @@ export function SavedOverview({ gatewayId }) {
           lines up with the content edge like the text above it. */}
       <Box sx={{ ml: -1 }}>
         <Button
+          variant="outlined"
           onClick={() => navigate(`${paths.dashboard.gateway.mcp}?tab=servers`)}
         >
           All servers

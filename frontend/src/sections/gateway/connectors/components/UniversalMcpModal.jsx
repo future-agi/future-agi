@@ -8,7 +8,6 @@ import DialogTitle from "@mui/material/DialogTitle";
 import Tab from "@mui/material/Tab";
 import { CustomTabs } from "src/components/tabs/tabs";
 import Typography from "@mui/material/Typography";
-import { alpha, useTheme } from "@mui/material/styles";
 
 import { ClosableDialog } from "src/components/custom-dialog";
 import Iconify from "src/components/iconify";
@@ -202,8 +201,6 @@ export default function UniversalMcpModal({
   personalTools = 0,
   workspaceTools = 0,
 }) {
-  const theme = useTheme();
-  const isDark = theme.palette.mode === "dark";
   const [authMode, setAuthMode] = useState("token");
   const [visibility, setVisibility] = useState("all");
   const [clientTab, setClientTab] = useState("claude-code");
@@ -294,7 +291,7 @@ export default function UniversalMcpModal({
               mb: 0.5,
             }}
           >
-            <Typography variant="h6" fontWeight={600} color="text.primary">
+            <Typography typography="m1" fontWeight={600} color="text.primary">
               Connect via Universal MCP
             </Typography>
             <Box
@@ -342,7 +339,7 @@ export default function UniversalMcpModal({
             }}
           >
             <Typography typography="s2" fontWeight={600} color="text.primary">
-              Universal MCP Server URL
+              Universal MCP server URL
             </Typography>
             <Box
               component="span"
@@ -356,11 +353,9 @@ export default function UniversalMcpModal({
                 borderRadius: 99,
                 border: "1px solid",
                 borderColor: "divider",
-                bgcolor: isDark
-                  ? alpha(theme.palette.common.white, 0.04)
-                  : alpha(theme.palette.grey[500], 0.08),
+                bgcolor: "action.hover",
                 color: "text.primary",
-                fontSize: 12,
+                typography: "s1",
                 fontWeight: 600,
                 fontVariantNumeric: "tabular-nums",
               }}
@@ -389,9 +384,7 @@ export default function UniversalMcpModal({
               borderRadius: 1.25,
               border: "1px solid",
               borderColor: "divider",
-              bgcolor: isDark
-                ? alpha(theme.palette.common.white, 0.03)
-                : alpha(theme.palette.grey[500], 0.05),
+              bgcolor: "action.hover",
               minWidth: 0,
             }}
           >
@@ -401,8 +394,8 @@ export default function UniversalMcpModal({
               sx={{
                 flex: 1,
                 minWidth: 0,
+                typography: "s1",
                 fontFamily: GATEWAY_MONO,
-                fontSize: 13,
                 color: "text.primary",
                 overflow: "hidden",
                 textOverflow: "ellipsis",
@@ -484,9 +477,7 @@ export default function UniversalMcpModal({
                     borderRadius: 1.5,
                     border: "1px solid",
                     borderColor: selected ? "primary.main" : "divider",
-                    bgcolor: selected
-                      ? alpha(theme.palette.primary.main, isDark ? 0.14 : 0.06)
-                      : "background.paper",
+                    bgcolor: selected ? "action.selected" : "background.paper",
                     transition: "all 130ms ease",
                   }}
                 >
@@ -566,14 +557,10 @@ export default function UniversalMcpModal({
             sx={{
               display: "inline-flex",
               flexWrap: "wrap",
-              gap: 0.75,
-              p: 0.5,
-              borderRadius: 1.25,
-              border: "1px solid",
-              borderColor: "divider",
-              bgcolor: isDark
-                ? alpha(theme.palette.common.white, 0.025)
-                : alpha(theme.palette.grey[500], 0.055),
+              gap: "2px",
+              p: "2px",
+              borderRadius: "6px",
+              bgcolor: "background.muted",
               alignSelf: "flex-start",
               maxWidth: "100%",
             }}
@@ -598,19 +585,21 @@ export default function UniversalMcpModal({
                   data-testid={`universal-mcp-scope-${opt.id}`}
                   onClick={() => setVisibility(opt.id)}
                   sx={{
-                    px: 1.4,
-                    py: 0.65,
-                    borderRadius: 1,
-                    fontSize: 13,
-                    fontWeight: active ? 600 : 500,
+                    minHeight: 24,
+                    px: 1.25,
+                    borderRadius: "4px",
+                    typography: "s1",
+                    fontWeight: 500,
                     fontVariantNumeric: "tabular-nums",
                     color: active ? "text.primary" : "text.secondary",
                     bgcolor: active ? "background.paper" : "transparent",
-                    boxShadow: active
-                      ? isDark
-                        ? "0 1px 3px rgba(0,0,0,0.45)"
-                        : "0 1px 3px rgba(15,23,42,0.08)"
-                      : "none",
+                    // DS segmented control: the chosen option is a surface
+                    // pill with a hairline ring in the border role.
+                    boxShadow: (t) =>
+                      active
+                        ? `0 0 0 1px ${t.palette.border?.default || t.palette.divider}`
+                        : "none",
+                    "&:hover": { color: "text.primary" },
                   }}
                 >
                   {opt.label}
@@ -639,9 +628,7 @@ export default function UniversalMcpModal({
               px: 1.25,
               borderBottom: "1px solid",
               borderColor: "divider",
-              bgcolor: isDark
-                ? alpha(theme.palette.common.white, 0.02)
-                : alpha(theme.palette.grey[500], 0.04),
+              bgcolor: "background.neutral",
             }}
           >
             <CustomTabs
@@ -689,15 +676,17 @@ export default function UniversalMcpModal({
             sx={{
               m: 0,
               p: 1.75,
+              typography: "s1",
               fontFamily: GATEWAY_MONO,
-              fontSize: 12,
               lineHeight: 1.6,
               overflowX: "auto",
               bgcolor: "background.neutral",
               color: "text.primary",
             }}
           >
-            <Box component="code" sx={{ fontFamily: GATEWAY_MONO }}>{snippet}</Box>
+            <Box component="code" sx={{ fontFamily: GATEWAY_MONO }}>
+              {snippet}
+            </Box>
           </Box>
         </Box>
       </DialogContent>

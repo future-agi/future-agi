@@ -1,3 +1,4 @@
+import { formatEventTime } from "../utils/eventTime";
 export const MIN_LOG_SEARCH_LENGTH = 2;
 
 // The request explorer's agent and billing filters: their camelCase keys in
@@ -113,6 +114,22 @@ export function activeTimeWindow(filters) {
     ({ minutes }) => span === minutes * 60000,
   );
   return match ? match.minutes : null;
+}
+
+// What the button says: the window's name, else the custom range itself
+// ("Dec 5, 11:22 PM – Dec 6, 9:34 PM", "Since Dec 5, 11:22 PM"), else
+// "All time". The page always says which range it lists.
+export function timeRangeLabel({ timeWindow, startedAfter, startedBefore }) {
+  const window = REQUEST_TIME_WINDOWS.find((w) => w.minutes === timeWindow);
+  if (window) return window.label;
+  const from =
+    startedAfter && formatEventTime(startedAfter, { showDate: true });
+  const to =
+    startedBefore && formatEventTime(startedBefore, { showDate: true });
+  if (from && to) return `${from} – ${to}`;
+  if (from) return `Since ${from}`;
+  if (to) return `Until ${to}`;
+  return "All time";
 }
 
 const pad = (n) => String(n).padStart(2, "0");

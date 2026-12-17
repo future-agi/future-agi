@@ -173,6 +173,7 @@ export default function ConnectedAccountTestDialog({
         <Stack direction="row" spacing={1}>
           {selected && (
             <Button
+              variant="outlined"
               size="small"
               component={linkComponent}
               href={connectedPlaygroundUrl(selected, { prompt })}
@@ -184,6 +185,7 @@ export default function ConnectedAccountTestDialog({
           )}
           {showManageLink && (
             <Button
+              variant="outlined"
               size="small"
               component={linkComponent}
               href={CONNECTED_ACCOUNTS_MANAGE_PATH}

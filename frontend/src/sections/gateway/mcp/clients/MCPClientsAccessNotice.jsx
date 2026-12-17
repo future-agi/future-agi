@@ -1,6 +1,7 @@
 import React from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
+import Alert from "@mui/material/Alert";
 import Button from "@mui/material/Button";
 import Typography from "@mui/material/Typography";
 
@@ -32,38 +33,42 @@ export function MCPClientsBlockedNotice({
           }}
         >
           <Typography>{CLIENTS_OFF_ADMIN_LINE}</Typography>
-          <Typography
-            variant="body2"
-            color="text.secondary"
-            sx={{ mt: 0.5 }}
-          >
+          <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
             {CLIENTS_OFF_ADMIN_REMEDY}
           </Typography>
-          <Typography
-            variant="body2"
-            color="text.secondary"
-            sx={{ mt: 0.5 }}
-          >
+          <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
             {CLIENTS_SETUP_DOCS}
           </Typography>
         </Box>
-      ) : (
+      ) : clientStatusKnown || fetchStatus === "fetching" ? (
         <Typography>
           {clientStatusKnown
             ? CLIENTS_OFF_MEMBER_LINE
-            : fetchStatus === "fetching"
-              ? "Checking MCP client status."
-              : "MCP client status could not be checked."}
+            : "Checking MCP client status."}
         </Typography>
+      ) : (
+        // The page's one error style. Status errors and unreachable gateways
+        // already have a retry in the banner.
+        <Alert
+          severity="error"
+          action={
+            !statusError &&
+            !unreachable &&
+            fetchStatus === "idle" &&
+            refetchStatus ? (
+              <Button
+                variant="outlined"
+                color="inherit"
+                onClick={() => refetchStatus()}
+              >
+                Try again
+              </Button>
+            ) : undefined
+          }
+        >
+          MCP client status could not be checked.
+        </Alert>
       )}
-      {/* Status errors and unreachable gateways already have a retry in the banner. */}
-      {!clientStatusKnown &&
-        !statusError &&
-        !unreachable &&
-        fetchStatus === "idle" &&
-        refetchStatus && (
-          <Button onClick={() => refetchStatus()}>Try again</Button>
-        )}
     </>
   );
 }

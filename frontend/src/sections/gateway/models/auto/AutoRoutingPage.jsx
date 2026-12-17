@@ -1,22 +1,12 @@
 import { formatExactMoney } from "src/sections/common/format/money";
 import React, { useMemo, useRef, useState } from "react";
 import PropTypes from "prop-types";
-import {
-  Alert,
-  Box,
-  Button,
-  Link,
-  Skeleton,
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableRow,
-  Typography,
-} from "@mui/material";
+import { Alert, Box, Button, Link, Skeleton, Typography } from "@mui/material";
 import { useTheme } from "@mui/material/styles";
 
 import { RouterLink } from "src/routes/components";
+import { seriesColor } from "src/theme/data-colors";
+import { ROW_HEIGHT, TABLE_HEADER_HEIGHT } from "src/theme/sizes";
 import { useResponsive } from "src/hooks/use-responsive";
 
 import {
@@ -58,11 +48,6 @@ import { decisionColumnsFor } from "./decisionColumns";
 import HowAutoChooses from "./HowAutoChooses";
 import { AUTO_SCAN_LIMIT, useAutoDecisions } from "./useAutoDecisions";
 
-const cell = {
-  px: 1,
-  "&:first-of-type": { pl: 0 },
-  "&:last-of-type": { pr: 0 },
-};
 const pct = (share) => `${Math.round(share * 100)}%`;
 // The decisions grid is as tall as its rows (40 px each, under a 40 px
 // header, plus its border and room for a sideways scrollbar), up to six rows;
@@ -138,7 +123,7 @@ function ChosenMostOften({ decisions }) {
                   sx={{
                     height: "100%",
                     width: pct(s.share),
-                    bgcolor: "primary.main",
+                    bgcolor: (theme) => seriesColor(theme, 0),
                   }}
                 />
               </Box>
@@ -174,7 +159,151 @@ CandidateModel.propTypes = {
   href: PropTypes.string,
 };
 
+// A ranked candidate's model cell: its page link, and whether auto chose it
+// or keeps it as a fallback.
+function RankedModelCell({ data }) {
+  if (!data) return null;
+  return (
+    <Box
+      component="span"
+      sx={{ display: "inline-flex", alignItems: "baseline", minWidth: 0 }}
+    >
+      <CandidateModel model={data.model} href={data.href} />
+      {data.chosen && (
+        <Typography
+          component="span"
+          typography="s3"
+          color="text.secondary"
+          sx={{ ml: 1 }}
+        >
+          chosen
+        </Typography>
+      )}
+      {data.fallback && (
+        <Typography
+          component="span"
+          typography="s3"
+          color="text.secondary"
+          sx={{ ml: 1 }}
+        >
+          fallback
+        </Typography>
+      )}
+    </Box>
+  );
+}
+
+RankedModelCell.propTypes = { data: PropTypes.object };
+
+function MonoCell({ value }) {
+  return <Mono>{value}</Mono>;
+}
+
+MonoCell.propTypes = { value: PropTypes.string };
+
+const dash = (value) => value ?? "—";
+
+const RANKED_COLUMNS = [
+  { colId: "rank", field: "rank", headerName: "#", width: 64, flex: 0 },
+  {
+    colId: "model",
+    field: "model",
+    headerName: "Model",
+    cellRenderer: RankedModelCell,
+    minWidth: 240,
+    flex: 2,
+  },
+  {
+    colId: "tier",
+    field: "tier",
+    headerName: "Tier fit",
+    type: "rightAligned",
+    minWidth: 100,
+    valueFormatter: ({ value }) => dash(value),
+  },
+  {
+    colId: "score",
+    field: "score",
+    headerName: "Score",
+    type: "rightAligned",
+    minWidth: 100,
+    valueFormatter: ({ value }) => dash(value),
+  },
+  {
+    colId: "cost",
+    field: "est_cost_usd",
+    headerName: "Est. cost",
+    type: "rightAligned",
+    minWidth: 120,
+    valueFormatter: ({ value }) => usd(value, { estimate: true }),
+  },
+  {
+    colId: "latency",
+    field: "latency_ms",
+    headerName: "Latency",
+    type: "rightAligned",
+    minWidth: 110,
+    valueFormatter: ({ value }) => (value != null ? formatLatency(value) : "—"),
+  },
+  {
+    colId: "success",
+    field: "success_rate",
+    headerName: "Success",
+    type: "rightAligned",
+    minWidth: 110,
+    valueFormatter: ({ value }) => (value != null ? pct(value) : "—"),
+  },
+];
+
+const SET_ASIDE_COLUMNS = [
+  {
+    colId: "reason",
+    field: "text",
+    headerName: "Reason",
+    minWidth: 220,
+    flex: 2,
+  },
+  {
+    colId: "count",
+    headerName: "Models",
+    valueGetter: ({ data }) => data?.models.length,
+    valueFormatter: ({ value }) =>
+      value === 1 ? "1 model" : `${value} models`,
+    minWidth: 110,
+  },
+  {
+    colId: "models",
+    headerName: "Model IDs",
+    valueGetter: ({ data }) => data?.models.join(", "),
+    cellRenderer: MonoCell,
+    tooltipValueGetter: ({ value }) => value,
+    minWidth: 240,
+    flex: 3,
+  },
+];
+
+// A grid as tall as its rows: the product's row and header heights, plus
+// the grid's 1px top and bottom border.
+const rowsHeight = (rows) =>
+  TABLE_HEADER_HEIGHT.default + rows * ROW_HEIGHT.default + 2;
+
 function Candidates({ decision, pageHref }) {
+  const rankedRows = useMemo(
+    () =>
+      (decision?.ranked || []).map((r, i) => ({
+        ...r,
+        key: `${r.model}-${i}`,
+        rank: i + 1,
+        href: pageHref(r),
+        chosen: i === 0,
+        fallback: decision.fallbacks.includes(r.model),
+      })),
+    [decision, pageHref],
+  );
+  const setAsideRows = useMemo(
+    () => groupRejections(decision?.rejected || []),
+    [decision],
+  );
   if (!decision) return null;
   const considered = decision.considered;
   const requestHref = decisionLogsPath(decision);
@@ -210,109 +339,36 @@ function Candidates({ decision, pageHref }) {
         )}
         {decision.requestId && (
           <Button
-            variant="text"
+            variant="outlined"
             onClick={() => copyText(decision.requestId, "Reference copied")}
           >
             Copy reference
           </Button>
         )}
       </Box>
-      <Box sx={{ overflowX: "auto" }}>
-        <Table size="small" aria-label="Ranked candidates">
-          <TableHead>
-            <TableRow>
-              <TableCell sx={cell}>#</TableCell>
-              <TableCell sx={cell}>Model</TableCell>
-              <TableCell sx={cell} align="right">
-                Tier fit
-              </TableCell>
-              <TableCell sx={cell} align="right">
-                Score
-              </TableCell>
-              <TableCell sx={cell} align="right">
-                Est. cost
-              </TableCell>
-              <TableCell sx={cell} align="right">
-                Latency
-              </TableCell>
-              <TableCell sx={cell} align="right">
-                Success
-              </TableCell>
-            </TableRow>
-          </TableHead>
-          <TableBody>
-            {decision.ranked.map((r, i) => (
-              <TableRow key={`${r.model}-${i}`}>
-                <TableCell sx={cell}>{i + 1}</TableCell>
-                <TableCell sx={cell}>
-                  <CandidateModel model={r.model} href={pageHref(r)} />
-                  {i === 0 && (
-                    <Typography
-                      component="span"
-                      typography="s3"
-                      color="primary.main"
-                      sx={{ ml: 1 }}
-                    >
-                      chosen
-                    </Typography>
-                  )}
-                  {decision.fallbacks.includes(r.model) && (
-                    <Typography
-                      component="span"
-                      typography="s3"
-                      color="text.secondary"
-                      sx={{ ml: 1 }}
-                    >
-                      fallback
-                    </Typography>
-                  )}
-                </TableCell>
-                <TableCell sx={cell} align="right">
-                  {r.tier ?? "—"}
-                </TableCell>
-                <TableCell sx={cell} align="right">
-                  {r.score ?? "—"}
-                </TableCell>
-                <TableCell sx={cell} align="right">
-                  {usd(r.est_cost_usd, { estimate: true })}
-                </TableCell>
-                <TableCell sx={cell} align="right">
-                  {r.latency_ms != null ? formatLatency(r.latency_ms) : "—"}
-                </TableCell>
-                <TableCell sx={cell} align="right">
-                  {r.success_rate != null ? pct(r.success_rate) : "—"}
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
+      <Box role="group" aria-label="Ranked candidates">
+        <GatewayGrid
+          rowData={rankedRows}
+          columnDefs={RANKED_COLUMNS}
+          stateKey="gateway-auto-candidates"
+          getRowId={(p) => p.data.key}
+          height={rowsHeight(Math.max(rankedRows.length, 1))}
+          suppressCellFocus={false}
+        />
       </Box>
-      {decision.rejected.length > 0 && (
-        <Box sx={{ overflowX: "auto" }}>
+      {setAsideRows.length > 0 && (
+        <Box role="group" aria-label="Set aside">
           <Typography typography="s2" color="text.secondary" mb={0.5}>
             Set aside ({decision.rejected.length} shown)
           </Typography>
-          <Table size="small" aria-label="Set aside">
-            <TableBody>
-              {groupRejections(decision.rejected).map((g) => (
-                <TableRow key={g.reason || "none"}>
-                  <TableCell
-                    sx={{ ...cell, verticalAlign: "top", width: "40%" }}
-                  >
-                    <Typography typography="s2">{g.text}</Typography>
-                    <Typography typography="s3" color="text.secondary">
-                      {g.models.length === 1
-                        ? "1 model"
-                        : `${g.models.length} models`}
-                    </Typography>
-                  </TableCell>
-                  <TableCell sx={{ ...cell, overflowWrap: "anywhere" }}>
-                    <Mono>{g.models.join(", ")}</Mono>
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+          <GatewayGrid
+            rowData={setAsideRows}
+            columnDefs={SET_ASIDE_COLUMNS}
+            stateKey="gateway-auto-set-aside"
+            getRowId={(p) => p.data.reason || "none"}
+            height={rowsHeight(setAsideRows.length)}
+            tooltipShowDelay={300}
+          />
         </Box>
       )}
     </Section>
@@ -530,7 +586,7 @@ export default function AutoRoutingPage() {
           <Alert
             severity="warning"
             action={
-              <Button color="inherit" size="small" onClick={retryCatalog}>
+              <Button variant="outlined" size="small" onClick={retryCatalog}>
                 Try again
               </Button>
             }
@@ -615,7 +671,7 @@ export default function AutoRoutingPage() {
               action={
                 !data.deploymentModeConfirmed && data.retryDeploymentMode ? (
                   <Button
-                    color="inherit"
+                    variant="outlined"
                     size="small"
                     onClick={() => data.retryDeploymentMode()}
                   >

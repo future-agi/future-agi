@@ -83,7 +83,7 @@ describe("Logs toolbar buttons are 32px, radius 6 (G2b)", () => {
     "Columns",
     "Export",
     "Copy view link",
-    "Custom",
+    /^Time range:/,
     "Clear all",
   ])("%s", async (name) => {
     render(

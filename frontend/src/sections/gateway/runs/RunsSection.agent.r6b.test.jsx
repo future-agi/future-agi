@@ -139,7 +139,9 @@ describe("Agent references on Runs", () => {
       );
       try {
         const region = detail
-          ? await screen.findByRole("list", { name: "Summary" })
+          ? // The agent leads the page description, by the title.
+            (await screen.findByRole("group", { name: "Summary" })) &&
+            screen.getByRole("heading", { level: 1 }).parentElement
           : narrow
             ? await screen.findByRole("list", { name: "Runs" })
             : await screen.findByTestId("ag-grid");

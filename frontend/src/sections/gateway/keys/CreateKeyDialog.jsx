@@ -309,6 +309,7 @@ const CreateKeyDialog = ({
                 )}
               </Typography>
               <Button
+                variant="outlined"
                 size="small"
                 onClick={clearExpiry}
                 disabled={creating || (!expiry && !expiryIncomplete)}

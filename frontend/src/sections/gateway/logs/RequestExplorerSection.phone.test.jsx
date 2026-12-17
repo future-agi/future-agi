@@ -117,12 +117,13 @@ describe("Logs filters on a phone", () => {
     expect(
       screen.getByRole("combobox", { name: "Quick filters" }),
     ).toBeInTheDocument();
+    // The time range is one button and its menu on every width.
     expect(
-      screen.getByRole("combobox", { name: "Time range" }),
+      screen.getByRole("button", { name: /^Time range:/ }),
     ).toBeInTheDocument();
   });
 
-  it("sit with the Custom button on one nowrap row", async () => {
+  it("sit with the time-range button on one nowrap row", async () => {
     render(<Page />);
     await screen.findByTestId("ag-grid");
     const row = screen.getByTestId("logs-compact-filters");
@@ -130,10 +131,7 @@ describe("Logs filters on a phone", () => {
       within(row).getByRole("combobox", { name: "Quick filters" }),
     ).toBeInTheDocument();
     expect(
-      within(row).getByRole("combobox", { name: "Time range" }),
-    ).toBeInTheDocument();
-    expect(
-      within(row).getByRole("button", { name: "Custom" }),
+      within(row).getByRole("button", { name: /^Time range:/ }),
     ).toBeInTheDocument();
     expect(getComputedStyle(row).flexWrap).toBe("nowrap");
   });
@@ -149,8 +147,10 @@ describe("Logs filters on a phone", () => {
         screen.getByRole("combobox", { name: "Quick filters" }),
       ).toHaveTextContent("Errors"),
     );
-    await user.click(screen.getByRole("combobox", { name: "Time range" }));
-    await user.click(screen.getByRole("option", { name: "Last 24 hours" }));
+    await user.click(screen.getByRole("button", { name: /^Time range:/ }));
+    await user.click(
+      screen.getByRole("menuitemradio", { name: "Last 24 hours" }),
+    );
     await waitFor(() =>
       expect(
         new URLSearchParams(window.location.search).get("started_after"),

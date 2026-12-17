@@ -75,8 +75,8 @@ const CodeSnippet = ({ snippets, ariaLabel = "Code example" }) => {
           p: 2,
           bgcolor: "background.neutral",
           overflowX: "auto",
+          typography: "s1",
           fontFamily: GATEWAY_MONO,
-          fontSize: "0.75rem",
           lineHeight: 1.6,
         }}
       >

@@ -40,13 +40,18 @@ export function hiddenQuickFilters(gatewayConfigQuery) {
   return hidden;
 }
 
+// The quick filters shown as tabs. Cache hits, Guardrails and Fallbacks are
+// set in the Filters panel and show as chips.
+const TAB_KEYS = new Set(["all", "errors", "denied", "slow"]);
+export const TAB_FILTERS = QUICK_FILTERS.filter((q) => TAB_KEYS.has(q.key));
+
 const QUICK_KEYS = new Set(
-  QUICK_FILTERS.filter((q) => q.filter).map((q) => q.filter[0]),
+  TAB_FILTERS.filter((q) => q.filter).map((q) => q.filter[0]),
 );
 
 /** The quick filter the filters match exactly (or "all" when none applies). */
 export function activeQuickFilter(filters) {
-  const match = QUICK_FILTERS.find(
+  const match = TAB_FILTERS.find(
     (q) => q.filter && filters[q.filter[0]] === q.filter[1],
   );
   return match ? match.key : "all";

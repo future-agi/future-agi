@@ -119,6 +119,7 @@ export function PolicyRows({ routing }) {
       {snapshot && (
         <DetailRow label="Catalog snapshot">
           <Button
+            variant="outlined"
             size="small"
             onClick={() => copyText(snapshot, "Reference copied")}
           >

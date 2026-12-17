@@ -104,7 +104,7 @@ describe("Logs time range tooltip on a phone", () => {
     const user = userEvent.setup();
     render(<Page />);
     await screen.findByTestId("ag-grid");
-    await user.hover(screen.getByRole("combobox", { name: "Time range" }));
+    await user.hover(screen.getByRole("button", { name: /^Time range:/ }));
     await new Promise((r) => setTimeout(r, 700));
     expect(
       screen.queryByText("Applies a fixed time window ending now"),

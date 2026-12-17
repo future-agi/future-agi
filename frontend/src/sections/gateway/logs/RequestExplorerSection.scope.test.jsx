@@ -13,7 +13,6 @@ import { typography } from "src/theme/typography";
 import { BUILTIN_COLUMNS } from "./columns/columnModel";
 import RequestExplorerSection from "./RequestExplorerSection";
 import { GatewayContext } from "../context/GatewayContext";
-import { localZoneName } from "./logDates";
 
 const { mockGet } = vi.hoisted(() => ({ mockGet: vi.fn() }));
 
@@ -204,10 +203,12 @@ describe("Logs page scope line", () => {
 
     const link = await screen.findByRole("link", { name: "MCP > Tool calls" });
     const description = screen
-      .getByText(/^Model requests, and tool calls the gateway refused\./)
+      .getByText(
+        /^Every model request through the gateway, and the tool calls it refused\./,
+      )
       .closest("p");
     expect(description.textContent).toBe(
-      `Model requests, and tool calls the gateway refused. Every tool call is in MCP > Tool calls. Times are in ${localZoneName()}.`,
+      "Every model request through the gateway, and the tool calls it refused. Every tool call is in MCP > Tool calls.",
     );
 
     const links = screen.getAllByRole("link", { name: "MCP > Tool calls" });
@@ -236,14 +237,14 @@ describe("Logs page scope line", () => {
     );
     await new Promise((resolve) => setTimeout(resolve, 50));
 
-    expect(
-      screen.queryByRole("link", { name: "MCP > Tool calls" }),
-    ).toBeNull();
+    expect(screen.queryByRole("link", { name: "MCP > Tool calls" })).toBeNull();
     const description = screen
-      .getByText(/^Model requests, and tool calls the gateway refused\./)
+      .getByText(
+        /^Every model request through the gateway, and the tool calls it refused\./,
+      )
       .closest("p");
     expect(description.textContent).toBe(
-      `Model requests, and tool calls the gateway refused. Times are in ${localZoneName()}.`,
+      "Every model request through the gateway, and the tool calls it refused.",
     );
   });
 
@@ -266,14 +267,14 @@ describe("Logs page scope line", () => {
     );
     await new Promise((resolve) => setTimeout(resolve, 50));
 
-    expect(
-      screen.queryByRole("link", { name: "MCP > Tool calls" }),
-    ).toBeNull();
+    expect(screen.queryByRole("link", { name: "MCP > Tool calls" })).toBeNull();
     const description = screen
-      .getByText(/^Model requests, and tool calls the gateway refused\./)
+      .getByText(
+        /^Every model request through the gateway, and the tool calls it refused\./,
+      )
       .closest("p");
     expect(description.textContent).toBe(
-      `Model requests, and tool calls the gateway refused. Times are in ${localZoneName()}.`,
+      "Every model request through the gateway, and the tool calls it refused.",
     );
   });
 });

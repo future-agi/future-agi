@@ -93,8 +93,8 @@ const SAMPLE_REQUEST = {
 // not shift the content sideways. The last-child bottom padding the theme
 // sets is matched too, or it would win over the sx padding.
 const CARD_PADDING = {
-  p: { xs: 2, sm: 3 },
-  "&:last-child": { pb: { xs: 2, sm: 3 } },
+  p: { xs: 0.5, sm: 1.5 },
+  "&:last-child": { pb: { xs: 0.5, sm: 1.5 } },
 };
 
 // There is no list-jobs API. Jobs submitted here are kept for this browser
@@ -282,13 +282,17 @@ const BatchJobsView = ({
             alignItems="center"
             mb={2}
           >
-            <Typography variant="h6">Batch API</Typography>
+            <Typography component="h2" variant="subtitle1" fontWeight={600}>
+              Batch API
+            </Typography>
             {trackedJobs.length > 0 && (
               <GatewayAdminOnly allowed={canEdit}>
                 <Button
                   variant="contained"
                   color="primary"
-                  startIcon={<Iconify icon="solar:add-circle-linear" width={16} />}
+                  startIcon={
+                    <Iconify icon="solar:add-circle-linear" width={16} />
+                  }
                   onClick={() => setSubmitOpen(true)}
                   disabled={!canEdit || !submissionAvailable}
                   aria-describedby={
@@ -317,6 +321,7 @@ const BatchJobsView = ({
               severity="warning"
               action={
                 <Button
+                  variant="outlined"
                   color="inherit"
                   size="small"
                   onClick={() => onRetryConfig?.()}
@@ -360,7 +365,9 @@ const BatchJobsView = ({
         <Box sx={CARD_PADDING}>
           <Stack spacing={2}>
             <Box>
-              <Typography variant="h6">Open job by ID</Typography>
+              <Typography component="h2" variant="subtitle1" fontWeight={600}>
+                Open job by ID
+              </Typography>
               <Typography variant="body2" color="text.secondary">
                 Reopen a job you are authorized to read, without submitting it
                 again.
@@ -399,7 +406,7 @@ const BatchJobsView = ({
       {/* Jobs submitted in this browser tab, not an all-jobs API. */}
       <Section variant="panel">
         <Box sx={CARD_PADDING}>
-          <Typography variant="h6" mb={1}>
+          <Typography component="h2" variant="subtitle1" fontWeight={600}>
             Jobs submitted in this view
           </Typography>
           <Typography variant="body2" color="text.secondary" mb={2}>
@@ -1073,13 +1080,22 @@ const BatchDetailDialog = ({
                   metadata, then one result per line.
                 </Typography>
                 <Stack direction="row" gap={1} flexWrap="wrap">
-                  <Button onClick={() => exportResults("json")}>
+                  <Button
+                    variant="outlined"
+                    onClick={() => exportResults("json")}
+                  >
                     Download JSON
                   </Button>
-                  <Button onClick={() => exportResults("jsonl")}>
+                  <Button
+                    variant="outlined"
+                    onClick={() => exportResults("jsonl")}
+                  >
                     Download JSONL
                   </Button>
-                  <Button onClick={() => exportResults("copy")}>
+                  <Button
+                    variant="outlined"
+                    onClick={() => exportResults("copy")}
+                  >
                     Copy results
                   </Button>
                 </Stack>
@@ -1224,11 +1240,14 @@ const BatchDetailDialog = ({
         )}
       </DialogContent>
       <DialogActions>
-        <Button onClick={copyLink}>Copy job link</Button>
+        <Button variant="outlined" onClick={copyLink}>
+          Copy job link
+        </Button>
         <CopyButton text={batchId} label="Copy reference" />
         {!error && !isLoading && isRunning && (
           <GatewayAdminOnly allowed={canCancel}>
             <Button
+              variant="outlined"
               color="error"
               disabled={!canCancel || !gatewayId || cancelling}
               onClick={() => onCancel(batchId)}
@@ -1238,7 +1257,11 @@ const BatchDetailDialog = ({
           </GatewayAdminOnly>
         )}
         {canRetry && (
-          <Button onClick={() => refetch()} disabled={!gatewayId || isFetching}>
+          <Button
+            variant="outlined"
+            onClick={() => refetch()}
+            disabled={!gatewayId || isFetching}
+          >
             Try again
           </Button>
         )}

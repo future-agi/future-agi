@@ -358,6 +358,7 @@ function ScopedEditor({
               {editButton}
               {configured && (
                 <Button
+                  variant="outlined"
                   data-testid="admission-deactivate"
                   color="error"
                   disabled={blocked || policy.saving}
@@ -384,6 +385,7 @@ function ScopedEditor({
       {/* A failed read has its own retry action in the error notice. */}
       {!(policy.error && !denied) && (
         <Button
+          variant="outlined"
           size="small"
           sx={{ alignSelf: "flex-start", minBlockSize: { xs: 44, sm: 32 } }}
           onClick={reload}

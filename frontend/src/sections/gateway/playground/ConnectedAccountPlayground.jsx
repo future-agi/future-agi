@@ -140,6 +140,7 @@ export default function ConnectedAccountPlayground({
             <ConnectedAccountBadge />
           </Stack>
           <Button
+            variant="outlined"
             size="small"
             component={RouterLink}
             href={CONNECTED_ACCOUNTS_MANAGE_PATH}

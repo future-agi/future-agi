@@ -93,12 +93,13 @@ function cellOf(rowName, colId) {
 }
 
 describe("API keys Name and Owner at 1440", () => {
-  it("says the whole key name on hover and wraps it rather than cutting it", () => {
+  // One line per row: a longer name ends in an ellipsis, whole on hover.
+  it("says the whole key name on hover and keeps it on one line", () => {
     render(<KeyManagementSection />);
     const name = cellOf("walk-key-mx1qbxah", "name");
     expect(within(name).getByTitle("walk-key-mx1qbxah")).toBeTruthy();
     expect(within(name).getByText("walk-key-mx1qbxah")).toHaveStyle({
-      whiteSpace: "normal",
+      whiteSpace: "nowrap",
     });
   });
 

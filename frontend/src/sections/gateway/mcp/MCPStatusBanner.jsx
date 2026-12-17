@@ -107,8 +107,7 @@ export function mcpVerdict({
         label: "MCP off for this organization",
         severity: "warning",
         title: "MCP is off for this organization",
-        message:
-          "The gateway connects servers and serves their tools only while MCP is on.",
+        message: `The gateway connects servers and serves their tools only while MCP is on. ${MCP_ORG_OFF_LINE}`,
         action: "Turn on MCP",
       };
     }

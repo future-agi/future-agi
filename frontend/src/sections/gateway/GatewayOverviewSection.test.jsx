@@ -61,6 +61,32 @@ vi.mock("src/components/code-block", () => ({ default: () => null }));
 vi.mock("./components/GettingStartedCard", () => ({ default: () => null }));
 
 describe("GatewayOverviewSection", () => {
+  it("titles the page AI Gateway and keeps the quick links", () => {
+    render(<GatewayOverviewSection />);
+
+    expect(
+      screen.getByRole("heading", { name: "AI Gateway" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Synthetic gateway")).toBeNull();
+    expect(screen.getByText("Quick links")).toBeInTheDocument();
+  });
+
+  it("shows dashes, not measured zeros, before any traffic", () => {
+    render(<GatewayOverviewSection />);
+
+    expect(screen.queryByText("0ms")).toBeNull();
+    expect(screen.queryByText("0.0%")).toBeNull();
+    expect(screen.getAllByText("\u2014").length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("puts provider count, models and last check on one line", () => {
+    render(<GatewayOverviewSection />);
+
+    expect(
+      screen.getByText("3 providers \u00b7 3 models \u00b7 Not checked yet"),
+    ).toBeInTheDocument();
+  });
+
   it("names each provider in the provider status list", () => {
     render(<GatewayOverviewSection />);
 

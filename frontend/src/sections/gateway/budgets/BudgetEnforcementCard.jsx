@@ -251,7 +251,7 @@ const BudgetEnforcementCard = ({ gatewayId, budgets, sectionsEnforced }) => {
                   Daily admission caps
                 </Typography>
                 {compact && (
-                  <Button
+                  <Button variant="outlined"
                     size="small"
                     aria-expanded={capsOpen}
                     aria-controls="budget-caps-details"

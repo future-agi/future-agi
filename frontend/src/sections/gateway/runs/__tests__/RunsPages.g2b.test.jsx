@@ -126,9 +126,9 @@ describe("Runs times (G2b)", () => {
     });
     renderAt("/dashboard/gateway/runs/run-1");
     const summary = within(
-      await screen.findByRole("list", { name: "Summary" }),
+      await screen.findByRole("group", { name: "Summary" }),
     );
-    const started = summary.getByText("Started").closest("li");
+    const started = summary.getByText("Started").parentElement;
     const time = timeFor(started, FIRST);
     expect(time).not.toBeNull();
     expect(time.textContent).toBe("Nov 20, 10:00 AM");
@@ -136,15 +136,15 @@ describe("Runs times (G2b)", () => {
     expect(started.textContent).not.toMatch(/\bago\b|:12\.345/);
   });
 
-  it("the partial run page's Earliest loaded call is a ruled <time>", async () => {
+  it("the partial run page's Started is a ruled <time>", async () => {
     mockGet.mockResolvedValue({
       data: { count: 700, results: [RUN_ROWS[1], RUN_ROWS[0]] },
     });
     renderAt("/dashboard/gateway/runs/run-1");
     const summary = within(
-      await screen.findByRole("list", { name: "Summary" }),
+      await screen.findByRole("group", { name: "Summary" }),
     );
-    const item = summary.getByText("Earliest loaded call").closest("li");
+    const item = summary.getByText("Started").parentElement;
     expect(timeFor(item, FIRST)).not.toBeNull();
   });
 });

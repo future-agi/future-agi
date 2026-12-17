@@ -601,7 +601,7 @@ export default function AccountPoolsAnalyticsTab({
           severity="warning"
           data-testid="account-analytics-error"
           action={
-            <Button
+            <Button variant="outlined"
               size="small"
               color="inherit"
               onClick={() => analyticsQuery.refetch()}

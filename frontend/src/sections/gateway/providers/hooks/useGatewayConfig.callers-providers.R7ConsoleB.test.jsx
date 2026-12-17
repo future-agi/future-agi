@@ -188,7 +188,10 @@ describe("NG-34 provider, routing and reload callers on gateway_synced:false", (
       />,
     );
     await user.click(
-      screen.getByRole("button", { name: "Remove provider openai" }),
+      screen.getByRole("button", { name: "More actions for provider openai" }),
+    );
+    await user.click(
+      screen.getByRole("menuitem", { name: "Remove provider openai" }),
     );
     await user.type(
       await screen.findByLabelText('Type "OpenAI" to confirm'),

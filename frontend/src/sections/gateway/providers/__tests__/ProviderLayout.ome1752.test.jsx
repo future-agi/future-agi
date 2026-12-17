@@ -159,13 +159,13 @@ describe("OME-1752: Gateway Providers decluttered layout", () => {
     expect(screen.queryByText("Encrypted at Rest")).not.toBeInTheDocument();
     expect(screen.queryByTestId("byok-popular-strip")).not.toBeInTheDocument();
 
-    // ProviderList renders BEFORE ByokOverviewStrip.
+    // The summary cards sit ABOVE the list they summarise.
     const firstRow = screen.getAllByTestId("ag-row")[0];
     const kpiStrip = screen.getByTestId("byok-kpi-strip");
     expect(
       Boolean(
         firstRow.compareDocumentPosition(kpiStrip) &
-          Node.DOCUMENT_POSITION_FOLLOWING,
+          Node.DOCUMENT_POSITION_PRECEDING,
       ),
     ).toBe(true);
   });

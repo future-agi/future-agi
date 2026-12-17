@@ -218,7 +218,11 @@ describe("Providers page", () => {
     state.healthQuery = { isError: true, refetch };
     renderPage();
     expect(screen.getAllByTestId("ag-row")).toHaveLength(2);
-    expect(screen.getByRole("button", { name: "Edit provider openai" })).toBeEnabled();
+    await user.click(
+      screen.getByRole("button", { name: "More actions for provider openai" }),
+    );
+    expect(screen.getByRole("menuitem", { name: "Edit provider openai" })).toBeEnabled();
+    await user.keyboard("{Escape}");
     const row = screen.getAllByTestId("ag-row")[0];
     expect(within(row).getByText("Unknown")).toBeInTheDocument();
     // Requests, latency, error rate and recent failures: no figure.
@@ -308,10 +312,13 @@ describe("Providers page", () => {
   });
   // The deployment's managed state (GatewayContext) decides whether the
   // status rule names managed models.
-  it("names no managed models in the status rule on a deployment that offers none", () => {
+  it("names no managed models in the status rule on a deployment that offers none", async () => {
+    const user = userEvent.setup();
     gatewayContext.managedOffered = false;
     renderPage();
-    const rule = screen.getByText(
+    await user.hover(screen.getByTestId("providers-status-rule"));
+    const rule = await screen.findByRole("tooltip");
+    expect(rule).toHaveTextContent(
       /Status comes from your organization's own requests/,
     );
     expect(rule).not.toHaveTextContent(/managed/i);
@@ -510,28 +517,36 @@ describe("Providers page", () => {
     state.orgLevel = 3;
     renderPage();
     expectAdminOnly(screen.getAllByRole("button", { name: "Add provider key" })[0]);
-    expectAdminOnly(
-      screen.getByRole("button", { name: "Edit provider openai" }),
+    await user.click(
+      screen.getByRole("button", { name: "More actions for provider openai" }),
     );
     expectAdminOnly(
-      screen.getByRole("button", { name: "Remove provider openai" }),
+      screen.getByRole("menuitem", { name: "Edit provider openai" }),
     );
+    expectAdminOnly(
+      screen.getByRole("menuitem", { name: "Remove provider openai" }),
+    );
+    await user.keyboard("{Escape}");
     await user.click(
       screen.getByRole("button", { name: "More provider actions" }),
     );
     expectAdminOnly(screen.getByRole("menuitem", { name: "Reload config" }));
   });
 
-  it("lets an admin add, edit and remove", () => {
+  it("lets an admin add, edit and remove", async () => {
+    const user = userEvent.setup();
     state.role = "Admin";
     state.orgLevel = 8;
     renderPage();
     expectEditable(screen.getAllByRole("button", { name: "Add provider key" })[0]);
-    expectEditable(
-      screen.getByRole("button", { name: "Edit provider openai" }),
+    await user.click(
+      screen.getByRole("button", { name: "More actions for provider openai" }),
     );
     expectEditable(
-      screen.getByRole("button", { name: "Remove provider openai" }),
+      screen.getByRole("menuitem", { name: "Edit provider openai" }),
+    );
+    expectEditable(
+      screen.getByRole("menuitem", { name: "Remove provider openai" }),
     );
   });
 

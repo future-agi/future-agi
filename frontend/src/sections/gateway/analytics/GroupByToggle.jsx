@@ -1,5 +1,7 @@
 import React from "react";
 import PropTypes from "prop-types";
+import Box from "@mui/material/Box";
+import Typography from "@mui/material/Typography";
 import ToggleButton from "@mui/material/ToggleButton";
 import ToggleButtonGroup from "@mui/material/ToggleButtonGroup";
 
@@ -7,7 +9,7 @@ import { SEGMENT_SX } from "./segmentStyle";
 import { useToggleGroupKeyboardNav } from "../components/useToggleGroupKeyboardNav";
 
 // "Group by" for an analytics tab: one compact segmented control on the
-// theme's type scale.
+// theme's type scale, its label beside it so "None" reads as "Group by: None".
 export default function GroupByToggle({
   value,
   options,
@@ -20,27 +22,40 @@ export default function GroupByToggle({
     onSelect: onChange,
   });
   return (
-    <ToggleButtonGroup
-      value={value}
-      exclusive
-      size="small"
-      aria-label={label}
-      onChange={(_event, next) => next !== null && onChange(next)}
+    <Box
       sx={{
+        display: "flex",
+        alignItems: "center",
+        gap: 1,
         flexWrap: "wrap",
-        ...SEGMENT_SX,
+        alignSelf: "flex-start",
       }}
     >
-      {options.map((opt, index) => (
-        <ToggleButton
-          key={opt.value}
-          value={opt.value}
-          {...getItemProps(opt.value, index)}
-        >
-          {opt.label}
-        </ToggleButton>
-      ))}
-    </ToggleButtonGroup>
+      <Typography typography="s2" color="text.tertiary" aria-hidden>
+        {label}
+      </Typography>
+      <ToggleButtonGroup
+        value={value}
+        exclusive
+        size="small"
+        aria-label={label}
+        onChange={(_event, next) => next !== null && onChange(next)}
+        sx={{
+          flexWrap: "wrap",
+          ...SEGMENT_SX,
+        }}
+      >
+        {options.map((opt, index) => (
+          <ToggleButton
+            key={opt.value}
+            value={opt.value}
+            {...getItemProps(opt.value, index)}
+          >
+            {opt.label}
+          </ToggleButton>
+        ))}
+      </ToggleButtonGroup>
+    </Box>
   );
 }
 

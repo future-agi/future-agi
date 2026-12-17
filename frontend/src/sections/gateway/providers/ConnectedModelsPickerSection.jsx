@@ -73,14 +73,14 @@ export default function ConnectedModelsPickerSection({
         <Box sx={{ flex: 1 }} />
         <Button
           size="small"
-          variant="text"
+          variant="outlined"
           component={linkComponent}
           href={CONNECTED_ACCOUNTS_MANAGE_PATH}
           onClick={(e) => {
             e.stopPropagation();
             onManage?.();
           }}
-          sx={{ minWidth: 0, px: 0.5, typography: "s2" }}
+          sx={{ minWidth: 0, typography: "s2" }}
         >
           Manage →
         </Button>

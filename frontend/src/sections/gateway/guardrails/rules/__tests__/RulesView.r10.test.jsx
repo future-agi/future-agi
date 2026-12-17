@@ -94,8 +94,8 @@ describe("Guardrails rules: words, names and thresholds", () => {
     expect(within(mode).getByText("Mode and fail open")).toBeInTheDocument();
     expect(within(mode).queryByText(/Fail Open/)).toBeNull();
     expect(
-      await within(mode).findByText(/Your organization's mode and fail open/),
-    ).toBeInTheDocument();
+      within(mode).getByTestId("node-pipeline-sentence").getAttribute("title"),
+    ).toMatch(/Your organization's mode and fail open/);
   });
 
   it("names a custom check in words, not by its id", async () => {

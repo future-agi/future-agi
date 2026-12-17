@@ -198,11 +198,17 @@ beforeEach(() => {
   mockGet.mockImplementation(answer);
 });
 
+// The range is one button and its menu (components/RangeMenu).
+async function pickRange(user, name) {
+  await user.click(screen.getByRole("button", { name: /^Time range:/ }));
+  await user.click(screen.getByRole("menuitemradio", { name }));
+}
+
 describe("analytics range", () => {
   it("applies a fixed custom interval without losing Cost grouping, and refresh keeps it fixed", async () => {
     const user = userEvent.setup();
     renderAt("/dashboard/gateway/analytics/cost?preset=24h&cost_group=user_id");
-    await user.click(screen.getByRole("button", { name: "Custom interval" }));
+    await pickRange(user, "Custom range…");
     // The gateway picker takes typed digits: MM DD YYYY hh mm AM/PM.
     await user.click(screen.getByLabelText("From"));
     await user.keyboard("{Control>}a{/Control}{Backspace}110220260912AM");
@@ -304,13 +310,13 @@ describe("Analytics page", () => {
     expect(
       callsTo("/agentcc/analytics/usage-timeseries/").at(-1).granularity,
     ).toBe("hour");
-    await user.click(screen.getByRole("button", { name: "30D" }));
+    await pickRange(user, "Last 30 days");
     await waitFor(() =>
       expect(
         callsTo("/agentcc/analytics/usage-timeseries/").at(-1).granularity,
       ).toBe("day"),
     );
-    await user.click(screen.getByRole("button", { name: "1H" }));
+    await pickRange(user, "Last hour");
     await waitFor(() =>
       expect(
         callsTo("/agentcc/analytics/usage-timeseries/").at(-1).granularity,
@@ -348,7 +354,7 @@ describe("Analytics page", () => {
     expect(await table.findByText("gpt-4o-mini")).toBeInTheDocument();
     const rows = table.getAllByRole("row").slice(1);
     expect(rows).toHaveLength(2);
-    expect(rows[0]).toHaveTextContent("openai");
+    expect(rows[0]).toHaveTextContent("OpenAI");
     expect(rows[0]).toHaveTextContent("289");
     expect(rows[0]).toHaveTextContent("14.5%");
     expect(rows[1]).toHaveTextContent("1.50 s");
@@ -637,7 +643,7 @@ describe("Shared investigation window", () => {
       .mockResolvedValue();
     const first = renderAt("/dashboard/gateway/analytics");
     await screen.findByText("603");
-    await user.click(screen.getByRole("button", { name: "7D" }));
+    await pickRange(user, "Last 7 days");
     await user.click(screen.getByRole("button", { name: "Provider" }));
     await waitFor(() =>
       expect(callsTo(usagePath).at(-1).group_by).toBe("provider"),
@@ -711,7 +717,7 @@ describe("Shared investigation window", () => {
     const label = screen.getByLabelText("Overview freshness").textContent;
     expect(label).not.toMatch(/\d{4}-\d{2}-\d{2}T/);
     expect(label).toContain(formatEventTime(before));
-    expect(label).toMatch(/Panels load independently/);
+    expect(label).toMatch(/^Updated /);
     const bounds = callsTo(overviewPath).at(-1);
     vi.setSystemTime(new Date(before.getTime() + 600000));
     mockGet.mockClear();

@@ -33,10 +33,10 @@ const CELL_NEEDS = {
   action: 30 + CHIP_CHROME_PX + CELL_PADDING_PX,
 };
 
-// The On column's controls while guardrails are on: the small Set up button
-// ("Set up" 35 px at Inter 500 11 px, 10 px padding and a 1 px border each
-// side) and the small switch (40 px, theme/overrides/components/switch.js).
-const SET_UP_BUTTON_PX = 35 + 2 * 10 + 2;
+// The On column's controls while guardrails are on: the Set up text link
+// ("Set up" 35 px at Inter 500 11 px, no box) and the small switch (40 px,
+// theme/overrides/components/switch.js).
+const SET_UP_BUTTON_PX = 35;
 const SMALL_SWITCH_PX = 40;
 
 // The Rules grid as GatewayGrid mounts it, its default column def applied.

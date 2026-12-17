@@ -84,14 +84,10 @@ describe("ManagedModelsCard", () => {
   it("qualifies the one-key promise with credit eligibility", () => {
     renderCard();
     expect(
-      screen.getByText(
-        /Call eligible catalog models with one Future AGI key/,
-      ),
+      screen.getByText(/Call eligible catalog models with one Future AGI key/),
     ).toBeInTheDocument();
     expect(
-      screen.getByText(
-        /drawn from your organization.s model usage balance/,
-      ),
+      screen.getByText(/drawn from your organization.s model usage balance/),
     ).toBeInTheDocument();
     expect(
       screen.queryByText(/every catalog(?:ue)? model/i),
@@ -102,10 +98,11 @@ describe("ManagedModelsCard", () => {
     renderCard();
     expect(screen.queryByText("Markup")).toBeNull();
     expect(screen.queryAllByText(/5%/)).toHaveLength(0);
-    expect(screen.getByText("Usage balance (USD)").nextSibling).toHaveTextContent(
-      "$20.00",
-    );
-    expect(screen.getByText("Enabled")).toBeInTheDocument();
+    expect(
+      screen.getByText("Usage balance (USD)").nextSibling,
+    ).toHaveTextContent("$20.00");
+    // The checked switch says it is on; no chip repeats it.
+    expect(screen.queryByText("Enabled")).toBeNull();
   });
 
   it("does not expose the new credits switch to an organization that is not enabled", () => {
@@ -229,7 +226,7 @@ describe("ManagedModelsCard", () => {
 
   it("shows the switch state and balance under the labels the console uses", () => {
     renderCard({ status: { ...STATUS, enabled: true } });
-    expect(screen.getByText("Enabled")).toBeInTheDocument();
+    expect(screen.getByLabelText(SWITCH)).toBeChecked();
     expect(screen.getByText("Usage balance (USD)")).toBeInTheDocument();
   });
 

@@ -6,7 +6,6 @@ import {
   Button,
   Link,
   MenuItem,
-  Skeleton,
   TextField,
   Tooltip,
   Typography,
@@ -15,6 +14,8 @@ import { useNavigate } from "react-router-dom";
 
 import { RouterLink } from "src/routes/components";
 import { paths } from "src/routes/paths";
+import ContentSkeleton from "src/components/content-skeleton";
+import { ROW_HEIGHT } from "src/theme/sizes";
 
 import {
   GatewayEmptyState,
@@ -91,11 +92,7 @@ function StatusCell({ data }) {
     >
       <Box component="span" sx={{ display: "inline-flex" }}>
         <GatewayStatusChip
-          tone={
-            data.providerAccessState === "ready" && data.pushed
-              ? "neutral"
-              : "warning"
-          }
+          tone={data.pushed ? "neutral" : "warning"}
           label={data.status}
         />
       </Box>
@@ -206,24 +203,16 @@ export default function OrgModelsPage({ catalogOffered = false }) {
               providerId: id,
               providerName: providerName(item),
               pushed: item.pushed !== false,
-              providerAccessState,
-              status:
-                providerAccessState !== "ready"
-                  ? "Access not verified"
-                  : item.pushed === false
-                    ? "Not ready"
-                    : "Configured",
+              // A failed provider read is said once, in the banner above
+              // the list; each row keeps its last known status.
+              status: item.pushed === false ? "Not ready" : "Configured",
               statusReason:
-                providerAccessState !== "ready"
-                  ? "The provider read failed. These are previously loaded routes, not verified current access."
-                  : item.pushed === false
-                    ? String(item.status_reason || "")
-                    : "",
+                item.pushed === false ? String(item.status_reason || "") : "",
             },
           ];
         });
       }),
-    [providerList, providerAccessState],
+    [providerList],
   );
   const visible = useMemo(() => {
     const words = search.trim().toLowerCase().split(/\s+/).filter(Boolean);
@@ -256,14 +245,7 @@ export default function OrgModelsPage({ catalogOffered = false }) {
       />
     );
   } else if (loading) {
-    body = (
-      <Box role="status" aria-label="Loading your models" aria-live="polite">
-        <Typography typography="s1" color="text.secondary">
-          Loading your models…
-        </Typography>
-        <Skeleton variant="rounded" height={240} sx={{ mt: 1 }} />
-      </Box>
-    );
+    body = <ContentSkeleton role="status" label="Loading your models" />;
   } else if (!rows.length && !failed) {
     body = (
       <GatewayEmptyState
@@ -343,7 +325,7 @@ export default function OrgModelsPage({ catalogOffered = false }) {
             defaultColDef={DEFAULT_COL_DEF}
             stateKey="gateway-org-models-v1"
             getRowId={(params) => params.data.id}
-            rowHeight={60}
+            rowHeight={ROW_HEIGHT.twoLine}
             onRowClicked={(event) => {
               if (event?.event?.target?.closest?.("a")) return;
               const path = modelPath(event?.data?.id);
@@ -412,6 +394,7 @@ export default function OrgModelsPage({ catalogOffered = false }) {
           severity="warning"
           action={
             <Button
+              variant="outlined"
               color="inherit"
               size="small"
               disabled={providers.isFetching}

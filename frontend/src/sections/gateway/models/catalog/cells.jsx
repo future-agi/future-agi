@@ -16,7 +16,7 @@ const retireText = (retirement) => {
 };
 
 // A status note under the id (s3, 11 px): set on 14 px lines so a
-// three-line cell (name 18 + id 14 + note 14) fits the 52 px row.
+// three-line cell (name 18 + id 14 + note 14) fits the 48 px two-line row.
 const NOTE_SX = { minWidth: 0, lineHeight: "14px" };
 const NOTE_ROW_SX = {
   display: "flex",

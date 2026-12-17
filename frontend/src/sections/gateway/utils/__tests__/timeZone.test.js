@@ -84,10 +84,10 @@ describe("gateway day buckets", () => {
     expect(localTimeAxis().labels.datetimeUTC).toBe(false);
   });
 
-  it("says when daily bars are UTC days", () => {
+  it("says when each day is a UTC day", () => {
     expect(zoneNote()).toBe("Times are in America/Los_Angeles.");
     expect(zoneNote({ utcDays: true })).toBe(
-      "Times are in America/Los_Angeles. Daily bars are UTC days.",
+      "Times are in America/Los_Angeles. Each day is a UTC day.",
     );
   });
 });

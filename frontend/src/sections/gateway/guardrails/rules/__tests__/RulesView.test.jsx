@@ -14,6 +14,11 @@ import {
 import RulesView from "../RulesView";
 import { ADMIN_LEVELS, expectEditable } from "../../../testing/adminOnly";
 
+// The gateway's own sentence sits in the row's info tip (its title while
+// closed), so the row reads as one line.
+const pipelineSentence = (scope) =>
+  within(scope).getByTestId("node-pipeline-sentence").getAttribute("title");
+
 const { get, post, snack } = vi.hoisted(() => ({
   get: vi.fn(),
   post: vi.fn(),
@@ -426,11 +431,9 @@ describe("Guardrails rules", () => {
     expect(
       within(mode).getByRole("link", { name: "Change in Settings" }),
     ).toHaveAttribute("href", "/dashboard/gateway/settings?tab=org-config");
-    expect(
-      within(mode).getByText(
-        "Gateway default for the checks in this gateway's own configuration: they run in turn and stop at the first block. For checks that do not rewrite the request, a timeout or recovered panic produces a failed result evaluated against the check's threshold and action. Remote-service errors returned as failed check results follow the check's threshold and action. Your organization's mode and fail open settings apply to its checks. A check that rewrites the request and does not finish always refuses the request.",
-      ),
-    ).toBeInTheDocument();
+    expect(pipelineSentence(mode)).toBe(
+      "Gateway default for the checks in this gateway's own configuration: they run in turn and stop at the first block. For checks that do not rewrite the request, a timeout or recovered panic produces a failed result evaluated against the check's threshold and action. Remote-service errors returned as failed check results follow the check's threshold and action. Your organization's mode and fail open settings apply to its checks. A check that rewrites the request and does not finish always refuses the request.",
+    );
     expect(within(pipeline).queryByRole("checkbox")).toBeNull();
     const timeout = within(pipeline).getByLabelText("Check timeout (ms)");
     fireEvent.change(timeout, { target: { value: "3000" } });
@@ -469,9 +472,10 @@ describe("Guardrails rules", () => {
     nodePipeline = undefined;
     renderRules();
     await row("pii-detection");
-    expect(
-      await screen.findByText(/this gateway does not report it/),
-    ).toBeInTheDocument();
+    const mode = screen.getByRole("group", { name: "Fail-open and run mode" });
+    await waitFor(() =>
+      expect(pipelineSentence(mode)).toMatch(/this gateway does not report it/),
+    );
   });
 
   // A gateway with guardrails off runs no check, so the row says only that,
@@ -481,11 +485,11 @@ describe("Guardrails rules", () => {
     renderRules();
     await row("pii-detection");
     const mode = screen.getByRole("group", { name: "Fail-open and run mode" });
-    expect(
-      await within(mode).findByText(
+    await waitFor(() =>
+      expect(pipelineSentence(mode)).toBe(
         "Guardrails are off on this gateway, so no check runs.",
       ),
-    ).toBeInTheDocument();
+    );
     expect(screen.queryByText(/they run in turn/)).toBeNull();
   });
 
@@ -499,11 +503,11 @@ describe("Guardrails rules", () => {
     const mode = await screen.findByRole("group", {
       name: "Fail-open and run mode",
     });
-    expect(
-      await within(mode).findByText(
+    await waitFor(() =>
+      expect(pipelineSentence(mode)).toBe(
         "Gateway default for the checks in this gateway's own configuration: they run in turn and stop at the first block. For checks that do not rewrite the request, a timeout or recovered panic produces a failed result evaluated against the check's threshold and action. Remote-service errors returned as failed check results follow the check's threshold and action. Your organization's mode and fail open settings apply to its checks. A check that rewrites the request and does not finish always refuses the request.",
       ),
-    ).toBeInTheDocument();
+    );
     // The organization's own (unset) Fail Open, which its first check gets.
     expect(
       within(mode).getByText("Mode not set · Fail open not set (off)"),
@@ -520,11 +524,11 @@ describe("Guardrails rules", () => {
     const mode = await screen.findByRole("group", {
       name: "Fail-open and run mode",
     });
-    expect(
-      await within(mode).findByText(
+    await waitFor(() =>
+      expect(pipelineSentence(mode)).toBe(
         "Guardrails are off on this gateway, so no check runs.",
       ),
-    ).toBeInTheDocument();
+    );
   });
 
   // Tool permissions is in no catalog the console offers.
@@ -619,7 +623,15 @@ describe("Guardrails rules", () => {
     // The stage the gateway runs it at, not the "pre" stored with the rule.
     expect(within(leak).getByText("After LLM")).toBeInTheDocument();
     expect(screen.queryByText(/not enforced/i)).toBeNull();
-    const note = screen.getByText(/After LLM checks read/).textContent;
+    // One short line on the page; the full note is in its info tip.
+    expect(
+      within(screen.getByTestId("after-llm-note")).getByText(
+        /After LLM checks read/,
+      ),
+    ).toBeInTheDocument();
+    const note = screen
+      .getByRole("button", { name: "What After LLM checks read" })
+      .getAttribute("title");
     expect(note).toMatch(
       /on chat, completions, Anthropic Messages, Gemini and Responses requests, streamed or not/,
     );
@@ -666,9 +678,7 @@ describe("Guardrails rules", () => {
     const drawer = await screen.findByRole("dialog", {
       name: "Hallucination detection",
     });
-    expect(
-      within(drawer).getByRole("radio", { name: /^Block/ }),
-    ).toBeChecked();
+    expect(within(drawer).getByRole("radio", { name: /^Block/ })).toBeChecked();
     await user.click(within(drawer).getByRole("button", { name: "Add check" }));
     await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
     const [, body] = post.mock.calls[0];

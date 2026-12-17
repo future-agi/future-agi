@@ -45,7 +45,8 @@ import {
   useGatewayConfig,
   useRemoveBudget,
 } from "../providers/hooks/useGatewayConfig";
-import { Figure, SettingsPanel } from "../settings/ui";
+import { SettingsPanel } from "../settings/ui";
+import MetricStrip from "src/components/metric-strip";
 import CostTotal from "../components/CostTotal";
 import {
   cleanCost,
@@ -786,10 +787,15 @@ export default function BudgetRBACSection() {
         description={
           <>
             <Box component="span" sx={{ display: "block" }}>
-              <Box component="span" data-testid="budget-levels-count">
-                {levelCount(rows.length)}
-              </Box>
-              {" · "}
+              {/* The empty state below already says there are none. */}
+              {rows.length > 0 && (
+                <>
+                  <Box component="span" data-testid="budget-levels-count">
+                    {levelCount(rows.length)}
+                  </Box>
+                  {" · "}
+                </>
+              )}
               <Box component="span">
                 Periods and team, user, API key and tag budgets open in Org
                 config.
@@ -930,41 +936,39 @@ export default function BudgetRBACSection() {
           </>
         }
       >
-        <Box
-          sx={{
-            display: "grid",
-            gridTemplateColumns: {
-              xs: "1fr 1fr",
-              md: "repeat(4, minmax(0, 1fr))",
+        <MetricStrip
+          items={[
+            {
+              key: "spent",
+              label: "Spent",
+              value: month ? <CostTotal {...overviewCost(month)} /> : "—",
             },
-            gap: 2,
-          }}
-        >
-          <Figure
-            label="Spent"
-            value={month ? <CostTotal {...overviewCost(month)} /> : "—"}
-          />
-          <Figure
-            label="Requests"
-            value={
-              month
+            {
+              key: "requests",
+              label: "Requests",
+              value: month
                 ? Number(val(month.total_requests) ?? 0).toLocaleString()
-                : "—"
-            }
-          />
-          <Figure
-            label="Avg cost/request"
-            value={(() => {
-              if (!month) return "—";
-              const reqs = Number(val(month.total_requests) ?? 0);
-              const spent = Number(val(month.total_cost) ?? 0);
-              if (!Number.isFinite(reqs) || reqs <= 0 || !Number.isFinite(spent)) {
-                return "—";
-              }
-              return formatCost(spent / reqs);
-            })()}
-          />
-        </Box>
+                : "—",
+            },
+            {
+              key: "avg",
+              label: "Avg cost/request",
+              value: (() => {
+                if (!month) return "—";
+                const reqs = Number(val(month.total_requests) ?? 0);
+                const spent = Number(val(month.total_cost) ?? 0);
+                if (
+                  !Number.isFinite(reqs) ||
+                  reqs <= 0 ||
+                  !Number.isFinite(spent)
+                ) {
+                  return "—";
+                }
+                return formatCost(spent / reqs);
+              })(),
+            },
+          ]}
+        />
       </SettingsPanel>
     </>,
   );

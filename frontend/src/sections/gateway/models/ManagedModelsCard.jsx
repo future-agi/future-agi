@@ -16,7 +16,6 @@ import { creditKeys } from "src/sections/settings/BillingV2/gateway-credits/api"
 
 import ConfirmDialog from "../components/ConfirmDialog";
 import GatewayAdminOnly from "../components/GatewayAdminOnly";
-import { GatewayStatusChip } from "../components/frame";
 import { gatewayAdminWhere } from "../constants/gatewayAdmin";
 import { SavedButNotAppliedError } from "../providers/hooks/useGatewayConfig";
 import { formatBalance } from "../utils/formatters";
@@ -39,7 +38,7 @@ const TURN_OFF_MEMBER = gatewayAdminWhere(
   "here on the Models page",
 );
 
-const Stat = ({ label, value, color }) => (
+const Stat = ({ label, value }) => (
   <Box sx={{ minWidth: 0 }}>
     <Typography typography="s2" color="text.secondary" noWrap component="div">
       {label}
@@ -47,7 +46,7 @@ const Stat = ({ label, value, color }) => (
     <Typography
       typography="s1"
       fontWeight="fontWeightMedium"
-      color={color || "text.primary"}
+      color="text.primary"
       noWrap
       component="div"
       sx={{ fontVariantNumeric: "tabular-nums" }}
@@ -60,7 +59,6 @@ const Stat = ({ label, value, color }) => (
 Stat.propTypes = {
   label: PropTypes.string.isRequired,
   value: PropTypes.node.isRequired,
-  color: PropTypes.string,
 };
 
 // The org's balance switch and USD usage balance, in one calm strip above the
@@ -87,7 +85,12 @@ const ManagedModelsCard = ({
       <Alert
         severity="error"
         action={
-          <Button color="inherit" size="small" onClick={onRetry}>
+          <Button
+            variant="outlined"
+            color="inherit"
+            size="small"
+            onClick={onRetry}
+          >
             Try again
           </Button>
         }
@@ -130,7 +133,9 @@ const ManagedModelsCard = ({
     rawBalance != null && rawBalance !== "" ? Number(rawBalance) : NaN;
   const outOfCredit = Number.isFinite(balance) && balance <= 0;
   const balanceDisplay =
-    rawBalance != null && rawBalance !== "" ? formatBalance(rawBalance) : "$0.00";
+    rawBalance != null && rawBalance !== ""
+      ? formatBalance(rawBalance)
+      : "$0.00";
 
   const handleConfirm = () => {
     mutation.mutate(
@@ -180,12 +185,9 @@ const ManagedModelsCard = ({
         justifyContent="space-between"
       >
         <Box sx={{ minWidth: 0, flex: 1 }}>
-          <Stack direction="row" spacing={1} alignItems="center" mb={0.25}>
-            <Typography typography="s1" fontWeight="fontWeightMedium">
-              {CARD_TITLE}
-            </Typography>
-            <GatewayStatusChip tone="healthy" label="Enabled" />
-          </Stack>
+          <Typography typography="s1" fontWeight="fontWeightMedium" mb={0.25}>
+            {CARD_TITLE}
+          </Typography>
           <Typography typography="s2" color="text.secondary">
             Call eligible catalog models with one Future AGI key, without your
             own provider keys. Requests are billed at the provider list price,
@@ -203,11 +205,7 @@ const ManagedModelsCard = ({
           divider={<Divider orientation="vertical" flexItem />}
           sx={{ flexShrink: 0 }}
         >
-          <Stat
-            label="Usage balance (USD)"
-            value={balanceDisplay}
-            color={outOfCredit ? "error.main" : undefined}
-          />
+          <Stat label="Usage balance (USD)" value={balanceDisplay} />
           <GatewayAdminOnly allowed={Boolean(canWrite)}>
             <Switch
               checked

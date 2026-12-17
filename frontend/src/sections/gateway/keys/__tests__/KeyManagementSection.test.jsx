@@ -355,7 +355,7 @@ describe("API keys page", () => {
     expect(window.getComputedStyle(title).fontWeight).toBe("600");
     expect(screen.getAllByTestId("ag-row")).toHaveLength(3);
     const checkout = rowFor("checkout-service");
-    expect(within(checkout).getByText("sk-agentcc-5...")).toBeInTheDocument();
+    expect(within(checkout).getByText("sk-agentcc-5…")).toBeInTheDocument();
     expect(within(checkout).getByText("Active")).toBeInTheDocument();
     // Models read as a count; the names are on hover.
     expect(

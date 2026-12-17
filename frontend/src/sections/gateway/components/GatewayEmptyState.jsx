@@ -122,18 +122,12 @@ const GatewayEmptyState = ({
         <Stack spacing={0.5} alignItems="center">
           <Typography
             component={titleComponent}
-            sx={{
-              fontSize: 13,
-              lineHeight: "20px",
-              fontWeight: 600,
-              color: "text.primary",
-            }}
+            typography="title_xs"
+            color="text.primary"
           >
             {resolvedTitle}
           </Typography>
-          <Typography
-            sx={{ fontSize: 12, lineHeight: "18px", color: "text.tertiary" }}
-          >
+          <Typography typography="s1" color="text.tertiary">
             {resolvedDescription}
           </Typography>
         </Stack>

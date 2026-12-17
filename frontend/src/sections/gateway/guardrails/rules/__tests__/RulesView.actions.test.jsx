@@ -93,8 +93,14 @@ describe("Guardrails rules: words, names and thresholds", () => {
     });
     expect(within(mode).getByText("Mode and fail open")).toBeInTheDocument();
     expect(within(mode).queryByText(/Fail Open/)).toBeNull();
+    // The gateway's own default is detail: it is in the ⓘ's tooltip.
+    await userEvent.hover(
+      within(mode).getByRole("button", {
+        name: "How this gateway runs its own checks",
+      }),
+    );
     expect(
-      await within(mode).findByText(/Your organization's mode and fail open/),
+      await screen.findByText(/Your organization's mode and fail open/),
     ).toBeInTheDocument();
   });
 

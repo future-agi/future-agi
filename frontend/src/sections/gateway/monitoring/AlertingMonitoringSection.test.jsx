@@ -104,7 +104,7 @@ describe("AlertingMonitoringSection", () => {
       </HelmetProvider>,
     );
 
-    expect(screen.getByText("groq")).toBeInTheDocument();
+    expect(screen.getByText("Groq")).toBeInTheDocument();
     expect(screen.getByText("Team proxy")).toBeInTheDocument();
     expect(screen.getByText("my-gateway")).toBeInTheDocument();
   });

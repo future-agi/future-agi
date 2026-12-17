@@ -288,6 +288,7 @@ function FirstRequest({ reveal, gatewayId, baseUrl, onNavigate, keyVisible }) {
         severity="warning"
         action={
           <Button
+            variant="outlined"
             color="inherit"
             onClick={() => query.refetch()}
             disabled={query.isFetching}
@@ -312,6 +313,7 @@ function FirstRequest({ reveal, gatewayId, baseUrl, onNavigate, keyVisible }) {
               : "Your organization has no own-provider models ready yet. Add and apply a provider, or discover models before sending a request."}
         </Typography>
         <Button
+          variant="outlined"
           component={RouterLink}
           href={paths.dashboard.gateway.models}
           onClick={onNavigate}
@@ -575,6 +577,7 @@ export default function OneTimeKeyReveal({
             </Typography>
             <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap">
               <Button
+                variant="outlined"
                 component={RouterLink}
                 href={paths.dashboard.gateway.overview}
                 onClick={onNavigate}
@@ -582,6 +585,7 @@ export default function OneTimeKeyReveal({
                 Open request setup
               </Button>
               <Button
+                variant="outlined"
                 component={RouterLink}
                 href={logsHref}
                 onClick={onNavigate}

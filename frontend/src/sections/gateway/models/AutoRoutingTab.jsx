@@ -365,7 +365,7 @@ const AutoRoutingTab = ({
             severity="warning"
             action={
               <Button
-                color="inherit"
+                variant="outlined"
                 size="small"
                 disabled={disabled || dirty || !receiptMatches}
                 onClick={() => submitPatch(applyReceipt.auto)}
@@ -451,7 +451,7 @@ const AutoRoutingTab = ({
             action={
               !providers.isLoading && (
                 <Button
-                  color="inherit"
+                  variant="outlined"
                   size="small"
                   disabled={providers.isFetching}
                   onClick={() => providers.refetch()}
@@ -561,11 +561,8 @@ const AutoRoutingTab = ({
           renderInput={(params) => (
             <TextField
               {...params}
+              label="Candidate models"
               placeholder={draft.candidates.length ? "" : "All eligible models"}
-              inputProps={{
-                ...params.inputProps,
-                "aria-label": "Candidate models",
-              }}
             />
           )}
         />

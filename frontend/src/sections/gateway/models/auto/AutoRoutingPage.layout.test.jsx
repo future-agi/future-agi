@@ -1,4 +1,4 @@
-import React, { forwardRef } from "react";
+import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -45,11 +45,10 @@ vi.mock("../../context/useGatewayContext", () => ({
     retryDeploymentMode: () => {},
   }),
 }));
-vi.mock("ag-grid-react", () => ({
-  AgGridReact: forwardRef(function MockGrid() {
-    return <div data-testid="ag-grid" />;
-  }),
-}));
+vi.mock("ag-grid-react", async () => {
+  const { mockAgGrid } = await import("./agGridTableMock");
+  return { AgGridReact: mockAgGrid(null) };
+});
 
 const URL = "/dashboard/gateway/models/auto";
 const FOLLOWS = Node.DOCUMENT_POSITION_FOLLOWING;
@@ -267,9 +266,9 @@ describe("Auto routing page (layout)", () => {
     const candidates = await screen.findByRole("region", {
       name: "Candidates",
     });
-    const ranked = within(candidates).getByRole("table", {
-      name: "Ranked candidates",
-    });
+    const ranked = within(
+      within(candidates).getByRole("group", { name: "Ranked candidates" }),
+    ).getByRole("table");
     expect(
       within(ranked).getByText("anthropic/claude-haiku-5.5").closest("tr"),
     ).toHaveTextContent("≈ $0.0002509");
@@ -341,9 +340,9 @@ describe("Auto routing page (layout)", () => {
     const candidates = await screen.findByRole("region", {
       name: "Candidates",
     });
-    const { rows } = within(candidates).getByRole("table", {
-      name: "Ranked candidates",
-    });
+    const { rows } = within(
+      within(candidates).getByRole("group", { name: "Ranked candidates" }),
+    ).getByRole("table");
     expect(rows[1]).toHaveTextContent("≈ $12.35");
     expect(rows[2]).toHaveTextContent("≈ $0.04");
     expect(candidates).toHaveTextContent("· $1.50");

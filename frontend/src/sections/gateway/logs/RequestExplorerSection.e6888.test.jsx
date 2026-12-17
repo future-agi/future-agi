@@ -1,6 +1,7 @@
 import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, within } from "src/utils/test-utils";
+import userEvent from "@testing-library/user-event";
 import axiosInstance from "src/utils/axios";
 import { BUILTIN_COLUMNS } from "./columns/columnModel";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -96,22 +97,40 @@ beforeEach(() => {
   window.history.pushState({}, "", "/dashboard/gateway/logs");
 });
 
-// A feature the gateway does not run shows a truthful off state in the quick
-// filters: a disabled segment that says so, not a hidden one.
-describe("Logs quick filters show an off state (E688-8)", () => {
+// The quick tabs hold the four everyday views. Cache hit, Guardrail triggered
+// and Fallback used live in the Filters panel, where a feature the gateway
+// does not run shows a truthful off state: disabled, saying so, not hidden.
+describe("Logs flags show an off state in the Filters panel (E688-8)", () => {
   const quickGroup = () => screen.getByRole("group", { name: "Quick filters" });
+  const openFilters = async () => {
+    await userEvent
+      .setup()
+      .click(screen.getByRole("button", { name: /^Filters/ }));
+    return within(
+      (await screen.findByText("Flags")).closest(".MuiDrawer-paper"),
+    );
+  };
+
+  it("keeps the quick tabs to All, Errors, Denied and Slow", async () => {
+    render(<Page />);
+    await screen.findByTestId("ag-grid");
+    expect(
+      within(quickGroup())
+        .getAllByRole("button")
+        .map((b) => b.textContent),
+    ).toEqual(["All", "Errors", "Denied", "Slow > 1 s"]);
+  });
 
   it("shows cache off, disabled, when the gateway runs no cache", async () => {
     gatewayConfig.current = { data: { cache: { enabled: false } } };
     render(<Page />);
     await screen.findByTestId("ag-grid");
-    const off = within(quickGroup()).getByRole("button", {
-      name: /cache off/i,
-    });
-    expect(off).toBeDisabled();
-    expect(
-      within(quickGroup()).queryByRole("button", { name: "Cache hits" }),
-    ).toBeNull();
+    const panel = await openFilters();
+    expect(panel.getByText("cache off")).toBeInTheDocument();
+    expect(panel.getByRole("combobox", { name: "Cache hit" })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
   });
 
   it("shows guardrails off, disabled, when the guardrail pipeline is off", async () => {
@@ -120,26 +139,24 @@ describe("Logs quick filters show an off state (E688-8)", () => {
     };
     render(<Page />);
     await screen.findByTestId("ag-grid");
-    const off = within(quickGroup()).getByRole("button", {
-      name: /guardrails off/i,
-    });
-    expect(off).toBeDisabled();
+    const panel = await openFilters();
+    expect(panel.getByText("guardrails off")).toBeInTheDocument();
     expect(
-      within(quickGroup()).queryByRole("button", { name: "Guardrails" }),
-    ).toBeNull();
+      panel.getByRole("combobox", { name: "Guardrail triggered" }),
+    ).toHaveAttribute("aria-disabled", "true");
   });
 
-  it("offers the active Cache hits and Guardrails filters when both run", async () => {
+  it("offers Cache hit, Guardrail triggered and Fallback used when they run", async () => {
     gatewayConfig.current = {
       data: { cache: { enabled: true }, guardrail_pipeline: { enabled: true } },
     };
     render(<Page />);
     await screen.findByTestId("ag-grid");
-    expect(
-      within(quickGroup()).getByRole("button", { name: "Cache hits" }),
-    ).toBeEnabled();
-    expect(
-      within(quickGroup()).getByRole("button", { name: "Guardrails" }),
-    ).toBeEnabled();
+    const panel = await openFilters();
+    for (const name of ["Cache hit", "Guardrail triggered", "Fallback used"]) {
+      expect(panel.getByRole("combobox", { name })).not.toHaveAttribute(
+        "aria-disabled",
+      );
+    }
   });
 });

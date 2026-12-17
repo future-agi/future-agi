@@ -1,6 +1,8 @@
 import React, { useMemo, useState } from "react";
 import PropTypes from "prop-types";
 import { useNavigate } from "react-router-dom";
+import Alert from "@mui/material/Alert";
+import AlertTitle from "@mui/material/AlertTitle";
 import Box from "@mui/material/Box";
 import Stack from "@mui/material/Stack";
 import Button from "@mui/material/Button";
@@ -8,9 +10,9 @@ import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 
 import { paths } from "src/routes/paths";
+import { ROW_HEIGHT } from "src/theme/sizes";
 
 import {
-  GatewayEmptyState,
   GatewayFilterBar,
   GatewayGrid,
   GatewayPageFrame,
@@ -154,14 +156,8 @@ const runsColumns = () => [
     minWidth: 104,
     flex: 0.5,
     valueGetter: ({ data }) => data.errors,
-    cellRenderer: ({ value }) => (
-      <Box
-        component="span"
-        sx={{ color: value > 0 ? "error.main" : "text.secondary" }}
-      >
-        {value}
-      </Box>
-    ),
+    // A neutral number: the count says it, the run page has the detail.
+    cellRenderer: ({ value }) => <Text value={value} />,
   },
   {
     colId: "models",
@@ -267,32 +263,16 @@ export default function RunsSection() {
           <Box
             component="form"
             onSubmit={openRun}
-            sx={{ display: "flex", gap: 1 }}
+            sx={{ display: "flex", alignItems: "center", gap: 1 }}
           >
-            <Box
-              component="label"
-              sx={{ display: "flex", flexDirection: "column", gap: 0.5 }}
-            >
-              <Typography typography="s3" color="text.secondary">
-                Run id
-              </Typography>
-              <TextField
-                size="small"
-                value={openId}
-                onChange={(event) => setOpenId(event.target.value)}
-                placeholder="Open a run by id"
-                inputProps={{ "aria-label": "Open a run by id" }}
-                sx={{
-                  width: { xs: "100%", sm: 220 },
-                  "& .MuiOutlinedInput-root": { height: "32px" },
-                }}
-              />
-            </Box>
-            <Button
-              type="submit"
-              variant="outlined"
-              sx={{ alignSelf: "flex-end" }}
-            >
+            <TextField
+              size="small"
+              label="Run id"
+              value={openId}
+              onChange={(event) => setOpenId(event.target.value)}
+              sx={{ width: { xs: "100%", sm: 220 } }}
+            />
+            <Button type="submit" variant="outlined">
               Open
             </Button>
           </Box>
@@ -309,13 +289,22 @@ export default function RunsSection() {
       )}
 
       {error ? (
-        <GatewayEmptyState
-          icon="alertCircle"
-          title="Runs could not be loaded"
-          description={error.message || "The gateway API did not answer."}
-          actionLabel="Try again"
-          onAction={() => refetch()}
-        />
+        <Alert
+          severity="error"
+          action={
+            <Button
+              size="small"
+              variant="outlined"
+              color="inherit"
+              onClick={() => refetch()}
+            >
+              Try again
+            </Button>
+          }
+        >
+          <AlertTitle>Runs could not be loaded</AlertTitle>
+          {error.message || "The gateway API did not answer."}
+        </Alert>
       ) : stacked && isLoading ? (
         <StackedCardsSkeleton />
       ) : stacked && !isLoading && shown.length > 0 ? (
@@ -332,7 +321,7 @@ export default function RunsSection() {
             navigate(paths.dashboard.gateway.runDetail(event.data.runId));
           }}
           rowStyle={{ cursor: "pointer" }}
-          rowHeight={36}
+          rowHeight={ROW_HEIGHT.default}
           emptyState={
             search && runs.length > 0
               ? {

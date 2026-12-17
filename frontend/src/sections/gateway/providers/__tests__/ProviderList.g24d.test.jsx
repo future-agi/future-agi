@@ -75,7 +75,10 @@ describe("Providers (G24d)", () => {
       <ProviderList rows={[row]} loading={false} gatewayId="d" canWrite />,
     );
     fireEvent.click(
-      screen.getByRole("button", { name: "Remove provider openai" }),
+      screen.getByRole("button", { name: "More actions for provider openai" }),
+    );
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: "Remove provider openai" }),
     );
     const dialog = screen.getByRole("dialog");
     expect(screen.getByText("Remove provider?")).toBeInTheDocument();

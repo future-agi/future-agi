@@ -46,12 +46,16 @@ CopyRuleId.propTypes = {
 export function RuleIdentityCell({ data, value }) {
   const id = data?.rule;
   return (
+    // The rule as the row title (12/500, default text colour), its copy
+    // control beside it.
     <Box
       sx={{ display: "flex", alignItems: "center", gap: 0.5, height: "100%" }}
     >
       <Typography
         component="div"
         variant="s1"
+        fontWeight="fontWeightMedium"
+        color="text.primary"
         noWrap
         sx={{ flex: 1, minWidth: 0 }}
       >

@@ -11,6 +11,9 @@ const TONES = {
   warning: { status: "canceled", role: "warning" },
   pending: { status: "running", role: "info" },
   neutral: { status: "unset", role: "neutral" },
+  // Not enough data yet (e.g. Too few requests): an outlined ring, read as
+  // "waiting", drawn in the secondary text colour so it shows on dark.
+  idle: { status: "not_observed", role: "neutral" },
 };
 
 export const GATEWAY_STATUS_TONES = Object.keys(TONES);
@@ -27,6 +30,9 @@ export default function GatewayStatusChip({ tone, label, showIcon = true }) {
         pointerEvents: "none",
         ...(mapped.role === "neutral" && {
           "& .MuiTypography-root": { color: "text.secondary" },
+        }),
+        ...(tone === "idle" && {
+          "& > [aria-hidden='true']": { borderColor: "text.secondary" },
         }),
       }}
     />

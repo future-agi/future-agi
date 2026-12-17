@@ -39,6 +39,8 @@ export const HEADER_TEXT_PX = {
   Errors: 42,
   "Fires when": 75,
   Format: 48,
+  // "API " (Inter 500 at the Format scale) before the measured Format.
+  "API format": 74,
   Group: 43,
   "Last call": 57,
   // Not browser-measured: Inter 500 14 px advance widths (83.2 px, no

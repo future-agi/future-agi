@@ -85,40 +85,45 @@ describe("Provider status on the Providers list", () => {
     expect(row().getByText("12.5%")).toBeInTheDocument();
   });
 
-  it("states the thresholds the status comes from", () => {
+  // The thresholds stay on screen in one line; the full rule (what is and
+  // is not counted) is on the info icon beside it.
+  const fullRule = async (user) => {
+    await user.hover(screen.getByTestId("providers-status-rule"));
+    return screen.findByRole("tooltip");
+  };
+
+  it("states the thresholds the status comes from", async () => {
+    const user = userEvent.setup();
     renderList({});
 
-    expect(
-      screen.getByText(
-        /Status comes from your organization's own requests to each provider in the last 24 hours/,
-      ),
-    ).toBeInTheDocument();
     expect(
       screen.getByText(
         /Unhealthy at 50% failed or more, Degraded at 10% or more/,
       ),
     ).toBeInTheDocument();
-    expect(
-      screen.getByText(/fewer than 5 requests read as Too few requests/),
-    ).toBeInTheDocument();
+    expect(screen.getByText(/fewer read as Too few requests/)).toBeInTheDocument();
+    const rule = await fullRule(user);
+    expect(rule).toHaveTextContent(
+      /Status comes from your organization's own requests to each provider in the last 24 hours/,
+    );
+    expect(rule).toHaveTextContent(
+      /fewer than 5 requests read as Too few requests/,
+    );
     expect(screen.queryByText(/read as Healthy/)).toBeNull();
   });
 
   // Requests served by managed models are left out of the status; a
   // deployment that offers none has none to leave out.
-  it("names managed models in the status rule only where they are offered", () => {
+  it("names managed models in the status rule only where they are offered", async () => {
+    const user = userEvent.setup();
     const { unmount } = renderList({});
-    expect(
-      screen.getByText(
-        /Guardrail blocks and requests served on Future AGI credits are not counted/,
-      ),
-    ).toBeInTheDocument();
+    expect(await fullRule(user)).toHaveTextContent(
+      /Guardrail blocks and requests served on Future AGI credits are not counted/,
+    );
     unmount();
 
     renderList({}, { managedOffered: false });
-    const rule = screen.getByText(
-      /Status comes from your organization's own requests/,
-    );
+    const rule = await fullRule(user);
     expect(rule).not.toHaveTextContent(/managed|Future AGI credits/i);
     expect(rule).toHaveTextContent("Guardrail blocks are not counted.");
     expect(rule).toHaveTextContent(

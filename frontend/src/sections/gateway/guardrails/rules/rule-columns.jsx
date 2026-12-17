@@ -8,7 +8,8 @@ import { GatewayStatusChip } from "../../components/frame";
 import GatewayAdminOnly from "../../components/GatewayAdminOnly";
 import { KIND_LABELS, STAGE_LABELS } from "../catalog";
 import { EMPTY } from "../../utils/formatters";
-import { ActionChip, RuleCell } from "./RuleCells";
+import { actionName } from "../catalog/actions";
+import { RuleCell } from "./RuleCells";
 import {
   GUARDRAILS_OFF_REASON,
   NOT_ENFORCED_STATUS,
@@ -31,9 +32,10 @@ export function thresholdText(value) {
 }
 
 // A column that keeps its width and lets the Rule column take the rest.
-// Each holds its header with the sort arrow, and its widest value. The grid
-// fits from about 1360 px; below that the middle columns scroll under the
-// On/Status column, which stays pinned right, so the switch stays on screen.
+// Each holds its header with the sort arrow, and its widest value, so the
+// grid fits from about 1100 px; below that the middle columns scroll under
+// the On/Status column, which stays pinned right, so the switch stays on
+// screen.
 const fixed = (width) => ({ width, minWidth: width, flex: 0 });
 
 // `canEdit`: switching a rule on or off and setting one up change the
@@ -58,15 +60,18 @@ export function ruleColumns({
         />
       );
     }
+    // A check that needs an account first: a text link, not a boxed
+    // button, so the column reads as one line of switches and words.
     if (data.needsSetup) {
       return (
         <GatewayAdminOnly allowed={canEdit}>
           <Button
-            size="small"
             variant="outlined"
+            size="small"
             disabled={!canEdit}
             {...{ [ROW_ACTION]: true }}
             onClick={() => onSetUp(data)}
+            sx={{ minWidth: 0, whiteSpace: "nowrap" }}
           >
             Set up
           </Button>
@@ -82,6 +87,8 @@ export function ruleColumns({
           justifyContent: "center",
           height: "100%",
           lineHeight: 1,
+          // The switch's own padding pulls it left of the header text.
+          ml: -0.75,
         }}
       >
         {!enforced && (
@@ -120,14 +127,14 @@ export function ruleColumns({
       field: "label",
       headerName: "Rule",
       cellRenderer: RuleCell,
-      minWidth: 220,
+      minWidth: 200,
       flex: 3,
     },
     {
       field: "kind",
       headerName: "Type",
       valueFormatter: ({ value }) => KIND_LABELS[value] || value,
-      ...fixed(100),
+      ...fixed(96),
     },
     {
       field: "stage",
@@ -138,7 +145,9 @@ export function ruleColumns({
     {
       field: "action",
       headerName: "Action",
-      cellRenderer: ({ value }) => <ActionChip action={value} />,
+      // A setting, not a status: plain text, as the design system's table
+      // keeps its one filled badge for status.
+      valueFormatter: ({ value }) => actionName(value),
       ...fixed(101),
     },
     {
@@ -200,9 +209,10 @@ export function ruleColumns({
       headerName: enforced ? "On" : "Status",
       cellRenderer: StatusCell,
       sortable: false,
-      // Room for Not enforced (120 px) and the Set up button; pinned so the
-      // switch stays on screen when the middle columns scroll.
-      ...fixed(122),
+      // Room for the switch or Set up, and Not enforced (120 px) while the
+      // pipeline is off; pinned so the switch stays on screen when the
+      // middle columns scroll.
+      ...fixed(enforced ? 80 : 128),
       pinned: "right",
     },
   ];

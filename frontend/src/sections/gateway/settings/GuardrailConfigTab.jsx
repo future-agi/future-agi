@@ -824,7 +824,8 @@ export const MODEL_GUARDRAIL_CHECKS = [
 
 function getProviderSummary(check, meta) {
   if (!check || !meta) return null;
-  const cfg = check.config && typeof check.config === "object" ? check.config : {};
+  const cfg =
+    check.config && typeof check.config === "object" ? check.config : {};
   const provider = cfg.provider || check.provider || meta.provider;
   const categories = cfg.categories ?? check.categories;
   const endpoint = cfg.endpoint ?? check.endpoint;
@@ -1276,6 +1277,7 @@ const GuardrailConfigTab = ({
             </IconButton>
             {isCustom && (
               <Button
+                variant="outlined"
                 size="small"
                 color="inherit"
                 onClick={() =>
@@ -1315,8 +1317,7 @@ const GuardrailConfigTab = ({
 
   const partnerCards = MODEL_GUARDRAIL_CHECKS.filter(
     (item) =>
-      !NOT_OFFERED_CHECKS.has(item.name) &&
-      !STORED_ONLY_CHECKS.has(item.name),
+      !NOT_OFFERED_CHECKS.has(item.name) && !STORED_ONLY_CHECKS.has(item.name),
   );
 
   return (

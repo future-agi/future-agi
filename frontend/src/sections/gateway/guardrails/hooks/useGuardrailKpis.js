@@ -3,7 +3,7 @@ import {
   useGuardrailRules,
   useGuardrailTrends,
 } from "./useGuardrailAnalytics";
-import { EMPTY, formatLatency } from "../../utils/formatters";
+import { EMPTY } from "../../utils/formatters";
 
 // A query still showing the previous window's answer (placeholder data while
 // the new window loads) is not read: the cells must never mix two windows.
@@ -64,6 +64,15 @@ export function guardrailTotals({ overview, rules, trends }) {
   };
 }
 
+// "812 ms" or "1.24 s", with a space as the Providers tab writes it. No
+// request in the window means no latency: the empty mark, never "0 ms".
+export function guardrailLatency(ms, requests) {
+  if (ms === null || ms === undefined || !Number(requests)) return EMPTY;
+  const n = Number(ms);
+  if (!Number.isFinite(n)) return EMPTY;
+  return n >= 1000 ? `${(n / 1000).toFixed(2)} s` : `${Math.round(n)} ms`;
+}
+
 const count = (value) =>
   value === undefined || value === null
     ? EMPTY
@@ -99,7 +108,7 @@ export function guardrailTotalItems(
   if (totals.avgLatencyMs !== null && totals.avgLatencyMs !== undefined) {
     items.push({
       label: "Avg latency",
-      value: formatLatency(totals.avgLatencyMs),
+      value: guardrailLatency(totals.avgLatencyMs, totals.requests),
       detail: null,
     });
   }

@@ -10,13 +10,11 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import axios, { endpoints } from "src/utils/axios";
 import { paths } from "src/routes/paths";
 import StatusBadge from "src/components/status-badge/StatusBadge";
-import { ROW_HEIGHT } from "src/theme/sizes";
 
 import {
   GatewayEmptyState,
   GatewayFilterBar,
   GatewayGrid,
-  GatewayStatusChip,
 } from "../../components/frame";
 import TriggeredRequestCards from "./TriggeredRequestCards";
 import { RuleIdentityCell } from "./RuleIdentity";
@@ -258,17 +256,10 @@ const COLUMNS = [
   {
     field: "action",
     headerName: "Action",
-    cellRenderer: ({ value }) =>
-      ACTIONS[value] ? (
-        <GatewayStatusChip
-          tone={ACTIONS[value].tone}
-          label={ACTIONS[value].label}
-          showIcon={false}
-        />
-      ) : (
-        value || EMPTY
-      ),
-    ...fixed(180),
+    // What the gateway did, as plain text: the Status column's badge is the
+    // row's one filled element, as in the design system's table.
+    valueFormatter: ({ value }) => ACTIONS[value]?.label || value || EMPTY,
+    ...fixed(120),
   },
   {
     field: "statusCode",
@@ -293,7 +284,7 @@ const COLUMNS = [
     valueFormatter: ({ value }) => value || NO_REASON,
     cellRenderer: ({ value }) =>
       value || (
-        <Typography component="span" variant="inherit" color="text.secondary">
+        <Typography component="span" variant="inherit" color="text.tertiary">
           {NO_REASON}
         </Typography>
       ),
@@ -468,7 +459,6 @@ export default function TriggeredRequestsTab({ delegatedPlaygroundAvailable }) {
           rowData={shown}
           loading={logs.isLoading}
           columnDefs={COLUMNS}
-          rowHeight={ROW_HEIGHT.twoLine}
           getRowId={(params) => params.data.id}
           stateKey="gateway-guardrail-matched-requests"
           onRowClicked={(event) => openRequest(event.data)}
@@ -479,8 +469,7 @@ export default function TriggeredRequestsTab({ delegatedPlaygroundAvailable }) {
               activeRule !== "all" && action === "all" && !search.trim()
                 ? `No matches for this rule in the latest ${LIMIT} requests`
                 : "No matched request fits these filters",
-            actionLabel:
-              activeRule !== "all" ? "Clear rule filter" : undefined,
+            actionLabel: activeRule !== "all" ? "Clear rule filter" : undefined,
             onAction: clear,
           }}
         />

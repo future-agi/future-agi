@@ -46,9 +46,10 @@ export const KEY_STATUS_FILTERS = [
  */
 export function keyPrefixLabel(prefix) {
   if (!prefix) return "—";
-  return prefix.includes("…") || prefix.endsWith("...")
-    ? prefix
-    : `${prefix}...`;
+  // One ellipsis character straight after the prefix: never "4 …".
+  const cut = String(prefix).trim();
+  if (cut.includes("…")) return cut;
+  return `${cut.replace(/\.{3}$/, "").trimEnd()}…`;
 }
 
 // A key the gateway synced without a name still needs a label people can

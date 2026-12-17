@@ -169,17 +169,35 @@ describe("own-provider model discovery", () => {
   );
 
   it("opens the own-provider index alongside an available managed catalog without fetching catalog metadata", async () => {
-    api.get.mockImplementation(answerFrom(responses({
-      [gw.managedModels]: { status: true, result: { available: true, enabled: true } },
-    })));
+    api.get.mockImplementation(
+      answerFrom(
+        responses({
+          [gw.managedModels]: {
+            status: true,
+            result: { available: true, enabled: true },
+          },
+        }),
+      ),
+    );
     renderModelsAt("/dashboard/gateway/models/your", <ModelsSection />);
     await screen.findByText("north/shared-model");
     expect(rows()).toHaveLength(3);
-    expect(screen.getByRole("link", { name: "Catalog" })).toHaveAttribute("href", "/dashboard/gateway/models");
-    expect(api.get.mock.calls.some(([url]) => url === gw.managedModelsCatalog)).toBe(false);
-    expect(screen.queryByLabelText("Future AGI credits")).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Catalog" })).toHaveAttribute(
+      "href",
+      "/dashboard/gateway/models",
+    );
+    expect(
+      api.get.mock.calls.some(([url]) => url === gw.managedModelsCatalog),
+    ).toBe(false);
+    expect(
+      screen.queryByLabelText("Future AGI credits"),
+    ).not.toBeInTheDocument();
 
-    await userEvent.click(within(rowFor("north/shared-model")).getByRole("link", { name: "Overview" }));
+    await userEvent.click(
+      within(rowFor("north/shared-model")).getByRole("link", {
+        name: "Overview",
+      }),
+    );
     const back = await screen.findByRole("link", { name: "Your models" });
     expect(back).toHaveAttribute("href", "/dashboard/gateway/models/your");
     await userEvent.click(back);
@@ -201,9 +219,7 @@ describe("own-provider model discovery", () => {
       screen.getByRole("textbox", { name: "Search your models" }),
     );
     await user.click(screen.getByRole("combobox", { name: "Provider" }));
-    await user.click(
-      screen.getByRole("option", { name: "North team" }),
-    );
+    await user.click(screen.getByRole("option", { name: "North team" }));
     expect(rows()).toHaveLength(1);
     expect(screen.getByText("north/shared-model")).toBeInTheDocument();
     await user.type(
@@ -278,7 +294,9 @@ describe("own-provider model discovery", () => {
     expect(
       await screen.findByText("Could not load your models"),
     ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Try again" }),
+    ).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Add provider" })).toBeNull();
   });
 
@@ -306,9 +324,7 @@ describe("own-provider model discovery", () => {
     const { client } = open();
     await screen.findByText("south/family/embed:v2");
     await userEvent.click(screen.getByRole("combobox", { name: "Provider" }));
-    await userEvent.click(
-      screen.getByRole("option", { name: "South team" }),
-    );
+    await userEvent.click(screen.getByRole("option", { name: "South team" }));
     await userEvent.type(
       screen.getByRole("textbox", { name: "Search your models" }),
       "embed",
@@ -334,11 +350,12 @@ describe("own-provider model discovery", () => {
       screen.getByRole("combobox", { name: "Provider" }),
     ).toHaveTextContent("South team");
     expect(rows()).toHaveLength(1);
-    // The row shows the unverified state one render after the failed read.
-    await waitFor(() =>
-      expect(rowFor("south/family/embed:v2")).toHaveTextContent(
-        "Access not verified",
-      ),
+    // The banner says access is unverified once; the row keeps its last
+    // known status instead of repeating it.
+    await screen.findByRole("button", { name: "Try provider access again" });
+    expect(rowFor("south/family/embed:v2")).toHaveTextContent("Not ready");
+    expect(rowFor("south/family/embed:v2")).not.toHaveTextContent(
+      "Access not verified",
     );
     expect(
       within(rowFor("south/family/embed:v2")).getByRole("link", {

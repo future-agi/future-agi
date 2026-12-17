@@ -16,9 +16,9 @@ vi.mock("src/contexts/OrganizationContext", () => ({
   useOrganization: () => ({ orgLevel: 8 }),
 }));
 
-const HEADER = "Recent failures (5 min)";
+const HEADER = "Failures (5 min)";
 const TOOLTIP =
-  "Your organization's own calls to this provider in the last 5 minutes.";
+  "Recent failures: your organization's own calls to this provider in the last 5 minutes.";
 
 const CONFIG = {
   providers: {

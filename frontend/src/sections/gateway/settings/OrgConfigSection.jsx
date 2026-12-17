@@ -97,6 +97,10 @@ GapCell.propTypes = { value: PropTypes.object };
 
 // The reasons in full, wrapped (the row grows to fit; the tooltip keeps
 // the full text too). A two-line clamp cut a reason at 1024.
+// The per-section "does not report" sentence, said once above the table.
+const NOT_REPORTED_RE =
+  /: enforcement unknown\. This gateway does not report which organization settings it enforces\.$/;
+
 function WhyCell({ value }) {
   const text = (value || []).join(" ");
   return (
@@ -224,11 +228,28 @@ export default function OrgConfigSection() {
   };
 
   const hasConfig = Boolean(activeConfig);
-  const rows = useMemo(
+  const sectionRows = useMemo(
     () =>
       orgConfigSections(hasConfig ? activeConfig : null, gatewayConfigQuery),
     [activeConfig, hasConfig, gatewayConfigQuery],
   );
+  // "This gateway does not report which settings it enforces" is true of
+  // every section at once: the table says it once, above the rows, and each
+  // row keeps its chip and its own reasons only.
+  const { rows, notReported } = useMemo(() => {
+    let found = false;
+    const out = sectionRows.map((row) => {
+      const reasons = (row.reasons || []).filter((r) => {
+        const hit = NOT_REPORTED_RE.test(r);
+        if (hit) found = true;
+        return !hit;
+      });
+      return reasons.length === (row.reasons || []).length
+        ? row
+        : { ...row, reasons };
+    });
+    return { rows: out, notReported: found };
+  }, [sectionRows]);
 
   if (isLoading && !hasLoaded) {
     return (
@@ -285,7 +306,7 @@ export default function OrgConfigSection() {
         <Alert
           severity="warning"
           action={
-            <Button size="small" onClick={() => refetch()}>
+            <Button variant="outlined" size="small" onClick={() => refetch()}>
               Try again
             </Button>
           }
@@ -441,6 +462,17 @@ export default function OrgConfigSection() {
         title="Sections"
         description="What each section holds, and where this gateway does not apply it. Select a section to open it in the editor; MCP opens its own page."
       >
+        {notReported && (
+          <Typography
+            typography="s2"
+            color="text.secondary"
+            data-testid="org-config-not-reported"
+            sx={{ mb: 1.5 }}
+          >
+            Enforcement unknown: this gateway does not report which organization
+            settings it enforces.
+          </Typography>
+        )}
         {rows.length && stacked ? (
           <StackedRowCards
             aria-label="Sections"

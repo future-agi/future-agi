@@ -1,6 +1,6 @@
 import React from "react";
 import PropTypes from "prop-types";
-import { Typography, Stack, Button, Link } from "@mui/material";
+import { Typography, Stack, Button } from "@mui/material";
 import { useNavigate } from "react-router-dom";
 import Iconify from "src/components/iconify";
 import Section from "src/components/section";
@@ -31,8 +31,6 @@ const STEPS = [
     label: "Send your first request",
     key: "hasRequests",
     icon: "solar:send-square-linear",
-    cta: "View docs",
-    href: "https://docs.futureagi.com/docs/command-center",
   },
 ];
 
@@ -77,15 +75,9 @@ const GettingStartedCard = ({ completionState, onDismiss }) => {
           <Typography sx={{ fontSize: 12, color: "text.tertiary" }}>
             {completedCount}/{STEPS.length}
           </Typography>
-          <Link
-            component="button"
-            variant="caption"
-            underline="hover"
-            color="text.secondary"
-            onClick={handleDismiss}
-          >
+          <Button variant="outlined" size="small" onClick={handleDismiss}>
             Dismiss
-          </Link>
+          </Button>
         </>
       }
     >
@@ -100,7 +92,7 @@ const GettingStartedCard = ({ completionState, onDismiss }) => {
               spacing={1.5}
             >
               <Iconify
-                icon={done ? "solar:check-circle-linear" : step.icon}
+                icon={done ? "solar:check-circle-linear" : "mdi:circle-outline"}
                 width={16}
                 sx={{
                   color: done ? "status.success.fg" : "text.secondary",
@@ -119,7 +111,7 @@ const GettingStartedCard = ({ completionState, onDismiss }) => {
               {!done && step.cta && (
                 <Button
                   size="small"
-                  variant="text"
+                  variant="outlined"
                   onClick={() => {
                     if (step.href) {
                       window.open(step.href, "_blank", "noopener");

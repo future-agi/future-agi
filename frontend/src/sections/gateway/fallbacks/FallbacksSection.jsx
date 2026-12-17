@@ -248,11 +248,15 @@ const StatusCodeChips = ({ codes, onChange, defaults }) => {
           type="number"
           disabled={readOnly}
         />
-        <Button onClick={handleAdd} disabled={readOnly || !input.trim()}>
+        <Button
+          variant="outlined"
+          onClick={handleAdd}
+          disabled={readOnly || !input.trim()}
+        >
           Add
         </Button>
         <Button
-          variant="text"
+          variant="outlined"
           color="inherit"
           onClick={handleReset}
           disabled={readOnly}
@@ -451,6 +455,7 @@ const FallbackChainEditor = ({
           </TextField>
           <GatewayAdminOnly allowed={!readOnly}>
             <Button
+              variant="outlined"
               onClick={handleAddFallback}
               disabled={
                 readOnly ||
@@ -568,7 +573,7 @@ const ModelTimeoutsEditor = ({ timeouts, onChange, models }) => {
           No model-specific timeouts. Gateway defaults apply.
         </Typography>
       )}
-      <Stack direction="row" spacing={1} alignItems="center">
+      <Stack direction="row" spacing={1} alignItems="flex-end">
         <TextField
           select
           size="small"
@@ -594,6 +599,8 @@ const ModelTimeoutsEditor = ({ timeouts, onChange, models }) => {
           sx={{ width: 140 }}
         />
         <Button
+          variant="outlined"
+          sx={{ height: 32, flexShrink: 0 }}
           onClick={handleAdd}
           disabled={readOnly || !newModel || !newTimeout.trim()}
         >
@@ -916,7 +923,11 @@ const FallbacksSection = () => {
           <Alert
             severity="warning"
             action={
-              <Button color="inherit" onClick={() => refetch?.()}>
+              <Button
+                variant="outlined"
+                color="inherit"
+                onClick={() => refetch?.()}
+              >
                 Try config again
               </Button>
             }
@@ -930,6 +941,7 @@ const FallbacksSection = () => {
             severity="warning"
             action={
               <Button
+                variant="outlined"
                 color="inherit"
                 disabled={providersFetching}
                 onClick={() => refetchProviders?.()}
@@ -1047,7 +1059,7 @@ const FallbacksSection = () => {
           }
         >
           <Stack spacing={2}>
-            <Grid container spacing={2}>
+            <Grid container spacing={2} alignItems="flex-end">
               <Grid item xs={12} sm={4}>
                 <TextField
                   disabled={!canEdit}
@@ -1089,6 +1101,7 @@ const FallbacksSection = () => {
               </Grid>
               <Grid item xs={12} sm={4}>
                 <FormControlLabel
+                  sx={{ height: 32 }}
                   control={
                     <GatewayAdminOnly allowed={canEdit}>
                       <Switch

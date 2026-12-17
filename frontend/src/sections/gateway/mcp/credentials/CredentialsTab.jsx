@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
+import Alert from "@mui/material/Alert";
 import Button from "@mui/material/Button";
 import Typography from "@mui/material/Typography";
 import { enqueueSnackbar } from "notistack";
@@ -23,10 +24,7 @@ import {
 } from "../hooks/hostedAvailability";
 import { useGatewayAdmin } from "../../hooks/useGatewayAdmin";
 import EventTime from "../../components/EventTime";
-import {
-  EVENT_TIME_CELL_STYLE,
-  formatEventTime,
-} from "../../utils/eventTime";
+import { EVENT_TIME_CELL_STYLE, formatEventTime } from "../../utils/eventTime";
 import { apiErrorMessage } from "../api";
 import {
   useMCPCredentials,
@@ -86,12 +84,15 @@ function ActionsCell({ data, context }) {
     // whose account.
     return (
       <Button
+        variant="outlined"
         component="a"
         size="small"
         aria-label={personal ? "Manage your account" : "Manage shared account"}
-        href={personal
-          ? `${paths.dashboard.gateway.integrations}?connect=${encodeURIComponent(data.server_id)}`
-          : paths.dashboard.gateway.integrations}
+        href={
+          personal
+            ? `${paths.dashboard.gateway.integrations}?connect=${encodeURIComponent(data.server_id)}`
+            : paths.dashboard.gateway.integrations
+        }
         disabled={!personal && !context.canEdit}
         onClick={(event) => event.stopPropagation()}
       >
@@ -107,7 +108,7 @@ function ActionsCell({ data, context }) {
       {["bearer", "api_key"].includes(data.kind) && (
         <Button
           size="small"
-          variant="text"
+          variant="outlined"
           disabled={!context.canEdit || context.writeHeld}
           onClick={(event) => {
             event.stopPropagation();
@@ -119,7 +120,7 @@ function ActionsCell({ data, context }) {
       )}
       <Button
         size="small"
-        variant="text"
+        variant="outlined"
         disabled={!context.canEdit || context.writeHeld}
         color="error"
         onClick={(event) => {
@@ -146,7 +147,12 @@ export default function CredentialsTab({ gatewayId }) {
     return (
       <NotAvailableState reason="The credential vault is switched off for this deployment, so credentials cannot be stored or changed here." />
     );
-  return <EnabledCredentialsTab gatewayId={gatewayId} catalogEnabled={features.catalog} />;
+  return (
+    <EnabledCredentialsTab
+      gatewayId={gatewayId}
+      catalogEnabled={features.catalog}
+    />
+  );
 }
 
 function EnabledCredentialsTab({ gatewayId, catalogEnabled }) {
@@ -334,13 +340,17 @@ function EnabledCredentialsTab({ gatewayId, catalogEnabled }) {
   let body;
   if (isError) {
     body = (
-      <GatewayEmptyState
-        icon="monitoring"
-        title="Credentials could not be loaded"
-        description="The credential vault did not answer. Try again."
-        actionLabel="Try again"
-        onAction={() => refetch()}
-      />
+      // The page's one error style: an alert with an outlined Try again.
+      <Alert
+        severity="error"
+        action={
+          <Button variant="outlined" color="inherit" onClick={() => refetch()}>
+            Try again
+          </Button>
+        }
+      >
+        Credentials could not be loaded. The credential vault did not answer.
+      </Alert>
     );
   } else if (!isLoading && rows.length === 0) {
     body = (
@@ -413,7 +423,8 @@ function EnabledCredentialsTab({ gatewayId, catalogEnabled }) {
       {!canEdit && (
         <Typography color="text.secondary">{disabledReason}</Typography>
       )}
-      {!empty && (
+      {/* Nothing to search or add to while the list failed to load. */}
+      {!empty && !isError && (
         <GatewayFilterBar
           search={search}
           onSearchChange={setSearch}

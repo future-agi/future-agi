@@ -811,8 +811,8 @@ function TryToolPanel({
                 sx={fieldTarget}
                 InputProps={{
                   sx: {
+                    typography: "s1",
                     fontFamily: GATEWAY_MONO,
-                    fontSize: 12,
                     "& textarea": { overflowWrap: "anywhere" },
                   },
                 }}

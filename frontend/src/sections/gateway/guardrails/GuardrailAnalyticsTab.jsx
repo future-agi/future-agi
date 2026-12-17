@@ -222,7 +222,7 @@ const GuardrailAnalyticsTab = ({ gatewayId }) => {
         <Alert
           severity="warning"
           action={
-            <Button color="inherit" onClick={() => overview.refetch()}>
+            <Button variant="outlined" color="inherit" onClick={() => overview.refetch()}>
               Try overview again
             </Button>
           }
@@ -273,7 +273,7 @@ const GuardrailAnalyticsTab = ({ gatewayId }) => {
               <Alert
                 severity="warning"
                 action={
-                  <Button color="inherit" onClick={() => trends.refetch()}>
+                  <Button variant="outlined" color="inherit" onClick={() => trends.refetch()}>
                     Try trend again
                   </Button>
                 }
@@ -304,7 +304,7 @@ const GuardrailAnalyticsTab = ({ gatewayId }) => {
             <Alert
               severity="warning"
               action={
-                <Button color="inherit" onClick={() => rules.refetch()}>
+                <Button variant="outlined" color="inherit" onClick={() => rules.refetch()}>
                   Try rules again
                 </Button>
               }

@@ -59,6 +59,7 @@ const EMPTY_STATE = {
   isError: "",
   cacheHit: "",
   guardrailTriggered: "",
+  fallbackUsed: "",
   ...EMPTY_AGENT_BILLING_FILTERS,
 };
 
@@ -261,6 +262,7 @@ const FilterPanel = ({
         isError: booleanValue(filters.isError),
         cacheHit: booleanValue(filters.cacheHit),
         guardrailTriggered: booleanValue(filters.guardrailTriggered),
+        fallbackUsed: booleanValue(filters.fallbackUsed),
         ...readAgentBillingFilters(filters),
       });
     }
@@ -345,6 +347,7 @@ const FilterPanel = ({
     if (local.cacheHit) out.cacheHit = local.cacheHit;
     if (local.guardrailTriggered)
       out.guardrailTriggered = local.guardrailTriggered;
+    if (local.fallbackUsed) out.fallbackUsed = local.fallbackUsed;
     Object.assign(out, writeAgentBillingFilters(local));
 
     onApply(out);
@@ -641,6 +644,7 @@ const FilterPanel = ({
                   hideGuardrails,
                   "guardrails off",
                 ],
+                ["fallbackUsed", "Fallback used", false],
               ].map(([key, label, off, offText]) => {
                 // Off: shown disabled and says so; a value already applied
                 // stays editable so it can be turned off.
@@ -679,7 +683,7 @@ const FilterPanel = ({
         borderColor="divider"
         sx={{ position: "sticky", bottom: 0, bgcolor: "background.paper" }}
       >
-        <Button variant="text" onClick={handleClear} sx={{ flex: 1 }}>
+        <Button variant="outlined" onClick={handleClear} sx={{ flex: 1 }}>
           Clear all
         </Button>
         <Button

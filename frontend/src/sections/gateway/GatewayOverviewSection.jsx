@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from "react";
+import React, { useMemo } from "react";
 import CodeBlock from "src/components/code-block";
 import { QUICKSTART_GATEWAY } from "src/components/empty-state/quickstarts";
 import {
@@ -6,9 +6,7 @@ import {
   Typography,
   Button,
   Stack,
-  Chip,
   Skeleton,
-  IconButton,
   Grid,
   Tooltip,
 } from "@mui/material";
@@ -23,6 +21,7 @@ import { useAnalyticsOverview } from "./analytics/hooks/useAnalyticsOverview";
 
 import { val } from "./utils/analyticsHelpers";
 import { formatCost } from "./utils/formatters";
+import { formatEventTime } from "./utils/eventTime";
 import { GATEWAY_ICONS } from "./constants/gatewayIcons";
 import PageHeader from "src/components/page-header";
 import MetricStrip from "src/components/metric-strip";
@@ -34,7 +33,6 @@ import SvgColor from "src/components/svg-color";
 import StatusBadge from "src/components/status-badge/StatusBadge";
 import { useDeploymentMode } from "src/hooks/useDeploymentMode";
 import { resolveGatewayQuickstartUrl } from "./utils/gatewayUrl";
-import { GATEWAY_MONO } from "./utils/fonts";
 
 const QUICK_LINKS = [
   {
@@ -84,7 +82,6 @@ const GatewayOverviewSection = () => {
   const { isCloud } = useDeploymentMode();
   const { gateway, gatewayId, isLoading, error, refreshGateways } =
     useGatewayContext();
-  const [copied, setCopied] = useState(false);
 
   const { data: providerHealth } = useProviderHealth(gatewayId);
   const now = useMemo(() => new Date().toISOString(), []);
@@ -126,15 +123,6 @@ const GatewayOverviewSection = () => {
       ...(typeof info === "object" ? info : {}),
     }));
   }
-
-  const handleCopyUrl = () => {
-    if (gateway?.baseUrl) {
-      navigator.clipboard.writeText(gateway.baseUrl);
-      setCopied(true);
-      enqueueSnackbar("Gateway URL copied", { variant: "success" });
-      setTimeout(() => setCopied(false), 2000);
-    }
-  };
 
   if (isLoading) {
     return (
@@ -179,20 +167,29 @@ const GatewayOverviewSection = () => {
 
   const latencyMs = val(overview?.avg_latency_ms);
   const requestCount = Number(val(overview?.total_requests) ?? 0);
+  const hasTraffic = requestCount > 0;
   let latencyHint;
   let latencyRole;
-  if (latencyMs != null && requestCount > 0) {
+  if (latencyMs != null && hasTraffic) {
     const ms = Number(latencyMs);
     latencyHint = ms < 200 ? "Good" : ms < 500 ? "Fair" : "Slow";
     latencyRole = ms < 200 ? "success" : ms < 500 ? "warning" : "danger";
   }
   const errorRate = Number(val(overview?.error_rate) ?? 0);
+  const providerCount = gateway.providerCount ?? providerList.length;
+  const providerMeta = [
+    `${providerCount} ${providerCount === 1 ? "provider" : "providers"}`,
+    `${(gateway.modelCount ?? 0).toLocaleString()} models`,
+    gateway.lastHealthCheck
+      ? `Last checked ${formatEventTime(gateway.lastHealthCheck, { showDate: true })}`
+      : "Not checked yet",
+  ].join(" \u00b7 ");
 
   return (
     <Box sx={{ p: 3, pb: 9 }}>
       <PageHeader
         description="Route every LLM call through one endpoint, with fallbacks, caching, guardrails and budgets."
-        title={gateway.name}
+        title="AI Gateway"
         badge={<StatusBadge status={gateway.status} />}
         actions={
           <Button
@@ -213,47 +210,35 @@ const GatewayOverviewSection = () => {
         }
       />
 
-      <Section title="Gateway endpoint" variant="panel" sx={{ mb: 3 }}>
-        <Stack
-          direction="row"
-          justifyContent="space-between"
-          alignItems="center"
-        >
-          <Box sx={{ minWidth: 0 }}>
-            <Typography
-              sx={{
-                fontFamily: GATEWAY_MONO,
-                fontSize: 12,
-                color: "text.primary",
-                wordBreak: "break-all",
-              }}
-            >
-              {gateway.baseUrl}
-            </Typography>
-            <Typography sx={{ fontSize: 12, color: "text.tertiary", mt: 0.5 }}>
-              Send OpenAI-compatible requests to this URL. Use your API key for
-              authentication.
-            </Typography>
-          </Box>
-          <Tooltip title={copied ? "Copied!" : "Copy URL"}>
-            <IconButton onClick={handleCopyUrl} size="small">
-              <Iconify
-                icon={copied ? "solar:check-linear" : "solar:copy-linear"}
-                width={16}
-                sx={{ color: "text.secondary" }}
-              />
-            </IconButton>
-          </Tooltip>
-        </Stack>
+      <Section
+        title="Gateway endpoint"
+        description="Send OpenAI-compatible requests to this URL. Use your API key for authentication."
+        sx={{ mb: 3 }}
+      >
+        <CodeBlock
+          code={gateway.baseUrl || ""}
+          copyLabel="Copy URL"
+          ariaLabel="Gateway endpoint"
+          onCopy={() =>
+            enqueueSnackbar("Gateway URL copied", { variant: "success" })
+          }
+        />
       </Section>
 
       {/* Until the first request lands: the call to make, against this
           gateway's own URL. */}
-      {requestCount === 0 && (
+      {!hasTraffic && (
         <Section
+          sx={{ mb: 3 }}
           title="Send your first request"
           description="Any OpenAI-compatible client works. The overview fills in as requests arrive."
-          sx={{ mb: 3 }}
+          actions={
+            <StatusBadge
+              variant="dot"
+              role="info"
+              label="Waiting for the first request"
+            />
+          }
         >
           <CodeBlock
             code={QUICKSTART_GATEWAY.snippets[0].code.replace(
@@ -261,16 +246,6 @@ const GatewayOverviewSection = () => {
               resolveGatewayQuickstartUrl(gateway.baseUrl, { isCloud }),
             )}
           />
-          <Typography
-            sx={{
-              fontSize: 12,
-              lineHeight: "16px",
-              color: "text.secondary",
-              mt: 1,
-            }}
-          >
-            {QUICKSTART_GATEWAY.waiting}
-          </Typography>
         </Section>
       )}
 
@@ -291,9 +266,10 @@ const GatewayOverviewSection = () => {
           },
           {
             label: "Avg latency",
+            // No requests, no latency: a dash, not a measured 0 ms.
             value:
-              latencyMs != null
-                ? `${Number(latencyMs).toFixed(0)}ms`
+              latencyMs != null && hasTraffic
+                ? `${Number(latencyMs).toFixed(0)} ms`
                 : "\u2014",
             hint: latencyHint,
             hintRole: latencyRole,
@@ -301,12 +277,8 @@ const GatewayOverviewSection = () => {
           },
           {
             label: "Error rate",
-            value:
-              val(overview?.error_rate) != null
-                ? `${Number(val(overview.error_rate)).toFixed(1)}%`
-                : "0%",
-            // Only judged once there's traffic; "0%" with no requests isn't healthy.
-            ...(requestCount > 0 && {
+            value: hasTraffic ? `${errorRate.toFixed(1)}%` : "\u2014",
+            ...(hasTraffic && {
               hint: errorRate > 5 ? "Above 5%" : "Under 5%",
               hintRole: errorRate > 5 ? "danger" : "success",
             }),
@@ -317,67 +289,52 @@ const GatewayOverviewSection = () => {
 
       <Section
         title="Provider status"
+        description={providerMeta}
         sx={{ mb: 3 }}
         actions={
-          <>
-            <Chip
-              label={`${gateway.providerCount ?? providerList.length} providers`}
+          <Tooltip title="Check connectivity to all configured providers">
+            <Button
               size="small"
               variant="outlined"
-            />
-            <Tooltip title="Check connectivity to all configured providers">
-              <Button
-                size="small"
-                variant="outlined"
-                onClick={() => healthCheckMutation.mutate(gatewayId)}
-                disabled={healthCheckMutation.isPending}
-                startIcon={
-                  <Iconify
-                    icon={
-                      healthCheckMutation.isPending
-                        ? "solar:refresh-linear"
-                        : "solar:heart-pulse-linear"
-                    }
-                    width={16}
-                    sx={
-                      healthCheckMutation.isPending
-                        ? {
-                            animation: "spin 1s linear infinite",
-                            "@keyframes spin": {
-                              from: { transform: "rotate(0deg)" },
-                              to: { transform: "rotate(360deg)" },
-                            },
-                          }
-                        : undefined
-                    }
-                  />
-                }
-              >
-                {healthCheckMutation.isPending ? "Checking..." : "Health check"}
-              </Button>
-            </Tooltip>
-          </>
+              onClick={() => healthCheckMutation.mutate(gatewayId)}
+              disabled={healthCheckMutation.isPending}
+              startIcon={
+                <Iconify
+                  icon={
+                    healthCheckMutation.isPending
+                      ? "solar:refresh-linear"
+                      : "solar:heart-pulse-linear"
+                  }
+                  width={16}
+                  sx={
+                    healthCheckMutation.isPending
+                      ? {
+                          animation: "spin 1s linear infinite",
+                          "@keyframes spin": {
+                            from: { transform: "rotate(0deg)" },
+                            to: { transform: "rotate(360deg)" },
+                          },
+                        }
+                      : undefined
+                  }
+                />
+              }
+            >
+              {healthCheckMutation.isPending ? "Checking..." : "Health check"}
+            </Button>
+          </Tooltip>
         }
       >
         {providerList.length > 0 ? (
-          <Stack direction="row" flexWrap="wrap" gap={1}>
+          <Stack direction="row" flexWrap="wrap" columnGap={2} rowGap={1}>
             {providerList.map((p, idx) => {
               const isHealthy = p.healthy !== false && p.status !== "unhealthy";
               return (
-                <Chip
+                <StatusBadge
                   key={p.name || idx}
+                  variant="dot"
+                  role={isHealthy ? "success" : "danger"}
                   label={providerDisplayName(p, idx)}
-                  variant="outlined"
-                  size="small"
-                  sx={
-                    isHealthy
-                      ? undefined
-                      : {
-                          color: "status.danger.fg",
-                          borderColor: "status.danger.border",
-                          bgcolor: "status.danger.bg",
-                        }
-                  }
                 />
               );
             })}
@@ -387,26 +344,6 @@ const GatewayOverviewSection = () => {
             No provider data. Run a health check to see provider status.
           </Typography>
         )}
-        <Stack direction="row" spacing={4} mt={2}>
-          <Box>
-            <Typography sx={{ fontSize: 12, color: "text.tertiary" }}>
-              Models
-            </Typography>
-            <Typography sx={{ fontSize: 12, color: "text.primary" }}>
-              {gateway.modelCount ?? 0}
-            </Typography>
-          </Box>
-          <Box>
-            <Typography sx={{ fontSize: 12, color: "text.tertiary" }}>
-              Last check
-            </Typography>
-            <Typography sx={{ fontSize: 12, color: "text.primary" }}>
-              {gateway.lastHealthCheck
-                ? new Date(gateway.lastHealthCheck).toLocaleString()
-                : "Never"}
-            </Typography>
-          </Box>
-        </Stack>
       </Section>
 
       <Section title="Quick links">

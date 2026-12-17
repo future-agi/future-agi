@@ -389,7 +389,7 @@ export default function ServerDrawer({
               title="Recent tool calls"
               actions={
                 <Button
-                  variant="text"
+                  variant="outlined"
                   onClick={() =>
                     navigate(
                       `${mcpUrl}?tab=calls&server=${encodeURIComponent(row.id)}`,
@@ -437,7 +437,7 @@ export default function ServerDrawer({
           {!runtimeOff && (credentialVault || credentialVaultOff) && (
             <Box>
               <Button
-                variant="text"
+                variant="outlined"
                 disabled={credentialVaultOff}
                 aria-describedby={
                   credentialVaultOff ? "mcp-manage-credentials-off" : undefined

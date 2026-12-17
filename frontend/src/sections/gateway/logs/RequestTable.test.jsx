@@ -112,7 +112,8 @@ describe("RequestTable on the gateway grid", () => {
     render(<RequestTable {...baseProps} />);
     const first = within(rows()[0]);
     expect(first.getByText("gpt-4o-mini")).toBeInTheDocument();
-    expect(first.getByText("openai")).toBeInTheDocument();
+    // The provider's brand name, as the Providers tab names it.
+    expect(first.getByText("OpenAI")).toBeInTheDocument();
     expect(first.getByText("456 ms")).toBeInTheDocument();
     expect(first.getByText("10 / 12")).toBeInTheDocument();
     expect(first.getByText("session-1")).toBeInTheDocument();
@@ -120,7 +121,9 @@ describe("RequestTable on the gateway grid", () => {
     expect(first.getByText("recommendations")).toBeInTheDocument();
     // The ruled event time: no milliseconds.
     expect(first.getByText(/10:01 AM/)).toBeInTheDocument();
-    expect(grid.props.rowHeight).toBe(32);
+    // The product's table sizes (src/theme/sizes.js).
+    expect(grid.props.rowHeight).toBe(36);
+    expect(grid.props.headerHeight).toBe(32);
     expect(grid.props.getRowId({ data: ROWS[0] })).toBe("log-row-id");
   });
 
@@ -176,7 +179,7 @@ describe("RequestTable on the gateway grid", () => {
       const [managed, own] = rows();
       expect(within(managed).getByText("Future AGI")).toBeInTheDocument();
       expect(within(managed).queryByText("openrouter")).toBeNull();
-      expect(within(own).getByText("openrouter")).toBeInTheDocument();
+      expect(within(own).getByText("OpenRouter")).toBeInTheDocument();
     } finally {
       mockState.data = saved;
     }
@@ -416,4 +419,3 @@ describe("RequestTable on the gateway grid", () => {
     }
   });
 });
-

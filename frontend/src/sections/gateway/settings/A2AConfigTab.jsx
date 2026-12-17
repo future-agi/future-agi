@@ -126,8 +126,8 @@ const A2AConfigTab = ({ a2a, onChange }) => {
               Agent Card
             </Typography>
             <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-              Customize how AI Gateway identifies itself as an A2A
-              agent for this organization.
+              Customize how AI Gateway identifies itself as an A2A agent for
+              this organization.
             </Typography>
             <Stack spacing={2}>
               <TextField
@@ -305,7 +305,7 @@ const A2AConfigTab = ({ a2a, onChange }) => {
                       </Typography>
                       <Button
                         size="small"
-                        variant="text"
+                        variant="outlined"
                         onClick={() => handleAddSkill(name)}
                         startIcon={<Icon icon="solar:add-linear" width={14} />}
                       >

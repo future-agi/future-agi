@@ -1,6 +1,6 @@
 import React from "react";
 import PropTypes from "prop-types";
-import { Box, Button, Link, Stack, Typography } from "@mui/material";
+import { Alert, Box, Button, Link, Stack, Typography } from "@mui/material";
 
 import { RouterLink } from "src/routes/components";
 
@@ -85,11 +85,12 @@ function HealthCards({ rows }) {
 HealthCards.propTypes = { rows: PropTypes.array.isRequired };
 
 function RouteStatus({ item, logs }) {
-  const { route, health, isFetching, error, refetch, dataUpdatedAt, isStale } = item;
+  const { route, health, isFetching, error, dataUpdatedAt, isStale } = item;
   let status = "Waiting for traffic read…";
   if (health) status = health.requests === 0 ? "No requests" : "Traffic loaded";
   if (isFetching) status = health ? "Refreshing…" : "Loading…";
-  if (error) status = "Read failed";
+  // The read error itself is one Alert above the routes, with one Try again.
+  if (error) status = "Not loaded";
   return (
     <Stack
       role="group"
@@ -109,19 +110,15 @@ function RouteStatus({ item, logs }) {
         </FactText>
         {dataUpdatedAt > 0 && (
           <FactText secondary>
-            Last checked{" "}
-            <EventTime value={dataUpdatedAt} />
+            Last checked <EventTime value={dataUpdatedAt} />
           </FactText>
         )}
       </Box>
-      <Stack direction="row" alignItems="center" gap={1} sx={{ flexShrink: 0 }}>
-        {error && (
-          <Button size="small" variant="outlined" disabled={isFetching} onClick={() => refetch()}>
-            Try again
-          </Button>
-        )}
-        {!(health?.requests > 0) && <LogsCell value={logs} />}
-      </Stack>
+      {!(health?.requests > 0) && (
+        <Box sx={{ flexShrink: 0 }}>
+          <LogsCell value={logs} />
+        </Box>
+      )}
     </Stack>
   );
 }
@@ -144,9 +141,17 @@ export default function ModelHealth({ routes, modelId }) {
       ...health,
       logs: logsLink(routeLogFilter(route, { modelId, routes })),
     }));
-  const allFailed = items.length > 0 && items.every((item) => item.error && !item.health);
-  const allEmpty = items.length > 0 && items.every((item) =>
-    item.health?.requests === 0 && !item.error && !item.isStale && !item.isFetching);
+  const failed = items.filter((item) => item.error);
+  const retryFailed = () => failed.forEach((item) => item.refetch());
+  const allEmpty =
+    items.length > 0 &&
+    items.every(
+      (item) =>
+        item.health?.requests === 0 &&
+        !item.error &&
+        !item.isStale &&
+        !item.isFetching,
+    );
   return (
     <Section
       title="Live health"
@@ -154,7 +159,12 @@ export default function ModelHealth({ routes, modelId }) {
       actions={
         <Stack direction="row" alignItems="center" flexWrap="wrap" gap={1}>
           {routes.length > 0 && (
-            <Button size="small" variant="outlined" onClick={refreshAll} disabled={isFetching}>
+            <Button
+              size="small"
+              variant="outlined"
+              onClick={refreshAll}
+              disabled={isFetching}
+            >
               Refresh all
             </Button>
           )}
@@ -169,8 +179,29 @@ export default function ModelHealth({ routes, modelId }) {
         </Stack>
       }
     >
-      {!routes.length && <Note>No route reaches this model, so it has no traffic.</Note>}
-      {allFailed && <Note>Couldn&apos;t load this model&apos;s traffic.</Note>}
+      {!routes.length && (
+        <Note>No route reaches this model, so it has no traffic.</Note>
+      )}
+      {failed.length > 0 && (
+        <Alert
+          severity="error"
+          action={
+            <Button
+              variant="outlined"
+              color="inherit"
+              size="small"
+              disabled={failed.some((item) => item.isFetching)}
+              onClick={retryFailed}
+            >
+              Try again
+            </Button>
+          }
+        >
+          {failed.length === items.length
+            ? "Couldn't load this model's traffic."
+            : `Couldn't load traffic for ${failed.map((item) => item.route.label).join(", ")}.`}
+        </Alert>
+      )}
       {allEmpty && <Note>No requests to this model in the last 24 hours.</Note>}
       {rows.length > 0 &&
         (cards ? (
@@ -178,7 +209,11 @@ export default function ModelHealth({ routes, modelId }) {
         ) : (
           <FactGrid rowData={rows} columnDefs={COLUMNS} />
         ))}
-      {routes.length > 0 && <Note>p50 and p95 are total request latency, not time to first token.</Note>}
+      {routes.length > 0 && (
+        <Note>
+          p50 and p95 are total request latency, not time to first token.
+        </Note>
+      )}
       {items.map((item) => (
         <RouteStatus
           key={item.route.key}

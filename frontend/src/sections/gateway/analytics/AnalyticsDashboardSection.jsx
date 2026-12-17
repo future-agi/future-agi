@@ -19,7 +19,8 @@ import { GatewayEmptyState, GatewayPageFrame } from "../components/frame";
 import AnalyticsKpis from "./AnalyticsKpis";
 import { AnalyticsPageErrorContext } from "./analyticsPageError";
 import UsageCharts from "./UsageCharts";
-import RangeToggle from "./RangeToggle";
+import RangeMenu from "../components/RangeMenu";
+import { GatewayIcon } from "../shell/gateway-icons";
 import CustomAnalyticsRangeDialog from "./CustomAnalyticsRangeDialog";
 import CostAnalytics from "./CostAnalytics";
 import LatencyAnalytics from "./LatencyAnalytics";
@@ -41,6 +42,15 @@ import { toolCallFeatures } from "../mcp/hooks/useMCPToolCallFeatures";
 import { isMCPRuntimeOff } from "../mcp/hooks/mcpRuntimeState";
 import { sectionEnforcement } from "../settings/sectionEnforcement";
 import RequestLoggingOffBanner from "../components/RequestLoggingOffBanner";
+
+// The header's buttons: Request Logs' outlined 32 px shape.
+const HEADER_BUTTON_SX = { whiteSpace: "nowrap", flexShrink: 0, height: 32 };
+const presetRange = (preset) =>
+  ANALYTICS_RANGES.find((range) => range.value === preset) || {};
+const RANGE_OPTIONS = ANALYTICS_RANGES.map(({ value, period }) => ({
+  value,
+  label: `Last ${period}`,
+}));
 
 const TABS = [
   { slug: "usage", label: "Usage" },
@@ -171,8 +181,7 @@ export default function AnalyticsDashboardSection({
       title="Analytics"
       description={
         <>
-          Requests through the gateway (model requests and refused tool calls):
-          cost, latency and errors over time, by model and provider.
+          Cost, latency and errors over time, by model and provider.
           {toolCallsAvailable && (
             <>
               {" "}
@@ -192,10 +201,17 @@ export default function AnalyticsDashboardSection({
       }
       actions={
         <>
-          <RangeToggle
+          <RangeMenu
+            label={
+              state.preset
+                ? `Last ${presetRange(state.preset).period}`
+                : "Custom range"
+            }
+            options={RANGE_OPTIONS}
             value={state.preset}
-            options={ANALYTICS_RANGES}
-            onChange={(preset) =>
+            custom={!state.preset}
+            onCustom={() => setCustomOpen(true)}
+            onSelect={(preset) =>
               setSearchParams(
                 serializeAnalyticsQuery({
                   ...state,
@@ -205,14 +221,23 @@ export default function AnalyticsDashboardSection({
               )
             }
           />
-          <Button onClick={() => setCustomOpen(true)}>Custom interval</Button>
           <Button
+            variant="outlined"
+            startIcon={<GatewayIcon name="refresh" size={16} />}
             onClick={refresh}
             disabled={overview.isFetching || panelFetching}
+            sx={HEADER_BUTTON_SX}
           >
             Refresh
           </Button>
-          <Button onClick={copy}>Copy view link</Button>
+          <Button
+            variant="outlined"
+            startIcon={<GatewayIcon name="copy" size={16} />}
+            onClick={copy}
+            sx={HEADER_BUTTON_SX}
+          >
+            Copy view link
+          </Button>
         </>
       }
     >
@@ -234,31 +259,25 @@ export default function AnalyticsDashboardSection({
           }}
         />
       )}
+      {/* One quiet line: the window and when it was last read. */}
       <Typography
         typography="s2"
-        color="text.secondary"
+        color="text.tertiary"
         sx={{ overflowWrap: "anywhere" }}
       >
         <EventRangeTimes start={start} end={end} />
-        {state.preset
-          ? " · Rolling preset; Refresh advances this window."
-          : " · Fixed snapshot; Refresh keeps these bounds."}
-      </Typography>
-      <Typography
-        typography="s2"
-        color="text.secondary"
-        aria-label="Overview freshness"
-      >
-        <AnalyticsReadLabel
-          query={overview}
-          lastSuccessfulAt={
-            lastOverview.current.gatewayId === gatewayId
-              ? lastOverview.current.at
-              : 0
-          }
-          prefix="Overview · "
-          suffix=". Panels load independently."
-        />
+        {" · "}
+        <span aria-label="Overview freshness">
+          <AnalyticsReadLabel
+            short
+            query={overview}
+            lastSuccessfulAt={
+              lastOverview.current.gatewayId === gatewayId
+                ? lastOverview.current.at
+                : 0
+            }
+          />
+        </span>
       </Typography>
       {(overview.isFetching || overview.isPlaceholderData) && (
         <Typography role="status" typography="s2">
@@ -270,7 +289,11 @@ export default function AnalyticsDashboardSection({
           <Alert
             severity="warning"
             action={
-              <Button color="inherit" onClick={() => overview.refetch()}>
+              <Button
+                variant="outlined"
+                color="inherit"
+                onClick={() => overview.refetch()}
+              >
                 Try again
               </Button>
             }
