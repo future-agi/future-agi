@@ -2815,8 +2815,8 @@ export const endpoints = {
       uncontractedApiPath("/agentcc/mcp/approvals/{approval_id}/decision/", {
         approval_id: approvalId,
       }),
-    mcpToolCalls: uncontractedApiPath("/agentcc/mcp/tool-calls/"),
-    mcpToolCallsExport: uncontractedApiPath("/agentcc/mcp/tool-calls/export/"),
+    mcpToolCalls: apiPath("/agentcc/mcp/tool-calls/"),
+    mcpToolCallsExport: apiPath("/agentcc/mcp/tool-calls/export/"),
     siemDestinations: uncontractedApiPath("/agentcc/siem/destinations/"),
     siemTestConnection: uncontractedApiPath(
       "/agentcc/siem/destinations/test-connection/",
@@ -2829,7 +2829,7 @@ export const endpoints = {
     siemDiscardDelivery: (id) =>
       uncontractedApiPath("/agentcc/siem/deliveries/{id}/discard/", { id }),
     mcpToolCall: (pk) =>
-      uncontractedApiPath("/agentcc/mcp/tool-calls/{pk}/", { pk }),
+      apiPath("/agentcc/mcp/tool-calls/{id}/", { id: pk }),
     mcpConnections: uncontractedApiPath("/agentcc/mcp/connect/"),
     mcpConnectionTools: (serverId) =>
       uncontractedApiPath("/agentcc/mcp/connect/{server_id}/tools/", {
