@@ -128660,6 +128660,151 @@ export const TracerDatasetAddToNewDatasetBody = zod.object({
     .optional(),
 });
 
+export const tracerDatasetPreviewSourcesBodyFailuresOnlyDefault = true;
+export const tracerDatasetPreviewSourcesBodyFiltersItemGroupMin = 0;
+export const tracerDatasetPreviewSourcesBodyFiltersItemGroupMax = 2147483647;
+
+export const tracerDatasetPreviewSourcesBodyExcludeIdsItemMax = 128;
+
+export const tracerDatasetPreviewSourcesBodyExcludeIdsMax = 200;
+
+export const tracerDatasetPreviewSourcesBodyTraceIdsMax = 200;
+
+export const tracerDatasetPreviewSourcesBodySpanIdsItemMax = 128;
+
+export const tracerDatasetPreviewSourcesBodySpanIdsMax = 200;
+
+export const tracerDatasetPreviewSourcesBodySessionIdsItemMax = 255;
+
+export const tracerDatasetPreviewSourcesBodySessionIdsMax = 200;
+
+export const TracerDatasetPreviewSourcesBody = zod.object({
+  project: zod.guid(),
+  source_kind: zod.enum(["traces", "spans", "sessions"]),
+  failures_only: zod
+    .boolean()
+    .default(tracerDatasetPreviewSourcesBodyFailuresOnlyDefault),
+  filters: zod
+    .array(
+      zod.object({
+        column_id: zod
+          .string()
+          .describe(
+            "Column or attribute id to filter on. Metric fields retain their stable metric_field:<uuid> identity in both column_id and optional property_id.",
+          ),
+        property_id: zod
+          .string()
+          .optional()
+          .describe("Optional stable namespaced Property Registry identity."),
+        display_name: zod
+          .string()
+          .optional()
+          .describe("Optional UI label for chips and saved views."),
+        source: zod
+          .string()
+          .optional()
+          .describe(
+            "Optional source surface for mixed-source filters, for example traces, datasets, or simulation.",
+          ),
+        output_type: zod
+          .string()
+          .optional()
+          .describe(
+            "Optional metric output type metadata used by eval and annotation filters.",
+          ),
+        group: zod
+          .number()
+          .min(tracerDatasetPreviewSourcesBodyFiltersItemGroupMin)
+          .max(tracerDatasetPreviewSourcesBodyFiltersItemGroupMax)
+          .optional()
+          .describe(
+            "SKILL row-correlation group; omitted means 0. Groups are ANDed.",
+          ),
+        filter_config: zod.object({
+          filter_type: zod
+            .string()
+            .describe(
+              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+            ),
+          filter_op: zod
+            .string()
+            .describe(
+              "Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null.",
+            ),
+          filter_value: zod
+            .unknown()
+            .optional()
+            .describe(
+              "Scalar, list, range tuple, boolean, or null depending on filter_op and filter_type.",
+            ),
+          col_type: zod
+            .string()
+            .optional()
+            .describe(
+              "Column family such as SYSTEM_METRIC, SPAN_ATTRIBUTE, EVAL_METRIC, METRIC_FIELD, ANNOTATION, SKILL, or NORMAL. METRIC_FIELD uses the active version and requires an authorized native-list context.",
+            ),
+          attribute_value_types: zod
+            .array(zod.enum(["string", "number", "boolean"]))
+            .optional()
+            .describe(
+              "Optional storage-family provenance aligned one-for-one with filter_value for mixed SPAN_ATTRIBUTE in/not_in filters. Null entries retain filter_type semantics for manually entered values.",
+            ),
+        }),
+      }),
+    )
+    .optional()
+    .describe(
+      "On trace, span, session, graph, and eval-task bounded reads, created_at/start_time datetime filters support equals, greater_than, greater_than_or_equal, less_than, less_than_or_equal, between, not_equals, not_between, is_null, and is_not_null. Missing bounds retain the finite default window: 30 days ago for the lower bound and request-time now for the upper bound. Between and not_between use half-open [start, end) ranges; not_equals excludes one DateTime64(6) microsecond. Because the physical created_at/start_time field is non-null, is_null returns an exact empty result without a ClickHouse read and is_not_null preserves the base window. Valid contradictions also return an exact empty result.",
+    ),
+  exclude_ids: zod
+    .array(
+      zod.string().min(1).max(tracerDatasetPreviewSourcesBodyExcludeIdsItemMax),
+    )
+    .max(tracerDatasetPreviewSourcesBodyExcludeIdsMax)
+    .optional(),
+  trace_ids: zod
+    .array(zod.guid())
+    .max(tracerDatasetPreviewSourcesBodyTraceIdsMax)
+    .optional(),
+  span_ids: zod
+    .array(
+      zod.string().min(1).max(tracerDatasetPreviewSourcesBodySpanIdsItemMax),
+    )
+    .max(tracerDatasetPreviewSourcesBodySpanIdsMax)
+    .optional(),
+  session_ids: zod
+    .array(
+      zod.string().min(1).max(tracerDatasetPreviewSourcesBodySessionIdsItemMax),
+    )
+    .max(tracerDatasetPreviewSourcesBodySessionIdsMax)
+    .optional(),
+});
+
+export const tracerDatasetPreviewSourcesResponseResultMatchingMin = 0;
+
+export const TracerDatasetPreviewSourcesResponse = zod.object({
+  result: zod.object({
+    items: zod.array(
+      zod.object({
+        span_id: zod.string().min(1),
+        trace_id: zod.string().min(1),
+        session_id: zod.string().min(1),
+        name: zod.string().min(1),
+        start_time: zod.iso.datetime({ offset: true }),
+      }),
+    ),
+    limited: zod.boolean(),
+    limit: zod.number(),
+    matching: zod
+      .number()
+      .min(tracerDatasetPreviewSourcesResponseResultMatchingMin)
+      .optional()
+      .describe(
+        "Every matching trace, session or span, past the preview cap. Null when it cannot be counted: a capped failures-only preview or a capped Observe selection.",
+      ),
+  }),
+});
+
 export const TracerDatasetReadParams = zod.object({
   id: zod.string(),
 });

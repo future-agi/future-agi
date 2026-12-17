@@ -486,6 +486,8 @@ import type {
   DatasetRunRequestApi,
   DatasetSdkRowsRequestApi,
   DatasetSdkRowsResponseApi,
+  DatasetSourcePreviewApi,
+  DatasetSourceResponseApi,
   DatasetSourceTaskRequestApi,
   DatasetStaticColumnRequestApi,
   DatasetTableResponseApi,
@@ -116183,6 +116185,48 @@ export const tracerDatasetAddToNewDataset = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(observeDatasetApi),
+    },
+  );
+};
+
+export type tracerDatasetPreviewSourcesResponse200 = {
+  data: DatasetSourceResponseApi;
+  status: 200;
+};
+
+export type tracerDatasetPreviewSourcesResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type tracerDatasetPreviewSourcesResponseSuccess =
+  tracerDatasetPreviewSourcesResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type tracerDatasetPreviewSourcesResponseError =
+  tracerDatasetPreviewSourcesResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type tracerDatasetPreviewSourcesResponse =
+  | tracerDatasetPreviewSourcesResponseSuccess
+  | tracerDatasetPreviewSourcesResponseError;
+
+export const getTracerDatasetPreviewSourcesUrl = () => {
+  return `/tracer/dataset/preview_sources/`;
+};
+
+export const tracerDatasetPreviewSources = async (
+  datasetSourcePreviewApi: DatasetSourcePreviewApi,
+  options?: RequestInit,
+): Promise<tracerDatasetPreviewSourcesResponse> => {
+  return apiMutator<tracerDatasetPreviewSourcesResponse>(
+    getTracerDatasetPreviewSourcesUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(datasetSourcePreviewApi),
     },
   );
 };
