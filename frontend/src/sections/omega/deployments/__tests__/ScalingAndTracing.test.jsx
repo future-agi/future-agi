@@ -412,7 +412,10 @@ describe("Deployment Detail — Traces & Runs + Overview + Settings", () => {
       })),
     });
 
-    renderDeployments(<DeploymentEnvSecretsPane deployment={dep} />, { api });
+    renderDeployments(
+      <DeploymentEnvSecretsPane deployment={dep} plan="business" />,
+      { api },
+    );
 
     expect(screen.getByTestId("settings-scaling-card")).toBeInTheDocument();
     expect(screen.getByTestId("settings-tracing-card")).toBeInTheDocument();
@@ -421,7 +424,7 @@ describe("Deployment Detail — Traces & Runs + Overview + Settings", () => {
     expect(screen.queryByTestId("scaling-concurrency")).toBeNull();
     expect(screen.queryByTestId("scaling-idle-seconds")).toBeNull();
 
-    // Edit maxReplicas -> 12 and save
+    // Business tier allows up to 50 replicas: edit maxReplicas -> 12 and save
     fireEvent.change(screen.getByTestId("scaling-max-replicas"), {
       target: { value: "12" },
     });

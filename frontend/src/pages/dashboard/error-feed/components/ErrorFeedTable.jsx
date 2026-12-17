@@ -227,6 +227,7 @@ function SkeletonRow({ showCheckbox = true }) {
       <TableCell align="right">
         <Box sx={{ ...pulse, height: 12, width: 72, ml: "auto" }} />
       </TableCell>
+      <TableCell />
     </TableRow>
   );
 }
@@ -905,10 +906,10 @@ export default function ErrorFeedTable({
                     {/* Status */}
                     <TableCell onClick={(e) => e.stopPropagation()}>
                       <Tooltip title={escalationReasonText(row)} arrow>
-                      <span>
-                        <ErrorStatusChip status={row.status} />
-                      </span>
-                    </Tooltip>
+                        <span>
+                          <ErrorStatusChip status={row.status} />
+                        </span>
+                      </Tooltip>
                     </TableCell>
 
                     {/* Events */}
@@ -977,8 +978,8 @@ export default function ErrorFeedTable({
                             "&:hover": { color: "text.primary" },
                           }}
                           onClick={() =>
-                      handleRowClick(row.cluster_id, row.project_id)
-                    }
+                            handleRowClick(row.cluster_id, row.project_id)
+                          }
                         >
                           <Iconify icon="solar:arrow-right-linear" width={15} />
                         </IconButton>

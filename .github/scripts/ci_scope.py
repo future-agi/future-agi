@@ -45,6 +45,8 @@ BACKEND_READS = (
     "frontend/src/api/contracts/**",
     "frontend/src/api/skills/**",
     "frontend/src/generated/**",
+    # model_hub/tests/test_derived_metrics.py loads it.
+    "frontend/src/sections/common/DerivedMetrics/__tests__/derived-metric-conformance.json",
     "frontend/src/sections/dashboards/__tests__/fixtures/**",
     "frontend/src/sections/derived-metrics/__tests__/fixtures/**",
     "frontend/src/sections/evals/components/SimulationTestMode.jsx",

@@ -187,8 +187,8 @@ describe("buildCompositeChildRunConfig", () => {
   });
 });
 
-// A child list sent without its pins clears them on the server, so every
-// composite save sends a pin, or null, for each child.
+// Every composite save sends a pin (or null) for each child so clearing a pin
+// is explicit rather than relying on the server to keep omitted pins.
 describe("buildCompositeUpdatePayload", () => {
   const children = [
     {

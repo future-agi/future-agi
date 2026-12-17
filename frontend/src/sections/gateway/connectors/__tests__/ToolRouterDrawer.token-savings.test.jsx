@@ -91,7 +91,8 @@ describe("ToolRouterDrawer Virtual MCP token savings honesty", () => {
 
     // Unselecting every connector must also avoid 0 schemas and ~100%.
     fireEvent.click(screen.getByText(/AWS Knowledge MCP Server/i));
-    fireEvent.click(screen.getByText(/Context7/i));
+    // The approval preview also names the server id ("context7"): click the chip.
+    fireEvent.click(screen.getByText("Context7 (context7)"));
     expect(
       screen.getByRole("button", {
         name: /Direct tools \(select connectors\)/i,
