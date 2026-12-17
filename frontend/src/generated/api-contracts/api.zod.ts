@@ -8543,6 +8543,103 @@ export const AgentccGuardrailPoliciesApplyBody = zod.object({
   applied_projects: zod.looseObject({}).optional(),
 });
 
+export const AgentccMcpOauthConsentReadParams = zod.object({
+  request_id: zod.string(),
+});
+
+export const AgentccMcpOauthConsentReadResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    client: zod.object({
+      client_id: zod.string().min(1),
+      name: zod.string().min(1),
+      kind: zod.string().min(1),
+      verified: zod.boolean(),
+      first_party: zod.boolean(),
+    }),
+    redirect_uri: zod.string().min(1),
+    redirect_host: zod.string().min(1),
+    resource: zod.string().min(1),
+    virtual_server: zod.string().min(1),
+    organizations: zod.array(
+      zod.object({
+        id: zod.string().min(1),
+        name: zod.string().min(1),
+      }),
+    ),
+    scopes: zod.array(
+      zod.object({
+        name: zod.string().min(1),
+        description: zod.string().min(1),
+      }),
+    ),
+    pre_approved: zod.boolean(),
+  }),
+});
+
+export const AgentccMcpOauthConsentCreateParams = zod.object({
+  request_id: zod.string(),
+});
+
+export const AgentccMcpOauthConsentCreateBody = zod.object({
+  decision: zod.enum(["approve", "deny"]),
+  organization_id: zod.guid().optional(),
+});
+
+export const AgentccMcpOauthConsentCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    redirect_to: zod.string().min(1),
+  }),
+});
+
+/**
+ * Live grants in the selected organization. Self by default; an Owner
+or Admin may request scope=organization. Consent remains person-owned.
+ */
+export const agentccMcpOauthConsentsListQueryScopeDefault = `self`;
+
+export const AgentccMcpOauthConsentsListQueryParams = zod.object({
+  scope: zod
+    .enum(["self", "organization"])
+    .default(agentccMcpOauthConsentsListQueryScopeDefault),
+});
+
+export const AgentccMcpOauthConsentsListResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.array(
+    zod.object({
+      id: zod.number(),
+      client_id: zod.string().min(1),
+      client_name: zod.string().min(1),
+      client_kind: zod.string().min(1),
+      organization: zod.object({
+        id: zod.string().min(1),
+        name: zod.string().min(1),
+      }),
+      resource: zod.string().min(1),
+      scopes: zod.array(zod.string().min(1)),
+      granted_at: zod.iso.datetime({ offset: true }),
+      user: zod.object({
+        id: zod.string().min(1),
+        name: zod.string().min(1),
+      }),
+      can_revoke: zod.boolean(),
+    }),
+  ),
+});
+
+export const AgentccMcpOauthConsentsDeleteParams = zod.object({
+  consent_id: zod.string(),
+});
+
+export const AgentccMcpOauthConsentsDeleteResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    revoked: zod.boolean(),
+  }),
+});
+
 export const agentccMcpRegistryListQueryLimitMax = 200;
 
 export const AgentccMcpRegistryListQueryParams = zod.object({

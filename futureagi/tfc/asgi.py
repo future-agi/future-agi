@@ -122,6 +122,15 @@ def _get_mcp_starlette_app():
     return _mcp_starlette_app
 
 
+# Exact RFC 8414 / OIDC discovery paths owned by agentcc's MCP OAuth AS.
+# Handed to Django (agentcc.urls_mcp_wellknown); all other /.well-known/oauth-*
+# paths stay with the platform's own MCP server.
+_AGENTCC_MCP_OAUTH_WELLKNOWN_PATHS = {
+    "/.well-known/oauth-authorization-server/agentcc/mcp-oauth",
+    "/.well-known/openid-configuration/agentcc/mcp-oauth",
+}
+
+
 # OAuth paths that the MCP SDK client expects at the server root
 _OAUTH_PATHS = {
     "/.well-known/oauth-authorization-server",
@@ -198,6 +207,10 @@ async def http_router(scope, receive, send):
     normalized_path = path.rstrip("/") or "/"
 
     if normalized_path == "/health" and await _send_unhealthy_embedded_worker(send):
+        return
+
+    if normalized_path in _AGENTCC_MCP_OAUTH_WELLKNOWN_PATHS:
+        await _django_app(scope, receive, send)
         return
 
     # OAuth routes -> MCP OAuth Starlette app

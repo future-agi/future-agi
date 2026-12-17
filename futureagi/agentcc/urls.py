@@ -1,4 +1,4 @@
-from django.urls import path
+from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
 from agentcc.urls_account_pools import urlpatterns as account_pools_urlpatterns
@@ -119,6 +119,7 @@ urlpatterns = [
     ),
     *mcp_analytics_urlpatterns,
     *mcp_credentials_urlpatterns,
+    path("", include("agentcc.urls_mcp_oauth")),
     *mcp_registry_urlpatterns,
     *mcp_revisions_urlpatterns,
     *mcp_toolcalls_urlpatterns,
