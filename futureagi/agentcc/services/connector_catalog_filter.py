@@ -16,6 +16,8 @@ import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from agentcc.services.unreachable_hosts import UNREACHABLE_CONNECTOR_HOSTS
+
 ENDPOINT_UNREACHABLE_REASON = "endpoint_unreachable"
 OAUTH_NOT_BUILT_REASON = "oauth_not_built"
 OAUTH_OWN_APP_REQUIRED_REASON = "registration_required"
@@ -32,49 +34,6 @@ _LOCAL_STDIO_PROVIDER_KINDS = frozenset(
 _OAUTH_NOT_BUILT_STATES = frozenset({"oauth_not_built", "not_built", "unsupported"})
 _OWN_APP_REQUIRED_STATES = frozenset(
     {"registration_required", "own_app_required", "client_required"}
-)
-
-# Representative audited hosts known to fail DNS resolution (NXDOMAIN/NODATA)
-# or point at dead vendor origins. Callers can also extend via extra_hosts.
-UNREACHABLE_CONNECTOR_HOSTS: frozenset[str] = frozenset(
-    {
-        "admin.cloud-ara.tyk.io",
-        "api.acryldata.io",
-        "api.acumatica.com",
-        "api.ada.cx",
-        "api.agiloft.com",
-        "api.alation.com",
-        "api.anaqua.com",
-        "api.anomalo.com",
-        "api.appdynamics.com",
-        "api.asknicely.com",
-        "api.auditboard.com",
-        "api.bardeen.ai",
-        "api.benchling.com",
-        "api.beyondtrustcloud.com",
-        "api.blackline.com",
-        "api.blueprismcloud.com",
-        "api.camunda.io",
-        "api.chronosphere.io",
-        "api.collibra.com",
-        "api.coupahost.com",
-        "api.cyberark.com",
-        "api.dataiku.com",
-        "api.delighted.com",
-        "api.docebo.com",
-        "api.gainsightcloud.com",
-        "api.glean.com",
-        "api.gooddata.com",
-        "api.humanloop.com",
-        "api.icertis.com",
-        "api.immuta.com",
-        "api.instana.io",
-        "api.jitterbit.com",
-        "api.kubecost.com",
-        "api.lakefs.cloud",
-        "moodledemo.net",
-        "test.salesforce.com",
-    }
 )
 
 

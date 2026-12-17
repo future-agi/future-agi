@@ -20,6 +20,9 @@ on:
       - "scripts/test_sync_connector_catalog.py"
       - ".github/workflows/agentcc-gateway-ci.yml"
       - ".github/actions/pull-pinned-buildkit/**"
+  schedule:
+    # Weekly live DNS/HTTP liveness sweep across the served connector catalog.
+    - cron: "15 5 * * 1"
   workflow_dispatch:
 
 permissions:
@@ -122,6 +125,12 @@ jobs:
           go run ./cmd/agentcc-catalog check --sources-only
           go run ./cmd/agentcc-catalog check
           go run ./cmd/agentcc-catalog audit --strict --max-duplicates 50 --max-rest-spec-issues 0
+          go run ./cmd/agentcc-catalog audit --bundle catalog/connectors/dist/catalog.json.gz --strict --max-duplicates 50 --max-rest-spec-issues 0
+
+      - name: Scheduled live catalog liveness sweep
+        if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+        working-directory: agentcc-gateway
+        run: go run ./cmd/agentcc-catalog audit --bundle catalog/connectors/dist/catalog.json.gz --check-dns --probe-http --strict --max-duplicates 50 --max-rest-spec-issues 0
 
       - name: Check generated Go formatting
         working-directory: agentcc-gateway
@@ -143,7 +152,7 @@ jobs:
       # cancel path; widen this once that is fixed.
       - name: Run gateway tests under the race detector
         working-directory: agentcc-gateway
-        run: go test -race -count=1 ./internal/pipeline/... ./internal/plugins/... ./internal/models/... ./internal/otel/... ./internal/audit/... ./internal/auth/... ./internal/config/... ./internal/redisstate/... ./cmd/agentcc/...
+        run: go test -race -count=1 ./internal/pipeline/... ./internal/plugins/... ./internal/models/... ./internal/otel/... ./internal/audit/... ./internal/auth/... ./internal/config/... ./internal/redisstate/... ./internal/connectorcatalog/liveness/... ./cmd/agentcc/...
 
       - name: Pull pinned BuildKit image (mirror, then Docker Hub)
         uses: ./.github/actions/pull-pinned-buildkit
