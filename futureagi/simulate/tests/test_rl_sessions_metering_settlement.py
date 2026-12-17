@@ -1,12 +1,16 @@
-"""Tests for RL session interrupted metering settlement and bind log-storage check."""
+"""Tests for RL session interrupted metering settlement and sweep backstop."""
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 from uuid import uuid4
 
+import pytest
+from django.utils import timezone
+
+from simulate.models import RlSession
 from simulate.services import rl_gateway_metering, rl_sessions
 
 
@@ -152,7 +156,7 @@ def test_sweep_sessions_settles_unfinished_metered_sessions_without_pending_sand
         def __init__(self, items):
             self._items = items
 
-        def exclude(self, **_kw):
+        def exclude(self, *_args, **_kw):
             return self
 
         def order_by(self, *_args):
@@ -215,52 +219,97 @@ def test_emit_interrupted_usage_is_idempotent_when_already_settled_or_finished(
     )
     rl_sessions.emit_interrupted_usage(already_finished)
 
-    # Test evaluation session -> skipped.
-    test_eval = _make_session(test_evaluation_id=uuid4())
-    rl_sessions.emit_interrupted_usage(test_eval)
-
     assert scheduled == []
 
+    # Test evaluation sessions invoked directly (e.g. rl_test_trials _Wait/_Stop)
+    # are NOT silenced by emit_interrupted_usage itself.
+    test_eval = _make_session(test_evaluation_id=uuid4())
+    rl_sessions.emit_interrupted_usage(test_eval)
+    assert len(scheduled) == 1
+    assert scheduled[0][0][0] == test_eval.id
 
-def test_bind_session_metering_key_fails_closed_when_platform_log_storage_is_off(
+
+@pytest.mark.django_db
+def test_sweep_sessions_not_starved_by_hundred_plus_waived_platform_failures(
     monkeypatch,
 ):
-    session = _make_session(metering_gateway_key_id="")
-    platform_org = SimpleNamespace(id=uuid4())
-    base_env = {"AGENTCC_API_KEY": "shared-fallback-key"}
-    mint_calls: list = []
+    """Over 100 waived platform-failure metered sessions (FAILED state, platform
+    cancel_reason, or failure.code) must never starve a newer closed metered
+    session from being scheduled by the oldest-first sweep backstop."""
+    from accounts.models import Organization
 
-    monkeypatch.setattr(rl_gateway_metering, "platform_org", lambda: platform_org)
-    monkeypatch.setattr(
-        rl_gateway_metering,
-        "bind_session_key",
-        lambda s, env: (
-            mint_calls.append((s, env)) or {**env, "AGENTCC_API_KEY": "minted"}
-        ),
+    org = Organization.objects.create(name="RL Sweep Starvation Test Org")
+    base_time = timezone.now() - timedelta(hours=4)
+
+    waived_rows = []
+    for i in range(105):
+        ended_at = base_time + timedelta(seconds=i)
+        if i < 60:
+            state = RlSession.State.FAILED
+            cancel_reason = ""
+            failure = None
+        elif i < 80:
+            state = RlSession.State.CLOSED
+            cancel_reason = "boot_failed"
+            failure = None
+        elif i < 95:
+            state = RlSession.State.EXPIRED
+            cancel_reason = "sandbox_lost"
+            failure = None
+        else:
+            state = RlSession.State.CLOSED
+            cancel_reason = ""
+            failure = {"code": "sandbox_lost", "message": "lost"}
+        waived_rows.append(
+            RlSession(
+                organization=org,
+                state=state,
+                provider_ref="",
+                sandbox_token="tok",
+                last_seen_at=ended_at,
+                expires_at=ended_at + timedelta(minutes=10),
+                ended_at=ended_at,
+                sandbox_deleted_at=ended_at,
+                finished_at=None,
+                metering_gateway_key_id=f"gk-waived-{i:03d}",
+                metering_settled_at=None,
+                cancel_reason=cancel_reason,
+                failure=failure,
+            )
+        )
+    RlSession.no_workspace_objects.bulk_create(waived_rows)
+
+    newer_closed = RlSession.no_workspace_objects.create(
+        organization=org,
+        state=RlSession.State.CLOSED,
+        provider_ref="",
+        sandbox_token="tok",
+        last_seen_at=base_time + timedelta(hours=1),
+        expires_at=base_time + timedelta(hours=2),
+        ended_at=base_time + timedelta(hours=1),
+        sandbox_deleted_at=base_time + timedelta(hours=1),
+        finished_at=None,
+        metering_gateway_key_id="gk-billable-newer",
+        metering_settled_at=None,
+        cancel_reason="",
+        failure=None,
     )
 
-    # Mode 'off' -> fails closed without minting a metering key.
-    with patch(
-        "agentcc.services.log_ingestion._gateway_log_storage_mode", return_value="off"
-    ):
-        result = rl_sessions._bind_session_metering_key(session, base_env)
-    assert result == base_env
-    assert mint_calls == []
+    scheduled: list = []
+    monkeypatch.setattr(rl_sessions, "_end_lapsed", lambda _now: (0, 0))
+    monkeypatch.setattr(rl_sessions, "cancel_sessions", lambda *_a, **_kw: 0)
+    monkeypatch.setattr(
+        rl_gateway_metering,
+        "revoke_ended_session_keys",
+        lambda _states: (0, 0),
+    )
+    monkeypatch.setattr(rl_sessions.transaction, "on_commit", lambda fn: fn())
+    monkeypatch.setattr(
+        rl_gateway_metering,
+        "schedule_or_charge_now",
+        lambda sid, hint, **kw: scheduled.append((sid, hint, kw)),
+    )
 
-    # Lookup error -> fails closed without minting a metering key.
-    with patch(
-        "agentcc.services.log_ingestion._gateway_log_storage_mode",
-        side_effect=RuntimeError("db lookup failed"),
-    ):
-        result_err = rl_sessions._bind_session_metering_key(session, base_env)
-    assert result_err == base_env
-    assert mint_calls == []
+    rl_sessions.sweep_sessions()
 
-    # Mode 'raw_050' -> enabled, proceeds to bind_session_key.
-    with patch(
-        "agentcc.services.log_ingestion._gateway_log_storage_mode",
-        return_value="raw_050",
-    ):
-        result_ok = rl_sessions._bind_session_metering_key(session, base_env)
-    assert result_ok["AGENTCC_API_KEY"] == "minted"
-    assert len(mint_calls) == 1
+    assert [sid for sid, _, _ in scheduled] == [newer_closed.id]

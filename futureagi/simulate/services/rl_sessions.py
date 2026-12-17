@@ -2300,12 +2300,14 @@ def sweep_sessions() -> dict[str, int]:
             )
     unsettled_metered = list(
         RlSession.no_workspace_objects.filter(
-            state__in=_TERMINAL,
+            state__in=(RlSession.State.CLOSED, RlSession.State.EXPIRED),
             finished_at__isnull=True,
             metering_settled_at__isnull=True,
             test_evaluation_id__isnull=True,
         )
         .exclude(metering_gateway_key_id="")
+        .exclude(cancel_reason__in=_SERVER_PLATFORM_CANCEL_REASONS)
+        .exclude(Q(failure__code__isnull=False) & ~Q(failure__code=""))
         .exclude(id__in=pending)
         .order_by("ended_at")[:_SWEEP_BATCH]
     )
@@ -2614,7 +2616,7 @@ def _boot(
         )
         secrets = rl_built.serve_secrets(built_lock) if built_lock is not None else {}
         token = session.bearer()
-        simulator_env = _bind_session_metering_key(
+        simulator_env = rl_gateway_metering.bind_session_key(
             session, _platform_simulator_material()
         )
         if getattr(session, "metering_gateway_key_id", ""):
@@ -4374,46 +4376,6 @@ def mark_customer_turn(session: RlSession) -> None:
     ).update(grading={"customer_spoke": True})
 
 
-def _platform_org_gateway_log_storage_enabled(org: Any) -> bool:
-    """Return True when the platform org persists gateway logs (mode != 'off').
-
-    Fails closed (False) when log storage is disabled or cannot be resolved,
-    matching ``agentcc.services.log_ingestion._gateway_log_storage_mode``.
-    """
-    if org is None:
-        return False
-    try:
-        from agentcc.services.log_ingestion import _gateway_log_storage_mode
-
-        mode = _gateway_log_storage_mode(org)
-    except Exception:  # noqa: BLE001 - fail closed when log storage mode cannot be verified
-        logger.warning(
-            "rl_metering_platform_log_storage_check_failed",
-            organization_id=str(getattr(org, "id", "")),
-        )
-        return False
-    return str(mode or "off").strip().lower() != "off"
-
-
-def _bind_session_metering_key(
-    session: RlSession, simulator_env: dict[str, str]
-) -> dict[str, str]:
-    """Mint and bind a per-session metering key only when the platform org has
-    gateway log storage enabled; fails closed to fallback material otherwise."""
-    try:
-        org = rl_gateway_metering.platform_org()
-    except Exception:  # noqa: BLE001 - delegate org lookup failure handling to bind_session_key
-        return rl_gateway_metering.bind_session_key(session, simulator_env)
-    if org is not None and not _platform_org_gateway_log_storage_enabled(org):
-        logger.warning(
-            "rl_metering_platform_log_storage_disabled",
-            session_id=str(session.id),
-            organization_id=str(org.id),
-        )
-        return simulator_env
-    return rl_gateway_metering.bind_session_key(session, simulator_env)
-
-
 def _is_metering_already_settled(session: Any) -> bool:
     if getattr(session, "metering_settled_at", None) is not None:
         return True
@@ -4437,8 +4399,6 @@ def emit_interrupted_usage(session: RlSession) -> None:
     even when the episode is closed, deleted, or swept unfinished.
     """
     if session.finished_at is not None:
-        return
-    if getattr(session, "test_evaluation_id", None) is not None:
         return
     if _is_metering_already_settled(session):
         return
