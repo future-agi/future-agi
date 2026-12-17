@@ -230,6 +230,23 @@ COPY: Mapping[str, str] = {
         "Add the required host to allowed egress domains (or configure it via "
         "a *_BASE_URL credential) and retry."
     ),
+    "cua_endpoint_unreachable": (
+        "We couldn't get a reply from your CUA endpoint. Check that it's "
+        "running and reachable over public HTTPS, then try again."
+    ),
+    "cua_endpoint_auth_failed": (
+        "Your CUA endpoint rejected the request (HTTP 401/403). Check the "
+        "CUA_ENDPOINT_TOKEN you provided, then try again."
+    ),
+    "cua_endpoint_timeout": "Your CUA endpoint didn't reply within 60 seconds.",
+    "cua_endpoint_protocol_error": (
+        "Your CUA endpoint's reply didn't follow the alk.cua-turn.v1 protocol."
+    ),
+    "surface_mismatch": (
+        "Your agent needs a different surface than this build provides. "
+        "Rebuild it with the Browser or Desktop surface that matches how your "
+        "agent works."
+    ),
     "internal_error": "",
 }
 
@@ -258,6 +275,16 @@ ATTRIBUTION_TITLES: Mapping[Attribution, str] = {
     Attribution.OUTSIDE_SCOPE: "This agent isn't supported yet",
     Attribution.USER_ACTIONABLE: "Your repo needs a change",
     Attribution.PLATFORM_INTERNAL: "Something went wrong on our side",
+}
+
+# Per-code title overrides applied in the USER_ACTIONABLE branch only so remote
+# endpoints and surface mismatches never render "Your repo needs a change".
+_CODE_TITLES: Mapping[str, str] = {
+    "cua_endpoint_unreachable": "Your CUA endpoint needs a change",
+    "cua_endpoint_auth_failed": "Your CUA endpoint needs a change",
+    "cua_endpoint_timeout": "Your CUA endpoint needs a change",
+    "cua_endpoint_protocol_error": "Your CUA endpoint needs a change",
+    "surface_mismatch": "Choose a different surface",
 }
 
 # Truly platform-observed infrastructure failure codes / causes (Precedence 1 -> PI, platform).
@@ -414,6 +441,30 @@ _GUEST_V1_CAUSE_MAP: Mapping[str, tuple[Attribution, str]] = {
     "tool_not_bound": (Attribution.USER_ACTIONABLE, "tool_not_bound"),
     "design_waiting": (Attribution.USER_ACTIONABLE, "design_waiting"),
     "design_unfinished": (Attribution.USER_ACTIONABLE, "design_unfinished"),
+    "cua_endpoint_unreachable": (
+        Attribution.USER_ACTIONABLE,
+        "cua_endpoint_unreachable",
+    ),
+    "cua_endpoint_auth_failed": (
+        Attribution.USER_ACTIONABLE,
+        "cua_endpoint_auth_failed",
+    ),
+    "cua_endpoint_timeout": (
+        Attribution.USER_ACTIONABLE,
+        "cua_endpoint_timeout",
+    ),
+    "cua_endpoint_protocol_error": (
+        Attribution.USER_ACTIONABLE,
+        "cua_endpoint_protocol_error",
+    ),
+    "desktop_environment_required": (
+        Attribution.USER_ACTIONABLE,
+        "surface_mismatch",
+    ),
+    "browser_environment_required": (
+        Attribution.USER_ACTIONABLE,
+        "surface_mismatch",
+    ),
     "dependency_not_ready_in_time": (Attribution.PLATFORM_INTERNAL, "internal_error"),
 }
 
@@ -968,18 +1019,32 @@ def agent_domain_failure(failure: Mapping[str, Any] | None) -> bool:
     return str(harness_failure.get("domain") or "").strip() == "agent"
 
 
+# Environment-domain codes that only ever attribute to USER_ACTIONABLE (always
+# charged), so trusting them from details.harness_failure is D3-safe.
+_SURFACE_MISMATCH_ENV_CODES: frozenset[str] = frozenset(
+    {
+        "desktop_environment_required",
+        "browser_environment_required",
+    }
+)
+
+
 def enrich_guest_from_failure_dict(
     guest: GuestFailureRecord | None,
     failure: Mapping[str, Any] | None,
 ) -> GuestFailureRecord | None:
     """Fill in a mapped guest cause/reason from ``details.harness_failure.code``
-    when ``guest`` has no already-mapped reason or v1 cause, unless the record
-    explicitly attributes the failure to a non-agent domain (e.g. ``harness``)."""
+    when ``guest`` has no already-mapped reason or v1 cause. Trusts
+    ``domain == "agent"`` and, for surface-mismatch codes only,
+    ``domain == "environment"`` (never ``domain == "harness"``)."""
     harness_failure = _harness_failure_dict(failure)
-    if str(harness_failure.get("domain") or "").strip() != "agent":
-        return guest
+    hf_domain = str(harness_failure.get("domain") or "").strip()
     hf_code = str(harness_failure.get("code") or "").strip() or None
     if not hf_code:
+        return guest
+    if hf_domain != "agent" and not (
+        hf_domain == "environment" and hf_code in _SURFACE_MISMATCH_ENV_CODES
+    ):
         return guest
     if guest is not None and (
         (
@@ -1334,6 +1399,7 @@ def _format_public_failure(
             actions = ["continue"]
             retryable_flag = False
         else:
+            title = _CODE_TITLES.get(code, title)
             if has_open_question:
                 actions = ["answer"]
             elif can_retry:
@@ -1427,6 +1493,7 @@ def _verdict_from_failure_dict(
         guest = GuestFailureRecord(cause=raw_cause or "unknown", reason_code=raw_code)
     elif (
         raw_code in COPY
+        and raw_code in _PREFLIGHT_REASON_MAP
         and raw_code != "internal_error"
         and not (is_harness_owned and raw_code in _GUEST_V1_CAUSE_MAP)
     ):
