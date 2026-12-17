@@ -1,6 +1,7 @@
 """OAuth token utilities using Fernet encryption."""
 
 import base64
+import binascii
 import hashlib
 import hmac
 import json
@@ -209,8 +210,27 @@ def session_hash_matches(user, token_session_hash: object) -> bool:
     return bool(current) and hmac.compare_digest(current, token_session_hash)
 
 
+def is_canonical_oauth_token(token: object) -> bool:
+    """Whether ``token`` is canonical ASCII URL-safe base64.
+
+    Fernet uses ``base64.urlsafe_b64decode``, whose underlying decoder ignores
+    non-base64 bytes (for example spaces or Unicode). Reject non-canonical
+    spellings up front so cache keys and revocation digests cannot diverge.
+    """
+    if not isinstance(token, str) or not token:
+        return False
+    try:
+        encoded = token.encode("ascii")
+        decoded = base64.b64decode(encoded, altchars=b"-_", validate=True)
+    except (UnicodeEncodeError, binascii.Error):
+        return False
+    return base64.urlsafe_b64encode(decoded) == encoded
+
+
 def decrypt_oauth_token(token):
     """Decrypt and validate an OAuth token. Returns payload dict or None."""
+    if not is_canonical_oauth_token(token):
+        return None
     try:
         f = _get_fernet()
         decrypted = f.decrypt(token.encode())

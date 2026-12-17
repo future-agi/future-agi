@@ -1149,3 +1149,25 @@ class AgentccProviderCredentialUpdateSerializer(serializers.Serializer):
                         "with a valid explicit base URL. Add an API key before changing it."
                     )
         return attrs
+
+
+PROVIDER_CONNECTION_TEST_OUTCOMES = (
+    "connected",
+    "refused",
+    "timeout",
+    "error",
+    "not_tested",
+)
+
+
+class ProviderConnectionTestResultSerializer(serializers.Serializer):
+    """What a saved credential's connection test found; never a key or model."""
+
+    outcome = serializers.ChoiceField(choices=PROVIDER_CONNECTION_TEST_OUTCOMES)
+    message = serializers.CharField(allow_blank=True)
+    code = serializers.CharField(allow_null=True)
+
+
+class ProviderConnectionTestResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = ProviderConnectionTestResultSerializer()

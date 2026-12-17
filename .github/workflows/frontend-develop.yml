@@ -295,6 +295,9 @@ jobs:
       - name: Test the Vitest shard check
         run: node scripts/ci-vitest-shards.mjs self-test
 
+      - name: Check frontend import integrity
+        run: node scripts/check-frontend-imports.mjs
+
       - name: Test contract code generation
         run: yarn test:contracts-codegen
 
@@ -472,6 +475,9 @@ jobs:
         run: yarn build
         env:
           NODE_OPTIONS: --max-old-space-size=8192
+
+      - name: Check production bundle excludes test fixtures
+        run: node scripts/check-frontend-imports.mjs --dist dist
 
       - name: Record producing attempt
         id: identity

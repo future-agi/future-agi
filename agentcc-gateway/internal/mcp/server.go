@@ -32,6 +32,13 @@ type KeyAuthenticator interface {
 	AuthenticateKey(rawKey string) (grant KeyGrant, valid bool)
 }
 
+// KeyAuthenticatorContext is an optional KeyAuthenticator extension. err wraps
+// auth.ErrAuthStoreUnavailable when the key's state could not be read; the
+// caller then answers 503 with Retry-After, not 401.
+type KeyAuthenticatorContext interface {
+	AuthenticateKeyContext(ctx context.Context, rawKey string) (grant KeyGrant, valid bool, err error)
+}
+
 // KeyGrant is what per-key auth knows about a valid key: who it is, which owns
 // the sessions it opens, and which tools it may use.
 type KeyGrant struct {

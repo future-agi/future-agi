@@ -142,7 +142,12 @@ def check_connector_tool_attempt(
     ``caller`` access is no longer valid right now, else ``None``."""
     from ee.falcon_ai.models import MCPConnector
 
-    qs = MCPConnector.objects.select_related("organization")
+    manager = (
+        MCPConnector.no_workspace_objects
+        if workspace is not None
+        else MCPConnector.objects
+    )
+    qs = manager.select_related("organization")
     if organization_id is not None:
         qs = qs.filter(organization_id=organization_id)
     if workspace is not None:

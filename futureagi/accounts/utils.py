@@ -5,8 +5,10 @@ import secrets
 import string
 import threading
 import urllib.parse
+import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import timedelta
 
 import requests
 import structlog
@@ -16,6 +18,8 @@ from django.core.exceptions import ValidationError
 from django.db import close_old_connections, transaction
 from django.db.models import Q
 from django.db.models.functions import Lower
+from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 from django.utils.encoding import force_bytes
 from django.utils.http import urlsafe_base64_encode
 from rest_framework.exceptions import ValidationError as DRFValidationError
@@ -56,7 +60,7 @@ from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tfc.ee_loader import is_cloud_env
 from tfc.settings.settings import ssl
-from tfc.utils.email import email_helper
+from tfc.utils.email import email_delivery_configured, email_helper
 from tfc.utils.email_fields import InternationalizedEmailValidator
 from tfc.utils.parse_errors import parse_serialized_errors
 from tracer.services.derived_metrics.pg_response_hooks import (
@@ -441,12 +445,11 @@ def first_signup(data, mode=None, telemetry_source="web", *, seed_demo_data=True
     # Defensive stripping of deprecated account-update parameters
     data.pop("old_email", None)
     data.pop("update_true", None)
-    user_provided_password = data.get("password") or ""
-    if user_provided_password:
-        generated_password = None
-    else:
-        generated_password = generate_password()
-        data["password"] = generated_password
+    # No password supplied: the account is created with an unusable password
+    # (UserSignupSerializer.create) and the welcome email carries a link to
+    # set one. A password is never generated here to be sent anywhere.
+    if not data.get("password"):
+        data.pop("password", None)
     data.pop("allow_email", False)  # Remove but don't store
     data["company_name"] = default_organization_name(data["email"])
 
@@ -538,9 +541,7 @@ def first_signup(data, mode=None, telemetry_source="web", *, seed_demo_data=True
 
             DemoSeedRequest.objects.create(user=user, organization=organization)
             transaction.on_commit(
-                lambda user_id=user.id, password=generated_password: (
-                    process_post_registration(user_id, password)
-                ),
+                lambda user_id=user.id: process_post_registration(user_id),
                 robust=True,
             )
 
@@ -961,17 +962,73 @@ def send_invite_email(
     return InviteEmail(existing, link, deliver)
 
 
-def send_signup_email(generated_password, user_email, user_name):
+def issue_password_reset_token(user):
+    """Mint the one-use token behind a password reset link for ``user``.
+
+    Returns ``(token_row, uidb64, token)``; pass the last two to
+    build_password_reset_link. The reset request and the welcome email both
+    mint through here, so a welcome link is a reset link: the same purpose,
+    the same lifetime and the same confirm endpoint.
+    """
+    from django.utils import timezone
+
+    from accounts.authentication import generate_encrypted_message
+    from accounts.models.auth_token import (
+        PASSWORD_RESET_ORIGIN,
+        PASSWORD_RESET_PURPOSE,
+        AuthToken,
+        AuthTokenType,
+    )
+
+    token_row = AuthToken.objects.create(
+        user=user,
+        auth_type=AuthTokenType.ACCESS.value,
+        is_active=True,
+        last_used_at=timezone.now(),
+        auth_origin=PASSWORD_RESET_ORIGIN,
+    )
+    token = generate_encrypted_message(
+        {
+            "user_id": str(user.id),
+            "id": str(token_row.id),
+            "purpose": PASSWORD_RESET_PURPOSE,
+        }
+    )
+    uidb64 = urlsafe_base64_encode(force_bytes(user.id))
+    return token_row, str(uidb64), token
+
+
+def send_signup_email(user):
+    """Welcome a new account that has no password yet, with a link to set one.
+
+    The link is a password reset link (issue_password_reset_token), so it
+    expires like one; the email says a fresh link comes from "Forgot
+    password". Where mail is not delivered (console or dummy backend) no link
+    is minted, so none is printed to a log.
+    """
+    from accounts.models.auth_token import AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES
+
+    if not email_delivery_configured():
+        logger.info("signup_email_skipped_no_delivery", user_id=str(user.id))
+        return
+
+    token_row, uidb64, token = issue_password_reset_token(user)
+    # The link is never logged; the row id ties this email to the confirmation.
+    logger.info(
+        "signup_set_password_link_issued",
+        user_id=str(user.id),
+        reset_token_id=str(token_row.id),
+    )
     email_helper(
         "Welcome to Future AGI - Your Account is Ready!",
         "user_onboard.html",
         {
-            "first_name": user_name.split(" ")[0],
-            "generated_password": generated_password,
-            # "token": token,
+            "first_name": (user.name or "").split(" ")[0],
+            "set_password_link": build_password_reset_link(uidb64, token),
+            "link_valid_days": AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES // (24 * 60),
             "app_url": settings.APP_URL,
         },
-        [user_email],
+        [user.email],
     )
 
 
@@ -1008,7 +1065,7 @@ def send_slack_notification(user, updated=False, err=None):
             "signup_slack_notification_skipped",
             reason="SLACK_WEBHOOK_CHANNEL not set",
         )
-        return
+        return False
     try:
         org = get_user_organization(user)
         org_name = (org.display_name or org.name) if org else "Unknown"
@@ -1020,8 +1077,10 @@ def send_slack_notification(user, updated=False, err=None):
         webhook = WebhookClient(settings.SLACK_WEBHOOK_CHANNEL, timeout=10)
         webhook.send(text=data)
         logger.info("Slack notification sent successfully")
+        return True
     except Exception as e:
         logger.error(f"Failed to send Slack notification: {str(e)}")
+        return False
 
 
 def send_hubspot_notification(user):
@@ -1179,7 +1238,13 @@ def _send_hubspot_login_update(email, lead_type):
         response.raise_for_status()
         logger.info("hubspot_login_recorded")
     except requests.exceptions.RequestException as e:
-        logger.error("hubspot_login_update_failed", error=str(e))
+        err_response = e.response
+        status_code = err_response.status_code if err_response is not None else None
+        logger.error(
+            "hubspot_login_update_failed",
+            error_type=type(e).__name__,
+            status_code=status_code,
+        )
 
 
 def record_hubspot_login(user):
@@ -1239,12 +1304,21 @@ def _dispatch_demo_seeding(organization_id):
         )
 
 
-def _run_post_registration(user_id, generated_password, organization_id=None):
+def _run_post_registration(
+    user_id,
+    organization_id=None,
+    send_set_password_link=False,
+):
     """Process post-registration steps in a separate thread"""
     user = User.objects.get(id=user_id)
     if user:
-        if generated_password:
-            send_signup_email(generated_password, user.email, user.name)
+        # Only an account created without a password is sent the welcome
+        # email; it carries the link that sets the first password. A job from
+        # the previous release asks for the link explicitly, because that
+        # release had already given the account a password (see
+        # run_post_registration_activity). Remove that flag next release.
+        if send_set_password_link or not user.has_usable_password():
+            send_signup_email(user)
 
         # Each of these returns without a network call unless its key is set
         # (HUBSPOT_API_TOKEN, SLACK_WEBHOOK_CHANNEL), so a self-hosted install
@@ -1301,9 +1375,255 @@ def existing_member_access_will_change(
     return False
 
 
+INVITE_SIGNUP_REPORTING_KEY = "invite_signup_reporting"
+LEGACY_INVITE_SIGNUP_REPORTED_KEY = "invite_signup_reported"
+_INVITE_REPORT_DESTINATIONS = ("hubspot", "slack", "mixpanel")
+_INVITE_REPORT_CLAIM_LEASE = timedelta(minutes=15)
+
+
+class ReportingDeliveryError(RuntimeError):
+    """A known destination failure that should make Temporal retry the task."""
+
+
+def _new_invite_reporting_state():
+    return {
+        "status": "pending",
+        "destinations": dict.fromkeys(_INVITE_REPORT_DESTINATIONS, "pending"),
+    }
+
+
+def _invite_reporting_state(config):
+    state = config.get(INVITE_SIGNUP_REPORTING_KEY)
+    if isinstance(state, dict):
+        state = dict(state)
+        destinations = dict(state.get("destinations") or {})
+        for name in _INVITE_REPORT_DESTINATIONS:
+            destinations.setdefault(name, "pending")
+        state["destinations"] = destinations
+        state.setdefault("status", "pending")
+        return state
+    if config.get(LEGACY_INVITE_SIGNUP_REPORTED_KEY) is True:
+        return {
+            "status": "complete",
+            "destinations": dict.fromkeys(_INVITE_REPORT_DESTINATIONS, "sent"),
+        }
+    return _new_invite_reporting_state()
+
+
+def _claim_invite_reporting_destination(user_id, destination):
+    """Atomically claim one destination with a recoverable lease.
+
+    A Temporal retry can happen after an external provider accepted a request
+    but before our database write. A live claim is not replayed; a stale claim
+    past the bounded provider lease is reclaimed so a dead worker cannot strand
+    the report forever. Known provider failures release the claim immediately.
+    """
+    with transaction.atomic():
+        user = User.objects.select_for_update().get(id=user_id)
+        config = dict(user.config) if isinstance(user.config, dict) else {}
+        state = _invite_reporting_state(config)
+        current = state["destinations"].get(destination, "pending")
+        if isinstance(current, dict):
+            current_status = current.get("status")
+            claimed_at = parse_datetime(current.get("claimed_at", ""))
+            if (
+                current_status == "claimed"
+                and claimed_at
+                and timezone.now() - claimed_at < _INVITE_REPORT_CLAIM_LEASE
+            ):
+                return None, None, True
+            current = "pending"
+        if current in {"sent", "skipped"}:
+            return None, None, False
+        claim_token = uuid.uuid4().hex
+        state["destinations"][destination] = {
+            "status": "claimed",
+            "claimed_at": timezone.now().isoformat(),
+            "claim_token": claim_token,
+        }
+        state["status"] = "in_progress"
+        config[INVITE_SIGNUP_REPORTING_KEY] = state
+        user.config = config
+        user.save(update_fields=["config"])
+        return user, claim_token, False
+
+
+def _finish_invite_reporting_destination(user_id, destination, claim_token, result):
+    with transaction.atomic():
+        user = User.objects.select_for_update().get(id=user_id)
+        config = dict(user.config) if isinstance(user.config, dict) else {}
+        state = _invite_reporting_state(config)
+        current = state["destinations"].get(destination)
+        if not isinstance(current, dict) or current.get("claim_token") != claim_token:
+            return False
+        state["destinations"][destination] = result
+        if all(
+            state["destinations"].get(name) in {"sent", "skipped"}
+            for name in _INVITE_REPORT_DESTINATIONS
+        ):
+            state["status"] = "complete"
+            config[LEGACY_INVITE_SIGNUP_REPORTED_KEY] = True
+        else:
+            state["status"] = "pending"
+        config[INVITE_SIGNUP_REPORTING_KEY] = state
+        user.config = config
+        user.save(update_fields=["config"])
+        return True
+
+
+def _release_invite_reporting_destination(user_id, destination, claim_token):
+    with transaction.atomic():
+        user = User.objects.select_for_update().get(id=user_id)
+        config = dict(user.config) if isinstance(user.config, dict) else {}
+        state = _invite_reporting_state(config)
+        current = state["destinations"].get(destination)
+        if not isinstance(current, dict) or current.get("claim_token") != claim_token:
+            return False
+        state["destinations"][destination] = "pending"
+        state["status"] = "pending"
+        config[INVITE_SIGNUP_REPORTING_KEY] = state
+        user.config = config
+        user.save(update_fields=["config"])
+        return True
+
+
+def mark_invite_acceptance_reporting_pending(user):
+    """Persist the outbox marker in the same transaction as acceptance."""
+    config = dict(user.config) if isinstance(user.config, dict) else {}
+    state = _invite_reporting_state(config)
+    if state.get("status") == "complete":
+        return
+    config[INVITE_SIGNUP_REPORTING_KEY] = state
+    user.config = config
+    user.save(update_fields=["config"])
+
+
+def schedule_invite_acceptance_reporting(user):
+    """Persist a pending report, then queue it with a stable per-user id.
+
+    If Temporal is unavailable the pending state remains durable and can be
+    retried by a later authenticated login; acceptance itself stays committed.
+    """
+    with transaction.atomic():
+        queued_user = User.objects.select_for_update().get(id=user.id)
+        config = (
+            dict(queued_user.config) if isinstance(queued_user.config, dict) else {}
+        )
+        if _invite_reporting_state(config).get("status") == "complete":
+            return None
+        mark_invite_acceptance_reporting_pending(queued_user)
+
+    from temporalio.common import WorkflowIDConflictPolicy
+
+    import tfc.temporal.background_tasks.activities  # noqa: F401
+    from tfc.temporal.drop_in import start_activity
+
+    return start_activity(
+        "run_invite_acceptance_reporting_activity",
+        args=(str(user.id),),
+        queue="default",
+        task_id=f"invite-signup-report-{user.id}",
+        id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
+    )
+
+
+def retry_pending_invite_acceptance_reporting(user):
+    config = user.config if isinstance(user.config, dict) else {}
+    raw_state = config.get(INVITE_SIGNUP_REPORTING_KEY)
+    if not isinstance(raw_state, dict):
+        return
+    if raw_state.get("status") not in {"pending", "in_progress"}:
+        return
+    try:
+        schedule_invite_acceptance_reporting(user)
+    except Exception:
+        logger.exception(
+            "invite_signup_reporting_retry_schedule_failed", user_id=str(user.id)
+        )
+
+
+def report_invite_acceptance(user_id):
+    """Deliver each signup destination once, retrying only known failures.
+
+    The row lock makes claims mutually exclusive. A provider exception releases
+    only that destination; prior successful destinations stay complete. An
+    interrupted claimed call is intentionally not replayed blindly because
+    Slack and Mixpanel do not provide a shared idempotency-key API.
+    """
+    from analytics.utils import (
+        MixpanelEvents,
+        get_mixpanel_properties,
+        track_mixpanel_event,
+    )
+
+    user = User.objects.select_related("organization").get(id=user_id)
+    config = user.config if isinstance(user.config, dict) else {}
+    state = _invite_reporting_state(config)
+    if state.get("status") == "complete":
+        logger.info("invite_signup_report_already_sent", user_id=str(user_id))
+        return
+
+    saw_active_claim = False
+    hubspot_updated = False
+    for destination in _INVITE_REPORT_DESTINATIONS:
+        claimed_user, claim_token, active_claim = _claim_invite_reporting_destination(
+            user_id, destination
+        )
+        if active_claim:
+            saw_active_claim = True
+            continue
+        if claimed_user is None:
+            continue
+        try:
+            if destination == "hubspot":
+                if os.getenv("ENV_TYPE") == "local" or not hubspot_is_configured():
+                    result = "skipped"
+                else:
+                    updated, err = send_hubspot_notification(claimed_user)
+                    if not updated:
+                        raise ReportingDeliveryError(err or "HubSpot delivery failed")
+                    hubspot_updated = True
+                    result = "sent"
+            elif destination == "slack":
+                if (
+                    os.getenv("ENV_TYPE") == "local"
+                    or not slack_signup_webhook_is_configured()
+                ):
+                    result = "skipped"
+                elif not send_slack_notification(
+                    claimed_user, updated=hubspot_updated, err=None
+                ):
+                    raise ReportingDeliveryError("Slack delivery failed")
+                else:
+                    result = "sent"
+            else:
+                properties = get_mixpanel_properties(user=claimed_user, mode="invite")
+                properties["signup_origin"] = "invite_acceptance"
+                if track_mixpanel_event(
+                    MixpanelEvents.SIGNUP.value,
+                    properties,
+                    raise_on_error=True,
+                ):
+                    result = "sent"
+                else:
+                    result = "skipped"
+        except Exception:
+            _release_invite_reporting_destination(user_id, destination, claim_token)
+            raise
+        _finish_invite_reporting_destination(user_id, destination, claim_token, result)
+
+    if saw_active_claim:
+        raise ReportingDeliveryError("Invite reporting destination is already running")
+
+
 # TODO: use async views to replace this code. its wrong
-def process_post_registration(user_id, generated_password, organization_id=None):
-    """Best-effort fast path; the persisted seed request is recovered on a schedule."""
+def process_post_registration(user_id, organization_id=None):
+    """Best-effort fast path; the persisted seed request is recovered on a schedule.
+
+    Only ids go into the activity's arguments: they are stored in workflow
+    history, so nothing that signs anyone in may travel there. For one release
+    the second positional argument is a ``None`` placeholder (see below).
+    """
     from temporalio.common import WorkflowIDConflictPolicy
 
     # Import the activity to register it
@@ -1319,9 +1639,13 @@ def process_post_registration(user_id, generated_password, organization_id=None)
         DemoSeedRequest.objects.get_or_create(
             organization_id=organization_id, defaults={"user_id": user_id}
         )
+    # For one release the second argument is a None placeholder. A worker
+    # still on the previous release takes (user_id, generated_password) and
+    # would fail on one argument; with None it runs and skips its email. New
+    # workers ignore None. Drop it, with _legacy_arg, next release.
     start_activity(
         "run_post_registration_activity",
-        args=(user_id, generated_password),
+        args=(user_id, None),
         kwargs={"organization_id": str(organization_id)} if organization_id else {},
         queue="default",
         task_id=f"post-registration-{organization_id or user_id}",

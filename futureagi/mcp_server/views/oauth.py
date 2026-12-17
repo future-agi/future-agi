@@ -631,7 +631,7 @@ class MCPOAuthTokenView(APIView):
                 error_description="Code expired",
             )
 
-        if redirect_uri and auth_code.redirect_uri != redirect_uri:
+        if not redirect_uri or auth_code.redirect_uri != redirect_uri:
             return self._invalid_token_response(
                 request,
                 error="invalid_grant",

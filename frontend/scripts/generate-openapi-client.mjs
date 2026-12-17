@@ -345,6 +345,8 @@ const NULLABLE_FIELDS_ONLY = {
   EvalBindingSummary: ["name", "avg_score"],
   // A template reports no total when none of its bindings has anything graded.
   EvalTemplateSummary: ["total_pass_rate", "total_avg", "total_choices_avg"],
+  // A run with no optimiser analysis yet returns { response: null, status: "completed" }.
+  OptimiserAnalysisResultPayload: ["response"],
 };
 const NULLABLE_REFS = {
   // A checking or paused adaptation has no final proof, failure, or composition yet.
@@ -398,6 +400,15 @@ const NULLABLE_REFS = {
   // RL access attempts: a "train my model" episode has no trainer session, and an
   // attempt still running has no reward, end or grading yet.
   RlAccessSession: [],
+  RlAccessResponse: ["lock", "trainer_key"],
+  RlAccessLock: [],
+  RlAccessTrainerKey: [],
+  RlUiWorkspaceRunRow: ["active_lock", "run"],
+  RlUiRunRow: ["lock", "held_out"],
+  RlUiRunDetail: ["lock"],
+  RlUiSupport: ["lock"],
+  RlUiCompareTraining: [],
+  RlUiCompareHeadline: [],
 };
 
 function hasNullableFields(name) {

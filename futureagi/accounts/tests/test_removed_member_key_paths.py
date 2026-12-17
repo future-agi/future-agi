@@ -208,7 +208,7 @@ def test_removed_member_key_refused_for_every_workspace_role_mapping(
     client.force_authenticate(user=owner)
 
     with patch("redis.Redis.from_url") as factory:
-        publisher = factory.return_value.__enter__.return_value.publish
+        conn = factory.return_value.__enter__.return_value
         with django_capture_on_commit_callbacks(execute=True):
             resp = client.delete(
                 MEMBER_REMOVE_URL,
@@ -216,8 +216,17 @@ def test_removed_member_key_refused_for_every_workspace_role_mapping(
                 format="json",
             )
             assert resp.status_code == 200, resp.data
-        assert {c.args for c in publisher.call_args_list} >= {
-            ("fi:auth:revoke", _digest(key_a))
+        published = {
+            tuple(c.args)
+            for c in (
+                list(conn.publish.call_args_list)
+                + list(conn.pipeline.return_value.publish.call_args_list)
+            )
+        }
+        api_key_token = f"apikey:{hashlib.sha256(key_a.api_key.encode()).hexdigest()}"
+        assert published >= {
+            ("fi:auth:revoke", api_key_token),
+            ("fi:auth:revoke", _digest(key_a)),
         }
 
     with pytest.raises(PermissionDenied):

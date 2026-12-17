@@ -1313,3 +1313,34 @@ class TestKeysNeedTheRequestOrganization:
         revoke.assert_not_called()
         key.refresh_from_db()
         assert key.deleted is False
+
+
+@pytest.mark.django_db
+def test_get_secret_keys_clamps_oversized_page_size(auth_client, user, organization):
+    """An oversized page_size on get_secret_keys is clamped to API_MAX_PAGE_SIZE."""
+    from accounts.models.user import OrgApiKey
+    from common.utils.page_limits import API_MAX_PAGE_SIZE
+
+    total_seeded = API_MAX_PAGE_SIZE + 5
+    OrgApiKey.objects.bulk_create(
+        [
+            OrgApiKey(
+                name=f"cap-key-{i:03d}",
+                api_key=f"api-cap-{i:03d}-{uuid.uuid4().hex[:8]}",
+                secret_key=f"secret-cap-{i:03d}-{uuid.uuid4().hex[:8]}",
+                organization=organization,
+                type="user",
+                user=user,
+            )
+            for i in range(total_seeded)
+        ]
+    )
+
+    response = auth_client.get(f"{SECRET_KEYS_URL}?page_size=5000")
+
+    assert response.status_code == status.HTTP_200_OK
+    metadata = _metadata(response)
+    assert metadata["page_size"] == API_MAX_PAGE_SIZE
+    assert metadata["total_rows"] == total_seeded
+    assert metadata["total_pages"] == 2
+    assert len(_rows(response)) == API_MAX_PAGE_SIZE

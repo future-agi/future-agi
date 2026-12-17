@@ -241,6 +241,11 @@ def _check_body_headers(response: httpx.Response, limit: int) -> None:
         raise ResponseTooLarge()
 
 
+def check_body_headers(response: httpx.Response, limit: int | None = None) -> None:
+    """Refuse encoded replies or declared lengths past ``limit``."""
+    _check_body_headers(response, MAX_RESPONSE_BYTES if limit is None else limit)
+
+
 def read_body(response: httpx.Response) -> bytes:
     """The body of a response opened with ``client(...).stream(...)``.
 
