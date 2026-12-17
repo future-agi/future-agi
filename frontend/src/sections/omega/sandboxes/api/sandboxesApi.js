@@ -695,6 +695,13 @@ const TEMPLATE_META = {
     contents: ["NVIDIA A10G (24 GiB VRAM) + CUDA 12.4", "PyTorch, Transformers & vLLM", "Python 3.12 + nvidia-smi"],
     sizeHint: "xl",
   },
+  "omega/coding-agent:latest": {
+    id: "coding-agent",
+    name: "Coding Agent",
+    summary: "Autonomous coding agent environment with Node 22, Python 3.12, git & ripgrep",
+    contents: ["Node.js 22 LTS & Python 3.12 + uv/pytest", "Git, ripgrep, fd & tmux", "Ready for headless coding-agent workflows"],
+    sizeHint: "medium",
+  },
 };
 
 function normalizeSandboxRecord(sb, prototypeBuild = isPrototypeBuild()) {
@@ -900,8 +907,14 @@ function attachAuthProxyMeta(body) {
 
   return {
     /** -> { sandboxes, caps, provider, facts } */
-    list: ({ signal } = {}) =>
-      read("list", sandboxRoutes.list(), signal).then((payload) =>
+    list: ({ signal, metadata } = {}) =>
+      (typeof metadata === "string" && metadata.trim()
+        ? observe("list", sandboxRoutes.list(), {
+            ...(signal ? { signal } : {}),
+            query: { metadata: metadata.trim() },
+          })
+        : read("list", sandboxRoutes.list(), signal)
+      ).then((payload) =>
         normalizeSandboxListPayload(payload, prototypeBuild),
       ),
     get: (id, { signal } = {}) =>

@@ -78,7 +78,11 @@ import { createRecoveryRead } from "./lib/recoveryRead";
 import { useMayEditSandboxSettings } from "./lib/settingsRole";
 import { absentInstallAnswer } from "./lib/useListRecovery";
 import ListRecoveryOff, { GuardedRecoveryPanel } from "./list/ListRecoveryOff";
-import { STATE_FILTERS, filterSandboxes } from "./list/listView";
+import {
+  STATE_FILTERS,
+  availableLabelFilters,
+  filterSandboxes,
+} from "./list/listView";
 import SandboxesTable, { useCardLayout } from "./list/SandboxesTable";
 import SandboxesToolbar from "./list/SandboxesToolbar";
 
@@ -252,11 +256,13 @@ function activeCountLine(active, max, runningRuns) {
 function FilteredList({ sandboxes, running, runningRuns }) {
   const [query, setQuery] = useState("");
   const [states, setStates] = useState([]);
+  const [labels, setLabels] = useState([]);
   // No sort until one is chosen: rows keep the API's order.
   const [sort, setSort] = useState(null);
   const frame = useRef(null);
   const cards = useCardLayout(frame);
-  const shown = filterSandboxes(sandboxes, { query, states });
+  const shown = filterSandboxes(sandboxes, { query, states, labels });
+  const labelOptions = availableLabelFilters(sandboxes);
   const counts = Object.fromEntries(
     STATE_FILTERS.map((state) => [
       state,
@@ -266,6 +272,7 @@ function FilteredList({ sandboxes, running, runningRuns }) {
   const clear = () => {
     setQuery("");
     setStates([]);
+    setLabels([]);
   };
   const everything =
     sandboxes.length === 1
@@ -278,6 +285,9 @@ function FilteredList({ sandboxes, running, runningRuns }) {
         onQuery={setQuery}
         states={states}
         onStates={setStates}
+        labels={labels}
+        labelOptions={labelOptions}
+        onLabels={setLabels}
         counts={counts}
         shown={shown.length}
         total={sandboxes.length}
