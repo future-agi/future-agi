@@ -283,4 +283,62 @@ describe("AgentEnvValues", () => {
       screen.getByTestId("agent-env-row-anthropic_key"),
     ).toBeInTheDocument();
   });
+
+  it("allows editing env values on a non-production version and sends source_version_id", () => {
+    state.versions = {
+      data: {
+        pages: [
+          {
+            results: [
+              {
+                id: "v4",
+                version_number: 4,
+                version_name_display: "v4",
+                is_latest: true,
+                check: { status: "failed" },
+              },
+              {
+                id: "v2",
+                version_number: 2,
+                version_name_display: "v2",
+                is_production: true,
+                check: { status: "passed" },
+              },
+            ],
+          },
+        ],
+      },
+      isLoading: false,
+    };
+
+    render(
+      <AgentEnvValues
+        agentId="agent-1"
+        agent={agent}
+        versionId="v4"
+        canEdit
+      />,
+    );
+
+    expect(state.asked).toEqual(["agent-1", "v4"]);
+    expect(
+      screen.getByText(
+        "Saving changes here makes a new version from v4 with these values.",
+      ),
+    ).toBeInTheDocument();
+
+    typeKey("sk-v4-fixed");
+    fireEvent.click(
+      screen.getByRole("button", { name: "Save as a new version" }),
+    );
+
+    expect(mutate).toHaveBeenCalledWith(
+      {
+        kind: "credentials",
+        source_version_id: "v4",
+        secret_values: { [KEY]: "sk-v4-fixed" },
+      },
+      expect.any(Object),
+    );
+  });
 });

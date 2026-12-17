@@ -1,13 +1,12 @@
 import PropTypes from "prop-types";
 import React, { useMemo, useRef, useState } from "react";
 import { useSnackbar } from "notistack";
-import { Link as RouterLink, useOutletContext } from "react-router-dom";
+import { useOutletContext } from "react-router-dom";
 import {
   Alert,
   Box,
   Button,
   IconButton,
-  Link,
   Stack,
   TextField,
   Typography,
@@ -28,7 +27,6 @@ import { HintLine } from "src/sections/simulate/environments/buildDrawer/forms/f
 import { choiceNeededText } from "src/sections/agent-playground/connect/envChoices";
 import { LineSkeleton } from "./bits";
 import { MONO } from "./format";
-import { agentDetailPath } from "./agentDetailTabs";
 import {
   changeBody,
   draftEmpty,
@@ -496,6 +494,8 @@ export default function AgentEnvValues({ agentId, agent, versionId, canEdit }) {
     : newest?.label ?? "the newest version";
   const shownId = versionId ?? baseId;
   const onBase = !!shownId && shownId === baseId;
+  const shownVersion = recent.find((v) => v.id === shownId) ?? null;
+  const shownLabel = onBase ? baseLabel : shownVersion?.label ?? "this version";
   const values = useAgentVersionValues(agentId, shownId);
   const checking = recent.find((v) => v.check === "pending") ?? null;
   const [draft, setDraft] = useDraft(agentId);
@@ -509,8 +509,10 @@ export default function AgentEnvValues({ agentId, agent, versionId, canEdit }) {
   const loading =
     !agent || values.isLoading || (!productionId && versions.isLoading);
   const failed = values.isError && !values.data;
-  const editable = canEdit && !managed && onBase && !loading && !failed;
-  const toUpdate = onBase ? valuesToUpdate(newest) : [];
+  const editable = canEdit && !managed && !!shownId && !loading && !failed;
+  const toUpdate = onBase
+    ? valuesToUpdate(newest)
+    : valuesToUpdate(shownVersion);
   const madeByEnvironment = values.data?.madeByEnvironment ?? [];
   const requiredChoices = values.data?.requiredChoices ?? [];
   const missingRequiredChoices = values.data?.missingRequiredChoices ?? [];
@@ -570,7 +572,7 @@ export default function AgentEnvValues({ agentId, agent, versionId, canEdit }) {
     const saved = draft;
     setSaveError(null);
     setRejected(null);
-    change.mutate(changeBody(saved), {
+    change.mutate(changeBody(saved, onBase ? undefined : shownId), {
       onSuccess: (data) => {
         setDraft((current) => withoutSaved(current, saved));
         setNote(null);
@@ -673,18 +675,7 @@ export default function AgentEnvValues({ agentId, agent, versionId, canEdit }) {
       )}
       {!loading && shownId && !onBase && (
         <Typography sx={{ ...noteSx, mb: 1 }}>
-          {"Values are changed on "}
-          <Link
-            component={RouterLink}
-            to={`${agentDetailPath(agentId, "definition")}${
-              baseId === productionId ? "" : `?v=${baseId}`
-            }`}
-            underline="hover"
-            sx={{ fontWeight: 500 }}
-          >
-            {baseLabel}
-          </Link>
-          {", the version a new one starts from."}
+          {`Saving changes here makes a new version from ${shownLabel} with these values.`}
         </Typography>
       )}
       {values.isError && (
@@ -802,7 +793,7 @@ export default function AgentEnvValues({ agentId, agent, versionId, canEdit }) {
               </Typography>
             ))}
             <Typography sx={noteSx}>
-              Saving makes a new version from {baseLabel}, and it is checked.
+              Saving makes a new version from {shownLabel}, and it is checked.
               Once its check passes it becomes the production version, and the
               environments that follow production move to it.
               {summary.namesChange

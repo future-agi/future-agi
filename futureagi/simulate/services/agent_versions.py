@@ -901,6 +901,7 @@ def credentials_version(
     secret_values: Mapping[str, str],
     remove_names: Iterable[str] = (),
     secret_files: Iterable[Any] = (),
+    source_version_id: UUID | None = None,
     user: Any = None,
 ) -> AgentVersion:
     """The agent's values with these set and these removed, as its next version. A
@@ -912,7 +913,16 @@ def credentials_version(
             "An environment manages this agent; change its values from there",
             status_code=409,
         )
-    parent = _parent(definition)
+    if source_version_id is not None:
+        parent = AgentVersion.no_workspace_objects.filter(
+            id=source_version_id, agent_definition=definition
+        ).first()
+        if parent is None:
+            raise HostedHarnessError(
+                "version_not_found", "Agent version not found", status_code=404
+            )
+    else:
+        parent = _parent(definition)
     values_made_by_environment(secret_values, generated_value_names(parent.id))
     _refuse_rejected_values(parent, secret_values, remove_names)
     runtime = _runtime(parent)
@@ -1356,6 +1366,7 @@ def change_version(
     *,
     kind: str,
     user: Any = None,
+    source_version_id: UUID | None = None,
     archive_artifact_id: UUID | None = None,
     secret_values: Mapping[str, str] | None = None,
     remove_names: Iterable[str] = (),
@@ -1388,6 +1399,7 @@ def change_version(
             secret_values=secret_values or {},
             remove_names=remove_names,
             secret_files=secret_files,
+            source_version_id=source_version_id,
             user=user,
         )
     elif kind == KIND_MANUAL:
