@@ -182,7 +182,7 @@ class OptimisationCreateView(APIView):
 
 
 class OptimizationDatasetListView(generics.ListAPIView):
-    queryset = OptimizationDataset.objects.all()
+    queryset = OptimizationDataset.no_workspace_objects.none()
     serializer_class = OptimizationDatasetSerializer
     permission_classes = [IsAuthenticated]
     pagination_class = ExtendedPageNumberPagination
@@ -223,7 +223,7 @@ class OptimizationDatasetListView(generics.ListAPIView):
 
 
 class OptimizationDatasetDetailView(generics.RetrieveAPIView):
-    queryset = OptimizationDataset.objects.all()
+    queryset = OptimizationDataset.no_workspace_objects.none()
     serializer_class = OptimizationDatasetGetSerializer
     permission_classes = [IsAuthenticated]
 

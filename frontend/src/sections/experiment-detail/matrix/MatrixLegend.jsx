@@ -52,7 +52,7 @@ export default function MatrixLegend({ carriedFrom, voice = false }) {
         onClick={toggle}
         startIcon={
           <Iconify
-            icon={open ? "mdi:chevron-down" : "mdi:chevron-right"}
+            icon={open ? "solar:alt-arrow-down-linear" : "solar:alt-arrow-right-linear"}
             width={14}
           />
         }
@@ -113,7 +113,7 @@ export default function MatrixLegend({ carriedFrom, voice = false }) {
                 icon={
                   <Box component="span" sx={{ display: "inline-flex" }}>
                     <Iconify
-                      icon="mdi:wrench-outline"
+                      icon="solar:settings-linear"
                       width={12}
                       sx={{ color: "error.main" }}
                     />
@@ -175,7 +175,7 @@ export function LegendHelp({ carriedFrom, voice = false }) {
       ? [
           <Iconify
             key="w"
-            icon="mdi:wrench-outline"
+            icon="solar:settings-linear"
             width={12}
             sx={{ color: "error.main" }}
           />,
@@ -218,7 +218,7 @@ export function LegendHelp({ carriedFrom, voice = false }) {
           verticalAlign: "middle",
         }}
       >
-        <Iconify icon="mdi:help-circle-outline" width={14} />
+        <Iconify icon="solar:question-circle-linear" width={14} />
       </IconButton>
     </CustomTooltip>
   );

@@ -30,6 +30,8 @@ flows/auth/google-signin.spec.ts	factory req=pwRequest	1	ApiClient
 flows/auth/invitation-set-password.spec.ts	binding page,request	1	backendRequestContext
 flows/auth/login.spec.ts	factory req=pwRequest	1	ApiClient
 flows/auth/logout-clears-previous-account.spec.ts	factory req=pwRequest	1	ApiClient
+flows/auth/omega-session-exchange.spec.ts	binding actor,probe,request	1	backendRequestContext
+flows/auth/omega-session-exchange.spec.ts	send request.post `${E2E.apiUrl}${EXCHANGE}`	1	reviewed first-hop expression
 flows/auth/saml-tenant-isolation.spec.ts	binding browser,request	1	backendRequestContext
 flows/auth/saml-tenant-isolation.spec.ts	binding page,request	5	backendRequestContext
 flows/auth/saml-tenant-isolation.spec.ts	factory x=browser	1	browser; not an API context
@@ -93,6 +95,8 @@ flows/gateway/org-fail-open.spec.ts	send gateway.get '/-/orgs/configs'	1	reviewe
 flows/gateway/org-fail-open.spec.ts	send gateway.post '/v1/chat/completions'	1	reviewed first-hop expression
 flows/gateway/provider-path-prefix.spec.ts	factory gatewayRequest=request	1	gateway → mock-LLM
 flows/gateway/provider-path-prefix.spec.ts	send gatewayRequest.get '/-/orgs/configs'	1	reviewed first-hop expression
+flows/gateway/tool-price-card-feed.spec.ts	binding actor,request	1	backendRequestContext
+flows/gateway/tool-price-card-feed.spec.ts	send request.get `${E2E.apiUrl}${FEED}`	1	reviewed first-hop expression
 flows/gateway/unpriced-request-cost.spec.ts	factory accounts=request	1	ApiClient
 flows/gateway/unpriced-request-cost.spec.ts	factory context=browser	1	browser; not an API context
 flows/gateway/unpriced-request-cost.spec.ts	factory gateway=request	1	gateway → mock-LLM
@@ -161,6 +165,8 @@ flows/settings/client-libraries.spec.ts	send request.get `${E2E.apiUrl}${USER_IN
 flows/settings/host-update-status.spec.ts	binding page,actor,request	1	backendRequestContext
 flows/settings/host-update-status.spec.ts	send request.fetch `${E2E.apiUrl}${STATUS_PATH}`	1	reviewed first-hop expression
 flows/settings/host-update-status.spec.ts	send request.get `${E2E.apiUrl}${STATUS_PATH}`	4	reviewed first-hop expression
+flows/settings/sandbox-entitlement.spec.ts	binding actor,probe,request	1	raw; lib/fresh-actor (test-scoped org)
+flows/settings/sandbox-entitlement.spec.ts	send request.get `${E2E.apiUrl}${ENTITLEMENT}`	1	reviewed first-hop expression
 flows/simulate/bundle-upload.spec.ts	attached page.request	8	undefined
 flows/simulate/evidence-import-from-observe.spec.ts	attached page.request	1	collector
 flows/simulate/evidence-import-observe-in-drawer.spec.ts	attached page.request	1	collector
@@ -261,6 +267,7 @@ harness/skills-v11-transport.spec.ts	send request.post `${E2E.apiUrl}${SKILLS}gi
 lib/backend-request.ts	attached route.fetch(	1	firstHopOptions
 lib/backend-request.ts	binding request,baseURL	1	backendRequestContext
 lib/backend-request.ts	factory -=request	1	backendRequestContext
+lib/cloud-billing-page-sign-in.ts	factory req=request	1	ApiClient
 lib/error-feed-harness.ts	factory req=request	1	collector
 lib/fixtures.ts	factory req=pwRequest	1	ApiClient
 lib/fresh-actor.ts	factory req=request	1	ApiClient
