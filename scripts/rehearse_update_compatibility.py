@@ -513,6 +513,7 @@ def select_reference_registry(registry, pending_migration_tables, *, plan=None):
 # RunPython/RunSQL use the gate's reviewed literal UPDATE_SAFETY tables.
 # Unresolvable relations, custom operations and undeclared code refuse.
 PENDING_TABLE_SCOPE = r'''
+_loader_step = 'scope_input'
 from django.db import migrations, models
 from django.db.backends.utils import strip_quotes, truncate_name
 try:
@@ -520,7 +521,6 @@ try:
 except ImportError:
     from django.db.migrations.operations.utils import resolve_relation
 import ast, re
-_loader_step = 'scope_input'
 schemas=a['database_schemas']
 assert type(schemas) is dict and set(schemas)=={'postgres','clickhouse'}
 assert all(type(v) is str and re.fullmatch(r'[a-z_][a-z0-9_]{0,62}',v) for v in schemas.values())
@@ -1678,7 +1678,7 @@ def failure_diagnostics(exc, executor=None, *, completed_rows=0):
             result['assertion_detail'] = str(exc)[:512]
         elif type(exc) is RehearsalError and exc.fixed_assertion_detail is not None:
             result['assertion_detail'] = exc.fixed_assertion_detail
-    if isinstance(exc, RehearsalError) and exc.loader_failure is not None:
+    if getattr(exc, 'loader_failure', None) is not None:
         from scripts.update_rehearsal_shipping import project_loader_failure
         loader_failure = project_loader_failure(exc.loader_failure)
         if loader_failure:

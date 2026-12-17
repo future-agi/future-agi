@@ -154,8 +154,12 @@ if OFFLINE_DJANGO_PREFIX.count('settings.LOGGING_CONFIG=None') != 1:
 # the step it was in, the exception's class name and, for one of our own
 # asserts, its reason code. The class name is cut to what the host accepts and
 # the missing count is capped, so one odd field never costs the step. The host
-# keeps only values that match these lists (loader_failure_from). A hook, not a try block: the programs stay top-level
-# statements, which tests read.
+# keeps only values that match these lists (loader_failure_from). A hook, not
+# a try block: the programs stay top-level statements, which tests read. A
+# sys.exit with a failure code (settings do this inside django.setup()) skips
+# excepthook, so the hook wraps sys.exit too; a bare raise SystemExit and
+# os._exit print no marker.
+
 LOADER_STEPS = ('setup', 'build_graph', 'applied_subset', 'plan',
                 'scope_input', 'scope_operations', 'scope_output')
 # Every closed reason PENDING_TABLE_SCOPE asserts with; a test ties this list
@@ -169,25 +173,34 @@ LOADER_FAILURE_HOOK = """
 import sys as _lf_sys
 _loader_step = 'setup'
 _loader_missing = None
+def _lf_emit(_lf_kind, _lf_value):
+    try:
+        _lf_name = ''.join(_lf_c for _lf_c in str(getattr(_lf_kind, '__name__', '')) if _lf_c.isascii() and (_lf_c.isalnum() or _lf_c == '_'))[:60]
+        if not _lf_name or _lf_name[0].isdigit():
+            _lf_name = 'Error'
+        _lf_line = 'LOADER_FAILED ' + _loader_step + ' ' + _lf_name
+        if _lf_kind is AssertionError and str(_lf_value) in %r:
+            _lf_line += ' ' + str(_lf_value)
+        if _loader_step == 'applied_subset' and type(_loader_missing) is int:
+            _lf_line += ' missing=' + str(max(0, min(_loader_missing, 100000)))
+        _lf_sys.stderr.write('\\n' + _lf_line + '\\n')
+        _lf_sys.stderr.flush()
+    except BaseException:
+        pass
 _lf_prev = _lf_sys.excepthook
 def _lf_hook(_lf_kind, _lf_value, _lf_tb):
     try:
         _lf_prev(_lf_kind, _lf_value, _lf_tb)
     finally:
-        try:
-            _lf_name = ''.join(_lf_c for _lf_c in str(getattr(_lf_kind, '__name__', '')) if _lf_c.isascii() and (_lf_c.isalnum() or _lf_c == '_'))[:60]
-            if not _lf_name or _lf_name[0].isdigit():
-                _lf_name = 'Error'
-            _lf_line = 'LOADER_FAILED ' + _loader_step + ' ' + _lf_name
-            if _lf_kind is AssertionError and str(_lf_value) in %r:
-                _lf_line += ' ' + str(_lf_value)
-            if _loader_step == 'applied_subset' and type(_loader_missing) is int:
-                _lf_line += ' missing=' + str(min(_loader_missing, 100000))
-            _lf_sys.stderr.write('\\n' + _lf_line + '\\n')
-            _lf_sys.stderr.flush()
-        except BaseException:
-            pass
+        _lf_emit(_lf_kind, _lf_value)
 _lf_sys.excepthook = _lf_hook
+_lf_prev_exit = _lf_sys.exit
+def _lf_exit(_lf_code=None):
+    # Settings call sys.exit(1) during django.setup(), which skips excepthook.
+    if _lf_code not in (None, 0):
+        _lf_emit(SystemExit, None)
+    _lf_prev_exit(_lf_code)
+_lf_sys.exit = _lf_exit
 """ % (LOADER_REASONS,)
 
 _LOADER_LINE = re.compile(
@@ -202,7 +215,7 @@ def project_loader_failure(item):
     if type(item) is not dict:
         return result
     code = item.get('exit_code')
-    if type(code) is int and 0 <= code <= 255:
+    if type(code) is int and -255 <= code <= 255:
         result['exit_code'] = code
     if type(item.get('oom_killed')) is bool:
         result['oom_killed'] = item['oom_killed']
