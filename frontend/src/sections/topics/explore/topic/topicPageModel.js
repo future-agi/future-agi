@@ -1,0 +1,134 @@
+import { metric, shortDay } from "../exploreModel";
+
+// The live topic page's rules, apart from its components: the order its
+// sections tell the topic's story in, the words of its No errors chip and
+// its chart's caption, the behaviour signals it compares, and why a
+// conversation broke where it did.
+
+// The sections in the order that tells this topic's story first, as the
+// design orders them (topic.js): a silent failure leads with the
+// breakdown, since only behaviour shows it; a topic of Where AI falls short
+// (concentrated or not) leads with Close the loop, then the breakdown and
+// the chart; any other topic leads with the chart.
+const DEFAULT_ORDER = ["time", "loop", "cause", "bd", "subs"];
+const LOOP_FIRST = ["loop", "bd", "time", "cause", "subs"];
+const SILENT_ORDER = ["bd", "time", "loop", "cause", "subs"];
+
+export function storyOrder(story, lens) {
+  if (story === "silent") return SILENT_ORDER;
+  if (lens === "short" && (story === "falls_short" || story === "concentrated"))
+    return LOOP_FIRST;
+  return DEFAULT_ORDER;
+}
+
+// The behaviour signals the server reads in every session, and how far
+// over the project's rate counts as a lift (5 points, the server's rule).
+export const SIGNALS = {
+  reasked: "Re-asked",
+  corrected: "Corrected the agent",
+  left_mid: "Left mid-conversation",
+  asked_human: "Asked for a human",
+};
+// What each signal says a user did, for a sentence ("38% of users asked
+// again").
+export const SIGNAL_VERBS = {
+  reasked: "asked again",
+  corrected: "corrected the agent",
+  left_mid: "left mid-conversation",
+  asked_human: "asked for a human",
+};
+export const SIGNAL_LIFT = 0.05;
+
+/**
+ * The signal that lifts most over the project's average, as `{key, rate,
+ * gap}`, or null when none is 5 points or more over it.
+ */
+export function topSignal(signals) {
+  let best = null;
+  Object.keys(SIGNALS).forEach((key) => {
+    const item = signals?.[key];
+    if (!Number.isFinite(item?.rate) || !Number.isFinite(item?.project_rate))
+      return;
+    const gap = item.rate - item.project_rate;
+    if (gap < SIGNAL_LIFT - 1e-9) return;
+    if (!best || gap > best.gap) best = { key, rate: item.rate, gap };
+  });
+  return best;
+}
+
+// The No errors chip's words, from the signal that lifts most: "No errors
+// in Error Feed, but 38% of users asked again".
+export function silentTip(signals, units = "sessions") {
+  const top = topSignal(signals);
+  if (!top) return null;
+  const who = units === "sessions" ? "users" : units;
+  return `No errors in Error Feed, but ${metric(top.rate, "pct")} of ${who} ${SIGNAL_VERBS[top.key]}`;
+}
+
+// The design's tooltip on What users did: nobody was asked, and what red
+// means.
+export function didTip(units, silent) {
+  const one = units.endsWith("s") ? units.slice(0, -1) : units;
+  return `Read from behaviour in every ${one}. Nobody was asked. Red = 5 points or more above the project average.${silent ? " Silent failure: no errors were logged, so only behaviour shows this problem." : ""}`;
+}
+
+// The chart header's "92% → 61%": the same two figures as the metric strip
+// (the compared period's rate, then this period's), not the chart's first
+// and last days. The end value takes a colour only when the move is
+// significant, as the strip's chip does. Its tooltip is the chart's caption:
+// with a release this topic is clearly worse on, "Resolution rate fell from
+// 92% to 61% after Prompt v2.4 on Nov 24."
+export function chartPeriod(cell, against, release = null) {
+  if (!cell || cell.unit !== "pct") return undefined;
+  if (!Number.isFinite(cell.previous) || !Number.isFinite(cell.value))
+    return undefined;
+  const down = cell.value < cell.previous;
+  const moved = cell.value !== cell.previous && cell.significant;
+  const name = cell.label || "The rate";
+  const caption =
+    release && moved
+      ? `${name} ${down ? "fell" : "rose"} from ${metric(cell.previous, "pct")} to ${metric(cell.value, "pct")} after ${release.label} on ${shortDay(release.date)}. `
+      : "";
+  const tip = `${caption}${metric(cell.previous, "pct")} over ${against}, then ${metric(cell.value, "pct")} over this time range.`;
+  return {
+    from: cell.previous,
+    to: cell.value,
+    worse: moved ? (cell.higher_is_better ? down : !down) : undefined,
+    tip,
+  };
+}
+
+// The chart's one-word legend for its line: the project's word for
+// resolved on the resolution rate, else the measure's first word.
+export function lineWord(measureId, label, labels) {
+  if (measureId === "resolution_rate") return labels?.resolved || "Resolved";
+  const word = String(label || "").replace(/^Eval · /, "").split(" ")[0];
+  return word || "Measure";
+}
+
+const ERROR_WORDS = /error|pending|declined|timeout|undefined|failed/i;
+
+/**
+ * Why a conversation broke at a turn, as the design words it: on a
+ * falls-short topic, the topic itself; an agent reply after a tool said
+ * otherwise; else that the reply did not do what was asked.
+ */
+export function brokeReason(turn, turns = [], shortName = null) {
+  if (shortName && turn?.role === "agent")
+    return shortName.charAt(0).toLowerCase() + shortName.slice(1);
+  const tool = turns.find(
+    (item) =>
+      item?.role === "tool" &&
+      (item.tool?.status === "error" || ERROR_WORDS.test(item.text || "")),
+  );
+  if (turn?.role === "agent" && tool)
+    return "the agent said it was done, but the tool reply says otherwise";
+  if (turn?.role === "agent") return "this reply did not do what was asked";
+  return "the request was not met here";
+}
+
+/** "8f3a51c2…" for a long id, so the title stays on one line. */
+export const shortId = (id) => {
+  const text = String(id ?? "");
+  return text.length > 12 ? `${text.slice(0, 8)}…` : text;
+};

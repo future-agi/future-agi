@@ -146,18 +146,19 @@ describe("the topic's conversation cards", () => {
 
   it("tints the reply where a conversation broke, and shows the last reply otherwise", () => {
     mount();
+    // The tint's tooltip says why it broke there, as the design's does.
     expect(
       screen
         .getByText("Your refund was issued.")
-        .closest("[title='Broke here']"),
+        .closest("[title='Broke here: this reply did not do what was asked']"),
     ).not.toBeNull();
     const resolved = screen.getByText("Yes, it reached your card on Monday.");
     expect(resolved).toBeVisible();
-    expect(resolved.closest("[title='Broke here']")).toBeNull();
+    expect(resolved.closest("[title^='Broke here']")).toBeNull();
     expect(
       within(card("Has my refund gone through?")).getByText("Last reply:"),
     ).toBeInTheDocument();
-    expect(screen.getAllByTitle("Broke here")).toHaveLength(2);
+    expect(screen.getAllByTitle(/^Broke here/)).toHaveLength(2);
   });
 
   it("opens the transcript from anywhere on the card", () => {

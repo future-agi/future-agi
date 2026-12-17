@@ -20,6 +20,7 @@ import {
   splitOrder,
   splitTone,
   strongChange,
+  topicsApiCall,
   worsened,
 } from "../liveModel";
 import {
@@ -330,6 +331,49 @@ describe("live Topics", () => {
     expect(csv).toContain("80,90,-10,,78");
     expect(csv).not.toContain("private-filter");
     expect(csv).not.toContain("sample of");
+  });
+
+  it("copies a curl that reads the same list as JSON with the API keys", () => {
+    const curl = topicsApiCall({
+      project_id: "p1",
+      lens: "want",
+      measure: "resolution_rate",
+      start: "2026-11-25T00:00:00Z",
+      end: "2026-12-02T00:00:00Z",
+      compare: "prev7",
+      filters: [],
+    });
+    expect(curl).toContain("curl -X GET");
+    expect(curl).toContain("/tracer/topics/overview/?project_id=p1&lens=want");
+    expect(curl).toContain("measure=resolution_rate");
+    expect(curl).toContain("compare=prev7");
+    expect(curl).not.toContain("filters=");
+    expect(curl).toContain('-H "X-Api-Key: $FI_API_KEY"');
+    expect(curl).toContain('-H "X-Secret-Key: $FI_SECRET_KEY"');
+  });
+
+  it("adds the four outcome counts, in the project's words, to the CSV", () => {
+    const csv = liveCsv(
+      {
+        measure: { id: "resolution_rate", label: "Resolved", unit: "pct" },
+        unit_label: { many: "Runs" },
+        outcome_labels: { resolved: "Completed" },
+      },
+      [
+        {
+          name: "Fix CI",
+          sessions: 10,
+          share: 0.5,
+          measure: { value: 0.6, previous: 0.7, delta: -0.1 },
+          outcomes: { resolved: 6, partial: 1, escalated: 1, unresolved: 2 },
+          cells: [],
+        },
+      ],
+      { ...scope, filters: [] },
+    );
+    const [, header, row] = csv.split("\n");
+    expect(header).toContain("Completed,Partly resolved,Escalated,Unresolved");
+    expect(row).toBe("Fix CI,10,50,60,70,-10,6,1,1,2");
   });
 
   it("opens scoped live actions without serializing customer filters", () => {

@@ -718,6 +718,10 @@ def topic_rows(
                 "position": getattr(topic, "position", None),
                 "sorting": _sorting(topic),
                 "why": None,
+                # The row's name tooltip ("<description> · 7% of all
+                # sessions") and its New chip ("First seen Nov 26").
+                "description": getattr(topic, "description", "") or "",
+                "first_seen_at": _iso(getattr(topic, "first_seen_at", None)),
             }
         )
     if with_why and rows:

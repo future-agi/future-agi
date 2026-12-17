@@ -18,6 +18,7 @@ import { formatCount } from "src/sections/projects/Insights/insightsFormat";
 import { useTranscript } from "../api/topicSessionsApi";
 import { shortDay } from "../exploreModel";
 import { panel, titleStyle } from "../TopicAttention";
+import { brokeReason, shortId } from "./topicPageModel";
 
 // One conversation, read in full, in a right drawer titled "<Session>
 // <id>": its outcome and topic, its attributes, a strip with one mark per
@@ -29,7 +30,7 @@ import { panel, titleStyle } from "../TopicAttention";
 
 // One conversation's outcome: its label and badge colour, renamed by the
 // server's outcome_labels in the project's words.
-export const OUTCOMES = {
+const OUTCOMES = {
   resolved: ["Resolved", "success"],
   partial: ["Partly resolved", "warning"],
   escalated: ["Escalated", "warning"],
@@ -37,36 +38,10 @@ export const OUTCOMES = {
   unclear: ["Unclear", "default"],
 };
 const ROLES = { user: "User", agent: "Agent", tool: "Tool" };
-const ERROR_WORDS = /error|pending|declined|timeout|undefined|failed/i;
 const DAYS_SHOWN = 14;
 const WEEK = 7;
 
 const cap = (text) => text.charAt(0).toUpperCase() + text.slice(1);
-
-/** "8f3a51c2…" for a long id, so the title stays on one line. */
-export const shortId = (id) => {
-  const text = String(id ?? "");
-  return text.length > 12 ? `${text.slice(0, 8)}…` : text;
-};
-
-/**
- * Why a conversation broke at a turn, as the design words it: on a
- * falls-short topic, the topic itself; an agent reply after a tool said
- * otherwise; else that the reply did not do what was asked.
- */
-export function brokeReason(turn, turns = [], shortName = null) {
-  if (shortName && turn?.role === "agent")
-    return shortName.charAt(0).toLowerCase() + shortName.slice(1);
-  const tool = turns.find(
-    (item) =>
-      item?.role === "tool" &&
-      (item.tool?.status === "error" || ERROR_WORDS.test(item.text || "")),
-  );
-  if (turn?.role === "agent" && tool)
-    return "the agent said it was done, but the tool reply says otherwise";
-  if (turn?.role === "agent") return "this reply did not do what was asked";
-  return "the request was not met here";
-}
 
 // One mark per message: red where it broke, darker for the user, faint for
 // a tool, the accent for the agent.
@@ -119,14 +94,11 @@ Timeline.propTypes = { timeline: PropTypes.array.isRequired };
 export function EndedBadly({ days, release, fix, onFixPlan, openAll, units }) {
   const shown = (days ?? []).slice(-DAYS_SHOWN);
   if (!shown.length) return null;
-  const week = shown
-    .slice(-WEEK)
-    .reduce((sum, day) => sum + (Number(day.count) || 0), 0);
-  const max = Math.max(1, ...shown.map((day) => Number(day.count) || 0));
+  const counts = shown.map((day) => Number(day.count) || 0);
+  const week = counts.slice(-WEEK).reduce((sum, n) => sum + n, 0);
+  const max = Math.max(1, ...counts);
   const from = shown.length - WEEK;
-  const at = release
-    ? shown.findIndex((day) => day.date === release.date)
-    : -1;
+  const at = release ? shown.findIndex((day) => day.date === release.date) : -1;
   const tip = `Similar ${units} in this topic that ended badly, per day for the last ${shown.length} days. Darker bars = this week${at >= 0 ? `; dashed line = ${release.label}` : ""}.`;
   return (
     <Stack
@@ -143,10 +115,7 @@ export function EndedBadly({ days, release, fix, onFixPlan, openAll, units }) {
         </Tooltip>
         <Box sx={{ flex: 1 }} />
         <Typography variant="s1" color="text.secondary">
-          <Box
-            component="span"
-            sx={{ fontWeight: 600, color: "text.primary" }}
-          >
+          <Box component="span" sx={{ fontWeight: 600, color: "text.primary" }}>
             {formatCount(week)}
           </Box>{" "}
           this week

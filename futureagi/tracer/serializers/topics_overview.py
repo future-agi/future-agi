@@ -233,6 +233,8 @@ class TopicRowSerializer(serializers.Serializer):
     position = serializers.IntegerField(allow_null=True)
     sorting = TopicSortingSerializer(allow_null=True)
     why = TopicWhyRefSerializer(allow_null=True)
+    description = serializers.CharField(required=False, allow_blank=True)
+    first_seen_at = serializers.CharField(required=False, allow_null=True)
 
 
 # ── E07 ─────────────────────────────────────────────────────────────────────

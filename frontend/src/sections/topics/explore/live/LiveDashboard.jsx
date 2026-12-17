@@ -40,6 +40,10 @@ import { Choice, ScopeFilter } from "../TopicsScope";
 import { FindTopic, MoreMenu, SortButton } from "../TopicsToolbar";
 import { findTopics, topicQuery } from "../topicsSort";
 import { saveCsv, topicsCsvName } from "../topicsCsv";
+import { topicListName, topicSessionsLink } from "../topicSessionsLink";
+import { runTopicEdit } from "../topic/topicEdits";
+import { projectDetailQueryKey } from "src/api/project/project-detail";
+import { copyToClipboard } from "src/utils/copyToClipboard";
 import { useTopicsRefetchInterval } from "../useTopicsRefetchInterval";
 import TopicAttention, { titleStyle } from "../TopicAttention";
 import { Results } from "../TopicViews";
@@ -62,6 +66,7 @@ import {
   liveCsv,
   mapGroupings,
   opensSavedWhy,
+  topicsApiCall,
 } from "./liveModel";
 import LiveReview from "./LiveReview";
 import LiveTiles from "./LiveTiles";
@@ -384,6 +389,7 @@ function liveMenuItems({
   onSettings,
   onRefresh,
   onExport,
+  onCopyApi,
 }) {
   const waiting = config.review_count;
   return [
@@ -415,6 +421,14 @@ function liveMenuItems({
       disabled: !onExport,
       onClick: onExport,
     },
+    // The same list as JSON from the API: a curl with your API keys.
+    {
+      id: "api",
+      label: "Copy API call",
+      icon: "solar:code-linear",
+      disabled: !onCopyApi,
+      onClick: onCopyApi,
+    },
   ].filter(Boolean);
 }
 
@@ -432,6 +446,7 @@ PageMenu.propTypes = {
   onSettings: PropTypes.func.isRequired,
   onRefresh: PropTypes.func.isRequired,
   onExport: PropTypes.func,
+  onCopyApi: PropTypes.func,
 };
 
 // A backfill has no readable overview yet. The config query polls while
@@ -779,6 +794,29 @@ function ReadyDashboard({
     check: (topic) => open(topic, "fix"),
     // Explain in Reports: the topic page hands its sessions to a report.
     report: (topic) => open(topic, "report"),
+    // Its sessions in Sessions (Trace for traces), filtered to the topic.
+    listName: topicListName(config.unit),
+    sessions: (topic) =>
+      topicSessionsLink({
+        projectId,
+        unit: config.unit,
+        lens: lensId,
+        topicId: topic.id,
+        name: topic.name,
+        back: topicPath(topic),
+      }),
+    // Rename, merge or split…: the topic page with its ⋯ menu open.
+    edit: canWrite ? (topic) => open(topic, "edit") : undefined,
+    hide: canWrite
+      ? (topic) =>
+          runTopicEdit({
+            client,
+            projectId,
+            lens: lensId,
+            body: { op: "hide", topic_ids: [topic.id] },
+            message: `Hid "${topic.name}". Its ${counted.many} still count under Other.`,
+          })
+      : undefined,
   };
   const jump = () => {
     section.current?.scrollIntoView?.({ behavior: "smooth", block: "start" });
@@ -786,13 +824,24 @@ function ReadyDashboard({
   };
   const model = { ...source, splits: columns, source: "live", basic };
   const download = () => {
+    // topics-<project>-<grouping>.csv: the hub frame has read the project.
+    const project = client.getQueryData(projectDetailQueryKey(projectId));
     saveCsv(
       liveCsv(model, shown, scope),
-      topicsCsvName(null, projectId, lensId),
+      topicsCsvName(project?.data?.result?.name, projectId, lensId),
     );
     enqueueSnackbar(`Exported ${formatCount(shown.length)} topics`, {
       variant: "success",
     });
+  };
+  const copyApi = async () => {
+    const copied = await copyToClipboard(topicsApiCall(scope));
+    enqueueSnackbar(
+      copied
+        ? "Copied the API call. It reads your keys from FI_API_KEY and FI_SECRET_KEY."
+        : "Could not copy the API call.",
+      { variant: copied ? "success" : "error" },
+    );
   };
   // Topics already read for this scope stay on screen through a newer
   // window's read and a failed refresh; the error page is for a scope with
@@ -947,6 +996,7 @@ function ReadyDashboard({
           onOpen={(t) => open(t)}
           handoffs={handoffs}
           releases={releases}
+          noProblem={!query && lensId === "short" ? source?.no_problem : null}
         />
         {view === "bars" && explore}
       </>
@@ -1079,6 +1129,7 @@ function ReadyDashboard({
             }}
             onReview={() => setReview(true)}
             onExport={exportable ? download : undefined}
+            onCopyApi={source ? copyApi : undefined}
           />
         </Stack>
       </Stack>

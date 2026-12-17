@@ -1,4 +1,8 @@
 import { paths } from "src/routes/paths";
+import {
+  fiGetRequest,
+  requestSnippets,
+} from "src/sections/common/commands/requestSnippets";
 import { csvCell } from "../topicsCsv";
 import { defaultMeasureId } from "../measures";
 
@@ -434,6 +438,34 @@ export function featureRequest(topic) {
     .filter(Boolean)
     .join("\n");
 }
+/**
+ * ⋯ › Copy API call: the curl that reads this list as JSON, the overview
+ * the page reads, with the project, grouping, measure, window and compare
+ * it shows (and its filters, when any), and the API key headers every
+ * printed command uses.
+ */
+export function topicsApiCall(scope) {
+  const params = {
+    project_id: scope.project_id,
+    lens: scope.lens,
+    measure: scope.measure,
+    start: scope.start,
+    end: scope.end,
+    compare: scope.compare,
+    ...(scope.filters?.length
+      ? { filters: JSON.stringify(scope.filters) }
+      : {}),
+  };
+  return requestSnippets(fiGetRequest("/tracer/topics/overview/", params)).curl;
+}
+
+const CSV_OUTCOMES = [
+  ["resolved", "Resolved"],
+  ["partial", "Partly resolved"],
+  ["escalated", "Escalated"],
+  ["unresolved", "Unresolved"],
+];
+
 export function liveCsv(model, rows, scope) {
   const { measure, splits = [] } = model;
   const suffix = { pct: " %", usd: " USD", ms: " ms" }[measure.unit] ?? "";
@@ -443,6 +475,10 @@ export function liveCsv(model, rows, scope) {
         ? Math.round(v * 10000) / 100
         : v
       : null;
+  // The four outcome counts, in the project's words, as the design's file
+  // has them (none in Basic reading, which has no outcomes).
+  const outcomes = model.basic ? [] : CSV_OUTCOMES;
+  const words = model.outcome_labels ?? {};
   const columns = [
     "Topic",
     model.unit_label?.many ?? "Sessions",
@@ -451,6 +487,7 @@ export function liveCsv(model, rows, scope) {
     "Previous" + suffix,
     "Change" + (measure.unit === "pct" ? " pp" : suffix),
     ...splits.map((s) => s + suffix),
+    ...outcomes.map(([id, word]) => words[id] || word),
   ];
   return [
     [
@@ -465,6 +502,7 @@ export function liveCsv(model, rows, scope) {
       value(t.measure.previous),
       value(t.measure.delta),
       ...t.cells.map((c) => value(c?.value)),
+      ...outcomes.map(([id]) => (t.outcomes ? t.outcomes[id] ?? 0 : null)),
     ]),
   ]
     .map((row) => row.map(csvCell).join(","))

@@ -15,6 +15,7 @@ import { formatCount } from "src/sections/projects/Insights/insightsFormat";
 import { useTopicConcentration } from "../api/topicApi";
 import { metric } from "../exploreModel";
 import { panel, titleStyle } from "../TopicAttention";
+import { SIGNALS, SIGNAL_LIFT, didTip } from "./topicPageModel";
 
 // The attribute picker reads the span catalog: loaded only when a card
 // draws.
@@ -37,44 +38,9 @@ const section = { ...panel, p: 2 };
 const inner = { minWidth: 0, fontVariantNumeric: "tabular-nums" };
 const subtitle = { typography: "s1", color: "text.secondary" };
 const swatch = { width: 10, height: 6, borderRadius: "2px" };
-
-// The behaviour signals the server reads in every session, and how far
-// over the project's rate counts as a lift (5 points, the server's rule).
-export const SIGNALS = {
-  reasked: "Re-asked",
-  corrected: "Corrected the agent",
-  left_mid: "Left mid-conversation",
-  asked_human: "Asked for a human",
-};
-// What each signal says a user did, for a sentence ("38% of users asked
-// again").
-export const SIGNAL_VERBS = {
-  reasked: "asked again",
-  corrected: "corrected the agent",
-  left_mid: "left mid-conversation",
-  asked_human: "asked for a human",
-};
-export const SIGNAL_LIFT = 0.05;
 // The design's label column on the small bar charts.
 const LABEL_WIDTH = 96;
 const MAX_BARS = 12;
-
-/**
- * The signal that lifts most over the project's average, as `{key, rate,
- * gap}`, or null when none is 5 points or more over it.
- */
-export function topSignal(signals) {
-  let best = null;
-  Object.keys(SIGNALS).forEach((key) => {
-    const item = signals?.[key];
-    if (!Number.isFinite(item?.rate) || !Number.isFinite(item?.project_rate))
-      return;
-    const gap = item.rate - item.project_rate;
-    if (gap < SIGNAL_LIFT - 1e-9) return;
-    if (!best || gap > best.gap) best = { key, rate: item.rate, gap };
-  });
-  return best;
-}
 
 // A thin 0-100% bar for a share.
 function ShareBar({ value, color = "primary.main" }) {
@@ -410,16 +376,9 @@ GroupCard.propTypes = {
   onOpenValue: PropTypes.func,
 };
 
-// The design's tooltip on What users did: nobody was asked, and what red
-// means.
-export function didTip(units, silent) {
-  const one = units.endsWith("s") ? units.slice(0, -1) : units;
-  return `Read from behaviour in every ${one}. Nobody was asked. Red = 5 points or more above the project average.${silent ? " Silent failure: no errors were logged, so only behaviour shows this problem." : ""}`;
-}
-
 // "Re-asked 16% +7": each behaviour signal in this topic against every
 // session in scope, the gap red at 5 points or more above the average.
-function SignalsGrid({ signals, units }) {
+function SignalsGrid({ signals }) {
   return (
     <Box
       sx={{
@@ -484,7 +443,6 @@ function SignalsGrid({ signals, units }) {
 }
 SignalsGrid.propTypes = {
   signals: PropTypes.object.isRequired,
-  units: PropTypes.string,
 };
 
 // The other lens inside this topic: the share of its sessions in each,
@@ -666,7 +624,7 @@ export default function Breakdown({
           ))}
         </Box>
       )}
-      {current === "did" && <SignalsGrid signals={signals} units={units} />}
+      {current === "did" && <SignalsGrid signals={signals} />}
       {current === "cross" && (
         <CrossLens
           items={cross}

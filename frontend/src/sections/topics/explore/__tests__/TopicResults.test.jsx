@@ -156,12 +156,85 @@ describe("live topics table", () => {
     expect(screen.queryByText("runs")).toBeNull();
   });
 
-  it("keeps the measure's header on one line in the table", () => {
-    renderTable({ source: "live" }, topics, "table");
-    expect(screen.getByText("Resolution rate")).toHaveAttribute(
-      "title",
-      "Resolution rate",
+  it("greys a topic still sorting, with a striped bar and Sorting", () => {
+    renderTable({ source: "live" }, [
+      ...topics,
+      row("added", "Late delivery", 0, 0, 0, {
+        chips: ["sorting", "from_reports"],
+        sorting: { done: 10, total: 100 },
+      }),
+    ]);
+    const added = rowOf("Late delivery");
+    expect(added).toHaveAttribute("data-sorting", "true");
+    expect(within(added).getByTestId("sorting-bar")).toBeInTheDocument();
+    expect(within(added).getByText("From Reports")).toBeVisible();
+    expect(within(added).getByText("Sorting")).toBeVisible();
+    expect(within(added).queryByRole("img")).toBeNull();
+  });
+
+  it("puts the sessions with no problem under Where AI falls short", () => {
+    render(
+      <ThemeProvider theme={theme}>
+        <MemoryRouter>
+          <Results
+            topics={topics}
+            model={{ measure, splits: [], source: "live" }}
+            view="bars"
+            lens={{ id: "short", name: "Where AI falls short" }}
+            topicPath={(t) => `/topics/${t.id}`}
+            onOpen={vi.fn()}
+            handoffs={{ live: true, busy: false, whyOn: false }}
+            noProblem={{ sessions: 52000, share: 0.72 }}
+          />
+        </MemoryRouter>
+      </ThemeProvider>,
     );
+    const none = screen.getByTestId("no-problem-row");
+    expect(none).toHaveTextContent("No problem · 72%");
+    expect(none).toHaveTextContent("52k");
+  });
+
+  it("names a row by its description and share, and its New chip's day", () => {
+    renderTable({ source: "live" }, [
+      row("cancel", "Cancel subscription", 7200, 0.29, 0.29, {
+        chips: ["new"],
+        share: 0.07,
+        description: "Wants to cancel",
+        first_seen_at: "2026-11-26T08:00:00Z",
+      }),
+    ]);
+    expect(screen.getByText("Cancel subscription")).toHaveAttribute(
+      "title",
+      "Wants to cancel · 7% of all Sessions",
+    );
+  });
+
+  // The design's table: Topic, Sessions (with a small bar), Share, the
+  // measure, Change, Users, Avg cost and Trend, each header sorting it.
+  it("sorts the table by a header, and back the other way", () => {
+    renderTable(
+      { source: "live" },
+      topics.map((topic, i) => ({ ...topic, share: 0.1 * (i + 1), users: i })),
+      "table",
+    );
+    const table = screen.getByRole("table", { name: "Topics" });
+    for (const name of ["Share", "Change", "Users", "Avg cost", "Trend"])
+      expect(
+        within(table).getByRole("columnheader", { name }),
+      ).toBeInTheDocument();
+    const names = () =>
+      within(table)
+        .getAllByRole("row")
+        .slice(1)
+        .map((row) => within(row).getAllByRole("link")[0].textContent);
+    fireEvent.click(within(table).getByRole("button", { name: "Sessions" }));
+    expect(names()[0]).toBe("Track an order");
+    fireEvent.click(within(table).getByRole("button", { name: "Sessions" }));
+    expect(names()[0]).toBe("Change delivery address");
+    fireEvent.click(
+      within(table).getByRole("button", { name: "Resolution rate" }),
+    );
+    expect(names()[0]).toBe("Track an order");
   });
 
   it("names the colours without shares, which it still reads out", async () => {

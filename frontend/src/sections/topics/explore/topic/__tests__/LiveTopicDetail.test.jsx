@@ -22,12 +22,13 @@ import { palette } from "src/theme/palette";
 import { readHandoff } from "src/sections/projects/observeHandoff";
 import { createLiveCohorts } from "../../live/liveCohort";
 import { liveTopicPath } from "../../live/liveModel";
-import LiveTopicDetail, {
+import LiveTopicDetail from "../LiveTopicDetail";
+import {
+  brokeReason,
   chartPeriod,
   silentTip,
   storyOrder,
-} from "../LiveTopicDetail";
-import { brokeReason } from "../TopicTranscript";
+} from "../topicPageModel";
 
 const h = vi.hoisted(() => ({
   mode: "model",
@@ -1665,15 +1666,16 @@ describe("live topic conversations", () => {
       within(section).getByText("free").closest(".MuiChip-root"),
     ).toHaveAttribute("title", "Plan: free");
     expect(within(section).getByText("Where is my refund?")).toBeVisible();
+    // "Broke here" says why, as the design's tooltip does.
     expect(
       within(section)
         .getByText("Your refund was issued.")
-        .closest("[title='Broke here']"),
+        .closest("[title='Broke here: this reply did not do what was asked']"),
     ).not.toBeNull();
     // A resolved conversation shows its last reply, untinted.
     expect(within(section).getByText("Refund confirmed")).toBeVisible();
     const last = within(section).getByText("It reached your card on Monday.");
-    expect(last.closest("[title='Broke here']")).toBeNull();
+    expect(last.closest("[title^='Broke here']")).toBeNull();
     expect(
       within(section).getByRole("button", { name: "All 12.5k" }),
     ).toBeVisible();
@@ -1776,8 +1778,9 @@ describe("live topic conversations", () => {
       ],
     };
     mount();
+    const conversations = screen.getByRole("region", { name: "Conversations" });
     expect(
-      screen.getByText("Returned").closest(".MuiChip-root"),
+      within(conversations).getByText("Returned").closest(".MuiChip-root"),
     ).not.toBeNull();
     // The subtopic's bar reads its outcomes in the same words.
     expect(

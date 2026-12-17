@@ -62,9 +62,15 @@ import TopicConversations from "./TopicConversations";
 import TopicFacts, { alertOn, headerChips } from "./TopicFacts";
 import TopicMenu from "./TopicMenu";
 import TopicMap from "./TopicMap";
-import Breakdown, { SIGNAL_VERBS, topSignal } from "./TopicBreakdownCard";
+import Breakdown from "./TopicBreakdownCard";
 import TopicTranscript from "./TopicTranscript";
 import WhyItHappens from "./WhyItHappens";
+import {
+  chartPeriod,
+  lineWord,
+  silentTip,
+  storyOrder,
+} from "./topicPageModel";
 import { runTopicEdit, undoTopicChange } from "./topicEdits";
 import { checkQuestion, explainQuestion } from "../topicHandoffs";
 
@@ -87,31 +93,6 @@ const COMPARED = {
   prev7: "the previous 7 days",
   prev30: "the previous 30 days",
 };
-
-// The sections in the order that tells this topic's story first, as the
-// design orders them (topic.js): a silent failure leads with the
-// breakdown, since only behaviour shows it; a topic of Where AI falls short
-// (concentrated or not) leads with Close the loop, then the breakdown and
-// the chart; any other topic leads with the chart.
-const DEFAULT_ORDER = ["time", "loop", "cause", "bd", "subs"];
-const LOOP_FIRST = ["loop", "bd", "time", "cause", "subs"];
-const SILENT_ORDER = ["bd", "time", "loop", "cause", "subs"];
-
-export function storyOrder(story, lens) {
-  if (story === "silent") return SILENT_ORDER;
-  if (lens === "short" && (story === "falls_short" || story === "concentrated"))
-    return LOOP_FIRST;
-  return DEFAULT_ORDER;
-}
-
-// The No errors chip's words, from the signal that lifts most: "No errors
-// in Error Feed, but 38% of users asked again".
-export function silentTip(signals, units = "sessions") {
-  const top = topSignal(signals);
-  if (!top) return null;
-  const who = units === "sessions" ? "users" : units;
-  return `No errors in Error Feed, but ${metric(top.rate, "pct")} of ${who} ${SIGNAL_VERBS[top.key]}`;
-}
 
 // What the changes are measured against, for a tooltip: the server's own
 // name for its compare window ("same day last week" on a one-day range),
@@ -166,40 +147,6 @@ function changeOf(cell, against) {
     moved,
     tip: `${moved ? `${down ? "Down" : "Up"} ${amount}${share}` : "No change"} vs ${against}${before}`,
   };
-}
-
-// The chart header's "92% → 61%": the same two figures as the metric strip
-// (the compared period's rate, then this period's), not the chart's first
-// and last days. The end value takes a colour only when the move is
-// significant, as the strip's chip does. Its tooltip is the chart's caption:
-// with a release this topic is clearly worse on, "Resolution rate fell from
-// 92% to 61% after Prompt v2.4 on Nov 24."
-export function chartPeriod(cell, against, release = null) {
-  if (!cell || cell.unit !== "pct") return undefined;
-  if (!Number.isFinite(cell.previous) || !Number.isFinite(cell.value))
-    return undefined;
-  const down = cell.value < cell.previous;
-  const moved = cell.value !== cell.previous && cell.significant;
-  const name = cell.label || "The rate";
-  const caption =
-    release && moved
-      ? `${name} ${down ? "fell" : "rose"} from ${metric(cell.previous, "pct")} to ${metric(cell.value, "pct")} after ${release.label} on ${shortDay(release.date)}. `
-      : "";
-  const tip = `${caption}${metric(cell.previous, "pct")} over ${against}, then ${metric(cell.value, "pct")} over this time range.`;
-  return {
-    from: cell.previous,
-    to: cell.value,
-    worse: moved ? (cell.higher_is_better ? down : !down) : undefined,
-    tip,
-  };
-}
-
-// The chart's one-word legend for its line: the project's word for
-// resolved on the resolution rate, else the measure's first word.
-export function lineWord(measureId, label, labels) {
-  if (measureId === "resolution_rate") return labels?.resolved || "Resolved";
-  const word = String(label || "").replace(/^Eval · /, "").split(" ")[0];
-  return word || "Measure";
 }
 
 // The header's way into an explanation that already exists. A move for the
@@ -579,6 +526,17 @@ function ScopedTopic({ cohort, filters, start, end }) {
     setParams(next, { replace: true });
     startReport.current();
   }, [asksReport, data, params, setParams]);
+  // The row's ⋯ › Rename, merge or split… opens this page with ?action=edit:
+  // the ⋯ menu opens on its changes once the topic has read.
+  const [editing, setEditing] = useState(false);
+  const asksEdit = params.get("action") === "edit" && Boolean(data?.topic);
+  useEffect(() => {
+    if (!asksEdit) return;
+    const next = new URLSearchParams(params);
+    next.delete("action");
+    setParams(next, { replace: true });
+    setEditing(true);
+  }, [asksEdit, params, setParams]);
   // The conversations moved out of this topic here, each with its undo:
   // their cards say so until the page is left.
   const [moved, setMoved] = useState({});
@@ -1152,12 +1110,7 @@ function ScopedTopic({ cohort, filters, start, end }) {
     // Each sub-topic opens its sessions in Sessions ("Topic › sub-topic");
     // one 10 points or more worse than the topic is flagged red.
     subs: data.subtopics?.length > 0 && (
-      <Stack
-        gap={0.5}
-        sx={section}
-        component="section"
-        aria-label="Sub-topics"
-      >
+      <Stack gap={0.5} sx={section} component="section" aria-label="Sub-topics">
         <Stack {...row} sx={{ mb: 0.5 }}>
           <Tooltip
             arrow
@@ -1243,9 +1196,7 @@ function ScopedTopic({ cohort, filters, start, end }) {
         projectId={projectId}
         topicId={topicId}
         onOpenTopic={(item) =>
-          navigate(
-            liveTopicPath(scope, { id: item.topic_id, lens: item.lens }),
-          )
+          navigate(liveTopicPath(scope, { id: item.topic_id, lens: item.lens }))
         }
       />
     ),
@@ -1370,6 +1321,7 @@ function ScopedTopic({ cohort, filters, start, end }) {
             onReport={() => handoff(false)}
             onAlert={openAlert}
             onEdit={editTopic}
+            openOnMount={editing}
           />
         </Stack>
       </Stack>

@@ -1,0 +1,271 @@
+import React, { useState } from "react";
+import PropTypes from "prop-types";
+import { Link as RouterLink, useNavigate } from "react-router-dom";
+import {
+  Box,
+  Stack,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableRow,
+  TableSortLabel,
+  Typography,
+} from "@mui/material";
+import { ROW_HEIGHT, TABLE_HEADER_HEIGHT } from "src/theme/sizes";
+import {
+  formatCount,
+  formatPercent,
+} from "src/sections/projects/Insights/insightsFormat";
+import OutcomeBar from "../OutcomeBars";
+import TopicRowMenu from "../TopicRowMenu";
+import TopicTrend from "../TopicTrend";
+import { Delta, TopicChip } from "../TopicAttention";
+import { deltaText, metric } from "../exploreModel";
+import { shownChips, strongChange } from "./liveModel";
+
+// Live Topics' Table view, as the design draws it: Topic (with its chips),
+// Sessions (with a small outcome bar), Share, the measure, Change (coloured
+// only when the move is big enough to show elsewhere), Users, Avg cost and
+// a 14-day trend. Clicking a header sorts by it (again: the other way);
+// clicking a row opens the topic.
+
+const cell = (topic, key) => {
+  switch (key) {
+    case "name":
+      return String(topic.name || "").toLowerCase();
+    case "sessions":
+      return topic.sessions;
+    case "share":
+      return topic.share;
+    case "measure":
+      return topic.measure?.value;
+    case "change":
+      return topic.measure?.delta;
+    case "users":
+      return topic.users;
+    case "cost":
+      return topic.cost?.per_session_usd ?? topic.facts?.cost?.per_session;
+    default:
+      return null;
+  }
+};
+
+const missing = (value) =>
+  value == null || (typeof value === "number" && !Number.isFinite(value));
+
+/** The rows sorted by a column; empty values always last. */
+function sortRows(topics, key, direction) {
+  if (!key) return topics;
+  const sign = direction === "asc" ? 1 : -1;
+  return [...topics].sort((a, b) => {
+    const x = cell(a, key);
+    const y = cell(b, key);
+    if (missing(x) || missing(y))
+      return Number(missing(x)) - Number(missing(y));
+    if (typeof x === "string") return sign * x.localeCompare(y);
+    return sign * (x - y);
+  });
+}
+
+const right = { textAlign: "right", whiteSpace: "nowrap" };
+
+export default function LiveTopicTable({
+  model,
+  topics,
+  topicPath,
+  onOpen,
+  handoffs,
+  askDenied,
+  limit,
+}) {
+  const navigate = useNavigate();
+  const [sort, setSort] = useState({ key: null, direction: "desc" });
+  const { measure } = model;
+  const units = model.unit_label?.many || "sessions";
+  const max = Math.max(1, ...topics.map((t) => t.sessions || 0));
+  const rows = sortRows(topics, sort.key, sort.direction).slice(0, limit);
+  const columns = [
+    { key: "name", label: "Topic" },
+    {
+      key: "sessions",
+      label: units.charAt(0).toUpperCase() + units.slice(1),
+      align: "right",
+    },
+    { key: "share", label: "Share", align: "right" },
+    { key: "measure", label: measure.label, align: "right" },
+    { key: "change", label: "Change", align: "right" },
+    { key: "users", label: "Users", align: "right" },
+    { key: "cost", label: "Avg cost", align: "right" },
+    { key: null, label: "Trend", align: "right" },
+  ];
+  const choose = (key) =>
+    setSort((before) =>
+      before.key === key
+        ? { key, direction: before.direction === "desc" ? "asc" : "desc" }
+        : { key, direction: key === "name" ? "asc" : "desc" },
+    );
+  return (
+    <Box sx={{ overflowX: "auto" }}>
+      <Table size="small" sx={{ minWidth: 900 }} aria-label="Topics">
+        <TableHead>
+          <TableRow sx={{ height: TABLE_HEADER_HEIGHT.default }}>
+            {columns.map((column) => (
+              <TableCell
+                key={column.label}
+                align={column.align}
+                sortDirection={
+                  column.key && sort.key === column.key
+                    ? sort.direction
+                    : false
+                }
+              >
+                {column.key ? (
+                  <TableSortLabel
+                    active={sort.key === column.key}
+                    direction={
+                      sort.key === column.key ? sort.direction : "desc"
+                    }
+                    onClick={() => choose(column.key)}
+                  >
+                    {column.label}
+                  </TableSortLabel>
+                ) : (
+                  column.label
+                )}
+              </TableCell>
+            ))}
+            <TableCell sx={{ width: 40 }} />
+          </TableRow>
+        </TableHead>
+        <TableBody>
+          {rows.map((topic) => {
+            const strong = strongChange(topic.measure, measure.unit);
+            const chips = shownChips(topic.chips, strong ? ["got_worse"] : []);
+            const delta = topic.measure?.delta;
+            const open = () => navigate(topicPath(topic));
+            return (
+              <TableRow
+                key={topic.id}
+                hover
+                onClick={(event) => {
+                  if (event.target.closest?.("a,button,[role='menu']")) return;
+                  open();
+                }}
+                sx={{ height: ROW_HEIGHT.default, cursor: "pointer" }}
+              >
+                <TableCell sx={{ maxWidth: 320 }}>
+                  <Stack direction="row" alignItems="center" gap={0.75}>
+                    <Typography
+                      component={RouterLink}
+                      to={topicPath(topic)}
+                      variant="s1"
+                      noWrap
+                      sx={{
+                        fontWeight: 500,
+                        color: "text.primary",
+                        textDecoration: "none",
+                        "&:hover": { textDecoration: "underline" },
+                      }}
+                    >
+                      {topic.name}
+                    </Typography>
+                    {chips.map((id) => (
+                      <TopicChip key={id} id={id} dense live />
+                    ))}
+                  </Stack>
+                </TableCell>
+                <TableCell sx={right}>
+                  <Stack
+                    direction="row"
+                    alignItems="center"
+                    justifyContent="flex-end"
+                    gap={1}
+                  >
+                    <Box sx={{ width: 64, display: "flex" }}>
+                      {topic.outcomes && (
+                        <OutcomeBar
+                          topic={topic}
+                          max={max}
+                          soft
+                          labels={model.outcome_labels}
+                        />
+                      )}
+                    </Box>
+                    <span>{formatCount(topic.sessions)}</span>
+                  </Stack>
+                </TableCell>
+                <TableCell sx={right}>{formatPercent(topic.share)}</TableCell>
+                <TableCell sx={right}>
+                  {metric(topic.measure?.value, measure.unit)}
+                </TableCell>
+                <TableCell sx={right}>
+                  {strong ? (
+                    <Delta
+                      reading={topic.measure}
+                      measure={measure}
+                      comparison={topic.comparison}
+                      compact
+                    />
+                  ) : Number.isFinite(delta) && Math.abs(delta) > 1e-8 ? (
+                    <Typography
+                      component="span"
+                      variant="s1"
+                      color="text.secondary"
+                    >
+                      {deltaText(delta, measure.unit)}
+                    </Typography>
+                  ) : (
+                    "–"
+                  )}
+                </TableCell>
+                <TableCell sx={right}>
+                  {Number.isFinite(topic.users)
+                    ? formatCount(topic.users)
+                    : "–"}
+                </TableCell>
+                <TableCell sx={right}>
+                  {metric(cell(topic, "cost"), "usd")}
+                </TableCell>
+                <TableCell sx={right}>
+                  <Box sx={{ display: "inline-flex" }}>
+                    <TopicTrend sparkline={topic.sparkline ?? []} />
+                  </Box>
+                </TableCell>
+                <TableCell sx={{ width: 40, p: 0 }}>
+                  {!model.subset && (
+                    <TopicRowMenu
+                      live
+                      whyOn={handoffs.whyOn}
+                      topic={topic}
+                      busy={handoffs.busy}
+                      askDenied={askDenied}
+                      onOpen={onOpen}
+                      onExplain={handoffs.explain}
+                      onCheck={handoffs.check}
+                      onReport={handoffs.report}
+                      unitsWord={units}
+                      sessionsLink={handoffs.sessions}
+                      listName={handoffs.listName}
+                      onEdit={handoffs.edit}
+                      onHide={handoffs.hide}
+                    />
+                  )}
+                </TableCell>
+              </TableRow>
+            );
+          })}
+        </TableBody>
+      </Table>
+    </Box>
+  );
+}
+LiveTopicTable.propTypes = {
+  model: PropTypes.object.isRequired,
+  topics: PropTypes.array.isRequired,
+  topicPath: PropTypes.func.isRequired,
+  onOpen: PropTypes.func.isRequired,
+  handoffs: PropTypes.object.isRequired,
+  askDenied: PropTypes.bool,
+  limit: PropTypes.number.isRequired,
+};

@@ -13,8 +13,7 @@ export const TOPIC_BACK_PARAM = "topicBack";
 // A name long enough for any topic, short enough for an address.
 const NAME_CHARS = 160;
 const LENS_CHARS = 64;
-const UUID =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** The list a project's topics open in: Sessions, or Trace for traces. */
 export const topicListName = (unit) =>

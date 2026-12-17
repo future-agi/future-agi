@@ -2,6 +2,7 @@ import React from "react";
 import PropTypes from "prop-types";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { palette } from "src/theme/palette";
 import { typography } from "src/theme/typography";
@@ -157,5 +158,44 @@ describe("A topic row's ⋯ menu", () => {
     expect(
       screen.queryByRole("menuitem", { name: /Explain in Reports/ }),
     ).toBeNull();
+  });
+
+  // As the design's row menu: its sessions in Sessions, then the changes.
+  it("opens its sessions, its changes, and hides it", () => {
+    const onEdit = vi.fn();
+    const onHide = vi.fn();
+    render(
+      <MemoryRouter>
+        <ThemeProvider theme={theme}>
+          <TopicRowMenu
+            live
+            topic={topic}
+            onOpen={vi.fn()}
+            onExplain={vi.fn()}
+            onCheck={vi.fn()}
+            unitsWord="calls"
+            listName="Trace"
+            sessionsLink={() => "/dashboard/observe/p1/llm-tracing?topic=x"}
+            onEdit={onEdit}
+            onHide={onHide}
+          />
+        </ThemeProvider>
+      </MemoryRouter>,
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Refund status actions" }),
+    );
+    expect(
+      screen.getByRole("menuitem", { name: "Open its calls in Trace" }),
+    ).toHaveAttribute("href", "/dashboard/observe/p1/llm-tracing?topic=x");
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: "Rename, merge or split…" }),
+    );
+    expect(onEdit).toHaveBeenCalledWith(topic);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Refund status actions" }),
+    );
+    fireEvent.click(screen.getByRole("menuitem", { name: "Hide topic" }));
+    expect(onHide).toHaveBeenCalledWith(topic);
   });
 });

@@ -21,7 +21,7 @@ import { formatCount } from "src/sections/projects/Insights/insightsFormat";
 import { Link as RouterLink } from "react-router-dom";
 import { useTopicSessions } from "../api/topicSessionsApi";
 import { compactCount } from "../live/liveModel";
-import { brokeReason } from "./TopicTranscript";
+import { brokeReason } from "./topicPageModel";
 import { shortDay } from "../exploreModel";
 import { panel, titleStyle } from "../TopicAttention";
 
@@ -202,14 +202,7 @@ function MovedCard({ onUndo }) {
 }
 MovedCard.propTypes = { onUndo: PropTypes.func.isRequired };
 
-function ConversationCard({
-  item,
-  labels,
-  open,
-  canEdit,
-  onRemove,
-  brokeTip,
-}) {
+function ConversationCard({ item, labels, open, canEdit, onRemove, brokeTip }) {
   const reply = item.broke_reply || "";
   const broke = BROKE.has(item.outcome) && item.broke_turn != null;
   const reason = broke ? brokeReason({ role: "agent" }, [], brokeTip) : null;
