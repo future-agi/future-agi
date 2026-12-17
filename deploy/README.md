@@ -898,7 +898,7 @@ endpoint (default `http://host.docker.internal:8787`).
 No `omega-gateway` image is published yet. With `OMEGA_GATEWAY_IMAGE` unset,
 Compose builds the gateway from this checkout's `services/omega-gateway` and
 tags it `futureagi/omega-gateway:local` (add `--build` to `up` to rebuild after
-an update, and pass `--ignore-buildable` to `docker compose ... pull` when the
+an update, and pass `--ignore-buildable` to the Compose `pull` command when the
 overlay is active so Compose does not try to pull the local tag). Set
 `OMEGA_GATEWAY_IMAGE` to run an image you can pull instead (if pulling that tag
 fails, standard Compose `image` + `build` behaviour builds from
