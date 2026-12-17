@@ -12,6 +12,7 @@ import {
   perDay,
   pickCases,
   planTip,
+  projectPerDay,
   stepOrder,
   watchCondition,
   watchKind,
@@ -69,8 +70,10 @@ describe("Close the loop's words and numbers", () => {
 
   it("writes the eval's question from Passes when, and reads it back", () => {
     const question = evalQuestion("Refunds", " Say pending. ");
+    // It answers every new session, so it says what a session about
+    // something else gets.
     expect(question).toBe(
-      "Did the agent get this right for “Refunds”? It passes when: Say pending.",
+      "Did the agent get this right for “Refunds”? Answer Yes if the session is not about it. It passes when: Say pending.",
     );
     expect(passesWhenOf(`Instant eval (live) · ${question}`)).toBe(
       "Say pending.",
@@ -94,6 +97,9 @@ describe("Close the loop's words and numbers", () => {
     };
     expect(perDay(140, week)).toBe(20);
     expect(perDay(140, { start: "x", end: "y" })).toBeNull();
+    // The project's rate, from the topic's count and share.
+    expect(projectPerDay({ sessions: 140, share: 0.25 }, week)).toBe(80);
+    expect(projectPerDay({ sessions: 140, share: null }, week)).toBeNull();
   });
 
   it("names the dataset for the window's last day", () => {

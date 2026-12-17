@@ -213,7 +213,7 @@ it("preserves the topic, metric and time window in the simulation handoff", () =
   });
 });
 
-it("asks for a topic in Scope before a number over every topic opens a fix plan", async () => {
+it("asks for a topic before a number over every topic opens a fix plan", async () => {
   const { enqueueSnackbar } = await import("notistack");
   const explanation = {
     id: "e2",
@@ -221,21 +221,20 @@ it("asks for a topic in Scope before a number over every topic opens a fix plan"
     request: { metric: { type: "measure", id: "resolution_rate" } },
     result: {},
   };
-  mount(
-    <>
-      <button type="button" data-testid="why-scope-scope">
-        Scope
-      </button>
-      <TopicEvidence explanation={explanation} />
-    </>,
-  );
+  mount(<TopicEvidence explanation={explanation} />);
   expect(screen.queryByRole("region", { name: "Topic evidence" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Open fix plan" }));
-  expect(enqueueSnackbar).toHaveBeenCalledWith(
-    "This number covers every topic. Pick a topic in Scope to open its fix plan.",
-    { variant: "info" },
+  const [text, options] = vi.mocked(enqueueSnackbar).mock.calls.at(-1);
+  expect(text).toBe(
+    "This number covers every topic. Pick a topic in Topics to open its fix plan.",
   );
-  expect(screen.getByTestId("why-scope-scope")).toHaveFocus();
+  expect(options.variant).toBe("info");
+  // Its action opens Topics, where a topic is picked.
+  render(options.action());
+  fireEvent.click(screen.getByRole("button", { name: "Open Topics" }));
+  expect(screen.getByTestId("location")).toHaveTextContent(
+    paths.dashboard.insightsHub.overview("p1"),
+  );
 });
 
 it("offers no fix plan on a number over every topic to a viewer", () => {

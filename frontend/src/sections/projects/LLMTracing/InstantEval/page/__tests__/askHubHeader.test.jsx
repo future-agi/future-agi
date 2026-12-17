@@ -50,6 +50,9 @@ vi.mock("../../useInstantEval", async (importOriginal) => ({
   estimateAsk: fakes.estimate,
   findContinuousTask: fakes.findTask,
   createContinuousTask: fakes.createTask,
+  // The evaluators' saved names, as the project's configs list them.
+  namedItems: async (_projectId, items) =>
+    items.map((item) => ({ ...item, name: item.question })),
   useInstantEvals: () => ({
     all: fakes.saved,
     items: fakes.saved,

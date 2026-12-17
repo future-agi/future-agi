@@ -34,7 +34,7 @@ import {
   evalQuestion,
   labelled,
   passesWhenOf,
-  perDay,
+  projectPerDay,
 } from "./loopModel";
 import { CreatedDrawer, LoopStep } from "./LoopParts";
 import { SplitBar } from "./LoopVisuals";
@@ -111,7 +111,8 @@ export default function EvalStep({
   const [started, setStarted] = useState(null);
   const saved = task.data;
   const labels = labelled(topic);
-  const daily = perDay(topic.sessions, window);
+  // It answers every new session, so it runs at the project's rate.
+  const daily = projectPerDay(topic, window);
   const scope = useMemo(
     () =>
       makeScope({
@@ -327,7 +328,7 @@ export default function EvalStep({
           onConfirm={confirm}
           footNote={
             daily != null
-              ? `Runs on ~${formatCount(daily)} ${units.many}/day here`
+              ? `Runs on ~${formatCount(daily)} ${units.many}/day`
               : null
           }
         >

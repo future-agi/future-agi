@@ -89,6 +89,9 @@ RATE_POINTS = 0.03
 RELATIVE_MOVE = 0.08
 VOLUME_MOVE = 0.15
 MIN_N = 30
+# A cheaper route is offered only when it saves at least this share of the
+# cost a unit (new: the prototype's routes save 52-68%).
+ROUTE_MIN_SAVING = 0.2
 # A sub-topic is worse at 10 points (rates) or 12% (other measures).
 SUB_WORSE_POINTS = 0.10
 SUB_WORSE_RELATIVE = 0.12
@@ -1560,9 +1563,10 @@ def _route(ctx, row: dict) -> dict | None:
     """A cheaper route for a well-served, high-volume request, by the change
     cards' cost rule (F279): a topic of What users want, resolved 85% or
     more, with 10% or more of the units, whose cheapest model already
-    serving it does as well (within 2 points) on 30 or more units for
-    less. ``{model, cost, routed_cost, saving, resolution, model_units,
-    model_resolution, guard}`` (costs a unit, in USD), or None."""
+    serving it does as well (within 2 points) on 30 or more units for at
+    least 20% less. ``{model, cost, routed_cost, saving, resolution,
+    model_units, model_resolution, guard}`` (costs a unit, in USD), or
+    None."""
     changes = _optional("changes")
     if changes is None or ctx.lens != WANT or ctx.n_now < MIN_N:
         return None
@@ -1581,6 +1585,10 @@ def _route(ctx, row: dict) -> dict | None:
     if not cheaper:
         return None
     routed = float(cheaper["cost"])
+    # A model a few cents cheaper by chance is no route: the plan swaps its
+    # Create eval for this step only for a real saving.
+    if 1 - routed / cost < ROUTE_MIN_SAVING:
+        return None
     return {
         "model": str(cheaper["model"]),
         "cost": round(float(cost), 6),

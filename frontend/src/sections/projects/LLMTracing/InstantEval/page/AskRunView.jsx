@@ -70,6 +70,7 @@ import {
   LiveTaskUnchecked,
   askError,
   findContinuousTask,
+  namedItems,
   useInstantEvalHistory,
 } from "../useInstantEval";
 import KeepAnswering from "../results/KeepAnswering";
@@ -1488,9 +1489,10 @@ export default function AskRunView({
     queryFn: async () => {
       // A session run's live task is a session watch (as Topics saves).
       if (unit === "sessions") {
+        const named = await namedItems(projectId, questions);
         const found = await findSessionTask({
           projectId,
-          items: questions.map((item) => ({ ...item, unit })),
+          items: named.map((item) => ({ ...item, unit })),
           scopeFilters: liveFilters,
           userId: user?.id,
         });

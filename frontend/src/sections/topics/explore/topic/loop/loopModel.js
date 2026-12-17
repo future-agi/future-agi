@@ -119,9 +119,13 @@ export function planTip({ name, line, route, silent }) {
 
 // ---- Create eval -----------------------------------------------------------
 
-/** The start of the eval's question, the same whatever "Passes when" says. */
+/**
+ * The start of the eval's question, the same whatever "Passes when" says.
+ * The eval answers every new session, so the question scopes itself: a
+ * session about something else passes.
+ */
 export const evalPrefix = (name) =>
-  `Did the agent get this right for “${name}”?`;
+  `Did the agent get this right for “${name}”? Answer Yes if the session is not about it.`;
 const PASSES = " It passes when: ";
 
 /** "Passes when", prefilled from the topic's reported fix. */
@@ -138,7 +142,17 @@ export function passesWhenOf(text) {
   return at < 0 ? "" : String(text).slice(at + PASSES.length).trim();
 }
 
-/** A topic's sessions a day over the window: what a new eval answers. */
+/**
+ * The project's sessions a day over the window, from the topic's count and
+ * share: what an eval on every new session answers. Null without a share.
+ */
+export function projectPerDay(topic, window) {
+  const share = Number(topic?.share);
+  if (!(share > 0) || !Number.isFinite(topic?.sessions)) return null;
+  return perDay(topic.sessions / share, window);
+}
+
+/** A count over the window, a day. */
 export function perDay(sessions, window) {
   const days = (Date.parse(window?.end) - Date.parse(window?.start)) / DAY;
   if (!Number.isFinite(days) || days <= 0 || !Number.isFinite(sessions))

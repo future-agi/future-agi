@@ -478,6 +478,27 @@ export class LiveTaskUnchecked extends Error {
 // The task list names a task's evaluators by config name, which is unique in
 // a project. The names are read fresh by config id, so a question shown
 // without its name, or renamed since, still finds its task.
+/**
+ * The questions with their evaluators' saved names, which a session watch
+ * lists them by (sessionTasks.findSessionTask). A run read back from its
+ * summary knows only each evaluator's id.
+ */
+export async function namedItems(projectId, items) {
+  const ids = items.map((item) => item.configId);
+  if (!ids.length || ids.some((id) => !id)) throw new LiveTaskUnchecked();
+  if (items.every((item) => item.name)) return items;
+  const configs = await listProjectConfigs(projectId);
+  const byId = new Map(configs.map((config) => [String(config.id), config]));
+  return items.map((item) => {
+    const name = item.name || byId.get(String(item.configId))?.name;
+    if (!name)
+      throw new LiveTaskUnchecked(
+        "One of these questions' evaluators is gone, so it can't be answered live.",
+      );
+    return { ...item, name };
+  });
+}
+
 async function liveTaskNames(projectId, items) {
   const ids = items.map((item) => item.configId);
   if (!ids.length || ids.some((id) => !id)) throw new LiveTaskUnchecked();

@@ -1407,6 +1407,7 @@ function ScopedTopic({ cohort, filters, start, end }) {
         silent={data.story === "silent" || Boolean(topic.silent_failure)}
         alert={data.alert}
         askDenied={denied}
+        onAsk={() => handoff(true)}
       />
     ),
     cause: !cohort && topic.root_cause?.text && (

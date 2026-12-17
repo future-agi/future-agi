@@ -225,6 +225,29 @@ def test_a_well_served_big_request_has_a_cheaper_route(observe_project, config):
     assert route["guard"] == pytest.approx(0.98)
 
 
+def test_no_route_for_a_saving_by_chance(observe_project, config):
+    orders = make_topic(observe_project, "Track an order")
+    # The mini costs $0.19 against the big model's $0.20: 2.6% less on the
+    # topic's $0.195 a unit, under the 20% a route needs.
+    add_facts(
+        observe_project,
+        orders,
+        30,
+        attrs={"model": "big-model"},
+        metrics={"cost_usd": 0.2},
+    )
+    add_facts(
+        observe_project,
+        orders,
+        30,
+        attrs={"model": "mini-model"},
+        metrics={"cost_usd": 0.19},
+    )
+    add_facts(observe_project, None, 40)
+
+    assert read(observe_project, orders)["route"] is None
+
+
 def test_no_route_when_the_cheaper_model_resolves_less(observe_project, config):
     orders = make_topic(observe_project, "Track an order")
     # The mini resolves 27 of 30 (90%), well under the topic's level.

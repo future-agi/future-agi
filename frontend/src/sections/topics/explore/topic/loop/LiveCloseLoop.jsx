@@ -10,6 +10,7 @@ import { useCanStartRuns } from "src/sections/projects/runPermission";
 import { CLOSE_LOOP_ID } from "../CloseLoop";
 import DatasetStep from "./DatasetStep";
 import EvalStep from "./EvalStep";
+import { LoopStep } from "./LoopParts";
 import RouteStep from "./RouteStep";
 import SimulateStep from "./SimulateStep";
 import WatchStep from "./WatchStep";
@@ -62,6 +63,7 @@ export default function LiveCloseLoop({
   alert = null,
   basic = false,
   askDenied = false,
+  onAsk,
 }) {
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
@@ -72,7 +74,10 @@ export default function LiveCloseLoop({
     OPENS.has(params.get("action")) ? params.get("action") : null,
   );
   const [flash, setFlash] = useState(null);
-  const evalShown = !askDenied && unit === "sessions" && !route;
+  // A live eval keeps to sessions; on a project that counts runs, step 1
+  // asks the topic's question in Ask instead.
+  const evalSaves = unit === "sessions";
+  const evalShown = !askDenied && !route && (evalSaves || Boolean(onAsk));
   const steps = stepOrder({ route }).filter(
     (id) => id !== STEP_IDS.eval || evalShown,
   );
@@ -80,7 +85,7 @@ export default function LiveCloseLoop({
   const evalTask = useTopicEvalTask({
     projectId,
     name: topic.name,
-    enabled: canRun && evalShown,
+    enabled: canRun && evalShown && evalSaves,
   });
   const dataset = useTopicDataset({
     projectId,
@@ -171,6 +176,17 @@ export default function LiveCloseLoop({
       flash: flash === id,
     };
     if (id === STEP_IDS.route) return <RouteStep {...props} route={route} />;
+    if (id === STEP_IDS.eval && !evalSaves)
+      return (
+        <LoopStep
+          n={n}
+          title="Check in Ask"
+          meta="Opens in Ask"
+          tip={`Asks a yes/no question of this topic's ${units.many} in Ask. Keep answering there saves it as an eval.`}
+          onClick={onAsk}
+          flash={flash === id}
+        />
+      );
     if (id === STEP_IDS.eval)
       return (
         <EvalStep {...props} lens={lens} window={window} task={evalTask} />
@@ -379,4 +395,6 @@ LiveCloseLoop.propTypes = {
   alert: PropTypes.object,
   basic: PropTypes.bool,
   askDenied: PropTypes.bool,
+  // Step 1 on a project that counts runs: the topic's question in Ask.
+  onAsk: PropTypes.func,
 };

@@ -4,7 +4,11 @@ import {
   createSessionTask,
   findSessionTask,
 } from "src/sections/topics/explore/topic/sessionTasks";
-import { createContinuousTask, findContinuousTask } from "../useInstantEval";
+import {
+  createContinuousTask,
+  findContinuousTask,
+  namedItems,
+} from "../useInstantEval";
 
 /**
  * The hub's Keep answering (ask.js:761-767): the run's questions become a
@@ -21,8 +25,12 @@ export async function keepAnswering({
   userId,
 }) {
   const sessions = unit === "sessions";
+  // A session watch lists its questions by their evaluators' names.
   const asked = sessions
-    ? items.map((item) => ({ ...item, unit: "sessions" }))
+    ? (await namedItems(projectId, items)).map((item) => ({
+        ...item,
+        unit: "sessions",
+      }))
     : items;
   const existing = sessions
     ? await findSessionTask({

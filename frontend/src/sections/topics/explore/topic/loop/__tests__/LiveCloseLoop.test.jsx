@@ -279,13 +279,19 @@ describe("Close the loop's head", () => {
     expect(tile("Cheaper model")).toHaveTextContent("−58% cost");
   });
 
-  it("leaves Create eval out without Instant eval, or on a project of runs", () => {
-    const { unmount } = mount({ askDenied: true });
+  it("leaves Create eval out without Instant eval", () => {
+    mount({ askDenied: true });
     expect(within(card()).queryByText("Create eval")).toBeNull();
     expect(within(card()).getByText("0/3 done")).toBeVisible();
-    unmount();
-    mount({ unit: "traces" });
+  });
+
+  it("asks in Ask on a project that counts runs, as its live evals keep to sessions", () => {
+    const onAsk = vi.fn();
+    mount({ unit: "traces", onAsk });
     expect(within(card()).queryByText("Create eval")).toBeNull();
+    expect(within(card()).getByText("0/4 done")).toBeVisible();
+    fireEvent.click(tile("Check in Ask"));
+    expect(onAsk).toHaveBeenCalledTimes(1);
   });
 
   it("shows nothing to a viewer", () => {
@@ -349,31 +355,33 @@ describe("Create eval", () => {
       },
       isLoading: false,
     });
-    mount();
+    mount({ topic: { ...topic, share: 0.1 } });
     fireEvent.click(tile("Create eval"));
     const panel = await drawer("Create eval");
-    expect(within(panel).getByText("120 labelled sessions")).toBeVisible();
+    // The drawer's body shows once the count and credits are read.
+    expect(
+      await within(panel).findByText("120 labelled sessions"),
+    ).toBeVisible();
     expect(
       within(panel).getByRole("img", { name: "Fail 47, Pass 73" }),
     ).toBeVisible();
-    expect(within(panel).getByLabelText("Passes when")).toHaveValue(
+    expect(await within(panel).findByLabelText("Passes when")).toHaveValue(
       'Only confirm a refund after the refund tool returns "issued".',
     );
     const preview = within(panel).getByTestId("eval-preview");
     expect(preview).toHaveTextContent("FailWhere is my refund?");
     expect(preview).toHaveTextContent("PassWas RO-1 refunded?");
-    expect(await within(panel).findByText("120 sessions")).toBeVisible();
+    expect(within(panel).getByText("120 sessions")).toBeVisible();
     expect(within(panel).getByText("about 60 credits")).toBeVisible();
-    expect(
-      within(panel).getByText("Runs on ~17 sessions/day here"),
-    ).toBeVisible();
+    // It answers every new session: the project's 1,200 over 7 days.
+    expect(within(panel).getByText("Runs on ~171 sessions/day")).toBeVisible();
   });
 
   it("asks the topic's question of its sessions, saves a live eval and toasts the way to it", async () => {
     mount();
     fireEvent.click(tile("Create eval"));
     const panel = await drawer("Create eval");
-    fireEvent.change(within(panel).getByLabelText("Passes when"), {
+    fireEvent.change(await within(panel).findByLabelText("Passes when"), {
       target: { value: "Say pending when the tool says pending." },
     });
     const create = await within(panel).findByRole("button", {
@@ -391,7 +399,7 @@ describe("Create eval", () => {
       confirmedRows: 120,
     });
     expect(started.questions[0].question).toBe(
-      "Did the agent get this right for “Refund status”? It passes when: Say pending when the tool says pending.",
+      "Did the agent get this right for “Refund status”? Answer Yes if the session is not about it. It passes when: Say pending when the tool says pending.",
     );
     expect(h.create.mock.calls[0][0]).toMatchObject({
       projectId: "p1",
@@ -428,7 +436,7 @@ describe("Create eval", () => {
       data: {
         id: TASK,
         status: "running",
-        name: "Instant eval (live) · Did the agent get this right for “Refund status”? It passes when: Say pending.",
+        name: "Instant eval (live) · Did the agent get this right for “Refund status”? Answer Yes if the session is not about it. It passes when: Say pending.",
       },
       isLoading: false,
     };
@@ -437,6 +445,9 @@ describe("Create eval", () => {
     const view = await drawer("Eval “Refund status”");
     expect(view).toHaveTextContent("Say pending.");
     fireEvent.click(within(view).getByRole("button", { name: "Undo" }));
+    // Undo asks first: it removes the eval where it lives.
+    expect(h.deleteTask).not.toHaveBeenCalled();
+    fireEvent.click(within(view).getByRole("button", { name: "Remove" }));
     await waitFor(() =>
       expect(h.deleteTask).toHaveBeenCalledWith(
         expect.objectContaining({ id: TASK }),
@@ -522,6 +533,13 @@ describe("Build dataset", () => {
     fireEvent.click(tile("Build dataset"));
     const view = await drawer(`Dataset “${DATASET}”`);
     fireEvent.click(within(view).getByRole("button", { name: "Undo" }));
+    expect(view).toHaveTextContent(
+      "This removes it from Datasets, with anything added to it since.",
+    );
+    fireEvent.click(within(view).getByRole("button", { name: "Keep" }));
+    expect(h.deleteDataset).not.toHaveBeenCalled();
+    fireEvent.click(within(view).getByRole("button", { name: "Undo" }));
+    fireEvent.click(within(view).getByRole("button", { name: "Remove" }));
     await waitFor(() => expect(h.deleteDataset).toHaveBeenCalledWith("d1"));
   });
 });
@@ -601,6 +619,7 @@ describe("Watch after release", () => {
     fireEvent.click(tile("Watch after release"));
     const view = await drawer("Alert: Refund status is back above 85%");
     fireEvent.click(within(view).getByRole("button", { name: "Undo" }));
+    fireEvent.click(within(view).getByRole("button", { name: "Remove" }));
     await waitFor(() =>
       expect(h.remove).toHaveBeenCalledWith({
         alertId: "a1",

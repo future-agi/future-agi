@@ -139,6 +139,9 @@ export function CreatedDrawer({
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
+  // Undo removes it where it lives, with anything added to it since, so it
+  // asks first.
+  const [confirming, setConfirming] = useState(false);
   const undo = async () => {
     setBusy(true);
     setError(null);
@@ -149,6 +152,7 @@ export function CreatedDrawer({
       setError(`Could not undo. Check ${where} and try again.`);
     } finally {
       setBusy(false);
+      setConfirming(false);
     }
   };
   return (
@@ -228,6 +232,34 @@ export function CreatedDrawer({
                 </React.Fragment>
               ))}
             </Box>
+            {confirming && (
+              <Alert
+                severity="warning"
+                action={
+                  <Stack direction="row" spacing={0.5}>
+                    <Button
+                      size="small"
+                      color="inherit"
+                      disabled={busy}
+                      onClick={() => setConfirming(false)}
+                    >
+                      Keep
+                    </Button>
+                    <Button
+                      size="small"
+                      variant="contained"
+                      color="error"
+                      disabled={busy}
+                      onClick={undo}
+                    >
+                      {busy ? "Removing…" : "Remove"}
+                    </Button>
+                  </Stack>
+                }
+              >
+                This removes it from {where}, with anything added to it since.
+              </Alert>
+            )}
             {error && <Alert severity="error">{error}</Alert>}
           </Stack>
         </Box>
@@ -246,11 +278,10 @@ export function CreatedDrawer({
             <Button
               size="small"
               color="inherit"
-              disabled={busy}
-              onClick={undo}
-              sx={{ mr: "auto" }}
+              disabled={busy || confirming}
+              onClick={() => setConfirming(true)}
             >
-              {busy ? "Undoing…" : undoLabel}
+              {undoLabel}
             </Button>
           )}
           <Box sx={{ flex: 1 }} />
