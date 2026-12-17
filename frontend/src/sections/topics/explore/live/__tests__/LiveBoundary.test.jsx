@@ -458,9 +458,9 @@ describe("Live Topics workspace", () => {
     expect(review).toHaveTextContent("3");
     fireEvent.click(review);
     expect(
-      await screen.findByRole("dialog", { name: "Review suggestions" }),
+      await screen.findByRole("dialog", { name: "Review new topics (0)" }),
     ).toBeVisible();
-    expect(await screen.findByText("No new suggestions")).toBeVisible();
+    expect(await screen.findByText("All caught up")).toBeVisible();
   });
   it("opens Settings from the ⋯ menu", async () => {
     serveLive();

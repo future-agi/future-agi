@@ -69,7 +69,7 @@ import {
   mapGroupings,
   opensSavedWhy,
 } from "./liveModel";
-import LiveReview from "./LiveReview";
+import ReviewDrawer from "./customize/ReviewDrawer";
 import LiveTiles from "./LiveTiles";
 import LiveInsights from "./LiveInsights";
 import LiveSplitView from "./LiveSplitView";
@@ -1033,7 +1033,7 @@ function ReadyDashboard({
             canWrite={canWrite}
             onSettings={canWrite ? onSettings : undefined}
             onOpen={(t) => open(t)}
-            onReview={() => setReview(true)}
+            onReview={(id) => setReview(id || true)}
             onExample={(t, id) => open(t, null, id)}
             onBack={() => chooseView("bars")}
             onNavigate={navigate}
@@ -1332,7 +1332,12 @@ function ReadyDashboard({
         />
       )}
       {review && (
-        <LiveReview projectId={projectId} onClose={() => setReview(false)} />
+        <ReviewDrawer
+          projectId={projectId}
+          units={counted}
+          focusId={typeof review === "string" ? review : undefined}
+          onClose={() => setReview(false)}
+        />
       )}
       {history && lens && (
         <TopicHistory

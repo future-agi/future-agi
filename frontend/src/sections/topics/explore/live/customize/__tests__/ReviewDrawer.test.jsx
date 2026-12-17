@@ -1,0 +1,167 @@
+import React from "react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { ThemeProvider, createTheme } from "@mui/material/styles";
+import { palette } from "src/theme/palette";
+import { typography } from "src/theme/typography";
+
+const h = vi.hoisted(() => ({
+  review: { data: { items: [] } },
+  decide: vi.fn(),
+  mini: { data: undefined },
+  snack: vi.fn(),
+}));
+
+vi.mock("src/components/iconify", () => ({ default: () => null }));
+vi.mock("notistack", () => ({
+  enqueueSnackbar: (...a) => h.snack(...a),
+  closeSnackbar: vi.fn(),
+}));
+vi.mock("src/sections/projects/runPermission", () => ({
+  useCanStartRuns: () => true,
+}));
+vi.mock("../../../api/reviewApi", () => ({
+  useTopicReview: () => h.review,
+  useReviewDecision: () => ({ mutateAsync: h.decide, isPending: false }),
+  useReviewMiniMap: () => h.mini,
+}));
+vi.mock("../../liveApi", () => ({
+  useLiveRead: () => ({
+    data: {
+      topics: [
+        { id: "t1", name: "Track an order", sessions: 4000 },
+        { id: "t2", name: "Billing", sessions: 1200 },
+        { id: "t3", name: "Other", sessions: 300 },
+      ],
+    },
+  }),
+}));
+
+import ReviewDrawer from "../ReviewDrawer";
+import { mergeTargets, reviewTotals } from "../reviewModel";
+
+const theme = createTheme({ palette: palette("light"), typography });
+const UNITS = { one: "session", many: "sessions" };
+const ITEM = {
+  id: "r1",
+  lens: "want",
+  name: "Price match",
+  sessions: 214,
+  first_seen: "2026-12-10T00:00:00Z",
+  daily: [0, 0, 3, 10, 20],
+  quotes: [{ quote: "Can you match this price?" }],
+  merge_suggestion: { topic_id: "t2", name: "Billing" },
+};
+
+function setup(props = {}) {
+  const onClose = vi.fn();
+  render(
+    <ThemeProvider theme={theme}>
+      <ReviewDrawer projectId="p1" units={UNITS} onClose={onClose} {...props} />
+    </ThemeProvider>,
+  );
+  return { onClose };
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  h.review = { data: { items: [ITEM] } };
+  h.mini = {
+    data: {
+      points: [
+        { x: 0, y: 0, cls: "bg" },
+        { x: 1, y: 1, cls: "island" },
+        { x: 2, y: 0.5, cls: "target" },
+      ],
+      island: { centroid: [1, 1], radius: 0.2 },
+      target: { centroid: [2, 0.5], radius: 0.3, topic_id: "t2", name: "B" },
+      caption: "Sits next to Billing · 1,180 sessions",
+      bounds: { min: [0, 0], max: [2, 1] },
+    },
+  };
+  h.decide.mockResolvedValue({ topic_id: "t9" });
+});
+
+describe("Review new topics", () => {
+  it("counts what waits, and shows each suggestion with where it sits", () => {
+    setup();
+    expect(
+      screen.getByRole("dialog", { name: "Review new topics (1)" }),
+    ).toBeVisible();
+    expect(screen.getByText("1 new · 214 sessions")).toBeVisible();
+    expect(screen.getByText("Price match")).toBeVisible();
+    expect(screen.getByText("“Can you match this price?”")).toBeVisible();
+    expect(
+      screen.getByRole("img", {
+        name: "Sits next to Billing · 1,180 sessions",
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it("merges into a topic picked from a list with the suggested one first", async () => {
+    setup();
+    fireEvent.click(screen.getByRole("button", { name: "Merge into" }));
+    expect(screen.getByText("Suggested")).toBeVisible();
+    expect(screen.getByText("All topics")).toBeVisible();
+    fireEvent.change(screen.getByRole("textbox", { name: "Find a topic" }), {
+      target: { value: "track" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /^Track an order/ }));
+    await waitFor(() => expect(h.decide).toHaveBeenCalled());
+    expect(h.decide).toHaveBeenCalledWith({
+      projectId: "p1",
+      itemId: "r1",
+      action: "merge",
+      into: "t1",
+      name: null,
+    });
+  });
+
+  it("ignores a suggestion with Undo, which reopens it", async () => {
+    setup();
+    fireEvent.click(screen.getByRole("button", { name: "Ignore" }));
+    await waitFor(() => expect(h.snack).toHaveBeenCalled());
+    const [text, options] = h.snack.mock.calls[0];
+    expect(text).toBe(
+      "Ignored “Price match”. Its sessions stay under Other, and it will not be suggested again unless it doubles.",
+    );
+    render(<>{options.action("k1")}</>);
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    await waitFor(() =>
+      expect(h.decide).toHaveBeenLastCalledWith(
+        expect.objectContaining({ itemId: "r1", action: "reopen" }),
+      ),
+    );
+  });
+
+  it("says All caught up when nothing waits", () => {
+    h.review = { data: { items: [] } };
+    setup();
+    expect(screen.getByText("All caught up")).toBeVisible();
+  });
+
+  it("scrolls to the suggestion it was opened from and marks it", () => {
+    const scroll = vi.fn();
+    window.HTMLElement.prototype.scrollIntoView = scroll;
+    setup({ focusId: "r1" });
+    expect(scroll).toHaveBeenCalled();
+  });
+});
+
+describe("reviewModel", () => {
+  it("adds up what waits and lists merge targets, the suggested one first", () => {
+    expect(reviewTotals([ITEM, { ...ITEM, sessions: 6 }])).toEqual({
+      count: 2,
+      sessions: 220,
+    });
+    const topics = [
+      { id: "t1", name: "Track an order" },
+      { id: "t2", name: "Billing" },
+      { id: "t3", name: "Other" },
+    ];
+    const { suggested, others } = mergeTargets(ITEM, topics);
+    expect(suggested).toEqual({ id: "t2", name: "Billing" });
+    expect(others.map((t) => t.id)).toEqual(["t1"]);
+    expect(mergeTargets(ITEM, topics, "track").suggested).toBeNull();
+  });
+});

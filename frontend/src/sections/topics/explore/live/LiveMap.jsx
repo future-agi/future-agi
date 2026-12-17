@@ -9,6 +9,9 @@ import { findTopics } from "../topicsSort";
 // Why there is no map to draw. A layout is asked for only when the sessions
 // carry embeddings, so with none asked for there is nothing to lay out yet
 // (`reason: "no_vectors"` says so outright). Refresh can't change that.
+// An emerging cluster's suggestion, so Review opens on its card.
+const reviewIdOf = (topic) => topic.emerging?.review_id ?? null;
+
 function mapGap(meta) {
   // A grouping still sorting says how far it has got.
   if (meta?.state === "sorting") {
@@ -203,7 +206,9 @@ export default function LiveMap({
         projectId={project_id}
         canWrite={canWrite}
         onSettings={onSettings}
-        onOpenTopic={(topic) => (topic.emerging ? onReview() : onOpen(topic))}
+        onOpenTopic={(topic) =>
+          topic.emerging ? onReview(reviewIdOf(topic)) : onOpen(topic)
+        }
         onOpenExample={onExample}
         onNavigate={onNavigate}
         onLens={onLens}
