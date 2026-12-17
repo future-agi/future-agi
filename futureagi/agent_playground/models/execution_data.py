@@ -90,4 +90,11 @@ class ExecutionData(BaseModel):
         if not self.node_id:
             self.node = self.node_execution.node
 
-        super().save(*args, **kwargs)
+        payload = self.payload
+        if payload is None:
+            # A bare None is SQL NULL, which the column refuses; store JSON null.
+            self.payload = models.Value(None, models.JSONField())
+        try:
+            super().save(*args, **kwargs)
+        finally:
+            self.payload = payload
