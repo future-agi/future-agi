@@ -72,6 +72,13 @@ const MODEL_HUB_ENDPOINTS = modelHubException(
 );
 
 export const API_CONTRACT_EXCEPTIONS = Object.freeze({
+  "/accounts/organization/audit-logs/": Object.freeze({
+    group: "accounts",
+    status: API_CONTRACT_EXCEPTION_STATUSES.ACTIVE_UNCONTRACTED,
+    reason:
+      "Organization audit log reader; the backend view opts out of Swagger (swagger_schema = None).",
+    next: "Add a Swagger schema to OrganizationAuditLogListAPIView, regenerate swagger.json and the API surface, switch to apiPath(), and remove this entry.",
+  }),
   "/accounts/omega/session-exchange/": Object.freeze({
     group: "accounts",
     status: API_CONTRACT_EXCEPTION_STATUSES.ACTIVE_UNCONTRACTED,
