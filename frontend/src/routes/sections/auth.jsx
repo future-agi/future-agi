@@ -18,10 +18,22 @@ import { SplashScreen } from "src/components/loading-screen";
 // ----------------------------------------------------------------------
 
 // JWT
-const JwtLoginPage = lazyWithRetry(() => import("src/pages/auth/jwt/login"));
-const JwtRegisterPage = lazyWithRetry(
-  () => import("src/pages/auth/jwt/register"),
-);
+const loadJwtLoginPage = () => import("src/pages/auth/jwt/login");
+const loadJwtRegisterPage = () => import("src/pages/auth/jwt/register");
+const JwtLoginPage = lazyWithRetry(loadJwtLoginPage);
+const JwtRegisterPage = lazyWithRetry(loadJwtRegisterPage);
+
+// Preload the active auth page chunk in parallel with deployment-info and auth
+// bootstrap so cold loads do not wait serially for the route chunk after boot.
+export const preloadAuthRouteForPath = (pathname) => {
+  if (pathname === "/auth/jwt/login") return loadJwtLoginPage();
+  if (pathname === "/auth/jwt/register") return loadJwtRegisterPage();
+  return null;
+};
+
+if (typeof window !== "undefined") {
+  preloadAuthRouteForPath(window.location?.pathname)?.catch(() => {});
+}
 const ForgetPassword = lazyWithRetry(
   () => import("src/pages/auth/jwt/forget-password"),
 );
