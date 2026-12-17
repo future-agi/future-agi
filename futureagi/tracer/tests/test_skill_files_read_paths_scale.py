@@ -493,9 +493,11 @@ def test_voice_call_detail_at_the_span_cap_serves_no_evidence(
     monkeypatch.setattr(
         "tracer.services.simulation_recordings.trace_row_metadata", lambda *_: None
     )
+    # Voice detail reads require a request organization; the simulation
+    # context that uses it is stubbed above.
     request = SimpleNamespace(
         validated_query_data={"project_id": PROJECT_ID},
-        organization=None,
+        organization=SimpleNamespace(id="org-files-read"),
         user=None,
     )
 
@@ -891,7 +893,7 @@ def test_a_file_read_key_nested_under_its_own_name_reaches_no_read_path(
     )
     voice_request = SimpleNamespace(
         validated_query_data={"project_id": PROJECT_ID},
-        organization=None,
+        organization=SimpleNamespace(id="org-files-read"),
         user=None,
     )
     response = TraceView()._voice_call_detail_clickhouse(
