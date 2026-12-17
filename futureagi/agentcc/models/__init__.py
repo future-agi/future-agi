@@ -6,6 +6,10 @@ from agentcc.models.account_pool import (
 from agentcc.models.api_key import AgentccAPIKey
 from agentcc.models.auto_reload_consent import AgentccAutoReloadConsent
 from agentcc.models.blocklist import AgentccBlocklist
+from agentcc.models.cap_activation import (
+    AgentccCapActivation,
+    AgentccCapPolicyRevision,
+)
 from agentcc.models.custom_property import AgentccCustomPropertySchema
 from agentcc.models.email_alert import AgentccEmailAlert
 from agentcc.models.guardrail_feedback import AgentccGuardrailFeedback
@@ -47,4 +51,6 @@ __all__ = [
     "AgentccShadowResult",
     "AgentccProviderCredential",
     "AgentccAutoReloadConsent",
+    "AgentccCapActivation",
+    "AgentccCapPolicyRevision",
 ]

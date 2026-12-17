@@ -10843,6 +10843,73 @@
                 }
             ]
         },
+        "/agentcc/caps/daily/": {
+            "get": {
+                "operationId": "agentcc_caps_daily_list",
+                "summary": "Read-only daily model-spend cap counters for one UTC day in micro-USD.",
+                "description": "GET /agentcc/caps/daily/?day=YYYY-MM-DD\n\nA signed-in user reads their own organization; the gateway admin token\nnames the organization with ``organization_id``. A gateway that cannot\nanswer returns 503 ``cap_state_unavailable``, never zeros.",
+                "parameters": [
+                    {
+                        "name": "day",
+                        "in": "query",
+                        "required": false,
+                        "type": "string"
+                    },
+                    {
+                        "name": "organization_id",
+                        "in": "query",
+                        "description": "Admin token only: the organization to read.",
+                        "required": false,
+                        "type": "string",
+                        "format": "uuid"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/CapDailyResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
         "/agentcc/connectors/apps/{app_id}/add/": {
             "post": {
                 "operationId": "agentcc_connectors_apps_add_create",
@@ -151670,6 +151737,100 @@
                     "type": "string",
                     "format": "date-time",
                     "readOnly": true
+                }
+            }
+        },
+        "CapDailyLevel": {
+            "required": [
+                "level",
+                "kind",
+                "limit_micros",
+                "admitted_micros",
+                "held_micros",
+                "activated_at",
+                "refusals",
+                "last_refusal_at"
+            ],
+            "type": "object",
+            "properties": {
+                "level": {
+                    "title": "Level",
+                    "description": "agent:<id> or key_id:<id>.",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "enum": [
+                        "agent",
+                        "key"
+                    ]
+                },
+                "limit_micros": {
+                    "title": "Limit micros",
+                    "description": "The saved config's daily limit in micro-USD; null when the level is no longer configured.",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "admitted_micros": {
+                    "title": "Admitted micros",
+                    "description": "Model spend the cap admitted on the day, in micro-USD.",
+                    "type": "integer"
+                },
+                "held_micros": {
+                    "title": "Held micros",
+                    "description": "Spend held by requests still in flight, in micro-USD.",
+                    "type": "integer"
+                },
+                "activated_at": {
+                    "title": "Activated at",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "refusals": {
+                    "title": "Refusals",
+                    "description": "Calls this org's request log shows refused at this level (org_budget_exceeded) on the UTC day.",
+                    "type": "integer"
+                },
+                "last_refusal_at": {
+                    "title": "Last refusal at",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            }
+        },
+        "CapDailyResponse": {
+            "required": [
+                "day",
+                "enabled",
+                "revision",
+                "levels"
+            ],
+            "type": "object",
+            "properties": {
+                "day": {
+                    "title": "Day",
+                    "description": "The UTC day, YYYY-MM-DD.",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "enabled": {
+                    "title": "Enabled",
+                    "type": "boolean"
+                },
+                "revision": {
+                    "title": "Revision",
+                    "description": "The saved policy revision; 0 when none.",
+                    "type": "integer"
+                },
+                "levels": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/CapDailyLevel"
+                    }
                 }
             }
         },

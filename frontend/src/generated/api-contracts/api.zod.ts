@@ -5961,6 +5961,52 @@ export const AgentccBlocklistsRemoveWordsBody = zod.object({
 });
 
 /**
+ * GET /agentcc/caps/daily/?day=YYYY-MM-DD
+
+A signed-in user reads their own organization; the gateway admin token
+names the organization with ``organization_id``. A gateway that cannot
+answer returns 503 ``cap_state_unavailable``, never zeros.
+ * @summary Read-only daily model-spend cap counters for one UTC day in micro-USD.
+ */
+export const AgentccCapsDailyListQueryParams = zod.object({
+  day: zod.string().optional(),
+  organization_id: zod
+    .guid()
+    .optional()
+    .describe("Admin token only: the organization to read."),
+});
+
+export const AgentccCapsDailyListResponse = zod.object({
+  day: zod.string().min(1).describe("The UTC day, YYYY-MM-DD."),
+  enabled: zod.boolean(),
+  revision: zod.number().describe("The saved policy revision; 0 when none."),
+  levels: zod.array(
+    zod.object({
+      level: zod.string().min(1).describe("agent:<id> or key_id:<id>."),
+      kind: zod.enum(["agent", "key"]),
+      limit_micros: zod
+        .number()
+        .describe(
+          "The saved config's daily limit in micro-USD; null when the level is no longer configured.",
+        ),
+      admitted_micros: zod
+        .number()
+        .describe("Model spend the cap admitted on the day, in micro-USD."),
+      held_micros: zod
+        .number()
+        .describe("Spend held by requests still in flight, in micro-USD."),
+      activated_at: zod.string().min(1),
+      refusals: zod
+        .number()
+        .describe(
+          "Calls this org's request log shows refused at this level (org_budget_exceeded) on the UTC day.",
+        ),
+      last_refusal_at: zod.string().min(1),
+    }),
+  ),
+});
+
+/**
  * POST/DELETE ``/agentcc/connectors/apps/<app_id>/add/`` — add or remove a
 catalog connector (including Instant Managed / ``managed_vendor`` providers)
 on the org's MCP configuration and push it to the gateway.
