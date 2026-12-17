@@ -1352,44 +1352,33 @@ def read_session_message_filter_values(
         if search
         else ""
     )
-    query = f"""
-        WITH latest_roots AS (
-            SELECT
-                project_id,
-                trace_id,
-                id,
-                start_time,
-                argMax(is_deleted, _version) AS latest_is_deleted,
-                argMax(tuple(parent_span_id), _version).1 AS latest_parent_span_id,
-                argMax(tuple(trace_session_id), _version).1
-                    AS latest_trace_session_id,
-                argMax(tuple(input), _version).1 AS latest_input
-            FROM spans
-            PREWHERE project_id = toUUID(%(project_id)s)
-              AND start_time >= %(window_start)s
-              AND start_time < %(window_end)s
-            GROUP BY project_id, trace_id, id, start_time
-        ),
-        session_messages AS (
-            SELECT
-                {resolved_session} AS resolved_trace_session_id,
-                {aggregate}(latest_input, start_time) AS val
-            FROM latest_roots
-            {session_join}
-            WHERE latest_is_deleted = 0
-              AND (latest_parent_span_id IS NULL OR latest_parent_span_id = '')
-              AND latest_trace_session_id IS NOT NULL
-              AND latest_trace_session_id != toUUID('{NIL_UUID}')
-            GROUP BY resolved_trace_session_id
+    from tracer.services.clickhouse.v2 import trajectory_sql
+
+    state = trajectory_sql.trajectory_read_state()
+    if trajectory_sql.require_logical_reads_for(project_id, state):
+        query = _logical_session_message_values_sql(
+            aggregate=aggregate,
+            session_join=session_join,
+            resolved_session=resolved_session,
+            search_clause=search_clause,
         )
-        SELECT DISTINCT toString(val) AS val
-        FROM session_messages
-        WHERE val IS NOT NULL
-          AND toString(val) != ''
-          {search_clause}
-        ORDER BY val
-        LIMIT %(result_limit)s OFFSET %(result_offset)s
-    """
+    elif state.projects_pointers:
+        # The scope has no item: the stored input is the content, but a
+        # compacted message the gate could not see fails the read (503)
+        # instead of listing its preview.
+        query = _guarded_session_message_values_sql(
+            aggregate=aggregate,
+            session_join=session_join,
+            resolved_session=resolved_session,
+            search_clause=search_clause,
+        )
+    else:
+        query = _session_message_values_sql(
+            aggregate=aggregate,
+            session_join=session_join,
+            resolved_session=resolved_session,
+            search_clause=search_clause,
+        )
     params: dict[str, Any] = {
         "project_id": str(project_id),
         "window_start": window_start,
@@ -1399,15 +1388,24 @@ def read_session_message_filter_values(
     }
     if search:
         params["filter_value_search"] = search
-    result = analytics.execute_ch_query(
-        query,
-        params,
-        timeout_ms=FILTER_VALUE_READ_TIMEOUT_MS,
-        settings={
-            **FILTER_VALUE_READ_SETTINGS,
-            "max_result_rows": int(page_size) + 1,
-        },
-    )
+    try:
+        result = analytics.execute_ch_query(
+            query,
+            params,
+            timeout_ms=FILTER_VALUE_READ_TIMEOUT_MS,
+            settings={
+                **FILTER_VALUE_READ_SETTINGS,
+                "max_result_rows": int(page_size) + 1,
+            },
+        )
+    except Exception as exc:
+        typed = trajectory_sql.logical_content_error(exc)
+        if typed is None:
+            raise
+        trajectory_sql.report_logical_content_failure(
+            typed, params, surface="session_message_filter_values"
+        )
+        raise typed from exc
     rows = tuple(str(row["val"]) for row in (result.data or []))
     has_more = len(rows) > int(page_size)
     candidate_values = rows[: int(page_size)]
@@ -1463,6 +1461,180 @@ def read_session_message_filter_values(
         window_end,
         has_more=has_more,
     )
+
+
+def _session_message_values_sql(
+    *, aggregate: str, session_join: str, resolved_session: str, search_clause: str
+) -> str:
+    """The dev statement: each session's first/last root input as stored."""
+    return f"""
+        WITH latest_roots AS (
+            SELECT
+                project_id,
+                trace_id,
+                id,
+                start_time,
+                argMax(is_deleted, _version) AS latest_is_deleted,
+                argMax(tuple(parent_span_id), _version).1 AS latest_parent_span_id,
+                argMax(tuple(trace_session_id), _version).1
+                    AS latest_trace_session_id,
+                argMax(tuple(input), _version).1 AS latest_input
+            FROM spans
+            PREWHERE project_id = toUUID(%(project_id)s)
+              AND start_time >= %(window_start)s
+              AND start_time < %(window_end)s
+            GROUP BY project_id, trace_id, id, start_time
+        ),
+        session_messages AS (
+            SELECT
+                {resolved_session} AS resolved_trace_session_id,
+                {aggregate}(latest_input, start_time) AS val
+            FROM latest_roots
+            {session_join}
+            WHERE latest_is_deleted = 0
+              AND (latest_parent_span_id IS NULL OR latest_parent_span_id = '')
+              AND latest_trace_session_id IS NOT NULL
+              AND latest_trace_session_id != toUUID('{NIL_UUID}')
+            GROUP BY resolved_trace_session_id
+        )
+        SELECT DISTINCT toString(val) AS val
+        FROM session_messages
+        WHERE val IS NOT NULL
+          AND toString(val) != ''
+          {search_clause}
+        ORDER BY val
+        LIMIT %(result_limit)s OFFSET %(result_offset)s
+    """
+
+
+def _logical_session_message_values_sql(
+    *, aggregate: str, session_join: str, resolved_session: str, search_clause: str
+) -> str:
+    """The same statement over each message's logical text.
+
+    The session's first/last latest live root is chosen exactly as in the
+    dev statement (the input, its encoding and envelope travel as one value
+    through the same ``argMin``/``argMax``); its text is then the stored
+    input on an inline side and the rebuilt text on a compacted one
+    (``trajectory_sql.logical_text_join_sql``), so DISTINCT, the search and
+    the order see what an inline row holds. A compacted message whose
+    content did not rebuild fails the read (503), never a preview.
+    """
+    from tracer.services.clickhouse.v2 import trajectory_sql
+
+    join, text = trajectory_sql.logical_text_join_sql(
+        trajectory_sql.INPUT_SIDE,
+        project_sql="project_id = toUUID(%(project_id)s)",
+        alias="session_message_rows",
+    )
+    return _pointer_session_message_values_sql(
+        aggregate=aggregate,
+        session_join=session_join,
+        resolved_session=resolved_session,
+        search_clause=search_clause,
+        text=text,
+        join=join,
+    )
+
+
+def _guarded_session_message_values_sql(
+    *, aggregate: str, session_join: str, resolved_session: str, search_clause: str
+) -> str:
+    """The dev statement for a scope the item gate found without items, while
+    the pointer columns exist (READY or KILLED).
+
+    Each session's message is chosen as in the logical statement and its
+    value is the stored input, as in the dev statement; a chosen message
+    that is compacted all the same fails the read instead of listing its
+    preview (``trajectory_sql.inline_scope_guard_text_sql``, over the
+    message's own write time): with ``LOGICAL_CONTENT_NOT_YET_VISIBLE``
+    (retried) when it was written within the fresh window and its items can
+    still be on their way to this replica, else with
+    ``LOGICAL_CONTENT_UNAVAILABLE``. A root that is no session's first/last
+    message is not read, so it cannot fail the read.
+    """
+    from tracer.services.clickhouse.v2 import trajectory_sql
+
+    return _pointer_session_message_values_sql(
+        aggregate=aggregate,
+        session_join=session_join,
+        resolved_session=resolved_session,
+        search_clause=search_clause,
+        text=trajectory_sql.inline_scope_guard_text_sql(
+            trajectory_sql.INPUT_SIDE, "session_message_rows"
+        ),
+        join="",
+    )
+
+
+def _pointer_session_message_values_sql(
+    *,
+    aggregate: str,
+    session_join: str,
+    resolved_session: str,
+    search_clause: str,
+    text: str,
+    join: str,
+) -> str:
+    """The message statement over rows that carry the pointer columns and the
+    span's write time: ``text`` (over ``session_message_rows``, with
+    ``join``) is the value of each session's chosen message."""
+    return f"""
+        WITH latest_roots AS (
+            SELECT
+                project_id,
+                trace_id,
+                id,
+                start_time,
+                argMax(is_deleted, _version) AS latest_is_deleted,
+                argMax(tuple(parent_span_id), _version).1 AS latest_parent_span_id,
+                argMax(tuple(trace_session_id), _version).1
+                    AS latest_trace_session_id,
+                argMax(
+                    tuple(input, payload_encoding, payload_envelope, created_at),
+                    _version
+                ) AS latest_message
+            FROM spans
+            PREWHERE project_id = toUUID(%(project_id)s)
+              AND start_time >= %(window_start)s
+              AND start_time < %(window_end)s
+            GROUP BY project_id, trace_id, id, start_time
+        ),
+        session_messages AS (
+            SELECT
+                {resolved_session} AS resolved_trace_session_id,
+                {aggregate}(tuple(latest_message, latest_roots.project_id), start_time)
+                    AS session_message
+            FROM latest_roots
+            {session_join}
+            WHERE latest_is_deleted = 0
+              AND (latest_parent_span_id IS NULL OR latest_parent_span_id = '')
+              AND latest_trace_session_id IS NOT NULL
+              AND latest_trace_session_id != toUUID('{NIL_UUID}')
+            GROUP BY resolved_trace_session_id
+        ),
+        session_message_rows AS (
+            SELECT
+                tupleElement(session_message, 2) AS project_id,
+                tupleElement(tupleElement(session_message, 1), 1) AS input,
+                tupleElement(tupleElement(session_message, 1), 2) AS payload_encoding,
+                tupleElement(tupleElement(session_message, 1), 3) AS payload_envelope,
+                tupleElement(tupleElement(session_message, 1), 4) AS created_at
+            FROM session_messages
+        ),
+        session_message_texts AS (
+            SELECT {text} AS val
+            FROM session_message_rows
+            {join}
+        )
+        SELECT DISTINCT toString(val) AS val
+        FROM session_message_texts
+        WHERE val IS NOT NULL
+          AND toString(val) != ''
+          {search_clause}
+        ORDER BY val
+        LIMIT %(result_limit)s OFFSET %(result_offset)s
+    """
 
 
 __all__ = [

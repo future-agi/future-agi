@@ -66,6 +66,9 @@ from tracer.services.analysis_retention import (
 
 logger = structlog.get_logger(__name__)
 
+# The reason a unit is skipped when a root's full content could not be read.
+CONTENT_UNAVAILABLE_ERROR = "Full trace content is unavailable."
+
 # Why a call of a run could not be read (units.load_calls marks each).
 UNREAD_REASONS = ("not_found", "refused", "store_failed")
 
@@ -448,6 +451,10 @@ def prepare(run_id: str) -> list[int]:
             unread += 1
             reason = str(text.metrics["unreadable"])
             unread_reasons[reason] = unread_reasons.get(reason, 0) + 1
+        elif text is not None and getattr(text, "content_unavailable", False):
+            # Never read from a preview: the unit is skipped and says why.
+            unit.status = "skipped"
+            unit.error = CONTENT_UNAVAILABLE_ERROR
         elif text is None or not (v2 or text.content.strip()):
             unit.status = "skipped"
             unit.error = "No readable input or output."

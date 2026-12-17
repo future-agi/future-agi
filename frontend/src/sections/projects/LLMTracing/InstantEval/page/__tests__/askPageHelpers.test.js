@@ -118,6 +118,24 @@ describe("an answers row as a record", () => {
       error: null,
     });
   });
+
+  it("keeps the marker of an excerpt whose input could not be read", () => {
+    const gone = toRecord(
+      row(
+        "s3",
+        "2026-10-13T14:20:00Z",
+        {},
+        { excerpt: "", content_unavailable: ["input"] },
+      ),
+      "sessions",
+    );
+    expect(gone.content_unavailable).toEqual(["input"]);
+    expect(gone.excerpt).toBe("");
+    // A row that was read has no marker at all, not an empty one.
+    expect(record("s4", "2026-10-13T14:30:00Z")).not.toHaveProperty(
+      "content_unavailable",
+    );
+  });
 });
 
 describe("a run read from its summary", () => {

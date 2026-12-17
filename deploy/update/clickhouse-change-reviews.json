@@ -51,8 +51,8 @@
     },
     {
       "path": "futureagi/tracer/services/clickhouse/oss_native_bootstrap.py",
-      "before_sha256": "8df73a59a7cf70e80c6d4479beffb44b8a6991d7b60bc6679de38a6169c1f654",
-      "after_sha256": "10accacc01d7a4b7bdde3041f4a0e33d24937393d102e471dc14279e3f9bdc5c",
+      "before_sha256": "10accacc01d7a4b7bdde3041f4a0e33d24937393d102e471dc14279e3f9bdc5c",
+      "after_sha256": "13d558ec67a4dcf8d46d345ca5b9a4adbb71b33f07489341cfc0cfae81e58fe3",
       "declaration": {
         "schema_version": 1,
         "risk_classes": [
@@ -83,11 +83,12 @@
           "clickhouse:list_current_user_activity",
           "clickhouse:tables",
           "clickhouse:columns",
-          "clickhouse:storage_policies"
+          "clickhouse:storage_policies",
+          "clickhouse:trajectory_items"
         ],
-        "mitigation": "No statement changes. Incompatible native dictionary/table/view errors now carry the BootstrapError detail and _check_view_columns failures raise NativeBootstrapError; DDL text, order and targets are unchanged.",
+        "mitigation": "Reviewed 14 Dec 2026. Adds one named retained-layout upgrade, native:040_trajectory_store: only the packaged 040 statements still missing, database-qualified (CREATE TABLE IF NOT EXISTS trajectory_items when absent, then the six-column ALTER TABLE spans ADD COLUMN IF NOT EXISTS with constant defaults); other column types/defaults are refused and nothing else in a retained layout is written. Fresh spans carry the same six columns. Rehearsed 14 Dec 2026 on ClickHouse 25.3.14.14 with 10M spans in a dev-created native layout: upgrade 0.98 s with writers stopped and 0.30 s with a previous-release writer inserting throughout (26/26 batches ok); spans checksum, part names and bytes unchanged, 0 mutations, old rows read payload_encoding inline, rerun a no-op, and the previous release's inspector still accepts the upgraded layout. Earlier reviewed change, unchanged here: inspect the destination; CREATE IF NOT EXISTS only into a compatible empty selected layout; no POPULATE or automatic DDL rollback. Rollback: previous release boots on the upgraded layout while no span references items (collector dormant-mode refusal); for a failed transition use the sealed cold backup, not blanket drops. Re-pinned after merging dev (error-detail wrapping from #11906, no DDL changes): this PR's delta to the file is unchanged.",
+        "review": "https://github.com/future-agi/future-agi/pull/9905#discussion_r4910126816",
         "reviewer": "nik13",
-        "review": "https://github.com/future-agi/future-agi/pull/11906#discussion_r4958340567",
         "large_volume_rehearsal": true
       }
     },
@@ -733,8 +734,8 @@
     },
     {
       "path": "futureagi/tfc/management/commands/bootstrap_install.py",
-      "before_sha256": "b92f73cbc876f4df2ae393f10db8b4d651b12584ab58d6408fb79f7580481bf0",
-      "after_sha256": "c2272591ce33bfd7596f24cb68e19ed395f95bec68db1f8e336247f8b102850a",
+      "before_sha256": "c2272591ce33bfd7596f24cb68e19ed395f95bec68db1f8e336247f8b102850a",
+      "after_sha256": "8aa6c59857e99d9a0b029d68f55dc05d81265c8d17401473346767b9ee0cc89a",
       "declaration": {
         "schema_version": 1,
         "risk_classes": [
@@ -760,18 +761,20 @@
           "clickhouse:list_current_user_activity",
           "clickhouse:derived_metric_snapshot_units",
           "clickhouse:derived_metric_snapshot_buckets",
-          "clickhouse:schema_versions"
+          "clickhouse:schema_versions",
+          "clickhouse:spans",
+          "clickhouse:trajectory_items"
         ],
-        "mitigation": "No ClickHouse statement changes (CREATE DATABASE/USER and ALTER USER untouched). Adds a guard that reads PostgreSQL django_migrations for applied migrations unknown on disk, with a known-renames/historical allowlist and an explicit FI_ALLOW_UNKNOWN_MIGRATIONS override. No ClickHouse schema or data change.",
+        "mitigation": "Three reviewed changes since main. (3) Reviewed 14 Dec 2026: only the native-schema failure hint changes, now naming ALTER on spans, which the 040 step needs (six constant-default columns, metadata only: rehearsed 14 Dec 2026 on 10M spans, 0.27 s, parts, bytes and checksum unchanged, no mutation). No statement, step order or argument changes. Earlier, unchanged here: (1) Adds only the Metrics schema step; existing statements are unchanged. While METRICS_ENABLED is on it runs the packaged receipt-based runner on files 009, 011 and 028-038 (CREATE/ADD COLUMN IF NOT EXISTS and view replacement; 011's materialized view is protected by its receipt). No backfill, mutation or TTL change, never --force, skipped on hosted production. A failure or drift is logged at ERROR and startup continues with only Metrics unavailable. Rollback: older code ignores the new tables; no data is dropped. (2) Adds only an advisory seed_ready_environments step after migrate and seed_system_evals, before the ClickHouse steps. It issues no ClickHouse statement, does not reorder the native or Metrics schema steps and touches no table the gate tracks. Each archive is refused unless its size and SHA-256 match the pinned list; downloads have a timeout and a size cap. A failure (including no network) is logged and the bootstrap continues. Re-pinned after merging dev (#11906 unknown-migrations guard and failure hint): no ClickHouse statement changes.",
+        "review": "https://github.com/future-agi/future-agi/pull/9905#discussion_r4909968356",
         "reviewer": "nik13",
-        "review": "https://github.com/future-agi/future-agi/pull/11906#discussion_r4958340567",
         "large_volume_rehearsal": true
       }
     },
     {
       "path": "futureagi/tracer/queries/scan_clustering.py",
-      "before_sha256": "6a0e6c562753ffe92f9606034d05582f77336dd3576c806dd4b2677a1f47f577",
-      "after_sha256": "98667ae3e2d38f4f4da4c8068521a1e52b36083ab4e2a7b005ce91324fa0a336",
+      "before_sha256": "98667ae3e2d38f4f4da4c8068521a1e52b36083ab4e2a7b005ce91324fa0a336",
+      "after_sha256": "3a8db236fe0c2983196697a356717ea000f2da71213ad4eee3c334245b53f357",
       "declaration": {
         "schema_version": 1,
         "risk_classes": [
@@ -780,9 +783,9 @@
         "tables": [
           "clickhouse:cluster_centroids"
         ],
-        "mitigation": "No ClickHouse statement is added, removed or edited. The only ClickHouse statement in this file is the pre-existing ALTER TABLE cluster_centroids DELETE in delete_cluster_centroid; this PR only adds FeedIssueStatus.REOPENED to the Postgres-only _TRIAGED tuple.",
-        "review": "https://github.com/future-agi/future-agi/pull/5666#discussion_r4787104125",
-        "reviewer": "NVJKKartik",
+        "mitigation": "Reviewed 14 Dec 2026. No ClickHouse statement is added, removed or edited: the only ClickHouse statement in this file is still the pre-existing ALTER TABLE cluster_centroids DELETE in delete_cluster_centroid. This change only filters TraceScanResult to COMPLETED rows (Postgres) and stops embedding a root input that is only a stored preview (the exact attribute is still used; skipped traces are logged). No stored data changes; nothing to roll back beyond the code.",
+        "review": "https://github.com/future-agi/future-agi/pull/9905#discussion_r4910023665",
+        "reviewer": "nik13",
         "large_volume_rehearsal": true
       }
     },
@@ -1144,7 +1147,7 @@
     {
       "path": "futureagi/tracer/services/clickhouse/v2/apply_schema.py",
       "before_sha256": "0c54101366fd01369d4de1aeb6f831bae70676269ad67081c00cb9fae77baabd",
-      "after_sha256": "0ad8a2b947ca1a8edd5d9a6851b6221f5c324042fd2cd36ab01d7708cb4c0c83",
+      "after_sha256": "19119803e2cfbc121b51a73895a34f85298a976545de98498bab50dfdad5ee82",
       "declaration": {
         "schema_version": 1,
         "risk_classes": [
@@ -1222,11 +1225,17 @@
           "clickhouse:tracer_eval_logger_v2",
           "clickhouse:tracer_trace",
           "clickhouse:traces",
-          "clickhouse:trajectory_items"
+          "clickhouse:trajectory_items",
+          "clickhouse:tables",
+          "clickhouse:span_attribute_catalog_activations",
+          "clickhouse:span_attribute_catalog_checkpoints",
+          "clickhouse:span_attribute_catalog_deliveries",
+          "clickhouse:span_attribute_catalog_source_streams",
+          "clickhouse:span_attribute_key_catalog"
         ],
-        "mitigation": "Adds one CREATE DATABASE IF NOT EXISTS for the target v2 database, run on a client bound to no database before the bound client connects, skipped for default. The name must match ^[A-Za-z_][A-Za-z0-9_]*$ and is backtick-quoted; in replicated mode it runs ON CLUSTER with the cluster name SchemaTopology already validated. No table DDL, data write, mutation, lock or scan: existing tables and schema_versions rows are untouched, so volume does not matter. A failed create (no grant on a pre-provisioned database) is logged and the bound client then fails loudly if the database is missing. Reverting the code is the rollback; at most an empty database was created.",
+        "mitigation": "Two reviewed changes against dev, both carried by this file. (1) #12493 (review https://github.com/future-agi/future-agi/pull/12493#discussion_r4962240544): Adds one CREATE DATABASE IF NOT EXISTS for the target v2 database, run on a client bound to no database before the bound client connects, skipped for default. The name must match ^[A-Za-z_][A-Za-z0-9_]*$ and is backtick-quoted; in replicated mode it runs ON CLUSTER with the cluster name SchemaTopology already validated. No table DDL, data write, mutation, lock or scan: existing tables and schema_versions rows are untouched, so volume does not matter. A failed create (no grant on a pre-provisioned database) is logged and the bound client then fails loudly if the database is missing. Reverting the code is the rollback; at most an empty database was created. (2) #9905: Reviewed 14 Dec 2026. File selection only: a plain apply_schema run now skips the gated 040_trajectory_items.sql (empty trajectory_items table plus six constant-default spans columns); naming it needs --allow-trajectory-store-schema, or FI_ALLOW_TRAJECTORY_STORE_SCHEMA=1 for a named file, and is refused before connecting otherwise. The file's own statements (schema_versions ledger, catalog topology guard read) are unchanged. Rehearsed 14 Dec 2026 on ClickHouse 25.3.14.14 with 10M spans and 10M trajectory_items: on an install that already has 040 the new plain run changes no rows, parts, mutations or ledger rows (0.22 s); on a pre-040 install it applies nothing, and the explicit flagged apply is metadata only (0.27 s, spans checksum, part names and bytes unchanged, no mutation). Roll back by reverting the runner code; an already applied 040 stays and is dropped only by a separate operator step.",
         "reviewer": "nik13",
-        "review": "https://github.com/future-agi/future-agi/pull/12493#discussion_r4962240544",
+        "review": "https://github.com/future-agi/future-agi/pull/9905#discussion_r4909955686",
         "large_volume_rehearsal": true
       }
     }

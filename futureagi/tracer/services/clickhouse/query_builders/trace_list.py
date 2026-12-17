@@ -397,7 +397,9 @@ class TraceListQueryBuilder(BaseQueryBuilder):
         except (TypeError, ValueError):
             return False
         return (
-            supports_trace_filters(bounded_filters)
+            supports_trace_filters(
+                bounded_filters, project_ids=self.project_ids or self.project_id
+            )
             and self.bounded_filter_degraded_error_code() is None
         )
 
@@ -441,6 +443,7 @@ class TraceListQueryBuilder(BaseQueryBuilder):
         return partition_trace_filter_plans(
             filters,
             filter_builder_cls=self._FILTER_BUILDER_CLS,
+            project_ids=self.project_ids or self.project_id,
             use_display_trace_name=self._use_display_trace_name,
         )
 
@@ -1019,7 +1022,9 @@ class TraceListQueryBuilder(BaseQueryBuilder):
             return "unsupported_filter_modifiers"
         if not self._active_non_time_filters() and not self.search:
             return None
-        if not supports_trace_filters(self._bounded_filters()):
+        if not supports_trace_filters(
+            self._bounded_filters(), project_ids=self.project_ids or self.project_id
+        ):
             return (
                 "unsupported_filter_shape"
                 if targets_trace_filter_domain(self.filters)

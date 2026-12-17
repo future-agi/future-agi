@@ -380,7 +380,8 @@ def clickhouse_native_schema(log: Callable[[str], None], timeout: int) -> None:
         raise BootstrapError(
             "ClickHouse native schema install failed (see above). Check CH_HOST, "
             "CH_PORT, CH_HTTP_PORT, CH_DATABASE, ClickHouse table-creation "
-            "permissions, or a schema mismatch against an existing table."
+            "permissions (including ALTER on spans to add its columns), or a "
+            "schema mismatch against an existing table."
         )
     log(f"ClickHouse native schema done in {time.monotonic() - started:.1f}s")
 
