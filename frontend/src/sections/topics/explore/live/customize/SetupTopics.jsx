@@ -171,12 +171,7 @@ function HowCards({ preview, units }) {
       }}
     >
       {cards.map((c) => (
-        <Stack
-          key={c.title}
-          gap={1.5}
-          sx={{ ...panelSx, p: 2 }}
-          title={c.help}
-        >
+        <Stack key={c.title} gap={1.5} sx={{ ...panelSx, p: 2 }} title={c.help}>
           <Box sx={{ minHeight: 56 }}>{c.body}</Box>
           <Typography variant="m3" sx={{ fontWeight: 600 }}>
             {c.title}
