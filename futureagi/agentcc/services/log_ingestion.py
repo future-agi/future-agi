@@ -253,6 +253,20 @@ def _parse_datetime(value):
         return None
 
 
+def _entry_priced_at(entry):
+    """The entry's own UTC timestamp, the instant its catalogue price is read at.
+
+    The gateway writes UTC, so a timestamp without an offset is read as UTC.
+    None (price at the clock) when the entry has no usable timestamp.
+    """
+    parsed = _parse_datetime(entry.get("timestamp") or entry.get("started_at"))
+    if not isinstance(parsed, datetime):
+        return None
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        return parsed.replace(tzinfo=UTC)
+    return parsed.astimezone(UTC)
+
+
 def _truncate_json(value, max_size=MAX_BODY_SIZE):
     if value is None:
         return None
@@ -353,6 +367,7 @@ def _compute_cost(entry):
     from agentic_eval.core_evals.fi_utils.token_count_helper import calculate_total_cost
     from agentic_eval.core_evals.run_prompt.model_pricing import get_model_info
 
+    priced_at = _entry_priced_at(entry)
     for model in [entry.get("resolved_model"), entry.get("model")]:
         if not model:
             continue
@@ -386,7 +401,7 @@ def _compute_cost(entry):
             token_usage["quality"] = quality
 
         try:
-            result = calculate_total_cost(model, token_usage) or {}
+            result = calculate_total_cost(model, token_usage, at=priced_at) or {}
             # Do not store generic default fallback estimates (such as the
             # $15/1M character TTS default) as a known request cost; leave
             # unpriced requests at 0 so they stay marked unpriced.

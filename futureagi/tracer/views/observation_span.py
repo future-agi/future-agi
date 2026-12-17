@@ -41,6 +41,7 @@ from django.db.models import (
 from django.db.models.functions import JSONObject, Round
 from django.http.request import RawPostDataException
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 from drf_yasg import openapi
 from rest_framework import serializers, status
 from rest_framework.decorators import action
@@ -813,6 +814,20 @@ def _build_eval_metric_entry(
         return (100.0 if output_bool else 0.0), "bool"
 
     return None, None
+
+
+def _span_start_instant(value) -> datetime | None:
+    """A posted span's start as a zoned instant, for pricing it at that time.
+    A start with no zone, or one that isn't a date and time, gives None, and
+    the span is priced at the clock; validation of the field is left as it is."""
+    if isinstance(value, str):
+        try:
+            value = parse_datetime(value)
+        except ValueError:
+            return None
+    if isinstance(value, datetime) and value.tzinfo is not None:
+        return value
+    return None
 
 
 def _matches_resolved_project(span, project_id):
@@ -2335,6 +2350,9 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     # up in the request organization above.
                     organization_id=observation_span["project"].organization_id,
                     workspace=observation_span["project"].workspace,
+                    # Priced at the span's own start, as the collector prices
+                    # spans; no usable start leaves it at the clock.
+                    at=_span_start_instant(observation_span.get("start_time")),
                 )
 
                 observation_span["cost"] = cost

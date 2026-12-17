@@ -21,12 +21,13 @@ from simulate.services.hosted_harness import (
     register_attempt,
 )
 from simulate.tasks import hosted_harness_usage as usage_tasks
-from simulate.tests.test_harness_usage import (
+from simulate.tests.test_harness_usage import (  # noqa: F401
     ONE_STAGE_CREDITS,
     _provision,
     _receipt,
     _record,
     _report,
+    priced_in_2026,
     requires_cloud_billing,
 )
 from simulate.tests.test_hosted_harness_channels import _payload

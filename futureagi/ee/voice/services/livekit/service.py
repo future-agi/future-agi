@@ -9,7 +9,7 @@ import asyncio
 import json
 import re
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
 from typing import TYPE_CHECKING, Any, Iterable
 
 import aiohttp
@@ -142,6 +142,25 @@ async def _dispatch_call_token(
 def _without_call_token(metadata: dict[str, Any] | None) -> dict[str, Any]:
     """Workflow metadata for dispatch; only dispatch itself sets a call token."""
     return {k: v for k, v in (metadata or {}).items() if k != "call_token"}
+
+
+def _call_priced_at(call_data: Any) -> datetime | None:
+    """The call's start (else its creation) in UTC, the instant its model tokens
+    are priced at. A time without an offset is read as UTC. None (price at the
+    clock) when neither is a usable time."""
+    for field in ("started_at", "created_at"):
+        value = getattr(call_data, field, None)
+        if isinstance(value, str) and value:
+            try:
+                value = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            except ValueError:
+                continue
+        if not isinstance(value, datetime):
+            continue
+        if value.tzinfo is None or value.utcoffset() is None:
+            return value.replace(tzinfo=UTC)
+        return value.astimezone(UTC)
+    return None
 
 
 def _run_async(coro):
@@ -643,7 +662,7 @@ class LivekitService(VoiceServiceBlueprint):
         if not lk_usage:
             return CustomerMetrics()
 
-        costs = calculate_call_costs(lk_usage)
+        costs = calculate_call_costs(lk_usage, at=_call_priced_at(call_data))
 
         cost_breakdown = {}
         for category in ("stt", "llm", "tts"):

@@ -1,5 +1,10 @@
+import json
+import math
 import re
+from datetime import UTC, datetime
+from decimal import Decimal
 from functools import lru_cache
+from pathlib import Path
 from typing import Any
 
 from agentic_eval.core_evals.run_prompt.available_models import AVAILABLE_MODELS
@@ -530,13 +535,161 @@ _PRICING_MODELS = [
 ]
 
 
+# Dated per-token prices, by exact model id. A byte copy of
+# agentcc-gateway/internal/modeldb/price_schedule.json (a test checks it).
+_SCHEDULE_PATH = Path(__file__).with_name("price_schedule.json")
+_SCHEDULE_ROW_FIELDS = frozenset(
+    {
+        "input_cost_per_token",
+        "output_cost_per_token",
+        "cache_read_input_token_cost",
+        "output_cost_per_reasoning_token",
+        "input_cost_per_token_batches",
+        "output_cost_per_token_batches",
+        "cache_read_input_token_cost_batches",
+    }
+)
+# A key's first row may begin no later than this, so no usage predates it.
+_SCHEDULE_FIRST_ROW_LATEST = datetime(2026, 1, 1, tzinfo=UTC)
+# Catalogue per-1M field -> schedule per-token field.
+_PER_1M_FROM_ROW = (
+    ("input_per_1M_tokens", "input_cost_per_token"),
+    ("output_per_1M_tokens", "output_cost_per_token"),
+    ("cached_input_per_1M_tokens", "cache_read_input_token_cost"),
+)
+
+_ScheduleRow = tuple[datetime, dict[str, float]]
+
+
+def _load_price_schedule(text: str | bytes) -> dict[str, tuple[_ScheduleRow, ...]]:
+    """Parse and check a schedule file; raise ValueError if it is bad.
+
+    Every row declares all seven rates and nothing else, each a positive finite
+    number; a key's rows are in ascending date order and its first row begins
+    no later than 2026-01-01T00:00:00Z.
+    """
+    try:
+        doc = json.loads(text)
+    except ValueError as exc:
+        raise ValueError(f"price schedule: not JSON: {exc}") from exc
+    if not isinstance(doc, dict):
+        raise ValueError("price schedule: not an object")
+    unknown = set(doc) - {"_about", "models"}
+    if unknown:
+        raise ValueError(f"price schedule: unknown fields {sorted(unknown)}")
+    models = doc.get("models")
+    if not isinstance(models, dict) or not models:
+        raise ValueError("price schedule: no models")
+
+    schedule: dict[str, tuple[_ScheduleRow, ...]] = {}
+    for key, rows in models.items():
+        if not isinstance(rows, list) or not rows:
+            raise ValueError(f"price schedule: {key}: no rows")
+        parsed: list[_ScheduleRow] = []
+        for i, row in enumerate(rows):
+            where = f"price schedule: {key} row {i}"
+            if not isinstance(row, dict):
+                raise ValueError(f"{where}: not an object")
+            fields = set(row) - {"from"}
+            if fields != _SCHEDULE_ROW_FIELDS or "from" not in row:
+                raise ValueError(
+                    f"{where}: fields must be 'from' and {sorted(_SCHEDULE_ROW_FIELDS)}"
+                )
+            try:
+                start = datetime.fromisoformat(row["from"])
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"{where}: bad 'from'") from exc
+            if start.tzinfo is None or start.utcoffset() is None:
+                raise ValueError(f"{where}: 'from' has no UTC offset")
+            start = start.astimezone(UTC)
+            if i == 0 and start > _SCHEDULE_FIRST_ROW_LATEST:
+                raise ValueError(f"{where}: first row begins after 2026-01-01")
+            if parsed and start <= parsed[-1][0]:
+                raise ValueError(f"{where}: rows must be in ascending date order")
+            rates: dict[str, float] = {}
+            for field in _SCHEDULE_ROW_FIELDS:
+                value = row[field]
+                if (
+                    isinstance(value, bool)
+                    or not isinstance(value, int | float)
+                    or not math.isfinite(value)
+                    or value <= 0
+                ):
+                    raise ValueError(f"{where}: {field} must be positive and finite")
+                rates[field] = float(value)
+            parsed.append((start, rates))
+        schedule[key] = tuple(parsed)
+    return schedule
+
+
+_PRICE_SCHEDULE = _load_price_schedule(_SCHEDULE_PATH.read_bytes())
+
+
+def _utcnow() -> datetime:
+    """The pricing clock: the instant prices are read at when none is given."""
+    return datetime.now(UTC)
+
+
+def _pricing_instant(at: datetime | None) -> datetime:
+    if at is None:
+        return _utcnow()
+    if at.tzinfo is None or at.utcoffset() is None:
+        raise ValueError("a pricing instant must be timezone-aware")
+    return at
+
+
+def _row_in_force(key: str, at: datetime) -> dict[str, float] | None:
+    """The rates of the last row of ``key`` whose start is not after ``at``."""
+    in_force = None
+    for start, rates in _PRICE_SCHEDULE.get(key, ()):
+        if start > at:
+            break
+        in_force = rates
+    return in_force
+
+
+def _per_1m(per_token: float) -> float:
+    # Through Decimal, so 7.5e-08 becomes exactly 0.075, as the catalogue has it.
+    return float(Decimal(str(per_token)) * 1_000_000)
+
+
+def scheduled_rates(
+    exact_key: str, at: datetime | None = None
+) -> dict[str, float] | None:
+    """Per-token input, output and cache-read rates in force at ``at`` (the
+    clock when None) for an exact scheduled model id, else None.
+
+    For readers of the litellm package table: the key must match a scheduled
+    id exactly, so reseller ids (``openrouter/...``) and other spellings never
+    match.
+    """
+    rates = _row_in_force(exact_key, _pricing_instant(at))
+    if rates is None:
+        return None
+    return {field: rates[field] for _, field in _PER_1M_FROM_ROW}
+
+
 @lru_cache(maxsize=512)
-def get_model_pricing(model_name: str) -> dict | None:
+def _catalogue_pricing(model_name: str) -> tuple[str, dict] | None:
+    """The resolved catalogue model name and its undated pricing.
+
+    The pricing dict is the catalogue's own: callers copy it, never mutate it.
+    """
+    model_info = _resolve_model_info(model_name, _PRICING_MODELS)
+    if model_info and "pricing" in model_info:
+        return model_info["model_name"], model_info["pricing"]
+    return None
+
+
+def get_model_pricing(model_name: str, at: datetime | None = None) -> dict | None:
     """
     Get pricing information for a model.
 
     Args:
         model_name: The model identifier
+        at: The instant to price at, timezone-aware (the clock, in UTC, when
+            None). A scheduled model's per-1M token prices are those of the
+            schedule row in force then. A naive datetime raises ValueError.
 
     Returns:
         Pricing dict with various structures depending on model type:
@@ -550,7 +703,8 @@ def get_model_pricing(model_name: str) -> dict | None:
         For STT (Speech-to-Text) models:
             {"input_per_minute": float}
 
-        Returns None if model not found or pricing not available
+        Returns None if model not found or pricing not available.
+        Each call returns a new dict.
     """
     from evaluations.decision_models import is_decision_model
 
@@ -559,10 +713,19 @@ def get_model_pricing(model_name: str) -> dict | None:
 
         cost = calculate_decision_cost(model_name, {"input_tokens": 1000000})
         return {"input_per_1M_tokens": cost["total_cost"], "output_per_1M_tokens": 0.0}
-    model_info = _resolve_model_info(model_name, _PRICING_MODELS)
-    if model_info and "pricing" in model_info:
-        return model_info["pricing"].copy()  # Return a copy to prevent mutations
-    return None
+    instant = _pricing_instant(at)
+    resolved = _catalogue_pricing(model_name)
+    if resolved is None:
+        return None
+    resolved_name, catalogue_pricing = resolved
+    pricing = catalogue_pricing.copy()  # Return a copy to prevent mutations
+    rates = _row_in_force(resolved_name, instant)
+    if rates is not None:
+        # Only fields the entry already prices: 3.6 Flash gets no cached rate.
+        for per_1m_field, row_field in _PER_1M_FROM_ROW:
+            if per_1m_field in pricing:
+                pricing[per_1m_field] = _per_1m(rates[row_field])
+    return pricing
 
 
 def list_available_models(

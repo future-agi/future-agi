@@ -2,7 +2,7 @@ import json
 import math
 import re
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime
 from enum import Enum
 from typing import Any, Optional
 
@@ -16,6 +16,7 @@ from litellm import cost_per_token, model_cost
 
 from accounts.models import Organization
 from accounts.models.workspace import Workspace
+from agentic_eval.core_evals.run_prompt.model_pricing import scheduled_rates
 from model_hub.models.choices import OwnerChoices, StatusType
 from tfc.utils.base_model import workspace_scope_q
 from tfc.utils.model_price_key import claude_price_key
@@ -906,6 +907,25 @@ def _as_count(field: str, value: Any) -> int | None:
 EVENTS_NOT_A_LIST = "events must be a list"
 
 
+def _span_priced_at(otel_span: dict) -> datetime | None:
+    """The instant a span's tokens are priced at: its start, else its end.
+
+    None (price at the clock) when it carries neither. A zero time is absent,
+    never 1970.
+    """
+    for key in ("start_time", "end_time"):
+        nanos = otel_span.get(key)
+        if isinstance(nanos, bool) or not isinstance(nanos, int | float):
+            continue
+        if not math.isfinite(nanos) or nanos <= 0:
+            continue
+        try:
+            return datetime.fromtimestamp(nanos / 1e9, tz=UTC)
+        except (OverflowError, OSError, ValueError):
+            continue
+    return None
+
+
 def _check_events(otel_span: dict) -> None:
     """Raise ``ValueError`` with fixed text unless the span's events are a list
     or absent. Conversion reads and stores them only as a list."""
@@ -1066,6 +1086,7 @@ def convert_otel_span_to_observation_span(
         # Use AttributeRegistry for model name (supports multiple conventions)
         model = get_attribute(attributes, "model_name")
         cost_model = model if pricing_model is None else pricing_model
+        priced_at = _span_priced_at(otel_span)
         cost = calculate_cost(
             attributes=attributes,
             prompt_tokens=prompt_tokens,
@@ -1075,6 +1096,7 @@ def convert_otel_span_to_observation_span(
             project_type=project.trace_type,
             workspace=getattr(project, "workspace", None),
             dropped_counts=dropped_token_count,
+            at=priced_at,
         )
         cost = _resolve_converted_span_cost(
             cost,
@@ -1086,6 +1108,7 @@ def convert_otel_span_to_observation_span(
             project_type=project.trace_type,
             workspace=getattr(project, "workspace", None),
             dropped_counts=dropped_token_count,
+            at=priced_at,
         )
 
         # Use AttributeRegistry for provider (supports multiple conventions)
@@ -1777,6 +1800,7 @@ def _convert_single_span(
     model = get_attribute(attributes, "model_name")
     if pricing_model is None:
         pricing_model = model
+    priced_at = _span_priced_at(otel_span)
     cost = calculate_cost(
         attributes=attributes,
         prompt_tokens=prompt_tokens,
@@ -1786,6 +1810,7 @@ def _convert_single_span(
         project_type=project.trace_type,
         workspace=getattr(project, "workspace", None),
         dropped_counts=dropped_token_count,
+        at=priced_at,
     )
     cost = _resolve_converted_span_cost(
         cost,
@@ -1797,6 +1822,7 @@ def _convert_single_span(
         project_type=project.trace_type,
         workspace=getattr(project, "workspace", None),
         dropped_counts=dropped_token_count,
+        at=priced_at,
     )
 
     # Use AttributeRegistry for provider (supports multiple conventions)
@@ -2009,6 +2035,7 @@ def _resolve_converted_span_cost(
     project_type: str,
     workspace: Workspace | None,
     dropped_counts: bool = False,
+    at: datetime | None = None,
 ) -> float:
     """Validate a computed or reported span cost, falling back to token pricing."""
     if cost is not None:
@@ -2031,6 +2058,7 @@ def _resolve_converted_span_cost(
         organization_id=organization_id,
         project_type=project_type,
         workspace=workspace,
+        at=at,
     )
     validated = _finite_float(estimated)
     return validated if validated is not None and validated >= 0 else 0.0
@@ -2046,6 +2074,7 @@ def calculate_cost(
     project_type: str = "",
     workspace: Workspace | None = None,
     dropped_counts: bool = False,
+    at: datetime | None = None,
 ):
     """
     Calculates cost for a span. Checks user-provided cost attributes first
@@ -2061,6 +2090,7 @@ def calculate_cost(
         project_type=project_type,
         workspace=workspace,
         dropped_counts=dropped_counts,
+        at=at,
     )[0]
 
 
@@ -2074,6 +2104,7 @@ def calculate_cost_with_availability(
     project_type: str = "",
     workspace: Workspace | None = None,
     dropped_counts: bool = False,
+    at: datetime | None = None,
 ) -> tuple[float, bool]:
     """calculate_cost, plus whether a price is known: a reported amount (an
     explicit zero included) or a finite token estimate at a configured rate.
@@ -2082,7 +2113,8 @@ def calculate_cost_with_availability(
     whatever label the span arrived with.
 
     ``workspace`` is the span's own project workspace, as stored: only a custom
-    rate visible from it applies.
+    rate visible from it applies. ``at`` is the span's start, the instant a
+    token estimate is priced at (the clock when None).
     """
     if attributes.get("fi.usage.contribution") == "none":
         attributes["fi.cost.kind"] = "unknown"
@@ -2136,6 +2168,7 @@ def calculate_cost_with_availability(
         project_type=project_type,
         workspace=workspace,
         unavailable=None,
+        at=at,
     )
     # A finite rate can still overflow (a huge rate times many tokens), and a
     # negative estimate is never a valid price.
@@ -2255,12 +2288,15 @@ def calculate_cost_from_tokens(
     project_type: str = "",
     workspace: Workspace | None = None,
     unavailable: float | None = 0.0,
+    at: datetime | None = None,
 ):
     """
     Calculates the cost of a model call based on the number of prompt and completion tokens.
 
     ``workspace`` is the span's project workspace: only a custom rate visible
     from it applies. Returns ``unavailable`` when usage or pricing is missing.
+    A package-table key with a dated schedule row in force at ``at`` (the
+    clock when None) is priced at that row instead of the package's rate.
     """
     # A count that is not a number raises NumberFieldError, whose message names
     # the field and never the value.
@@ -2296,10 +2332,15 @@ def calculate_cost_from_tokens(
     price_key = _catalogue_key(model) or _provider_prefixed_key(model)
     if price_key is None:
         return unavailable
-    input_cost, output_cost = cost_per_token(
-        model=price_key,
-        prompt_tokens=prompt_tokens,
-        completion_tokens=completion_tokens,
-    )
+    rates = scheduled_rates(price_key, at)
+    if rates is not None:
+        input_cost = prompt_tokens * rates["input_cost_per_token"]
+        output_cost = completion_tokens * rates["output_cost_per_token"]
+    else:
+        input_cost, output_cost = cost_per_token(
+            model=price_key,
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+        )
     total = input_cost + output_cost
     return total if math.isfinite(total) and total >= 0 else unavailable

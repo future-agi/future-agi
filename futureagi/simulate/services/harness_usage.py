@@ -1488,7 +1488,9 @@ def emit_harness_usage(
         )
 
 
-def _authoring_stage_record(item: dict) -> dict | None:
+def _authoring_stage_record(item: dict, at: datetime | None = None) -> dict | None:
+    """Price one authoring stage at ``at``, the start of the attempt or turn it
+    belongs to (the clock when None)."""
     from agentic_eval.core_evals.fi_utils.token_count_helper import (
         calculate_total_cost,
     )
@@ -1526,7 +1528,7 @@ def _authoring_stage_record(item: dict) -> dict | None:
         )
 
     model = models[0]
-    pricing = get_model_pricing(model)
+    pricing = get_model_pricing(model, at=at)
     if (
         not isinstance(pricing, dict)
         or not {
@@ -1546,6 +1548,7 @@ def _authoring_stage_record(item: dict) -> dict | None:
             "completion_tokens": counts["tokens_out"],
             "cached_input_tokens": counts["tokens_cached"],
         },
+        at=at,
     )
     if cost["pricing_source"] != "available_models":
         raise HostedHarnessError(
@@ -1569,7 +1572,7 @@ def record_harness_authoring_usage(attempt: HostedHarnessAttempt, spend: dict) -
     records = [
         record
         for item in spend.get("stages") or []
-        if (record := _authoring_stage_record(item)) is not None
+        if (record := _authoring_stage_record(item, at=attempt.created_at)) is not None
     ]
     if not records:
         if float(spend.get("total_usd") or 0.0) > 0:
@@ -2152,7 +2155,8 @@ def _builder_turn_report(turn: HostedHarnessBuilderTurnUsage) -> dict | None:
                 "tokens_out": usage.get("tokens_out", 0),
                 "tokens_cached": usage.get("tokens_cached", 0),
                 "models": usage.get("models") or [],
-            }
+            },
+            at=turn.created_at,
         )
     except HostedHarnessError as exc:
         # As a build stage that cannot be priced: the usage is kept, nothing is billed.
@@ -2732,7 +2736,7 @@ def harness_consumption(
                     continue
                 spend = authoring_spend.get(str(attempt.attempt_number)) or {}
                 for stage in spend.get("stages") or []:
-                    record = _authoring_stage_record(stage)
+                    record = _authoring_stage_record(stage, at=attempt.created_at)
                     if record is not None:
                         consumption["ai_credits"] += record["credits"]
         except HostedHarnessError:
