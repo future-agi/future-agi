@@ -519,18 +519,18 @@ class ClickHouseFilterBuilderV2(ClickHouseFilterBuilder):
                 else "project_id = %(project_id)s"
             )
             candidate_filter = self._candidate_trace_filter()
-            version_filter = (
-                " AND project_version_id = %(project_version_id)s"
-                if self.span_version_scope
-                else ""
-            )
+            if self.span_version_scope:
+                return self._version_scoped_latest_span_subquery(
+                    project_pred,
+                    candidate_filter,
+                    inner,
+                )
             return (
                 f"trace_id IN ("
                 f"SELECT trace_id FROM {self.table} "
                 f"WHERE {project_pred} AND _peerdb_is_deleted = 0"
                 f"{self._span_membership_date_filter()}"
-                f"{version_filter} "
-                f"{candidate_filter} "
+                f" {candidate_filter} "
                 f"AND {inner})"
             )
         return super()._build_system_metric_condition(

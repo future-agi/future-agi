@@ -12,6 +12,7 @@ import { enqueueSnackbar } from "notistack";
 import axios, { endpoints } from "src/utils/axios";
 import { useResponsive } from "src/hooks/use-responsive";
 import { typography } from "src/theme/typography";
+import { DIRECT_PROVIDER_CALL_NOTICE } from "src/components/custom-model-dropdown/KeysHelper";
 
 import {
   GatewayEmptyState,
@@ -414,7 +415,7 @@ export default function ProviderList({
         headerName: "Provider",
         field: "displayName",
         cellRenderer: ProviderCell,
-        minWidth: 260,
+        minWidth: 180,
         flex: 2,
       },
       {
@@ -422,14 +423,14 @@ export default function ProviderList({
         headerName: "Status (24 h)",
         field: "status",
         cellRenderer: StatusCell,
-        minWidth: 140,
+        minWidth: 110,
         flex: 1.1,
       },
       {
         colId: "endpoint",
         headerName: "Endpoint",
         valueGetter: ({ data }) => endpointLabel(data?.baseUrl),
-        minWidth: 140,
+        minWidth: 110,
         flex: 1.3,
         cellStyle: MONO_CELL,
       },
@@ -438,7 +439,7 @@ export default function ProviderList({
         headerName: "Format",
         field: "apiFormat",
         valueFormatter: ({ value }) => apiFormatLabel(value),
-        minWidth: 92,
+        minWidth: 76,
         maxWidth: 118,
       },
       {
@@ -446,7 +447,7 @@ export default function ProviderList({
         headerName: "Models",
         valueGetter: ({ data }) => data?.models?.length ?? 0,
         ...NUMERIC,
-        minWidth: 74,
+        minWidth: 64,
         maxWidth: 92,
       },
       {
@@ -455,7 +456,7 @@ export default function ProviderList({
         field: "requests",
         valueFormatter: ({ value }) => formatCount(value),
         ...NUMERIC,
-        minWidth: 116,
+        minWidth: 96,
       },
       {
         colId: "latency",
@@ -463,7 +464,7 @@ export default function ProviderList({
         field: "avgLatencyMs",
         valueFormatter: ({ value }) => formatLatency(value),
         ...NUMERIC,
-        minWidth: 98,
+        minWidth: 84,
       },
       {
         colId: "errors",
@@ -471,7 +472,7 @@ export default function ProviderList({
         field: "errorRate",
         valueFormatter: ({ value }) => formatErrorRate(value),
         ...NUMERIC,
-        minWidth: 90,
+        minWidth: 78,
       },
       {
         colId: "recentFailures",
@@ -480,7 +481,7 @@ export default function ProviderList({
           "Your organization's own calls to this provider in the last 5 minutes.",
         valueGetter: ({ data }) =>
           formatRecentFailures(data?.recentFailures, data?.recentCalls),
-        minWidth: 138,
+        minWidth: 108,
         flex: 1,
       },
       {
@@ -489,9 +490,9 @@ export default function ProviderList({
         cellRenderer: ActionsCell,
         sortable: false,
         resizable: false,
-        width: 176,
-        minWidth: 176,
-        maxWidth: 176,
+        width: 152,
+        minWidth: 152,
+        maxWidth: 152,
         flex: 0,
         cellStyle: { paddingLeft: "12px" },
         pinned: isPhone ? undefined : "right",
@@ -573,6 +574,13 @@ export default function ProviderList({
           />
           <Typography typography="s2" color="text.secondary">
             {providerStatusRule({ managedOffered })}
+          </Typography>
+          <Typography
+            typography="s2"
+            color="text.secondary"
+            data-testid="providers-direct-call-notice"
+          >
+            {DIRECT_PROVIDER_CALL_NOTICE}
           </Typography>
           {stacked && loading ? (
             <StackedCardsSkeleton />

@@ -43,7 +43,11 @@ class SelfHostComposeAndSetupTests(unittest.TestCase):
         standalone = (ROOT / "docker-compose.yml").read_text()
         distributed = (ROOT / "docker-compose.distributed.yml").read_text()
 
-        for var in ("VITE_AG_GRID_LICENSE_KEY", "VITE_OMEGA_CONSOLE_URL"):
+        for var in (
+            "VITE_AG_GRID_LICENSE_KEY",
+            "VITE_OMEGA_CONSOLE",
+            "VITE_OMEGA_CONSOLE_URL",
+        ):
             with self.subTest(var=var):
                 self.assertIn(var, entrypoint)
                 self.assertIn(f"{var}: ${{{var}:-}}", standalone)
@@ -138,6 +142,71 @@ class SelfHostComposeAndSetupTests(unittest.TestCase):
                 self.assertIn(f"{secret}=", example_text)
 
         self.assertIn("APP_URL=${APP_URL:-${FRONTEND_URL}}", setup_text)
+
+    def test_distributed_serving_does_not_receive_code_executor_api_token(self):
+        distributed = (ROOT / "docker-compose.distributed.yml").read_text()
+        match = re.search(
+            r"^  serving:\n(?P<body>(?:    .*\n|\n)+?)(?=^  \S|\Z)",
+            distributed,
+            re.MULTILINE,
+        )
+        self.assertIsNotNone(match)
+        serving_block = match.group("body")
+        self.assertIn('CODE_EXECUTOR_API_TOKEN: ""', serving_block)
+
+    def test_standalone_supervisord_drops_embedded_sandbox(self):
+        conf = (ROOT / "deploy/standalone/supervisord.conf").read_text()
+        self.assertNotIn("[program:sandbox]", conf)
+        compose_text = (ROOT / "docker-compose.yml").read_text()
+        match = re.search(
+            r"^  code-executor:\n(?P<body>(?:    .*\n|\n)+?)(?=^(?:  \S|\S)|\Z)",
+            compose_text,
+            re.MULTILINE,
+        )
+        self.assertIsNotNone(match)
+        executor_block = match.group("body")
+        self.assertNotIn("profiles:", executor_block)
+        self.assertNotIn("privileged:", executor_block)
+
+    def test_standalone_start_persists_integration_encryption_key(self):
+        import tempfile
+
+        start_script = ROOT / "deploy/standalone/bin/start"
+        with tempfile.TemporaryDirectory() as tmp:
+            key_file = Path(tmp) / ".integration-encryption-key"
+            cmd = (
+                f'source "{start_script}" && '
+                f'resolve_standalone_integration_encryption_key "{key_file}" && '
+                'printf "%s" "$INTEGRATION_ENCRYPTION_KEY"'
+            )
+            env = {"PATH": "/usr/local/bin:/usr/bin:/bin"}
+            first = subprocess.run(
+                ["bash", "-c", cmd],
+                check=True,
+                capture_output=True,
+                text=True,
+                env=env,
+            ).stdout
+            second = subprocess.run(
+                ["bash", "-c", cmd],
+                check=True,
+                capture_output=True,
+                text=True,
+                env=env,
+            ).stdout
+            self.assertTrue(first)
+            self.assertEqual(first, second)
+            self.assertEqual(key_file.stat().st_mode & 0o777, 0o600)
+
+            explicit = subprocess.run(
+                ["bash", "-c", cmd],
+                check=True,
+                capture_output=True,
+                text=True,
+                env={**env, "INTEGRATION_ENCRYPTION_KEY": "explicit-operator-key"},
+            ).stdout
+            self.assertEqual(explicit, "explicit-operator-key")
+            self.assertEqual(key_file.read_text().strip(), first)
 
 
 if __name__ == "__main__":

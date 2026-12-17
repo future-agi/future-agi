@@ -137,7 +137,7 @@ export default function MediaLightbox({ open, items, index = 0, onClose }) {
               }
               disabled={zoom <= 1}
             >
-              <Iconify icon="mdi:magnify-minus-outline" width={18} />
+              <Iconify icon="solar:magnifier-zoom-out-linear" width={18} />
             </IconButton>
             <Button
               size="small"
@@ -159,7 +159,7 @@ export default function MediaLightbox({ open, items, index = 0, onClose }) {
               }
               disabled={zoom >= ZOOMS[ZOOMS.length - 1]}
             >
-              <Iconify icon="mdi:magnify-plus-outline" width={18} />
+              <Iconify icon="solar:magnifier-zoom-in-linear" width={18} />
             </IconButton>
           </Stack>
         ) : null}
@@ -171,7 +171,9 @@ export default function MediaLightbox({ open, items, index = 0, onClose }) {
             href={item.url}
             target="_blank"
             rel="noreferrer"
-            startIcon={<Iconify icon="mdi:open-in-new" width={16} />}
+            startIcon={
+              <Iconify icon="solar:square-top-down-linear" width={16} />
+            }
             sx={{ typography: "s2" }}
           >
             Open in new tab
@@ -179,7 +181,7 @@ export default function MediaLightbox({ open, items, index = 0, onClose }) {
         ) : null}
         <CopyButton value={item.url} tooltip="Copy URL" />
         <IconButton size="small" aria-label="Close" onClick={onClose}>
-          <Iconify icon="mdi:close" width={18} />
+          <Iconify icon="solar:close-linear" width={18} />
         </IconButton>
       </Stack>
       <Stack
@@ -191,7 +193,7 @@ export default function MediaLightbox({ open, items, index = 0, onClose }) {
       >
         {many ? (
           <IconButton aria-label="Previous" onClick={() => go(-1)}>
-            <Iconify icon="mdi:chevron-left" width={24} />
+            <Iconify icon="solar:alt-arrow-left-linear" width={24} />
           </IconButton>
         ) : null}
         {item.kind === "image" ? (
@@ -232,7 +234,7 @@ export default function MediaLightbox({ open, items, index = 0, onClose }) {
         )}
         {many ? (
           <IconButton aria-label="Next" onClick={() => go(1)}>
-            <Iconify icon="mdi:chevron-right" width={24} />
+            <Iconify icon="solar:alt-arrow-right-linear" width={24} />
           </IconButton>
         ) : null}
       </Stack>

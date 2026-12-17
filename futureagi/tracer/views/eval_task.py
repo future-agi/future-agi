@@ -50,7 +50,7 @@ from tfc.utils.api_serializers import (
     ApiErrorResponseSerializer,
     EmptyRequestSerializer,
 )
-from tfc.utils.base_viewset import BaseModelViewSetMixin, withholds_workspace_rows
+from tfc.utils.base_viewset import BaseModelViewSetMixin, reads_every_workspace_of
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.pagination import ExtendedPageNumberPagination
 from tracer.models.custom_eval_config import CustomEvalConfig
@@ -1733,45 +1733,82 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
             return None
         return getattr(user, "organization", None)
 
-    def _project_workspace_scope_q(self, organization_id):
+    def _reads_every_workspace_for_request(self, organization) -> bool:
+        if organization is None:
+            return False
+        cache_key = (id(self.request), getattr(organization, "pk", None))
+        cached = getattr(self, "_cached_reads_every_workspace", None)
+        if cached is not None and cached[0] == cache_key:
+            return bool(cached[1])
+        allowed = reads_every_workspace_of(self.request, organization)
+        self._cached_reads_every_workspace = (cache_key, allowed)
+        return allowed
+
+    def _project_workspace_scope_q(
+        self, organization_id, *, organization=None, project_prefix="project__"
+    ):
+        workspace = getattr(self.request, "workspace", None)
+        if workspace is None:
+            target_org = (
+                organization
+                if organization is not None
+                else getattr(self.request, "organization", None)
+            )
+            reads_all = (
+                target_org is not None
+                and getattr(target_org, "id", None) == organization_id
+                and self._reads_every_workspace_for_request(target_org)
+            )
+        else:
+            reads_all = False
         return project_workspace_scope_q(
-            organization_id, getattr(self.request, "workspace", None)
+            organization_id,
+            workspace,
+            reads_every_workspace=reads_all,
+            project_prefix=project_prefix,
         )
 
     def _scope_eval_task_queryset(self, queryset):
         # Shared with the AI tool's Resume, so a task id resolves to the same
         # task, or to none, whichever surface asks.
+        organization = getattr(self.request, "organization", None)
+        if organization is None:
+            return queryset.none()
+        workspace = getattr(self.request, "workspace", None)
+        reads_all = (
+            self._reads_every_workspace_for_request(organization)
+            if workspace is None
+            else False
+        )
         return eval_tasks_in_scope(
             queryset,
-            organization=self._get_request_organization(),
-            workspace=getattr(self.request, "workspace", None),
+            organization=organization,
+            workspace=workspace,
+            reads_every_workspace=reads_all,
         )
 
     def _scope_project_queryset(self, queryset):
-        organization = self._get_request_organization()
+        organization = getattr(self.request, "organization", None)
         if organization is None:
             return queryset.none()
         organization_id = organization.id
         workspace = getattr(self.request, "workspace", None)
-        queryset = queryset.filter(organization_id=organization_id, deleted=False)
-        if not workspace:
-            # A request that reads no workspace rows reads no project.
-            if withholds_workspace_rows(self.request):
-                return queryset.none()
-            return queryset
-        if getattr(workspace, "is_default", False):
-            return queryset.filter(
-                Q(workspace=workspace)
-                | Q(
-                    workspace__is_default=True,
-                    workspace__organization_id=organization_id,
-                )
-                | Q(workspace__isnull=True, organization_id=organization_id)
+        reads_all = (
+            self._reads_every_workspace_for_request(organization)
+            if workspace is None
+            else False
+        )
+        return queryset.filter(organization_id=organization_id, deleted=False).filter(
+            project_workspace_scope_q(
+                organization_id,
+                workspace,
+                reads_every_workspace=reads_all,
+                project_prefix="",
             )
-        return queryset.filter(workspace=workspace)
+        )
 
     def _scope_custom_eval_config_queryset(self, queryset, project_id=None):
-        organization = self._get_request_organization()
+        organization = getattr(self.request, "organization", None)
         if organization is None:
             return queryset.none()
         organization_id = organization.id
@@ -1779,7 +1816,11 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
             deleted=False,
             project__organization_id=organization_id,
             project__deleted=False,
-        ).filter(self._project_workspace_scope_q(organization_id))
+        ).filter(
+            self._project_workspace_scope_q(
+                organization_id, organization=organization, project_prefix="project__"
+            )
+        )
         if project_id:
             queryset = queryset.filter(project_id=project_id)
         return queryset

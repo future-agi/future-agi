@@ -671,6 +671,14 @@
     "count": 1,
     "reason": "Existing OpenAI provider credential attachment on the Responses GET that retrieves a background answer from the same provider instance (provider-owned key, as CreateResponse), not an MCP connector credential; its send goes through Provider.do; exact function/count only."
   },
+  "internal/providers/registry.go|getModels|AuthorizationSet": {
+    "count": 1,
+    "reason": "Startup model discovery and connectivity probe for a config.yaml provider: sets only that provider's operator-configured key, and only when one is set, as a bearer token on GET /v1/models at the provider's own configured base URL; not an MCP connector credential; exact function/count only."
+  },
+  "internal/providers/registry.go|getModels|Do": {
+    "count": 1,
+    "reason": "Startup model discovery and connectivity probe send: one GET /v1/models to a config.yaml provider's own configured base URL under the probe's client timeout, carrying at most that provider's operator-configured key; not an MCP connector send; exact function/count only."
+  },
   "internal/providers/speech/speech.go|<package>|AuthorizationSet": {
     "count": 1,
     "reason": "Existing authentication handling in this named owner; exact function/count only, no file-wide attachment exemption."
@@ -678,6 +686,14 @@
   "internal/providers/systemone/systemone.go|*Provider.SystemOne|Do": {
     "count": 1,
     "reason": "c2.6 existing structured-decisions provider HTTP send, not a personal MCP connector send; exact function/count only."
+  },
+  "internal/providers/twelvelabs/twelvelabs.go|*Provider.ChatCompletion|Do": {
+    "count": 1,
+    "reason": "TwelveLabs Pegasus analyze HTTP dispatch; provider API key in the x-api-key header"
+  },
+  "internal/providers/twelvelabs/twelvelabs.go|*Provider.embedText|Do": {
+    "count": 1,
+    "reason": "TwelveLabs Marengo embed HTTP dispatch; provider API key in the x-api-key header"
   },
   "internal/providers/video/byteplus/adapter.go|*Adapter.Fetch|Do": {
     "count": 1,
@@ -891,13 +907,29 @@
     "count": 1,
     "reason": "Existing Redis client/callback owner, not an MCP HTTP sender; exact function/count only."
   },
+  "internal/redisstate/license.go|*LicenseStore.ReleaseMonthlyUsage|Do": {
+    "count": 1,
+    "reason": "Existing Redis client/callback owner, not an MCP HTTP sender; exact function/count only."
+  },
+  "internal/redisstate/license.go|*LicenseStore.ReserveMonthlyUsage|Do": {
+    "count": 1,
+    "reason": "Existing Redis client/callback owner, not an MCP HTTP sender; exact function/count only."
+  },
   "internal/redisstate/license.go|*LicenseStore.SessionActive|Do": {
+    "count": 1,
+    "reason": "Existing Redis client/callback owner, not an MCP HTTP sender; exact function/count only."
+  },
+  "internal/redisstate/license.go|*LicenseStore.SettleMonthlyUsage|Do": {
     "count": 1,
     "reason": "Existing Redis client/callback owner, not an MCP HTTP sender; exact function/count only."
   },
   "internal/redisstate/managedcredits.go|*ManagedCreditStore.run|Do": {
     "count": 1,
     "reason": "Existing Redis client/callback owner, not an MCP HTTP sender; exact function/count only."
+  },
+  "internal/redisstate/mcp_billing.go|mcpBillingRedisDo|Do": {
+    "count": 1,
+    "reason": "Redis circuit-breaker Do wrapper for durable MCP pending settlements and per-key in-flight billing holds on the gateway's own Redis; sends no caller, provider, or platform credential. Exact function/count only."
   },
   "internal/redisstate/mcpapprovals.go|*MCPApprovalStore.do|Do": {
     "count": 1,

@@ -31,11 +31,50 @@ logger = structlog.get_logger(__name__)
 TOOL_RESULT_BLOCK_LABEL = "tool_result"
 REPLAYED_ASSISTANT_BLOCK_LABEL = "replayed_assistant"
 CONVERSATION_SUMMARY_BLOCK_LABEL = "conversation_summary"
+SUMMARY_HAS_STORED_CONTENT_KEY = "summary_has_stored_content"
 
 
 def frame_tool_result(text: str) -> str:
     """Wrap a current-turn tool result in a neutralised recorded-data block."""
     return data_block(TOOL_RESULT_BLOCK_LABEL, neutralize(text))
+
+
+def span_has_stored_content(messages) -> bool:
+    """Return True when any message in `messages` carries tool outputs or stored records."""
+    if not messages:
+        return False
+    tool_open = block_open(TOOL_RESULT_BLOCK_LABEL)
+    replay_open = block_open(REPLAYED_ASSISTANT_BLOCK_LABEL)
+    for msg in messages:
+        if not isinstance(msg, dict):
+            continue
+        if msg.get("stored_content") is True:
+            return True
+        if msg.get("tool_calls"):
+            return True
+        content = msg.get("content")
+        if isinstance(content, str) and (
+            content.startswith("[Used: ")
+            or tool_open in content
+            or replay_open in content
+        ):
+            return True
+    return False
+
+
+def summary_has_stored_content(conversation) -> bool:
+    """Return True when `conversation.context_summary` was compacted from stored content."""
+    if conversation is None or not getattr(conversation, "context_summary", ""):
+        return False
+    metadata = getattr(conversation, "metadata", None)
+    return (
+        isinstance(metadata, dict)
+        and metadata.get(SUMMARY_HAS_STORED_CONTENT_KEY) is True
+    )
+
+
+class PromptBudgetExceededError(ValueError):
+    """Raised when required prompt content exceeds the configured token budget."""
 
 
 class ContextManager:
@@ -222,6 +261,9 @@ class ContextManager:
         old_messages = history_messages[: -self.KEEP_RECENT_MESSAGES]
         recent_messages = history_messages[-self.KEEP_RECENT_MESSAGES :]
         conversation_text = self._build_compaction_text(conversation, old_messages)
+        sources_stored = span_has_stored_content(
+            old_messages
+        ) or summary_has_stored_content(conversation)
 
         try:
             summary = await llm_client.generate_summary(
@@ -232,6 +274,16 @@ class ContextManager:
 
             # Update conversation in memory
             conversation.context_summary = summary
+            existing_meta = getattr(conversation, "metadata", None)
+            updated_meta = (
+                dict(existing_meta) if isinstance(existing_meta, dict) else {}
+            )
+            if sources_stored:
+                updated_meta[SUMMARY_HAS_STORED_CONTENT_KEY] = True
+            else:
+                updated_meta.pop(SUMMARY_HAS_STORED_CONTENT_KEY, None)
+            conversation.metadata = updated_meta
+
             recent_tokens = self.estimate_messages_tokens(recent_messages)
             summary_tokens = self._estimate_tokens(summary)
             new_total = recent_tokens + summary_tokens
@@ -239,11 +291,15 @@ class ContextManager:
 
             if pending_updates is None:
                 await database_sync_to_async(self._save_compaction)(
-                    conversation.id, summary, new_total
+                    conversation.id, summary, new_total, updated_meta
                 )
             else:
                 # The socket commits these together with the checked answer.
-                pending_updates.update(context_summary=summary, total_tokens=new_total)
+                pending_updates.update(
+                    context_summary=summary,
+                    total_tokens=new_total,
+                    metadata=updated_meta,
+                )
 
             logger.info(
                 "context_compaction_complete",
@@ -264,14 +320,17 @@ class ContextManager:
         return conversation, history_messages
 
     @staticmethod
-    def _save_compaction(conversation_id, summary, total_tokens):
+    def _save_compaction(conversation_id, summary, total_tokens, metadata=None):
         """Sync DB update — called via database_sync_to_async."""
         from ee.falcon_ai.models import Conversation
 
-        Conversation.objects.filter(id=conversation_id).update(
-            context_summary=summary,
-            total_tokens=total_tokens,
-        )
+        fields = {
+            "context_summary": summary,
+            "total_tokens": total_tokens,
+        }
+        if isinstance(metadata, dict):
+            fields["metadata"] = metadata
+        Conversation.objects.filter(id=conversation_id).update(**fields)
 
     def estimate_tools_tokens(self, openai_tools: list[dict] | None) -> int:
         """Estimate token usage for serialized tool definitions sent to the model."""
@@ -401,6 +460,26 @@ class ContextManager:
         # Final safety: drop oldest messages if over hard token cap
         return self._enforce_token_budget(messages)
 
+    def memory_char_budget(
+        self, base_system_prompt, history, user_message, context_summary=""
+    ):
+        """Return available character budget for workspace memories.
+
+        Reserves space for the base system prompt, optional compacted summary,
+        the latest exchange (up to 2 messages), and the current user message so
+        stored workspace memories cannot evict recent chat context or push the
+        prompt over MAX_HISTORY_TOKENS.
+        """
+        total_chars = int(self.MAX_HISTORY_TOKENS * self.CHARS_PER_TOKEN)
+        reserved_chars = len(base_system_prompt or "") + len(user_message or "")
+        if context_summary:
+            reserved_chars += len(context_summary) + 200
+        recent_history = self._enrich_history((history or [])[-2:])
+        for msg in recent_history:
+            reserved_chars += len(self._truncate_content(msg.get("content", "")))
+        # Leave a small buffer for section separators and token rounding.
+        return max(0, total_chars - reserved_chars - 64)
+
     def _enforce_token_budget(self, messages):
         """Drop oldest non-system messages if total tokens exceed hard cap."""
         total = sum(self._estimate_tokens(m.get("content", "")) for m in messages)
@@ -415,6 +494,13 @@ class ContextManager:
         while total > self.MAX_HISTORY_TOKENS and middle:
             dropped = middle.pop(0)
             total -= self._estimate_tokens(dropped.get("content", ""))
+
+        if total > self.MAX_HISTORY_TOKENS:
+            raise PromptBudgetExceededError(
+                f"Prompt exceeds the configured context budget "
+                f"({total} estimated tokens > {self.MAX_HISTORY_TOKENS} max) "
+                "even after trimming conversation history."
+            )
 
         return system_msgs + middle + [user_msg]
 

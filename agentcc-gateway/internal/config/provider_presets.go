@@ -30,6 +30,7 @@ var KnownProviders = map[string]ProviderPreset{
 	"api-route":   {BaseURL: "https://global.api-route.com", APIFormat: "openai", PathPrefix: "/v1"},
 	"nodecode":    {BaseURL: "https://api.nodecode.ai", APIFormat: "openai", PathPrefix: "/v1"},
 	"azure":       {APIFormat: "azure"},
+	"twelvelabs":  {BaseURL: "https://api.twelvelabs.io/v1.3", APIFormat: "twelvelabs"},
 }
 
 // ApplyProviderPreset fills in known defaults without replacing explicit config.

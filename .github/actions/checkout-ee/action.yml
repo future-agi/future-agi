@@ -23,9 +23,10 @@ inputs:
     default: ""
   sha:
     description: >-
-      Optional explicit EE commit SHA pin (40-char or abbreviated hex). When
-      set (or provided via EE_SHA / EE_REPO_SHA), checks out that exact commit
-      and fails closed if unavailable instead of falling back to dev/main.
+      Optional explicit EE commit SHA pin (full 40-char hex; abbreviated SHAs
+      are rejected because a shallow fetch cannot resolve them). When set (or
+      provided via EE_SHA / EE_REPO_SHA), checks out that exact commit and
+      fails closed if unavailable instead of falling back to dev/main.
     required: false
     default: ""
   allow-fallback:
@@ -98,8 +99,8 @@ runs:
           exit 1
         fi
         if [ -n "${EE_PIN_SHA}" ]; then
-          if ! [[ ${EE_PIN_SHA} =~ ^[0-9a-fA-F]{7,40}$ ]]; then
-            echo "::error::Invalid EE SHA pin: ${EE_PIN_SHA}"
+          if ! [[ ${EE_PIN_SHA} =~ ^[0-9a-fA-F]{40}$ ]]; then
+            echo "::error::Invalid EE SHA pin: ${EE_PIN_SHA} (must be a full 40-character commit SHA)"
             exit 1
           fi
           if git fetch --depth=1 origin "${EE_PIN_SHA}" >/dev/null 2>&1; then

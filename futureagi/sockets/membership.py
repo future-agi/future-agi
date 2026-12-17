@@ -79,6 +79,10 @@ def close_sockets_for_membership(user_id, organization_id=None) -> None:
     except Exception as exc:  # noqa: BLE001 - membership changes must not fail on this
         logger.warning("socket_membership_notify_failed", error_type=type(exc).__name__)
 
+    from accounts.key_cache import schedule_user_key_revocations
+
+    schedule_user_key_revocations(user_id, organization_id=organization_id)
+
 
 def close_sockets_for_tokens(user_id, token_ids) -> None:
     """After commit, close open sockets authenticated by any token in ``token_ids``."""
@@ -217,6 +221,15 @@ class MembershipSocketGuard:
         organization_id = getattr(self.consumer, "organization_id", None)
         user = getattr(self.consumer, "user", None)
         if organization_id is None or user is None:
+            if organization_id is None and not getattr(
+                self, "_warned_missing_org", False
+            ):
+                self._warned_missing_org = True
+                logger.warning(
+                    "socket_membership_missing_organization",
+                    consumer=type(self.consumer).__name__,
+                    has_user=user is not None,
+                )
             return False
 
         now = time.monotonic()

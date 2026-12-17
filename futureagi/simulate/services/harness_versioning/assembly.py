@@ -10,6 +10,7 @@ the next run.
 from __future__ import annotations
 
 import copy
+import functools
 import json
 import re
 import tarfile
@@ -875,6 +876,94 @@ def _cached_files(bundle: HarnessAssembledBundle) -> dict[str, bytes] | None:
     return kept
 
 
+# What a build records in a sealed manifest's metadata about a provider agent: each is carried over by a certify.
+_PROVIDER_MANIFEST_METADATA_KEYS = (
+    "provider_import",
+    "provider_lifecycle",
+    "provider_connect_only",
+)
+
+
+def _same_provider_agent(job: HostedHarnessJob, environment: HostedHarnessJob) -> bool:
+    """Whether the run's agent is the one the environment's kept bundle was sealed for: its pinned version, or
+    another version of the same agent (the same source, connector and mode, as after a prompt or setting edit or
+    a Sync, which changes only what the provider held). Another assistant or repository is a different agent."""
+    from simulate.services.harness_versioning.backfill import effective_runtime
+
+    if job.agent_version_id == environment.agent_version_id:
+        return True
+    reached = []
+    for version_id in (job.agent_version_id, environment.agent_version_id):
+        runtime = version_id and effective_runtime(
+            environment,
+            HarnessAgentVersionRuntime.no_workspace_objects.filter(
+                agent_version_id=version_id
+            ).first(),
+        )
+        if not runtime:
+            return False
+        source = {
+            name: value
+            for name, value in (runtime.source or {}).items()
+            if name != "profile_digest"
+        }
+        agent = runtime.agent_payload or {}
+        reached.append(
+            (runtime.source_kind, source, agent.get("connector"), agent.get("mode"))
+        )
+    return reached[0] == reached[1]
+
+
+def _provider_manifest(job: HostedHarnessJob) -> bytes | None:
+    """The sealed manifest the run's environment keeps, when it records how a provider agent is reached and the
+    run is of that agent (`_same_provider_agent`): from the sealed bundle the environment's edits carry, else from
+    its default pair's archive.
+
+    A certify seals a new bundle from the pair's own files, and those records are made by a build and kept only
+    in a sealed manifest: every certify is given this one to carry them over. Read from storage each time, so a
+    certify that failed or a launch that died loses nothing. A storage outage is raised.
+    """
+    environment = HostedHarnessJob.no_workspace_objects.filter(
+        id=job.environment_id or job.id
+    ).first()
+    if environment is None or not _same_provider_agent(job, environment):
+        return None
+    metadata = (environment.payload or {}).get("metadata") or {}
+    sources = [
+        key
+        for key in (
+            archives.own_sealed_key(job, metadata),
+            archives.own_key(
+                job, metadata.get("authoring_object_key"), archives.AUTHORING_KEY_ROOTS
+            ),
+        )
+        if key
+    ]
+    for key in sources:
+        try:
+            raw = archives.read_archive(archives.get_archive(key)).get(SEALED_MANIFEST)
+        except S3Error as exc:
+            if exc.code not in _MISSING_CODES:
+                raise
+            continue
+        except HostedHarnessError:
+            continue
+        recorded = (_json_object(raw) or {}).get("metadata")
+        if isinstance(recorded, dict) and any(
+            isinstance(recorded.get(name), dict)
+            for name in _PROVIDER_MANIFEST_METADATA_KEYS
+        ):
+            return raw
+    # A certify that follows seals without provider records: said, so a lost or unreadable kept bundle is seen.
+    logger.info(
+        "harness_provider_manifest",
+        outcome="no_source",
+        environment_id=str(environment.id),
+        sources=sources,
+    )
+    return None
+
+
 def _predates_cast(
     bundle: HarnessAssembledBundle, environment_version: HarnessEnvironmentVersion
 ) -> str | None:
@@ -1436,6 +1525,7 @@ def _assembled_inputs(
     environment_version: HarnessEnvironmentVersion,
     suite_version: HarnessSuiteVersion,
     bundle: HarnessAssembledBundle | None,
+    provider_manifest: bytes | None = None,
 ) -> dict[str, str]:
     # Only a miss is overlaid; a hit replays the sealed bundle's own contract.
     prompt = (
@@ -1443,12 +1533,15 @@ def _assembled_inputs(
         if bundle is not None
         else _overlay_prompt(job.payload or {}, job.agent_version)
     )
-    return {
+    inputs = {
         "environment": environment_version.archive_sha256,
         "suite": suite_version.archive_sha256,
         "bundle": (bundle.sha256 or bundle.object_key or "") if bundle else "miss",
         "prompt": archives.sha256_hex(prompt.encode()) if prompt else "",
     }
+    if provider_manifest is not None:
+        inputs["provider_manifest"] = archives.sha256_hex(provider_manifest)
+    return inputs
 
 
 def bundle_object_key(
@@ -1612,12 +1705,21 @@ def prepare_launch(job: HostedHarnessJob) -> LaunchAssembly | None:
                 # Replayed as sealed, without the environment's actors: said on the run.
                 without_actors = True
 
+        @functools.cache
+        def provider_manifest() -> bytes | None:
+            # Read once, and only for a miss: a hit replays its own sealed manifest.
+            return _provider_manifest(job)
+
         def key_for(cached_bundle: HarnessAssembledBundle | None) -> str:
             return assembled_key(
                 job.organization_id,
                 job.environment_id,
                 _assembled_inputs(
-                    job, environment_version, suite_version, cached_bundle
+                    job,
+                    environment_version,
+                    suite_version,
+                    cached_bundle,
+                    provider_manifest() if cached_bundle is None else None,
                 ),
             )
 
@@ -1647,6 +1749,8 @@ def prepare_launch(job: HostedHarnessJob) -> LaunchAssembly | None:
                 object_key = key_for(bundle if hit else None)
                 built = archives.archive_exists(object_key)
         if not built:
+            if not hit and (manifest := provider_manifest()) is not None:
+                cached = {SEALED_MANIFEST: manifest}
             tree = archives.compose(
                 archives.read_archive(
                     archives.get_archive(environment_version.archive_object_key)

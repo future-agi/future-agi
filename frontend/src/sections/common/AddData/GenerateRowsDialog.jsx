@@ -293,7 +293,6 @@ function Body({ request, onClose, onBusyChange }) {
               <Button
                 size="small"
                 color="inherit"
-                sx={{ fontWeight: 600 }}
                 onClick={() => {
                   closeSnackbar(key);
                   useVersionDialogs.getState().openSave(datasetId);
@@ -487,7 +486,7 @@ function Body({ request, onClose, onBusyChange }) {
                           data-testid="generate-regenerate"
                           aria-label="Regenerate this row"
                         >
-                          <Iconify icon="mdi:refresh" width={16} />
+                          <Iconify icon="solar:refresh-linear" width={16} />
                         </IconButton>
                       </CustomTooltip>
                     )}

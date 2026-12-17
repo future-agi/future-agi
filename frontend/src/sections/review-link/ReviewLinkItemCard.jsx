@@ -63,8 +63,18 @@ function PairChoice({ candidates, value, onChange }) {
         <Button
           key={o.key}
           size="small"
-          variant={picked === o.stored ? "contained" : "outlined"}
+          variant="outlined"
+          aria-pressed={picked === o.stored}
           onClick={() => onChange({ selected: [o.stored] })}
+          sx={
+            picked === o.stored
+              ? {
+                  bgcolor: "action.selected",
+                  borderColor: "text.primary",
+                  color: "text.primary",
+                }
+              : { color: "text.secondary", borderColor: "divider" }
+          }
         >
           {o.label} ({o.key})
         </Button>

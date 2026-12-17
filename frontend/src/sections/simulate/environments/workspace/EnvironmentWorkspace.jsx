@@ -97,6 +97,7 @@ import VersionBar from "./VersionBar";
 import WorkspaceDraftBar from "./drafts/WorkspaceDraftBar";
 import TemplateLockBanner from "./TemplateLockBanner";
 import WorkspacePanels from "./WorkspacePanels";
+import RlTrainingDrawer from "./rl/RlTrainingDrawer";
 import RunDialog from "./run/RunDialog";
 import useFixInChat from "./run/readiness/useFixInChat";
 import { inlineRunError } from "./run/runErrors";
@@ -795,7 +796,7 @@ export default function EnvironmentWorkspace() {
           job={designJob.job}
           conversation={designJob.conversation}
           stage={designJob.status?.stage}
-          failure={designJob.status?.failure}
+          failure={designJob.status?.failure ?? designJob.status?.public_failure}
         />
       </Box>
     ) : null;
@@ -1429,6 +1430,9 @@ export default function EnvironmentWorkspace() {
             : {}),
         }
       : env;
+  // rl-access and the lock routes exist only with versioning on (they 404 otherwise). The drawer,
+  // the header button and Training runs share it; rl-access itself says whether RL can train here.
+  const rlOn = backed && !locked && Boolean(displayEnv?.versioning?.enabled);
 
   // Overview summary tiles need the detail's real counts: the job poll (which
   // drives
@@ -1549,6 +1553,7 @@ export default function EnvironmentWorkspace() {
       graphData={graphData}
       contractChat={contractChat}
       contractScenarios={contractScenarios}
+      rlTraining={rlOn}
       tabWaits={waitsByTab}
       onStartRun={startRunFromTab}
       runDialogOpen={Boolean(runDialog) && !runDialog.collapsed}
@@ -1627,6 +1632,7 @@ export default function EnvironmentWorkspace() {
           undefined
         }
         selectionActive={selectionActive}
+        rlTraining={rlOn}
         scenarioCount={
           backedScenarioCount != null
             ? Math.max(0, backedScenarioCount - unscorable.size)
@@ -1817,6 +1823,7 @@ export default function EnvironmentWorkspace() {
         )}
       </Box>
       {runDialogEl}
+      {rlOn && <RlTrainingDrawer env={displayEnv} />}
       {backed && (
         <LogsDrawer
           open={buildLogsOpen}

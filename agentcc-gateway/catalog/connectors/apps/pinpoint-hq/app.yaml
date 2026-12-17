@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "pinpoint-hq"
-version: "1.0.0"
+version: "1.0.1"
 name: "Pinpoint"
 description: "Modern applicant tracking for open roles, applications, interviews, and offers."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developers.pinpointhq.com"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.pinpointhq.com"

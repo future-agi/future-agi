@@ -250,6 +250,7 @@ from tracer.utils.request_authority import (
     project_workspace_scope_q as _project_workspace_scope_q,
 )
 from tracer.utils.sdk_urls import sdk_url_lines
+from tracer.utils.workspace_scope import request_project_queryset
 from tracer.views.observation_span import _relation_id_key_error, get_observation_spans
 
 logger = structlog.get_logger(__name__)
@@ -1204,7 +1205,10 @@ def _build_agent_graph_pg(project_id, filters, builder):
 
 
 def _get_request_organization(request):
-    return getattr(request, "organization", None)
+    organization = getattr(request, "organization", None)
+    if organization is None:
+        raise ValueError("A request organization is required.")
+    return organization
 
 
 def _has_voice_conversation_roots(
@@ -1352,7 +1356,7 @@ def _has_verified_organization_wide_access(request) -> bool:
     """Whether a request without a workspace may still read every workspace."""
     organization = _get_request_organization(request)
     check = getattr(getattr(request, "user", None), "has_global_workspace_access", None)
-    return organization is not None and callable(check) and check(organization) is True
+    return callable(check) and check(organization) is True
 
 
 def _project_version_queryset_for_request(request):
@@ -4260,8 +4264,16 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 "remove_simulation_calls", False
             )
 
-            # Validate project exists
-            _project_queryset_for_request(self.request).get(id=project_id)
+            # Validate project exists within the explicit request scope
+            project = (
+                request_project_queryset(
+                    request, organization=getattr(request, "organization", None)
+                )
+                .filter(id=project_id)
+                .first()
+            )
+            if project is None:
+                raise Project.DoesNotExist
 
             # CH-only path post-migration. D-027: the previous PG fallback
             # body (Trace.objects + has_conversation_root Exists +
@@ -6653,6 +6665,10 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             project_id
             and validated_data.get("include_skill_links")
             and page_number == 0
+            # A cursor resets page_number, but clients read the hint only from
+            # visible page zero. Once the published prefix fills that page,
+            # later continuations would only repeat the project-wide scan.
+            and (cursor_state is None or cursor_state.seen_rows < page_size)
         ):
             from tracer.services.clickhouse.client import ClickHouseClient
 
@@ -8602,8 +8618,9 @@ class UsersView(APIView):
             # curated source has no workspace_id column to filter on).  The
             # same read supplies each project's display name: a Users row is
             # one user within one project, and the row names that project.
-            organization = _get_request_organization(request)
-            if organization is None:
+            try:
+                organization = _get_request_organization(request)
+            except ValueError:
                 return self._gm.custom_error_response(
                     status.HTTP_403_FORBIDDEN, "A current organization is required."
                 )
@@ -8613,11 +8630,6 @@ class UsersView(APIView):
                     "id", "name"
                 )
             }
-            # The organization authentication resolved (always set outside
-            # /accounts/), not the legacy User.organization FK.
-            organization = getattr(request, "organization", None)
-            if organization is None:
-                return self._gm.forbidden_response("No organization for this request.")
             manager = UsersListManager(
                 organization_id=str(organization.id),
                 allowed_project_ids=list(allowed_projects),
