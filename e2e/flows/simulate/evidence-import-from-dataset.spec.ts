@@ -179,7 +179,8 @@ test(
     const drawer = page.getByText(DRAWER);
 
     await test.step('pick the environment and continue', async () => {
-      await page.getByRole('button', { name: ACTION }).click({ timeout: UI_READY });
+      await page.getByRole('button', { name: 'More', exact: true }).click({ timeout: UI_READY });
+      await page.getByRole('menuitem', { name: ACTION, exact: true }).click({ timeout: UI_READY });
       const dialog = page.getByRole('dialog').filter({ hasText: DIALOG_BODY });
       await expect(dialog).toBeVisible({ timeout: UI_READY });
       // The dialog asks for the environment only: the columns are set in the drawer.
