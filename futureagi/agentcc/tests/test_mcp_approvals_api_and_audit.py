@@ -4,6 +4,7 @@ import hashlib
 from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
+import httpx
 import pytest
 from rest_framework.test import APIRequestFactory, force_authenticate
 
@@ -11,7 +12,7 @@ from accounts.models import Organization, User
 from accounts.models.organization_membership import OrganizationMembership
 from agentcc.approval_tasks import reconcile_mcp_approvals
 from agentcc.models import AgentccMCPApproval, AgentccOrgConfig
-from agentcc.services.gateway_client import GatewayClientError
+from agentcc.services.gateway_client import GatewayClient, GatewayClientError
 from agentcc.services.mcp_approval_audit import (
     expire_audit,
     project_approval,
@@ -21,6 +22,7 @@ from agentcc.services.mcp_approval_client import (
     MCPApprovalClient,
     MCPApprovalRefused,
     MCPApprovalsDisabled,
+    MCPApprovalsUnavailable,
 )
 from agentcc.views.mcp_approvals import (
     MCPApprovalDecisionView,
@@ -128,14 +130,14 @@ def test_list_view_validates_status_and_sets_no_store():
 
     factory = APIRequestFactory()
     bad_req = factory.get("/agentcc/mcp/approvals/?status=bogus")
-    setattr(bad_req, "organization", org)
+    bad_req.organization = org
     force_authenticate(bad_req, user=user)
     bad_resp = MCPApprovalListView.as_view()(bad_req)
     assert bad_resp.status_code == 400
     assert bad_resp["Cache-Control"] == "no-store"
 
     ok_req = factory.get("/agentcc/mcp/approvals/?status=pending")
-    setattr(ok_req, "organization", org)
+    ok_req.organization = org
     force_authenticate(ok_req, user=user)
     with patch.object(
         MCPApprovalClient,
@@ -156,13 +158,13 @@ def test_list_and_detail_refuse_non_member_and_missing_org():
 
     factory = APIRequestFactory()
     req = factory.get("/agentcc/mcp/approvals/")
-    setattr(req, "organization", org)
+    req.organization = org
     force_authenticate(req, user=outsider)
     resp = MCPApprovalListView.as_view()(req)
     assert resp.status_code == 403
 
     req_none = factory.get("/agentcc/mcp/approvals/appr-1/")
-    setattr(req_none, "organization", None)
+    req_none.organization = None
     force_authenticate(req_none, user=outsider)
     resp_none = MCPApprovalDetailView.as_view()(req_none, approval_id="appr-1")
     assert resp_none.status_code == 403
@@ -185,7 +187,7 @@ def test_decision_requires_admin_and_projects_denial():
         {"decision": "deny", "note": "nope"},
         format="json",
     )
-    setattr(member_req, "organization", org)
+    member_req.organization = org
     force_authenticate(member_req, user=member)
     member_resp = MCPApprovalDecisionView.as_view()(member_req, approval_id="appr-1")
     assert member_resp.status_code == 403
@@ -203,7 +205,7 @@ def test_decision_requires_admin_and_projects_denial():
         {"decision": "deny", "note": "operator denied"},
         format="json",
     )
-    setattr(admin_req, "organization", org)
+    admin_req.organization = org
     force_authenticate(admin_req, user=admin)
     with patch.object(MCPApprovalClient, "decide", return_value=decided_rec):
         admin_resp = MCPApprovalDecisionView.as_view()(admin_req, approval_id="appr-1")
@@ -223,7 +225,7 @@ def test_decision_maps_gateway_refusal_and_missing_to_409_and_404():
         {"decision": "deny"},
         format="json",
     )
-    setattr(req_404, "organization", org)
+    req_404.organization = org
     force_authenticate(req_404, user=admin)
     with patch.object(
         MCPApprovalClient,
@@ -238,7 +240,7 @@ def test_decision_maps_gateway_refusal_and_missing_to_409_and_404():
         {"decision": "deny"},
         format="json",
     )
-    setattr(req_409, "organization", org)
+    req_409.organization = org
     force_authenticate(req_409, user=admin)
     with patch.object(
         MCPApprovalClient,
@@ -272,3 +274,70 @@ def test_reconcile_task_handles_disabled_gateway_cleanly():
     assert result["reason"] == "gateway_mcp_disabled"
     row = AgentccMCPApproval.objects.get(approval_digest=_digest("appr-task-1"))
     assert row.status == AgentccMCPApproval.Status.EXPIRED
+
+
+def test_gateway_client_request_preserves_plain_error_code_for_409_and_503():
+    org, admin = _make_org_and_user("appr-plain-code")
+    gw = GatewayClient("http://gateway.test", admin_token="tok")
+    client = MCPApprovalClient(client=gw)
+
+    def _resp(status: int, code: str) -> httpx.Response:
+        return httpx.Response(
+            status,
+            json={"error": code},
+            request=httpx.Request("POST", "http://gateway.test/-/mcp/approvals"),
+        )
+
+    with patch.object(
+        httpx.Client, "request", return_value=_resp(409, "approval_args_stale")
+    ):
+        with pytest.raises(MCPApprovalRefused) as exc_stale:
+            client.decide(org, "appr-1", "approve", admin, args_hash="a" * 64)
+    assert exc_stale.value.reason == "approval_args_stale"
+
+    with patch.object(
+        httpx.Client, "request", return_value=_resp(409, "approval_not_pending")
+    ):
+        with pytest.raises(GatewayClientError) as exc_not_pending:
+            client.decide(org, "appr-1", "deny", admin)
+    assert exc_not_pending.value.status_code == 409
+
+    with patch.object(
+        httpx.Client, "request", return_value=_resp(503, "approval_unavailable")
+    ):
+        with pytest.raises(MCPApprovalsUnavailable):
+            client.list(org)
+
+    # Also verify end-to-end view mapping produces 409/503 (never AttributeError -> 500)
+    factory = APIRequestFactory()
+    deny_req = factory.post(
+        "/agentcc/mcp/approvals/appr-1/decision/",
+        {"decision": "deny"},
+        format="json",
+    )
+    deny_req.organization = org
+    force_authenticate(deny_req, user=admin)
+    with (
+        patch(
+            "agentcc.services.mcp_approval_client.get_gateway_client", return_value=gw
+        ),
+        patch.object(
+            httpx.Client, "request", return_value=_resp(409, "approval_not_pending")
+        ),
+    ):
+        deny_resp = MCPApprovalDecisionView.as_view()(deny_req, approval_id="appr-1")
+    assert deny_resp.status_code == 409
+
+    list_req = factory.get("/agentcc/mcp/approvals/?status=pending")
+    list_req.organization = org
+    force_authenticate(list_req, user=admin)
+    with (
+        patch(
+            "agentcc.services.mcp_approval_client.get_gateway_client", return_value=gw
+        ),
+        patch.object(
+            httpx.Client, "request", return_value=_resp(503, "approval_unavailable")
+        ),
+    ):
+        list_resp = MCPApprovalListView.as_view()(list_req)
+    assert list_resp.status_code == 503

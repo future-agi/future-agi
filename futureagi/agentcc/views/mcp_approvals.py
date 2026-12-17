@@ -91,8 +91,14 @@ class ApprovalView(APIView):
             if isinstance(exc, kind):
                 return Response({"message": message}, status=exc.status_code)
         if isinstance(exc, MCPApprovalRefused):
+            refusal_message = GATEWAY_APPROVE_REFUSALS.get(exc.reason, NOT_SHOWN)
             return Response(
-                {"message": GATEWAY_APPROVE_REFUSALS.get(exc.reason, NOT_SHOWN)},
+                {
+                    "type": "conflict",
+                    "code": exc.reason,
+                    "detail": refusal_message,
+                    "message": refusal_message,
+                },
                 status=409,
             )
         code = exc.status_code if isinstance(exc, GatewayClientError) else None
@@ -195,7 +201,15 @@ class MCPApprovalDecisionView(ApprovalView):
             except DatabaseError as exc:
                 return self.unavailable(exc)
             if refusal:
-                return Response({"message": refusal}, status=409)
+                return Response(
+                    {
+                        "type": "conflict",
+                        "code": "approval_refused",
+                        "detail": refusal,
+                        "message": refusal,
+                    },
+                    status=409,
+                )
         try:
             row = MCPApprovalClient().decide(
                 request.organization,

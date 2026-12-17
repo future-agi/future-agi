@@ -74,11 +74,11 @@ class MCPApprovalClient:
                 raise MCPApprovalsDisabled() from None
             if (
                 exc.status_code == 503
-                and exc.plain_error_code == "approval_unavailable"  # type: ignore[attr-defined]
+                and exc.plain_error_code == "approval_unavailable"
             ):
                 raise MCPApprovalsUnavailable() from None
-            if exc.status_code == 409 and exc.plain_error_code in APPROVE_REFUSALS:  # type: ignore[attr-defined]
-                raise MCPApprovalRefused(exc.plain_error_code) from None  # type: ignore[attr-defined]
+            if exc.status_code == 409 and exc.plain_error_code in APPROVE_REFUSALS:
+                raise MCPApprovalRefused(exc.plain_error_code) from None
             # c26's shared client already normalizes some network failures.
             # Preserve refusal status but never expose its body, URL or cause.
             raise GatewayClientError(

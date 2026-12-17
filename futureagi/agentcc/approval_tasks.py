@@ -1,8 +1,10 @@
-"""Scheduled audit reconciliation; does not depend on a browser opening a list.
+"""Audit reconciliation Celery task for MCP approvals.
 
-The main-owned scheduler runs every 15s, within the one-hour Redis retention.
-No legacy deployment switch disables this audit lifecycle.
-A missed retention window cannot be reconstructed; Redis remains authority.
+Not yet scheduled automatically on dev (periodic jobs run as Temporal schedules
+under ``tfc/temporal/schedules/``; wiring a Temporal schedule for this task is
+tracked as a follow-up). Until scheduled, reconciliation runs on Approvals list
+and decision requests or manual task invocation. A missed retention window
+cannot be reconstructed; Redis remains authority.
 """
 
 import structlog

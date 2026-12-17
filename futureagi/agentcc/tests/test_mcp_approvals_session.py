@@ -18,8 +18,8 @@ pytestmark = pytest.mark.django_db
 def test_human_decisions_require_console_authentication(user, organization, kind):
     route = "/agentcc/mcp/approvals/sealed/decision/"
     request = APIRequestFactory().post(route, {"decision": "approve"}, format="json")
-    setattr(request, "organization", organization)
-    setattr(request, "org_api_key", SimpleNamespace(type=kind, user_id=user.pk))
+    request.organization = organization
+    request.org_api_key = SimpleNamespace(type=kind, user_id=user.pk)
     force_authenticate(request, user=user)
     match = resolve(route)
     with patch.object(GatewayClient, "_request") as transport:

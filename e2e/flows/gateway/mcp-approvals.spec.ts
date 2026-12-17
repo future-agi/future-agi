@@ -26,7 +26,7 @@ test(
       ],
       backendChecks: [
         'GET /agentcc/mcp/approvals/?status=bogus returns HTTP 400 with an invalid-status message',
-        'GET /agentcc/mcp/approvals/?status=pending returns HTTP 200 with a result array or HTTP 503 when gateway MCP/Redis is off',
+        'GET /agentcc/mcp/approvals/?status=pending returns HTTP 200 with a result array, HTTP 404 when gateway MCP is disabled, or HTTP 503 when Redis is unavailable',
         'GET /agentcc/mcp/approvals/{unknown}/ returns HTTP 404 or HTTP 503 with a structured message',
         'POST /agentcc/mcp/approvals/{unknown}/decision/ rejects invalid decision payloads with HTTP 400',
       ],
@@ -47,7 +47,7 @@ test(
       result?: unknown[];
       message?: string;
     }>('get', APPROVALS_LIST, { params: { status: 'pending' } });
-    expect([200, 503]).toContain(pending.status);
+    expect([200, 404, 503]).toContain(pending.status);
     if (pending.status === 200) {
       expect(Array.isArray(pending.body.result)).toBe(true);
     } else {
