@@ -122,10 +122,9 @@ def test_forward_db_default_migrations_restore_dropped_defaults_and_are_idempote
     )
     row_id = uuid.uuid4()
     now = timezone.now()
-    table = connection.ops.quote_name(AgentccAPIKey._meta.db_table)
     with connection.cursor() as cursor:
         cursor.execute(
-            f"INSERT INTO {table} "
+            'INSERT INTO "agentcc_api_key" '
             "(id, created_at, updated_at, deleted, gateway_key_id, key_prefix, "
             "key_hash, name, owner, status, allowed_models, allowed_providers, "
             "metadata, organization_id) "
@@ -242,7 +241,7 @@ def test_usage_0046_preflight_blocks_out_of_range_values():
                     True,
                 ],
             )
-        with pytest.raises(DatabaseError, match="outside numeric\(16,6\) range"):
+        with pytest.raises(DatabaseError, match=r"outside numeric\(16,6\) range"):
             with transaction.atomic():
                 _run_migration_sql(
                     "ee.usage.migrations.0046_scoped_credit_numeric_16_6"

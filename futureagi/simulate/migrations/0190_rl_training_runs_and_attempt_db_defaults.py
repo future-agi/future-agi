@@ -4,6 +4,24 @@ db_default was added."""
 
 from django.db import migrations
 
+UPDATE_SAFETY = {
+    "schema_version": 1,
+    "risk_classes": ["data_migration"],
+    "tables": [
+        "postgres:simulate_rl_evaluation",
+        "postgres:simulate_harness_rl_session",
+    ],
+    "mitigation": (
+        "Metadata-only ALTER TABLE ... ALTER COLUMN ... SET DEFAULT catalog "
+        "writes on simulate_rl_evaluation (auto_started) and "
+        "simulate_harness_rl_session (7 rolling-deploy columns): O(1), no table "
+        "rewrite, no row scan, idempotent on re-run, reverse_sql is RunSQL.noop."
+    ),
+    "reviewer": "nik13",
+    "review": "https://github.com/future-agi/future-agi/pull/12626#discussion_r4968661272",
+    "large_volume_rehearsal": True,
+}
+
 
 class Migration(migrations.Migration):
     dependencies = [

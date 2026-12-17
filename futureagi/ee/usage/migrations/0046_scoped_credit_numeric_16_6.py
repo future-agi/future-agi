@@ -15,6 +15,26 @@ from decimal import Decimal
 import django.core.validators
 from django.db import migrations, models
 
+UPDATE_SAFETY = {
+    "schema_version": 1,
+    "risk_classes": ["data_migration"],
+    "tables": [
+        "postgres:usage_scopedcreditgrant",
+        "postgres:usage_scopedcreditledgerentry",
+    ],
+    "mitigation": (
+        "Checks ABS(col) < 10^10 preflight before widening remaining_balance_usd, "
+        "amount_usd, and balance_after_usd from numeric(14,6) to numeric(16,6) "
+        "only when precision or scale differ. Widening numeric(14,6) to "
+        "numeric(16,6) in PostgreSQL is a binary-coercible metadata-only catalog "
+        "update with no table rewrite; neither table is high-volume, re-runs are "
+        "idempotent no-ops, and reverse_sql is RunSQL.noop."
+    ),
+    "reviewer": "nik13",
+    "review": "https://github.com/future-agi/future-agi/pull/12626#discussion_r4968661272",
+    "large_volume_rehearsal": True,
+}
+
 WIDEN_SCOPED_CREDIT_NUMERIC_SQL = """
 DO $$
 DECLARE
