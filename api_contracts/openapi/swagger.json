@@ -28339,6 +28339,133 @@
                 }
             ]
         },
+        "/model-hub/custom_models/{id}/prices/": {
+            "get": {
+                "operationId": "model-hub_custom_models_prices_list",
+                "summary": "Effective-dated prices of a custom model (USD per 1M tokens).",
+                "description": "Rows are append-only: a new price applies to spans that start at or after\nits effective_from; stored span costs are never re-priced.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/CustomAIModelPriceListResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ]
+            },
+            "post": {
+                "operationId": "model-hub_custom_models_prices_create",
+                "summary": "Effective-dated prices of a custom model (USD per 1M tokens).",
+                "description": "Rows are append-only: a new price applies to spans that start at or after\nits effective_from; stored span costs are never re-priced.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/CustomAIModelPriceRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/CustomAIModelPriceResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/model-hub/dataset-folders/": {
             "get": {
                 "operationId": "model-hub_dataset-folders_list",
@@ -187873,6 +188000,138 @@
                     "title": "Metric id",
                     "type": "string",
                     "format": "uuid"
+                }
+            }
+        },
+        "CustomAIModelPrice": {
+            "required": [
+                "id",
+                "effective_from",
+                "input_token_cost",
+                "output_token_cost",
+                "cache_read_token_cost",
+                "cache_write_token_cost",
+                "reasoning_token_cost",
+                "created_at"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "effective_from": {
+                    "title": "Effective from",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "input_token_cost": {
+                    "title": "Input token cost",
+                    "type": "number"
+                },
+                "output_token_cost": {
+                    "title": "Output token cost",
+                    "type": "number"
+                },
+                "cache_read_token_cost": {
+                    "title": "Cache read token cost",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "cache_write_token_cost": {
+                    "title": "Cache write token cost",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "reasoning_token_cost": {
+                    "title": "Reasoning token cost",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "type": "string",
+                    "format": "date-time"
+                }
+            }
+        },
+        "CustomAIModelPriceListResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/CustomAIModelPrice"
+                    }
+                }
+            }
+        },
+        "CustomAIModelPriceRequest": {
+            "required": [
+                "effective_from",
+                "input_token_cost",
+                "output_token_cost"
+            ],
+            "type": "object",
+            "properties": {
+                "effective_from": {
+                    "title": "Effective from",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "input_token_cost": {
+                    "title": "Input token cost",
+                    "type": "number"
+                },
+                "output_token_cost": {
+                    "title": "Output token cost",
+                    "type": "number"
+                },
+                "cache_read_token_cost": {
+                    "title": "Cache read token cost",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "cache_write_token_cost": {
+                    "title": "Cache write token cost",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "reasoning_token_cost": {
+                    "title": "Reasoning token cost",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "late_spans_only": {
+                    "title": "Late spans only",
+                    "description": "A price dated more than a few minutes in the past is refused unless this is true. A backdated price never changes stored span costs; it only prices spans that arrive late with a start time inside the backdated window.",
+                    "type": "boolean",
+                    "default": false
+                }
+            }
+        },
+        "CustomAIModelPriceResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/CustomAIModelPrice"
                 }
             }
         },

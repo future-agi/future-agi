@@ -480,6 +480,9 @@ import type {
   CustomAIModelDeleteRequestApi,
   CustomAIModelEditRequestApi,
   CustomAIModelEditResponseApi,
+  CustomAIModelPriceListResponseApi,
+  CustomAIModelPriceRequestApi,
+  CustomAIModelPriceResponseApi,
   CustomAIModelUpdateRequestApi,
   CustomEvalConfigApi,
   CustomEvalConfigCheckExistsRequestApi,
@@ -35509,6 +35512,161 @@ export const modelHubCustomModelsUpdateMetricCreate = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(customAIModelDefaultMetricRequestApi),
+    },
+  );
+};
+
+export type modelHubCustomModelsPricesListResponse200 = {
+  data: CustomAIModelPriceListResponseApi;
+  status: 200;
+};
+
+export type modelHubCustomModelsPricesListResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubCustomModelsPricesListResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubCustomModelsPricesListResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubCustomModelsPricesListResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubCustomModelsPricesListResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type modelHubCustomModelsPricesListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type modelHubCustomModelsPricesListResponseSuccess =
+  modelHubCustomModelsPricesListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubCustomModelsPricesListResponseError = (
+  | modelHubCustomModelsPricesListResponse400
+  | modelHubCustomModelsPricesListResponse403
+  | modelHubCustomModelsPricesListResponse404
+  | modelHubCustomModelsPricesListResponse409
+  | modelHubCustomModelsPricesListResponse500
+  | modelHubCustomModelsPricesListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubCustomModelsPricesListResponse =
+  | modelHubCustomModelsPricesListResponseSuccess
+  | modelHubCustomModelsPricesListResponseError;
+
+export const getModelHubCustomModelsPricesListUrl = (id: string) => {
+  return `/model-hub/custom_models/${id}/prices/`;
+};
+
+/**
+ * Rows are append-only: a new price applies to spans that start at or after
+its effective_from; stored span costs are never re-priced.
+ * @summary Effective-dated prices of a custom model (USD per 1M tokens).
+ */
+export const modelHubCustomModelsPricesList = async (
+  id: string,
+  options?: RequestInit,
+): Promise<modelHubCustomModelsPricesListResponse> => {
+  return apiMutator<modelHubCustomModelsPricesListResponse>(
+    getModelHubCustomModelsPricesListUrl(id),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type modelHubCustomModelsPricesCreateResponse200 = {
+  data: CustomAIModelPriceResponseApi;
+  status: 200;
+};
+
+export type modelHubCustomModelsPricesCreateResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubCustomModelsPricesCreateResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubCustomModelsPricesCreateResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubCustomModelsPricesCreateResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubCustomModelsPricesCreateResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type modelHubCustomModelsPricesCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type modelHubCustomModelsPricesCreateResponseSuccess =
+  modelHubCustomModelsPricesCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubCustomModelsPricesCreateResponseError = (
+  | modelHubCustomModelsPricesCreateResponse400
+  | modelHubCustomModelsPricesCreateResponse403
+  | modelHubCustomModelsPricesCreateResponse404
+  | modelHubCustomModelsPricesCreateResponse409
+  | modelHubCustomModelsPricesCreateResponse500
+  | modelHubCustomModelsPricesCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubCustomModelsPricesCreateResponse =
+  | modelHubCustomModelsPricesCreateResponseSuccess
+  | modelHubCustomModelsPricesCreateResponseError;
+
+export const getModelHubCustomModelsPricesCreateUrl = (id: string) => {
+  return `/model-hub/custom_models/${id}/prices/`;
+};
+
+/**
+ * Rows are append-only: a new price applies to spans that start at or after
+its effective_from; stored span costs are never re-priced.
+ * @summary Effective-dated prices of a custom model (USD per 1M tokens).
+ */
+export const modelHubCustomModelsPricesCreate = async (
+  id: string,
+  customAIModelPriceRequestApi: CustomAIModelPriceRequestApi,
+  options?: RequestInit,
+): Promise<modelHubCustomModelsPricesCreateResponse> => {
+  return apiMutator<modelHubCustomModelsPricesCreateResponse>(
+    getModelHubCustomModelsPricesCreateUrl(id),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(customAIModelPriceRequestApi),
     },
   );
 };
