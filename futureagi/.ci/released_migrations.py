@@ -65,7 +65,7 @@ def run_git(repo, *args):
             check=False,
         )
     except (OSError, subprocess.SubprocessError) as exc:
-        raise NoVerdict(f"git {args[0]} could not run: {exc}")
+        raise NoVerdict(f"git {args[0]} could not run: {exc}") from exc
     if done.returncode != 0:
         detail = done.stderr.decode("utf-8", "replace").strip().splitlines()
         raise NoVerdict(
@@ -76,7 +76,11 @@ def run_git(repo, *args):
 
 def commit_of(repo, rev):
     """The commit a revision names, or NoVerdict."""
-    return run_git(repo, "rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}").decode().strip()
+    return (
+        run_git(repo, "rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}")
+        .decode()
+        .strip()
+    )
 
 
 def migration_names(repo, rev):
@@ -144,7 +148,9 @@ def first_parent_base(repo, head, head_sha):
     """The base of a pull request: the first parent of its test merge commit,
     which must have exactly two parents, the second the pull request's head."""
     # rev-list prints the commit, then its parents.
-    parents = run_git(repo, "rev-list", "--parents", "-n", "1", head).decode().split()[1:]
+    parents = (
+        run_git(repo, "rev-list", "--parents", "-n", "1", head).decode().split()[1:]
+    )
     if len(parents) != 2:
         raise NoVerdict(
             f"HEAD has {len(parents)} parent(s), not the two of a pull request's "
@@ -170,7 +176,7 @@ def group_base(repo, head, base):
             check=False,
         )
     except (OSError, subprocess.SubprocessError) as exc:
-        raise NoVerdict(f"git merge-base could not run: {exc}")
+        raise NoVerdict(f"git merge-base could not run: {exc}") from exc
     if ancestor.returncode != 0:
         raise NoVerdict("the merge group's base is not an ancestor of its head")
     return commit
@@ -218,7 +224,9 @@ def check(repo, event, target, merge_group_base, head_sha):
     at_tag = migration_names(repo, tag)
     now = migration_names(repo, head)
     gone = at_tag - now
-    out = [f"Compared with {tag} ({'delta' if delta else 'strict'} mode, event {event})."]
+    out = [
+        f"Compared with {tag} ({'delta' if delta else 'strict'} mode, event {event})."
+    ]
     if not gone:
         out.append(f"All {len(at_tag)} migration names at {tag} are in this tree.")
         return 0, out
@@ -263,7 +271,9 @@ def main(argv):
         return 2
     print("\n".join(lines))
     if code and os.environ.get("GITHUB_ACTIONS") == "true":
-        print(f"::error title=Released migrations::{lines[1] if len(lines) > 1 else lines[0]}")
+        print(
+            f"::error title=Released migrations::{lines[1] if len(lines) > 1 else lines[0]}"
+        )
     return code
 
 

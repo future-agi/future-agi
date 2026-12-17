@@ -352,7 +352,15 @@ class TagTest(unittest.TestCase):
         repo.commit({"futureagi/accounts/models.py": "x\n"})
         self.assertFalse(
             subprocess.run(
-                ["git", "-C", str(repo.path), "merge-base", "--is-ancestor", "v1.0.0", "HEAD"]
+                [
+                    "git",
+                    "-C",
+                    str(repo.path),
+                    "merge-base",
+                    "--is-ancestor",
+                    "v1.0.0",
+                    "HEAD",
+                ]
             ).returncode
             == 0
         )
@@ -502,7 +510,9 @@ class DeltaModeTest(unittest.TestCase):
         repo.git("checkout", "-q", "-B", "octo", base)
         repo.commit({}, "own commit, so git keeps the base as a parent")
         repo.git("merge", "-q", "-m", "octopus", "a", "b")
-        self.assertEqual(len(repo.git("rev-list", "--parents", "-n", "1", "HEAD").split()), 4)
+        self.assertEqual(
+            len(repo.git("rev-list", "--parents", "-n", "1", "HEAD").split()), 4
+        )
         code, out = run(repo.path, "--event", "pull_request", "--target", "dev")
         self.assertEqual(code, 2, out)
 
@@ -514,9 +524,7 @@ class MergeGroupTest(unittest.TestCase):
         repo.commit({WAITLIST: None}, "dev lost 0039 earlier")
         base = repo.git("rev-parse", "HEAD")
         repo.commit({WAITLIST_MERGE: None}, "entry removes 0044")
-        code, out = run(
-            repo.path, "--event", "merge_group", "--merge-group-base", base
-        )
+        code, out = run(repo.path, "--event", "merge_group", "--merge-group-base", base)
         self.assertEqual(code, 1, out)
         self.assertIn(WAITLIST_MERGE, out)
         self.assertIn("warning", out.lower())  # 0039 was already missing
@@ -528,9 +536,7 @@ class MergeGroupTest(unittest.TestCase):
         repo.commit({WAITLIST: None}, "dev lost 0039 earlier")
         base = repo.git("rev-parse", "HEAD")
         repo.commit({"futureagi/accounts/models.py": "x\n"}, "entry")
-        code, out = run(
-            repo.path, "--event", "merge_group", "--merge-group-base", base
-        )
+        code, out = run(repo.path, "--event", "merge_group", "--merge-group-base", base)
         self.assertEqual(code, 0, out)
 
     def test_a_base_that_is_not_an_ancestor_or_not_a_commit_is_no_verdict(self):
