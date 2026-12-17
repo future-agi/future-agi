@@ -6,12 +6,11 @@ import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 
 import MCPDeploymentRemedy from "./MCPDeploymentRemedy";
-import { isMCPEnabled } from "./utils";
+import { isMCPEnabled, isMCPTurnedOff } from "./utils";
 import { isMCPRuntimeOff } from "./hooks/mcpRuntimeState";
 import {
   HOSTED_UNAVAILABLE_MESSAGE,
   HOSTED_UNAVAILABLE_TITLE,
-  isGatewayRuntimeSurfaceOff,
   isHostedDeployment,
   useOptionalGatewayContext,
 } from "./hooks/hostedAvailability";
@@ -60,7 +59,7 @@ export function mcpVerdict({
     gatewayHosted: hosted,
     deploymentModeConfirmed,
   });
-  if (isGatewayRuntimeSurfaceOff(status)) {
+  if (isMCPTurnedOff(status) || status?.gateway_mcp_enabled === false) {
     if (hostedDeployment) {
       return {
         kind: "hosted_off",
