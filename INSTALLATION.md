@@ -1330,6 +1330,8 @@ checked-out compose file, so it gets the new release this way; one whose version
 set, by you or by `./bin/update`, keeps running those versions until you change
 the keys (or use `./bin/update`, below).
 
+Before `migrate` runs on Standalone, Distributed, or Helm (`bootstrap_install`), bootstrap checks `django_migrations` and refuses to proceed if Postgres records applied migrations missing from the running image (known renames such as `model_hub/0113 -> 0114` are allowlisted). If an intentional rollback hits this guard after verifying schema compatibility, set `FI_ALLOW_UNKNOWN_MIGRATIONS=true` on the Standalone `app` / Distributed `bootstrap` environment (or `config.extraEnv.FI_ALLOW_UNKNOWN_MIGRATIONS: "true"` on Helm) for that bootstrap run, otherwise redeploy the image that includes those migrations. On Standalone, the guard also runs on the cached-fingerprint skip path, so after a rollback keep `FI_ALLOW_UNKNOWN_MIGRATIONS=true` set across restarts until upgrading forward again.
+
 When you upgrade from an earlier release, note these changes:
 
 - An install with telemetry turned off sends nothing, no registration

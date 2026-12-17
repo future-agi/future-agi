@@ -1167,5 +1167,52 @@ class EntryPointTest(unittest.TestCase):
         self.assertEqual(self.stack.log, [])
 
 
+class MigrationGuardTest(StackTest):
+    env: ClassVar[dict[str, str]] = SERVICES
+
+    def test_unknown_applied_migration_refuses_and_honors_override_and_renames(self):
+        bootstrap.main()
+        self.stack.commands.clear()
+        bootstrap.READY.unlink()
+
+        # Simulate a downgrade / DB with an unknown future migration while
+        # image fingerprint still matches the last boot.
+        self.stack.applied.add("model_hub/9999_ghost_future_migration")
+        with self.assertRaisesRegex(
+            CommandError,
+            r"model_hub/9999_ghost_future_migration.*FI_ALLOW_UNKNOWN_MIGRATIONS",
+        ):
+            bootstrap.main()
+        self.assertEqual(self.stack.commands, [])
+        self.assertFalse(bootstrap.READY.exists())
+
+        # Explicit env override allows the bootstrap to proceed.
+        with mock.patch.dict(os.environ, {"FI_ALLOW_UNKNOWN_MIGRATIONS": "true"}):
+            bootstrap.main()
+        self.assertTrue(bootstrap.READY.exists())
+        self.assertIn(
+            "[bootstrap] WARNING: FI_ALLOW_UNKNOWN_MIGRATIONS is enabled; "
+            "allowing unknown applied migrations before migrate: "
+            "model_hub/9999_ghost_future_migration",
+            self.lines(),
+        )
+
+        # Known rename model_hub 0113 -> 0114 is allowed when 0114 exists on disk.
+        bootstrap.READY.unlink()
+        model_hub_migrations = self.tmp / "apps" / "model_hub" / "migrations"
+        model_hub_migrations.mkdir(parents=True)
+        (model_hub_migrations / "0114_backfill_eval_version_is_default.py").touch()
+        self.stack.app_configs.append(
+            SimpleNamespace(label="model_hub", path=str(model_hub_migrations.parent))
+        )
+        self.stack.on_disk.add("model_hub/0114_backfill_eval_version_is_default")
+        self.stack.applied = set(self.stack.on_disk) - {
+            "model_hub/0114_backfill_eval_version_is_default"
+        } | {"model_hub/0113_backfill_eval_version_is_default"}
+
+        bootstrap.main()
+        self.assertTrue(bootstrap.READY.exists())
+
+
 if __name__ == "__main__":
     unittest.main()

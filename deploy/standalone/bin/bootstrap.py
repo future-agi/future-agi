@@ -639,6 +639,7 @@ def migrate_and_seed() -> str | None:
     fingerprint, migrations = schema_fingerprint()
     stored = FINGERPRINT.read_text().strip() if FINGERPRINT.exists() else None
     if stored == fingerprint and not unapplied_migrations(migrations):
+        steps.ensure_known_migrations(log)
         log(
             "image and migrations unchanged since the last boot; skipping migrate and seeds"
         )
