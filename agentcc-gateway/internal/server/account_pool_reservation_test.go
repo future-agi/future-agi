@@ -4,12 +4,16 @@ import (
 	"encoding/json"
 	"math"
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 
 	"github.com/futureagi/agentcc-gateway/internal/accountpool"
+	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/requestview"
 	"github.com/futureagi/agentcc-gateway/internal/tokenizer"
 )
@@ -288,4 +292,55 @@ func TestAccountPoolQuota_ReservationEstimateNoOverflowAndNoOutputActions(t *tes
 	if gotEmbed <= 0 || gotEmbed >= 8192 {
 		t.Fatalf("embed estimate = %d, want > 0 and without output cap 8192", gotEmbed)
 	}
+}
+
+// A chat request refused after a pooled account was selected must not keep the
+// quota it reserved: the reservation would otherwise pin the account's caps until it expires.
+func TestChatCompletionRefusalReleasesAccountPoolReservation(t *testing.T) {
+	srv := newKeyAuthRouteServer(t)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("a refused request must not reach the upstream provider")
+	}))
+	defer upstream.Close()
+	orgCache := providers.NewOrgProviderCache(map[string]config.ProviderConfig{
+		"groq": {BaseURL: upstream.URL, APIFormat: "openai", Type: "groq"},
+	}, false)
+	t.Cleanup(orgCache.EvictAll)
+	srv.handlers.orgProviderCache = orgCache
+
+	_, key := srv.keyStore.Create("refusal-member", "alice", nil, nil, map[string]string{
+		"org_id":  "org-refusal",
+		"user_id": "alice",
+	})
+	adminCaller := accountpool.Caller{WorkspaceID: "org-refusal", UserID: "admin", IsAdmin: true}
+	const dailyCap = 1000
+	view, err := srv.accountPoolMgr.CreateAccount(adminCaller, accountpool.CreateAccountRequest{
+		Provider:         "groq",
+		Label:            "Primary",
+		AuthType:         accountpool.AuthTypeOAuth2,
+		Scope:            accountpool.ScopeWorkspacePool,
+		OAuthAccessToken: "oa-refusal-secret",
+		Models:           []string{"llama-3.3-70b"},
+		DailyTokenCap:    dailyCap,
+	})
+	if err != nil {
+		t.Fatalf("CreateAccount: %v", err)
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions",
+		strings.NewReader(`{"model":"llama-3.3-70b","n":2,"max_tokens":1000,"messages":[{"role":"user","content":"hi"}]}`))
+	req.Header.Set("Authorization", "Bearer "+key)
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	srv.httpServer.Handler.ServeHTTP(w, req)
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "unsupported_parameter") {
+		t.Fatalf("expected the n > 1 refusal, got %d; body=%s", w.Code, w.Body.String())
+	}
+
+	acct := &accountpool.Account{ID: view.ID, WorkspaceID: "org-refusal", Provider: "groq", DailyTokenCap: dailyCap}
+	id, ok := srv.accountPoolMgr.Quota().Reserve(acct, 1, 0)
+	if !ok {
+		t.Fatalf("the refused request must release its reservation so the account has headroom under its daily cap again")
+	}
+	srv.accountPoolMgr.Quota().Release(id)
 }
