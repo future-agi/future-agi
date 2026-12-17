@@ -32,6 +32,7 @@ import {
   useSaveOAuthClientConfig,
   useStartPoolOAuth,
 } from "./hooks/useAccountPools";
+import { GATEWAY_MONO } from "../utils/fonts";
 
 const SCOPE_CARDS = [
   {
@@ -95,16 +96,29 @@ ProviderAvatar.propTypes = {
   size: PropTypes.number,
 };
 
+function resolveInitialScope(rawScope, canEdit) {
+  if (!canEdit) return "personal";
+  if (!rawScope) return "workspace_pool";
+  const normalized = String(rawScope).trim().toLowerCase();
+  if (normalized === "workspace" || normalized === "workspace_pool") {
+    return "workspace_pool";
+  }
+  return "personal";
+}
+
 export default function AddPoolAccountDialog({
   open,
   onClose,
+  canEdit = true,
   oauthClientConfigs = [],
   initialProvider = null,
+  initialLabel = "",
+  initialScope = null,
   defaultStrategy = "cache_sticky_balanced",
 }) {
   const theme = useTheme();
-  const [providerId, setProviderId] = useState("openai");
-  const [scope, setScope] = useState("workspace_pool");
+  const [providerId, setProviderId] = useState("anthropic");
+  const [scope, setScope] = useState(canEdit ? "workspace_pool" : "personal");
   const [label, setLabel] = useState("");
   const [oauthAccessToken, setOauthAccessToken] = useState("");
   const [oauthRefreshToken, setOauthRefreshToken] = useState("");
@@ -140,6 +154,8 @@ export default function AddPoolAccountDialog({
     const found =
       oauthProviderMetaFor(initialProvider) || OAUTH_SUBSCRIPTION_PROVIDERS[0];
     setProviderId(found.id);
+    setScope(resolveInitialScope(initialScope, canEdit));
+    setLabel(initialLabel || "");
     setErrorMsg("");
     setOauthSession(null);
     setCallbackUrlInput("");
@@ -149,7 +165,7 @@ export default function AddPoolAccountDialog({
     setCustomTokenUrl("");
     setShowCliConnect(false);
     setShowClientConfig(false);
-  }, [open, initialProvider]);
+  }, [open, initialProvider, initialLabel, initialScope, canEdit]);
 
   const prefilledClientKeyRef = useRef("");
   useEffect(() => {
@@ -201,6 +217,9 @@ export default function AddPoolAccountDialog({
   };
 
   const isCodexProvider = selectedProviderMeta.id === "openai";
+  const insecureOrigin =
+    typeof window !== "undefined" && window.location.protocol !== "https:";
+  const httpBlocked = insecureOrigin && !isCodexProvider;
   const usesCustomClientId = Boolean(oauthClientId.trim());
   const isManualCallbackFlow = Boolean(
     oauthSession &&
@@ -445,17 +464,24 @@ export default function AddPoolAccountDialog({
               }}
             >
               {SCOPE_CARDS.map((card) => {
+                const cardDisabled = card.id === "workspace_pool" && !canEdit;
                 const selected = scope === card.id;
                 return (
                   <Box
                     key={card.id}
                     role="button"
-                    tabIndex={0}
+                    tabIndex={cardDisabled ? -1 : 0}
                     data-testid={`pool-scope-option-${card.id}`}
                     aria-pressed={selected}
-                    onClick={() => setScope(card.id)}
+                    aria-disabled={cardDisabled || undefined}
+                    onClick={() => {
+                      if (!cardDisabled) setScope(card.id);
+                    }}
                     onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") {
+                      if (
+                        !cardDisabled &&
+                        (e.key === "Enter" || e.key === " ")
+                      ) {
                         e.preventDefault();
                         setScope(card.id);
                       }
@@ -463,7 +489,8 @@ export default function AddPoolAccountDialog({
                     sx={{
                       p: 1.25,
                       borderRadius: "8px",
-                      cursor: "pointer",
+                      cursor: cardDisabled ? "not-allowed" : "pointer",
+                      opacity: cardDisabled ? 0.55 : 1,
                       border: "1px solid",
                       borderColor: selected ? "primary.main" : "divider",
                       bgcolor: selected
@@ -532,12 +559,20 @@ export default function AddPoolAccountDialog({
               )}
             </Stack>
 
+            {httpBlocked && (
+              <Alert severity="info" data-testid="oauth-http-warning">
+                Browser sign-in for this provider needs this app to be served over
+                HTTPS on a public hostname. Open the dashboard through its HTTPS
+                URL, or use OpenAI Codex.
+              </Alert>
+            )}
+
             <Button
               variant="contained"
               color="primary"
               fullWidth
               onClick={handleStartOAuth}
-              disabled={busy}
+              disabled={busy || httpBlocked}
               data-testid="pool-start-oauth-btn"
             >
               {startOAuth.isPending
@@ -637,7 +672,7 @@ export default function AddPoolAccountDialog({
                   variant="s3"
                   sx={{
                     display: "block",
-                    fontFamily: "monospace",
+                    fontFamily: GATEWAY_MONO,
                     wordBreak: "break-all",
                     mb: 1,
                   }}
@@ -717,8 +752,8 @@ export default function AddPoolAccountDialog({
               <Collapse in={showCliConnect}>
                 <Stack spacing={1.25} sx={{ px: 1.5, pb: 1.5 }}>
                   <Typography variant="s3" color="text.secondary">
-                    Run this in your terminal for device-flow or local Codex CLI
-                    sessions:
+                    Run this in your terminal for device-flow or local Claude
+                    Code / Codex CLI sessions:
                   </Typography>
                   <Stack
                     direction="row"
@@ -738,7 +773,7 @@ export default function AddPoolAccountDialog({
                       variant="s3"
                       data-testid="pool-cli-command"
                       sx={{
-                        fontFamily: "monospace",
+                        fontFamily: GATEWAY_MONO,
                         overflow: "hidden",
                         textOverflow: "ellipsis",
                         whiteSpace: "nowrap",
@@ -846,7 +881,7 @@ export default function AddPoolAccountDialog({
                     <Box
                       component="code"
                       sx={{
-                        fontFamily: "monospace",
+                        fontFamily: GATEWAY_MONO,
                         px: 0.5,
                         py: 0.25,
                         borderRadius: "4px",
@@ -901,12 +936,22 @@ export default function AddPoolAccountDialog({
                     </Stack>
                   )}
 
-                  <Stack direction="row" justifyContent="flex-end">
+                  <Stack
+                    direction="row"
+                    alignItems="center"
+                    justifyContent={canEdit ? "flex-end" : "space-between"}
+                    spacing={1}
+                  >
+                    {!canEdit && (
+                      <Typography variant="s3" color="text.secondary">
+                        Only organization admins can save workspace OAuth client apps.
+                      </Typography>
+                    )}
                     <Button
                       size="small"
                       variant="outlined"
                       onClick={handleSaveClientConfig}
-                      disabled={busy || !oauthClientId.trim()}
+                      disabled={!canEdit || busy || !oauthClientId.trim()}
                       data-testid="save-oauth-client-config-btn"
                     >
                       Save Custom OAuth Client
@@ -931,7 +976,10 @@ export default function AddPoolAccountDialog({
 AddPoolAccountDialog.propTypes = {
   open: PropTypes.bool.isRequired,
   onClose: PropTypes.func.isRequired,
+  canEdit: PropTypes.bool,
   oauthClientConfigs: PropTypes.array,
   initialProvider: PropTypes.string,
+  initialLabel: PropTypes.string,
+  initialScope: PropTypes.string,
   defaultStrategy: PropTypes.string,
 };
