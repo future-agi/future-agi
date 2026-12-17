@@ -119,7 +119,7 @@ describe("a try the server sends as a fail", () => {
   };
 
   it("reads as a failed try naming the failed evaluation", () => {
-    expect(trialTooltip(cell, 0)).toBe("Trial 1 · failed · output-check ✕");
+    expect(trialTooltip(cell, 0)).toBe("Trial 1 · failed · output-check failed");
   });
 
   it("is a counted try, so the cell says nothing about a missing result", () => {

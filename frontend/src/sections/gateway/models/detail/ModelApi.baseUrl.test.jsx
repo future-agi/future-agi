@@ -3,7 +3,7 @@ import { MemoryRouter } from "react-router-dom";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { palette } from "src/theme/palette";
 import { typography } from "src/theme/typography";
@@ -63,6 +63,16 @@ function renderApi(props) {
 
 const LANGUAGES = ["cURL", "Python", "TypeScript"];
 
+// R-LIT synthetic: a console page a remote browser loads (RFC 2606 .test
+// host). On a loopback page (jsdom's default) a loopback gateway address is
+// shown as reported (gatewayEndpoint.loopback.test.js), so the placeholder
+// cases load the console from another machine.
+const REMOTE_CONSOLE_PAGE = "https://console.example.test/dashboard/gateway";
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
 // Shows each request language in turn (the first is showing) and hands the
 // page's text to `check`.
 async function eachLanguage(check) {
@@ -104,6 +114,7 @@ describe("model API tab: the base URL of its requests", () => {
   });
 
   it("shows a self-hosted deployment the placeholder in every language, not the address the platform reports", async () => {
+    vi.stubGlobal("location", new URL(REMOTE_CONSOLE_PAGE));
     renderApi({
       hosted: false,
       deploymentModeConfirmed: true,
