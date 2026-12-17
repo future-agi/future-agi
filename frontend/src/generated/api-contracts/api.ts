@@ -20300,6 +20300,68 @@ export const agentccMcpConnectToolsList = async (
   );
 };
 
+export type agentccMcpKeysPersonalCreateResponse200 = {
+  data: MCPPersonalKeyResponseApi;
+  status: 200;
+};
+
+export type agentccMcpKeysPersonalCreateResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccMcpKeysPersonalCreateResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccMcpKeysPersonalCreateResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccMcpKeysPersonalCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404>;
+};
+
+export type agentccMcpKeysPersonalCreateResponseSuccess =
+  agentccMcpKeysPersonalCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccMcpKeysPersonalCreateResponseError = (
+  | agentccMcpKeysPersonalCreateResponse400
+  | agentccMcpKeysPersonalCreateResponse403
+  | agentccMcpKeysPersonalCreateResponse404
+  | agentccMcpKeysPersonalCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccMcpKeysPersonalCreateResponse =
+  | agentccMcpKeysPersonalCreateResponseSuccess
+  | agentccMcpKeysPersonalCreateResponseError;
+
+export const getAgentccMcpKeysPersonalCreateUrl = (keyId: string) => {
+  return `/agentcc/mcp/keys/${keyId}/personal/`;
+};
+
+export const agentccMcpKeysPersonalCreate = async (
+  keyId: string,
+  mCPPersonalKeyRequestApi: MCPPersonalKeyRequestApi,
+  options?: RequestInit,
+): Promise<agentccMcpKeysPersonalCreateResponse> => {
+  return apiMutator<agentccMcpKeysPersonalCreateResponse>(
+    getAgentccMcpKeysPersonalCreateUrl(keyId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(mCPPersonalKeyRequestApi),
+    },
+  );
+};
+
 export type agentccMcpRunsGuardListResponse200 = {
   data: MCPRunGuardStateApi;
   status: 200;
@@ -20435,135 +20497,6 @@ export const agentccMcpRunsResumeCreate = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(agentccEmptyRequestApi),
-    },
-  );
-};
-
-export type agentccMcpKeysPersonalCreateResponse200 = {
-  data: MCPPersonalKeyResponseApi;
-  status: 200;
-};
-
-export type agentccMcpKeysPersonalCreateResponse400 = {
-  data: AgentccErrorResponseApi;
-  status: 400;
-};
-
-export type agentccMcpKeysPersonalCreateResponse403 = {
-  data: AgentccErrorResponseApi;
-  status: 403;
-};
-
-export type agentccMcpKeysPersonalCreateResponse404 = {
-  data: AgentccErrorResponseApi;
-  status: 404;
-};
-
-export type agentccMcpKeysPersonalCreateResponseDefault = {
-  data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404>;
-};
-
-export type agentccMcpKeysPersonalCreateResponseSuccess =
-  agentccMcpKeysPersonalCreateResponse200 & {
-    headers: ApiResponseHeaders;
-  };
-export type agentccMcpKeysPersonalCreateResponseError = (
-  | agentccMcpKeysPersonalCreateResponse400
-  | agentccMcpKeysPersonalCreateResponse403
-  | agentccMcpKeysPersonalCreateResponse404
-  | agentccMcpKeysPersonalCreateResponseDefault
-) & {
-  headers: ApiResponseHeaders;
-};
-
-export type agentccMcpKeysPersonalCreateResponse =
-  | agentccMcpKeysPersonalCreateResponseSuccess
-  | agentccMcpKeysPersonalCreateResponseError;
-
-export const getAgentccMcpKeysPersonalCreateUrl = (keyId: string) => {
-  return `/agentcc/mcp/keys/${keyId}/personal/`;
-};
-
-export const agentccMcpKeysPersonalCreate = async (
-  keyId: string,
-  mCPPersonalKeyRequestApi: MCPPersonalKeyRequestApi,
-  options?: RequestInit,
-): Promise<agentccMcpKeysPersonalCreateResponse> => {
-  return apiMutator<agentccMcpKeysPersonalCreateResponse>(
-    getAgentccMcpKeysPersonalCreateUrl(keyId),
-    {
-      ...options,
-      method: "POST",
-      headers: { "Content-Type": "application/json", ...options?.headers },
-      body: JSON.stringify(mCPPersonalKeyRequestApi),
-    },
-  );
-};
-
-export type agentccMcpProbeCreateResponse200 = {
-  data: MCPProbeResponseApi;
-  status: 200;
-};
-
-export type agentccMcpProbeCreateResponse400 = {
-  data: AgentccErrorResponseApi;
-  status: 400;
-};
-
-export type agentccMcpProbeCreateResponse403 = {
-  data: AgentccErrorResponseApi;
-  status: 403;
-};
-
-export type agentccMcpProbeCreateResponse404 = {
-  data: AgentccErrorResponseApi;
-  status: 404;
-};
-
-export type agentccMcpProbeCreateResponse502 = {
-  data: AgentccErrorResponseApi;
-  status: 502;
-};
-
-export type agentccMcpProbeCreateResponseDefault = {
-  data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 502>;
-};
-
-export type agentccMcpProbeCreateResponseSuccess =
-  agentccMcpProbeCreateResponse200 & {
-    headers: ApiResponseHeaders;
-  };
-export type agentccMcpProbeCreateResponseError = (
-  | agentccMcpProbeCreateResponse400
-  | agentccMcpProbeCreateResponse403
-  | agentccMcpProbeCreateResponse404
-  | agentccMcpProbeCreateResponse502
-  | agentccMcpProbeCreateResponseDefault
-) & {
-  headers: ApiResponseHeaders;
-};
-
-export type agentccMcpProbeCreateResponse =
-  | agentccMcpProbeCreateResponseSuccess
-  | agentccMcpProbeCreateResponseError;
-
-export const getAgentccMcpProbeCreateUrl = () => {
-  return `/agentcc/mcp/probe/`;
-};
-
-export const agentccMcpProbeCreate = async (
-  mCPProbeRequestApi: MCPProbeRequestApi,
-  options?: RequestInit,
-): Promise<agentccMcpProbeCreateResponse> => {
-  return apiMutator<agentccMcpProbeCreateResponse>(
-    getAgentccMcpProbeCreateUrl(),
-    {
-      ...options,
-      method: "POST",
-      headers: { "Content-Type": "application/json", ...options?.headers },
-      body: JSON.stringify(mCPProbeRequestApi),
     },
   );
 };
