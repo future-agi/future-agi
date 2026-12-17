@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "zus-health"
-version: "1.0.0"
+version: "1.0.1"
 name: "Zus Health"
 description: "Aggregate shared patient health histories, UPI matching, and medication lenses on Zus Health."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://docs.zushealth.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.zushealth.com/"

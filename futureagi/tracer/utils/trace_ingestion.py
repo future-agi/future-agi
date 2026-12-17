@@ -1036,9 +1036,13 @@ def _prepare_trace_update_data(
 
     if not parent_span_id:
         if observation_span_data.get("input"):
-            traces_to_update[trace_id_str]["input"] = observation_span_data["input"]
+            traces_to_update[trace_id_str]["input"] = _strip_null_chars(
+                observation_span_data["input"]
+            )
         if observation_span_data.get("output"):
-            traces_to_update[trace_id_str]["output"] = observation_span_data["output"]
+            traces_to_update[trace_id_str]["output"] = _strip_null_chars(
+                observation_span_data["output"]
+            )
 
     if parsed_data.get("session_name"):
         session_name = parsed_data["session_name"]
@@ -1556,6 +1560,11 @@ def _retry_unscrubbed_batch(
     The task runs once and its payload is deleted on read, so the retry stores the
     payload again. This logs at WARNING and never raises: Sentry attaches the local
     variables of every frame, the raw batch among them, to each error event.
+
+    Rolling-deploy note: a retry delayed up to 15 minutes that lands on an older
+    worker lacking a newly added keyword parameter drops the batch rather than
+    storing it unredacted. ``bulk_create_observation_span_task`` accepts unknown
+    keyword arguments so future added retry parameters remain forward-compatible.
     """
     dropped = attempt >= len(PII_SCRUB_RETRY_DELAYS)
     if not dropped:
@@ -1586,6 +1595,7 @@ def bulk_create_observation_span_task(
     workspace_id=None,
     payload_format="json",
     pii_scrub_attempt: int = 0,
+    **_extra_kwargs,
 ):
     """
     Temporal activity to create ObservationSpans from a batch of OTEL data using bulk operations.
@@ -1598,7 +1608,14 @@ def bulk_create_observation_span_task(
         payload_format: Format of the stored payload — "json" or "protobuf".
             Defaults to "json" for backward compatibility with in-flight tasks.
         pii_scrub_attempt: How many times this batch's PII scrub failed before.
+        **_extra_kwargs: Ignored unknown keyword arguments from newer producers
+            during rolling deploys or rollbacks.
     """
+    if _extra_kwargs:
+        logger.debug(
+            "trace_ingestion_ignored_unknown_kwargs",
+            keys=sorted(_extra_kwargs),
+        )
     try:
         payload_bytes = payload_storage.retrieve(payload_key)
 
@@ -1655,6 +1672,20 @@ def bulk_create_observation_span_task(
         with transaction.atomic():
             # 1. Parse and transform the raw request data
             otel_data_list = _parse_otel_request(request_data)
+            if not otel_data_list:
+                return
+
+            from tracer.utils.gateway_zdr import filter_gateway_otel_spans
+
+            otel_data_list, dropped_zdr = filter_gateway_otel_spans(
+                otel_data_list, organization_id
+            )
+            if dropped_zdr:
+                logger.info(
+                    "gateway_otel_spans_dropped_zdr",
+                    org_id=str(organization_id),
+                    dropped_count=dropped_zdr,
+                )
             if not otel_data_list:
                 return
 

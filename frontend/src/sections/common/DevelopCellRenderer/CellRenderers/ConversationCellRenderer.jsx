@@ -11,7 +11,11 @@ import {
   turnDots,
 } from "src/sections/develop-detail/TaskSuite/itemModel";
 
-const DOT_COLOR = { pass: "green.600", fail: "red.600", none: "text.disabled" };
+const DOT_COLOR = {
+  pass: "success.main",
+  fail: "error.main",
+  none: "text.disabled",
+};
 
 const clip = (s, n) =>
   s && s.length > n ? `${s.slice(0, n - 1).trimEnd()}…` : s || "";

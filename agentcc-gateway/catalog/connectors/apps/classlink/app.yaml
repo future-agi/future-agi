@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "classlink"
-version: "1.0.0"
+version: "1.0.1"
 name: "ClassLink"
 description: "Exchange IMS Global OneRoster 1.2 K-12 classes, enrollments, demographics, and grades via ClassLink."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developer.classlink.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.classlink.com/"

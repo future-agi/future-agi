@@ -69,7 +69,8 @@ PROJECT_SET = "takes its project set from a project manager"
 # project. A closed set of readers, each called only from the modules listed in
 # ``HIDDEN_READERS``.
 HIDDEN_ON_PURPOSE = "reads the hidden project on purpose"
-# Deployment telemetry counts every span and trace, hidden projects included.
+# Deployment telemetry, and Cloud's measure of the storage an org is billed
+# for, count every span and trace, hidden projects included.
 COUNTS_ON_PURPOSE = "counts it on purpose"
 # Matched only through a ``FROM {...}`` template over a table that holds no
 # span; its filing names that table.
@@ -791,6 +792,22 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
                 "trace_stats_query",
             )
         },
+    },
+    "ee.cloud.billing.billing_v2_views": {
+        name: filed(
+            COUNTS_ON_PURPOSE,
+            why=(
+                "Billing V2 extended retention: sums the bytes an org stores "
+                "(spans, gateway logs, eval results, recordings) to bill it per "
+                "GB; every stored span counts, hidden projects included, and "
+                "only a byte total leaves it"
+            ),
+        )
+        for name in (
+            "_measure_clickhouse_span_bytes",
+            "_measure_stored_rows_bytes",
+            "_pg_sum_column_sizes",
+        )
     },
     "ee.agenthub.traceerroragent.error_cluster": {
         (
@@ -2139,7 +2156,9 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             row="tracer.ProjectVersion",
         ),
         "CHSpanReader.list_by_session": _READS_THE_IDS_IT_IS_GIVEN,
+        "CHSpanReader.list_by_session_bounded": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.list_by_trace": _READS_THE_IDS_IT_IS_GIVEN,
+        "CHSpanReader.list_by_trace_bounded": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.list_by_trace_ids": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.list_root_spans_by_trace_ids": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.newest_span_projects": _READS_THE_IDS_IT_IS_GIVEN,
@@ -2270,6 +2289,26 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             why=(
                 "previews candidate trace, session or span sources for one "
                 "visible project from project_queryset_for_request"
+            ),
+        ),
+    },
+    "tracer.services.clickhouse.value_recording_gate": {
+        "_SOURCE_TRACES_SQL": filed(
+            PROJECT_SET,
+            CHILDREN_ATTRIBUTE_PICKERS,
+            why=(
+                "source traces of URL-bearing span values across exact attribute "
+                "detail, system filter values, and dashboard breakdowns, read for "
+                "the authorized project ids passed in"
+            ),
+        ),
+        "_TAG_SOURCE_TRACES_SQL": filed(
+            PROJECT_SET,
+            CHILDREN_ATTRIBUTE_PICKERS,
+            why=(
+                "source traces of URL-bearing tag values for system filter values "
+                "and dashboard breakdowns, read for the authorized project ids "
+                "passed in"
             ),
         ),
     },
@@ -3161,7 +3200,8 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             NO_SPAN_TABLE,
             why=(
                 "integrations_reencrypt key-rotation service reading Postgres "
-                "EncryptedDeliveryField columns on alert monitors"
+                "EncryptedDeliveryField and EncryptedTokenField columns on alert "
+                "monitors and agent definitions"
             ),
             table="the Postgres model tables it is given",
         ),
@@ -3169,7 +3209,8 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             NO_SPAN_TABLE,
             why=(
                 "integrations_reencrypt key-rotation service reading Postgres "
-                "EncryptedDeliveryField columns on alert monitors"
+                "EncryptedDeliveryField and EncryptedTokenField columns on alert "
+                "monitors and agent definitions"
             ),
             table="the Postgres model tables it is given",
         ),
@@ -3272,6 +3313,9 @@ _RUN_TRACES_CALLERS = frozenset(
         "simulate/views/run_results_v3.py",
         # The worker record reads the traces of the one call it records, at most MAX_TRACES of them.
         "simulate/services/harness_workers.py",
+        # Imports model_hub.services.experiment_run_traces.list_run_traces, a
+        # different function of the same name; the scan matches by name only.
+        "model_hub/views/experiment_run_traces.py",
     }
 )
 # A fix reads its own check runs' and its source run's model calls.
@@ -3307,10 +3351,16 @@ ENTRY_POINTS = {
     "simulation_project_of": (None, frozenset({"simulate/services/run_traces_v3.py"})),
     # The launcher makes or reads the hidden project of the agent one run is bound
     # to, in that run's organisation, so it can send the project's name and find the
-    # agent's key by the project's workspace. It reads no span.
+    # agent's key by the project's workspace. It reads no span. A report over a
+    # run's calls is kept in that project and takes it here, reading no span.
     "ensure_simulation_project": (
         None,
-        frozenset({"simulate/services/hosted_harness_gateway.py"}),
+        frozenset(
+            {
+                "simulate/services/hosted_harness_gateway.py",
+                "tracer/services/run_insights.py",
+            }
+        ),
     ),
 }
 
@@ -3342,6 +3392,16 @@ BY_ID_WITHOUT_AN_ID = {
 }
 
 TELEMETRY_MODULE_PREFIX = "tfc.deployment_telemetry."
+# The other readers that count every span on purpose: Cloud's billed-storage
+# measure (Billing V2 extended retention).
+BILLED_STORAGE_MEASURES = frozenset(
+    f"ee.cloud.billing.billing_v2_views:{name}"
+    for name in (
+        "_measure_clickhouse_span_bytes",
+        "_measure_stored_rows_bytes",
+        "_pg_sum_column_sizes",
+    )
+)
 
 
 def operator_tooling(module):
@@ -3550,11 +3610,14 @@ def _filing_problems(readers):
             problems.append(
                 f"{key} opens the hidden project and is not in the callers map"
             )
-        if COUNTS_ON_PURPOSE in filing.buckets and not module.startswith(
-            TELEMETRY_MODULE_PREFIX
+        if (
+            COUNTS_ON_PURPOSE in filing.buckets
+            and not module.startswith(TELEMETRY_MODULE_PREFIX)
+            and key not in BILLED_STORAGE_MEASURES
         ):
             problems.append(
-                f"{key} counts it on purpose but is not deployment telemetry"
+                f"{key} counts it on purpose but is not deployment telemetry "
+                "or the billed-storage measure"
             )
         no_live_caller = filing.why.startswith("no live caller")
         if NO_CALLER_WORDS.search(filing.why) and NOT_A_USER_READ not in filing.buckets:
@@ -4486,6 +4549,10 @@ ROW_TYPES = {
 # its hidden related_name='+' navigation FK. The guardrail applied_projects
 # array instead names gateway projects, not tracer.Project identities.
 SOFT_PROJECT_COLUMNS = {
+    "model_hub.RowSource.project_id": (
+        "source project UUID where a dataset row originated (trace/call/dataset import), "
+        "never written by a simulated run"
+    ),
     "model_hub.Score.tracer_project_id": (
         "the project of a trace or span a user scores; written by the score views"
     ),

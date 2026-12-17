@@ -13,6 +13,9 @@ import {
   unsavedScenarioCount,
   useDrafts,
 } from "src/api/simulate-environments/versions";
+import { useRlAccess } from "src/api/rl-training/rlAccess";
+import { useTrainingRuns } from "src/api/rl-training/trainingRuns";
+import { useEarlierLocks } from "src/api/rl-training/support";
 import OverviewPanel from "./overview/OverviewPanel";
 import RlContractPanel from "./contract/RlContractPanel";
 import WorldPanel from "./world/WorldPanel";
@@ -25,6 +28,9 @@ import VersionsPanel from "./versions/VersionsPanel";
 import ImprovementsPanel from "./improvements/ImprovementsPanel";
 import WorkspaceTabLabel from "./WorkspaceTabLabel";
 import CompositionPanel from "./composition/CompositionPanel";
+import RlTrainingView from "./rl/RlTrainingView";
+import RlTrainingTabBar from "./rl/RlTrainingTabBar";
+import { RL_COMPARE_PARAM, RL_RUN_PARAM } from "./rl/rl.constants";
 import SideDrawer from "../components/SideDrawer";
 import { BUILD_STATUS } from "../myEnvironments.constants";
 import BlockedHandoffAlert from "../evidence/BlockedHandoffAlert";
@@ -100,6 +106,7 @@ export default function WorkspacePanels({
   contractChat = null,
   contractScenarios,
   tabWaits = {},
+  rlTraining = false,
 }) {
   const navigate = useNavigate();
   const location = useLocation();
@@ -142,6 +149,38 @@ export default function WorkspacePanels({
     fixCount > 0 ||
     (fixesLoading && tab === "improvements") ||
     (backed && !!fixesError);
+  // Training runs appears once RL is in use here (locked, a trainer session came in, or an
+  // earlier lock whose runs stay readable after Unlock), and stays for its own link while
+  // those reads are in flight.
+  const rlOn = rlTraining && env?.buildStatus === BUILD_STATUS.READY;
+  const rlAccess = useRlAccess(env?.id, { enabled: rlOn });
+  const rlInUse = Boolean(
+    rlAccess.data?.locked || rlAccess.data?.sessions.length,
+  );
+  // Asked only when rl-access shows nothing: after Unlock it reports no lock and no sessions.
+  const earlierLocks = useEarlierLocks(env?.id, {
+    enabled: rlOn && Boolean(rlAccess.data) && !rlInUse,
+  });
+  const showRlTraining =
+    rlOn &&
+    (rlInUse ||
+      Boolean(earlierLocks.data?.length) ||
+      searchParams.has(RL_RUN_PARAM) ||
+      searchParams.has(RL_COMPARE_PARAM) ||
+      ((rlAccess.isLoading || rlAccess.isError || earlierLocks.isLoading) &&
+        tab === "rl-training"));
+  // The header's RL training button re-checks this read every 30s while a run is live.
+  const rlLive = Boolean(
+    rlAccess.data?.sessions.some((session) => session.status === "running"),
+  );
+  // Read only while the Runs group is open: its count shows nowhere else.
+  const inRuns = WORKSPACE_TAB_GROUPS.find(
+    (g) => g.id === "runs",
+  ).children.includes(tab);
+  const { data: rlRuns } = useTrainingRuns(env?.id, {
+    enabled: showRlTraining && inRuns,
+  });
+  const [rlActions, setRlActions] = useState(null);
   // Versions appears while versioning is on or an upstream benchmark update is available.
   const showVersions = Boolean(
     env?.versioning?.enabled || env?.upstreamUpdate?.available,
@@ -152,6 +191,7 @@ export default function WorkspacePanels({
     (t) =>
       (t.id !== "runs" || showRuns) &&
       (t.id !== "improvements" || showImprovements) &&
+      (t.id !== "rl-training" || showRlTraining) &&
       (t.id !== "versions" || showVersions) &&
       (t.id !== "actors" || Boolean(env?.actorsTab)) &&
       (t.id !== "composition" || Boolean(env?.composition)) &&
@@ -225,6 +265,7 @@ export default function WorkspacePanels({
     if (!counts) return null;
     if (badge === "runs") return runsTotal;
     if (badge === "improvements") return fixCount;
+    if (badge === "rlRuns") return rlRuns?.namedCount ?? null;
     return counts[badge] ?? 0;
   };
 
@@ -384,6 +425,10 @@ export default function WorkspacePanels({
         );
       case "improvements":
         return <ImprovementsPanel env={env} />;
+      case "rl-training":
+        return (
+          <RlTrainingView key={env.id} env={env} actionsSlot={rlActions} />
+        );
       case "versions":
         return <VersionsPanel env={env} />;
       case "composition":
@@ -402,9 +447,7 @@ export default function WorkspacePanels({
             onReinspectImage={handleReinspectImage}
             agentConnected={!!envState?.agent}
             locked={locked}
-            counts={
-              overviewCounts && { ...overviewCounts, unsavedScenarios }
-            }
+            counts={overviewCounts && { ...overviewCounts, unsavedScenarios }}
             backedWorld={overviewWorld}
             onFork={onFork}
             buildMode={buildMode}
@@ -441,10 +484,32 @@ export default function WorkspacePanels({
           count={badge && !allWaiting ? badgeCount(badge) : null}
           unsaved={badge === "scenarios" ? unsavedScenarios : 0}
           gaps={gaps}
+          live={small && rlLive && views[0].id === "rl-training"}
         />
       </Box>
     );
   };
+
+  const viewTabs = showViews && (
+    <SegmentedTabs
+      value={current.id}
+      onChange={(_, v) => onTabChange(v)}
+      aria-label={`${activeGroup.label} views`}
+    >
+      {activeGroup.kids.map((t) => (
+        <Tab
+          key={t.id}
+          value={t.id}
+          label={tabLabel(
+            WORKSPACE_SUB_TAB_LABEL[t.id] || t.label,
+            [t],
+            t.badge,
+            true,
+          )}
+        />
+      ))}
+    </SegmentedTabs>
+  );
 
   return (
     <Stack sx={{ height: "100%", minHeight: 0 }}>
@@ -481,7 +546,16 @@ export default function WorkspacePanels({
                 Boolean(env.adaptationJobId) &&
                 !g.kids.some((t) => t.id === "runs")
               }
-              label={tabLabel(g.label, g.kids, g.badge)}
+              // A group whose views carry their own counts (Runs: Simulations,
+              // Training runs) shows none itself; one view alone keeps it.
+              label={tabLabel(
+                g.label,
+                g.kids,
+                g.kids.some((kid) => kid.id === "rl-training") &&
+                  g.kids.length > 1
+                  ? null
+                  : g.badge,
+              )}
             />
           ))}
         </CustomTabs>
@@ -502,27 +576,37 @@ export default function WorkspacePanels({
         </IconButton>
       </Stack>
 
-      {showViews && (
-        <Box sx={{ flexShrink: 0, px: 2, pt: 1.5 }}>
-          <SegmentedTabs
-            value={current.id}
-            onChange={(_, v) => onTabChange(v)}
-            aria-label={`${activeGroup.label} views`}
-          >
-            {activeGroup.kids.map((t) => (
-              <Tab
-                key={t.id}
-                value={t.id}
-                label={tabLabel(
-                  WORKSPACE_SUB_TAB_LABEL[t.id] || t.label,
-                  [t],
-                  t.badge,
-                  true,
-                )}
-              />
-            ))}
-          </SegmentedTabs>
-        </Box>
+      {showViews && current.id !== "rl-training" && (
+        <Box sx={{ flexShrink: 0, px: 2, pt: 1.5 }}>{viewTabs}</Box>
+      )}
+      {/* Training runs adds its line on this row, and a slot under it that its view fills. */}
+      {showViews && current.id === "rl-training" && (
+        <Stack
+          direction="row"
+          alignItems="center"
+          flexWrap="wrap"
+          sx={{
+            flexShrink: 0,
+            px: 2,
+            pt: 1.5,
+            columnGap: 2,
+            rowGap: 1,
+            minWidth: 0,
+          }}
+        >
+          {viewTabs}
+          <RlTrainingTabBar envId={env.id} />
+          {/* The compare picker gets its own line under the tabs, right-aligned, as the design. */}
+          <Box
+            ref={setRlActions}
+            sx={{
+              flexBasis: "100%",
+              display: "flex",
+              justifyContent: "flex-end",
+              "&:empty": { display: "none" },
+            }}
+          />
+        </Stack>
       )}
 
       {unavailable && (
@@ -649,4 +733,6 @@ WorkspacePanels.propTypes = {
     live: PropTypes.bool,
   }),
   contractScenarios: PropTypes.arrayOf(PropTypes.object),
+  // RL is on here (EnvironmentWorkspace's rlOn): the Training runs view may show.
+  rlTraining: PropTypes.bool,
 };

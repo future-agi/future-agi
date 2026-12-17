@@ -85,9 +85,9 @@ const literalText = (text) => [...text].map(literalCharacter).join("");
 // there ends at the backslash.
 const PATH_SEGMENT = `(?:(?!%(?:25)*(?:2F|3F|23|26))[^/?#\\s"'&\\\\])+`;
 
-// The user id segment is kept; every other parameter segment of these pages
-// holds the one-time code.
-const KEPT_PATH_PARAMS = new Set([":uuid"]);
+// Every parameter segment of these pages (encoded user id and one-time code)
+// is replaced so multi-segment verification and invitation paths are
+// normalized consistently with analytics-url.js.
 const ONE_TIME_CODE_PLACEHOLDER = "[one-time-code]";
 // A shared link's code reads [shared-link]; the other pages' codes read
 // [one-time-code].
@@ -95,12 +95,10 @@ const codePlaceholder = (pattern) =>
   pattern.startsWith("/shared/") ? "[shared-link]" : ONE_TIME_CODE_PLACEHOLDER;
 
 // One expression per page. Each separator and segment is captured, so the
-// replacement writes the link back with only its code segments replaced.
+// replacement writes the link back with every parameter segment replaced.
 const TOKEN_PAGE_LINKS = TOKEN_PAGE_PATTERNS.map((pattern) => {
   const segments = pattern.split("/").filter(Boolean);
-  const isCode = segments.map(
-    (segment) => segment.startsWith(":") && !KEPT_PATH_PARAMS.has(segment),
-  );
+  const isCode = segments.map((segment) => segment.startsWith(":"));
   const source = segments
     .map((segment) => {
       const value = segment.startsWith(":")
