@@ -8882,6 +8882,81 @@ export const AgentccMcpAnalyticsListResponse = zod.object({
   ),
 });
 
+export const AgentccMcpKeysPersonalCreateParams = zod.object({
+  key_id: zod.string(),
+});
+
+export const AgentccMcpKeysPersonalCreateBody = zod.object({
+  personal: zod
+    .boolean()
+    .describe(
+      "Whether the key acts as you on MCP servers that connect each member's own account.",
+    ),
+});
+
+export const AgentccMcpKeysPersonalCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    key_id: zod.string().min(1),
+    personal: zod.boolean(),
+  }),
+});
+
+export const agentccMcpProbeCreateBodyUrlMax = 2048;
+
+export const agentccMcpProbeCreateBodyAuthHeaderMax = 128;
+
+export const agentccMcpProbeCreateBodyAuthValueMax = 8192;
+
+export const AgentccMcpProbeCreateBody = zod.object({
+  url: zod.string().min(1).max(agentccMcpProbeCreateBodyUrlMax),
+  transport: zod.enum(["http", "sse"]).optional(),
+  credential_id: zod.guid().optional(),
+  auth: zod
+    .object({
+      type: zod.enum(["bearer", "api_key"]),
+      header: zod
+        .string()
+        .min(1)
+        .max(agentccMcpProbeCreateBodyAuthHeaderMax)
+        .optional(),
+      value: zod.string().min(1).max(agentccMcpProbeCreateBodyAuthValueMax),
+    })
+    .optional(),
+});
+
+export const agentccMcpProbeCreateResponseResultToolCountMin = 0;
+
+export const agentccMcpProbeCreateResponseResultLatencyMsMin = 0;
+
+export const AgentccMcpProbeCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    ok: zod.boolean(),
+    era: zod.string().min(1).optional(),
+    server_info: zod
+      .object({
+        name: zod.string().min(1),
+        title: zod.string().min(1).optional(),
+        version: zod.string().min(1).optional(),
+      })
+      .optional(),
+    tool_count: zod
+      .number()
+      .min(agentccMcpProbeCreateResponseResultToolCountMin)
+      .optional(),
+    tools_hash: zod.string().min(1).optional(),
+    latency_ms: zod
+      .number()
+      .min(agentccMcpProbeCreateResponseResultLatencyMsMin),
+    error: zod.string().min(1),
+  }),
+});
+
+/**
+ * Per-org gateway configuration management. Configs are versioned and immutable.
+ */
+
 export const AgentccMcpRunsGuardListParams = zod.object({
   run_id: zod.string(),
 });
@@ -191117,6 +191192,199 @@ export const AgentccMcpRevisionsRejectCreateResponse = zod.object({
 export const agentccMcpCredentialsListQueryServerIdMax = 64;
 
 export const agentccMcpCredentialsListQueryLimitMax = 200;
+
+export const agentccMcpConnectListQueryServerIdMax = 64;
+
+export const AgentccMcpConnectListQueryParams = zod.object({
+  server_id: zod
+    .string()
+    .min(1)
+    .max(agentccMcpConnectListQueryServerIdMax)
+    .optional()
+    .describe("Only this MCP server's row."),
+});
+
+export const AgentccMcpConnectListResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    connections: zod.array(
+      zod.object({
+        server_id: zod.string().min(1),
+        connected: zod
+          .boolean()
+          .describe(
+            "Whether the gateway uses your account on this server for your calls.",
+          ),
+        status: zod
+          .enum(["active", "expired", "needs_reauth", "revoked"])
+          .describe(
+            "Your connection's state; null when you never connected one.",
+          ),
+        cleanup_pending: zod
+          .boolean()
+          .describe(
+            "Retry Disconnect to finish upstream revocation or gateway cache eviction.",
+          ),
+        upstream_revocation: zod
+          .enum([
+            "pending",
+            "confirmed",
+            "unconfirmed",
+            "revocation_not_supported",
+          ])
+          .describe(
+            "Vendor revocation: pending can be retried; unconfirmed is terminal and the old tokens are erased; revocation_not_supported means the vendor declares no revocation endpoint; confirmed means the vendor acknowledged. Null for an account without a revocation attempt.",
+          ),
+        connected_at: zod.iso.datetime({ offset: true }),
+        rotated_at: zod.iso.datetime({ offset: true }),
+        start: zod.object({
+          state: zod
+            .enum(["ready", "needs_admin", "unknown", "unavailable"])
+            .describe(
+              "ready: you can start a sign-in now. needs_admin: an Owner or Admin must register the organization's own OAuth app for this server (org_oauth_app_required), or replace an unreadable one, first. unknown: the organization stored no OAuth app for this server, and whether the server accepts a sign-in without one is known only once a sign-in starts. unavailable: no sign-in can start here.",
+            ),
+          reason: zod
+            .enum([
+              "org_oauth_app",
+              "platform_oauth_app",
+              "org_oauth_app_required",
+              "oauth_client_unreadable",
+              "client_not_confirmed",
+              "mcp_off",
+              "per_user_channel_off",
+              "server_changed",
+              "sign_in_not_served",
+              "server_disabled",
+              "cleanup_pending",
+              "microsoft_coming_soon",
+            ])
+            .describe(
+              "Why the state is what it is. microsoft_coming_soon: the app is listed but cannot be connected in this release; it reads Not available in this release.",
+            ),
+        }),
+        start_url: zod
+          .string()
+          .min(1)
+          .describe(
+            "Where the console POSTs to start your sign-in; only when start.state is ready.",
+          ),
+        disconnect_url: zod
+          .string()
+          .min(1)
+          .describe(
+            "Where you DELETE to disconnect your own account; whenever you hold one that is not revoked or has pending cleanup.",
+          ),
+      }),
+    ),
+  }),
+});
+
+export const AgentccMcpConnectDeleteParams = zod.object({
+  server_id: zod.string(),
+});
+
+export const agentccMcpConnectDeleteQueryModeDefault = `user`;
+
+export const AgentccMcpConnectDeleteQueryParams = zod.object({
+  mode: zod
+    .enum(["user", "shared"])
+    .default(agentccMcpConnectDeleteQueryModeDefault)
+    .describe(
+      "user: your own account; shared: the organization's account (Owner/Admin only).",
+    ),
+});
+
+export const AgentccMcpConnectDeleteBody = zod.object({});
+
+export const AgentccMcpConnectDeleteResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    server_id: zod.string().min(1),
+    disconnected: zod.boolean(),
+    gateway_synced: zod.boolean(),
+    upstream_revocation: zod
+      .enum(["pending", "confirmed", "unconfirmed", "revocation_not_supported"])
+      .describe(
+        "Vendor revocation: pending can be retried; unconfirmed is terminal and the old tokens are erased; revocation_not_supported means the vendor declares no revocation endpoint; confirmed means the vendor acknowledged. Null for an account without a revocation attempt.",
+      ),
+    cleanup_pending: zod
+      .boolean()
+      .describe(
+        "Local revocation is recorded, but upstream or cache cleanup still needs retry.",
+      ),
+  }),
+});
+
+/**
+ * GET sends a connect link to the console; POST starts the connect.
+ */
+export const AgentccMcpConnectStartListParams = zod.object({
+  server_id: zod.string(),
+});
+
+/**
+ * GET sends a connect link to the console; POST starts the connect.
+ */
+export const AgentccMcpConnectStartCreateParams = zod.object({
+  server_id: zod.string(),
+});
+
+export const agentccMcpConnectStartCreateBodyBindingMax = 4096;
+
+export const agentccMcpConnectStartCreateBodyModeDefault = `user`;
+
+export const AgentccMcpConnectStartCreateBody = zod.object({
+  binding: zod
+    .string()
+    .min(1)
+    .max(agentccMcpConnectStartCreateBodyBindingMax)
+    .optional()
+    .describe(
+      "The sealed binding of a gateway connect link, when the connect comes from one.",
+    ),
+  mode: zod
+    .enum(["user", "shared"])
+    .default(agentccMcpConnectStartCreateBodyModeDefault)
+    .describe(
+      "user: the caller's own account. shared: the organization's one account on a shared server whose credential kind is oauth, signed in by an Owner or Admin; it takes no binding.",
+    ),
+});
+
+export const AgentccMcpConnectStartCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    authorize_url: zod
+      .string()
+      .min(1)
+      .describe("Open in this browser to sign in to the server's account."),
+    expires_in: zod
+      .number()
+      .describe("Seconds the sign-in may take before it must start again."),
+  }),
+});
+
+/**
+ * The tools on the member's own account at a per-person MCP server.
+ */
+export const AgentccMcpConnectToolsListParams = zod.object({
+  server_id: zod.string(),
+});
+
+export const AgentccMcpConnectToolsListResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    server_id: zod.string().min(1),
+    tools: zod.array(
+      zod.object({
+        name: zod.string().min(1).describe("The tool's name on the app."),
+        title: zod.string(),
+        description: zod.string(),
+        read_only: zod.boolean(),
+        destructive: zod.boolean(),
+      }),
+    ),
+  }),
+});
 
 export const AgentccMcpCredentialsListQueryParams = zod.object({
   server_id: zod
