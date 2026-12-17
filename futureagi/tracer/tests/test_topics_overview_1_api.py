@@ -185,7 +185,8 @@ def test_the_catalog_works_while_topics_is_off(auth_client, observe_project):
         {"start": "2026-12-09T00:00:00Z", "end": "2026-12-09T00:00:00Z"},
         {"start": "2026-12-09T00:00:00Z", "end": "2026-12-01T00:00:00Z"},
         {"start": "2026-08-01T00:00:00Z", "end": "2026-12-01T00:00:00Z"},
-        {"sort": "unresolved"},
+        # "unresolved" is a sort now (Most unresolved): a name no sort has.
+        {"sort": "loudest"},
     ],
     ids=[
         "unknown_lens",
