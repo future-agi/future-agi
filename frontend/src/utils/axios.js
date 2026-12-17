@@ -572,6 +572,7 @@ export const endpoints = {
       withQuery(apiPath("/saml2_auth/idp-login/"), { email }),
     logout: apiPath("/accounts/logout/"),
     refreshToken: apiPath("/accounts/token/refresh/"),
+    handoffRedeem: apiPath("/accounts/handoff/redeem/"),
     awsSignUp: apiPath("/accounts/aws-marketplace/signup/"),
     awsLaunchClaim: apiPath("/accounts/aws-marketplace/launch-claim/"),
     gcpSignUp: apiPath("/accounts/gcp-marketplace/signup/"),
@@ -2674,9 +2675,7 @@ export const endpoints = {
     analyticsModels: apiPath("/agentcc/analytics/model-comparison/"),
     managedCredits: uncontractedApiPath("/agentcc/managed-credits/"),
     providerCredentialTest: (id) =>
-      uncontractedApiPath("/agentcc/provider-credentials/{id}/test/", {
-        id: id,
-      }),
+      apiPath("/agentcc/provider-credentials/{id}/test/", { id: id }),
     providerCredentialRotate: (id) =>
       apiPath("/agentcc/provider-credentials/{id}/rotate/", { id: id }),
     orgConfig: {
