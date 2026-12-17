@@ -1,7 +1,7 @@
 import structlog
 from django.conf import settings
 from django.core.cache import cache
-from django.db import transaction
+from django.db import DatabaseError, transaction
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
@@ -29,6 +29,19 @@ from tfc.utils.api_contracts import validated_request
 from tfc.utils.general_methods import GeneralMethods
 
 logger = structlog.get_logger(__name__)
+
+
+def _seed_selfhost_mcp_default(organization):
+    try:
+        from agentcc.services.org_config_service import seed_selfhost_mcp_default
+
+        seed_selfhost_mcp_default(organization)
+    except DatabaseError:
+        logger.warning(
+            "agentcc_selfhost_mcp_seed_failed",
+            org_id=str(organization.id),
+            exc_info=True,
+        )
 
 
 def _provision_default_subscription(organization):
@@ -137,6 +150,7 @@ class OrganizationCreateAPIView(APIView):
             )
 
         _provision_default_subscription(organization)
+        _seed_selfhost_mcp_default(organization)
 
         # 8. Trigger post-registration onboarding. The welcome email goes only
         # to an account with no usable password, so a user who already signs
@@ -355,6 +369,7 @@ class CreateAdditionalOrganizationView(APIView):
             )
 
         _provision_default_subscription(organization)
+        _seed_selfhost_mcp_default(organization)
 
         if not is_superuser and rate_limit_per_hour > 0:
             try:
