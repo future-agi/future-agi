@@ -425,14 +425,6 @@ def test_fid_device_uses_active_cuda_index():
     assert _fid_device(fake_torch) == "cuda:1"
 
 
-def test_fid_device_uses_real_cuda_index_when_available():
-    torch = pytest.importorskip("torch")
-    if not torch.cuda.is_available():
-        pytest.skip("CUDA is not available")
-
-    assert _fid_device(torch) == f"cuda:{torch.cuda.current_device()}"
-
-
 class _FakeInferenceMode:
     entered = 0
 
@@ -563,5 +555,89 @@ def test_fid_preprocessor_batches_reuses_and_resets_metric(monkeypatch):
         )
         assert metric.reset_count == 4
         assert _FakeInferenceMode.entered == 2
+    finally:
+        _FID_METRICS.clear()
+
+
+def test_fid_preprocessor_runs_on_the_active_cuda_device():
+    # The test image has no torch, so a stub with CUDA available on device 1
+    # stands in for it: the metric and every batch go to that device.
+    moved = []
+
+    class _CudaBatch(_ProductionBatch):
+        def to(self, device):
+            moved.append(device)
+            return self
+
+    class _CudaTorch(_ProductionTorch):
+        def __init__(self):
+            super().__init__()
+            self.cuda = types.SimpleNamespace(
+                is_available=lambda: True,
+                current_device=lambda: 1,
+            )
+
+        @staticmethod
+        def cat(tensors, dim):
+            assert dim == 0
+            return _CudaBatch(len(tensors))
+
+    class FakeFID:
+        instances = []
+
+        def __init__(self, feature):
+            self.device = None
+            FakeFID.instances.append(self)
+
+        def to(self, device):
+            self.device = device
+            return self
+
+        def reset(self):
+            pass
+
+        def update(self, batch, real):
+            pass
+
+        def compute(self):
+            return _FakeScore()
+
+    torchmetrics_fid_module = types.ModuleType("torchmetrics.image.fid")
+    torchmetrics_fid_module.FrechetInceptionDistance = FakeFID
+    functions_module = types.ModuleType(
+        "agentic_eval.core_evals.fi_evals.function.functions"
+    )
+    functions_module._parse_image_list = lambda images: list(images)
+    functions_module._pil_to_uint8_tensor = lambda image: object()
+
+    _FID_METRICS.clear()
+    try:
+        with (
+            patch.dict(
+                sys.modules,
+                {
+                    "torch": _CudaTorch(),
+                    "torchmetrics": types.ModuleType("torchmetrics"),
+                    "torchmetrics.image": types.ModuleType("torchmetrics.image"),
+                    "torchmetrics.image.fid": torchmetrics_fid_module,
+                    "agentic_eval.core_evals.fi_evals.function.functions": functions_module,
+                },
+            ),
+            patch(
+                "evaluations.engine.preprocessing._resolve_fid_input",
+                side_effect=lambda images: images,
+            ),
+        ):
+            result = _preprocess_fid(
+                {
+                    "real_images": ["real-1", "real-2"],
+                    "fake_images": ["fake-1", "fake-2"],
+                }
+            )
+
+        assert result["_fid_precomputed_score"] == 12.5
+        assert [metric.device for metric in FakeFID.instances] == ["cuda:1"]
+        assert list(_FID_METRICS) == ["cuda:1"]
+        assert moved and set(moved) == {"cuda:1"}
     finally:
         _FID_METRICS.clear()
