@@ -331,7 +331,7 @@ async def _convert_audio_url_to_s3_async_with_size(
     artifact_type: Optional[str] = None,
     project_id: Optional[str] = None,
     provider_call_id: str | None = None,
-) -> tuple[Optional[str], int]:
+) -> tuple[str | None, int]:
     """Internal worker that does the download + upload and reports size.
 
     Returns (s3_url_or_original_on_failure, artifact_bytes). Existing
@@ -434,7 +434,7 @@ async def convert_audio_url_to_s3_async(
     vapi_call_id: Optional[str] = None,
     artifact_type: Optional[str] = None,
     project_id: Optional[str] = None,
-) -> Optional[str]:
+) -> str | None:
     """
     Async version of convert_audio_url_to_s3.
 
@@ -475,7 +475,7 @@ async def convert_audio_url_to_s3_async_with_size(
     artifact_type: Optional[str] = None,
     project_id: Optional[str] = None,
     provider_call_id: str | None = None,
-) -> tuple[Optional[str], int]:
+) -> tuple[str | None, int]:
     """Like `convert_audio_url_to_s3_async` but also reports uploaded bytes.
 
     Returns (s3_url_or_original_on_failure, artifact_bytes). Existing
@@ -505,7 +505,7 @@ def convert_audio_url_to_s3_sync(
     vapi_call_id: Optional[str] = None,
     artifact_type: Optional[str] = None,
     project_id: Optional[str] = None,
-) -> tuple[Optional[str], int]:
+) -> tuple[str | None, int]:
     """Sync mirror of ``_convert_audio_url_to_s3_async_with_size``.
 
     Downloads audio through the shared outbound URL guard and uploads to
