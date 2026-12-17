@@ -257,3 +257,95 @@ async def test_dispatch_managed_stream_404_preserves_refusal_reason():
     assert refusal is not None
     assert refusal[0] == 404
     assert "model alias not found" in refusal[1]
+
+
+def test_managed_request_rejects_3xx_redirect_without_json_decode(monkeypatch):
+    import httpx
+
+    from ee.licensing.activation_client import dispatch_managed_request
+
+    redirect_resp = httpx.Response(
+        307,
+        headers={"Location": "http://internal-redirect.local/v1/chat/completions"},
+        content=b"",
+        request=httpx.Request(
+            "POST", "http://agentcc-gateway.internal:8080/v1/chat/completions"
+        ),
+    )
+    monkeypatch.setattr(httpx, "post", lambda *a, **kw: redirect_resp)
+
+    with pytest.raises(httpx.HTTPStatusError) as exc_info:
+        dispatch_managed_request(
+            url="http://agentcc-gateway.internal:8080/v1/chat/completions",
+            api_key="test-key",
+            json_body={"model": "gpt-4o-mini", "messages": []},
+            timeout=5.0,
+            on_unauthorized=lambda: None,
+        )
+
+    assert exc_info.value.response.status_code == 307
+    assert "agentcc-gateway.internal" not in str(exc_info.value)
+
+
+def test_managed_stream_rejects_3xx_redirect():
+    import asyncio
+
+    import httpx
+
+    from ee.licensing.activation_client import _raise_for_unmapped_status
+
+    redirect_resp = httpx.Response(
+        307,
+        headers={"Location": "http://internal-redirect.local/v1/chat/completions"},
+        content=b"",
+        request=httpx.Request(
+            "POST", "http://agentcc-gateway.internal:8080/v1/chat/completions"
+        ),
+    )
+
+    class _FakeStreamCtx:
+        async def __aenter__(self):
+            return redirect_resp
+
+        async def __aexit__(self, *args):
+            return False
+
+    async def _run():
+        async with _FakeStreamCtx() as resp:
+            _raise_for_unmapped_status(resp)
+
+    with pytest.raises(httpx.HTTPStatusError) as exc_info:
+        asyncio.run(_run())
+
+    assert exc_info.value.response.status_code == 307
+    assert "agentcc-gateway.internal" not in str(exc_info.value)
+
+
+def test_extract_provider_refusal_redacts_internal_urls_from_404_body():
+    import httpx
+
+    from agentic_eval.core.llm.completion_result import extract_provider_refusal
+    from ee.licensing.activation_client import _raise_for_unmapped_status
+
+    resp = httpx.Response(
+        404,
+        json={
+            "error": {
+                "message": "route http://agentcc-gateway.internal:8080/v1/chat/completions not found"
+            }
+        },
+        request=httpx.Request(
+            "POST", "http://agentcc-gateway.internal:8080/v1/chat/completions"
+        ),
+    )
+
+    with pytest.raises(httpx.HTTPStatusError) as exc_info:
+        _raise_for_unmapped_status(resp)
+
+    extracted = extract_provider_refusal(exc_info.value)
+    assert extracted is not None
+    status_code, msg = extracted
+    assert status_code == 404
+    assert "agentcc-gateway.internal" not in msg
+    assert "http://" not in msg
+    assert "[redacted-url]" in msg

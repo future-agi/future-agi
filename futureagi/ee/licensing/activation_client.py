@@ -406,7 +406,7 @@ def _raise_for_unmapped_status(
     import httpx
 
     status_code = response.status_code
-    if status_code < 400:
+    if 200 <= status_code < 300:
         return
     try:
         request = response.request
