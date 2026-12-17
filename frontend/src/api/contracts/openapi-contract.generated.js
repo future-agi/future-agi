@@ -37662,7 +37662,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
             required: true,
             schema: {
               type: "string",
-              enum: ["candidate", "production", "without_target"],
+              enum: ["candidate", "production", "without_target", "base"],
             },
           },
           path: {
@@ -133327,7 +133327,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         kind: {
           title: "Kind",
           type: "string",
-          enum: ["draft", "description", "summary"],
+          enum: ["draft", "description", "summary", "revise"],
         },
         revision: {
           title: "Revision",
@@ -133396,7 +133396,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         kind: {
           title: "Kind",
           type: "string",
-          enum: ["draft", "description", "summary"],
+          enum: ["draft", "description", "summary", "revise"],
         },
         revision: {
           title: "Revision",
@@ -133671,16 +133671,18 @@ export const OPENAPI_CONTRACT = Object.freeze({
       type: "object",
       properties: {
         candidate: {
-          $ref: "#/definitions/SkillsHubV11CandidateRef",
+          $ref: "#/definitions/SkillsHubV11RunCandidateRef",
         },
         cases: {
           $ref: "#/definitions/SkillsHubV11CaseSelection",
         },
         baselines: {
+          description:
+            "base is accepted only, and alone, for an assist_proposal.",
           type: "array",
           items: {
             type: "string",
-            enum: ["production", "without_target"],
+            enum: ["production", "without_target", "base"],
           },
           maxItems: 2,
           minItems: 1,
@@ -186069,7 +186071,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         kind: {
           title: "Kind",
           type: "string",
-          enum: ["draft", "description", "summary"],
+          enum: ["draft", "description", "summary", "revise"],
         },
         base_revision: {
           title: "Base revision",
@@ -186132,6 +186134,8 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "metrics",
         "error",
         "payload_expired",
+        "comparison",
+        "verification",
       ],
       type: "object",
       properties: {
@@ -186157,7 +186161,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         kind: {
           title: "Kind",
           type: "string",
-          enum: ["draft", "description", "summary"],
+          enum: ["draft", "description", "summary", "revise"],
         },
         base_revision: {
           title: "Base revision",
@@ -186205,6 +186209,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
         payload_expired: {
           title: "Payload expired",
           type: "boolean",
+        },
+        comparison: {
+          $ref: "#/definitions/SkillsHubV11RevisionComparison",
+        },
+        verification: {
+          $ref: "#/definitions/SkillsHubV11RevisionVerification",
         },
       },
     },
@@ -186291,7 +186301,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         variant: {
           title: "Variant",
           type: "string",
-          enum: ["candidate", "production", "without_target"],
+          enum: ["candidate", "production", "without_target", "base"],
         },
         answer: {
           title: "Answer",
@@ -188607,6 +188617,8 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "candidate",
         "production",
         "competitors",
+        "base",
+        "assist_proposal_id",
         "suite_revision",
         "selected_case_ids",
         "full_suite",
@@ -188703,6 +188715,15 @@ export const OPENAPI_CONTRACT = Object.freeze({
           items: {
             $ref: "#/definitions/SkillsHubV11SnapshotIdentity",
           },
+        },
+        base: {
+          $ref: "#/definitions/SkillsHubV11SnapshotIdentity",
+        },
+        assist_proposal_id: {
+          title: "Assist proposal id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
         },
         suite_revision: {
           title: "Suite revision",
@@ -189032,6 +189053,8 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "production_event_id",
         "release_revision",
         "competitors",
+        "base",
+        "assist_proposal_id",
         "case_count",
         "variant_count",
         "repetitions",
@@ -189077,6 +189100,15 @@ export const OPENAPI_CONTRACT = Object.freeze({
           items: {
             $ref: "#/definitions/SkillsHubV11SnapshotIdentity",
           },
+        },
+        base: {
+          $ref: "#/definitions/SkillsHubV11SnapshotIdentity",
+        },
+        assist_proposal_id: {
+          title: "Assist proposal id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
         },
         case_count: {
           title: "Case count",
@@ -190248,6 +190280,38 @@ export const OPENAPI_CONTRACT = Object.freeze({
           items: {
             $ref: "#/definitions/SkillsHubV11CaseInput",
           },
+        },
+      },
+    },
+    SkillsHubV11RunCandidateRef: {
+      required: ["kind", "digest"],
+      type: "object",
+      properties: {
+        kind: {
+          title: "Kind",
+          type: "string",
+          enum: ["draft", "version", "assist_proposal"],
+        },
+        revision: {
+          title: "Revision",
+          type: "integer",
+          minimum: 1,
+        },
+        version: {
+          title: "Version",
+          type: "integer",
+          minimum: 1,
+        },
+        digest: {
+          title: "Digest",
+          type: "string",
+          pattern: "^sha256:[a-f0-9]{64}$",
+          minLength: 1,
+        },
+        proposal_id: {
+          title: "Proposal id",
+          type: "string",
+          format: "uuid",
         },
       },
     },
@@ -192246,6 +192310,8 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "candidate",
         "production",
         "competitors",
+        "base",
+        "assist_proposal_id",
         "suite_revision",
         "selected_case_ids",
         "full_suite",
@@ -192340,6 +192406,15 @@ export const OPENAPI_CONTRACT = Object.freeze({
           items: {
             $ref: "#/definitions/SkillsHubV11SnapshotIdentity",
           },
+        },
+        base: {
+          $ref: "#/definitions/SkillsHubV11SnapshotIdentity",
+        },
+        assist_proposal_id: {
+          title: "Assist proposal id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
         },
         suite_revision: {
           title: "Suite revision",
@@ -193623,6 +193698,8 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "production_event_id",
         "release_revision",
         "competitors",
+        "base",
+        "assist_proposal_id",
         "case_count",
         "variant_count",
         "repetitions",
@@ -193667,6 +193744,15 @@ export const OPENAPI_CONTRACT = Object.freeze({
           items: {
             $ref: "#/definitions/SkillsHubV11SnapshotIdentity",
           },
+        },
+        base: {
+          $ref: "#/definitions/SkillsHubV11SnapshotIdentity",
+        },
+        assist_proposal_id: {
+          title: "Assist proposal id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
         },
         case_count: {
           title: "Case count",
@@ -218956,6 +219042,16 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
           maxItems: 20,
         },
+        changed_paths: {
+          description:
+            "Revision only: paths whose content differs from the base draft.",
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+          maxItems: 3,
+        },
         files: {
           type: "array",
           items: {
@@ -219037,6 +219133,81 @@ export const OPENAPI_CONTRACT = Object.freeze({
           "x-nullable": true,
         },
       },
+    },
+    SkillsHubV11RevisionComparison: {
+      required: ["diff", "capabilities"],
+      type: "object",
+      properties: {
+        diff: {
+          $ref: "#/definitions/SkillsHubCompareResult",
+        },
+        capabilities: {
+          $ref: "#/definitions/SkillsHubV11CapabilityChanges",
+        },
+      },
+      "x-nullable": true,
+    },
+    SkillsHubV11RevisionVerification: {
+      required: [
+        "run_id",
+        "status",
+        "validity",
+        "validity_reasons",
+        "proposal",
+        "base",
+        "decision",
+        "delta_percentage_points",
+      ],
+      type: "object",
+      properties: {
+        run_id: {
+          title: "Run id",
+          type: "string",
+          format: "uuid",
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          enum: [
+            "cancelled",
+            "cancelling",
+            "completed",
+            "failed",
+            "interrupted",
+            "queued",
+            "running",
+            "timed_out",
+          ],
+        },
+        validity: {
+          title: "Validity",
+          type: "string",
+          enum: ["reviewed", "diagnostic"],
+        },
+        validity_reasons: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        proposal: {
+          $ref: "#/definitions/SkillsHubV11RevisionArmCounts",
+        },
+        base: {
+          $ref: "#/definitions/SkillsHubV11RevisionArmCounts",
+        },
+        decision: {
+          $ref: "#/definitions/SkillsHubV11RevisionDecision",
+        },
+        delta_percentage_points: {
+          title: "Delta percentage points",
+          description: "Null for diagnostic or incomplete checks.",
+          type: "number",
+          "x-nullable": true,
+        },
+      },
+      "x-nullable": true,
     },
     SkillsHubV11CallSummary: {
       required: [
@@ -222912,7 +223083,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         baseline: {
           title: "Baseline",
           type: "string",
-          enum: ["production", "without_target"],
+          enum: ["production", "without_target", "base"],
         },
         matched_cases: {
           title: "Matched cases",
@@ -231636,6 +231807,126 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    SkillsHubV11CapabilityChanges: {
+      required: [
+        "before_digest",
+        "after_digest",
+        "changes",
+        "scope",
+        "notice",
+        "fingerprint",
+      ],
+      type: "object",
+      properties: {
+        before_digest: {
+          title: "Before digest",
+          type: "string",
+          pattern: "^sha256:[a-f0-9]{64}$",
+          minLength: 1,
+        },
+        after_digest: {
+          title: "After digest",
+          type: "string",
+          pattern: "^sha256:[a-f0-9]{64}$",
+          minLength: 1,
+        },
+        changes: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/SkillsHubV11CapabilityChange",
+          },
+        },
+        scope: {
+          title: "Scope",
+          type: "string",
+          minLength: 1,
+        },
+        notice: {
+          title: "Notice",
+          type: "string",
+          minLength: 1,
+        },
+        fingerprint: {
+          title: "Fingerprint",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
+    SkillsHubV11RevisionArmCounts: {
+      required: [
+        "planned",
+        "completed",
+        "routing_passed",
+        "routing_graded",
+        "delivery_passed",
+        "delivery_graded",
+        "answer_passed",
+        "answer_graded",
+      ],
+      type: "object",
+      properties: {
+        planned: {
+          title: "Planned",
+          type: "integer",
+        },
+        completed: {
+          title: "Completed",
+          type: "integer",
+        },
+        routing_passed: {
+          title: "Routing passed",
+          type: "integer",
+        },
+        routing_graded: {
+          title: "Routing graded",
+          type: "integer",
+        },
+        delivery_passed: {
+          title: "Delivery passed",
+          type: "integer",
+        },
+        delivery_graded: {
+          title: "Delivery graded",
+          type: "integer",
+        },
+        answer_passed: {
+          title: "Answer passed",
+          type: "integer",
+        },
+        answer_graded: {
+          title: "Answer graded",
+          type: "integer",
+        },
+      },
+    },
+    SkillsHubV11RevisionDecision: {
+      required: [
+        "improved_cases",
+        "regressed_cases",
+        "unchanged_cases",
+        "unmatched_cases",
+      ],
+      type: "object",
+      properties: {
+        improved_cases: {
+          title: "Improved cases",
+          type: "integer",
+        },
+        regressed_cases: {
+          title: "Regressed cases",
+          type: "integer",
+        },
+        unchanged_cases: {
+          title: "Unchanged cases",
+          type: "integer",
+        },
+        unmatched_cases: {
+          title: "Unmatched cases",
+          type: "integer",
+        },
+      },
+    },
     SkillsHubV11DatasetCaseSource: {
       required: [
         "provider",
@@ -231728,7 +232019,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         variant: {
           title: "Variant",
           type: "string",
-          enum: ["candidate", "production", "without_target"],
+          enum: ["candidate", "production", "without_target", "base"],
         },
         planned: {
           title: "Planned",
@@ -233942,6 +234233,45 @@ export const OPENAPI_CONTRACT = Object.freeze({
             type: "string",
             minLength: 1,
           },
+        },
+      },
+    },
+    SkillsHubV11CapabilityChange: {
+      required: ["path", "category", "name", "change", "before", "after"],
+      type: "object",
+      properties: {
+        path: {
+          title: "Path",
+          type: "string",
+          minLength: 1,
+        },
+        category: {
+          title: "Category",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        change: {
+          title: "Change",
+          type: "string",
+          enum: ["added", "removed", "modified"],
+        },
+        before: {
+          title: "Before",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        after: {
+          title: "After",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
         },
       },
     },
