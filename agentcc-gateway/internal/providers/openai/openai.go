@@ -1271,7 +1271,7 @@ func parseProviderErrorWithHeaders(status int, header http.Header, body []byte) 
 	return e
 }
 
-func parseProviderError(status int, body []byte) (result *models.APIError) {
+func parseProviderError(status int, body []byte, secrets ...string) (result *models.APIError) {
 	// HTTP failures can carry paid generation evidence too. Decode only the
 	// known fields; never keep the raw error body in billing records.
 	defer func() {
@@ -1355,10 +1355,7 @@ func parseProviderError(status int, body []byte) (result *models.APIError) {
 		e.ProviderStatus = status
 		return e
 	}
-	msg := privacy.RedactCredentials(string(body), common.ProviderRedacted)
-	if len(msg) > 500 {
-		msg = msg[:500] + "..."
-	}
+	msg := common.ErrorExcerpt(body, common.DefaultErrorExcerptLength, secrets...)
 	fallbackMsg := fmt.Sprintf("provider error (HTTP %d): %s", status, msg)
 	if msg == "" {
 		fallbackMsg = fmt.Sprintf("provider error (HTTP %d)", status)

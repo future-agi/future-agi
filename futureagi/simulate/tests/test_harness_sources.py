@@ -1836,7 +1836,7 @@ def _writer_model_route(settings, monkeypatch, writer):
 @pytest.mark.django_db
 @pytest.mark.parametrize("writer_exit", [0, 1])
 def test_writer_cleanup_preserves_result_or_writer_error(
-    monkeypatch, settings, writer_exit
+    monkeypatch, settings, organization, writer_exit
 ):
     from unittest.mock import Mock
 
@@ -1854,12 +1854,9 @@ def test_writer_cleanup_preserves_result_or_writer_error(
     )
     _writer_model_route(settings, monkeypatch, writer)
     monkeypatch.setattr(writer.gateway, "_alk_source_overlay", lambda: None)
-    from accounts.models.organization import Organization
-
-    org = Organization.objects.create(name="writer-sources-test")
     owner = SimpleNamespace(
         pk="test",
-        organization_id=str(org.id),
+        organization_id=organization.id,
         payload={"runtime": {"cpu_units": 2, "memory_mb": 2048}},
     )
     if writer_exit:
@@ -1871,8 +1868,9 @@ def test_writer_cleanup_preserves_result_or_writer_error(
     sandbox.delete.assert_called_once()
 
 
-@pytest.mark.django_db
-def test_writer_stops_reading_additions_past_the_size_limit(monkeypatch, settings):
+def test_writer_stops_reading_additions_past_the_size_limit(
+    monkeypatch, settings, organization
+):
     from unittest.mock import Mock
 
     from simulate.services import harness_source_writer as writer
@@ -1901,12 +1899,9 @@ def test_writer_stops_reading_additions_past_the_size_limit(monkeypatch, setting
     )
     _writer_model_route(settings, monkeypatch, writer)
     monkeypatch.setattr(writer.gateway, "_alk_source_overlay", lambda: None)
-    from accounts.models.organization import Organization
-
-    org = Organization.objects.create(name="writer-sources-test")
     owner = SimpleNamespace(
         pk="test",
-        organization_id=str(org.id),
+        organization_id=organization.id,
         payload={"runtime": {"cpu_units": 2, "memory_mb": 2048}},
     )
     files = {"scenarios.json": b"[]", "manifest.json": b"{}"}

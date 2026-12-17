@@ -518,7 +518,11 @@ FILES = {"manifest.json": b"{}", "scenarios.json": b"[]"}
 
 
 @pytest.fixture
-def writer(monkeypatch):
+def writer(monkeypatch, db):
+    from accounts.models.organization import Organization
+
+    # The writer's sandbox slot is held for the owner's organization.
+    Organization.objects.get_or_create(id=ORG, defaults={"name": "Reading model org"})
     sandbox = _WriterSandbox()
     client = _WriterClient(sandbox)
     monkeypatch.setattr(
@@ -551,12 +555,9 @@ def _owner(**extra):
 @pytest.mark.django_db
 class TestScenarioWriter:
     def test_the_writer_gets_only_its_runs_token_and_it_is_revoked_after(self, writer):
-        from accounts.models.organization import Organization
-
-        org_id = str(Organization.objects.create(name="scenario-writer-test").id)
         assert (
             harness_source_writer.author_additions(
-                _owner(organization_id=org_id), FILES, {}, []
+                _owner(organization_id=ORG), FILES, {}, []
             )
             == FILES
         )
@@ -572,18 +573,15 @@ class TestScenarioWriter:
         assert env["AGENTCC_BASE_URL"] == ENDPOINT
         assert PLATFORM_HOST in spec.allowed_domains
         assert GATEWAY_HOST not in spec.allowed_domains
-        assert writer.sandbox.live == [org_id]
+        assert writer.sandbox.live == [ORG]
         assert _refusal(credentials.authorize, token).status_code == 401
 
     def test_a_failed_writer_still_revokes_its_token(self, writer):
-        from accounts.models.organization import Organization
-
-        org_id = str(Organization.objects.create(name="scenario-writer-fail").id)
         writer.sandbox.exit_code = 1
 
         refused = _refusal(
             harness_source_writer.author_additions,
-            _owner(organization_id=org_id),
+            _owner(organization_id=ORG),
             FILES,
             {},
             [],

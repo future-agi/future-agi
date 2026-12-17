@@ -49,6 +49,15 @@ never through postgres.pooler or a read replica.
 {{- if $v.secrets.omegaEeInternalToken -}}
 {{- $secretEnv = append $secretEnv (dict "name" "OMEGA_EE_INTERNAL_TOKEN" "secret" $chartSecret "key" "OMEGA_EE_INTERNAL_TOKEN") -}}
 {{- end -}}
+{{- /* OrgApiKey HMAC-SHA256 pepper(s) shared with fi-collector (secrets.extra adds them below when given there). */ -}}
+{{- $pepperOptional := and (ne (toString $v.secrets.existingSecret) "") (not $v.secrets.apiSecretPepper) (not (hasKey ($v.secrets.extra | default dict) "FI_API_SECRET_PEPPER")) -}}
+{{- $retiredPepperOptional := and (ne (toString $v.secrets.existingSecret) "") (not $v.secrets.apiSecretPeppersRetired) (not (hasKey ($v.secrets.extra | default dict) "FI_API_SECRET_PEPPERS_RETIRED")) -}}
+{{- if not (hasKey ($v.secrets.extra | default dict) "FI_API_SECRET_PEPPER") -}}
+{{- $secretEnv = append $secretEnv (dict "name" "FI_API_SECRET_PEPPER" "secret" (include "futureagi.apiSecretPepperSecretName" $root) "key" "FI_API_SECRET_PEPPER" "optional" $pepperOptional) -}}
+{{- end -}}
+{{- if not (hasKey ($v.secrets.extra | default dict) "FI_API_SECRET_PEPPERS_RETIRED") -}}
+{{- $secretEnv = append $secretEnv (dict "name" "FI_API_SECRET_PEPPERS_RETIRED" "secret" (include "futureagi.apiSecretPeppersRetiredSecretName" $root) "key" "FI_API_SECRET_PEPPERS_RETIRED" "optional" $retiredPepperOptional) -}}
+{{- end -}}
 {{- /* license, email and SSO clients: _enterprise.tpl */ -}}
 {{- $secretEnv = concat $secretEnv (include "futureagi.env.enterpriseSecrets" (dict "root" $root) | fromJsonArray) -}}
 {{- range $name := keys $v.secrets.extra | sortAlpha -}}
@@ -124,6 +133,8 @@ wildcard "*" by default). */ -}}
       "FUTURE_AGI_ANALYTICS" (ternary "true" "false" $telemetryEnabled)
       "OTEL_ENABLED" (toString $v.config.otel)
       "RECAPTCHA_ENABLED" (toString $v.config.recaptcha)
+      "ADMIN_ENABLED" (toString $v.config.adminEnabled)
+      "ADMIN_REQUIRE_2FA" (toString $v.config.adminRequire2fa)
       "ALLOWED_HOSTS" $allowedHosts
       "BASE_URL" ($apiUrl | default "http://localhost:8000")
       "FRONTEND_URL" ($appUrl | default "http://localhost:3000")
@@ -329,6 +340,17 @@ publishes them to Kafka instead, for your own fi-property-catalog-consumer.
 {{- if and (eq $observedMode "direct") (not (hasKey $overrides "FI_OBSERVED_CATALOG_CH_PASSWORD")) }}
 {{ include "futureagi.secretEnv" (dict "name" "FI_OBSERVED_CATALOG_CH_PASSWORD" "secret" (include "futureagi.appSecretName" $root) "key" "PROPERTY_CATALOG_CONSUMER_PASSWORD") }}
 {{- end }}
+{{- if not (hasKey $overrides "FI_COLLECTOR_ADMIN_TOKEN") }}
+{{ include "futureagi.secretEnv" (include "futureagi.collectorAdminTokenRef" $root | fromJson) }}
+{{- end }}
+{{- $collectorPepperOptional := and (ne (toString $v.secrets.existingSecret) "") (not $v.secrets.apiSecretPepper) (not (hasKey ($v.secrets.extra | default dict) "FI_API_SECRET_PEPPER")) }}
+{{- $collectorRetiredPepperOptional := and (ne (toString $v.secrets.existingSecret) "") (not $v.secrets.apiSecretPeppersRetired) (not (hasKey ($v.secrets.extra | default dict) "FI_API_SECRET_PEPPERS_RETIRED")) }}
+{{- if not (hasKey $overrides "FI_API_SECRET_PEPPER") }}
+{{ include "futureagi.secretEnv" (dict "name" "FI_API_SECRET_PEPPER" "secret" (include "futureagi.apiSecretPepperSecretName" $root) "key" "FI_API_SECRET_PEPPER" "optional" $collectorPepperOptional) }}
+{{- end }}
+{{- if not (hasKey $overrides "FI_API_SECRET_PEPPERS_RETIRED") }}
+{{ include "futureagi.secretEnv" (dict "name" "FI_API_SECRET_PEPPERS_RETIRED" "secret" (include "futureagi.apiSecretPeppersRetiredSecretName" $root) "key" "FI_API_SECRET_PEPPERS_RETIRED" "optional" $collectorRetiredPepperOptional) }}
+{{- end }}
 {{- /* The observed-attribute spool gets half its default cap: it shares the
 pod's 1Gi emptyDir with the dead-letter file. */ -}}
 {{- $plain := dict
@@ -404,16 +426,16 @@ and the Service always find it. */}}
 {{- define "futureagi.gateway.port" -}}
 {{- dig "server" "port" 8080 .Values.agentccGateway.config | int -}}
 {{- end -}}
-{{/* "true" when the gateway keeps rate limits, budgets and other shared
-state in Redis: agentccGateway.redis.enabled true, or auto with more than one
-replica. The gateway has no Redis TLS, so auto stays off with
+{{/* "true" when the gateway keeps Connected Accounts, rate limits, budgets
+and other shared state in Redis: agentccGateway.redis.enabled true, or auto
+with one replica or more. The gateway has no Redis TLS, so auto stays off with
 redis.external.tls. */}}
 {{- define "futureagi.gateway.redis" -}}
 {{- $g := .Values.agentccGateway -}}
 {{- $mode := dig "redis" "enabled" "auto" $g | toString -}}
 {{- $tls := and (eq .Values.redis.mode "external") .Values.redis.external.tls -}}
 {{- if eq $mode "true" -}}true
-{{- else if and (eq $mode "auto") (not $tls) (eq (include "futureagi.multiReplica" $g) "true") -}}true
+{{- else if and (eq $mode "auto") (not $tls) -}}true
 {{- end -}}
 {{- end -}}
 
@@ -451,8 +473,15 @@ redis.external.tls. */}}
       "FI_BASE_URL" (printf "http://%s:%v" $backend $v.backend.service.port)
       "GOMEMLIMIT" $g.goMemLimit
 -}}
-{{- if $g.poolStorePath -}}
-{{- $_ := set $plain "GATEWAY_POOL_STORE_PATH" $g.poolStorePath -}}
+{{- $poolPv := dig "poolStore" "persistence" (dict) $g -}}
+{{- $poolMounted := or $poolPv.enabled (ne (toString ($poolPv.existingClaim | default "")) "") -}}
+{{- $poolMountPath := trimSuffix "/" ($poolPv.mountPath | default "/var/lib/agentcc-gateway") -}}
+{{- $effectivePoolPath := $g.poolStorePath -}}
+{{- if and $poolMounted (or (not $effectivePoolPath) (eq $effectivePoolPath "/tmp/account-pools.json")) -}}
+{{- $effectivePoolPath = printf "%s/account-pools.json" $poolMountPath -}}
+{{- end -}}
+{{- if $effectivePoolPath -}}
+{{- $_ := set $plain "GATEWAY_POOL_STORE_PATH" $effectivePoolPath -}}
 {{- end -}}
 {{- /* The backend's own BASE_URL: the control plane names it in each
        organization's Future AGI check, so the gateway connects to it the way

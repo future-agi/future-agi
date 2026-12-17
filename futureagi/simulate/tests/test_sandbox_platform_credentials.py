@@ -1081,7 +1081,9 @@ def test_an_agent_reading_gets_no_telephony_even_for_a_phone_agent(
 
 
 @pytest.mark.django_db
-def test_the_reviewed_scenario_writer_gets_no_telephony(monkeypatch, settings):
+def test_the_reviewed_scenario_writer_gets_no_telephony(
+    monkeypatch, settings, organization
+):
     settings.HARNESS_PUBLIC_BASE_URL = "https://platform.example.test"
     files = {"manifest.json": b"{}", "scenarios.json": b"[]"}
     handed = _Handed()
@@ -1099,12 +1101,9 @@ def test_the_reviewed_scenario_writer_gets_no_telephony(monkeypatch, settings):
         lambda: SimpleNamespace(client=client),
     )
     monkeypatch.setattr(hosted_harness_gateway, "_alk_source_overlay", lambda: None)
-    from accounts.models.organization import Organization
-
-    org = Organization.objects.create(name="writer-telephony-test")
     owner = SimpleNamespace(
         pk="owner-1",
-        organization_id=str(org.id),
+        organization_id=organization.id,
         payload={
             "runtime": {"cpu_units": 2, "memory_mb": 2048},
             "agent": _AGENTS["phone"],

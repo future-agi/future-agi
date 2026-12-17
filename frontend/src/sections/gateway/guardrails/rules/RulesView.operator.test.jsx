@@ -31,11 +31,7 @@ vi.mock("../../providers/hooks/useGatewayConfig", () => ({
   }),
 }));
 vi.mock("../hooks/useGuardrailKpis", () => ({
-  useGuardrailKpis: () => ({
-    overview: { isLoading: false },
-    rules: { isError: false, isLoading: false, data: [] },
-    items: [],
-  }),
+  useGuardrailKpis: () => ({ overview: { isLoading: false }, rules: { isError: false, isLoading: false, data: [] }, items: [] }),
 }));
 vi.mock("../hooks/useGuardrailFeedback", () => ({
   useGuardrailFeedbackSummary: () => ({ data: null, isError: false, isLoading: false }),
@@ -72,9 +68,7 @@ describe("RulesView operator guardrails", () => {
 
     mockUseOrgConfig.mockReturnValue(okOrgConfig);
     rerender(<RulesView gatewayId="gw-1" />);
-    expect(
-      screen.queryByText("Guardrails could not be loaded"),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByText("Guardrails could not be loaded")).not.toBeInTheDocument();
     expect(screen.getByTestId("operator-guardrails-section")).toBeInTheDocument();
 
     mockUseOrgConfig.mockReturnValue({

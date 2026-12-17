@@ -1,4 +1,4 @@
-"""Verify OMEGA_EE_INTERNAL_URL/TOKEN Helm and Compose wiring (OME-1924)."""
+"""Verify OMEGA_EE_INTERNAL_URL/TOKEN Helm and Compose wiring."""
 
 from __future__ import annotations
 

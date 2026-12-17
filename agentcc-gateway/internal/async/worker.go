@@ -384,6 +384,7 @@ func (w *Worker) processSharedJob(jobID string) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), w.jobTimeout(snap.Metadata["timeout_ms"]))
 	ctx = withSubmitter(ctx, snap.SubmitterKeyID, snap.SubmitterOrgID, snap.SubmitterHash)
+	ctx = models.WithLogSecretBag(ctx)
 	w.store.registerLocalCancel(jobID, cancel)
 	defer func() {
 		w.store.unregisterLocalCancel(jobID)
@@ -441,9 +442,9 @@ func (w *Worker) processSharedJob(jobID string) {
 	if callErr != nil {
 		snap.Status = StatusFailed
 		if apiErr, ok := callErr.(*models.APIError); ok {
-			snap.Error = redactedJobError(apiErr)
+			snap.Error = redactedJobError(ctx, apiErr)
 		} else {
-			snap.Error = models.ErrInternal(callErr.Error())
+			snap.Error = models.ErrInternal(models.RedactForContext(ctx, callErr.Error()))
 		}
 	} else {
 		snap.Status = StatusCompleted
@@ -468,7 +469,7 @@ func (w *Worker) processSharedJob(jobID string) {
 		slog.Warn("failed to persist async job completion", "job_id", jobID, "error", finishErr)
 	}
 
-	logAsyncOutcome(jobID, callErr)
+	logAsyncOutcome(ctx, jobID, callErr)
 }
 
 func (w *Worker) processJob(jobID string) {
@@ -484,6 +485,7 @@ func (w *Worker) processJob(jobID string) {
 	ctx, cancel := context.WithTimeout(context.Background(), w.jobTimeout(snap.Metadata["timeout_ms"]))
 	ctx = withSubmitter(ctx, snap.SubmitterKeyID, snap.SubmitterOrgID, snap.SubmitterHash)
 	defer cancel()
+	ctx = models.WithLogSecretBag(ctx)
 
 	// Mark the job processing and register cancel in one step, so a delete
 	// either stops the job before it runs or cancels ctx while it runs.
@@ -526,9 +528,9 @@ func (w *Worker) processJob(jobID string) {
 		if err != nil {
 			job.Status = StatusFailed
 			if apiErr, ok := err.(*models.APIError); ok {
-				job.Error = redactedJobError(apiErr)
+				job.Error = redactedJobError(ctx, apiErr)
 			} else {
-				job.Error = models.ErrInternal(err.Error())
+				job.Error = models.ErrInternal(models.RedactForContext(ctx, err.Error()))
 			}
 		} else {
 			job.Status = StatusCompleted
@@ -549,16 +551,17 @@ func (w *Worker) processJob(jobID string) {
 		job.ExpiresAt = completedAt.Add(ttl)
 	})
 
-	logAsyncOutcome(jobID, err)
+	logAsyncOutcome(ctx, jobID, err)
 }
 
-func logAsyncOutcome(jobID string, err error) {
+func logAsyncOutcome(ctx context.Context, jobID string, err error) {
 	if err != nil {
 		var apiErr *models.APIError
 		if errors.As(err, &apiErr) {
 			slog.Debug("async job failed", "job_id", jobID, "code", apiErr.Code, "status", apiErr.Status)
 		} else {
-			slog.Debug("async job failed", "job_id", jobID, "error", models.RedactSecrets(err.Error()))
+			slog.Debug("async job failed", "job_id", jobID,
+				"error", models.RedactForContext(ctx, err.Error()))
 		}
 	} else {
 		slog.Debug("async job completed", "job_id", jobID)
@@ -599,8 +602,8 @@ func GenerateJobID() string {
 // models.WriteError, and an APIError a provider builds from an upstream body
 // (not through a redacting constructor) can carry the URL it called, key
 // included. The caller's error is not modified.
-func redactedJobError(apiErr *models.APIError) *models.APIError {
-	message := models.RedactSecrets(apiErr.Message)
+func redactedJobError(ctx context.Context, apiErr *models.APIError) *models.APIError {
+	message := models.RedactForContext(ctx, apiErr.Message)
 	if message == apiErr.Message {
 		return apiErr
 	}

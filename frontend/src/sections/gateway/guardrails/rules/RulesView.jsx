@@ -422,11 +422,7 @@ export default function RulesView({ gatewayId }) {
           <Typography variant="subtitle2">
             Set by the gateway operator
           </Typography>
-          <Typography
-            variant="caption"
-            color="text.secondary"
-            sx={{ display: "block", mb: 1.5 }}
-          >
+          <Typography variant="caption" color="text.secondary" sx={{ display: "block", mb: 1.5 }}>
             Enforced at the gateway node level (read-only).
           </Typography>
           <Stack spacing={1}>
@@ -450,8 +446,7 @@ export default function RulesView({ gatewayId }) {
                     {check.name}
                   </Typography>
                   <Typography variant="caption" color="text.secondary">
-                    Stage: {check.stage || "pre"} · Action:{" "}
-                    {check.action || "block"}
+                    Stage: {check.stage || "pre"} · Action: {check.action || "block"}
                   </Typography>
                 </Box>
                 <Chip
@@ -465,13 +460,14 @@ export default function RulesView({ gatewayId }) {
           </Stack>
         </Paper>
       )}
+
       <RuleDrawer
         open={Boolean(open) && !open?.row?.storedOnly}
         meta={open?.meta || null}
         row={open?.row || null}
         asMap={asMap}
         canEdit={canEdit}
-        canRemove={actions.canRemoveRule}
+        canRemove={open?.row ? actions.canRemoveRow(open.row) : actions.canRemoveRule}
         enforced={!off}
         onClose={() => setOpen(null)}
         allowTry={Boolean(gatewayId)}

@@ -37,12 +37,15 @@ from simulate.tests.test_agent_setup_service import source_agent
 from simulate.tests.test_code_archives import storage as storage  # noqa: F401
 from simulate.tests.test_harness_connected_versions import _connect, _runtime
 from simulate.tests.test_reading_charge_ledger import (
-    CREDITS_PER_USD,
     _cost_file,
+    _credits,
     _died_early,
     _drain,
     _expected_usd,
     requires_cloud_billing,
+)
+from simulate.tests.test_reading_charge_ledger import (  # noqa: F401
+    catalog_rl_rate as catalog_rl_rate,
 )
 from simulate.tests.test_reading_charge_ledger import ledger as ledger  # noqa: F401
 from simulate.tests.test_reading_charge_ledger import (  # noqa: F401
@@ -866,7 +869,7 @@ class TestReadingBill:
         row = UsageEventLog.objects.get(organization=agent.organization)
         assert row.properties["reading_check_id"] == check_id
         assert row.amount_raw == pytest.approx(
-            _expected_usd(spend["stages"][0]) * CREDITS_PER_USD, abs=Decimal("0.001")
+            _credits(_expected_usd(spend["stages"][0])), abs=Decimal("0.001")
         )
 
     @pytest.mark.requires_ee
@@ -902,7 +905,7 @@ class TestReadingBill:
         second = rows["second-check"]
         assert second.properties["reading_run_id"] == sent["run_id"]
         assert second.amount_raw == pytest.approx(
-            _expected_usd(full["stages"][0]) * CREDITS_PER_USD, abs=Decimal("0.001")
+            _credits(_expected_usd(full["stages"][0])), abs=Decimal("0.001")
         )
 
     @pytest.mark.requires_ee
@@ -979,11 +982,11 @@ class TestReadingBill:
         }
         assert set(rows) == {"doc-run-1", "doc-run-2"}
         assert rows["doc-run-1"].amount_raw == pytest.approx(
-            _expected_usd(early["stages"][0]) * CREDITS_PER_USD, abs=Decimal("0.001")
+            _credits(_expected_usd(early["stages"][0])), abs=Decimal("0.001")
         )
         assert rows["doc-run-2"].properties["reading_run_id"] == sent["run_id"]
         assert rows["doc-run-2"].amount_raw == pytest.approx(
-            _expected_usd(full["stages"][0]) * CREDITS_PER_USD, abs=Decimal("0.001")
+            _credits(_expected_usd(full["stages"][0])), abs=Decimal("0.001")
         )
 
 

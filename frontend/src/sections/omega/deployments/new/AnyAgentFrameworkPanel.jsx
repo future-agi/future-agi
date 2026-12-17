@@ -25,10 +25,10 @@ const FRAMEWORKS = [
 ];
 
 export const TIER_ROWS = [
-  { tier: "Developer", runMax: "1 hr", conc: "10", replicas: "0→1", pg: "1 GiB", redis: "256 MiB", ha: "Single AZ" },
+  { tier: "Developer", runMax: "1 hr", conc: "20", replicas: "0→2", pg: "1 GiB", redis: "256 MiB", ha: "Single AZ" },
   { tier: "Team", runMax: "8 hr", conc: "100", replicas: "0→10", pg: "25 GiB", redis: "2 GiB", ha: "Single AZ" },
-  { tier: "Business", runMax: "24 hr", conc: "500", replicas: "1→50", pg: "250 GiB", redis: "8 GiB", ha: "HA Postgres" },
-  { tier: "Enterprise", runMax: "Unlimited", conc: "5,000+", replicas: "2→250+", pg: "Custom", redis: "Custom", ha: "Multi-AZ + VPC" },
+  { tier: "Business", runMax: "24 hr", conc: "1,000", replicas: "1→50", pg: "250 GiB", redis: "8 GiB", ha: "HA Postgres" },
+  { tier: "Enterprise", runMax: "Unlimited", conc: "10,000+", replicas: "2→unlimited", pg: "Custom", redis: "Custom", ha: "Multi-AZ + VPC" },
 ];
 
 const PLATFORM_CAPABILITIES = [

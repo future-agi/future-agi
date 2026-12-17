@@ -150,13 +150,12 @@ class GatewayConfigProviderSerializer(serializers.Serializer):
 
 class GatewayStatusSerializer(serializers.Serializer):
     status = serializers.CharField()
-    cache_enabled = serializers.BooleanField(required=False)
-    org_sections_enforced = serializers.ListField(
-        child=serializers.CharField(), required=False
+    deployment_profile = serializers.ChoiceField(
+        choices=["hosted", "self-hosted"], required=False
     )
-    operator_guardrails = serializers.ListField(
-        child=serializers.JSONField(), required=False
-    )
+    mcp_enabled = serializers.BooleanField(required=False)
+    tools_enabled = serializers.BooleanField(required=False)
+    triggers_enabled = serializers.BooleanField(required=False)
 
 
 class GatewayConfigResultSerializer(serializers.Serializer):
@@ -185,13 +184,6 @@ class GatewayConfigResultSerializer(serializers.Serializer):
     )
     created_at = serializers.DateTimeField(required=False)
     updated_at = serializers.DateTimeField(required=False)
-    org_sections_enforced = serializers.ListField(
-        child=serializers.CharField(), required=False
-    )
-    org_sections_not_enforced = serializers.DictField(
-        child=serializers.CharField(), required=False
-    )
-    guardrail_pipeline = serializers.JSONField(required=False)
     providers = serializers.DictField(child=GatewayConfigProviderSerializer())
     gateway = GatewayStatusSerializer()
 
@@ -265,6 +257,9 @@ class GatewayProviderStatusSerializer(serializers.Serializer):
 
 class GatewayProvidersResultSerializer(serializers.Serializer):
     providers = GatewayProviderStatusSerializer(many=True)
+    gateway_models = serializers.ListField(
+        child=serializers.JSONField(), required=False
+    )
 
 
 class GatewayProvidersResponseSerializer(serializers.Serializer):
@@ -287,6 +282,13 @@ class GatewayMCPStatusResultSerializer(serializers.Serializer):
             "A configured server has not been connected by saving it."
         ),
     )
+    reason = serializers.CharField(required=False)
+    deployment_profile = serializers.ChoiceField(
+        choices=["hosted", "self-hosted"], required=False
+    )
+    gateway_mcp_enabled = serializers.BooleanField(required=False)
+    gateway_tools_enabled = serializers.BooleanField(required=False)
+    gateway_triggers_enabled = serializers.BooleanField(required=False)
 
 
 class GatewayMCPStatusResponseSerializer(serializers.Serializer):
@@ -623,6 +625,7 @@ class APIKeyBulkItemSerializer(serializers.Serializer):
     metadata_enforcement = serializers.ChoiceField(
         choices=["off", "log_only", "reject"], default="off"
     )
+    created_at = serializers.DateTimeField(allow_null=True, required=False)
     expires_at = serializers.DateTimeField(allow_null=True)
 
 

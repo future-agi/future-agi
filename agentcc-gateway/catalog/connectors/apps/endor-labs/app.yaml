@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "endor-labs"
-version: "1.0.0"
+version: "1.0.1"
 name: "Endor Labs"
 description: "Dependency lifecycle and function-level reachability platform eliminating noisy SCA alerts."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.endorlabs.com/rest-api/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.endorlabs.com/rest-api/"

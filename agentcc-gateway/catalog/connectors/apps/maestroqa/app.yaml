@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "maestroqa"
-version: "1.0.0"
+version: "1.0.1"
 name: "MaestroQA"
 description: "Customer experience QA platform automating ticket sampling, grading rubrics, and coaching."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developers.maestroqa.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.maestroqa.com/"

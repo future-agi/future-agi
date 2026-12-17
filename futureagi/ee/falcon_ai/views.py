@@ -1213,7 +1213,7 @@ class FileDownloadView(FalconAILicenseRequired, APIView):
             file_bytes,
             content_type=resolved_content_type,
         )
-        # Always force attachment so uploaded bytes are never rendered inline on the app origin (OME-1941).
+        # Always force attachment so uploaded bytes are never rendered inline on the app origin.
         response["Content-Disposition"] = f'attachment; filename="{safe_name}"'
         response["Content-Security-Policy"] = "sandbox"
         response["X-Content-Type-Options"] = "nosniff"

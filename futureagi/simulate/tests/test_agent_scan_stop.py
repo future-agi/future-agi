@@ -20,7 +20,7 @@ from simulate.services.agent_reading_sandbox import (
     scan_source,
     stop_scan,
 )
-from simulate.tests.test_agent_reading_jobs import _Provider
+from simulate.tests.test_agent_reading_jobs import ORG, _Provider
 from simulate.tests.test_agent_reading_jobs import (  # noqa: F401
     simulator as simulator,
 )
@@ -295,7 +295,7 @@ class TestSandboxStart:
                 {"job_id": "job-1"},
                 {},
                 on_created=stopped,
-                organization_id="org-1",
+                organization_id=ORG,
             ):
                 raise AssertionError("the reading must not start")
 
@@ -318,7 +318,7 @@ class TestSandboxStart:
             {"job_id": "job-1"},
             {},
             on_created=created,
-            organization_id="org-1",
+            organization_id=ORG,
         ):
             pass
 
