@@ -264,6 +264,18 @@ def test_deleted_run_and_unknown_metric(auth_client, analysis_fixture):
     assert response.status_code == 404
 
 
+@pytest.mark.django_db
+def test_dataset_in_another_organization_is_not_found(auth_client, analysis_fixture):
+    dataset, runs, _, _ = analysis_fixture
+    foreign = type(dataset.organization).objects.create(
+        name="Other analysis dataset organization"
+    )
+    Dataset.no_workspace_objects.filter(pk=dataset.pk).update(organization=foreign)
+    response = auth_client.get(_url(dataset), _params(runs))
+    assert response.status_code == 404
+    assert "examples_total" not in json.dumps(response.json())
+
+
 # Shared with P11 through ANALYSIS-CONTRACT.json.representativeResponse.
 # Synthetic serializer fixture ONLY; not an execution or tenant acceptance receipt.
 ANALYSIS_REPRESENTATIVE_JSON = r"""{

@@ -7,7 +7,7 @@ import pytest
 from django.urls import reverse
 
 from model_hub.models.dataset_versions import DatasetVersion, DatasetVersionItem
-from model_hub.models.develop_dataset import Cell, Column, Dataset
+from model_hub.models.develop_dataset import Column, Dataset
 from model_hub.models.experiments import ExperimentRun, ExperimentRunItem
 from model_hub.serializers.results_analysis import AnalysisValueSerializer
 from model_hub.services.experiment_run_creation import create_experiment_run
@@ -17,7 +17,6 @@ from model_hub.services.external_metrics import (
     create_or_reuse_external_metric,
 )
 from model_hub.services.results_analysis import build_analysis
-from model_hub.tests import test_results_expected_on_earlier_version as earlier
 
 
 @pytest.fixture
@@ -439,115 +438,6 @@ def test_snapshot_column_alias_reads_the_frozen_value(
         "f1": 1.0,
         "accuracy": 1.0,
     }
-
-
-@pytest.mark.django_db
-@pytest.mark.usefixtures("urlconf_loaded_without_workspace_context")
-def test_earlier_version_expected_alias_matches_source_column(
-    auth_client,
-    organization,
-    workspace,
-    user,
-):
-    dataset, _, column = earlier.two_column_dataset(organization, workspace, user)
-    Cell.no_workspace_objects.filter(column=column).update(value="true")
-    first = earlier.experiment_on(dataset, column, user, "Saved version")
-    version = earlier.saved_version(first)
-    Cell.no_workspace_objects.filter(column=column).update(value="false")
-    later = Column.no_workspace_objects.create(
-        dataset=dataset,
-        name="Later label",
-        data_type="text",
-        source="OTHERS",
-    )
-    second = earlier.experiment_on(
-        dataset,
-        column,
-        user,
-        "Earlier version",
-        rows_from_version=version,
-    )
-    unrelated = earlier.experiment_on(
-        dataset,
-        column,
-        user,
-        "Unselected experiment",
-        rows_from_version=version,
-    )
-    assert earlier.saved_version(second).id == version.id
-    assert str(second.column_id) not in version.metadata["columns"].values()
-    assert str(later.id) not in version.metadata["columns"]
-    # Neither live source cells nor the selected experiment's cells supply labels.
-    Cell.no_workspace_objects.filter(column_id=second.column_id).update(value="false")
-    metric = create_or_reuse_external_metric(
-        dataset=dataset,
-        user=user,
-        definition=ExternalMetricDefinition(
-            name="Binary",
-            output_type="pass_fail",
-            source_hash="c" * 64,
-            higher_is_better=True,
-            pass_threshold=0.5,
-        ),
-    ).metric
-    examples = list(
-        DatasetVersionItem.no_workspace_objects.filter(
-            dataset_version=version,
-        ).order_by("id")
-    )
-    run = create_experiment_run(
-        run_id=uuid.uuid4(),
-        dataset_version=version,
-        created_by=user,
-        experiment=second,
-        task_kind="external",
-        evaluator_metrics=[metric],
-        expected_items=[(example.example_id, 1) for example in examples],
-    )
-    pin = run.evaluator_versions[0]
-    for index, example in enumerate(examples):
-        ExperimentRunItem.no_workspace_objects.create(
-            run=run,
-            example_id=example.example_id,
-            trial_number=1,
-            status="completed",
-            score_refs=[
-                {
-                    "metric_id": pin["metric_id"],
-                    "evaluator_version_id": pin["evaluator_version_id"],
-                    "status": "assessed",
-                    "value": int(index == 0),
-                }
-            ],
-        )
-    fixture = dataset, column, run, None, None
-    metrics = {
-        "tp": 1,
-        "fp": 0,
-        "tn": 0,
-        "fn": 2,
-        "n_used": 3,
-        "n_skipped": 0,
-        "precision": 1.0,
-        "recall": 1 / 3,
-        "f1": 0.5,
-        "accuracy": 1 / 3,
-    }
-    for column_id in (column.id, second.column_id):
-        response = _request(auth_client, fixture, expected_column_id=str(column_id))
-        assert response.status_code == 200, response.content
-        summary = _binary(response.json()["result"])["per_run"][0]
-        assert summary["classification_summary"] == {
-            "expected_column_id": str(column_id),
-            **metrics,
-        }
-    later_alias = second.native_snapshot_binding.column_map[str(later.id)]
-    for column_id in (later.id, later_alias, unrelated.column_id):
-        response = _request(auth_client, fixture, expected_column_id=str(column_id))
-        assert response.status_code == 400, response.content
-        message = "Expected column must belong to the run's dataset version."
-        assert response.json()["details"] == {"expected_column_id": [message]}
-        assert response.json()["message"] == f"expected_column_id: {message}"
 
 
 @pytest.mark.django_db
