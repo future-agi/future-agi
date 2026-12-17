@@ -24,17 +24,24 @@ const SELF_HOSTED_MODES = new Set(["oss", "oss_locked", "enterprise"]);
 const isNotAdmitted = (feature) =>
   feature?.allowed === false && feature.reason_code === "PRODUCT_NOT_ADMITTED";
 
-function hasDeploymentsEngineMissing(queryClient) {
-  const listQueries = queryClient
-    .getQueryCache()
-    .findAll({ queryKey: ["omega-deployments"] })
-    .filter((query) => query.queryKey[2] === "list");
-  if (listQueries.some((query) => query.state.status === "success")) {
+function hasDeploymentsEngineMissing(queryClient, workspaceId) {
+  if (
+    workspaceId === null ||
+    workspaceId === undefined ||
+    workspaceId === ""
+  ) {
     return false;
   }
-  return listQueries.some(
-    (query) =>
-      query.state.status === "error" && isDeploymentsOff(query.state.error),
+  const listQuery = queryClient.getQueryCache().find({
+    queryKey: ["omega-deployments", workspaceId, "list"],
+    exact: true,
+  });
+  if (!listQuery || listQuery.state.status === "success") {
+    return false;
+  }
+  return (
+    listQuery.state.status === "error" &&
+    isDeploymentsOff(listQuery.state.error)
   );
 }
 
@@ -43,7 +50,7 @@ function hasDeploymentsEngineMissing(queryClient) {
  * /api/capabilities/ observation. The informational rows never change
  * statusOf/listed, which still decide route access and working navigation.
  */
-export function useOmegaProducts() {
+export function useOmegaProducts({ workspaceId = null } = {}) {
   // Plain Future AGI builds (flag off) keep the capabilities query's default.
   const { data, isLoading, isError } = useCapabilities({
     staleTime: isOmegaConsoleEnabled() ? ROLLOUT_STALE_MS : Infinity,
@@ -54,8 +61,8 @@ export function useOmegaProducts() {
     [queryClient],
   );
   const getDeploymentsMissing = useCallback(
-    () => hasDeploymentsEngineMissing(queryClient),
-    [queryClient],
+    () => hasDeploymentsEngineMissing(queryClient, workspaceId),
+    [queryClient, workspaceId],
   );
   const deploymentsEngineMissing = useSyncExternalStore(
     subscribeDeployments,

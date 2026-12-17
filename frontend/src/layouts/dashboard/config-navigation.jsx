@@ -127,10 +127,10 @@ const ICONS = {
 // ----------------------------------------------------------------------
 
 export function useNavData() {
-  const omegaProducts = useOmegaProducts();
+  const { currentWorkspaceId, currentWorkspaceRole } = useWorkspace();
+  const omegaProducts = useOmegaProducts({ workspaceId: currentWorkspaceId });
   const { enabled: omegaEnabled } = useOmegaConsole();
   const { user } = useAuthContext();
-  const { currentWorkspaceRole } = useWorkspace();
   const userOrgRole = user?.organization_role;
   const userDefaultWsRole = user?.default_workspace_role;
   const isOwner = userOrgRole === "Owner";
