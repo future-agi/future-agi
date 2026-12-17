@@ -1,12 +1,25 @@
-"""Issue a one-request Omega assertion from current FutureAGI membership authority (OME-1846)."""
+"""Issue a one-request Omega assertion from current Future AGI membership authority.
+
+``POST /accounts/omega/session-exchange/``: the Omega gateway and Console send a fresh browser
+session or a person's API key, and get one-use, 45-second Omega assertions for the caller's
+current organization and workspace. Fail closed at every step:
+
+- 503 ``omega_exchange_unconfigured`` until ``OMEGA_SQUAD_DELEGATION_ISSUER``,
+  ``OMEGA_SQUAD_DELEGATION_KEY_ID`` and ``OMEGA_SQUAD_DELEGATION_PRIVATE_KEY_FILE`` name a usable
+  signer, answered before any credential is read or counted.
+- 401 for any credential the exchange does not accept (``accounts.omega_session_authentication``).
+- 403 ``omega_viewer_not_admitted`` for a viewer.
+- 403 ``omega_not_admitted`` when this build has no rollout app; with it, the rollout's own
+  404 ``product_not_admitted`` and 503 ``verification_unavailable`` (``accounts.omega_admission``).
+"""
 
 from __future__ import annotations
 
 import re
 from uuid import UUID
 
-from drf_yasg.utils import swagger_auto_schema
 from rest_framework.exceptions import (
+    APIException,
     AuthenticationFailed,
     PermissionDenied,
     Throttled,
@@ -17,10 +30,12 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from accounts.authentication import workspace_read_only
 from accounts.models.auth_token import AuthToken, AuthTokenType
 from accounts.models.organization_membership import OrganizationMembership
-from accounts.models.user import OrgApiKey
 from accounts.models.workspace import Workspace, WorkspaceMembership
+from accounts.omega_admission import exchange_claims
+from accounts.omega_api_key import key_is_current, refused
 from accounts.omega_session import (
     HUMAN_ONLY_PURPOSES,
     DelegationUnavailable,
@@ -32,6 +47,8 @@ from accounts.omega_session_authentication import (
     API_KEY,
     SESSION,
     OmegaSessionAuthentication,
+    is_fresh,
+    reauthentication_required,
 )
 from accounts.omega_throttles import (
     OmegaApiKeyOwnerThrottle,
@@ -41,11 +58,23 @@ from accounts.serializers.omega_session import (
     OmegaSessionExchangeRequestSerializer,
     OmegaSessionExchangeResponseSerializer,
 )
+from tfc.routers import primary_required
 from tfc.utils.api_errors import build_error_envelope
 from tfc.utils.error_codes import get_error_message
 
+UNCONFIGURED_CODE = "omega_exchange_unconfigured"
+UNCONFIGURED_MESSAGE = "Omega is not configured on this server."
+VIEWER_CODE = "omega_viewer_not_admitted"
+# Shared copy with the error catalogue (tfc.utils.error_codes).
+VIEWER_MESSAGE = " ".join(
+    get_error_message("OMEGA_SESSION_VIEWER", i) for i in range(2)
+)
+THROTTLED_MESSAGE = get_error_message("OMEGA_SESSION_THROTTLED")
+SIGNER_UNAVAILABLE_MESSAGE = "Omega delegation is unavailable."
+
 
 def _scope_display_name(scope):
+    # Legacy names may contain line breaks. Display metadata must not deny authentication.
     name = getattr(scope, "display_name", None) or getattr(scope, "name", "") or ""
     return re.sub(r"[\x00-\x1f\x7f]", " ", name).strip() or None
 
@@ -59,40 +88,46 @@ def _assert_selected_context(request, header, actual_id):
             return
     except (ValueError, AttributeError):
         pass
+    # The native resolution may fall back on a selection it cannot use. This endpoint never
+    # mints for a different context from the one selected.
     raise PermissionDenied("Selected organization or workspace is unavailable")
 
 
-def _auth_time_of(browser_token):
-    if browser_token is None:
-        return None
-    ts = getattr(browser_token, "interactive_auth_at", None) or getattr(
-        browser_token, "created_at", None
-    )
-    return int(ts.timestamp()) if ts is not None else None
+class ExchangeUnconfigured(APIException):
+    status_code = 503
+    default_detail = UNCONFIGURED_MESSAGE
+    default_code = UNCONFIGURED_CODE
 
 
-def _rollout_claims_for(organization_id, workspace_id):
-    try:
-        from omega_rollout.claims import rollout_claims_for
-
-        return rollout_claims_for(organization_id, workspace_id)
-    except ModuleNotFoundError:
-        return (None, None)
-
-
+@workspace_read_only
 class OmegaSessionExchangeView(APIView):
+    # Minting writes no workspace data, so the native write check must not stop a viewer
+    # before this view can tell them why (omega_viewer_not_admitted).
     authentication_classes = [OmegaSessionAuthentication]
     permission_classes = [IsAuthenticated]
     parser_classes = [JSONParser]
     throttle_classes = [OmegaSessionExchangeThrottle]
+    # A gateway credential route, not a customer SDK operation.
+    swagger_schema = None
+
+    def initial(self, request, *args, **kwargs):
+        # The signer is checked before authentication, so an unconfigured server neither reads
+        # nor counts a credential.
+        try:
+            self.signer = HostAssertionSigner.from_environment()
+        except DelegationUnavailable as exc:
+            raise ExchangeUnconfigured() from exc
+        super().initial(request, *args, **kwargs)
 
     def get_throttles(self):
+        # A key exchange was already counted against its key in the authenticator, and counts
+        # against its owner here; the browser budget is per user.
         if getattr(self.request, "omega_auth_method", None) == API_KEY:
             return [OmegaApiKeyOwnerThrottle()]
         return super().get_throttles()
 
     def throttled(self, request, wait):
-        raise Throttled(wait=wait, detail=get_error_message("OMEGA_SESSION_THROTTLED"))
+        raise Throttled(wait=wait, detail=THROTTLED_MESSAGE)
 
     def finalize_response(self, request, response, *args, **kwargs):
         response = super().finalize_response(request, response, *args, **kwargs)
@@ -100,164 +135,127 @@ class OmegaSessionExchangeView(APIView):
         response["Pragma"] = "no-cache"
         return response
 
-    @swagger_auto_schema(auto_schema=None)
+    # Revocation, membership and role are read from the primary, never a lagging replica.
+    @primary_required
     def post(self, request):
         req_ser = OmegaSessionExchangeRequestSerializer(data=request.data or {})
         req_ser.is_valid(raise_exception=True)
-        validated_data = req_ser.validated_data
+        data = req_ser.validated_data
 
-        organization = getattr(request, "organization", None) or getattr(
-            request.user, "organization", None
-        )
+        organization = getattr(request, "organization", None)
         workspace = getattr(request, "workspace", None)
         if organization is None or workspace is None:
-            raise PermissionDenied(
-                "Current organization and workspace access is required"
-            )
+            raise PermissionDenied("Organization and workspace context are required")
         _assert_selected_context(request, "X-Organization-Id", organization.pk)
         _assert_selected_context(request, "X-Workspace-Id", workspace.pk)
 
         auth_method = getattr(request, "omega_auth_method", None)
+        auth_time: int | None = None
         if auth_method == API_KEY:
-            if validated_data.get("count") is not None:
+            if data.get("purpose") in HUMAN_ONLY_PURPOSES:
+                raise PermissionDenied(
+                    "This purpose requires a browser session.",
+                    code="omega_purpose_human_only",
+                )
+            # Keys are minted one per request at the gateway, so a revoked key stops at once;
+            # a batch would outlive the key by up to the assertion lifetime.
+            if data.get("count") is not None:
                 raise ValidationError(
                     {"count": ["Batch assertions require a browser session."]}
                 )
-            if validated_data.get("purpose") in HUMAN_ONLY_PURPOSES:
-                raise PermissionDenied("This purpose requires a browser session")
-            api_key_id = getattr(request, "omega_api_key_id", None)
-            key = (
-                OrgApiKey.objects.select_related("organization")
-                .filter(
-                    pk=api_key_id,
-                    user=request.user,
-                    deleted=False,
-                    enabled=True,
-                )
-                .first()
-                if api_key_id is not None
-                else None
-            )
-            if key is None:
-                raise AuthenticationFailed("API key is disabled or invalid")
-            if (
-                key.organization_id is not None
-                and key.organization_id != organization.pk
-            ):
-                raise PermissionDenied(
-                    "This API key's organization does not match the selected organization"
-                )
+            key_id = getattr(request, "omega_api_key_id", None)
+            if not key_is_current(key_id, request.user, organization):
+                raise refused()
+            key = request.org_api_key
+            # A key pinned to a workspace acts there or nowhere: never in a fallback workspace
+            # the native resolution chose because the pinned one is no longer open to its owner.
             if key.workspace_id is not None and key.workspace_id != workspace.pk:
                 raise PermissionDenied(
                     "This API key's workspace is unavailable to its owner"
                 )
-        elif (
-            auth_method != SESSION
-            or getattr(request, "omega_browser_token_id", None) is None
-            or not AuthToken.no_workspace_objects.filter(
-                pk=str(getattr(request, "omega_browser_token_id", "")),
-                user=request.user,
-                user__is_active=True,
-                auth_type=AuthTokenType.ACCESS.value,
-                is_active=True,
-            ).exists()
-        ):
-            raise AuthenticationFailed("Invalid browser access token")
+        elif auth_method == SESSION:
+            # Read again: a sign-out or revocation since authentication mints nothing.
+            token_id = getattr(request, "omega_browser_token_id", None)
+            browser_token = (
+                AuthToken.no_workspace_objects.filter(
+                    pk=token_id,
+                    user=request.user,
+                    user__is_active=True,
+                    auth_type=AuthTokenType.ACCESS.value,
+                    is_active=True,
+                ).first()
+                if token_id is not None
+                else None
+            )
+            if browser_token is None:
+                raise AuthenticationFailed("Invalid browser access token")
+            checked_at = browser_token.interactive_auth_at
+            if checked_at is None or not is_fresh(browser_token):
+                raise reauthentication_required()
+            auth_time = int(checked_at.timestamp())
+        else:
+            raise AuthenticationFailed("Invalid credential")
 
-        org_mgr = getattr(
-            OrganizationMembership,
-            "no_workspace_objects",
-            OrganizationMembership.objects,
-        )
+        # Explicit no_workspace managers prevent stale thread context filtering.
         membership = (
-            org_mgr.select_related("organization")
+            OrganizationMembership.no_workspace_objects.select_related("organization")
             .filter(user=request.user, organization=organization, is_active=True)
             .first()
         )
-        ws_mgr = getattr(Workspace, "no_workspace_objects", Workspace.objects)
-        current_workspace = ws_mgr.filter(
+        current_workspace = Workspace.no_workspace_objects.filter(
             pk=workspace.pk, organization=organization, is_active=True
         ).first()
         if membership is None or current_workspace is None:
             raise PermissionDenied(
                 "Current organization and workspace access is required"
             )
-
-        wsm_mgr = getattr(
-            WorkspaceMembership, "no_workspace_objects", WorkspaceMembership.objects
-        )
-        workspace_membership = wsm_mgr.filter(
-            user=request.user, workspace=workspace, is_active=True
+        workspace_membership = WorkspaceMembership.no_workspace_objects.filter(
+            user=request.user, workspace=current_workspace, is_active=True
         ).first()
         ws_level = (
-            getattr(workspace_membership, "effective_level", None)
-            or getattr(workspace_membership, "level_or_legacy", None)
-            if workspace_membership
-            else None
+            workspace_membership.level_or_legacy if workspace_membership else None
         )
-
+        org_level = membership.level_or_legacy
         try:
-            role = delegation_role(membership.level_or_legacy, ws_level)
+            role = delegation_role(org_level, ws_level)
         except ValueError as exc:
-            raise PermissionDenied(
-                get_error_message("OMEGA_SESSION_VIEWER"),
-                code="omega_viewer_not_admitted",
-            ) from exc
+            raise PermissionDenied(VIEWER_MESSAGE, code=VIEWER_CODE) from exc
 
-        products, rollout_epoch = _rollout_claims_for(organization.pk, workspace.pk)
-        count = validated_data.get("count")
-        auth_time = amr = None
-        if auth_method == SESSION:
-            browser_token_pk = getattr(request, "omega_browser_token_id", None)
-            browser_token = (
-                AuthToken.no_workspace_objects.filter(
-                    pk=str(browser_token_pk),
-                    user=request.user,
-                ).first()
-                if browser_token_pk is not None
-                else None
-            )
-            auth_time = _auth_time_of(browser_token)
-            if auth_time is not None:
-                amr = getattr(browser_token, "interactive_amr", None) or None
-
+        products, rollout_epoch = exchange_claims(
+            organization.pk, current_workspace.pk, route="key_batch"
+        )
+        count = data.get("count")
         try:
-            signer = HostAssertionSigner.from_environment()
             issued = [
-                signer.issue(
+                self.signer.issue(
                     subject=str(request.user.pk),
                     organization_id=str(organization.pk),
-                    workspace_id=str(workspace.pk),
+                    workspace_id=str(current_workspace.pk),
                     organization_name=_scope_display_name(membership.organization),
                     workspace_name=_scope_display_name(current_workspace),
                     role=role,
-                    audience=validated_data["audience"],
-                    purpose=validated_data.get("purpose"),
+                    audience=data["audience"],
+                    purpose=data.get("purpose"),
                     auth_method=auth_method,
                     credential_id=request.omega_credential_id,
                     auth_time=auth_time,
-                    amr=amr,
                     products=products,
                     rollout_epoch=rollout_epoch,
+                    # This grant changes only workspace tool policy; the role stays capped.
                     policy_workspace_admin=(
-                        auth_method == SESSION
-                        and membership.level_or_legacy == 3
-                        and ws_level == 8
+                        auth_method == SESSION and org_level == 3 and ws_level == 8
                     ),
                     emergency_control=emergency_authority(
-                        membership.level_or_legacy, ws_level, auth_method
+                        org_level, ws_level, auth_method
                     ),
                 )
                 for _ in range(count or 1)
             ]
         except DelegationUnavailable:
             return Response(
-                build_error_envelope(
-                    "Omega delegation is unavailable", status_code=503
-                ),
+                build_error_envelope(SIGNER_UNAVAILABLE_MESSAGE, status_code=503),
                 status=503,
             )
-
         payload = dict(issued[0])
         if count is not None:
             payload["accessTokens"] = [item["accessToken"] for item in issued]
