@@ -510,6 +510,10 @@ import type {
   DatasetUpdateCellValueRequestApi,
   DatasetUpdateColumnNameRequestApi,
   DatasetUpdateColumnTypeRequestApi,
+  DatasetViewDeletedResponseApi,
+  DatasetViewListResponseApi,
+  DatasetViewResponseApi,
+  DatasetViewWriteApi,
   DeactivateUserApi,
   DeactivateUserResponseApi,
   DeepAnalysisApiResponseApi,
@@ -1242,6 +1246,7 @@ import type {
   ModelHubPromptTemplatesList200,
   ModelHubPromptTemplatesListParams,
   ModelHubPromptTemplatesVersionsParams,
+  ModelHubR3SavedViewsListParams,
   ModelHubResponseSchemaList200,
   ModelHubResponseSchemaListParams,
   ModelHubScoresForSourceParams,
@@ -22048,7 +22053,9 @@ export const getApiHealthClickhouseListUrl = () => {
   sampling does.
 - routing: per-query-type routing configuration
 
-No authentication required (intended for infrastructure monitoring).
+Unauthenticated readiness checks receive only the readiness status.
+Internal monitoring callers authenticated with ``INTERNAL_API_SECRET``
+receive the full replication and routing diagnostics.
  * @summary Health check endpoint for the ClickHouse analytics backend.
  */
 export const apiHealthClickhouseList = async (
@@ -57872,6 +57879,146 @@ export const modelHubPromptSpanMetricsList = async (
     {
       ...options,
       method: "GET",
+    },
+  );
+};
+
+export type modelHubR3SavedViewsListResponse200 = {
+  data: DatasetViewListResponseApi;
+  status: 200;
+};
+
+export type modelHubR3SavedViewsListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type modelHubR3SavedViewsListResponseSuccess =
+  modelHubR3SavedViewsListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubR3SavedViewsListResponseError =
+  modelHubR3SavedViewsListResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type modelHubR3SavedViewsListResponse =
+  | modelHubR3SavedViewsListResponseSuccess
+  | modelHubR3SavedViewsListResponseError;
+
+export const getModelHubR3SavedViewsListUrl = (
+  params: ModelHubR3SavedViewsListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/model-hub/r3/saved-views/?${stringifiedParams}`
+    : `/model-hub/r3/saved-views/`;
+};
+
+export const modelHubR3SavedViewsList = async (
+  params: ModelHubR3SavedViewsListParams,
+  options?: RequestInit,
+): Promise<modelHubR3SavedViewsListResponse> => {
+  return apiMutator<modelHubR3SavedViewsListResponse>(
+    getModelHubR3SavedViewsListUrl(params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type modelHubR3SavedViewsCreateResponse200 = {
+  data: DatasetViewResponseApi;
+  status: 200;
+};
+
+export type modelHubR3SavedViewsCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type modelHubR3SavedViewsCreateResponseSuccess =
+  modelHubR3SavedViewsCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubR3SavedViewsCreateResponseError =
+  modelHubR3SavedViewsCreateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type modelHubR3SavedViewsCreateResponse =
+  | modelHubR3SavedViewsCreateResponseSuccess
+  | modelHubR3SavedViewsCreateResponseError;
+
+export const getModelHubR3SavedViewsCreateUrl = () => {
+  return `/model-hub/r3/saved-views/`;
+};
+
+export const modelHubR3SavedViewsCreate = async (
+  datasetViewWriteApi: DatasetViewWriteApi,
+  options?: RequestInit,
+): Promise<modelHubR3SavedViewsCreateResponse> => {
+  return apiMutator<modelHubR3SavedViewsCreateResponse>(
+    getModelHubR3SavedViewsCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(datasetViewWriteApi),
+    },
+  );
+};
+
+export type modelHubR3SavedViewsDeleteResponse200 = {
+  data: DatasetViewDeletedResponseApi;
+  status: 200;
+};
+
+export type modelHubR3SavedViewsDeleteResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type modelHubR3SavedViewsDeleteResponseSuccess =
+  modelHubR3SavedViewsDeleteResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubR3SavedViewsDeleteResponseError =
+  modelHubR3SavedViewsDeleteResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type modelHubR3SavedViewsDeleteResponse =
+  | modelHubR3SavedViewsDeleteResponseSuccess
+  | modelHubR3SavedViewsDeleteResponseError;
+
+export const getModelHubR3SavedViewsDeleteUrl = (viewId: string) => {
+  return `/model-hub/r3/saved-views/${viewId}/`;
+};
+
+export const modelHubR3SavedViewsDelete = async (
+  viewId: string,
+  options?: RequestInit,
+): Promise<modelHubR3SavedViewsDeleteResponse> => {
+  return apiMutator<modelHubR3SavedViewsDeleteResponse>(
+    getModelHubR3SavedViewsDeleteUrl(viewId),
+    {
+      ...options,
+      method: "DELETE",
     },
   );
 };

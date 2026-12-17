@@ -17075,7 +17075,7 @@
             "get": {
                 "operationId": "api_health_clickhouse_list",
                 "summary": "Health check endpoint for the ClickHouse analytics backend.",
-                "description": "Returns JSON with:\n- status: healthy | degraded | unhealthy | disabled\n- clickhouse_connected: bool\n- cdc_lag: per-table replication lag in seconds; -1 means unverified\n- cdc_lag_verified: optional per-table boolean. In outbox mode with an empty\n  outbox, every ready mirror reports lag 0 and verified true, even if the\n  mirror is empty. No ClickHouse sample is taken or metadata coverage evaluated.\n  In PeerDB mode or with a non-empty outbox, verification requires complete\n  coverage and an observed sync timestamp on every relevant destination.\n  Incomplete coverage alone does not degrade health; metadata denial during\n  sampling does.\n- routing: per-query-type routing configuration\n\nNo authentication required (intended for infrastructure monitoring).",
+                "description": "Returns JSON with:\n- status: healthy | degraded | unhealthy | disabled\n- clickhouse_connected: bool\n- cdc_lag: per-table replication lag in seconds; -1 means unverified\n- cdc_lag_verified: optional per-table boolean. In outbox mode with an empty\n  outbox, every ready mirror reports lag 0 and verified true, even if the\n  mirror is empty. No ClickHouse sample is taken or metadata coverage evaluated.\n  In PeerDB mode or with a non-empty outbox, verification requires complete\n  coverage and an observed sync timestamp on every relevant destination.\n  Incomplete coverage alone does not degrade health; metadata denial during\n  sampling does.\n- routing: per-query-type routing configuration\n\nUnauthenticated readiness checks receive only the readiness status.\nInternal monitoring callers authenticated with ``INTERNAL_API_SECRET``\nreceive the full replication and routing diagnostics.",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -49207,6 +49207,132 @@
                 "x-runtime-response-validation": true
             },
             "parameters": []
+        },
+        "/model-hub/r3/saved-views/": {
+            "get": {
+                "operationId": "model-hub_r3_saved-views_list",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "surface",
+                        "in": "query",
+                        "required": true,
+                        "type": "string",
+                        "enum": [
+                            "grid"
+                        ]
+                    },
+                    {
+                        "name": "scope",
+                        "in": "query",
+                        "required": true,
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    {
+                        "name": "page_size",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "default": 100,
+                        "maximum": 100,
+                        "minimum": 1
+                    },
+                    {
+                        "name": "after",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "format": "uuid"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/DatasetViewListResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "post": {
+                "operationId": "model-hub_r3_saved-views_create",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/DatasetViewWrite"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/DatasetViewResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/model-hub/r3/saved-views/{view_id}/": {
+            "delete": {
+                "operationId": "model-hub_r3_saved-views_delete",
+                "description": "",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/DatasetViewDeletedResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "view_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
         },
         "/model-hub/response_schema/": {
             "get": {
@@ -187812,6 +187938,193 @@
                 },
                 "result": {
                     "$ref": "#/definitions/PromptMetricsEmptyScreenResult"
+                }
+            }
+        },
+        "DatasetView": {
+            "required": [
+                "id",
+                "surface",
+                "scope",
+                "name",
+                "state",
+                "shared",
+                "mine",
+                "can_delete",
+                "created_by",
+                "created_at"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "surface": {
+                    "title": "Surface",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "scope": {
+                    "title": "Scope",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "state": {
+                    "title": "State",
+                    "type": "object"
+                },
+                "shared": {
+                    "title": "Shared",
+                    "type": "boolean"
+                },
+                "mine": {
+                    "title": "Mine",
+                    "type": "boolean"
+                },
+                "can_delete": {
+                    "title": "Can delete",
+                    "type": "boolean"
+                },
+                "created_by": {
+                    "title": "Created by",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "type": "string",
+                    "format": "date-time"
+                }
+            }
+        },
+        "DatasetViewListResult": {
+            "required": [
+                "results",
+                "next"
+            ],
+            "type": "object",
+            "properties": {
+                "results": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/DatasetView"
+                    }
+                },
+                "next": {
+                    "title": "Next",
+                    "description": "Continuation view ID, or null on the final page.",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                }
+            }
+        },
+        "DatasetViewListResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/DatasetViewListResult"
+                }
+            }
+        },
+        "DatasetViewWrite": {
+            "required": [
+                "surface",
+                "scope"
+            ],
+            "type": "object",
+            "properties": {
+                "surface": {
+                    "title": "Surface",
+                    "type": "string",
+                    "enum": [
+                        "grid"
+                    ]
+                },
+                "scope": {
+                    "title": "Scope",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "restore_id": {
+                    "title": "Restore id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "maxLength": 120,
+                    "minLength": 1
+                },
+                "state": {
+                    "title": "State",
+                    "type": "object"
+                },
+                "shared": {
+                    "title": "Shared",
+                    "type": "boolean",
+                    "default": false
+                }
+            }
+        },
+        "DatasetViewResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/DatasetView"
+                }
+            }
+        },
+        "DatasetViewDeletedResult": {
+            "required": [
+                "id"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                }
+            }
+        },
+        "DatasetViewDeletedResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/DatasetViewDeletedResult"
                 }
             }
         },

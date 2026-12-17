@@ -11446,7 +11446,9 @@ export const ApiDeploymentInfoListResponse = zod.object({
   sampling does.
 - routing: per-query-type routing configuration
 
-No authentication required (intended for infrastructure monitoring).
+Unauthenticated readiness checks receive only the readiness status.
+Internal monitoring callers authenticated with ``INTERNAL_API_SECRET``
+receive the full replication and routing diagnostics.
  * @summary Health check endpoint for the ClickHouse analytics backend.
  */
 
@@ -34690,6 +34692,87 @@ export const ModelHubPromptSpanMetricsListResponse = zod.object({
     metadata: zod.object({
       total_rows: zod.number(),
     }),
+  }),
+});
+
+export const modelHubR3SavedViewsListQueryPageSizeDefault = 100;
+export const modelHubR3SavedViewsListQueryPageSizeMax = 100;
+
+export const ModelHubR3SavedViewsListQueryParams = zod.object({
+  surface: zod.enum(["grid"]),
+  scope: zod.guid(),
+  page_size: zod
+    .number()
+    .min(1)
+    .max(modelHubR3SavedViewsListQueryPageSizeMax)
+    .default(modelHubR3SavedViewsListQueryPageSizeDefault),
+  after: zod.guid().optional(),
+});
+
+export const ModelHubR3SavedViewsListResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    results: zod.array(
+      zod.object({
+        id: zod.guid(),
+        surface: zod.string().min(1),
+        scope: zod.guid(),
+        name: zod.string().min(1),
+        state: zod.looseObject({}),
+        shared: zod.boolean(),
+        mine: zod.boolean(),
+        can_delete: zod.boolean(),
+        created_by: zod.string().min(1),
+        created_at: zod.iso.datetime({ offset: true }),
+      }),
+    ),
+    next: zod
+      .guid()
+      .describe("Continuation view ID, or null on the final page."),
+  }),
+});
+
+export const modelHubR3SavedViewsCreateBodyNameMax = 120;
+
+export const modelHubR3SavedViewsCreateBodySharedDefault = false;
+
+export const ModelHubR3SavedViewsCreateBody = zod.object({
+  surface: zod.enum(["grid"]),
+  scope: zod.guid(),
+  restore_id: zod.guid().optional(),
+  name: zod
+    .string()
+    .min(1)
+    .max(modelHubR3SavedViewsCreateBodyNameMax)
+    .optional(),
+  state: zod.looseObject({}).optional(),
+  shared: zod.boolean().default(modelHubR3SavedViewsCreateBodySharedDefault),
+});
+
+export const ModelHubR3SavedViewsCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    id: zod.guid(),
+    surface: zod.string().min(1),
+    scope: zod.guid(),
+    name: zod.string().min(1),
+    state: zod.looseObject({}),
+    shared: zod.boolean(),
+    mine: zod.boolean(),
+    can_delete: zod.boolean(),
+    created_by: zod.string().min(1),
+    created_at: zod.iso.datetime({ offset: true }),
+  }),
+});
+
+export const ModelHubR3SavedViewsDeleteParams = zod.object({
+  view_id: zod.string(),
+});
+
+export const ModelHubR3SavedViewsDeleteResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    id: zod.guid(),
   }),
 });
 

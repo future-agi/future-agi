@@ -27348,6 +27348,88 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/model-hub/r3/saved-views/": {
+      get: {
+        operationId: "model-hub_r3_saved-views_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          surface: {
+            required: true,
+            schema: {
+              type: "string",
+              enum: ["grid"],
+            },
+          },
+          scope: {
+            required: true,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+          page_size: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 100,
+              default: 100,
+            },
+          },
+          after: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/DatasetViewListResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId: "model-hub_r3_saved-views_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/DatasetViewWrite",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/DatasetViewResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/r3/saved-views/{view_id}/": {
+      delete: {
+        operationId: "model-hub_r3_saved-views_delete",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/DatasetViewDeletedResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/model-hub/response_schema/": {
       get: {
         operationId: "model-hub_response_schema_list",
@@ -93539,6 +93621,81 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    DatasetViewDeletedResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/DatasetViewDeletedResult",
+        },
+      },
+    },
+    DatasetViewListResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/DatasetViewListResult",
+        },
+      },
+    },
+    DatasetViewResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/DatasetView",
+        },
+      },
+    },
+    DatasetViewWrite: {
+      required: ["surface", "scope"],
+      type: "object",
+      properties: {
+        surface: {
+          title: "Surface",
+          type: "string",
+          enum: ["grid"],
+        },
+        scope: {
+          title: "Scope",
+          type: "string",
+          format: "uuid",
+        },
+        restore_id: {
+          title: "Restore id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          maxLength: 120,
+          minLength: 1,
+        },
+        state: {
+          title: "State",
+          type: "object",
+        },
+        shared: {
+          title: "Shared",
+          type: "boolean",
+          default: false,
+        },
+      },
+    },
     DeactivateUser: {
       required: ["user_id"],
       type: "object",
@@ -154761,6 +154918,99 @@ export const OPENAPI_CONTRACT = Object.freeze({
         is_processing_data: {
           title: "Is processing data",
           type: "boolean",
+        },
+      },
+    },
+    DatasetViewDeletedResult: {
+      required: ["id"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+      },
+    },
+    DatasetViewListResult: {
+      required: ["results", "next"],
+      type: "object",
+      properties: {
+        results: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/DatasetView",
+          },
+        },
+        next: {
+          title: "Next",
+          description: "Continuation view ID, or null on the final page.",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+      },
+    },
+    DatasetView: {
+      required: [
+        "id",
+        "surface",
+        "scope",
+        "name",
+        "state",
+        "shared",
+        "mine",
+        "can_delete",
+        "created_by",
+        "created_at",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        surface: {
+          title: "Surface",
+          type: "string",
+          minLength: 1,
+        },
+        scope: {
+          title: "Scope",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        state: {
+          title: "State",
+          type: "object",
+        },
+        shared: {
+          title: "Shared",
+          type: "boolean",
+        },
+        mine: {
+          title: "Mine",
+          type: "boolean",
+        },
+        can_delete: {
+          title: "Can delete",
+          type: "boolean",
+        },
+        created_by: {
+          title: "Created by",
+          type: "string",
+          minLength: 1,
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          format: "date-time",
         },
       },
     },
