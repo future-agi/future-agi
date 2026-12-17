@@ -139,6 +139,7 @@ from agentcc.services.config_push import (
     push_org_config,
     validate_org_config,
 )
+from agentcc.services.connector_virtual_bundles import virtual_servers_enabled
 from agentcc.services.credential_manager import (
     CREDENTIAL_FIELD_SPELLINGS,
     SECRET_CREDENTIAL_FIELDS,
@@ -2945,6 +2946,9 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             payload["gateway_triggers_enabled"] = caps["triggers_enabled"]
         elif profile == "hosted":
             payload["gateway_triggers_enabled"] = False
+        # The same switch the virtual-bundle save checks, so the console offers
+        # a saved, enforced bundle exactly when the save would be accepted.
+        payload["features"] = {"virtual_servers": virtual_servers_enabled()}
         return self._gm.success_response(payload)
 
     @swagger_auto_schema(

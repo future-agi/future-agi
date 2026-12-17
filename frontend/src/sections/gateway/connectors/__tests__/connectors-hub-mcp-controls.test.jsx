@@ -242,6 +242,93 @@ describe("Connectors & MCP unified hub controls on dev", () => {
     expect(screen.getByTestId("save-virtual-mcp-bundle")).toBeDisabled();
   });
 
+  it("takes the Virtual MCP bundle drawer out of preview from the mcp-status features payload, then saves and copies the returned /mcp/v/<slug>", async () => {
+    // GET mcp-status as the backend answers it with virtual servers on
+    // (the payload test_virtual_bundles_api.py asserts, servers sorted by id).
+    gwStatus.current = {
+      enabled: true,
+      sessions: 0,
+      tools: 0,
+      resources: 0,
+      prompts: 0,
+      servers: [
+        { id: "github", status: "configured" },
+        { id: "linear", status: "configured" },
+        { id: "slack", status: "configured" },
+      ],
+      deployment_profile: "self-hosted",
+      gateway_mcp_enabled: true,
+      gateway_tools_enabled: true,
+      gateway_triggers_enabled: false,
+      features: { virtual_servers: true },
+    };
+    gwConfig.current = { mcp: { enabled: true } };
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    api.post.mockImplementation(async (url, body) => ({
+      data: {
+        status: true,
+        result:
+          url === "/agentcc/connectors/virtual-bundles/"
+            ? {
+                slug: "ops-bundle-srv",
+                virtual_server_id: "vs_01M4ZEB9E0J3AADR85Z4T4428B",
+                endpoint_path: "/mcp/v/ops-bundle-srv",
+                members: body.connectors,
+                mode: body.mode,
+                require_approval_for_write: body.require_approval_for_write,
+                version: 2,
+                gateway_synced: true,
+              }
+            : { version: 2, gateway_synced: true },
+      },
+    }));
+
+    renderHub("/dashboard/gateway/connectors");
+
+    fireEvent.click(await screen.findByTestId("open-tool-router-btn"));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(
+      await within(dialog).findByRole("tab", { name: /Virtual MCP/i }),
+    );
+
+    await waitFor(() =>
+      expect(screen.getByTestId("save-virtual-mcp-bundle")).toBeEnabled(),
+    );
+    expect(screen.queryByTestId("virtual-mcp-preview-banner")).toBeNull();
+    expect(
+      screen.getByLabelText(
+        "Require human approval for write and destructive tools",
+      ),
+    ).toBeChecked();
+    expect(screen.getByTestId("copy-virtual-mcp-config")).toBeDisabled();
+
+    fireEvent.change(screen.getByLabelText("Virtual MCP bundle name"), {
+      target: { value: "Ops Bundle" },
+    });
+    fireEvent.click(screen.getByTestId("save-virtual-mcp-bundle"));
+
+    await waitFor(() =>
+      expect(api.post).toHaveBeenCalledWith(
+        "/agentcc/connectors/virtual-bundles/",
+        expect.objectContaining({
+          slug: "ops-bundle",
+          require_approval_for_write: true,
+        }),
+      ),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("copy-virtual-mcp-config")).toBeEnabled(),
+    );
+    fireEvent.click(screen.getByTestId("copy-virtual-mcp-config"));
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+    expect(writeText.mock.calls[0][0]).toContain("/mcp/v/ops-bundle-srv");
+    expect(writeText.mock.calls[0][0]).not.toMatch(/\/mcp"/);
+  });
+
   it("renders ConnectedAccountTestResult reply as a non-pre element with inherit font", () => {
     render(
       <ThemeProvider theme={testTheme}>

@@ -271,6 +271,15 @@ class GatewayProvidersResponseSerializer(serializers.Serializer):
     result = GatewayProvidersResultSerializer()
 
 
+class GatewayMCPFeaturesSerializer(serializers.Serializer):
+    virtual_servers = serializers.BooleanField(
+        help_text=(
+            "Whether this deployment saves and serves Virtual MCP servers "
+            "(the switch the virtual-bundle save checks)."
+        )
+    )
+
+
 class GatewayMCPStatusResultSerializer(serializers.Serializer):
     enabled = serializers.BooleanField(
         help_text="The organization MCP configuration flag, not connection health."
@@ -293,6 +302,7 @@ class GatewayMCPStatusResultSerializer(serializers.Serializer):
     gateway_mcp_enabled = serializers.BooleanField(required=False)
     gateway_tools_enabled = serializers.BooleanField(required=False)
     gateway_triggers_enabled = serializers.BooleanField(required=False)
+    features = GatewayMCPFeaturesSerializer(required=False)
 
 
 class GatewayMCPStatusResponseSerializer(serializers.Serializer):
