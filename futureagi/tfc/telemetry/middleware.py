@@ -51,6 +51,10 @@ DEFAULT_MAX_BODY_SIZE = 8192
 DEFAULT_MAX_ITEMS = 50
 # Paths whose bodies are never recorded. A "*" stands for one path segment,
 # such as an id.
+# Paths whose query is never recorded: an OAuth callback's query carries the
+# IdP authorization code and a one-time state.
+QUERY_UNRECORDED_PATH_PREFIXES = ("/accounts/step-up/sso/callback/",)
+
 SENSITIVE_BODY_PATH_PREFIXES = (
     "/telemetry/",
     "/saml2_auth/",
@@ -460,7 +464,9 @@ class OTelContextMiddleware:
             span.set_attribute("url.full", url)
 
             # Query parameters (masked)
-            if request.GET:
+            if request.GET and not request.path_info.startswith(
+                QUERY_UNRECORDED_PATH_PREFIXES
+            ):
                 params = _mask_sensitive(dict(request.GET.items()))
                 span.set_attribute(
                     "http.query_params", _safe_json(_share_redacted(params))
