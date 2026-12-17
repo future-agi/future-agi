@@ -54,6 +54,8 @@ def test_omega_session_exchange_browser_token_and_api_key_and_invalid_refusal():
         auth_type=AuthTokenType.ACCESS.value,
         is_active=True,
         last_used_at=timezone.now(),
+        # A fresh interactive sign-in: the exchange refuses a session without one.
+        interactive_auth_at=timezone.now(),
     )
     _sk = (
         settings.SECRET_KEY.encode()
@@ -76,6 +78,7 @@ def test_omega_session_exchange_browser_token_and_api_key_and_invalid_refusal():
         api_key="fi_test_pub_key_exchange",
         secret_key="fi_test_sec_key_exchange_value",
         name="Test Exchange Key",
+        type="user",
     )
 
     signer = _ephemeral_signer()
@@ -86,7 +89,7 @@ def test_omega_session_exchange_browser_token_and_api_key_and_invalid_refusal():
     with (
         patch.object(HostAssertionSigner, "from_environment", return_value=signer),
         patch(
-            "accounts.views.omega_session._rollout_claims_for",
+            "accounts.views.omega_session.exchange_claims",
             return_value=(None, None),
         ),
     ):
@@ -168,6 +171,7 @@ def test_omega_session_exchange_browser_token_and_api_key_and_invalid_refusal():
             api_key="fi_test_pub_key_expired",
             secret_key="fi_test_sec_key_expired_value",
             name="Expired Key",
+            type="user",
             enabled=True,
             expires_at=timezone.now() - timedelta(minutes=5),
         )
