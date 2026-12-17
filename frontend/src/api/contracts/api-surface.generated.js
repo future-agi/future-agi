@@ -190,7 +190,9 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/agentcc/gateways/{id}/get-batch/": ["get"],
       "/agentcc/gateways/{id}/health_check/": ["post"],
       "/agentcc/gateways/{id}/mcp-prompts/": ["get"],
+      "/agentcc/gateways/{id}/mcp-prompts/get/": ["post"],
       "/agentcc/gateways/{id}/mcp-resources/": ["get"],
+      "/agentcc/gateways/{id}/mcp-resources/read/": ["post"],
       "/agentcc/gateways/{id}/mcp-status/": ["get"],
       "/agentcc/gateways/{id}/mcp-tools/": ["get"],
       "/agentcc/gateways/{id}/providers/": ["get"],
@@ -1160,7 +1162,9 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/simulate/agent-definitions/{agent_id}/tracing-pr/": ["post"],
       "/simulate/agent-definitions/{agent_id}/versions/": ["get"],
       "/simulate/agent-definitions/{agent_id}/versions/change/": ["post"],
+      "/simulate/agent-definitions/{agent_id}/versions/changelog/": ["get"],
       "/simulate/agent-definitions/{agent_id}/versions/create/": ["post"],
+      "/simulate/agent-definitions/{agent_id}/versions/diff/": ["get"],
       "/simulate/agent-definitions/{agent_id}/versions/{version_id}/": ["get"],
       "/simulate/agent-definitions/{agent_id}/versions/{version_id}/activate/":
         ["post"],
@@ -1184,6 +1188,8 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/simulate/agent-definitions/{agent_id}/versions/{version_id}/delete/": [
         "delete",
       ],
+      "/simulate/agent-definitions/{agent_id}/versions/{version_id}/diff/{target_version_id}/":
+        ["get"],
       "/simulate/agent-definitions/{agent_id}/versions/{version_id}/discard/": [
         "post",
       ],
@@ -2414,7 +2420,9 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/agentcc/gateways/{id}/get-batch/": ["get"],
   "/agentcc/gateways/{id}/health_check/": ["post"],
   "/agentcc/gateways/{id}/mcp-prompts/": ["get"],
+  "/agentcc/gateways/{id}/mcp-prompts/get/": ["post"],
   "/agentcc/gateways/{id}/mcp-resources/": ["get"],
+  "/agentcc/gateways/{id}/mcp-resources/read/": ["post"],
   "/agentcc/gateways/{id}/mcp-status/": ["get"],
   "/agentcc/gateways/{id}/mcp-tools/": ["get"],
   "/agentcc/gateways/{id}/providers/": ["get"],
@@ -3311,7 +3319,9 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/simulate/agent-definitions/{agent_id}/tracing-pr/": ["post"],
   "/simulate/agent-definitions/{agent_id}/versions/": ["get"],
   "/simulate/agent-definitions/{agent_id}/versions/change/": ["post"],
+  "/simulate/agent-definitions/{agent_id}/versions/changelog/": ["get"],
   "/simulate/agent-definitions/{agent_id}/versions/create/": ["post"],
+  "/simulate/agent-definitions/{agent_id}/versions/diff/": ["get"],
   "/simulate/agent-definitions/{agent_id}/versions/{version_id}/": ["get"],
   "/simulate/agent-definitions/{agent_id}/versions/{version_id}/activate/": [
     "post",
@@ -3338,6 +3348,8 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/simulate/agent-definitions/{agent_id}/versions/{version_id}/delete/": [
     "delete",
   ],
+  "/simulate/agent-definitions/{agent_id}/versions/{version_id}/diff/{target_version_id}/":
+    ["get"],
   "/simulate/agent-definitions/{agent_id}/versions/{version_id}/discard/": [
     "post",
   ],

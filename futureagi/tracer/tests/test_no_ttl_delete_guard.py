@@ -176,9 +176,11 @@ MUTATION_ALLOWLIST = {
         "GRANDFATHERED: derived-metric compaction range cleanup",
     ),
     "futureagi/agentic_eval/core/embeddings/embedding_manager.py": (
-        {_ALTER_DELETE: 1},
-        "GRANDFATHERED: knowledge-base chunk delete (customer data); to move to "
-        "the existing soft_delete_vectors path",
+        {_ALTER_DELETE: 2},
+        "GRANDFATHERED: knowledge-base chunk deletes (customer data): per-file "
+        "delete_chunks, and delete_kb_chunks when a whole KB is deleted, scoped "
+        "by eval_id and organization_id (reviewed in #12384); to move to the "
+        "existing soft_delete_vectors path",
     ),
     # Not ClickHouse: PostgreSQL DELETE FROM.
     "futureagi/tracer/services/instant_eval_answers.py": (
