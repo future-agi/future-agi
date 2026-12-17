@@ -555,13 +555,8 @@ export function headline(fix) {
   return endingText(fix);
 }
 
-// The two rows of the result table: the proposed version's pass rate against the
-// live version's, on the tests it never saw and on the tests it practised on.
-// `meaning` says what the row shows; `tone` is "warning" when it argues against
-// trusting the change on new cases.
-const NEVER_SAW = "Tests it never saw";
-const PRACTISED_ON = "Tests it practised on";
-
+// The strip's two bar panels: the proposed version's pass rate against the live
+// version's, on the tests it never saw and on the tests it practised on.
 const rateRow = (id, label, rate) => ({
   id,
   label,
@@ -570,56 +565,44 @@ const rateRow = (id, label, rate) => ({
   delta: pts(rate),
 });
 
-const neverSawMeaning = (delta) =>
-  delta > 0
-    ? "The fix works beyond what it practised on"
-    : delta < 0
-      ? "Worse on tests it never saw"
-      : "No change on tests it never saw";
-
-// Practised minus never saw, on the proposed version: which side did better, in words.
-function gapMeaning(gap) {
-  if (gap > 0)
-    return {
-      meaning: `Practised tests did ${gap} pts better: may not work on new cases`,
-      tone: "warning",
-    };
-  if (gap < 0)
-    return {
-      meaning: `Works on new cases: unseen tests did ${-gap} pts better`,
-    };
-  return { meaning: "Works on new cases: both did the same" };
-}
-
 export function resultRows(fix) {
   const winner = winnerOf(fix);
   if (!winner) return [];
   const { target_pass_rate: target, held_back_pass_rate: held } =
     winner.verdict;
-  const verify = isVerifyChange(fix);
   const rows = [];
-  if (held) {
-    const row = rateRow("held", NEVER_SAW, held);
+  if (held)
     rows.push({
-      ...row,
+      ...rateRow("held", "Tests it never saw", held),
       count: heldBackCountOf(fix) || null,
-      meaning: neverSawMeaning(row.delta),
-      tone: row.delta < 0 ? "warning" : null,
     });
-  }
-  if (!target) return rows;
-  const row = rateRow("target", PRACTISED_ON, target);
-  if (held && !verify) {
-    rows.push({ ...row, ...gapMeaning(row.proposed - pct(held[1])) });
-  } else {
-    rows.push({
-      ...row,
-      meaning: verify
-        ? "The live version's failing tests"
-        : "The failing tests the fix was tuned on",
-    });
-  }
+  if (target) rows.push(rateRow("target", "Tests it practised on", target));
   return rows;
+}
+
+// Practised minus never saw, on the proposed version: "Works on new cases?"
+// answered Yes unless the practised tests did better, with the gap in words.
+// A version check, or nothing held back, has no answer.
+export function worksOnNewCases(fix) {
+  const winner = winnerOf(fix);
+  if (!winner || isVerifyChange(fix)) return null;
+  const { target_pass_rate: target, held_back_pass_rate: held } =
+    winner.verdict;
+  if (!target || !held) return null;
+  const gap = pct(target[1]) - pct(held[1]);
+  if (gap > 0)
+    return {
+      value: "No",
+      ok: false,
+      note: `Practised tests did ${gap} pts better: it may not work on new cases.`,
+    };
+  return {
+    value: "Yes",
+    ok: true,
+    note: gap
+      ? `Unseen tests did ${-gap} pts better than practised ones.`
+      : "Unseen and practised tests did the same.",
+  };
 }
 
 // A check that ran but could not measure reads skipped: “Couldn't measure”. After a

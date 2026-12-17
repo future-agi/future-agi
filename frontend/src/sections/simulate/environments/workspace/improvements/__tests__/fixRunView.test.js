@@ -37,6 +37,7 @@ import {
   stageOf,
   stepRows,
   resultRows,
+  worksOnNewCases,
   resultSentence,
   checksSummary,
   winnerOf,
@@ -396,7 +397,6 @@ describe("verdict", () => {
       live: 17,
       proposed: 83,
       delta: 66,
-      meaning: "The fix works beyond what it practised on",
     });
     expect(rows[1]).toMatchObject({
       label: "Tests it practised on",
@@ -406,37 +406,40 @@ describe("verdict", () => {
     });
   });
 
-  it("says plainly which side did better, warning when practised tests did", () => {
+  it("answers works on new cases: yes unless the practised tests did better", () => {
     const withRates = (target, held) => {
       const fix = structuredClone(byId("fix-ready-archive"));
       const winner = fix.candidates.find((c) => c.outcome === "winner");
       winner.verdict.target_pass_rate = target;
       winner.verdict.held_back_pass_rate = held;
-      return resultRows(fix);
+      return worksOnNewCases(fix);
     };
-    expect(withRates([0.3, 0.71], [0.2, 0.8])[1]).toMatchObject({
-      meaning: "Works on new cases: unseen tests did 9 pts better",
+    expect(withRates([0.3, 0.71], [0.2, 0.8])).toEqual({
+      value: "Yes",
+      ok: true,
+      note: "Unseen tests did 9 pts better than practised ones.",
     });
-    expect(withRates([0.3, 0.71], [0.2, 0.8])[1].tone).toBeUndefined();
-    expect(withRates([0.3, 0.9], [0.2, 0.8])[1]).toMatchObject({
-      meaning: "Practised tests did 10 pts better: may not work on new cases",
-      tone: "warning",
+    expect(withRates([0.3, 0.8], [0.2, 0.8])).toMatchObject({
+      value: "Yes",
+      note: "Unseen and practised tests did the same.",
     });
-    expect(withRates([0.3, 0.8], [0.2, 0.8])[1]).toMatchObject({
-      meaning: "Works on new cases: both did the same",
+    expect(withRates([0.3, 0.9], [0.2, 0.8])).toEqual({
+      value: "No",
+      ok: false,
+      note: "Practised tests did 10 pts better: it may not work on new cases.",
     });
-    // A drop on the tests it never saw says so, in the warning colour.
-    expect(withRates([0.3, 0.8], [0.6, 0.4])[0]).toMatchObject({
-      delta: -20,
-      meaning: "Worse on tests it never saw",
-      tone: "warning",
-    });
+    // A drop on the tests it never saw reads as a negative change.
+    const fix = structuredClone(byId("fix-ready-archive"));
+    fix.candidates.find(
+      (c) => c.outcome === "winner",
+    ).verdict.held_back_pass_rate = [0.6, 0.4];
+    expect(resultRows(fix)[0].delta).toBe(-20);
   });
 
   it("shows only the practised-on row when nothing was held back", () => {
     const rows = resultRows(byId("fix-ready-no-held"));
     expect(rows.map((r) => r.id)).toEqual(["target"]);
-    expect(rows[0].meaning).toBe("The failing tests the fix was tuned on");
+    expect(worksOnNewCases(byId("fix-ready-no-held"))).toBeNull();
   });
 
   it("says the result in one plain line: better or worse, and what must-pass did", () => {
@@ -1395,7 +1398,7 @@ describe("verify-change candidate grouping and verdict cards", () => {
     expect(byGroup.finalist[0].result).toBe("Passed, not picked");
   });
 
-  it("words both rows for a version check, with no works-on-new-cases line", () => {
+  it("shows both rows for a version check, with no works-on-new-cases answer", () => {
     const base = structuredClone(byId("fix-ready-archive"));
     const fix = {
       ...base,
@@ -1406,8 +1409,7 @@ describe("verify-change candidate grouping and verdict cards", () => {
     };
     const rows = resultRows(fix);
     expect(rows.map((r) => r.id)).toEqual(["held", "target"]);
-    expect(rows[1].meaning).toBe("The live version's failing tests");
-    expect(rows.some((r) => /new cases/.test(r.meaning))).toBe(false);
+    expect(worksOnNewCases(fix)).toBeNull();
   });
 
   it("returns 0 from heldBackCountOf when request.held_back_scenario_keys is explicitly empty", () => {

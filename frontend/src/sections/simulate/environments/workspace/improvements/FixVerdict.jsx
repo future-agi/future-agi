@@ -18,30 +18,105 @@ import {
   resultSentence,
   verifiedHeldBackLabel,
   winnerOf,
+  worksOnNewCases,
 } from "./fixRunView";
 import { heldBackTally } from "./scenarioOutcomes";
 
 const num = { fontVariantNumeric: "tabular-nums" };
 
-// The result table: the live version against the proposed one, a row per set
-// of tests, then what each row means in words.
-const COLUMNS = [
-  { id: "set", label: "Pass rate" },
-  { id: "live", label: "Live version", right: true },
-  { id: "proposed", label: "Proposed version", right: true },
-  { id: "change", label: "Change", right: true },
-  { id: "meaning", label: "What it means" },
-];
-const GRID = "minmax(0, 2.2fr) repeat(3, minmax(0, 1fr)) minmax(0, 2.6fr)";
+// The live version's bar is grey, the proposed version's is the brand colour.
+const BAR = { live: "border.strong", proposed: "primary.main" };
 
-const cell = (right) => ({
-  px: 2,
-  py: 1,
-  minWidth: 0,
-  textAlign: right ? "right" : "left",
-  borderTop: "1px solid",
-  borderColor: "border.subtle",
-});
+function Swatch({ color }) {
+  return (
+    <Box
+      aria-hidden
+      sx={{ width: 10, height: 10, borderRadius: "2px", bgcolor: color }}
+    />
+  );
+}
+Swatch.propTypes = { color: PropTypes.string.isRequired };
+
+function Legend() {
+  return (
+    <Stack
+      direction="row"
+      spacing={2}
+      data-testid="verdict-legend"
+      sx={{ ml: "auto", flexShrink: 0, display: { xs: "none", sm: "flex" } }}
+    >
+      {[
+        ["Live version", BAR.live],
+        ["Proposed version", BAR.proposed],
+      ].map(([label, color]) => (
+        <Stack key={label} direction="row" spacing={0.75} alignItems="center">
+          <Swatch color={color} />
+          <Typography
+            variant="label_sm"
+            sx={{ fontWeight: 400, color: "text.subtitle" }}
+          >
+            {label}
+          </Typography>
+        </Stack>
+      ))}
+    </Stack>
+  );
+}
+
+function Bar({ value, version }) {
+  const proposed = version === "proposed";
+  return (
+    <Stack
+      direction="row"
+      alignItems="center"
+      spacing={1}
+      data-testid={`bar-${version}`}
+    >
+      <Box
+        role="meter"
+        aria-label={proposed ? "Proposed version" : "Live version"}
+        aria-valuenow={value}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        sx={{
+          flex: 1,
+          height: 8,
+          borderRadius: 999,
+          bgcolor: "background.muted",
+          overflow: "hidden",
+        }}
+      >
+        <Box
+          sx={{
+            // A 0% bar keeps a sliver, so the row still reads as a bar.
+            width: `${Math.max(value, 1)}%`,
+            height: "100%",
+            borderRadius: 999,
+            bgcolor: BAR[version],
+          }}
+        />
+      </Box>
+      <Typography
+        variant="body_sm"
+        sx={{
+          width: 36,
+          flexShrink: 0,
+          textAlign: "right",
+          ...num,
+          ...(proposed
+            ? { fontWeight: 600, color: "text.primary" }
+            : { color: "text.secondary" }),
+        }}
+      >
+        {`${value}%`}
+      </Typography>
+    </Stack>
+  );
+}
+Bar.propTypes = {
+  value: PropTypes.number.isRequired,
+  version: PropTypes.oneOf(["live", "proposed"]).isRequired,
+};
 
 const changeColor = (delta) =>
   delta > 0
@@ -53,125 +128,66 @@ const changeColor = (delta) =>
 const changeText = (delta) =>
   delta ? `${delta > 0 ? "↑" : "↓"} ${Math.abs(delta)} pts` : "No change";
 
-function ResultTable({ rows }) {
+// One set of tests: its pass rate on the live version above the proposed one's.
+function RatePanel({ row }) {
   return (
-    <Box
-      role="table"
-      aria-label="Pass rate, live version against proposed version"
-      data-testid="verdict-table"
-      sx={{ display: "grid", gridTemplateColumns: GRID, ...num }}
+    <Stack
+      spacing={1}
+      data-testid={`verdict-row-${row.id}`}
+      sx={{ minWidth: 0 }}
     >
-      <Box role="row" sx={{ display: "contents" }}>
-        {COLUMNS.map((c) => (
-          <Typography
-            key={c.id}
-            role="columnheader"
-            variant="label_sm"
-            noWrap
-            sx={{
-              ...cell(c.right),
-              py: 0.75,
-              fontWeight: 400,
-              color: "text.subtitle",
-              bgcolor: "background.subtle",
-            }}
-          >
-            {c.label}
-          </Typography>
-        ))}
-      </Box>
-      {rows.map((row) => (
+      <Typography variant="label_md" sx={{ color: "text.primary", ...num }}>
+        {`Pass rate on ${row.label.toLowerCase()} `}
         <Box
-          key={row.id}
-          role="row"
-          data-testid={`verdict-row-${row.id}`}
-          sx={{ display: "contents" }}
+          component="span"
+          data-testid={`verdict-change-${row.id}`}
+          sx={{ color: changeColor(row.delta) }}
         >
-          <Typography role="rowheader" variant="label_md" noWrap sx={cell()}>
-            {row.label}
-            {row.count != null && (
-              <Box
-                component="span"
-                sx={{ fontWeight: 400, color: "text.subtitle" }}
-              >
-                {` · ${row.count}`}
-              </Box>
-            )}
-          </Typography>
-          <Typography
-            role="cell"
-            variant="body_sm"
-            sx={{ ...cell(true), color: "text.secondary" }}
-          >
-            {`${row.live}%`}
-          </Typography>
-          <Typography
-            role="cell"
-            variant="body_sm"
-            sx={{ ...cell(true), fontWeight: 600 }}
-          >
-            {`${row.proposed}%`}
-          </Typography>
-          <Typography
-            role="cell"
-            variant="label_md"
-            data-testid={`verdict-change-${row.id}`}
-            sx={{ ...cell(true), color: changeColor(row.delta) }}
-          >
-            {changeText(row.delta)}
-          </Typography>
-          {/* A meaning too long for its cell reads in full on hover. */}
-          <Tooltip arrow describeChild title={row.meaning} enterDelay={400}>
-            <Typography
-              role="cell"
-              variant="body_sm"
-              noWrap
-              data-testid={`verdict-meaning-${row.id}`}
-              sx={{
-                ...cell(),
-                color:
-                  row.tone === "warning"
-                    ? "status.warning.fg"
-                    : "text.secondary",
-              }}
-            >
-              {row.meaning}
-            </Typography>
-          </Tooltip>
+          {changeText(row.delta)}
         </Box>
-      ))}
-    </Box>
+      </Typography>
+      <Bar value={row.live} version="live" />
+      <Bar value={row.proposed} version="proposed" />
+    </Stack>
   );
 }
-ResultTable.propTypes = { rows: PropTypes.array.isRequired };
+RatePanel.propTypes = { row: PropTypes.object.isRequired };
 
-// One label-and-value pair on the footer line; its note reads on hover.
-function FooterItem({ id, label, value, note }) {
-  const item = (
-    <Typography
-      noWrap
-      variant="body_sm"
-      data-testid={`verdict-footer-${id}`}
-      sx={{ color: "text.secondary", flexShrink: 0, ...num }}
-    >
-      {`${label} `}
-      <Box component="span" sx={{ fontWeight: 500, color: "text.primary" }}>
+// A label above its value, as the facts block shows them; detail reads on hover.
+function Fact({ id, label, value, note, color = "text.primary" }) {
+  const fact = (
+    <Box data-testid={`verdict-fact-${id}`} sx={{ minWidth: 0 }}>
+      <Typography
+        variant="label_sm"
+        component="div"
+        noWrap
+        sx={{ fontWeight: 400, color: "text.subtitle" }}
+      >
+        {label}
+      </Typography>
+      <Typography
+        variant="label_md"
+        component="div"
+        noWrap
+        sx={{ color, ...num }}
+      >
         {value}
-      </Box>
-    </Typography>
+      </Typography>
+    </Box>
   );
-  if (!note) return item;
+  if (!note) return fact;
   return (
     <Tooltip arrow describeChild title={note} enterDelay={400}>
-      {item}
+      {fact}
     </Tooltip>
   );
 }
-FooterItem.propTypes = {
+Fact.propTypes = {
   id: PropTypes.string.isRequired,
   label: PropTypes.string.isRequired,
   value: PropTypes.string.isRequired,
   note: PropTypes.string,
+  color: PropTypes.string,
 };
 
 // What a reviewer must know before trusting the winner, in the server's words:
@@ -318,30 +334,20 @@ function Notes({ caveats }) {
 }
 Notes.propTypes = { caveats: PropTypes.arrayOf(PropTypes.string).isRequired };
 
-function Checks({ tiers, caveats, ceilings }) {
+function Checks({ tiers, caveats }) {
   const [all, setAll] = useState(false);
   const failed = tiers.filter((t) => t.status === "failed");
   return (
     <Box
       data-testid="verdict-checks"
-      sx={{ borderTop: "1px solid", borderColor: "divider" }}
+      sx={{ borderTop: "1px solid", borderColor: "border.subtle" }}
     >
       <Stack
         direction="row"
         alignItems="center"
-        columnGap={3}
-        sx={{ px: 2, py: 1.25, minWidth: 0 }}
+        columnGap={1.5}
+        sx={{ px: 2, py: 1, minWidth: 0 }}
       >
-        {ceilings.map((c) => (
-          <FooterItem
-            key={c.id}
-            id={c.id}
-            label={c.label}
-            value={c.value}
-            note={c.note}
-          />
-        ))}
-        <FooterItem id="checks" label="Checks" value={checksSummary(tiers)} />
         <Typography
           noWrap
           sx={{
@@ -405,7 +411,6 @@ function Checks({ tiers, caveats, ceilings }) {
 Checks.propTypes = {
   tiers: PropTypes.array.isRequired,
   caveats: PropTypes.arrayOf(PropTypes.string).isRequired,
-  ceilings: PropTypes.array.isRequired,
 };
 
 // Platform evals the winner scores worse on than the base version. They are
@@ -492,30 +497,56 @@ HeldBackTally.propTypes = {
   winner: PropTypes.object.isRequired,
 };
 
-// The design's verdict block: the Verified chip and the result in one line, the
-// live version against the proposed one in a small table, then cost, latency,
-// checks and notes on one footer line.
+// The facts beside the bars: works on new cases, latency, cost per run and the
+// checks count, each a label above its value.
+function factsOf(fix, tiers) {
+  const newCases = worksOnNewCases(fix);
+  const ceilings = Object.fromEntries(ceilingCards(fix).map((c) => [c.id, c]));
+  return [
+    newCases && {
+      id: "new-cases",
+      label: "Works on new cases?",
+      value: newCases.value,
+      note: newCases.note,
+      color: newCases.ok ? "status.success.fg" : "status.warning.fg",
+    },
+    ceilings.latency,
+    ceilings.cost,
+    tiers.length > 0 && {
+      id: "checks",
+      label: "Checks",
+      value: checksSummary(tiers),
+    },
+  ].filter(Boolean);
+}
+
+// The design's verdict block: the Verified chip, the result in one line and the
+// legend; the live and proposed versions' pass rates as bars beside the facts;
+// then notes and every check behind Show all.
 export default function FixVerdict({ fix }) {
   const winner = winnerOf(fix);
   const text = headline(fix);
   if (!winner || !text) return null;
   const rows = resultRows(fix);
-  const ceilings = ceilingCards(fix);
+  const tiers = winner.verdict.tiers || [];
+  const facts = factsOf(fix, tiers);
   // The line says the result plainly; the server's own sentence reads on hover.
   const sentence = resultSentence(fix);
   // Too few held back to call it verified, whatever the verdict says.
   const limited = !!fix.limited_validation;
   const provenOnTargets = provenOnTargetsOnly(fix);
   const verifiedLabel = verifiedHeldBackLabel(fix);
+  const heldCount = rows.find((r) => r.id === "held")?.count;
   const title = (
     <Typography
       variant="label_md"
       data-testid="verdict-sentence"
-      sx={{ color: "text.primary" }}
+      sx={{ color: "text.primary", minWidth: 0 }}
     >
       {sentence || text}
     </Typography>
   );
+  const panels = rows.length + (facts.length ? 1 : 0);
   return (
     <Box
       sx={{
@@ -540,7 +571,7 @@ export default function FixVerdict({ fix }) {
           <Tooltip
             arrow
             describeChild
-            title="The proposed version was run again on the tests it never saw and the must-pass tests after it was picked."
+            title={`The proposed version was run again on the ${heldCount ? `${heldCount} ` : ""}tests it never saw and the must-pass tests after it was picked.`}
             enterDelay={400}
           >
             <span>
@@ -560,6 +591,7 @@ export default function FixVerdict({ fix }) {
         ) : (
           title
         )}
+        {rows.length > 0 && <Legend />}
       </Stack>
       {limited && <HeldBackTally fix={fix} winner={winner} />}
       {provenOnTargets && (
@@ -570,18 +602,60 @@ export default function FixVerdict({ fix }) {
           Proven on the targets only
         </Typography>
       )}
-      {rows.length > 0 && <ResultTable rows={rows} />}
-      {/* Cost, latency, checks and notes share one line; detail opens with Show all. */}
-      {winner.verdict.tiers?.length > 0 ? (
+      {panels > 0 && (
+        <Box
+          data-testid="verdict-panels"
+          sx={{
+            display: "grid",
+            gridTemplateColumns: {
+              xs: "minmax(0, 1fr)",
+              md: [
+                ...rows.map(() => "minmax(0, 1fr)"),
+                ...(facts.length ? ["minmax(0, 1.3fr)"] : []),
+              ].join(" "),
+            },
+            borderTop: "1px solid",
+            borderColor: "border.subtle",
+            "& > *": { px: 2, py: 1.75, borderColor: "border.subtle" },
+            "& > *:not(:last-child)": {
+              borderRightWidth: { md: 1 },
+              borderBottomWidth: { xs: 1, md: 0 },
+              borderStyle: "solid",
+              borderTopWidth: 0,
+              borderLeftWidth: 0,
+            },
+          }}
+        >
+          {rows.map((row) => (
+            <RatePanel key={row.id} row={row} />
+          ))}
+          {facts.length > 0 && (
+            <Box
+              data-testid="verdict-facts"
+              sx={{
+                display: "grid",
+                gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
+                gap: "10px 16px",
+                alignContent: "start",
+              }}
+            >
+              {facts.map((f) => (
+                <Fact key={f.id} {...f} />
+              ))}
+            </Box>
+          )}
+        </Box>
+      )}
+      {/* Notes and every check open with Show all. */}
+      {tiers.length > 0 ? (
         <Checks
           tiers={describeChecks(
-            winner.verdict.tiers,
+            tiers,
             fix.request,
             winner.verdict,
             winner.wording,
           )}
           caveats={winner.wording?.caveats || []}
-          ceilings={ceilings}
         />
       ) : (
         <Caveats caveats={winner.wording?.caveats || []} />
