@@ -13,6 +13,8 @@ from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 from django.db.models import F, Q, QuerySet
 from django.utils import timezone
+from django_redis.exceptions import ConnectionInterrupted
+from redis.exceptions import RedisError
 
 from accounts.models.user import OrgApiKey
 from accounts.models.workspace import Workspace, WorkspaceMembership
@@ -20,6 +22,14 @@ from mcp_server.models.connection import MCPConnection
 from mcp_server.models.tool_config import MCPToolGroupConfig
 
 logger = structlog.get_logger(__name__)
+
+_CACHE_ERRORS = (
+    ConnectionInterrupted,
+    RedisError,
+    ConnectionError,
+    TimeoutError,
+    OSError,
+)
 
 # Cache key prefixes for connection disable generations, deactivation cutoffs,
 # and legacy code bindings.
@@ -64,7 +74,7 @@ def sync_connection_revocation_cache(
                 disabled_at.timestamp(),
                 timeout=None,
             )
-    except Exception as exc:
+    except _CACHE_ERRORS as exc:
         logger.warning(
             "mcp_oauth_connection_cache_sync_failed",
             connection_id=str(connection_id),
@@ -92,7 +102,7 @@ def record_principal_revocation_cutoff(
         if isinstance(existing, (int, float)):
             cutoff_ts = max(float(existing), cutoff_ts)
         cache.set(key, cutoff_ts, timeout=PRINCIPAL_CUTOFF_TTL)
-    except Exception as exc:
+    except _CACHE_ERRORS as exc:
         logger.warning(
             "mcp_oauth_revocation_cutoff_cache_error",
             user_id=str(user_id),
@@ -140,7 +150,7 @@ def principal_revoked_since(
     for key in keys:
         try:
             raw = cache.get(key)
-        except Exception as exc:
+        except _CACHE_ERRORS as exc:
             if fail_open_on_cache_error:
                 logger.warning(
                     "mcp_oauth_revocation_cutoff_read_failed",
@@ -175,8 +185,12 @@ def _db_connection_generation(connection_id: Any) -> str | None:
     gen_str = str(db_gen)
     try:
         cache.set(connection_generation_key(connection_id), gen_str, timeout=None)
-    except Exception:
-        pass
+    except _CACHE_ERRORS as exc:
+        logger.warning(
+            "mcp_oauth_connection_generation_cache_write_failed",
+            connection_id=str(connection_id),
+            error_type=type(exc).__name__,
+        )
     return gen_str
 
 
@@ -196,8 +210,12 @@ def _db_connection_disabled_ts(connection_id: Any) -> float | None:
     ts = disabled_at.timestamp()
     try:
         cache.set(f"{CONNECTION_DISABLED_AT_PREFIX}{connection_id}", ts, timeout=None)
-    except Exception:
-        pass
+    except _CACHE_ERRORS as exc:
+        logger.warning(
+            "mcp_oauth_connection_disabled_ts_cache_write_failed",
+            connection_id=str(connection_id),
+            error_type=type(exc).__name__,
+        )
     return ts
 
 
@@ -220,12 +238,21 @@ def get_connection_generation(
                 cache.set(
                     connection_generation_key(connection_id), gen_str, timeout=None
                 )
-        except Exception:
-            pass
+        except _CACHE_ERRORS as exc:
+            logger.warning(
+                "mcp_oauth_connection_generation_cache_sync_failed",
+                connection_id=str(connection_id),
+                error_type=type(exc).__name__,
+            )
         return gen_str
     try:
         value = cache.get(connection_generation_key(connection_id))
-    except Exception:
+    except _CACHE_ERRORS as exc:
+        logger.warning(
+            "mcp_oauth_connection_generation_cache_read_failed",
+            connection_id=str(connection_id),
+            error_type=type(exc).__name__,
+        )
         value = None
     if isinstance(value, str) and value:
         return value
@@ -318,7 +345,12 @@ def connection_disabled_since(
 
     try:
         cached_raw = cache.get(f"{CONNECTION_DISABLED_AT_PREFIX}{connection_id}")
-    except Exception:
+    except _CACHE_ERRORS as exc:
+        logger.warning(
+            "mcp_oauth_connection_disabled_ts_cache_read_failed",
+            connection_id=str(connection_id),
+            error_type=type(exc).__name__,
+        )
         cached_raw = None
     cache_ts = float(cached_raw) if isinstance(cached_raw, (int, float)) else None
 
@@ -431,7 +463,7 @@ def revoke_mcp_oauth_grants(
         cache_grants = purge_indexed_oauth_grants(
             user_id=user_id, organization_id=organization_id
         )
-    except Exception as exc:
+    except _CACHE_ERRORS as exc:
         logger.warning(
             "mcp_oauth_purge_indexed_grants_failed",
             user_id=str(user_id) if user_id is not None else None,
