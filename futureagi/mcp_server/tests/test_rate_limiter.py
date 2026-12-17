@@ -263,7 +263,7 @@ class TestBasicPlanParity:
     def test_minute_allowance_matches_free(self, plan):
         tier = TIER_MAPPING[plan]
         free_per_minute = RATE_LIMITS["free"]["per_minute"]
-        assert RATE_LIMITS[tier]["per_minute"] == free_per_minute == 20
+        assert RATE_LIMITS[tier]["per_minute"] == free_per_minute == 200
 
     @patch("mcp_server.rate_limiter.cache")
     def test_admits_the_last_call_free_admits(self, mock_cache, plan):
@@ -281,7 +281,7 @@ class TestBasicPlanParity:
         with pytest.raises(RateLimitExceededError) as exc_info:
             check_rate_limit("org-basic", TIER_MAPPING[plan])
 
-        assert "20 calls/minute" in str(exc_info.value)
+        assert "200 calls/minute" in str(exc_info.value)
 
     @patch("mcp_server.rate_limiter.cache")
     def test_daily_limit_stays_at_ten_thousand(self, mock_cache, plan):
@@ -310,12 +310,12 @@ def test_rate_limits_are_monotonic_across_tiers():
 
 def test_other_plan_limits_are_unchanged():
     assert RATE_LIMITS["free"] == {
-        "per_minute": 20,
+        "per_minute": 200,
         "per_day": 5000,
         "concurrent_sessions": 5,
     }
     assert RATE_LIMITS["pro"] == {
-        "per_minute": 100,
+        "per_minute": 200,
         "per_day": 10_000,
         "concurrent_sessions": 5,
     }

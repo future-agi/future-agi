@@ -257,10 +257,10 @@ def validate_tool_group_consent(
 # ``test_rate_limits_are_monotonic_across_tiers`` enforces that so a paying
 # tier can never end up throttled harder than a lower one.
 RATE_LIMITS = {
-    "free": {"per_minute": 20, "per_day": 5000, "concurrent_sessions": 5},
+    "free": {"per_minute": 200, "per_day": 5000, "concurrent_sessions": 5},
     # Basic and Basic Yearly: same burst allowance as Free, higher daily cap.
-    "basic": {"per_minute": 20, "per_day": 10_000, "concurrent_sessions": 5},
-    "pro": {"per_minute": 100, "per_day": 10_000, "concurrent_sessions": 5},
+    "basic": {"per_minute": 200, "per_day": 10_000, "concurrent_sessions": 5},
+    "pro": {"per_minute": 200, "per_day": 10_000, "concurrent_sessions": 5},
     "enterprise": {"per_minute": 500, "per_day": 100_000, "concurrent_sessions": None},
 }
 
