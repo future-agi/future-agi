@@ -372,3 +372,46 @@ def test_two_passes_that_read_the_same_stale_row_alert_once(settings):
     assert first["alerts_stale_waiting"] == 1
     assert second["alerts_stale_waiting"] == 0
     assert slack.call_count == 1
+
+
+@pytest.mark.django_db
+def test_the_sql_form_of_the_staleness_rule_agrees_with_the_python_form(settings):
+    _settings(settings)
+    now = timezone.now()
+    cutoff = now - timedelta(seconds=sandbox_admission.WAIT_STALENESS_SECONDS)
+    org = _org("sql-rule")
+    cases = {
+        "heartbeat at the cutoff": {"wait_heartbeat_at": cutoff},
+        "heartbeat a second older": {
+            "wait_heartbeat_at": cutoff - timedelta(seconds=1)
+        },
+        "no heartbeat, queued at the cutoff": {"enqueued_at": cutoff},
+        "no heartbeat, queued a second earlier": {
+            "enqueued_at": cutoff - timedelta(seconds=1)
+        },
+    }
+    rows = {}
+    for label, fields in cases.items():
+        defaults = {"enqueued_at": now - timedelta(hours=1), "wait_heartbeat_at": None}
+        defaults.update(fields)
+        rows[label] = SandboxSlot.no_workspace_objects.create(
+            organization_id=org.id,
+            kind=SandboxSlot.Kind.HOSTED_JOB,
+            owner_id=str(uuid.uuid4()),
+            state=SandboxSlot.State.WAITING,
+            **defaults,
+        )
+    live_in_sql = set(
+        SandboxSlot.no_workspace_objects.filter(
+            sandbox_admission._fresh_waiting_q(now),
+            id__in=[r.id for r in rows.values()],
+        ).values_list("id", flat=True)
+    )
+    for label, row in rows.items():
+        assert (row.id in live_in_sql) == sandbox_admission._waiter_is_live(row, now), (
+            label
+        )
+    assert live_in_sql == {
+        rows["heartbeat at the cutoff"].id,
+        rows["no heartbeat, queued at the cutoff"].id,
+    }

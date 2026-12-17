@@ -206,12 +206,15 @@ def test_a_rate_limit_deferral_after_a_lapse_keeps_the_place(org):
     t0 = timezone.now() - timedelta(minutes=20)
     job = _job(org)
     slot = _admit(job, enqueued_at=t0)
+    alerted = timezone.now() - timedelta(minutes=3)
+    _rows(job, id=slot).update(max_wait_alerted_at=alerted)
     _lapse(slot)
     sandbox_admission._expire_stale_leases(timezone.now())
     assert _rows(job, id=slot).get().release_reason == "lease_expired"
     sandbox_admission.defer_slot_for_rate_limit(slot, job=job, retry_after_seconds=2.0)
     row = _rows(job, state=SandboxSlot.State.WAITING).get()
     assert row.enqueued_at == t0
+    assert row.max_wait_alerted_at == alerted
 
 
 @pytest.mark.django_db
@@ -223,3 +226,73 @@ def test_the_lookup_has_an_index_it_can_use():
     )
     assert list(index.fields) == ["kind", "owner_id", "-released_at"]
     assert "released" in str(index.condition)
+
+
+@pytest.mark.django_db
+def test_a_lapse_that_was_canceled_and_retried_does_not_inherit_the_old_place(org):
+    two_days_ago = timezone.now() - timedelta(days=2)
+    job = _job(org)
+    slot = _admit(job, enqueued_at=two_days_ago)
+    _rows(job, id=slot).update(max_wait_alerted_at=two_days_ago)
+    _lapse(slot)
+    sandbox_admission._expire_stale_leases(timezone.now())
+    assert _rows(job, id=slot).get().release_reason == "lease_expired"
+    # The user cancels the job: the cancel releases whatever the job still holds.
+    sandbox_admission.release_pending_slots(KIND, str(job.id), reason="canceled")
+    # Later the same job is retried under the same id and asks for a slot.
+    retried = sandbox_admission.try_acquire_hosted_job_slot(str(job.id))
+    assert retried.admitted
+    row = _rows(job, id=retried.slot_id).get()
+    assert row.enqueued_at > timezone.now() - timedelta(minutes=1)
+    assert row.max_wait_alerted_at is None
+
+
+@pytest.mark.django_db
+def test_a_lapse_before_a_retry_is_fenced_and_a_waiting_retry_starts_fresh(org):
+    two_days_ago = timezone.now() - timedelta(days=2)
+    job, other = _job(org), _job(org)
+    slot = _admit(job, enqueued_at=two_days_ago)
+    _lapse(slot)
+    sandbox_admission._expire_stale_leases(timezone.now())
+    # A retry puts the job back in the queue: it fences the lapse first.
+    assert sandbox_admission.fence_lapsed_slots(KIND, str(job.id), reason="retry") == 1
+    assert _rows(job, id=slot).get().release_reason == "retry"
+    # Another job holds the slot, so the retried job waits, from now.
+    assert sandbox_admission.try_acquire_hosted_job_slot(str(other.id)).admitted
+    assert not sandbox_admission.try_acquire_hosted_job_slot(str(job.id)).admitted
+    row = _rows(job, state=SandboxSlot.State.WAITING).get()
+    assert row.enqueued_at > timezone.now() - timedelta(minutes=1)
+
+
+@pytest.mark.django_db
+def test_fencing_touches_only_the_lapsed_rows_of_that_job(org):
+    job, other = _job(org), _job(org)
+    lapsed = _history(job, "lease_expired", released_ago=10)
+    finished = _history(job, "done", released_ago=20)
+    others = _history(other, "lease_expired", released_ago=10)
+    assert sandbox_admission.fence_lapsed_slots(KIND, str(job.id), reason="retry") == 1
+    assert SandboxSlot.no_workspace_objects.get(id=lapsed.id).release_reason == "retry"
+    assert SandboxSlot.no_workspace_objects.get(id=finished.id).release_reason == "done"
+    assert (
+        SandboxSlot.no_workspace_objects.get(id=others.id).release_reason
+        == "lease_expired"
+    )
+    # Run twice: nothing left to fence.
+    assert sandbox_admission.fence_lapsed_slots(KIND, str(job.id), reason="retry") == 0
+
+
+@pytest.mark.django_db
+def test_a_self_resuming_stale_waiter_keeps_its_retry_time(org):
+    job, held = _job(org), _job(org)
+    assert sandbox_admission.try_acquire_hosted_job_slot(str(held.id)).admitted
+    assert not sandbox_admission.try_acquire_hosted_job_slot(str(job.id)).admitted
+    later = timezone.now() + timedelta(minutes=10)
+    _rows(job, state=SandboxSlot.State.WAITING).update(
+        retry_after_at=later,
+        wait_heartbeat_at=timezone.now() - timedelta(seconds=900),
+    )
+    # The stale waiter polls again while its retry time is still ahead: it is a
+    # candidate with that retry time, so it is not ready and is not admitted early.
+    assert not sandbox_admission.try_acquire_hosted_job_slot(str(job.id)).admitted
+    row = _rows(job, state=SandboxSlot.State.WAITING).get()
+    assert row.retry_after_at == later
