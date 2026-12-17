@@ -36,6 +36,18 @@ const GATEWAY_ACCOUNT_POOLS = gatewayException(
   "AI Gateway account-pool model discovery and test routes; backend Swagger regeneration pending.",
 );
 
+const GATEWAY_CONSOLE_MODELS = gatewayException(
+  "Agent workspace Console model list and run-authorization API; backend PR pending.",
+);
+
+const ACCOUNTS_STEP_UP = Object.freeze({
+  group: "accounts",
+  status: API_CONTRACT_EXCEPTION_STATUSES.ACTIVE_UNCONTRACTED,
+  reason:
+    "Agent workspace step-up re-auth (password and passkey) endpoints; backend PR pending.",
+  next: NEXT_WORKSPACE_API_STEP,
+});
+
 const modelHubException = (reason) =>
   Object.freeze({
     group: "model-hub",
@@ -67,9 +79,15 @@ export const API_CONTRACT_EXCEPTIONS = Object.freeze({
   "/omega-rollout/early-access/": Object.freeze({
     group: "omega-rollout",
     status: API_CONTRACT_EXCEPTION_STATUSES.ACTIVE_UNCONTRACTED,
-    reason: "Agent workspace early-access enrollment endpoint; backend PR pending.",
+    reason:
+      "Agent workspace early-access enrollment endpoint; backend PR pending.",
     next: NEXT_WORKSPACE_API_STEP,
   }),
+  "/accounts/step-up/password/": ACCOUNTS_STEP_UP,
+  "/accounts/step-up/passkey/options/": ACCOUNTS_STEP_UP,
+  "/accounts/step-up/passkey/": ACCOUNTS_STEP_UP,
+  "/agentcc/console-models/": GATEWAY_CONSOLE_MODELS,
+  "/agentcc/console-run/authorizations/": GATEWAY_CONSOLE_MODELS,
   "/agentcc/gateways/{id}/test-playground-stream/": GATEWAY_MODELS_LOGS,
   "/agentcc/managed-models/": GATEWAY_MODELS_LOGS,
   "/agentcc/managed-models/catalog/": GATEWAY_MODELS_LOGS,
@@ -116,13 +134,20 @@ export const API_CONTRACT_EXCEPTIONS = Object.freeze({
     reason: "Dataset source preview route not yet in backend Swagger.",
     next: NEXT_WORKSPACE_API_STEP,
   }),
-  "/model-hub/experiments/v2/{experiment_id}/run-control/": MODEL_HUB_EXPERIMENTS,
-  "/model-hub/experiments/v2/{experiment_id}/frozen-results/": MODEL_HUB_EXPERIMENTS,
-  "/model-hub/experiments/v2/{experiment_id}/frozen-results/{snapshot_id}/": MODEL_HUB_EXPERIMENTS,
-  "/model-hub/experiments/v2/{experiment_id}/pairwise/judges/": MODEL_HUB_EXPERIMENTS,
-  "/model-hub/experiments/v2/{experiment_id}/pairwise/judges/{job_id}/": MODEL_HUB_EXPERIMENTS,
-  "/model-hub/experiments/v2/{experiment_id}/pairwise/summary/": MODEL_HUB_EXPERIMENTS,
-  "/model-hub/experiments/v2/{experiment_id}/pairwise/judges/{job_id}/cancel/": MODEL_HUB_EXPERIMENTS,
+  "/model-hub/experiments/v2/{experiment_id}/run-control/":
+    MODEL_HUB_EXPERIMENTS,
+  "/model-hub/experiments/v2/{experiment_id}/frozen-results/":
+    MODEL_HUB_EXPERIMENTS,
+  "/model-hub/experiments/v2/{experiment_id}/frozen-results/{snapshot_id}/":
+    MODEL_HUB_EXPERIMENTS,
+  "/model-hub/experiments/v2/{experiment_id}/pairwise/judges/":
+    MODEL_HUB_EXPERIMENTS,
+  "/model-hub/experiments/v2/{experiment_id}/pairwise/judges/{job_id}/":
+    MODEL_HUB_EXPERIMENTS,
+  "/model-hub/experiments/v2/{experiment_id}/pairwise/summary/":
+    MODEL_HUB_EXPERIMENTS,
+  "/model-hub/experiments/v2/{experiment_id}/pairwise/judges/{job_id}/cancel/":
+    MODEL_HUB_EXPERIMENTS,
   "/model-hub/datasets/{dataset_id}/trace-runs/": MODEL_HUB_DATASETS,
   "/model-hub/datasets/{dataset_id}/classification/": MODEL_HUB_DATASETS,
   "/model-hub/datasets/{dataset_id}/schema/": MODEL_HUB_DATASETS,
@@ -132,7 +157,8 @@ export const API_CONTRACT_EXCEPTIONS = Object.freeze({
   "/model-hub/dataset-folders/move-datasets/": MODEL_HUB_DATASETS,
   "/model-hub/eval-mapping-preview/": MODEL_HUB_EVALS,
   "/model-hub/eval-templates/dag/inputs/": MODEL_HUB_EVALS,
-  "/model-hub/eval-templates/{template_id}/composite/jury/config/": MODEL_HUB_EVALS,
+  "/model-hub/eval-templates/{template_id}/composite/jury/config/":
+    MODEL_HUB_EVALS,
   "/model-hub/eval-templates/{template_id}/composite/jury/": MODEL_HUB_EVALS,
   "/model-hub/r4/endpoints/test/": MODEL_HUB_ENDPOINTS,
 });
