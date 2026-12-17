@@ -2611,6 +2611,220 @@ def test_dead_lease_reaper_respects_limit_warns_and_batches_stops_once(
 
 
 @pytest.mark.django_db
+def test_dead_lease_reaper_warns_on_full_batch_even_when_candidate_resumes(
+    organization,
+    stops,
+    monkeypatch,
+    caplog,
+    django_capture_on_commit_callbacks,
+):
+    from django.utils import timezone
+
+    from simulate.services import hosted_harness_conversation as conversations
+
+    _, conv_1, lease_1 = _chat_with_lease(
+        organization,
+        "reaper-full-resume-1",
+        provider_ref="sbx-full-resume-1",
+        polled_ago=timedelta(minutes=15),
+    )
+    _, conv_2, lease_2 = _chat_with_lease(
+        organization,
+        "reaper-full-resume-2",
+        provider_ref="sbx-full-resume-2",
+        polled_ago=timedelta(minutes=14),
+    )
+
+    manager = HostedHarnessConversationLease.no_workspace_objects
+    original_filter = manager.filter
+
+    def resume_second_before_update(*args, **kwargs):
+        if kwargs.get("id") == lease_2.id:
+            original_filter(id=lease_2.id).update(heartbeat_at=timezone.now())
+        return original_filter(*args, **kwargs)
+
+    with monkeypatch.context() as mp:
+        mp.setattr(manager, "filter", resume_second_before_update)
+        with (
+            caplog.at_level(
+                "WARNING", logger="simulate.services.hosted_harness_conversation"
+            ),
+            django_capture_on_commit_callbacks(execute=True),
+        ):
+            reaped = conversations._reap_dead_chat_leases(timezone.now(), limit=2)
+
+    lease_1.refresh_from_db()
+    lease_2.refresh_from_db()
+    conv_1.refresh_from_db()
+    conv_2.refresh_from_db()
+    assert reaped == 1
+    assert lease_1.state == HostedHarnessConversationLease.State.EXPIRED
+    assert conv_1.state == HostedHarnessConversation.State.COLD
+    assert lease_2.state == HostedHarnessConversationLease.State.ACTIVE
+    assert conv_2.state == HostedHarnessConversation.State.WARM_IDLE
+    assert stops == [(str(conv_1.id), "sbx-full-resume-1")]
+    warnings = [
+        r for r in caplog.records if "dead_chat_lease_reaper_limit_reached" in r.message
+    ]
+    assert len(warnings) == 1
+    assert "reaped=1" in warnings[0].message
+    assert "limit=2" in warnings[0].message
+
+
+@pytest.mark.django_db(transaction=True)
+def test_dead_lease_reaper_flushes_committed_stops_when_later_row_raises(
+    organization, storage, stops, monkeypatch, caplog
+):
+    from django.db import OperationalError
+    from django.utils import timezone
+
+    from simulate.services import hosted_harness_conversation as conversations
+    from simulate.services.chat_sandbox_cleanup import _PREFIX, _stop_key
+
+    _, conv_1, lease_1 = _chat_with_lease(
+        organization,
+        "reaper-mid-err-1",
+        provider_ref="sbx-mid-err-1",
+        polled_ago=timedelta(minutes=15),
+    )
+    _, conv_2, lease_2 = _chat_with_lease(
+        organization,
+        "reaper-mid-err-2",
+        provider_ref="sbx-mid-err-2",
+        polled_ago=timedelta(minutes=14),
+    )
+    _, conv_3, lease_3 = _chat_with_lease(
+        organization,
+        "reaper-mid-err-3",
+        provider_ref="sbx-mid-err-3",
+        polled_ago=timedelta(minutes=13),
+    )
+
+    conv_manager = HostedHarnessConversation.no_workspace_objects
+    original_lock = conv_manager.select_for_update
+
+    def fail_on_second_lock():
+        calls = 0
+
+        def _lock(*args, **kwargs):
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                raise OperationalError("db connection lost")
+            return original_lock(*args, **kwargs)
+
+        return _lock
+
+    with monkeypatch.context() as mp:
+        mp.setattr(conv_manager, "select_for_update", fail_on_second_lock())
+        with pytest.raises(OperationalError, match="db connection lost"):
+            conversations._reap_dead_chat_leases(timezone.now())
+
+    lease_1.refresh_from_db()
+    lease_2.refresh_from_db()
+    conv_1.refresh_from_db()
+    conv_2.refresh_from_db()
+    assert lease_1.state == HostedHarnessConversationLease.State.EXPIRED
+    assert conv_1.state == HostedHarnessConversation.State.COLD
+    assert lease_2.state == HostedHarnessConversationLease.State.ACTIVE
+    assert conv_2.state == HostedHarnessConversation.State.WARM_IDLE
+    assert stops == [(str(conv_1.id), "sbx-mid-err-1")]
+
+    # If stop dispatch also fails, the already-committed row still retains its durable marker
+    # and the database error propagates unchanged.
+    stops.clear()
+    stops.error = RuntimeError("temporal unavailable")
+    with monkeypatch.context() as mp:
+        mp.setattr(conv_manager, "select_for_update", fail_on_second_lock())
+        with (
+            caplog.at_level(
+                "ERROR", logger="simulate.services.hosted_harness_conversation"
+            ),
+            pytest.raises(OperationalError, match="db connection lost"),
+        ):
+            conversations._reap_dead_chat_leases(timezone.now())
+
+    lease_2.refresh_from_db()
+    lease_3.refresh_from_db()
+    conv_2.refresh_from_db()
+    conv_3.refresh_from_db()
+    assert lease_2.state == HostedHarnessConversationLease.State.EXPIRED
+    assert conv_2.state == HostedHarnessConversation.State.COLD
+    assert lease_3.state == HostedHarnessConversationLease.State.ACTIVE
+    assert conv_3.state == HostedHarnessConversation.State.WARM_IDLE
+    assert stops == []
+    assert "stop_chat_sandboxes_failed" in caplog.text
+    assert [k for k in storage.objects if k.startswith(_PREFIX)] == [
+        _stop_key(conv_2.id, "sbx-mid-err-2")
+    ]
+
+
+@pytest.mark.django_db(transaction=True)
+def test_dead_lease_reaper_drops_stops_when_outer_transaction_rolls_back(
+    organization, storage, stops, monkeypatch
+):
+    from django.db import OperationalError, connection
+    from django.utils import timezone
+
+    from simulate.services import hosted_harness_conversation as conversations
+    from simulate.services.chat_sandbox_cleanup import _PREFIX
+
+    _, conv_1, lease_1 = _chat_with_lease(
+        organization,
+        "reaper-rollback-1",
+        provider_ref="sbx-rollback-1",
+        polled_ago=timedelta(minutes=15),
+    )
+    _, conv_2, lease_2 = _chat_with_lease(
+        organization,
+        "reaper-rollback-2",
+        provider_ref="sbx-rollback-2",
+        polled_ago=timedelta(minutes=14),
+    )
+
+    conv_manager = HostedHarnessConversation.no_workspace_objects
+    original_lock = conv_manager.select_for_update
+    calls = 0
+
+    def fail_on_second_lock(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise OperationalError("db connection lost")
+        return original_lock(*args, **kwargs)
+
+    batch_calls: list[list[tuple[str, str]]] = []
+    real_batch_stop = conversations.stop_chat_sandboxes_after_commit
+
+    def record_batch_stop(batch):
+        items = [(str(cid), str(ref)) for cid, ref in batch]
+        batch_calls.append(items)
+        real_batch_stop(items)
+
+    with monkeypatch.context() as mp:
+        mp.setattr(conv_manager, "select_for_update", fail_on_second_lock)
+        mp.setattr(conversations, "stop_chat_sandboxes_after_commit", record_batch_stop)
+        with (
+            pytest.raises(OperationalError, match="db connection lost"),
+            transaction.atomic(),
+        ):
+            conversations._reap_dead_chat_leases(timezone.now())
+
+    lease_1.refresh_from_db()
+    lease_2.refresh_from_db()
+    conv_1.refresh_from_db()
+    conv_2.refresh_from_db()
+    assert batch_calls == [[(str(conv_1.id), "sbx-rollback-1")]]
+    assert lease_1.state == HostedHarnessConversationLease.State.ACTIVE
+    assert conv_1.state == HostedHarnessConversation.State.WARM_IDLE
+    assert lease_2.state == HostedHarnessConversationLease.State.ACTIVE
+    assert conv_2.state == HostedHarnessConversation.State.WARM_IDLE
+    assert stops == []
+    assert connection.run_on_commit == []
+    assert [k for k in storage.objects if k.startswith(_PREFIX)] == []
+
+
+@pytest.mark.django_db
 def test_recovery_reaps_dead_lease_after_give_up_check_so_recent_poll_restarts(
     organization, stops, django_capture_on_commit_callbacks
 ):

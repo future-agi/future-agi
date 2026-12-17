@@ -617,40 +617,43 @@ def _reap_dead_chat_leases(now: datetime, *, limit: int = 100) -> int:
         .values_list("id", "conversation_id", "provider_ref")[:limit]
     )
     stops: list[tuple[str, str]] = []
-    for lease_id, conversation_id, provider_ref in dead:
-        with transaction.atomic():
-            # Lock conversation before lease to match the global conversation -> lease order.
-            conversation = (
-                HostedHarnessConversation.no_workspace_objects.select_for_update()
-                .filter(id=conversation_id)
-                .first()
-            )
-            # Re-check heartbeat and ref so a lease that resumed polling or restarted is spared.
-            updated = HostedHarnessConversationLease.no_workspace_objects.filter(
-                id=lease_id,
-                state=HostedHarnessConversationLease.State.ACTIVE,
-                attempt__isnull=True,
-                provider_ref=provider_ref,
-                heartbeat_at__lt=cutoff,
-            ).update(
-                state=HostedHarnessConversationLease.State.EXPIRED,
-                updated_at=now,
-            )
-            if not updated:
-                continue
-            if (
-                conversation is not None
-                and conversation.state == HostedHarnessConversation.State.WARM_IDLE
-                and not conversation.active_invocation_id
-                and not _unacked_commands(conversation).exists()
-            ):
-                conversation.state = HostedHarnessConversation.State.COLD
-                conversation.save(update_fields=["state", "updated_at"])
-        stops.append((str(conversation_id), str(provider_ref)))
-    if stops:
-        stop_chat_sandboxes_after_commit(stops)
+    try:
+        for lease_id, conversation_id, provider_ref in dead:
+            with transaction.atomic():
+                # Lock conversation before lease to match the global conversation -> lease order.
+                conversation = (
+                    HostedHarnessConversation.no_workspace_objects.select_for_update()
+                    .filter(id=conversation_id)
+                    .first()
+                )
+                # Re-check heartbeat and ref so a lease that resumed polling or restarted is spared.
+                updated = HostedHarnessConversationLease.no_workspace_objects.filter(
+                    id=lease_id,
+                    state=HostedHarnessConversationLease.State.ACTIVE,
+                    attempt__isnull=True,
+                    provider_ref=provider_ref,
+                    heartbeat_at__lt=cutoff,
+                ).update(
+                    state=HostedHarnessConversationLease.State.EXPIRED,
+                    updated_at=now,
+                )
+                if not updated:
+                    continue
+                if (
+                    conversation is not None
+                    and conversation.state == HostedHarnessConversation.State.WARM_IDLE
+                    and not conversation.active_invocation_id
+                    and not _unacked_commands(conversation).exists()
+                ):
+                    conversation.state = HostedHarnessConversation.State.COLD
+                    conversation.save(update_fields=["state", "updated_at"])
+            stops.append((str(conversation_id), str(provider_ref)))
+    finally:
+        # Flush already-committed stops even if a later row fails; outer rollback still drops the hook.
+        if stops:
+            stop_chat_sandboxes_after_commit(stops)
     reaped = len(stops)
-    if limit > 0 and reaped == limit:
+    if limit > 0 and len(dead) == limit:
         logger.warning(
             "dead_chat_lease_reaper_limit_reached reaped=%d limit=%d",
             reaped,
