@@ -11,6 +11,8 @@ class Migration(migrations.Migration):
     dependencies = [
         ("accounts", "0046_merge_round2_accounts_leaves"),
         ("prism", "0042_agentcc_mcp_credential"),
+        # #12544 creates AgentccMCPRegistrationHost (same table and fields).
+        ("prism", "0042_agentcc_mcp_oauth"),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]
 
@@ -211,50 +213,6 @@ class Migration(migrations.Migration):
                     models.CheckConstraint(
                         condition=models.Q(("mode__in", ["user", "shared"])),
                         name="agentcc_mcp_connect_state_mode",
-                    )
-                ],
-            },
-        ),
-        migrations.CreateModel(
-            name="AgentccMCPRegistrationHost",
-            fields=[
-                (
-                    "id",
-                    models.BigAutoField(
-                        auto_created=True,
-                        primary_key=True,
-                        serialize=False,
-                        verbose_name="ID",
-                    ),
-                ),
-                ("server_id", models.CharField(max_length=64)),
-                ("host", models.CharField(max_length=262)),
-                ("confirmed_at", models.DateTimeField(auto_now=True)),
-                (
-                    "confirmed_by",
-                    models.ForeignKey(
-                        blank=True,
-                        null=True,
-                        on_delete=django.db.models.deletion.SET_NULL,
-                        related_name="+",
-                        to=settings.AUTH_USER_MODEL,
-                    ),
-                ),
-                (
-                    "organization",
-                    models.ForeignKey(
-                        on_delete=django.db.models.deletion.CASCADE,
-                        related_name="+",
-                        to="accounts.organization",
-                    ),
-                ),
-            ],
-            options={
-                "db_table": "agentcc_mcp_registration_host",
-                "constraints": [
-                    models.UniqueConstraint(
-                        fields=("organization", "server_id"),
-                        name="agentcc_mcp_registration_host_one_per_server",
                     )
                 ],
             },

@@ -14,6 +14,9 @@ from django.db import models
 from accounts.models import Organization
 from agentcc.models.api_key import AgentccAPIKey
 from agentcc.models.mcp_credential import URL_MAX_LENGTH, EncryptedAtRestModel
+from agentcc.models.mcp_oauth import (  # noqa: F401  re-export; defined once in #12544
+    AgentccMCPRegistrationHost,
+)
 
 
 class AgentccMCPConnectState(EncryptedAtRestModel):
@@ -142,41 +145,6 @@ class AgentccMCPUpstreamClient(models.Model):
 
     def __str__(self):
         return f"{self.issuer} client"
-
-
-class AgentccMCPRegistrationHost(models.Model):
-    """The registration host an admin confirmed when saving an organization's
-    dynamic-registration setup of a server. A registration POST at sign-in
-    start, the first one or a re-registration, goes only to a registration
-    endpoint on this host. No row (a setup saved before this was recorded, or
-    a manual client) means no registration at sign-in."""
-
-    organization = models.ForeignKey(
-        Organization, on_delete=models.CASCADE, related_name="+"
-    )
-    server_id = models.CharField(max_length=64)
-    # A host name (at most 253) and, when the URL names one, ":" and its port.
-    host = models.CharField(max_length=262)
-    confirmed_by = models.ForeignKey(
-        settings.AUTH_USER_MODEL,
-        on_delete=models.SET_NULL,
-        related_name="+",
-        null=True,
-        blank=True,
-    )
-    confirmed_at = models.DateTimeField(auto_now=True)
-
-    class Meta:
-        db_table = "agentcc_mcp_registration_host"
-        constraints = [
-            models.UniqueConstraint(
-                fields=["organization", "server_id"],
-                name="agentcc_mcp_registration_host_one_per_server",
-            )
-        ]
-
-    def __str__(self):
-        return f"{self.server_id} registers at {self.host}"
 
 
 class AgentccMCPUpstreamTokenAudit(models.Model):

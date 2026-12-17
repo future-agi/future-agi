@@ -40,7 +40,6 @@ from agentcc.models.mcp_tool_revision import AgentccMCPToolRevision
 from agentcc.models.mcp_upstream_oauth import (
     AgentccMCPConnectState,
     AgentccMCPPersonalKey,
-    AgentccMCPRegistrationHost,
     AgentccMCPUpstreamClient,
     AgentccMCPUpstreamTokenAudit,
 )
@@ -79,7 +78,6 @@ __all__ = [
     "AgentccMCPOAuthConsent",
     "AgentccMCPOAuthRefreshToken",
     "AgentccMCPOAuthSigningKey",
-    "AgentccMCPRegistrationHost",
     "AgentccToolCall",
     "AgentccMCPToolRevision",
     "AgentccBlocklist",
