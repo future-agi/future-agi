@@ -7190,6 +7190,19 @@ export const AgentccGatewaysMcpStatusResponse = zod.object({
     gateway_mcp_enabled: zod.boolean().optional(),
     gateway_tools_enabled: zod.boolean().optional(),
     gateway_triggers_enabled: zod.boolean().optional(),
+    features: zod
+      .object({
+        approvals: zod.boolean().optional(),
+        virtual_servers: zod
+          .boolean()
+          .describe(
+            "Whether this deployment saves and serves Virtual MCP servers (the switch the virtual-bundle save checks).",
+          ),
+        catalog: zod.boolean().optional(),
+        credential_vault: zod.boolean().optional(),
+        client_oauth: zod.boolean().optional(),
+      })
+      .optional(),
   }),
 });
 

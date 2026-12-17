@@ -3852,6 +3852,15 @@ export const GatewayMCPStatusResultApiDeploymentProfile = {
   "self-hosted": "self-hosted",
 } as const;
 
+export interface GatewayMCPFeaturesApi {
+  approvals?: boolean;
+  /** Whether this deployment saves and serves Virtual MCP servers (the switch the virtual-bundle save checks). */
+  virtual_servers: boolean;
+  catalog?: boolean;
+  credential_vault?: boolean;
+  client_oauth?: boolean;
+}
+
 export type GatewayMCPStatusResultApiServersItem = { [key: string]: unknown };
 
 export interface GatewayMCPStatusResultApi {
@@ -3869,6 +3878,7 @@ export interface GatewayMCPStatusResultApi {
   gateway_mcp_enabled?: boolean;
   gateway_tools_enabled?: boolean;
   gateway_triggers_enabled?: boolean;
+  features?: GatewayMCPFeaturesApi;
 }
 
 export interface GatewayMCPStatusResponseApi {
