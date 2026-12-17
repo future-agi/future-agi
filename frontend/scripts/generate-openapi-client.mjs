@@ -2893,6 +2893,90 @@ const jsonValueSchema: zod.ZodType<JsonValue> =
       "TracerTraceSessionListSessionsResponse dynamic JSON row values",
     );
 
+    for (const field of [
+      "trace_id",
+      "project_id",
+      "trace_name",
+      "start_time",
+      "created_at",
+      "latency",
+      "status",
+      "node_type",
+      "model",
+      "provider",
+      "user_id",
+      "cost",
+      "total_tokens",
+      "prompt_tokens",
+      "completion_tokens",
+    ]) {
+      zod = assertReplaceRegexInNamedBlock(
+        zod,
+        "export const TracerTraceListTracesOfSessionResponse = zod.object({",
+        new RegExp(`("${field}": zod\\.[^\\n]+)\\.optional\\(\\)(,?)`),
+        "$1.nullish()$2",
+        `TracerTraceListTracesOfSessionResponse.${field} nullable`,
+      );
+    }
+    zod = assertReplaceInNamedBlock(
+      zod,
+      "export const TracerTraceListTracesOfSessionResponse = zod.object({",
+      '"tags": zod.array(zod.string()).optional(),',
+      '"tags": zod.array(zod.string().nullable()).nullish(),',
+      "TracerTraceListTracesOfSessionResponse.tags nullable",
+    );
+    for (const field of ["input", "output"]) {
+      zod = assertReplaceRegexInNamedBlock(
+        zod,
+        "export const TracerTraceListTracesOfSessionResponse = zod.object({",
+        new RegExp(
+          `("${field}": jsonValueSchema)\\.optional\\(\\)(\\.describe\\('Any valid JSON value\\.'\\))(,?)`,
+        ),
+        "$1.nullish()$2$3",
+        `TracerTraceListTracesOfSessionResponse.${field} nullable`,
+      );
+    }
+    zod = assertReplaceRegexInNamedBlock(
+      zod,
+      "export const TracerTraceListTracesOfSessionResponse = zod.object({",
+      /("table": zod\.array\(\s*zod\.object\(\{[\s\S]*?"output": jsonValueSchema\.nullish\(\)\.describe\('Any valid JSON value\.'\),?\s*)\}\)(\.describe\()/,
+      "$1}).catchall(jsonValueSchema)$2",
+      "TracerTraceListTracesOfSessionResponse dynamic JSON row values",
+    );
+
+    for (const field of [
+      "id",
+      "trace_id",
+      "project_id",
+      "call_id",
+      "phone_number",
+      "customer_name",
+      "status",
+      "call_type",
+      "ended_reason",
+      "call_summary",
+      "started_at",
+      "created_at",
+      "ended_at",
+      "duration_seconds",
+      "cost_cents",
+    ]) {
+      zod = assertReplaceRegexInNamedBlock(
+        zod,
+        "export const TracerTraceListVoiceCallsResponse = zod.object({",
+        new RegExp(`("${field}": zod\\.[^\\n]+)\\.optional\\(\\)(,?)`),
+        "$1.nullish()$2",
+        `TracerTraceListVoiceCallsResponse.${field} nullable`,
+      );
+    }
+    zod = assertReplaceRegexInNamedBlock(
+      zod,
+      "export const TracerTraceListVoiceCallsResponse = zod.object({",
+      /("results": zod\.array\(\s*zod\.object\(\{[\s\S]*?"cost_cents": zod\.number\(\)\.nullish\(\),?\s*)\}\)(\s*\),)/,
+      "$1}).catchall(jsonValueSchema)$2",
+      "TracerTraceListVoiceCallsResponse dynamic JSON row values",
+    );
+
     zod = assertReplaceRegexInNamedBlock(
       zod,
       "export const TracerDashboardFilterValuesResponse = zod.object({",
