@@ -1,0 +1,96 @@
+import React from "react";
+import Popover from "@mui/material/Popover";
+import userEvent from "@testing-library/user-event";
+import { render, screen } from "src/utils/test-utils";
+import { describe, expect, it, vi } from "vitest";
+
+// The account menu is an MUI Popover (a modal with a focus trap) and the
+// workspace list opens beside it in a portaled flyout. A mouse choice must
+// reach the server: the flyout must not lose the trap's focus fight, close,
+// and abort the switch on unmount (AUTH-E2E-002, OBS-E2E-007, OBS-E2E-009).
+
+const switchCalls = [];
+vi.mock("src/utils/axios", () => ({
+  default: {
+    post: (url, body, config) => {
+      switchCalls.push({ url, body, signal: config?.signal });
+      return new Promise(() => {});
+    },
+    defaults: { headers: { common: {} } },
+  },
+  endpoints: { workspaces: { switch: "/accounts/workspace/switch/" } },
+}));
+vi.mock("src/api/workspaces/list", () => ({
+  useWorkspacesList: () => ({
+    data: [
+      { id: "ws-a", name: "Workspace A", user_ws_role: "Workspace Member" },
+      { id: "ws-b", name: "Workspace B", user_ws_role: "Workspace Member" },
+    ],
+    fetchNextPage: vi.fn(),
+    isPending: false,
+    isFetchingNextPage: false,
+    isError: false,
+    isOrgUnavailable: false,
+    refetch: vi.fn(),
+  }),
+}));
+vi.mock("src/contexts/WorkspaceContext", () => ({
+  useWorkspace: () => ({
+    currentWorkspaceId: "ws-a",
+    currentWorkspaceDisplayName: "Workspace A",
+    wsLevel: 1,
+    updateWorkspaceName: vi.fn(),
+  }),
+  readSessionOrgId: () => "org-1",
+  readSessionWorkspace: () => ({}),
+  writeSessionWorkspace: vi.fn(),
+}));
+vi.mock("src/contexts/OrganizationContext", () => ({
+  useOrganization: () => ({ orgLevel: 1, currentOrganizationId: "org-1" }),
+}));
+vi.mock("src/utils/Mixpanel", () => ({
+  Events: {},
+  PropertyName: {},
+  trackEvent: vi.fn(),
+}));
+
+const { default: SelectWorkspace } = await import("./SelectWorkspace");
+
+function AccountMenu() {
+  const timeoutRef = React.useRef(null);
+  const [open, setOpen] = React.useState(true);
+  const [row, setRow] = React.useState(null);
+  return (
+    <>
+      <Popover open anchorEl={document.body}>
+        <div ref={setRow}>Workspace A</div>
+      </Popover>
+      {row && (
+        <SelectWorkspace
+          open={open}
+          anchorEl={row}
+          setOpen={setOpen}
+          ref={timeoutRef}
+        />
+      )}
+    </>
+  );
+}
+
+describe("SelectWorkspace inside the account menu", () => {
+  it("sends the switch for a mouse choice and keeps it in flight", async () => {
+    render(<AccountMenu />);
+    await userEvent.setup().click(await screen.findByText("Workspace B"));
+
+    expect(switchCalls).toHaveLength(1);
+    expect(switchCalls[0].url).toBe("/accounts/workspace/switch/");
+    expect(switchCalls[0].body).toEqual({
+      old_workspace_id: "ws-a",
+      new_workspace_id: "ws-b",
+    });
+    expect(switchCalls[0].signal.aborted).toBe(false);
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Switching to Workspace B",
+    );
+  });
+});
