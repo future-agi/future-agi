@@ -2582,8 +2582,7 @@ class PluginProtocolTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             root = pathlib.Path(temp)
             (root / "test_crash.py").write_text(
-                "import os\n\ndef test_ok(): pass\n\n"
-                "def test_crash(): os._exit(1)\n"
+                "import os\n\ndef test_ok(): pass\n\ndef test_crash(): os._exit(1)\n"
             )
             terminal = root / "terminal.jsonl"
             terminal.write_text("")
