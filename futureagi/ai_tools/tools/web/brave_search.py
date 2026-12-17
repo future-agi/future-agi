@@ -489,10 +489,10 @@ class BraveSearchTool(BaseTool):
                 _request_failure_message("Brave Search", error, status),
                 error_code="API_ERROR",
             )
-        except Exception as error:
-            status = _log_request_failure(BRAVE_WEB_SEARCH_URL, error)
+        except Exception as e:
+            status = _log_request_failure(BRAVE_WEB_SEARCH_URL, e)
             return ToolResult.error(
-                _request_failure_message("Brave Search", error, status),
+                _request_failure_message("Brave Search", e, status),
                 error_code="INTERNAL_ERROR",
             )
 
