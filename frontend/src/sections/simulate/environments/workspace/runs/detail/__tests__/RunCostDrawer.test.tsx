@@ -70,6 +70,9 @@ describe("RunCostDrawer", () => {
     expect(screen.getByTestId("run-cost-drawer-meta")).toHaveTextContent(
       "Final · Run limit 1,000 credits · reached · standard rates",
     );
+    // Run cost copy must not promise list rates or a monthly free tier.
+    expect(document.body).not.toHaveTextContent(/list rates/i);
+    expect(document.body).not.toHaveTextContent(/monthly free tier/i);
 
     const simRow = screen.getByTestId("run-cost-action-simulation");
     expect(simRow).toHaveTextContent("Simulation");

@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "genesys-cloud"
-version: "1.0.0"
+version: "1.0.1"
 name: "Genesys Cloud CX"
 description: "Enterprise cloud contact center platform for ACD routing, voice interactions, and WFM."
 vendor:
@@ -23,7 +23,8 @@ tags:
 docsUrl: "https://developer.genesys.cloud/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.genesys.cloud/"

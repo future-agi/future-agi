@@ -86,8 +86,8 @@ def heal_stranded_evaluations(
                     status__in=active_statuses,
                 ).update(
                     status=StatusChoices.FAILED.value,
-                    error=STRANDED_EVALUATION_ERROR,
-                    completed_at=now,
+                    error_message=STRANDED_EVALUATION_ERROR,
+                    updated_at=now,
                 )
                 healed += updated
 

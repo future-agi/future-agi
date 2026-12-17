@@ -109,7 +109,19 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 			if p.keyStore.KeySyncPending(rawKey) {
 				return pipeline.ResultError(middleware.ErrGatewayStarting())
 			}
-			apiKey = p.keyStore.Snapshot(p.keyStore.Authenticate(rawKey))
+			key, err := p.keyStore.AuthenticateContext(ctx, rawKey)
+			if err != nil {
+				// A store that cannot answer (Redis timeout, open breaker) says
+				// nothing about the key: retry, never 401 for a valid key.
+				return pipeline.ResultError(&models.APIError{
+					Status:     http.StatusServiceUnavailable,
+					Type:       models.ErrTypeServer,
+					Code:       "auth_store_unavailable",
+					Message:    "Unable to verify API key state right now; please retry",
+					RetryAfter: "1",
+				})
+			}
+			apiKey = p.keyStore.Snapshot(key)
 		}
 	}
 	if apiKey == nil {
@@ -162,6 +174,14 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 	// path, including the routes that never run this pipeline.
 	if err := ipacl.CheckKeyIP(net.ParseIP(rc.Metadata["client_ip"]), apiKey.AllowedIPs); err != nil {
 		return pipeline.ResultError(err)
+	}
+	// Check the routed provider ID. Internal service keys may use any routed
+	// provider. A provider resolved for a fallback model is checked by
+	// Engine.Process through AdmitProvider instead, so a refusal moves the
+	// request to a later fallback or returns the requested-model error rather
+	// than naming the fallback provider.
+	if rc.FallbackModel == "" && rc.Provider != "" && apiKey.KeyType != "internal" && !apiKey.CanAccessProvider(rc.Provider) {
+		return pipeline.ResultError(models.ErrForbidden("API key does not have access to provider: " + rc.Provider))
 	}
 
 	// Note: provider ACL (CanAccessProvider) is not checked here because
@@ -253,6 +273,57 @@ func writeKeyAuthority(rc *models.RequestContext, apiKey *authpkg.APIKey, metada
 	} else {
 		delete(rc.Metadata, models.MetadataKeyBilling)
 	}
+}
+
+// AdmitModel applies the key's model list to a model the gateway uses in place
+// of the requested one, such as a primary alias, conditional route, failover
+// override or model fallback (pipeline.ModelAdmission).
+func (p *Plugin) AdmitModel(ctx context.Context, rc *models.RequestContext, model string) *models.APIError {
+	if !p.enabled || model == "" || middleware.IsLicenseAuthorized(ctx) {
+		return nil
+	}
+	apiKey := p.resolveKey(ctx, rc)
+	if apiKey == nil || apiKey.CanAccessModel(model) {
+		return nil
+	}
+	return models.ErrForbidden("API key does not have access to model: " + model)
+}
+
+// AdmitProvider applies the key's provider list to a provider resolved for a
+// fallback model or chosen after this plugin ran (pipeline.ProviderAdmission).
+// Internal service keys may use any routed provider, matching ProcessRequest.
+func (p *Plugin) AdmitProvider(ctx context.Context, rc *models.RequestContext, provider string) *models.APIError {
+	if !p.enabled || provider == "" || middleware.IsLicenseAuthorized(ctx) {
+		return nil
+	}
+	apiKey := p.resolveKey(ctx, rc)
+	if apiKey == nil || apiKey.KeyType == "internal" || apiKey.CanAccessProvider(provider) {
+		return nil
+	}
+	return models.ErrForbidden("API key does not have access to provider: " + provider)
+}
+
+func (p *Plugin) resolveKey(ctx context.Context, rc *models.RequestContext) *authpkg.APIKey {
+	if apiKey := authpkg.DelegatedPrincipal(ctx); apiKey != nil {
+		return apiKey
+	}
+	if p.keyStore == nil {
+		return nil
+	}
+	if apiKey := authpkg.ScheduledKey(ctx); apiKey != nil {
+		cur := p.keyStore.Get(apiKey.ID)
+		if cur == nil || cur.ID != apiKey.ID || cur.KeyHash != apiKey.KeyHash ||
+			cur.Metadata["org_id"] != apiKey.Metadata["org_id"] || !cur.IsActive() {
+			return nil
+		}
+		return cur
+	}
+	if id := rc.Metadata["auth_key_id"]; id != "" {
+		if cur := p.keyStore.Get(id); cur != nil {
+			return cur
+		}
+	}
+	return nil
 }
 
 // ProcessResponse is a no-op for auth.

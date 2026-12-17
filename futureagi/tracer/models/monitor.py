@@ -95,6 +95,14 @@ def decrypt_delivery_credential(value: str | None) -> str | None:
     return decrypt_delivery_value(value)
 
 
+MONITOR_DELIVERY_CREDENTIAL_FIELDS = (
+    "slack_webhook_url",
+    "webhook_url",
+    "pagerduty_routing_key",
+    "dynatrace_api_token",
+)
+
+
 def mask_delivery_credential(value: str | None) -> str | None:
     """Mask a delivery webhook URL or API token for safe API responses."""
     from urllib.parse import urlparse
@@ -108,7 +116,7 @@ def mask_delivery_credential(value: str | None) -> str | None:
     if parsed.scheme in ("http", "https") and parsed.netloc:
         tail = plain[-4:] if len(plain) >= 4 else plain
         return f"{parsed.scheme}://{parsed.netloc}/****{tail}"
-    return f"****{plain[-4:]}" if len(plain) >= 4 else "****"
+    return f"****{plain[-4:]}" if len(plain) >= 8 else "****"
 
 
 def _is_ephemeral_delivery_key() -> bool:
@@ -130,15 +138,20 @@ def _is_ephemeral_delivery_key() -> bool:
 
 
 def backfill_encrypted_monitor_webhooks(
-    using: str | None = None, *, batch_size: int = 500
+    using: str | None = None,
+    *,
+    batch_size: int = 500,
 ) -> int:
-    """Idempotently encrypt plaintext monitor webhook URLs in keyset-paginated batches.
+    """Idempotently encrypt plaintext monitor delivery credentials in bounded batches.
 
-    Filters plaintext candidates directly in SQL, locks each batch with
-    ``FOR UPDATE`` (``SKIP LOCKED`` when supported), and preserves existing
-    ``enc:v1:`` ciphertext, NULLs, empty strings, and ephemeral local keys.
+    Covers Slack webhook URLs, generic webhook URLs, PagerDuty routing keys,
+    and Dynatrace API tokens. Filters plaintext candidates directly in SQL,
+    locks each batch with ``FOR UPDATE`` (``SKIP LOCKED`` when supported),
+    preserves existing ``enc:v1:`` ciphertext byte-for-byte, and skips empty
+    or NULL columns. Never encrypts with an ephemeral per-process local key
+    so unconfigured local installations remain readable across restarts.
     """
-    from django.db import DEFAULT_DB_ALIAS, connections
+    from django.db import DEFAULT_DB_ALIAS, connections, transaction
     from psycopg import sql
 
     if batch_size < 1:
@@ -152,15 +165,26 @@ def backfill_encrypted_monitor_webhooks(
     if table_name not in conn.introspection.table_names():
         return 0
 
+    with conn.cursor() as cursor:
+        existing_cols = {
+            col.name
+            for col in conn.introspection.get_table_description(cursor, table_name)
+        }
+    columns = tuple(
+        col for col in MONITOR_DELIVERY_CREDENTIAL_FIELDS if col in existing_cols
+    )
+    if not columns:
+        return 0
+
     tbl_ident = sql.Identifier(table_name)
     pk_ident = sql.Identifier(UserAlertMonitor._meta.pk.column)
-    cred_cols = ("slack_webhook_url", "webhook_url")
+    col_idents = sql.SQL(", ").join(sql.Identifier(c) for c in columns)
     prefix_like = f"{ENCRYPTED_DELIVERY_PREFIX}%"
     plaintext_pred = sql.SQL(" OR ").join(
         sql.SQL("({col} IS NOT NULL AND {col} <> '' AND {col} NOT LIKE %s)").format(
             col=sql.Identifier(c)
         )
-        for c in cred_cols
+        for c in columns
     )
     lock_sql = sql.SQL("")
     if conn.features.has_select_for_update:
@@ -175,7 +199,7 @@ def backfill_encrypted_monitor_webhooks(
     while True:
         with transaction.atomic(using=db_alias):
             where_sql = sql.SQL("({pred})").format(pred=plaintext_pred)
-            params: list[object] = [prefix_like] * len(cred_cols)
+            params: list[object] = [prefix_like] * len(columns)
             if last_id is not None:
                 where_sql = sql.SQL("{pk} > %s AND ({pred})").format(
                     pk=pk_ident, pred=plaintext_pred
@@ -185,38 +209,40 @@ def backfill_encrypted_monitor_webhooks(
             with conn.cursor() as cursor:
                 cursor.execute(
                     sql.SQL(
-                        "SELECT {pk}, slack_webhook_url, webhook_url FROM {tbl} "
+                        "SELECT {pk}, {cols} FROM {tbl} "
                         "WHERE {where} ORDER BY {pk} LIMIT %s{lock}"
                     ).format(
-                        pk=pk_ident, tbl=tbl_ident, where=where_sql, lock=lock_sql
+                        pk=pk_ident,
+                        cols=col_idents,
+                        tbl=tbl_ident,
+                        where=where_sql,
+                        lock=lock_sql,
                     ),
                     params,
                 )
                 rows = cursor.fetchall()
             if not rows:
                 break
-            for pk, raw_slack, raw_hook in rows:
-                last_id = pk
-                assignments: list[sql.Composable] = []
-                update_params: list[object] = []
-                for col_name, raw_value in (
-                    ("slack_webhook_url", raw_slack),
-                    ("webhook_url", raw_hook),
-                ):
-                    if raw_value and not str(raw_value).startswith(
-                        ENCRYPTED_DELIVERY_PREFIX
-                    ):
-                        encrypted = encrypt_delivery_value(str(raw_value))
-                        if encrypted != raw_value:
-                            assignments.append(
-                                sql.SQL("{col} = %s").format(
-                                    col=sql.Identifier(col_name)
+            with conn.cursor() as cursor:
+                for row in rows:
+                    pk = row[0]
+                    last_id = pk
+                    assignments: list[sql.Composable] = []
+                    update_params: list[object] = []
+                    for col_name, raw_value in zip(columns, row[1:], strict=True):
+                        if raw_value and not str(raw_value).startswith(
+                            ENCRYPTED_DELIVERY_PREFIX
+                        ):
+                            encrypted = encrypt_delivery_value(str(raw_value))
+                            if encrypted != raw_value:
+                                assignments.append(
+                                    sql.SQL("{col} = %s").format(
+                                        col=sql.Identifier(col_name)
+                                    )
                                 )
-                            )
-                            update_params.append(encrypted)
-                if assignments:
-                    update_params.append(pk)
-                    with conn.cursor() as cursor:
+                                update_params.append(encrypted)
+                    if assignments:
+                        update_params.append(pk)
                         cursor.execute(
                             sql.SQL("UPDATE {tbl} SET {sets} WHERE {pk} = %s").format(
                                 tbl=tbl_ident,
@@ -225,7 +251,7 @@ def backfill_encrypted_monitor_webhooks(
                             ),
                             update_params,
                         )
-                    updated += 1
+                        updated += 1
         if len(rows) < batch_size:
             break
 
@@ -246,15 +272,13 @@ def decrypt_delivery_value(value: str) -> str:
         return value
 
 
-class EncryptedDeliveryField(models.TextField):
-    """Stores monitor webhook URLs encrypted at rest with ``enc:v1:`` Fernet ciphertext.
+class EncryptedDeliverySecretField(models.TextField):
+    """Stores opaque monitor delivery secrets encrypted at rest with ``enc:v1:`` Fernet ciphertext.
 
     Every ORM write (``save``, ``create``, ``QuerySet.update``, ``bulk_create``,
     ``bulk_update``) encrypts plaintext values, while query lookups remain
     plaintext so prefix and empty/null filters work as expected.
     """
-
-    default_validators = [URLValidator()]
 
     def get_db_prep_value(self, value, connection, prepared=False):
         prepared_value = super().get_db_prep_value(value, connection, prepared)
@@ -273,6 +297,12 @@ class EncryptedDeliveryField(models.TextField):
         if value is None or value == "":
             return value
         return decrypt_delivery_value(str(value))
+
+
+class EncryptedDeliveryField(EncryptedDeliverySecretField):
+    """Stores monitor webhook URLs encrypted at rest with ``enc:v1:`` Fernet ciphertext."""
+
+    default_validators = [URLValidator()]
 
 
 class ComparisonOperatorChoices(models.TextChoices):
@@ -459,9 +489,9 @@ class UserAlertMonitor(BaseModel):
     slack_webhook_url = EncryptedDeliveryField(null=True, blank=True)
     slack_notes = models.TextField(null=True, blank=True)
     webhook_url = EncryptedDeliveryField(null=True, blank=True)
-    pagerduty_routing_key = models.CharField(max_length=255, null=True, blank=True)
+    pagerduty_routing_key = EncryptedDeliverySecretField(null=True, blank=True)
     dynatrace_environment_url = models.URLField(null=True, blank=True)
-    dynatrace_api_token = models.CharField(max_length=255, null=True, blank=True)
+    dynatrace_api_token = EncryptedDeliverySecretField(null=True, blank=True)
 
     # Monitor state and configuration
     is_mute = models.BooleanField(default=False)

@@ -364,3 +364,142 @@ def test_monitor_backfill_and_reconcile_keyset_pagination_across_batches(monkeyp
             "monitor_rows_encrypted": 0,
             "status": "clean",
         }
+
+
+@pytest.mark.django_db
+def test_monitor_pagerduty_and_dynatrace_encrypted_at_rest_and_backfilled():
+    """OME-1927 AC1/AC2: pagerduty_routing_key and dynatrace_api_token hold enc:v1: ciphertext,
+    pass model full_clean() as non-URL secrets, and backfill idempotently in batches."""
+    from django.apps import apps
+    from django.db.models.signals import post_migrate
+
+    fernet_key = Fernet.generate_key().decode("utf-8")
+    org = Organization.objects.create(name="PD DT Enc Org")
+
+    with override_settings(INTEGRATION_ENCRYPTION_KEY=fernet_key):
+        pd_key = "pd-routing-key-secret-0123456789abcdef"
+        dt_token = "dt0c01.PUBLICPART.SECRETPART9876543210"
+        monitor = UserAlertMonitor.objects.create(
+            name="PD DT Encrypted Monitor",
+            organization=org,
+            metric_type=MonitorMetricTypeChoices.COUNT_OF_ERRORS,
+            threshold_operator=ComparisonOperatorChoices.GREATER_THAN,
+            pagerduty_routing_key=pd_key,
+            dynatrace_environment_url="https://abc12345.live.dynatrace.com",
+            dynatrace_api_token=dt_token,
+        )
+        # Non-URL secrets must pass Django model field validation (no URLValidator)
+        monitor.clean_fields(
+            exclude=[
+                "organization",
+                "workspace",
+                "project",
+                "created_by",
+                "notification_emails",
+            ]
+        )
+
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT pagerduty_routing_key, dynatrace_api_token "
+                "FROM tracer_useralertmonitor WHERE id = %s",
+                [str(monitor.id)],
+            )
+            raw_pd, raw_dt = cursor.fetchone()
+
+        assert raw_pd.startswith(ENCRYPTED_DELIVERY_PREFIX)
+        assert raw_dt.startswith(ENCRYPTED_DELIVERY_PREFIX)
+        assert "0123456789" not in raw_pd
+        assert "SECRETPART" not in raw_dt
+
+        reloaded = UserAlertMonitor.objects.get(pk=monitor.pk)
+        assert reloaded.pagerduty_routing_key == pd_key
+        assert reloaded.dynatrace_api_token == dt_token
+
+        # Simulate legacy plaintext rows for both PagerDuty and Dynatrace
+        legacy = UserAlertMonitor.objects.create(
+            name="Legacy PD DT Monitor",
+            organization=org,
+            metric_type=MonitorMetricTypeChoices.COUNT_OF_ERRORS,
+            threshold_operator=ComparisonOperatorChoices.GREATER_THAN,
+        )
+        legacy_pd = "legacy-pd-routing-key-abcdef999999"
+        legacy_dt = "dt0c01.LEGACY.TOKENVALUE888888"
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "UPDATE tracer_useralertmonitor "
+                "SET pagerduty_routing_key = %s, dynatrace_api_token = %s "
+                "WHERE id = %s",
+                [legacy_pd, legacy_dt, str(legacy.id)],
+            )
+
+        tracer_app = apps.get_app_config("tracer")
+        post_migrate.send(sender=tracer_app, app_config=tracer_app, using="default")
+
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT pagerduty_routing_key, dynatrace_api_token "
+                "FROM tracer_useralertmonitor WHERE id = %s",
+                [str(legacy.id)],
+            )
+            enc_pd, enc_dt = cursor.fetchone()
+            cursor.execute(
+                "SELECT pagerduty_routing_key, dynatrace_api_token "
+                "FROM tracer_useralertmonitor WHERE id = %s",
+                [str(monitor.id)],
+            )
+            preserved_pd, preserved_dt = cursor.fetchone()
+
+        assert enc_pd.startswith(ENCRYPTED_DELIVERY_PREFIX)
+        assert enc_dt.startswith(ENCRYPTED_DELIVERY_PREFIX)
+        assert "legacy-pd" not in enc_pd
+        assert "TOKENVALUE" not in enc_dt
+        assert preserved_pd == raw_pd
+        assert preserved_dt == raw_dt
+
+        reloaded_legacy = UserAlertMonitor.objects.get(pk=legacy.pk)
+        assert reloaded_legacy.pagerduty_routing_key == legacy_pd
+        assert reloaded_legacy.dynatrace_api_token == legacy_dt
+
+        # Repeat via management command -> idempotent no-op
+        call_command("encrypt_monitor_webhooks")
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT pagerduty_routing_key, dynatrace_api_token "
+                "FROM tracer_useralertmonitor WHERE id = %s",
+                [str(legacy.id)],
+            )
+            second_pd, second_dt = cursor.fetchone()
+        assert second_pd == enc_pd
+        assert second_dt == enc_dt
+
+
+@pytest.mark.django_db
+def test_monitor_delivery_from_encrypted_db_row(observe_project):
+    """OME-1927 AC2: Loading an encrypted monitor row from DB still delivers plaintext URL."""
+    from unittest.mock import MagicMock, patch
+
+    from tracer.utils.monitor import _send_webhook_notification
+
+    fernet_key = Fernet.generate_key().decode("utf-8")
+    hook_url = "https://alerts.example.test/deliver-secret-4242"
+
+    with override_settings(
+        INTEGRATION_ENCRYPTION_KEY=fernet_key, APP_URL="app.futureagi.com"
+    ):
+        monitor = UserAlertMonitor.objects.create(
+            name="Encrypted Delivery Monitor",
+            organization=observe_project.organization,
+            workspace=observe_project.workspace,
+            project=observe_project,
+            metric_type=MonitorMetricTypeChoices.COUNT_OF_ERRORS,
+            threshold_operator=ComparisonOperatorChoices.GREATER_THAN,
+            webhook_url=hook_url,
+        )
+        fresh = UserAlertMonitor.objects.select_related("project").get(pk=monitor.pk)
+        with patch("tracer.utils.monitor.post_webhook") as mock_post:
+            mock_post.return_value = MagicMock(status_code=200)
+            mock_post.return_value.raise_for_status = MagicMock()
+            _send_webhook_notification(fresh, "breach", "critical")
+            mock_post.assert_called_once()
+            assert mock_post.call_args.args[0] == hook_url

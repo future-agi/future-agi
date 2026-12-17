@@ -41,6 +41,7 @@ from ee.agenthub.eval_orchestrator.usage import usage_entry
 from ee.agenthub.eval_orchestrator.utils import (
     _truncate,
     build_trace_outline,
+    default_feedback_vectors,
     serialize_span_full,
 )
 from ee.turing.client import TuringClient
@@ -470,7 +471,20 @@ class EvalOrchestrator:
     # Tool dispatcher
     # ------------------------------------------------------------------
 
-    def _execute_tool(self, tool_name: str, args: dict) -> dict:
+    def _allowed_tool_names(self) -> set[str]:
+        """Return the tool names offered in ``self.tools``."""
+        names: set[str] = set()
+        for tool in self.tools or ():
+            if not isinstance(tool, dict):
+                continue
+            fn = tool.get("function")
+            if isinstance(fn, dict):
+                name = fn.get("name")
+                if isinstance(name, str) and name:
+                    names.add(name)
+        return names
+
+    def _execute_tool(self, tool_name: Any, args: dict) -> dict:
         """Dispatch a tool call. Mirrors JudgeAgent._execute_tool()."""
         handlers = {
             "inspect_data": self._tool_inspect_data,
@@ -482,9 +496,13 @@ class EvalOrchestrator:
             "run_eval": self._tool_run_eval,
             "submit_result": self._tool_submit_result,
         }
+        if not isinstance(tool_name, str):
+            return {"error": f"Unknown tool: {tool_name}"}
         handler = handlers.get(tool_name)
         if not handler:
             return {"error": f"Unknown tool: {tool_name}"}
+        if tool_name not in self._allowed_tool_names():
+            return {"error": f"Tool not available: {tool_name}"}
         try:
             return handler(**args)
         except Exception as e:
@@ -526,6 +544,7 @@ class EvalOrchestrator:
         """Limit ``qs`` to the caller's organization and workspace.
 
         ``owner`` is the lookup path to the owning dataset or project.
+        Fails closed when no organization can be resolved.
         """
         org_id = self._org_id
         if not org_id:
@@ -925,22 +944,18 @@ class EvalOrchestrator:
             if input_scope == "span":
                 span_ids = [source_id]
             elif input_scope == "trace":
-                span_ids = list(
-                    ObservationSpan.objects.filter(trace_id=source_id).values_list(
-                        "id", flat=True
-                    )
-                )
+                raw_spans = ObservationSpan.objects.filter(trace_id=source_id)
+                scoped_spans = self._scope_to_caller(raw_spans, "project")
+                span_ids = list(scoped_spans.values_list("id", flat=True))
             elif input_scope == "session":
                 from tracer.models.trace import Trace
 
-                trace_ids = Trace.objects.filter(session_id=source_id).values_list(
-                    "id", flat=True
-                )
-                span_ids = list(
-                    ObservationSpan.objects.filter(trace_id__in=trace_ids).values_list(
-                        "id", flat=True
-                    )
-                )
+                raw_traces = Trace.objects.filter(session_id=source_id)
+                scoped_traces = self._scope_to_caller(raw_traces, "project")
+                trace_ids = scoped_traces.values_list("id", flat=True)
+                raw_spans = ObservationSpan.objects.filter(trace_id__in=trace_ids)
+                scoped_spans = self._scope_to_caller(raw_spans, "project")
+                span_ids = list(scoped_spans.values_list("id", flat=True))
             else:
                 return {
                     "matches": [],
@@ -949,7 +964,8 @@ class EvalOrchestrator:
                 }
 
             kw_lower = keyword.lower()
-            for span in ObservationSpan.objects.filter(id__in=span_ids):
+            matching_spans = ObservationSpan.objects.filter(id__in=span_ids)
+            for span in self._scope_to_caller(matching_spans, "project"):
                 matched_fields = []
 
                 input_str = _truncate(span.input, 5000)
@@ -1092,14 +1108,17 @@ class EvalOrchestrator:
         if scope == "cell":
             from model_hub.models.develop_dataset import Cell
 
-            cell = Cell.objects.select_related("column").get(id=source_id)
+            cells_with_col = Cell.objects.select_related("column")
+            cell_qs = self._scope_to_caller(cells_with_col, "row__dataset")
+            cell = cell_qs.get(id=source_id)
             return [cell.value or ""], [cell.column.name]
 
         if scope == "dataset_row":
             from model_hub.models.develop_dataset import Cell, Row
             from model_hub.models.evals_metric import UserEvalMetric
 
-            row = Row.objects.get(id=source_id)
+            row_qs = self._scope_to_caller(Row.objects.all(), "dataset")
+            row = row_qs.get(id=source_id)
 
             # Use UserEvalMetric mapping to get required_key → cell value pairs.
             # Feedback is stored with required_keys as column names, so input_cols
@@ -1136,19 +1155,37 @@ class EvalOrchestrator:
         # For span/trace/session: use the eval template's required_keys so that
         # input_cols match what was stored by data_formatter (e.g. ["output"] not
         # ["input", "output"]). Fall back to ["input", "output"] if unavailable.
-        try:
-            from model_hub.models.evals_metric import EvalTemplate
+        template_keys: list[Any] = []
+        template_id = self.eval_config.eval_template_id
+        org_id = self._org_id
+        if template_id and org_id:
+            try:
+                from django.db.models import Q
 
-            tmpl = EvalTemplate.objects.get(id=self.eval_config.eval_template_id)
-            required_keys = tmpl.config.get("required_keys") or []
-        except Exception:
-            required_keys = []
+                from model_hub.models.choices import OwnerChoices
+                from model_hub.models.evals_metric import EvalTemplate
+                from model_hub.utils.workspace_scope import workspace_filter
+
+                template_uuid = uuid.UUID(template_id)
+                ws_q = workspace_filter(self.eval_config.workspace)
+                org_scope = Q(organization_id=org_id) & ws_q
+                system_q = Q(owner=OwnerChoices.SYSTEM.value, organization__isnull=True)
+                tmpl = EvalTemplate.no_workspace_objects.filter(
+                    system_q | org_scope,
+                    id=template_uuid,
+                    deleted=False,
+                ).first()
+                if tmpl is not None:
+                    template_keys = tmpl.config.get("required_keys") or []
+            except Exception:
+                template_keys = []
 
         span_data = {}
         if scope == "span":
             from tracer.models.observation_span import ObservationSpan
 
-            span = ObservationSpan.objects.get(id=source_id)
+            span_qs = self._scope_to_caller(ObservationSpan.objects.all(), "project")
+            span = span_qs.get(id=source_id)
             span_data = {
                 "input": str(span.input or ""),
                 "output": str(span.output or ""),
@@ -1156,7 +1193,8 @@ class EvalOrchestrator:
         elif scope == "trace":
             from tracer.models.trace import Trace
 
-            trace = Trace.objects.get(id=source_id)
+            trace_qs = self._scope_to_caller(Trace.objects.all(), "project")
+            trace = trace_qs.get(id=source_id)
             span_data = {
                 "input": str(trace.input or ""),
                 "output": str(trace.output or ""),
@@ -1164,7 +1202,8 @@ class EvalOrchestrator:
         elif scope == "session":
             from tracer.models.trace_session import TraceSession
 
-            session = TraceSession.objects.get(id=source_id)
+            session_qs = self._scope_to_caller(TraceSession.objects.all(), "project")
+            session = session_qs.get(id=source_id)
             span_data = {
                 "input": str(session.input or ""),
                 "output": str(session.output or ""),
@@ -1172,9 +1211,9 @@ class EvalOrchestrator:
         else:
             return [], []
 
-        if required_keys:
-            values = [span_data.get(rk, "") for rk in required_keys]
-            return values, list(required_keys)
+        if template_keys:
+            values = [span_data.get(rk, "") for rk in template_keys]
+            return values, list(template_keys)
 
         # Final fallback: both input and output
         return [span_data["input"], span_data["output"]], ["input", "output"]
@@ -1193,6 +1232,10 @@ class EvalOrchestrator:
         if not self.eval_config.eval_template_id:
             return {"fewshots": "", "count": 0}
 
+        org_id = self._resolve_organization_id()
+        if not org_id:
+            return {"fewshots": "", "count": 0}
+
         from agentic_eval.core.embeddings.embedding_manager import EmbeddingManager
 
         inputs, input_cols = self._resolve_input_mapping()
@@ -1207,14 +1250,25 @@ class EvalOrchestrator:
         if not inputs:
             return {"fewshots": "", "count": 0}
 
+        workspace = self.eval_config.workspace
+        workspace_id = str(workspace.id) if workspace is not None else None
+
         em = EmbeddingManager()
         try:
+            if workspace is not None and workspace.is_default:
+                em.db_client.close()
+                em.db_client = default_feedback_vectors(
+                    org_id, self.eval_config.eval_template_id, str(workspace.id)
+                )
+                # The identity filter includes feedback written without a
+                # workspace tag and runs before the nearest-neighbor limit.
+                workspace_id = None
             examples = em.retrieve_avg_rag_based_examples(
                 eval_id=self.eval_config.eval_template_id,
                 inputs=inputs,
                 input_cols=input_cols,
-                organization_id=self._resolve_organization_id(),
-                workspace_id=None,  # feedback is stored without workspace_id in all write paths
+                organization_id=org_id,
+                workspace_id=workspace_id,
             )
             fewshots = em.process_examples(
                 examples,
@@ -1243,7 +1297,7 @@ class EvalOrchestrator:
         connector_id: Any,
         organization_id: Any,
         tool_name: str,
-        expected_target: tuple[str, str],
+        expected_target: tuple[str, str] | tuple[str, str, Any],
     ) -> None:
         """Recheck connector settings and caller access before an outbound
         MCP request; raises ``AttemptRefused`` when unavailable."""
@@ -1302,18 +1356,19 @@ class EvalOrchestrator:
             if guard is not None:
                 guard.check()
 
-            # Find an accessible connector that currently exposes this tool
-            connectors = MCPConnector.objects.filter(
+            from ee.agenthub.eval_orchestrator.utils import resolve_mcp_workspace_id
+
+            workspace_id = resolve_mcp_workspace_id(org_id, workspace)
+            if workspace_id is None:
+                return unavailable
+
+            # Find an accessible connector in the current workspace that currently exposes this tool
+            connectors = MCPConnector.no_workspace_objects.filter(
                 organization_id=org_id,
+                workspace_id=workspace_id,
                 is_active=True,
                 is_verified=True,
             ).select_related("organization")
-            if workspace is not None:
-                from model_hub.utils.workspace_scope import workspace_filter
-
-                connectors = connectors.filter(
-                    workspace_filter(workspace, field_name="workspace")
-                )
 
             connector: MCPConnector | None = None
             for candidate in connectors:
@@ -1332,7 +1387,11 @@ class EvalOrchestrator:
 
             connector_id = connector.id
             connector_org_id = connector.organization_id
-            expected_target = (connector.server_url, connector.transport)
+            expected_target = (
+                connector.server_url,
+                connector.transport,
+                MCPConnectorProxy._credential_fingerprint(connector),
+            )
             sent = False
 
             def before_send() -> None:
@@ -1718,8 +1777,17 @@ Respond with ONLY the JSON object, no markdown fences."""
         images → {"type": "image_url", "image_url": {"url": ...}}
         audio  → {"type": "image_url", "image_url": {"url": ...}} (same block type)
         pdf    → {"type": "file", "file": {"file_id": ..., "format": "application/pdf"}}
+
+        Own-storage and non-HTTP media references are withheld instead of
+        being passed through as multimodal blocks.
         """
-        content: list = []
+        from agentic_eval.core.llm.judge_text_sanitizer import (
+            WITHHELD_REFERENCE_PLACEHOLDER,
+            is_withheld_judge_media_reference,
+            withhold_judge_text_references,
+        )
+
+        content: list[dict[str, Any]] = []
 
         for i, item in enumerate(media, 1):
             media_type = item.get("type", "")
@@ -1727,36 +1795,55 @@ Respond with ONLY the JSON object, no markdown fences."""
             if not url:
                 continue
 
+            withheld = is_withheld_judge_media_reference(url)
+            block: dict[str, Any]
             if media_type == "image":
+                block = (
+                    {"type": "text", "text": WITHHELD_REFERENCE_PLACEHOLDER}
+                    if withheld
+                    else {"type": "image_url", "image_url": {"url": url}}
+                )
                 content.extend(
                     [
                         {"type": "text", "text": f"<image_{i}>"},
-                        {"type": "image_url", "image_url": {"url": url}},
+                        block,
                         {"type": "text", "text": f"</image_{i}>"},
                     ]
                 )
             elif media_type == "audio":
+                block = (
+                    {"type": "text", "text": WITHHELD_REFERENCE_PLACEHOLDER}
+                    if withheld
+                    else {"type": "image_url", "image_url": {"url": url}}
+                )
                 content.extend(
                     [
                         {"type": "text", "text": f"<audio_{i}>"},
-                        {"type": "image_url", "image_url": {"url": url}},
+                        block,
                         {"type": "text", "text": f"</audio_{i}>"},
                     ]
                 )
             elif media_type == "pdf":
+                block = (
+                    {"type": "text", "text": WITHHELD_REFERENCE_PLACEHOLDER}
+                    if withheld
+                    else {
+                        "type": "file",
+                        "file": {"file_id": url, "format": "application/pdf"},
+                    }
+                )
                 content.extend(
                     [
                         {"type": "text", "text": f"<pdf_{i}>"},
-                        {
-                            "type": "file",
-                            "file": {"file_id": url, "format": "application/pdf"},
-                        },
+                        block,
                         {"type": "text", "text": f"</pdf_{i}>"},
                     ]
                 )
 
-        # Append the text prompt after all media blocks
-        content.append({"type": "text", "text": text_prompt})
+        # Append the sanitized text prompt after all media blocks
+        content.append(
+            {"type": "text", "text": withhold_judge_text_references(text_prompt)}
+        )
 
         return content
 

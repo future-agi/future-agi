@@ -36,6 +36,8 @@ class LayoutTests(unittest.TestCase):
         self.model = {"services": {}, "volumes": copy.deepcopy(self.contract["volumes"])}
         for name, row in self.contract["services"].items():
             self.model["services"][name] = {"profiles": row["profiles"], "restart": row["restart"], "volumes": copy.deepcopy(row["mounts"])}
+            if row.get("tmpfs"):
+                self.model["services"][name]["tmpfs"] = [target + ":rw,nosuid,nodev" for target in row["tmpfs"]]
 
     def fails(self):
         with self.assertRaisesRegex(gate.GateError, "update .*automatic-layout|update docker-compose"):
@@ -105,7 +107,7 @@ class LayoutTests(unittest.TestCase):
         self.fails()
 
     def test_indirect_mount_and_swarm_restart_fail(self):
-        for field, value in (("volumes_from", ["other"]), ("tmpfs", ["/data"]),
+        for field, value in (("volumes_from", ["other"]),
                              ("deploy", {"restart_policy": {"condition": "any"}})):
             with self.subTest(field=field):
                 self.model["services"]["app"][field] = value
@@ -114,6 +116,48 @@ class LayoutTests(unittest.TestCase):
 
     def test_external_volume_fails(self):
         self.model["volumes"]["app-data"] = {"external": True}
+        self.fails()
+
+    def test_code_executor_runs_by_default_with_reviewed_tmpfs_scratch(self):
+        self.assertEqual(self.contract["services"]["code-executor"],
+                         {"profiles": [], "restart": "unless-stopped", "mounts": [], "tmpfs": ["/sandbox/scripts", "/tmp"]})
+        self.assertEqual(self.contract["service_storage"]["code-executor"]["ephemeral"], True)
+        self.assertEqual(self.contract["automatic_unsupported"]["services"], {})
+        gate.check_layout(self.model, self.contract)
+
+    def test_tmpfs_options_do_not_change_the_reviewed_target(self):
+        for entries in (["/tmp", "/sandbox/scripts"], ["/tmp:size=64m", "/sandbox/scripts:rw,noexec,uid=65534"]):
+            with self.subTest(entries=entries):
+                self.model["services"]["code-executor"]["tmpfs"] = entries
+                gate.check_layout(self.model, self.contract)
+
+    def test_every_tmpfs_target_must_be_named(self):
+        service = self.model["services"]["code-executor"]
+        for entries in (["/tmp"], ["/tmp", "/sandbox/scripts", "/scratch"], ["/tmp", "/sandbox/other"],
+                        ["/tmp", "/tmp:size=1m", "/sandbox/scripts"]):
+            with self.subTest(entries=entries):
+                service["tmpfs"] = entries
+                self.fails()
+        del service["tmpfs"]
+        self.fails()
+        self.model["services"]["app"]["tmpfs"] = ["/scratch"]
+        self.fails()
+
+    def test_tmpfs_target_cannot_shadow_a_mount(self):
+        self.model["services"]["app"]["tmpfs"] = ["/data"]
+        self.contract["services"]["app"]["tmpfs"] = ["/data"]
+        self.fails()
+
+    def test_not_covered_entries_need_a_reason_and_a_known_name(self):
+        self.contract["automatic_unsupported"]["services"]["serving"] = "  "
+        self.fails()
+        self.contract["automatic_unsupported"]["services"]["serving"] = "Optional model-serving service is excluded in this fixture."
+        gate.check_layout(self.model, self.contract)
+        self.contract["automatic_unsupported"]["services"]["writer"] = "Not defined by Compose"
+        self.fails()
+        del self.contract["automatic_unsupported"]["services"]["writer"]
+        del self.contract["automatic_unsupported"]["services"]["serving"]
+        del self.contract["automatic_unsupported"]
         self.fails()
 
 
@@ -719,7 +763,7 @@ class InspectedNonClickHousePinsTests(unittest.TestCase):
         'fi-collector/pkg/ingestbench/integration_test.go':
             ('ebaaed359ec1b6cfddf6a95f8ae6d243c041549ae56bccfac11247e408d3b90d', 'CREATE TABLE', 159),
         'futureagi/tfc/utils/error_codes.py':
-            ('81b8159b6b743121be2f682b01cd42e5303fb207bac2122216b6cd8d82afe03c', 'CREATE USER', 363),
+            ('afcba460d8cbcfc8fde768f65e118b520bca22228a11468b2192a82187dc88eb', 'CREATE USER', 370),
         'futureagi/tracer/services/instant_eval_answers.py':
             ('043da8d09743ad2a44be4c1538c2ada5423cd9d1f307f0fd8e6ea983050906a7', 'DELETE FROM', 184),
     }
@@ -829,7 +873,12 @@ class StaticEntryPointTests(unittest.TestCase):
         contract = gate.document(self.root / 'deploy/update/automatic-layout.json')
         self.model = self.root / 'model.json'
         self.model.write_text(json.dumps({'volumes': contract['volumes'], 'services': {
-            name: {'profiles': row['profiles'], 'restart': row['restart'], 'volumes': row['mounts']}
+            name: {
+                'profiles': row['profiles'],
+                'restart': row['restart'],
+                'volumes': row['mounts'],
+                **({'tmpfs': [t + ':rw,nosuid,nodev' for t in row['tmpfs']]} if row.get('tmpfs') else {}),
+            }
             for name, row in contract['services'].items()}}))
 
     def run_changed_source(self, path, source, status='M', before=None, flags=('--static',)):

@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "aws-cloudwatch"
-version: "1.0.0"
+version: "1.0.1"
 name: "AWS CloudWatch"
 description: "Query CloudWatch metrics, list alarms, and publish custom telemetry via Amazon CloudWatch."
 vendor:
@@ -20,7 +20,8 @@ tags:
 docsUrl: "https://docs.aws.amazon.com/AmazonCloudWatch/latest/APIReference/Welcome.html"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.aws.amazon.com/AmazonCloudWatch/latest/APIReference/Welcome.html"

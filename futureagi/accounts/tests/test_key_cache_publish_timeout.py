@@ -10,11 +10,12 @@ closed.
 import socket
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
-from django.test import override_settings
 from django.urls import get_resolver
 
+from accounts import key_cache
 from accounts.key_cache import publish_key_revocation
 
 # The stand-in closes its connections this long after the first one arrives,
@@ -75,20 +76,47 @@ class SilentRedis:
 
 
 @pytest.fixture
-def silent_redis():
+def usage_redis_on_real_redis():
+    """Build the usage-metering Redis client before a test overrides REDIS_URL.
+
+    ``ee.usage.services.emitter.get_redis`` caches one client per process,
+    built from REDIS_URL on first use, and request authentication reads rate
+    limits and entitlements through it. If a request in these tests built it,
+    the client would wait on the stand-in, then keep its closed port for every
+    later test in the worker. These tests time the key-cache publish only.
+    """
+    try:
+        from ee.usage.services import emitter
+    except ImportError:
+        yield
+        return
+    saved = emitter._redis_client
+    emitter.get_redis()
+    try:
+        yield
+    finally:
+        emitter._redis_client = saved
+
+
+@pytest.fixture
+def silent_redis(usage_redis_on_real_redis):
     server = SilentRedis().start()
     yield server
     server.close()
 
 
 @pytest.fixture
-def short_redis_timeouts(silent_redis):
-    with override_settings(
-        REDIS_URL=silent_redis.url,
-        REDIS_CACHE_SOCKET_CONNECT_TIMEOUT_SECONDS=TEST_SOCKET_TIMEOUT_SECONDS,
-        REDIS_CACHE_SOCKET_TIMEOUT_SECONDS=TEST_SOCKET_TIMEOUT_SECONDS,
-    ):
-        yield
+def short_redis_timeouts(silent_redis, monkeypatch):
+    monkeypatch.setattr(
+        key_cache,
+        "settings",
+        SimpleNamespace(
+            REDIS_URL=silent_redis.url,
+            REDIS_CACHE_SOCKET_CONNECT_TIMEOUT_SECONDS=TEST_SOCKET_TIMEOUT_SECONDS,
+            REDIS_CACHE_SOCKET_TIMEOUT_SECONDS=TEST_SOCKET_TIMEOUT_SECONDS,
+        ),
+    )
+    yield
 
 
 def test_publish_returns_within_socket_timeouts_when_redis_does_not_reply(
@@ -103,16 +131,22 @@ def test_publish_returns_within_socket_timeouts_when_redis_does_not_reply(
     )
 
 
-def test_publish_keeps_its_timeouts_when_the_redis_url_sets_longer_ones(silent_redis):
+def test_publish_keeps_its_timeouts_when_the_redis_url_sets_longer_ones(
+    silent_redis, monkeypatch
+):
     url = f"{silent_redis.url}?socket_timeout=30&socket_connect_timeout=30"
-    with override_settings(
-        REDIS_URL=url,
-        REDIS_CACHE_SOCKET_CONNECT_TIMEOUT_SECONDS=TEST_SOCKET_TIMEOUT_SECONDS,
-        REDIS_CACHE_SOCKET_TIMEOUT_SECONDS=TEST_SOCKET_TIMEOUT_SECONDS,
-    ):
-        started = time.monotonic()
-        publish_key_revocation("api-key-synthetic", "secret-key-synthetic")
-        elapsed = time.monotonic() - started
+    monkeypatch.setattr(
+        key_cache,
+        "settings",
+        SimpleNamespace(
+            REDIS_URL=url,
+            REDIS_CACHE_SOCKET_CONNECT_TIMEOUT_SECONDS=TEST_SOCKET_TIMEOUT_SECONDS,
+            REDIS_CACHE_SOCKET_TIMEOUT_SECONDS=TEST_SOCKET_TIMEOUT_SECONDS,
+        ),
+    )
+    started = time.monotonic()
+    publish_key_revocation("api-key-synthetic", "secret-key-synthetic")
+    elapsed = time.monotonic() - started
     assert elapsed < PUBLISH_DEADLINE_SECONDS, (
         f"publish took {elapsed:.1f}s with Redis not replying and URL timeouts "
         f"of 30s, want under {PUBLISH_DEADLINE_SECONDS}s"
