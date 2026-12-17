@@ -787,7 +787,10 @@ class TerminalRecorder:
         phases = self.phases.setdefault(report.nodeid, [])
         # xdist's handle_crashitem builds the crashed test's report on the
         # controller, without the worker's ci_terminal_status; fall back to
-        # its outcome so the crashed test's name is still recorded.
+        # its outcome so the crashed test's name is still recorded. That test
+        # never reaches teardown, so its row is written now: a failed row the
+        # shard's retry may replace, or a named failure if it is not retried.
+        crashed = not hasattr(report, "ci_terminal_status")
         status = getattr(report, "ci_terminal_status", report.outcome)
         phase = [report.when, status]
         if status == "runtime-skip":
@@ -798,7 +801,7 @@ class TerminalRecorder:
                 phases.append(phase)
             return
         phases.append(phase)
-        if report.when == "teardown":
+        if report.when == "teardown" or crashed:
             with open(self.path, "a", encoding="utf-8") as out:
                 out.write(
                     json.dumps(
