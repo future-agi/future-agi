@@ -527,6 +527,7 @@ def _projection_columns(columns: list[str]) -> tuple[str, ...]:
 _EXPORT_COLUMN_SQL: dict[str, str] = {
     "project_id": "toString(project_id)",
     "trace_id": "trace_id",
+    "trace_session_id": "toString(trace_session_id)",
     "parent_span_id": "parent_span_id",
     "name": "name",
     "observation_type": "observation_type",
@@ -567,6 +568,8 @@ _EXPORT_FIELD_COLUMNS: dict[str, set[str]] = {
     "project_id": {"project_id"},
     "trace": {"trace_id"},
     "trace_id": {"trace_id"},
+    "session_id": {"trace_session_id"},
+    "trace_session_id": {"trace_session_id"},
     "parent_span_id": {"parent_span_id"},
     "id": set(),
     "name": {"name"},
@@ -637,7 +640,9 @@ def _row_to_dict(keys: tuple[str, ...] | list[str], row: tuple) -> dict[str, Any
         if k in d:
             v = d[k]
             d[k] = (
-                None if v in (None, "", "00000000-0000-0000-0000-000000000000") else v
+                None
+                if v in (None, "", "NULL", "00000000-0000-0000-0000-000000000000")
+                else v
             )
     return d
 
@@ -2385,7 +2390,10 @@ class CHSpanReader:
             # or ClickHouse 25.3's analyzer rejects `PREWHERE project_id = ...`
             # with Code 184 ILLEGAL_AGGREGATION.
             sql_alias = (
-                f"{alias}_str" if include_traj and alias == "project_id" else alias
+                f"{alias}_str"
+                if (include_traj and alias == "project_id")
+                or alias == "trace_session_id"
+                else alias
             )
             select_exprs.append(
                 f"argMax({_EXPORT_COLUMN_SQL[alias]}, _version) AS {sql_alias}"
@@ -2418,7 +2426,7 @@ class CHSpanReader:
             },
         ).result_rows
 
-        dicts = [dict(zip(aliases, row, strict=False)) for row in rows]
+        dicts = [_row_to_dict(aliases, row) for row in rows]
         export_scope = _ReadScope.of(
             project_id=project_id, project_ids=pids, org_id=org_id
         )

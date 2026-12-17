@@ -30,6 +30,7 @@ const newIdempotencyKey = () =>
  * as the code panels, so the create body is the one the New sandbox drawer
  * sends for this deployment's caps rather than a fixed image or template.
  */
+// eslint-disable-next-line react-refresh/only-export-components -- shared snippet builder for this modal's tests.
 export function buildRestSnippet(
   sandboxId,
   caps,
@@ -197,7 +198,7 @@ export function SandboxSdkSnippets({
             bgcolor: "background.neutral",
             color: "text.primary",
             fontFamily: MONO,
-            fontSize: 12.5,
+            fontSize: 12,
             overflowX: "auto",
             border: "1px solid",
             borderColor: "divider",
@@ -239,7 +240,7 @@ export function SandboxSdkSnippets({
             bgcolor: "background.neutral",
             color: "text.primary",
             fontFamily: MONO,
-            fontSize: 12.5,
+            fontSize: 12,
             lineHeight: 1.6,
             overflowX: "auto",
             border: "1px solid",

@@ -131,8 +131,9 @@ describe("dataset grid column definitions on AG Grid Community", () => {
     expect(restored.field).toBe(original.field);
   });
 
-  it("gives integer and float columns no AG Grid data type", () => {
-    expect(config(column("a", "integer")).cellDataType).toBe(false);
+  it("gives integer columns the text type and float columns no AG Grid data type", () => {
+    // Integer edits stay text so AG Grid's numeric parser cannot round them.
+    expect(config(column("a", "integer")).cellDataType).toBe("text");
     expect(config(column("b", "float")).cellDataType).toBe(false);
     expect(config(column("c", "text")).cellDataType).toBe("text");
     expect(getTypeDefinitions().json.extendsDataType).toBe("object");
