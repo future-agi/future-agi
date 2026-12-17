@@ -696,8 +696,8 @@
     },
     {
       "path": "deploy/standalone/bin/bootstrap.py",
-      "before_sha256": "e086236dfa7edb925309b5824933e56dfa3eb2300872033dd2b1d73abe4a73f5",
-      "after_sha256": "116ba5edcd428a984057aa0b0ef06de8d53f1da25ddb1da858382664274f8c7a",
+      "before_sha256": "116ba5edcd428a984057aa0b0ef06de8d53f1da25ddb1da858382664274f8c7a",
+      "after_sha256": "1f59ef14518fb058b150942ef8014d304f212e4bb0b6b408cca9d5fead83aace",
       "declaration": {
         "schema_version": 1,
         "risk_classes": [
@@ -725,9 +725,9 @@
           "clickhouse:derived_metric_snapshot_buckets",
           "clickhouse:schema_versions"
         ],
-        "mitigation": "No statement changes; the single DROP DATABASE statement is untouched. migrate_and_seed returns no fingerprint when an advisory step fails so the next boot reruns migrate and seeds, and a known-migrations check runs first. No ClickHouse schema or data change.",
+        "mitigation": "No statement changes; the single DROP DATABASE text in an operator log hint is untouched. migrate_and_seed now removes the boot fingerprint file before running migrate and seeds, so a failed or interrupted migrate is rerun on the next boot instead of skipped; a successful boot still writes the fingerprint at the end. The only new I/O is unlinking that marker file: no database lock, no scan, no ClickHouse schema or data change.",
         "reviewer": "nik13",
-        "review": "https://github.com/future-agi/future-agi/pull/11906#discussion_r4958340567",
+        "review": "https://github.com/future-agi/future-agi/pull/12480#discussion_r4961799022",
         "large_volume_rehearsal": true
       }
     },
@@ -1119,6 +1119,25 @@
         "mitigation": "No statement changes: the same eight CREATE/DROP/ALTER statements, only shifted lines. The native client is wrapped in guard_native_client and an optional before_write hook runs before the existing tombstone ALTER TABLE UPDATE deleted = 1 and the bulk insert. No new mutation, schema change or backfill.",
         "reviewer": "nik13",
         "review": "https://github.com/future-agi/future-agi/pull/11906#discussion_r4958340567",
+        "large_volume_rehearsal": true
+      }
+    },
+    {
+      "path": "futureagi/agentic_eval/core/embeddings/embedding_manager.py",
+      "before_sha256": "e549ccb4296d81c6f20d2f59de3daa13a8e1a66f15538fe18530e1d57897b0f0",
+      "after_sha256": "02049f5837c7f5447c49f47e6266aac6dd5818c5a7b8188a0ea7f901b163ef7f",
+      "declaration": {
+        "schema_version": 1,
+        "risk_classes": [
+          "clickhouse_change",
+          "clickhouse_mutation"
+        ],
+        "tables": [
+          "clickhouse:syn"
+        ],
+        "mitigation": "delete_kb_chunks adds one ALTER TABLE syn DELETE mutation, run only when a user deletes a whole knowledge base (remove_kb_files). It is scoped by eval_id (the KB id) and organization_id with both values bound as query parameters, the same mutation kind the existing per-file delete_chunks already issues on syn. Asynchronous (no mutations_sync): ClickHouse rewrites the parts holding that KB's chunks in the background. No schema change, no upgrade-time statement, no backfill; a missing table is a logged no-op. The other three statements are unchanged; the only other edit is a structured log event.",
+        "reviewer": "nik13",
+        "review": "https://github.com/future-agi/future-agi/pull/12384#discussion_r4959817372",
         "large_volume_rehearsal": true
       }
     }

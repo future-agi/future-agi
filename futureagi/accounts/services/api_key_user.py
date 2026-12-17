@@ -10,6 +10,8 @@ from accounts.models.user import OrgApiKey, User
 INVALID_API_KEY_MESSAGE = "Invalid API key or secret key"
 # Key types whose user is null: the user who minted the key acts for it.
 MINTER_ACTS_KEY_TYPES = frozenset({"coding_agent", "rl_trainer"})
+# Machine keys: an organization's Require-2FA policy never checks the acting user.
+TWO_FACTOR_EXEMPT_KEY_TYPES = frozenset({"system", "coding_agent", "rl_trainer"})
 
 
 def system_key_user(org_api_key: OrgApiKey) -> User | None:

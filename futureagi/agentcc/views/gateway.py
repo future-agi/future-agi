@@ -71,6 +71,10 @@ from agentcc.serializers.contracts import (
     GatewayHealthResponseSerializer,
     GatewayListResponseSerializer,
     GatewayMCPGuardrailsUpdateRequestSerializer,
+    GatewayMCPPromptGetRequestSerializer,
+    GatewayMCPPromptGetResponseSerializer,
+    GatewayMCPResourceReadRequestSerializer,
+    GatewayMCPResourceReadResponseSerializer,
     GatewayMCPServerRemoveRequestSerializer,
     GatewayMCPServerUpdateRequestSerializer,
     GatewayMCPServerUpdateResponseSerializer,
@@ -157,6 +161,10 @@ from agentcc.services.guardrail_sync import (
     org_config_versions,
     strip_guardrails_internal_keys,
     submitted_guardrail_secret_keys,
+)
+from agentcc.services.managed_connector_catalog import (
+    mcp_managed_server_entry_error,
+    mcp_managed_servers_write_error,
 )
 from agentcc.services.org_config_secrets import (
     MASKED_SECTIONS,
@@ -1362,7 +1370,19 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                     elif field == "budgets":
                         reason = budget_keys_validation_error(org, value)
                     elif field == "mcp":
-                        reason = mcp_server_id_error(value, stored_mcp=existing)
+                        reason = (
+                            mcp_server_id_error(value, stored_mcp=existing)
+                            or mcp_managed_servers_write_error(
+                                submitted,
+                                stored_mcp=existing,
+                                allow_unchanged_saved=True,
+                            )
+                            or mcp_managed_servers_write_error(
+                                value,
+                                stored_mcp=existing,
+                                allow_unchanged_saved=True,
+                            )
+                        )
                     else:
                         reason = None
                     if reason:
@@ -2802,6 +2822,13 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
         ).first()
         mcp = (cfg.mcp or {}) if cfg else {}
         servers = mcp.get("servers") or {}
+
+        def _env_flag(name: str, default: bool = True) -> bool:
+            raw = os.environ.get(name)
+            if raw is None or not raw.strip():
+                return default
+            return raw.strip().lower() not in {"0", "false", "no", "off"}
+
         payload: dict[str, Any] = {
             "enabled": mcp.get("enabled") is True,
             "sessions": 0,
@@ -2809,6 +2836,17 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             "resources": 0,
             "prompts": 0,
             "servers": [{"id": sid, "status": "configured"} for sid in servers],
+            "features": {
+                "approvals": _env_flag("AGENTCC_MCP_APPROVALS_ENABLED", True),
+                "virtual_servers": _env_flag(
+                    "AGENTCC_MCP_VIRTUAL_SERVERS_ENABLED", True
+                ),
+                "catalog": _env_flag("AGENTCC_MCP_CATALOG_ENABLED", True),
+                "credential_vault": _env_flag(
+                    "AGENTCC_MCP_CREDENTIAL_VAULT_ENABLED", True
+                ),
+                "client_oauth": _env_flag("AGENTCC_MCP_CLIENT_OAUTH_ENABLED", True),
+            },
         }
         caps = probe_gateway_runtime_capabilities()
         profile = caps.get("deployment_profile")
@@ -2933,6 +2971,13 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 # URL credentials and header values are put back first: the
                 # token and key rule compares the URL as saved.
                 saved = servers.get(server_id)
+                if reason := mcp_managed_server_entry_error(
+                    server_id,
+                    server_config,
+                    saved=saved,
+                    allow_unchanged_saved=False,
+                ):
+                    raise SettingsRefused(reason)
                 servers[server_id] = mcp_server_with_saved_credentials(
                     server_id,
                     restore_mcp_server_secrets(server_id, server_config, saved),
@@ -3100,6 +3145,63 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
     @action(detail=True, methods=["get"], url_path="mcp-prompts")
     def mcp_prompts(self, request, pk=None):
         return self._gm.success_response([])
+
+    @validated_request(
+        request_serializer=GatewayMCPResourceReadRequestSerializer,
+        responses={
+            200: GatewayMCPResourceReadResponseSerializer,
+            **GATEWAY_BAD_REQUEST_RESPONSES,
+        },
+        reject_unknown_fields=True,
+    )
+    @action(detail=True, methods=["post"], url_path="mcp-resources/read")
+    def read_mcp_resource(self, request, pk=None):
+        """Read an MCP resource through the org-scoped gateway admin endpoint."""
+        org = self._current_org(request)
+        if not org:
+            return self._gm.bad_request("Organization context is required.")
+        uri = request.validated_data["uri"].strip()
+        if not uri:
+            return self._gm.bad_request("Resource URI is required.")
+        try:
+            client = get_gateway_client()
+            result = client.mcp_read_resource(org.id, uri)
+            return self._gm.success_response(result)
+        except GatewayClientError as e:
+            return self._gm.bad_request(
+                str(e) or "Failed to read MCP resource from gateway."
+            )
+        except Exception as e:  # noqa: BLE001 - action boundary
+            return self._failed("read_mcp_resource_error", e)
+
+    @validated_request(
+        request_serializer=GatewayMCPPromptGetRequestSerializer,
+        responses={
+            200: GatewayMCPPromptGetResponseSerializer,
+            **GATEWAY_BAD_REQUEST_RESPONSES,
+        },
+        reject_unknown_fields=True,
+    )
+    @action(detail=True, methods=["post"], url_path="mcp-prompts/get")
+    def get_mcp_prompt(self, request, pk=None):
+        """Render an MCP prompt through the org-scoped gateway admin endpoint."""
+        org = self._current_org(request)
+        if not org:
+            return self._gm.bad_request("Organization context is required.")
+        name = request.validated_data["name"].strip()
+        if not name:
+            return self._gm.bad_request("Prompt name is required.")
+        arguments = request.validated_data.get("arguments") or {}
+        try:
+            client = get_gateway_client()
+            result = client.mcp_get_prompt(org.id, name, arguments)
+            return self._gm.success_response(result)
+        except GatewayClientError as e:
+            return self._gm.bad_request(
+                str(e) or "Failed to render MCP prompt from gateway."
+            )
+        except Exception as e:  # noqa: BLE001 - action boundary
+            return self._failed("get_mcp_prompt_error", e)
 
     # --- Per-org config helpers ---
 
