@@ -809,10 +809,12 @@ function ReadyDashboard({
   const date = reportWindow(periods.id, stamp);
   const diagnostic = DIAGNOSTICS.some((entry) => entry.id === view);
   const grid = !map && !diagnostic;
+  // Over time draws each topic's measure, so it keeps Measure and Compare.
+  const measured = !map && (!volumeView || view === "time");
   const choices = useLiveRead(
     "measures",
     { project_id: projectId, lens: lensId },
-    Boolean(lensId) && !map && !volumeView,
+    Boolean(lensId) && measured,
   );
   const measures = measureChoices(
     choices.isError ? null : choices.data,
@@ -1479,8 +1481,7 @@ function ReadyDashboard({
             caption="Pictures of the same topics; each Explore view answers one question."
           />
           {map && <Box ref={setMapLead} sx={{ display: "contents" }} />}
-          {!map &&
-            !volumeView &&
+          {measured &&
             measures.length > 0 &&
             (!diagnostic || ["moved", "hurt"].includes(view)) && (
               <Choice
@@ -1510,7 +1511,7 @@ function ReadyDashboard({
           )}
           {!map &&
             !split &&
-            (view === "bars" || view === "table" || view === "moved") && (
+            ["bars", "table", "moved", "time"].includes(view) && (
               <Choice
                 label="Compare"
                 options={baselines}

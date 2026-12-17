@@ -737,6 +737,11 @@ export function Results({ lens, releases, crossScope = null, ...props }) {
     <Typography component="h2" sx={titleStyle}>
       Which requests hit which failures
     </Typography>
+  ) : smallMultiples ? (
+    // Each card draws the measure over the server's 14 days.
+    <Typography component="h2" sx={titleStyle}>
+      {model.measure.label} · 14 days
+    </Typography>
   ) : (
     <Typography component="h2" sx={titleStyle}>
       {title} · {formatCount(topics.length)}{" "}
@@ -809,9 +814,11 @@ export function Results({ lens, releases, crossScope = null, ...props }) {
         )}
         {!bars && !crossed && view !== "table" && !model.splits.length && (
           <Box sx={small}>
-            {model.source === "live"
-              ? "Daily counts · UTC"
-              : "Up to 14 days · UTC"}
+            {smallMultiples
+              ? `Line: ${model.measure.label.toLowerCase()} a day · bars: ${model.unit_label?.many || "sessions"} a day · UTC`
+              : model.source === "live"
+                ? "Daily counts · UTC"
+                : "Up to 14 days · UTC"}
           </Box>
         )}
       </Stack>

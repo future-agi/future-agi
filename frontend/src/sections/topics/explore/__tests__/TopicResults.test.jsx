@@ -227,6 +227,36 @@ describe("live topics table", () => {
     expect(cards[0]).toHaveTextContent("Refund status");
   });
 
+  it("draws each card's 14 days, its line in its card's colour", () => {
+    const days = Array.from({ length: 14 }, (_, i) => ({
+      date: `2026-12-${String(i + 1).padStart(2, "0")}`,
+      value: 100,
+    }));
+    const refund = row("refund", "Refund status", 12500, 0.61, 0.92, {
+      chips: ["got_worse"],
+      // The time range is 7 days; the cards still draw the server's 14.
+      sparkline: days.slice(-7),
+      trend: days,
+      measure_daily: days.map((d, i) => ({
+        date: d.date,
+        value: i < 9 ? 0.92 : 0.6,
+      })),
+    });
+    renderTable({ source: "live" }, [refund], "time");
+    expect(
+      screen.getByRole("heading", { name: "Resolution rate · 14 days" }),
+    ).toBeInTheDocument();
+    const grid = screen.getByRole("region", { name: "Topics over time" });
+    expect(within(grid).getByTestId("time-card-days")).toHaveTextContent(
+      "Dec 1Dec 14",
+    );
+    expect(within(grid).getByTestId("time-card-line")).toHaveAttribute(
+      "data-tone",
+      "worse",
+    );
+    expect(within(grid).getByText("100%")).toBeInTheDocument();
+  });
+
   it("says who reads the ending, and what Ended badly counts", async () => {
     renderTable({
       source: "live",
