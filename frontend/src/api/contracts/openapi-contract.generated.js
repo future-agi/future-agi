@@ -4832,7 +4832,111 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/agentcc/account-pools/models/": {
+      get: {
+        operationId: "agentcc_account-pools_models_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/AccountPoolsModelsResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/account-pools/models/refresh/": {
+      post: {
+        operationId: "agentcc_account-pools_models_refresh_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/AgentccEmptyRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/AccountPoolsModelsRefreshResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/account-pools/oauth/callback/": {
+      get: {
+        operationId: "agentcc_account-pools_oauth_callback_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          state: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+          code: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+          error: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/AccountPoolOAuthCallbackResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/agentcc/account-pools/oauth/client-config/": {
+      get: {
+        operationId: "agentcc_account-pools_oauth_client-config_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/AccountPoolOAuthClientConfigListResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId: "agentcc_account-pools_oauth_client-config_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/AccountPoolOAuthClientConfigRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/AccountPoolOAuthClientConfigResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
       put: {
         operationId: "agentcc_account-pools_oauth_client-config_update",
         runtimeRequestValidation: true,
@@ -4905,6 +5009,23 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
         },
       },
+      post: {
+        operationId: "agentcc_account-pools_policy_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/AccountPoolPolicyRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/AccountPoolPolicyResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
       put: {
         operationId: "agentcc_account-pools_policy_update",
         runtimeRequestValidation: true,
@@ -4916,6 +5037,25 @@ export const OPENAPI_CONTRACT = Object.freeze({
         responses: {
           200: {
             $ref: "#/definitions/AccountPoolPolicyResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/account-pools/test/": {
+      post: {
+        operationId: "agentcc_account-pools_test_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/AccountPoolTestRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/AccountPoolTestResponse",
           },
           default: {
             $ref: "#/definitions/ManagementAPIErrorResponse",
@@ -7969,6 +8109,25 @@ export const OPENAPI_CONTRACT = Object.freeze({
         responses: {
           201: {
             $ref: "#/definitions/AgentccProviderCredential",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/provider-credentials/{id}/test/": {
+      post: {
+        operationId: "agentcc_provider-credentials_test",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/AgentccEmptyRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/ProviderConnectionTestResponse",
           },
           default: {
             $ref: "#/definitions/ManagementAPIErrorResponse",
@@ -76291,6 +76450,45 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    AccountPoolOAuthCallbackResponse: {
+      type: "object",
+      properties: {
+        account: {
+          $ref: "#/definitions/AccountPoolItem",
+        },
+        provider: {
+          title: "Provider",
+          type: "string",
+        },
+        state: {
+          title: "State",
+          type: "string",
+        },
+      },
+    },
+    AccountPoolOAuthClientConfigListResponse: {
+      type: "object",
+      properties: {
+        object: {
+          title: "Object",
+          type: "string",
+        },
+        configs: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/AccountPoolOAuthClientConfigResponse",
+          },
+          default: [],
+        },
+        data: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/AccountPoolOAuthClientConfigResponse",
+          },
+          default: [],
+        },
+      },
+    },
     AccountPoolOAuthClientConfigRequest: {
       type: "object",
       properties: {
@@ -76338,6 +76536,47 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Client id",
           type: "string",
         },
+        has_client_secret: {
+          title: "Has client secret",
+          type: "boolean",
+        },
+        has_secret: {
+          title: "Has secret",
+          type: "boolean",
+        },
+        redirect_uri: {
+          title: "Redirect uri",
+          type: "string",
+        },
+        auth_url: {
+          title: "Auth url",
+          type: "string",
+        },
+        token_url: {
+          title: "Token url",
+          type: "string",
+        },
+        scopes: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+          default: [],
+        },
+        configured: {
+          title: "Configured",
+          type: "boolean",
+        },
+        updated_at: {
+          title: "Updated at",
+          type: "string",
+          "x-nullable": true,
+        },
+      },
+      default: {
+        scopes: [],
+        updated_at: null,
       },
     },
     AccountPoolOAuthExchangeRequest: {
@@ -76494,6 +76733,87 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    AccountPoolTestRequest: {
+      type: "object",
+      properties: {
+        model: {
+          title: "Model",
+          type: "string",
+        },
+        provider: {
+          title: "Provider",
+          type: "string",
+        },
+        account_id: {
+          title: "Account id",
+          type: "string",
+        },
+        prompt: {
+          title: "Prompt",
+          type: "string",
+        },
+        system: {
+          title: "System",
+          type: "string",
+        },
+        max_tokens: {
+          title: "Max tokens",
+          type: "integer",
+          minimum: 0,
+        },
+      },
+    },
+    AccountPoolTestResponse: {
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "string",
+        },
+        requested_model: {
+          title: "Requested model",
+          type: "string",
+        },
+        model: {
+          title: "Model",
+          type: "string",
+        },
+        reply: {
+          title: "Reply",
+          type: "string",
+        },
+        finish_reason: {
+          title: "Finish reason",
+          type: "string",
+        },
+        routed_account: {
+          $ref: "#/definitions/AccountPoolTestAccount",
+        },
+        latency_ms: {
+          title: "Latency ms",
+          type: "integer",
+        },
+        usage: {
+          $ref: "#/definitions/AccountPoolTestUsage",
+        },
+        cache_read_tokens: {
+          title: "Cache read tokens",
+          type: "integer",
+        },
+        sticky_account_hit: {
+          title: "Sticky account hit",
+          type: "boolean",
+        },
+        strategy: {
+          title: "Strategy",
+          type: "string",
+        },
+        attempts: {
+          title: "Attempts",
+          type: "integer",
+        },
+      },
+    },
     AccountPoolUpdateRequest: {
       type: "object",
       properties: {
@@ -76639,6 +76959,97 @@ export const OPENAPI_CONTRACT = Object.freeze({
         source: {
           title: "Source",
           type: "string",
+        },
+      },
+    },
+    AccountPoolsModelsRefreshResponse: {
+      type: "object",
+      properties: {
+        last_refreshed_at: {
+          title: "Last refreshed at",
+          type: "string",
+          "x-nullable": true,
+        },
+        last_attempt_at: {
+          title: "Last attempt at",
+          type: "string",
+          "x-nullable": true,
+        },
+        model_count: {
+          title: "Model count",
+          type: "integer",
+        },
+        live_model_count: {
+          title: "Live model count",
+          type: "integer",
+        },
+        static_fallback_count: {
+          title: "Static fallback count",
+          type: "integer",
+        },
+        catalog_model_count: {
+          title: "Catalog model count",
+          type: "integer",
+        },
+        provider_count: {
+          title: "Provider count",
+          type: "integer",
+        },
+        connected_provider_count: {
+          title: "Connected provider count",
+          type: "integer",
+        },
+        live_synced: {
+          title: "Live synced",
+          type: "integer",
+        },
+        live_failed: {
+          title: "Live failed",
+          type: "integer",
+        },
+        errors: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/AccountPoolRefreshError",
+          },
+          default: [],
+        },
+        providers: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/AccountPoolProviderCatalogEntry",
+          },
+          default: [],
+        },
+        models: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/AccountPoolModelSummary",
+          },
+          default: [],
+        },
+      },
+    },
+    AccountPoolsModelsResponse: {
+      type: "object",
+      properties: {
+        object: {
+          title: "Object",
+          type: "string",
+        },
+        models: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/AccountPoolModelSummary",
+          },
+          default: [],
+        },
+        data: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/AccountPoolModelSummary",
+          },
+          default: [],
         },
       },
     },
@@ -121527,6 +121938,19 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    ProviderConnectionTestResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/ProviderConnectionTestResult",
+        },
+      },
+    },
     ProviderStatusResponse: {
       required: ["status", "result"],
       type: "object",
@@ -142214,6 +142638,61 @@ export const OPENAPI_CONTRACT = Object.freeze({
         created_at: null,
       },
     },
+    AccountPoolTestAccount: {
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+        },
+        label: {
+          title: "Label",
+          type: "string",
+        },
+        provider: {
+          title: "Provider",
+          type: "string",
+        },
+        scope: {
+          title: "Scope",
+          type: "string",
+        },
+        auth_type: {
+          title: "Auth type",
+          type: "string",
+        },
+        key_fingerprint: {
+          title: "Key fingerprint",
+          type: "string",
+        },
+      },
+      "x-nullable": true,
+    },
+    AccountPoolTestUsage: {
+      type: "object",
+      properties: {
+        prompt_tokens: {
+          title: "Prompt tokens",
+          type: "integer",
+        },
+        completion_tokens: {
+          title: "Completion tokens",
+          type: "integer",
+        },
+        total_tokens: {
+          title: "Total tokens",
+          type: "integer",
+        },
+        cache_read_tokens: {
+          title: "Cache read tokens",
+          type: "integer",
+        },
+        cache_write_tokens: {
+          title: "Cache write tokens",
+          type: "integer",
+        },
+      },
+    },
     AccountPoolsAnalyticsByAccount: {
       required: [
         "account_pool_id",
@@ -142485,6 +142964,122 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "integer",
         },
       },
+    },
+    AccountPoolModelSummary: {
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+        },
+        provider: {
+          title: "Provider",
+          type: "string",
+        },
+        account_count: {
+          title: "Account count",
+          type: "integer",
+        },
+        active_accounts: {
+          title: "Active accounts",
+          type: "integer",
+        },
+        cooling_accounts: {
+          title: "Cooling accounts",
+          type: "integer",
+        },
+        headroom_pct: {
+          title: "Headroom pct",
+          type: "number",
+        },
+        scopes: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+          default: [],
+        },
+        auth_types: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+          default: [],
+        },
+      },
+      default: {
+        scopes: [],
+        auth_types: [],
+      },
+    },
+    AccountPoolProviderCatalogEntry: {
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+        },
+        auth_modes: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+          default: [],
+        },
+        oauth_provider: {
+          title: "Oauth provider",
+          type: "string",
+        },
+        default_base_url: {
+          title: "Default base url",
+          type: "string",
+        },
+        models: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+          default: [],
+        },
+        category: {
+          title: "Category",
+          type: "string",
+        },
+      },
+      default: {
+        auth_modes: [],
+        models: [],
+      },
+    },
+    AccountPoolRefreshError: {
+      type: "object",
+      properties: {
+        account_id: {
+          title: "Account id",
+          type: "string",
+        },
+        provider: {
+          title: "Provider",
+          type: "string",
+        },
+        label: {
+          title: "Label",
+          type: "string",
+        },
+        error: {
+          title: "Error",
+          type: "string",
+        },
+      },
+      default: {},
     },
     CreatedGatewayKeyRef: {
       required: ["id", "name"],
@@ -176887,6 +177482,27 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/PromptSimulationScenarioItem",
           },
           readOnly: true,
+        },
+      },
+    },
+    ProviderConnectionTestResult: {
+      required: ["outcome", "message", "code"],
+      type: "object",
+      properties: {
+        outcome: {
+          title: "Outcome",
+          type: "string",
+          enum: ["connected", "refused", "timeout", "error", "not_tested"],
+        },
+        message: {
+          title: "Message",
+          type: "string",
+        },
+        code: {
+          title: "Code",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
         },
       },
     },

@@ -2678,6 +2678,85 @@ export interface AccountPoolsHealthResponseApi {
   accounts?: AccountPoolItemApi[];
 }
 
+export interface AccountPoolModelSummaryApi {
+  id?: string;
+  provider?: string;
+  account_count?: number;
+  active_accounts?: number;
+  cooling_accounts?: number;
+  headroom_pct?: number;
+  scopes?: string[];
+  auth_types?: string[];
+}
+
+export interface AccountPoolsModelsResponseApi {
+  object?: string;
+  models?: AccountPoolModelSummaryApi[];
+  data?: AccountPoolModelSummaryApi[];
+}
+
+export interface AgentccEmptyRequestApi {
+  [key: string]: unknown;
+}
+
+export interface AccountPoolRefreshErrorApi {
+  account_id?: string;
+  provider?: string;
+  label?: string;
+  error?: string;
+}
+
+export interface AccountPoolProviderCatalogEntryApi {
+  id?: string;
+  name?: string;
+  auth_modes?: string[];
+  oauth_provider?: string;
+  default_base_url?: string;
+  models?: string[];
+  category?: string;
+}
+
+export interface AccountPoolsModelsRefreshResponseApi {
+  last_refreshed_at?: string;
+  last_attempt_at?: string;
+  model_count?: number;
+  live_model_count?: number;
+  static_fallback_count?: number;
+  catalog_model_count?: number;
+  provider_count?: number;
+  connected_provider_count?: number;
+  live_synced?: number;
+  live_failed?: number;
+  errors?: AccountPoolRefreshErrorApi[];
+  providers?: AccountPoolProviderCatalogEntryApi[];
+  models?: AccountPoolModelSummaryApi[];
+}
+
+export interface AccountPoolOAuthCallbackResponseApi {
+  account?: AccountPoolItemApi;
+  provider?: string;
+  state?: string;
+}
+
+export interface AccountPoolOAuthClientConfigResponseApi {
+  provider?: string;
+  client_id?: string;
+  has_client_secret?: boolean;
+  has_secret?: boolean;
+  redirect_uri?: string;
+  auth_url?: string;
+  token_url?: string;
+  scopes?: string[];
+  configured?: boolean;
+  updated_at?: string;
+}
+
+export interface AccountPoolOAuthClientConfigListResponseApi {
+  object?: string;
+  configs?: AccountPoolOAuthClientConfigResponseApi[];
+  data?: AccountPoolOAuthClientConfigResponseApi[];
+}
+
 export interface AccountPoolOAuthClientConfigRequestApi {
   provider?: string;
   client_id?: string;
@@ -2686,11 +2765,6 @@ export interface AccountPoolOAuthClientConfigRequestApi {
   auth_url?: string;
   token_url?: string;
   scopes?: string[];
-}
-
-export interface AccountPoolOAuthClientConfigResponseApi {
-  provider?: string;
-  client_id?: string;
 }
 
 export interface AccountPoolOAuthExchangeRequestApi {
@@ -2739,6 +2813,48 @@ export interface AccountPoolPolicyRequestApi {
   allow_shared_codex_subscriptions?: boolean;
 }
 
+export interface AccountPoolTestRequestApi {
+  model?: string;
+  provider?: string;
+  account_id?: string;
+  prompt?: string;
+  system?: string;
+  /** @minimum 0 */
+  max_tokens?: number;
+}
+
+export interface AccountPoolTestAccountApi {
+  id?: string;
+  label?: string;
+  provider?: string;
+  scope?: string;
+  auth_type?: string;
+  key_fingerprint?: string;
+}
+
+export interface AccountPoolTestUsageApi {
+  prompt_tokens?: number;
+  completion_tokens?: number;
+  total_tokens?: number;
+  cache_read_tokens?: number;
+  cache_write_tokens?: number;
+}
+
+export interface AccountPoolTestResponseApi {
+  status?: string;
+  requested_model?: string;
+  model?: string;
+  reply?: string;
+  finish_reason?: string;
+  routed_account?: AccountPoolTestAccountApi;
+  latency_ms?: number;
+  usage?: AccountPoolTestUsageApi;
+  cache_read_tokens?: number;
+  sticky_account_hit?: boolean;
+  strategy?: string;
+  attempts?: number;
+}
+
 export interface AccountPoolUpdateRequestApi {
   label?: string;
   auth_type?: string;
@@ -2754,10 +2870,6 @@ export interface AccountPoolUpdateRequestApi {
   /** @minimum 0 */
   monthly_usd_cap?: number;
   strategy?: string;
-}
-
-export interface AgentccEmptyRequestApi {
-  [key: string]: unknown;
 }
 
 export type AgentccRequestLogApiMetadata = { [key: string]: unknown };
@@ -4214,6 +4326,29 @@ export interface AgentccProviderCredentialApi {
   last_rotated_at?: string;
   readonly created_at?: string;
   readonly updated_at?: string;
+}
+
+export type ProviderConnectionTestResultApiOutcome =
+  (typeof ProviderConnectionTestResultApiOutcome)[keyof typeof ProviderConnectionTestResultApiOutcome];
+
+export const ProviderConnectionTestResultApiOutcome = {
+  connected: "connected",
+  refused: "refused",
+  timeout: "timeout",
+  error: "error",
+  not_tested: "not_tested",
+} as const;
+
+export interface ProviderConnectionTestResultApi {
+  outcome: ProviderConnectionTestResultApiOutcome;
+  message: string;
+  /** @minLength 1 */
+  code: string;
+}
+
+export interface ProviderConnectionTestResponseApi {
+  status: boolean;
+  result: ProviderConnectionTestResultApi;
 }
 
 export interface AgentccRequestLogMetadataValuesApi {
@@ -68898,6 +69033,12 @@ export type AgentccAccountPoolsAnalyticsListParams = {
   account_pool_id?: string;
   api_key_id?: string;
   user_id?: string;
+};
+
+export type AgentccAccountPoolsOauthCallbackListParams = {
+  state?: string;
+  code?: string;
+  error?: string;
 };
 
 export type AgentccAnalyticsAttributionParams = {
