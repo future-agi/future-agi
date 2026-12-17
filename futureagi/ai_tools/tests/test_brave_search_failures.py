@@ -63,7 +63,10 @@ def test_llm_context_failure_logs_only_safe_metadata_before_fallback():
     with (
         patch.object(tool, "_request_json", side_effect=error),
         patch("ai_tools.tools.web.brave_search.logger.warning") as warning,
-        patch("ai_tools.tools.web.brave_search._correlation_id", return_value="test-request"),
+        patch(
+            "ai_tools.tools.web.brave_search._correlation_id",
+            return_value="test-request",
+        ),
     ):
         result = tool._execute_llm_context(params, {}, None, organization_id="org-test")
 
