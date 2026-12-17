@@ -40,6 +40,7 @@ import { useMCPStatus } from "../mcp/hooks/useMCPConfig";
 import { toolCallFeatures } from "../mcp/hooks/useMCPToolCallFeatures";
 import { isMCPRuntimeOff } from "../mcp/hooks/mcpRuntimeState";
 import { sectionEnforcement } from "../settings/sectionEnforcement";
+import RequestLoggingOffBanner from "../components/RequestLoggingOffBanner";
 
 const TABS = [
   { slug: "usage", label: "Usage" },
@@ -120,11 +121,10 @@ export default function AnalyticsDashboardSection({
     );
   };
   const panelFetching = useIsFetching({ predicate: panelQuery }) > 0;
-  const cacheOff =
-    sectionEnforcement(
-      useGatewayConfig(gatewayId, { meta: { errorHandled: true } }),
-      "cache",
-    ) === "not_enforced";
+  const gatewayConfig = useGatewayConfig(gatewayId, {
+    meta: { errorHandled: true },
+  });
+  const cacheOff = sectionEnforcement(gatewayConfig, "cache") === "not_enforced";
   // Only link to MCP > Tool calls when the tool-call explorer is available.
   const mcpStatus = useMCPStatus(gatewayId);
   const toolCallsAvailable =
@@ -215,6 +215,10 @@ export default function AnalyticsDashboardSection({
         </>
       }
     >
+      <RequestLoggingOffBanner
+        logging={gatewayConfig?.data?.logging}
+        sx={{ mb: 2 }}
+      />
       {customOpen && (
         <CustomAnalyticsRangeDialog
           start={start}

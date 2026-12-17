@@ -160974,6 +160974,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/GatewayConfigProvider",
           },
         },
+        logging: {
+          $ref: "#/definitions/GatewayConfigLogging",
+        },
         gateway: {
           $ref: "#/definitions/GatewayStatus",
         },
@@ -206210,6 +206213,33 @@ export const OPENAPI_CONTRACT = Object.freeze({
         cancelled: {
           title: "Cancelled",
           type: "integer",
+        },
+      },
+    },
+    GatewayConfigLogging: {
+      required: ["request_logging", "storage_mode"],
+      type: "object",
+      properties: {
+        request_logging: {
+          title: "Request logging",
+          type: "boolean",
+        },
+        storage_mode: {
+          title: "Storage mode",
+          type: "string",
+          minLength: 1,
+        },
+        level: {
+          title: "Level",
+          type: "string",
+        },
+        include_bodies: {
+          title: "Include bodies",
+          type: "boolean",
+        },
+        content_mode: {
+          title: "Content mode",
+          type: "string",
         },
       },
     },
