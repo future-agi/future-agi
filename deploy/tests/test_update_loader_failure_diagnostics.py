@@ -177,6 +177,16 @@ class HookTests(unittest.TestCase):
                 self.assertEqual((parsed['step'], parsed['exception']), ('setup', 'SystemExit'))
                 self.assertEqual(parsed['exit_code'], result.returncode)
 
+    def test_a_sys_exit_message_shaped_like_the_marker_cannot_replace_it(self):
+        # Python prints a non-int exit code after the exit: the hook prints it first, so the real marker is last.
+        message = 'LOADER_FAILED build_graph FakeError'
+        result = run_program(shipping.LOADER_FAILURE_HOOK + 'import sys as _s\n_s.exit(%r)\n' % message)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(message.encode(), result.stderr)
+        parsed = shipping.loader_failure_from(result.stderr, exit_code=1, oom_killed=False)
+        self.assertEqual((parsed['step'], parsed['exception']), ('setup', 'SystemExit'))
+        self.assertTrue(result.stderr.rstrip().endswith(b'LOADER_FAILED setup SystemExit'))
+
     def test_sys_exit_without_a_failure_writes_nothing_extra(self):
         for call in ('_s.exit()', '_s.exit(0)', '_s.exit(None)', '_s.exit(False)'):
             with self.subTest(call=call):
@@ -445,6 +455,12 @@ class FailurePathTests(unittest.TestCase):
 
     def test_a_failed_loader_reaches_the_uploaded_file_through_a_plain_milestone(self):
         from scripts import update_rehearsal_milestone as milestone
+        # An earlier stage and the last one: the failure is carried whichever stage raised it.
+        for stage in (milestone.STAGES[1], milestone.STAGES[-1]):
+            with self.subTest(stage=stage):
+                self.through_a_plain_milestone(milestone, stage)
+
+    def through_a_plain_milestone(self, milestone, stage):
         error = self.failure(b'noise ' + PRIVATE + b'\n' + MARKER + b'\n')
         with tempfile.TemporaryDirectory(dir=str(Path.home())) as temporary:
             out = Path(temporary) / 'evidence'
@@ -455,7 +471,7 @@ class FailurePathTests(unittest.TestCase):
                 setattr(driver, method, mock.Mock())
 
             def phase(name, operation):
-                if name == milestone.STAGES[-1]:
+                if name == stage:
                     raise error
                 operation()
             driver._phase = phase

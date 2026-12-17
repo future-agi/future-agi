@@ -158,9 +158,9 @@ if OFFLINE_DJANGO_PREFIX.count('settings.LOGGING_CONFIG=None') != 1:
 # a try block: the programs stay top-level statements, which tests read. A
 # sys.exit with a failure code (settings do this inside django.setup()) skips
 # excepthook, so the hook wraps sys.exit too (a non-int code such as 0.0 or a
-# message exits 1, so it counts; its own message prints after the marker, and
-# the host reads the last marker line wherever it is). A bare raise SystemExit
-# and os._exit print no marker.
+# message exits 1, so it counts; the hook prints the message itself first and
+# exits 1, so the marker is the last line and a message shaped like it cannot
+# replace it). A bare raise SystemExit and os._exit print no marker.
 
 LOADER_STEPS = ('setup', 'build_graph', 'applied_subset', 'plan',
                 'scope_input', 'scope_operations', 'scope_output')
@@ -200,6 +200,16 @@ _lf_prev_exit = _lf_sys.exit
 def _lf_exit(_lf_code=None):
     # Settings call sys.exit(1) during django.setup(), which skips excepthook.
     if not (_lf_code is None or (isinstance(_lf_code, int) and _lf_code == 0)):
+        if not isinstance(_lf_code, int):
+            # Python prints a non-int exit code to stderr and exits 1, after this
+            # returns. Print it first and exit 1 here, so that a message shaped
+            # like the marker cannot come after the real one.
+            try:
+                _lf_sys.stderr.write(str(_lf_code) + '\\n')
+                _lf_sys.stderr.flush()
+            except BaseException:
+                pass
+            _lf_code = 1
         _lf_emit(SystemExit, None)
     _lf_prev_exit(_lf_code)
 _lf_sys.exit = _lf_exit
