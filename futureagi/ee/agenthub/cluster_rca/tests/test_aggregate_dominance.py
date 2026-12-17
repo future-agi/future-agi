@@ -728,6 +728,24 @@ class TestClusterDefiningGroupByRejection:
         assert res["is_error"] is True
         assert res["code"] == ERROR_CODE_INVALID_ARGS
 
+    @pytest.mark.parametrize(
+        "group_by", ["attr.fi.skill.files_read.path", "attr.fi.skill", "attr.fi"]
+    )
+    def test_file_read_evidence_keys_are_refused(self, project, group_by):
+        cluster, _ = _make_cluster(project, "S-FILES01")
+        agent = _make_agent(cluster, project)
+        with patch(
+            "ee.agenthub.cluster_rca.agent.aggregate_attribute_over_traces"
+        ) as aggregate:
+            res = agent._execute_tool(
+                "aggregate",
+                {"metric": "trace_count", "filter": {}, "group_by": group_by},
+            )
+
+        assert res["is_error"] is True
+        assert res["code"] == ERROR_CODE_INVALID_ARGS
+        aggregate.assert_not_called()
+
 
 @pytest.mark.django_db
 class TestDegenerateSingleBucketMarker:
