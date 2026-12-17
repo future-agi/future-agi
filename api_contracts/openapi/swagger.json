@@ -94573,7 +94573,8 @@
         "/simulate/call-executions/{call_execution_id}/chat/send-message/": {
             "post": {
                 "operationId": "simulate_call-executions_chat_send-message_create",
-                "description": "Send a message to a chat execution",
+                "summary": "Send a message to a chat execution.",
+                "description": "Pass a fresh canonical UUIDv4 in ``Idempotency-Key`` for each new send\nto make retries within the same chat session idempotent.",
                 "parameters": [
                     {
                         "name": "data",
@@ -94592,6 +94593,12 @@
                         }
                     },
                     "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "409": {
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/ApiTextErrorResponse"
@@ -206843,6 +206850,12 @@
                     "maximum": 25,
                     "minimum": 1,
                     "x-nullable": true
+                },
+                "vapi_public_key": {
+                    "title": "Vapi public key",
+                    "type": "string",
+                    "maxLength": 500,
+                    "x-nullable": true
                 }
             }
         },
@@ -207191,6 +207204,11 @@
                 "livekit_max_concurrency": {
                     "title": "Livekit max concurrency",
                     "type": "string",
+                    "readOnly": true
+                },
+                "has_vapi_public_key": {
+                    "title": "Has vapi public key",
+                    "type": "boolean",
                     "readOnly": true
                 },
                 "epoch_constraints": {
@@ -207691,6 +207709,11 @@
                     "type": "string",
                     "readOnly": true
                 },
+                "has_vapi_public_key": {
+                    "title": "Has vapi public key",
+                    "type": "boolean",
+                    "readOnly": true
+                },
                 "epoch_constraints": {
                     "$ref": "#/definitions/AgentEpochConstraints"
                 },
@@ -208112,6 +208135,12 @@
                     "type": "integer",
                     "maximum": 25,
                     "minimum": 1,
+                    "x-nullable": true
+                },
+                "vapi_public_key": {
+                    "title": "Vapi public key",
+                    "type": "string",
+                    "maxLength": 500,
                     "x-nullable": true
                 },
                 "epoch_constraints": {
@@ -209545,6 +209574,12 @@
                     "type": "integer",
                     "maximum": 25,
                     "minimum": 1
+                },
+                "vapi_public_key": {
+                    "title": "Vapi public key",
+                    "type": "string",
+                    "maxLength": 500,
+                    "x-nullable": true
                 },
                 "source_version_id": {
                     "title": "Source version id",
@@ -212868,6 +212903,12 @@
                     "type": "integer",
                     "maximum": 25,
                     "minimum": 1
+                },
+                "vapi_public_key": {
+                    "title": "Vapi public key",
+                    "type": "string",
+                    "maxLength": 500,
+                    "x-nullable": true
                 }
             }
         },

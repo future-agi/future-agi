@@ -105734,6 +105734,11 @@ export type simulateCallExecutionsChatSendMessageCreateResponse400 = {
   status: 400;
 };
 
+export type simulateCallExecutionsChatSendMessageCreateResponse409 = {
+  data: ApiTextErrorResponseApi;
+  status: 409;
+};
+
 export type simulateCallExecutionsChatSendMessageCreateResponse500 = {
   data: ApiTextErrorResponseApi;
   status: 500;
@@ -105741,7 +105746,7 @@ export type simulateCallExecutionsChatSendMessageCreateResponse500 = {
 
 export type simulateCallExecutionsChatSendMessageCreateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400 | 500>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 409 | 500>;
 };
 
 export type simulateCallExecutionsChatSendMessageCreateResponseSuccess =
@@ -105750,6 +105755,7 @@ export type simulateCallExecutionsChatSendMessageCreateResponseSuccess =
   };
 export type simulateCallExecutionsChatSendMessageCreateResponseError = (
   | simulateCallExecutionsChatSendMessageCreateResponse400
+  | simulateCallExecutionsChatSendMessageCreateResponse409
   | simulateCallExecutionsChatSendMessageCreateResponse500
   | simulateCallExecutionsChatSendMessageCreateResponseDefault
 ) & {
@@ -105767,7 +105773,9 @@ export const getSimulateCallExecutionsChatSendMessageCreateUrl = (
 };
 
 /**
- * Send a message to a chat execution
+ * Pass a fresh canonical UUIDv4 in ``Idempotency-Key`` for each new send
+to make retries within the same chat session idempotent.
+ * @summary Send a message to a chat execution.
  */
 export const simulateCallExecutionsChatSendMessageCreate = async (
   callExecutionId: string,

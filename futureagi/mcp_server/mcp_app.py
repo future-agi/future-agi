@@ -236,6 +236,7 @@ def _authenticate_via_oauth(token: str) -> MCPRequestContext | None:
     """Authenticate via OAuth Bearer token and set per-request context."""
     from accounts.models.organization import Organization
     from accounts.models.user import User
+    from mcp_server.models.oauth_revocation import MCPOAuthAccessRevocation
     from mcp_server.oauth_provider import (
         access_token_is_active_in_cache,
         access_token_is_revoked,
@@ -245,8 +246,14 @@ def _authenticate_via_oauth(token: str) -> MCPRequestContext | None:
         connection_is_usable,
         resolve_accessible_workspace,
     )
-    from mcp_server.oauth_utils import decrypt_oauth_token, session_hash_matches
+    from mcp_server.oauth_utils import (
+        decrypt_oauth_token,
+        is_canonical_oauth_token,
+        session_hash_matches,
+    )
 
+    if not is_canonical_oauth_token(token):
+        return None
     payload = decrypt_oauth_token(token)
     if not payload or payload.get("type") != "mcp_oauth":
         return None
@@ -261,6 +268,9 @@ def _authenticate_via_oauth(token: str) -> MCPRequestContext | None:
         logger.warning(
             "mcp_oauth_token_not_active_in_cache", user_id=payload.get("user_id")
         )
+        return None
+    if MCPOAuthAccessRevocation.is_revoked(token):
+        logger.warning("mcp_oauth_token_revoked_db", user_id=payload.get("user_id"))
         return None
 
     try:

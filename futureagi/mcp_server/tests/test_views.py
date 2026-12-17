@@ -203,6 +203,7 @@ class TestMCPToolCallView:
 
 DATABASE_URL = "postgres://u:p@h/db"
 PROVIDER_KEY = "vapi-private-key-value"
+VAPI_PUBLIC_KEY = "vapi-public-key-value"
 
 
 class TestMCPToolCallRedaction:
@@ -288,6 +289,27 @@ class TestMCPToolCallRedaction:
         assert config["steps"][0]["tool_values"] == {"MODE": "[Filtered]"}
         assert params["agent"]["connector"] == "vapi"
         self._assert_no_values(response, record)
+
+    def test_create_agent_vapi_public_key_redacted(self, auth_client):
+        response, record = self._call(
+            auth_client,
+            "create_agent",
+            {
+                "agent_name": "Vapi redacted agent",
+                "agent_type": "voice",
+                "provider": "vapi",
+                "assistant_id": "made-up-assistant",
+                "commit_message": "Initial",
+                "languages": ["en"],
+                "vapi_public_key": VAPI_PUBLIC_KEY,
+            },
+        )
+        assert response.status_code == 200, response.data
+        assert record.request_params["agent_name"] == "Vapi redacted agent"
+        assert record.request_params["vapi_public_key"] == "[Filtered]"
+        stored = json.dumps(record.request_params) + record.error_message
+        assert VAPI_PUBLIC_KEY not in stored
+        assert VAPI_PUBLIC_KEY not in json.dumps(response.data, default=str)
 
 
 class TestMCPToolCallSkillText:

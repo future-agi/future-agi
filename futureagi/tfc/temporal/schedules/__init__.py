@@ -34,6 +34,7 @@ from tfc.temporal.schedules.outbox_cdc import OUTBOX_CDC_SCHEDULES
 from tfc.temporal.schedules.retention import RETENTION_SCHEDULES
 from tfc.temporal.schedules.saml import SAML_SCHEDULES
 from tfc.temporal.schedules.simulate import SIMULATE_SCHEDULES
+from tfc.temporal.schedules.simulate_stranded import SIMULATE_STRANDED_SCHEDULES
 from tfc.temporal.schedules.sql_workbench import SQL_WORKBENCH_SCHEDULES
 from tfc.temporal.schedules.tracer import TRACER_SCHEDULES
 from tfc.temporal.schedules.webhooks import (
@@ -49,6 +50,7 @@ ALL_SCHEDULES = [
     *MODEL_HUB_SCHEDULES,
     *TRACER_SCHEDULES,
     *SIMULATE_SCHEDULES,
+    *SIMULATE_STRANDED_SCHEDULES,
     *INTEGRATION_SCHEDULES,
     *BILLING_SCHEDULES,
     *MANAGED_TOOL_PRICING_SCHEDULES,
@@ -137,6 +139,7 @@ __all__ = [
     "MODEL_HUB_SCHEDULES",
     "TRACER_SCHEDULES",
     "SIMULATE_SCHEDULES",
+    "SIMULATE_STRANDED_SCHEDULES",
     "INTEGRATION_SCHEDULES",
     "BILLING_SCHEDULES",
     "MANAGED_TOOL_PRICING_SCHEDULES",

@@ -50770,6 +50770,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           400: {
             $ref: "#/definitions/ApiTextErrorResponse",
           },
+          409: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
           500: {
             $ref: "#/definitions/ApiTextErrorResponse",
           },
@@ -77087,6 +77090,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
           maximum: 25,
           minimum: 1,
         },
+        vapi_public_key: {
+          title: "Vapi public key",
+          type: "string",
+          maxLength: 500,
+          "x-nullable": true,
+        },
       },
     },
     AgentDefinitionBulkDeleteRequest: {
@@ -77308,6 +77317,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "integer",
           maximum: 25,
           minimum: 1,
+          "x-nullable": true,
+        },
+        vapi_public_key: {
+          title: "Vapi public key",
+          type: "string",
+          maxLength: 500,
           "x-nullable": true,
         },
       },
@@ -77598,6 +77613,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           readOnly: true,
         },
+        has_vapi_public_key: {
+          title: "Has vapi public key",
+          type: "boolean",
+          readOnly: true,
+        },
         epoch_constraints: {
           $ref: "#/definitions/AgentEpochConstraints",
         },
@@ -77849,6 +77869,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "integer",
           maximum: 25,
           minimum: 1,
+          "x-nullable": true,
+        },
+        vapi_public_key: {
+          title: "Vapi public key",
+          type: "string",
+          maxLength: 500,
           "x-nullable": true,
         },
         epoch_constraints: {
@@ -78169,6 +78195,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
         livekit_max_concurrency: {
           title: "Livekit max concurrency",
           type: "string",
+          readOnly: true,
+        },
+        has_vapi_public_key: {
+          title: "Has vapi public key",
+          type: "boolean",
           readOnly: true,
         },
         epoch_constraints: {
@@ -80913,6 +80944,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "integer",
           maximum: 25,
           minimum: 1,
+        },
+        vapi_public_key: {
+          title: "Vapi public key",
+          type: "string",
+          maxLength: 500,
+          "x-nullable": true,
         },
         source_version_id: {
           title: "Source version id",

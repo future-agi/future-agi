@@ -8892,6 +8892,7 @@ class TestExecutionRerunView(APIView):
         Returns:
             tuple: (successful_rerun_ids: list[str], failed_reruns: list[dict])
         """
+        from simulate.models.chat_simulator import SDKPromptChatSend
         from simulate.models.test_execution import CallTranscript
 
         if rerun_type != "call_and_eval":
@@ -8938,6 +8939,9 @@ class TestExecutionRerunView(APIView):
             with transaction.atomic():
                 if call_ids_to_delete_transcripts:
                     CallTranscript.objects.filter(
+                        call_execution_id__in=call_ids_to_delete_transcripts
+                    ).delete()
+                    SDKPromptChatSend.objects.filter(
                         call_execution_id__in=call_ids_to_delete_transcripts
                     ).delete()
                     # The earlier attempt's log: hidden, not removed.
