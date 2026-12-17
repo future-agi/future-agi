@@ -8,13 +8,13 @@ import { Link as RouterLink, useLocation } from "react-router-dom";
 import {
   Box,
   Button,
-  Drawer,
   IconButton,
   Stack,
   Tooltip,
   Typography,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
+import SideDrawer from "src/components/side-drawer";
 import { fmtTimeAbsolute } from "src/sections/common/format/fmt";
 import TagChips from "src/sections/common/Tags/TagChips";
 import { isSystemMetric, NoDataChip, RankBadge, ScoreBar } from "./BoardParts";
@@ -159,19 +159,21 @@ export default function LeaderboardRunDrawer({
   };
   if (leaving) return null;
   return (
-    <Drawer
+    <SideDrawer
       anchor={phone ? "bottom" : "right"}
+      size="sm"
       open={Boolean(run)}
       onClose={onClose}
       PaperProps={{
         "data-testid": "leaderboard-run-drawer",
         sx: phone
           ? {
+              width: "100%",
               maxHeight: "85vh",
               borderTopLeftRadius: 8,
               borderTopRightRadius: 8,
             }
-          : { width: 400, maxWidth: "100vw" },
+          : undefined,
       }}
     >
       {run && (
@@ -302,7 +304,7 @@ export default function LeaderboardRunDrawer({
           </Button>
         </Stack>
       )}
-    </Drawer>
+    </SideDrawer>
   );
 }
 

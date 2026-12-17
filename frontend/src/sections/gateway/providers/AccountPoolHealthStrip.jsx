@@ -73,7 +73,7 @@ export default function AccountPoolHealthStrip({ health, models }) {
           >
             <Typography
               variant="h5"
-              fontWeight={700}
+              fontWeight={600}
               sx={{ fontVariantNumeric: "tabular-nums" }}
               data-testid="pool-health-total"
             >
@@ -90,7 +90,11 @@ export default function AccountPoolHealthStrip({ health, models }) {
           <Typography
             variant="caption"
             color="text.secondary"
-            sx={{ display: "block", mt: 0.5, fontVariantNumeric: "tabular-nums" }}
+            sx={{
+              display: "block",
+              mt: 0.5,
+              fontVariantNumeric: "tabular-nums",
+            }}
           >
             {health?.workspace_pool_count ?? 0} team shared ·{" "}
             {health?.personal_count ?? 0} personal
@@ -110,7 +114,7 @@ export default function AccountPoolHealthStrip({ health, models }) {
           >
             <Typography
               variant="h5"
-              fontWeight={700}
+              fontWeight={600}
               sx={{ fontVariantNumeric: "tabular-nums" }}
               data-testid="pool-health-headroom"
             >
@@ -127,7 +131,9 @@ export default function AccountPoolHealthStrip({ health, models }) {
           <LinearProgress
             variant="determinate"
             value={headroom}
-            color={headroom > 40 ? "success" : headroom > 15 ? "warning" : "error"}
+            color={
+              headroom > 40 ? "success" : headroom > 15 ? "warning" : "error"
+            }
             sx={{
               mt: 1,
               height: 5,
@@ -150,7 +156,7 @@ export default function AccountPoolHealthStrip({ health, models }) {
           >
             <Typography
               variant="h5"
-              fontWeight={700}
+              fontWeight={600}
               sx={{ fontVariantNumeric: "tabular-nums" }}
               data-testid="pool-health-cache-hit"
             >
@@ -168,9 +174,15 @@ export default function AccountPoolHealthStrip({ health, models }) {
           <Typography
             variant="caption"
             color="text.secondary"
-            sx={{ display: "block", mt: 0.5, fontVariantNumeric: "tabular-nums" }}
+            sx={{
+              display: "block",
+              mt: 0.5,
+              fontVariantNumeric: "tabular-nums",
+            }}
           >
-            {stickySessions} sticky {stickySessions === 1 ? "session" : "sessions"} · ~${cacheSavings.toFixed(2)} saved
+            {stickySessions} sticky{" "}
+            {stickySessions === 1 ? "session" : "sessions"} · ~$
+            {cacheSavings.toFixed(2)} saved
           </Typography>
         </Box>
 
@@ -207,9 +219,14 @@ export default function AccountPoolHealthStrip({ health, models }) {
           <Typography
             variant="caption"
             color="text.secondary"
-            sx={{ display: "block", mt: 0.75, fontVariantNumeric: "tabular-nums" }}
+            sx={{
+              display: "block",
+              mt: 0.75,
+              fontVariantNumeric: "tabular-nums",
+            }}
           >
-            {failovers} automatic 429 {failovers === 1 ? "failover" : "failovers"}
+            {failovers} automatic 429{" "}
+            {failovers === 1 ? "failover" : "failovers"}
           </Typography>
         </Box>
       </Box>
@@ -236,8 +253,13 @@ export default function AccountPoolHealthStrip({ health, models }) {
         <Typography variant="subtitle2" fontWeight={600} sx={{ mb: 0.5 }}>
           Unlocked Models ({modelsCount})
         </Typography>
-        <Typography variant="caption" color="text.secondary" sx={{ display: "block", mb: 1.25 }}>
-          Routed automatically with prompt-cache affinity across Gateway API, Claude Code, Codex & Omega Console.
+        <Typography
+          variant="caption"
+          color="text.secondary"
+          sx={{ display: "block", mb: 1.25 }}
+        >
+          Routed automatically with prompt-cache affinity across Gateway API,
+          Claude Code, Codex & Omega Console.
         </Typography>
         {modelList.length === 0 ? (
           <Typography variant="body2" color="text.secondary">
@@ -270,6 +292,7 @@ export default function AccountPoolHealthStrip({ health, models }) {
                 </Box>
                 <Chip
                   size="small"
+                  variant="outlined"
                   label={`${Math.round(m.headroom_pct ?? 100)}%`}
                   sx={{ fontVariantNumeric: "tabular-nums" }}
                 />

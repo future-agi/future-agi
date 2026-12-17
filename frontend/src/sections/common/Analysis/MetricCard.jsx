@@ -249,7 +249,7 @@ const MetricCard = ({
   return (
     <AnalysisCard
       id={`metric-${metric.key}`}
-      icon="material-symbols:check-circle-outline"
+      icon="solar:check-circle-linear"
       title={metric.name}
       titleAdornment={header}
       actions={
@@ -259,7 +259,7 @@ const MetricCard = ({
             aria-label={`${metric.name} actions`}
             onClick={(e) => setMenuEl(e.currentTarget)}
           >
-            <Iconify icon="mdi:dots-vertical" width={18} />
+            <Iconify icon="solar:menu-dots-vertical-linear" width={18} />
           </IconButton>
           <Menu
             anchorEl={menuEl}
@@ -273,7 +273,7 @@ const MetricCard = ({
               }}
             >
               <ListItemIcon>
-                <Iconify icon="mdi:table" width={18} />
+                <Iconify icon="solar:table-linear" width={18} />
               </ListItemIcon>
               <ListItemText primaryTypographyProps={{ typography: "s1" }}>
                 Open rows in grid
@@ -287,7 +287,7 @@ const MetricCard = ({
                 }}
               >
                 <ListItemIcon>
-                  <Iconify icon="mdi:sort-ascending" width={18} />
+                  <Iconify icon="solar:sort-from-top-to-bottom-linear" width={18} />
                 </ListItemIcon>
                 <ListItemText primaryTypographyProps={{ typography: "s1" }}>
                   Sort grid by change vs {baselineLabel}
@@ -302,7 +302,7 @@ const MetricCard = ({
                 }}
               >
                 <ListItemIcon>
-                  <Iconify icon="mdi:refresh" width={18} />
+                  <Iconify icon="solar:refresh-linear" width={18} />
                 </ListItemIcon>
                 <ListItemText primaryTypographyProps={{ typography: "s1" }}>
                   Re-score on {[...new Set(versions)].sort().pop()}

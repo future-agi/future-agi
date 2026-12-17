@@ -30,6 +30,7 @@ import {
   SANDBOX_SORTS,
   SORT_LABEL_SX,
   nextSort,
+  sandboxLabels,
   sortSandboxes,
 } from "./listView";
 
@@ -81,6 +82,48 @@ export function useCardLayout(ref) {
 
 const mono = { fontFamily: "monospace", fontSize: 12 };
 
+function LabelPills({ sandbox }) {
+  const entries = sandboxLabels(sandbox);
+  if (entries.length === 0) return null;
+  const visible = entries.slice(0, 3);
+  const overflow = entries.length - visible.length;
+  return (
+    <Box
+      component="span"
+      data-testid="sandbox-row-labels"
+      sx={{ display: "flex", flexWrap: "wrap", gap: 0.5, mt: 0.5 }}
+    >
+      {visible.map((entry) => (
+        <Box
+          key={entry.tag}
+          component="span"
+          sx={{
+            px: 0.75,
+            py: 0.125,
+            borderRadius: 0.75,
+            border: "1px solid",
+            borderColor: "divider",
+            bgcolor: "background.neutral",
+            color: "text.secondary",
+            fontFamily: "monospace",
+            fontSize: 11,
+            lineHeight: 1.5,
+          }}
+        >
+          {entry.tag}
+        </Box>
+      ))}
+      {overflow > 0 && (
+        <Typography component="span" typography="s3" color="text.secondary">
+          +{overflow}
+        </Typography>
+      )}
+    </Box>
+  );
+}
+
+LabelPills.propTypes = { sandbox: PropTypes.object.isRequired };
+
 function NameCell({ sandbox, copy = true }) {
   return (
     <Box sx={{ minWidth: 0 }}>
@@ -112,6 +155,7 @@ function NameCell({ sandbox, copy = true }) {
         </Typography>
         {copy && <CopyIdButton value={sandbox.id} />}
       </Box>
+      <LabelPills sandbox={sandbox} />
     </Box>
   );
 }
