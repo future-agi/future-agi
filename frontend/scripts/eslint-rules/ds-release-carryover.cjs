@@ -5,10 +5,6 @@
 // listed here until they move to Solar icons and the shared components.
 // Remove a file from this list when it is migrated. Do not add new files.
 module.exports = [
-  "src/sections/common/Lenses/ImageLens.jsx",
-  "src/sections/common/Lenses/TranscriptDiff.jsx",
-  "src/sections/common/RunSources/SourceConfig.jsx",
-  "src/sections/common/RunSources/YourCodeRunnerPanel.jsx",
   "src/sections/gateway/components/frame/GatewayDetailDrawer.jsx",
   "src/sections/gateway/components/GatewayEmptyState.jsx",
   "src/sections/gateway/guardrails/rules/AddCheckDialog.jsx",
