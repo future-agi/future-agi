@@ -391,14 +391,17 @@ describe("RunInsightsTab", () => {
     expect(mocks.startRunReport).toHaveBeenCalledTimes(2);
   });
 
-  // The server may have made the report before the request was dropped, so the list and the
-  // price are read again either way.
-  it("refreshes the list when Cancel drops a start in flight", async () => {
+  // Cancel leaves the builder, but the request is not dropped: the server makes and charges the
+  // report either way, so the list and the price are read again once it answers, not before
+  // (a read taken before it answers would miss the report).
+  it("refreshes the list and the price once a cancelled start answers", async () => {
     const user = userEvent.setup();
+    let finish;
     mocks.startRunReport.mockImplementation(
       (_args, signal) =>
-        new Promise((_resolve, reject) => {
-          signal.addEventListener("abort", () =>
+        new Promise((resolve, reject) => {
+          finish = resolve;
+          signal?.addEventListener("abort", () =>
             reject(
               Object.assign(new Error("canceled"), { name: "CanceledError" }),
             ),
@@ -410,12 +413,40 @@ describe("RunInsightsTab", () => {
     await user.click(screen.getByRole("button", { name: "Run report" }));
     await waitFor(() => expect(mocks.startRunReport).toHaveBeenCalled());
     await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(invalidate).not.toHaveBeenCalled();
 
-    await waitFor(() =>
-      expect(invalidate).toHaveBeenCalledWith({
-        queryKey: ["run-insights", "ex1", "configs"],
-      }),
-    );
+    await act(async () => finish({ config_id: "cfg1", run_id: "r1" }));
+
+    expect(invalidate).toHaveBeenCalledWith({
+      queryKey: ["run-insights", "ex1", "configs"],
+    });
+    expect(invalidate).toHaveBeenCalledWith({
+      queryKey: ["run-insights", "ex1", "cost"],
+    });
+  });
+
+  // Opening another report is a choice to leave the started one: coming back to it reads its
+  // own latest run, not the run this visit started.
+  it("forgets the started run when another report is opened", async () => {
+    const user = userEvent.setup();
+    mocks.configs = {
+      data: [
+        { id: "cfg2", name: "Report B" },
+        { id: "cfg1", name: "Report A" },
+      ],
+      isLoading: false,
+      isError: false,
+    };
+    mocks.startRunReport.mockResolvedValue({ config_id: "cfg2", run_id: "r9" });
+    renderTab();
+    await user.click(screen.getAllByRole("button", { name: "New report" })[0]);
+    await user.click(screen.getByRole("button", { name: "Run report" }));
+    expect(await screen.findByText("opened on run r9")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /Report A/ }));
+    await user.click(screen.getByRole("button", { name: /Report B/ }));
+
+    expect(screen.getByText("opened on run latest")).toBeInTheDocument();
   });
 
   // The started run only bridges the list's lag: once the report shows it as its latest,
