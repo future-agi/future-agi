@@ -1579,6 +1579,13 @@ export const endpoints = {
     w5: {
       // GET two runs' rows matched by a key
       resultsMatch: apiPath("/model-hub/results/match/"),
+      // GET · POST leaderboards across datasets
+      leaderboards: apiPath("/model-hub/leaderboards/"),
+      // GET · PATCH · DELETE one leaderboard
+      leaderboard: (leaderboardId) =>
+        apiPath("/model-hub/leaderboards/{leaderboard_id}/", {
+          leaderboard_id: leaderboardId,
+        }),
     },
     apiKey: {
       create: apiPath("/model-hub/api-keys/"),
