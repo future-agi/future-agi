@@ -334,7 +334,9 @@ describe("the stopped build's words", () => {
       cause: "egress_blocked",
     };
     const step = stepOfStage("validating_environment");
-    expect(stopSentence({ failure }, step)).toContain("Additional egress domains");
+    expect(stopSentence({ failure }, step)).toContain(
+      "Additional egress domains",
+    );
   });
 
   it("names the tool that failed certification", () => {
