@@ -10,9 +10,10 @@ backend is supported.
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import re
 import sys
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 
 _VERSION_NUMBER_DIGITS = 18
@@ -66,10 +67,11 @@ def check_gateway_version_order(
     if gateway_parsed < backend_parsed:
         backend_label = (backend_version or "").strip()
         gateway_label = (gateway_version or "").strip()
+        backend_target = backend_label.split("@", 1)[0].strip()
         return (
             f"Refusing to upgrade FUTURE_AGI_VERSION ({backend_label}) while "
             f"AGENTCC_GATEWAY_VERSION ({gateway_label}) is older: upgrade "
-            f"AGENTCC_GATEWAY_VERSION to at least {backend_label} first and "
+            f"AGENTCC_GATEWAY_VERSION to at least {backend_target} first and "
             "wait until agentcc-gateway is healthy before upgrading "
             "FUTURE_AGI_VERSION."
         )
@@ -84,6 +86,26 @@ def check_env_gateway_order(env: Mapping[str, str]) -> str | None:
     )
 
 
+def _load_envfile() -> tuple[Callable[[Path], dict[str, str]], type[Exception]]:
+    """Load sibling ``envfile`` without an absolute ``deploy.*`` import."""
+    if __package__:
+        from .envfile import EnvFileError, read_env
+
+        return read_env, EnvFileError
+    package = Path(__file__).resolve().parent
+    spec = importlib.util.spec_from_file_location(
+        "_futureagi_gateway_order_envfile",
+        package / "envfile.py",
+        submodule_search_locations=[str(package)],
+    )
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"Could not load envfile from {package}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module.read_env, module.EnvFileError
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Check that AGENTCC_GATEWAY_VERSION is not older than FUTURE_AGI_VERSION."
@@ -94,12 +116,12 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     if args.env_file is not None:
-        repo_root = Path(__file__).resolve().parents[2]
-        if str(repo_root) not in sys.path:
-            sys.path.insert(0, str(repo_root))
-        from deploy.update.envfile import read_env
-
-        env = read_env(args.env_file)
+        read_env, env_file_error = _load_envfile()
+        try:
+            env = read_env(args.env_file)
+        except (OSError, env_file_error) as exc:
+            sys.stderr.write(f"Could not read env file {args.env_file}: {exc}\n")
+            return 1
         backend_version = (
             args.backend if args.backend is not None else env.get("FUTURE_AGI_VERSION")
         )

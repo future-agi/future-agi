@@ -1590,24 +1590,21 @@ def build_plan(
             reasons.append(f"{variable} would need two values ({', '.join(tags)})")
 
     # Gateway-first upgrade order: refuse moving or running backend ahead of an
-    # older pinned gateway release.
+    # older planned gateway release (only when a Compose service uses it).
     planned_by_component = {item["component"]: item for item in planned}
     backend_item = planned_by_component.get("backend")
-    if backend_item is not None:
+    gateway_item = planned_by_component.get("agentcc_gateway")
+    if backend_item is not None and gateway_item is not None:
         backend_tag = (
             backend_item["current_tags"][0]
             if backend_item["action"] == "keep" and backend_item["current_tags"]
             else backend_item["target_tag"]
         )
-        gateway_item = planned_by_component.get("agentcc_gateway")
-        if gateway_item is not None:
-            gateway_tag = (
-                gateway_item["current_tags"][0]
-                if gateway_item["action"] == "keep" and gateway_item["current_tags"]
-                else gateway_item["target_tag"]
-            )
-        else:
-            gateway_tag = installation.env.get("AGENTCC_GATEWAY_VERSION") or ""
+        gateway_tag = (
+            gateway_item["current_tags"][0]
+            if gateway_item["action"] == "keep" and gateway_item["current_tags"]
+            else gateway_item["target_tag"]
+        )
         gateway_order_error = check_gateway_version_order(backend_tag, gateway_tag)
         if gateway_order_error:
             reasons.append(gateway_order_error)

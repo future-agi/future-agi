@@ -83,10 +83,11 @@ semver_lt() { # A B
 # Refuses upgrading FUTURE_AGI_VERSION while AGENTCC_GATEWAY_VERSION is older.
 # Empty, local, latest, dev or other non-semver tags are allowed.
 check_gateway_version_order() { # BACKEND_VERSION GATEWAY_VERSION
-  local backend_ver="${1:-}" gateway_ver="${2:-}"
+  local backend_ver="${1:-}" gateway_ver="${2:-}" backend_target
   if semver_lt "$gateway_ver" "$backend_ver"; then
+    backend_target="${backend_ver%%@*}"
     printf 'Refusing to upgrade FUTURE_AGI_VERSION (%s) while AGENTCC_GATEWAY_VERSION (%s) is older: upgrade AGENTCC_GATEWAY_VERSION to at least %s first and wait until agentcc-gateway is healthy before upgrading FUTURE_AGI_VERSION.\n' \
-      "$backend_ver" "$gateway_ver" "$backend_ver" >&2
+      "$backend_ver" "$gateway_ver" "$backend_target" >&2
     return 1
   fi
   return 0
