@@ -1,4 +1,4 @@
-import { Box, Button, Drawer, IconButton, Typography } from "@mui/material";
+import { Box, Button, IconButton, Typography } from "@mui/material";
 import PropTypes from "prop-types";
 import React, { useMemo, useState } from "react";
 import { ShowComponent } from "src/components/show";
@@ -14,7 +14,7 @@ import { Events, PropertyName, trackEvent } from "src/utils/Mixpanel";
 import { extractVariables } from "src/utils/utils";
 import { LoadingButton } from "@mui/lab";
 import { ConfirmDialog } from "src/components/custom-dialog";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
+import SideDrawer from "src/components/side-drawer";
 
 const defaultValues = {
   templateType: "Futureagi",
@@ -365,20 +365,16 @@ EditCustomEvalsChild.propTypes = {
 };
 
 const EditCustomEvals = ({ open, onClose, evaluation, ...rest }) => {
-  const covered = useDrawerCovered(open);
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size="md"
       open={open}
-      sx={coveredDrawerSx(covered)}
       onClose={onClose}
       PaperProps={{
         sx: {
           height: "100vh",
           position: "fixed",
           zIndex: 9999,
-          borderRadius: "8px",
-          backgroundColor: "background.paper",
         },
       }}
       ModalProps={{
@@ -392,7 +388,7 @@ const EditCustomEvals = ({ open, onClose, evaluation, ...rest }) => {
         evalId={evaluation?.id}
         {...rest}
       />
-    </Drawer>
+    </SideDrawer>
   );
 };
 
