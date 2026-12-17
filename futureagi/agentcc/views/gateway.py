@@ -162,6 +162,10 @@ from agentcc.services.guardrail_sync import (
     strip_guardrails_internal_keys,
     submitted_guardrail_secret_keys,
 )
+from agentcc.services.managed_connector_catalog import (
+    mcp_managed_server_entry_error,
+    mcp_managed_servers_write_error,
+)
 from agentcc.services.org_config_secrets import (
     MASKED_SECTIONS,
     contains_plaintext_guardrail_secret,
@@ -1366,7 +1370,19 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                     elif field == "budgets":
                         reason = budget_keys_validation_error(org, value)
                     elif field == "mcp":
-                        reason = mcp_server_id_error(value, stored_mcp=existing)
+                        reason = (
+                            mcp_server_id_error(value, stored_mcp=existing)
+                            or mcp_managed_servers_write_error(
+                                submitted,
+                                stored_mcp=existing,
+                                allow_unchanged_saved=True,
+                            )
+                            or mcp_managed_servers_write_error(
+                                value,
+                                stored_mcp=existing,
+                                allow_unchanged_saved=True,
+                            )
+                        )
                     else:
                         reason = None
                     if reason:
@@ -2806,6 +2822,13 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
         ).first()
         mcp = (cfg.mcp or {}) if cfg else {}
         servers = mcp.get("servers") or {}
+
+        def _env_flag(name: str, default: bool = True) -> bool:
+            raw = os.environ.get(name)
+            if raw is None or not raw.strip():
+                return default
+            return raw.strip().lower() not in {"0", "false", "no", "off"}
+
         payload: dict[str, Any] = {
             "enabled": mcp.get("enabled") is True,
             "sessions": 0,
@@ -2813,6 +2836,17 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             "resources": 0,
             "prompts": 0,
             "servers": [{"id": sid, "status": "configured"} for sid in servers],
+            "features": {
+                "approvals": _env_flag("AGENTCC_MCP_APPROVALS_ENABLED", True),
+                "virtual_servers": _env_flag(
+                    "AGENTCC_MCP_VIRTUAL_SERVERS_ENABLED", True
+                ),
+                "catalog": _env_flag("AGENTCC_MCP_CATALOG_ENABLED", True),
+                "credential_vault": _env_flag(
+                    "AGENTCC_MCP_CREDENTIAL_VAULT_ENABLED", True
+                ),
+                "client_oauth": _env_flag("AGENTCC_MCP_CLIENT_OAUTH_ENABLED", True),
+            },
         }
         caps = probe_gateway_runtime_capabilities()
         profile = caps.get("deployment_profile")
@@ -2937,6 +2971,13 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 # URL credentials and header values are put back first: the
                 # token and key rule compares the URL as saved.
                 saved = servers.get(server_id)
+                if reason := mcp_managed_server_entry_error(
+                    server_id,
+                    server_config,
+                    saved=saved,
+                    allow_unchanged_saved=False,
+                ):
+                    raise SettingsRefused(reason)
                 servers[server_id] = mcp_server_with_saved_credentials(
                     server_id,
                     restore_mcp_server_secrets(server_id, server_config, saved),

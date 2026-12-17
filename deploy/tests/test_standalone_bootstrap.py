@@ -704,6 +704,36 @@ class MainTest(StackTest):
         self.assertFalse(bootstrap.FINGERPRINT.exists())
         self.assertTrue(bootstrap.READY.exists())
 
+    def test_a_failed_migrate_or_reconcile_clears_stale_fingerprint_and_retries_on_next_boot(
+        self,
+    ):
+        bootstrap.main()
+        self.assertTrue(bootstrap.FINGERPRINT.exists())
+        bootstrap.READY.unlink()
+        bootstrap.BUILD_ID.write_text("build-2")
+        # Simulate django_migrations already updated (unapplied_migrations == empty)
+        # while a post_migrate oss_upgrade_data_reconcile repair failed on Boot 1.
+        self.stack.command_errors["migrate"] = RuntimeError(
+            "oss_upgrade_data_reconcile_failed"
+        )
+
+        with self.assertRaisesRegex(RuntimeError, "oss_upgrade_data_reconcile_failed"):
+            bootstrap.main()
+
+        self.assertFalse(bootstrap.FINGERPRINT.exists())
+        self.assertFalse(bootstrap.READY.exists())
+
+        del self.stack.command_errors["migrate"]
+        self.stack.log.clear()
+        bootstrap.main()
+
+        self.assertIn("command migrate", self.stack.log)
+        self.assertTrue(bootstrap.READY.exists())
+        self.assertEqual(
+            bootstrap.FINGERPRINT.read_text(),
+            bootstrap.schema_fingerprint()[0] + "\n",
+        )
+
     def test_a_hosted_environment_without_operator_mode_refuses_to_migrate(self):
         self.stack.authorized = False
 

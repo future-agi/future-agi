@@ -645,6 +645,9 @@ def migrate_and_seed() -> str | None:
         )
         return fingerprint
     set_phase("migrating")
+    # Clear any prior fingerprint before mutating so a failed migrate/reconcile
+    # never leaves a stale fingerprint behind even if django_migrations advanced.
+    FINGERPRINT.unlink(missing_ok=True)
     failed = steps.migrate_and_seed(log)
     if failed:
         log(
