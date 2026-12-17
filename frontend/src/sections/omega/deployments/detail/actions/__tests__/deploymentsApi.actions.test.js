@@ -293,4 +293,25 @@ describe("keyed rollback and scaling API contracts", () => {
     expect(cmd).toContain("-X PUT");
     expect(cmd).toContain("Idempotency-Key: fa-dep-scaling-test");
   });
+
+  it("updateTracing sends PUT /observe with Idempotency-Key and accepts an explicit key", async () => {
+    expect(deploymentRoutes.observe(ID)).toBe(
+      `/workspace/deployments/${ID}/observe`,
+    );
+    expect(() => deploymentRoutes.observe("../x")).toThrow(TypeError);
+
+    const { api, omegaJson } = make();
+    const payload = { enabled: true, projectId: "proj-1", sampleRate: 0.1 };
+    await api.updateTracing(ID, payload);
+    const [route, init] = lastCall(omegaJson);
+    expect(route).toBe(`/workspace/deployments/${ID}/observe`);
+    expect(init.method).toBe("PUT");
+    expect(init.json).toEqual(payload);
+    expect(headerOf(init, "Idempotency-Key")).toMatch(/^fa-dep-observe-/);
+
+    await api.updateTracing(ID, payload, { idempotencyKey: "k-observe-1" });
+    expect(headerOf(lastCall(omegaJson)[1], "Idempotency-Key")).toBe(
+      "k-observe-1",
+    );
+  });
 });

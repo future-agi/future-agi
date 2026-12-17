@@ -66,12 +66,15 @@ const pollOf = (poll) => (poll && poll > 0 ? poll : false);
 
 /** GET the run-source catalog (cards, entries, counts, models). */
 export function useRunSourceCatalog(opts = {}) {
+  const { enabled = true, ...rest } = opts;
   return useQuery({
     queryKey: r4Keys.catalog(),
     queryFn: () => axios.get(E().catalog),
     select: result,
+    // No catalog entry while the backend does not serve it: send nothing.
+    enabled: Boolean(E()?.catalog) && enabled,
     staleTime: 5 * 60_000,
-    ...opts,
+    ...rest,
   });
 }
 

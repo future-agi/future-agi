@@ -33,6 +33,15 @@ Kubernetes transition: storage, controllers and recovery procedures differ.
 - **Rolling upgrade order.** Upgrade all Django pods (`backend`, workers) and `fi-collector` to this release first (it verifies both legacy plaintext rows and `hmac-sha256$` hashes), then run `python manage.py seal_org_api_keys` once all pods and collectors are on the new release.
 - **Before rolling back to an earlier release.** Previous releases compare `secret_key = <plaintext>` directly in SQL and cannot authenticate sealed `enc::` rows. Before running a Helm/image rollback (and before reversing `accounts` migration `0044_orgapikey_seal_secret_key`), stop all new-release writers (`backend`, workers, `fi-collector`) so no new sealed rows or post-migrate resealing runs, run `python manage.py seal_org_api_keys --reverse` while `INTEGRATION_ENCRYPTION_KEY` is still configured to restore plaintext `secret_key` values, and optionally run `python manage.py migrate accounts 0043_merge_0041_authtoken_refresh_family_and_0042` before restoring the earlier release.
 
+### Check network defaults
+
+`networkPolicy.enabled` now defaults to `true`, and `ALLOWED_HOSTS` and
+`CORS_ALLOWED_ORIGINS` are never `*` unless you ask for it. Before upgrading,
+confirm that nothing outside the release namespace calls a bundled datastore
+or a ClusterIP gateway directly, and that every Host your clients send is
+`urls.api` or listed in `config.allowedHosts`. See
+[Secure network defaults](README.md#secure-network-defaults).
+
 ### Upgrading from v1.66.x: `GATEWAY_POOL_MASTER_KEY`, URL rules, and telemetry default
 
 Review four release changes before upgrading an existing release:
@@ -133,6 +142,30 @@ replace such an override with `:PORT` or remove it to use the default; otherwise
 do not upgrade with this chart. `HEALTHCHECK_URL` is for the standalone Docker
 image check and does not configure Kubernetes probes.
 
+### The trajectory store schema
+
+This release adds the trajectory store's ClickHouse schema, and the pre-upgrade
+bootstrap job applies it automatically as the named upgrade
+`native:040_trajectory_store`: a new, empty `trajectory_items` table and six
+columns on `spans` with constant defaults. Adding the columns is metadata-only:
+existing parts are not rewritten and no mutation is queued. An interrupted job
+resumes on the next run from the columns already added.
+
+- An external ClickHouse user (`clickhouse.user`) needs CREATE on the database
+  and ALTER on `spans`, for example
+  `GRANT CREATE TABLE ON <database>.* TO <user>` and
+  `GRANT ALTER ADD COLUMN ON <database>.spans TO <user>`. Without them the job
+  fails, and the upgrade stops before any Deployment is rolled.
+- The store stays off. Readers stay off (`backend.trajectoryStore.readMode`
+  empty, the default), and the chart refuses any `fiCollector.trajectory.dedupMode`
+  other than `off`, because this release's collector refuses it at startup.
+  Dedup cannot be turned on in this release; it arrives with the next one.
+- Rolling back: releases from v1.60.0 accept all six columns and ignore the new
+  table, once the job has finished (they refuse a partial set). Releases before
+  v1.60.0 refuse a `spans` table with these columns, and `helm rollback` does not
+  remove them, so going back to one of those needs the pre-upgrade ClickHouse
+  backup restored.
+
 ## Prepare a signed release without changing the cluster
 
 From a trusted checkout of this repository, use Python 3.9+ with PyYAML, Helm 4,
@@ -195,9 +228,11 @@ image-only rollback (`--atomic` in Helm 3 or `--rollback-on-failure` in Helm 4)
 unless that exact transition is known to tolerate it. A failed migration can
 leave changed data even when no new Deployment was rolled out.
 
-The bootstrap Job has its own deadline. A Helm timeout is not evidence that the
-Job stopped: inspect its terminal state before another upgrade, rollback or
-restore. Keep failed Job diagnostics; do not repeatedly replace a running Job.
+The bootstrap Job (`<release>-bootstrap`) and the post-upgrade Job
+(`<release>-post-upgrade`) share the configured `bootstrap` deadline and retry
+settings. A Helm timeout is not evidence that either Job stopped: inspect their
+terminal state before another upgrade, rollback or restore. Keep failed Job
+diagnostics; do not repeatedly replace a running Job.
 
 ### Post-rollout credential backfill
 
@@ -213,8 +248,27 @@ python manage.py reconcile_oss_upgrade_data --phase post-rollout
 
 with `FI_UPGRADE_RECONCILE_PHASE=post-rollout` (`SERVICE_TYPE=bootstrap`,
 `STARTUP_DB_MUTATION_MODE=operator`, `NO_STARTUP_DB_MUTATIONS=false`),
-encrypting any legacy plaintext monitor delivery credentials once all pods
-can read encrypted rows.
+encrypting any legacy plaintext monitor delivery credentials (`enc:v1:`) once
+all pods can read encrypted rows.
+
+When upgrading from `v1.67.0` or earlier (`v1.68.0`+ reads `enc:v1:`), use
+`--wait`: `--wait` (and Argo CD / Flux health gating before `PostSync`) starts
+the Job after the updated pods are ready; old pods may still be finishing
+in-flight work for up to their termination grace period (backend 90 s, workers
+105 s by default). If that window matters, scale the old workers down before
+upgrading or upgrade in a maintenance window.
+
+If `<release>-post-upgrade` fails (for example, on a database error or malformed
+`INTEGRATION_ENCRYPTION_KEY`) after updated Deployments become ready (with
+`--wait`), `helm upgrade` exits with `post-upgrade hooks failed` and the release
+is marked `failed`. With `--atomic` / `--rollback-on-failure`, images roll back,
+but rows from completed encryption batches remain encrypted; fix the key or
+database issue and re-run `helm upgrade` (`before-hook-creation` replaces the
+failed Job and `reconcile_oss_upgrade_data --phase post-rollout` is idempotent)
+instead of blindly rolling back to `v1.67.0` or earlier (where `enc:v1:`
+webhooks are unreadable and alerts fail silently). The same `enc:v1:` rollback
+caveat applies to Standalone `bin/update rollback`, which runs full upgrade
+reconciliation (`--phase all`).
 
 If Helm hooks were skipped (`--no-hooks`) or you manage jobs manually, inspect
 or run the post-rollout backfill explicitly after rollout succeeds:
@@ -256,8 +310,9 @@ The chart's bootstrap is PreSync when every datastore is external. With bundled
 stores it is a Sync hook in wave -1, after the stores in wave -2 and before the
 application in wave 0. Existing old pods are not automatically quiesced by those
 waves. Use the migration review/maintenance plan above for active writers.
-After wave 0 workloads roll out, the `post-upgrade` reconciliation Job runs in
-`PostSync` with `FI_UPGRADE_RECONCILE_PHASE=post-rollout`.
+After wave 0 workloads become healthy, `<release>-post-upgrade` runs as a
+`PostSync` hook (sync wave `1`) with `FI_UPGRADE_RECONCILE_PHASE=post-rollout`
+to execute `reconcile_oss_upgrade_data --phase post-rollout`.
 
 Inspect the Application's desired revision, observed sync revision, health and
 operation state, then the actual Job and workload rollouts:
@@ -327,7 +382,14 @@ source must match the reviewed digest; application readiness must be checked too
    values revision, installed image identities and backup identifiers. Keep
    credentials and raw Helm/Secret output out of public diagnostics.
 3. Choose recovery for the observed state. A failed image rollout with no
-   incompatible data change may permit an image/configuration rollback. A partial
+   incompatible data change may permit an image/configuration rollback. If
+   `<release>-post-upgrade` failed after Deployments rolled out, inspect
+   `logs job/<release>-post-upgrade`, fix any database or
+   `INTEGRATION_ENCRYPTION_KEY` error, and re-run `helm upgrade`
+   (`before-hook-creation` replaces the failed Job and
+   `reconcile_oss_upgrade_data --phase post-rollout` is idempotent); do not roll
+   back to `v1.67.0` or earlier once legacy monitor webhooks are encrypted as
+   `enc:v1:` unless you restore the pre-upgrade database backup. A partial
    or incompatible migration requires the deployment-specific data restore plan;
    a newer chart becoming Healthy does not itself prove data preservation.
 4. If restoration is required, stop application writers and reconcile PostgreSQL,

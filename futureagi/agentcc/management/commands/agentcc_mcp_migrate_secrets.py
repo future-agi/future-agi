@@ -80,7 +80,7 @@ from agentcc.services.org_config_writer import lock_org, write_config_version_wi
 Status = vault.Status
 DESCRIPTION = "Move MCP secrets into the MCP credential vault"
 LABEL = "Moved from the org config"
-VAULT_MIGRATION = ("prism", "0041_agentcc_mcp_credential")
+VAULT_MIGRATION = ("prism", "0042_agentcc_mcp_credential")
 VAULT_MIGRATIONS = (
     VAULT_MIGRATION,
     ("prism", "0035_gateway_v2_control_plane"),

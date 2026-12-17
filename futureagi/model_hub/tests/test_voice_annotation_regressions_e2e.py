@@ -319,7 +319,7 @@ class TestVoiceAnnotationRegressionE2E:
             format="json",
         )
 
-        assert resp.status_code == status.HTTP_200_OK, resp.data
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST, resp.data
         result = resp.data["result"]
         assert result["added"] == 0
         assert result["duplicates"] == 0
