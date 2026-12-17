@@ -72,6 +72,7 @@ import {
   SOURCE_REVIEW_STAGES,
   STATUS_META,
 } from "../myEnvironments.constants";
+import { waitingCapacityTooltip } from "./runs/runs.constants";
 import ChatSplitPane from "../components/ChatSplitPane";
 import EmptyState from "../components/EmptyState";
 import BuilderConsole from "../buildEnvironment/console/BuilderConsole";
@@ -1420,10 +1421,9 @@ export default function EnvironmentWorkspace() {
             ? {
                 status: ENV_STATUS.WAITING_FOR_CAPACITY,
                 statusLabel: STATUS_META.waiting_for_capacity.label,
-                statusTooltip:
-                  jobStatus?.capacity_queue?.reason === "org_capacity"
-                    ? "Waiting for capacity for your organization. Starts automatically when a slot frees up."
-                    : "Waiting for capacity. Starts automatically when a sandbox frees up.",
+                statusTooltip: waitingCapacityTooltip(
+                  jobStatus?.capacity_queue?.reason,
+                ),
               }
             : {}),
           ...(addingSources

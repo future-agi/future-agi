@@ -11,6 +11,7 @@ import {
   ENV_STATUS,
   STATUS_META,
 } from "../myEnvironments.constants";
+import { waitingCapacityTooltip } from "./runs/runs.constants";
 import { WORKSPACE_COPY } from "./workspace.constants";
 
 const PULSING_KEYS = new Set([
@@ -22,9 +23,6 @@ const PULSING_KEYS = new Set([
   ENV_STATUS.FINALIZING,
   ENV_STATUS.CANCELLING,
 ]);
-
-const WAITING_FOR_CAPACITY_TOOLTIP =
-  "Waiting for capacity. Starts automatically when a slot frees up.";
 
 function resolvePillState(env, building) {
   const status = env?.status;
@@ -164,7 +162,9 @@ function resolvePillState(env, building) {
     return {
       key: ENV_STATUS.WAITING_FOR_CAPACITY,
       label: env?.statusLabel || STATUS_META.waiting_for_capacity.label,
-      tooltip: env?.statusTooltip || WAITING_FOR_CAPACITY_TOOLTIP,
+      tooltip:
+        env?.statusTooltip ||
+        waitingCapacityTooltip(env?.capacityQueue?.reason),
     };
   }
   if (isBuilding) {
