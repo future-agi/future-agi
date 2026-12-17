@@ -461,8 +461,7 @@ def test_test_detail_refuses_rerunning_a_harness_owned_eval(
     call, column = _call(organization, workspace)
     execution = call.test_execution
     url = (
-        f"/simulate/run-tests/{execution.run_test.id}"
-        f"/eval-configs/{column.id}/update/"
+        f"/simulate/run-tests/{execution.run_test.id}/eval-configs/{column.id}/update/"
     )
 
     with (
