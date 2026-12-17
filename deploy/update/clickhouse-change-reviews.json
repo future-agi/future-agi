@@ -1121,6 +1121,31 @@
         "review": "https://github.com/future-agi/future-agi/pull/11906#discussion_r4958340567",
         "large_volume_rehearsal": true
       }
+    },
+    {
+      "path": "futureagi/tracer/services/clickhouse/v2/retention.py",
+      "before_sha256": null,
+      "after_sha256": "1ea147e0e41d4b27437347f0b6aaf2b3a9fd9b007a6eff7d947d56b11fc86524",
+      "declaration": {
+        "schema_version": 1,
+        "risk_classes": [
+          "clickhouse_change"
+        ],
+        "tables": [
+          "clickhouse:spans",
+          "clickhouse:traces",
+          "clickhouse:spans_per_session",
+          "clickhouse:spans_hourly_rollup",
+          "clickhouse:trace_count_rollup",
+          "clickhouse:span_user_rollup",
+          "clickhouse:dashboard_attr_rollup",
+          "clickhouse:spans_v2_dead_letter"
+        ],
+        "mitigation": "Destructive and irreversible by design; manual operator tool only. manage.py ch_trace_retention is a dry run unless --apply; no update step, migration, schedule or entrypoint runs it, and TRACE_RETENTION_DAYS defaults to 0, so --apply plans nothing on self-hosted. Per-org policy mode (plan window, active contract only lengthens it, plus TRACE_RETENTION_GRACE_DAYS, default 90) applies only when the cloud retention app is installed. Statements: ALTER TABLE <t> DROP PARTITION ID when every project in the partition has expired (metadata-only, no part rewrite; the project set is re-read first; max_partition_size_to_drop=0 on this query only), else ALTER TABLE <t> DELETE IN PARTITION ID ... WHERE bound project ids and UTC cutoffs, a classic mutation that rewrites only that partition's parts. Table and column names come only from the TABLES constant; partition ids are regex-checked against each table's UTC day/month key. Before each action: refuse on any pending mutation (every replica when TRACE_RETENTION_CH_CLUSTER is set; replicated tables without a cluster are refused); refuse a delete unless every disk holding the partition has 3x its bytes free; --max-gb rewrite budget (default 50 GiB); one action at a time, waiting for the mutation and stopping if it fails; one still running after 6 h is left to finish and the next run refuses until it does. spans_v2_dead_letter keeps its own 30 days with no grace. Unknown or NULL projects and unresolved, unconfigured or unlimited orgs are kept. Connects through get_v2_config (CH25_*), where the v2 tables live. Large volume: rehearsed on the real v2 DDL (see review). Rollback: none for removed data; back up ClickHouse before --apply.",
+        "review": "https://github.com/future-agi/future-agi/pull/11213#discussion_r4963210872",
+        "reviewer": "nik13",
+        "large_volume_rehearsal": true
+      }
     }
   ]
 }
