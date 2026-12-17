@@ -508,6 +508,35 @@ def test_test_detail_allows_editing_harness_eval_with_own_mapping_and_refuses_cl
 
 @pytest.mark.integration
 @pytest.mark.django_db
+def test_test_detail_allows_editing_user_created_unmapped_eval_on_harness_run(
+    organization, workspace, auth_client
+):
+    call, column = _call(organization, workspace)
+    user_column = SimulateEvalConfig.objects.create(
+        name="User Ask Eval",
+        eval_template=column.eval_template,
+        run_test=call.test_execution.run_test,
+        mapping={},
+    )
+    url = (
+        f"/simulate/run-tests/{call.test_execution.run_test.id}"
+        f"/eval-configs/{user_column.id}/update/"
+    )
+
+    with patch("simulate.views.run_test.is_harness_run_test", return_value=True):
+        response = auth_client.post(
+            url,
+            {"config": {"run_config": {"agent_mode": "deep"}}, "run": False},
+            format="json",
+        )
+
+    assert response.status_code == 200, response.content
+    user_column.refresh_from_db()
+    assert user_column.config["run_config"]["agent_mode"] == "deep"
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
 def test_an_edit_and_rerun_puts_the_harness_verdict_back_when_its_grade_fails(
     organization, workspace, auth_client
 ):
