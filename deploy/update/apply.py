@@ -57,6 +57,7 @@ from typing import (Any, Callable, Collection, Dict, Iterable, Iterator, List, M
 
 from . import envfile
 from .contracts import AutomationGuard, GuardBoundary, LockedContext, ReasonCode
+from .floating import ALLOW_VARIABLE, floating_allowed, floating_images
 from .install import COMPONENT_VARIABLES, PRODUCTION_ENV, Installation, component_for
 from .manifest import (DEPLOYMENT_FILE_LIST, ManifestError, _skipped_in_directory_hash, component_tag, hash_path,
                        is_version, parse_image_ref, parse_version, read_deployment_file_list)
@@ -908,7 +909,34 @@ class Updater:
                 raise UpdateError(
                     f"after the env change, service {service['service']} resolves to {service['image']}, "
                     f"not tag {want}. Something else (a compose override, or an exported variable) sets its image")
+        self._check_floating(inst, config, services)
         return config, services
+
+    def _check_floating(self, inst: Installation, config: Mapping[str, Any], services: List[Dict[str, Any]]) -> None:
+        """Refuse an apply while another service would run a `latest` or untagged image (floating.py).
+
+        FI_ALLOW_FLOATING_IMAGES=1 (shell or env file) turns the refusal into a
+        warning. A rollback and an automatic run only warn: a rollback restores
+        a release that already ran, and releases up to v1.66.0 ship an untagged
+        temporalio/admin-tools, so refusing would strand the stack mid-way.
+        """
+
+        floating = floating_images(config, skip={s["service"] for s in services})
+        if not floating:
+            return
+        listed = ", ".join(f"{name} ({image})" for name, image in floating)
+        record = self.active_record or {}
+        allowed = floating_allowed(getattr(inst, "environ", None), getattr(inst, "env", None))
+        if allowed or record.get("kind") != "apply" or record.get("automatic_transaction"):
+            reason = (f"{ALLOW_VARIABLE} is set" if allowed else "an automatic update only warns"
+                      if record.get("automatic_transaction") else f"a {record.get('kind') or 'rollback'} only warns")
+            self.say(f"Warning: these services run a latest or untagged image, so the registry decides what they "
+                     f"run: {listed}. {reason}")
+            return
+        raise UpdateError(
+            f"these services run a latest or untagged image, so the registry decides what they run: {listed}. "
+            f"Pin each to a release tag in your compose override or env file, or set {ALLOW_VARIABLE}=1 in the "
+            "shell or the env file to update anyway")
 
     def _pull_missing(self, config: Mapping[str, Any], services: List[Dict[str, Any]]) -> None:
         """Pull the other services' images (postgres, clickhouse, ...) that are not on this host yet.

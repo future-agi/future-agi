@@ -8873,14 +8873,21 @@ class TestExecutionRerunView(APIView):
         call_ids_to_delete_transcripts = []
         # Each call_and_eval call's closing attempt: its snapshot's id and how it ended, read before the reset.
         closing: dict[Any, tuple[Any, Any]] = {}
+        closing_urls: dict[Any, frozenset[str]] = {}
+        recordings_memo: dict[Any, Any] = {}
 
         for call_execution in call_executions:
             try:
-                snapshot = call_snapshot(call_execution)
+                snapshot = call_snapshot(
+                    call_execution, recordings_memo=recordings_memo
+                )
                 snapshots_to_create.append(snapshot)
                 closing[call_execution.id] = (
                     snapshot.id,
                     attempt_end(call_execution),
+                )
+                closing_urls[call_execution.id] = frozenset(
+                    recording_urls_in(call_recording_source(call_execution))
                 )
                 call_ids_to_delete_transcripts.append(call_execution.id)
                 call_execution.reset_to_default(save=False)
@@ -8918,11 +8925,21 @@ class TestExecutionRerunView(APIView):
                     )
                     for one in call_executions_to_update:
                         snapshot_id, ending = closing[one.id]
+                        raw_metadata = current.get(one.id)
+                        urls = closing_urls.get(one.id, frozenset())
+                        urls = urls | recording_urls_in(raw_metadata)
+                        strip_recordings = False
+                        if urls:
+                            strip_recordings = not call_recordings_kept(
+                                one, recordings_memo
+                            )
                         one.call_metadata = closed_attempt_metadata(
-                            current.get(one.id),
+                            raw_metadata,
                             call_id=one.id,
                             snapshot_id=snapshot_id,
                             ending=ending,
+                            strip_recordings=strip_recordings,
+                            recording_urls=urls,
                         )
                     CallExecution.objects.bulk_update(
                         call_executions_to_update,
@@ -9612,8 +9629,10 @@ class RunNewEvalsOnTestExecutionView(APIView):
             )
 
 
-def add_trace_details_to_call_executions(call_executions):
-    """Add trace details to call executions"""
+def add_trace_details_to_call_executions(call_executions, project_id):
+    """Add trace details to call executions within ``project_id``."""
+    if not project_id or not str(project_id).strip():
+        raise ValueError("project_id is required")
 
     call_executions_dict = {}
     call_execution_ids = []
@@ -9630,7 +9649,9 @@ def add_trace_details_to_call_executions(call_executions):
     # (``tracer_obse_eval_attr_gin``) was dropped in migration 0074. The
     # equivalent containment check now goes to ClickHouse, which has the
     # same data and is much cheaper for this access pattern.
-    spans_by_call_exec = spans_by_eval_attribute_call_execution_ids(call_execution_ids)
+    spans_by_call_exec = spans_by_eval_attribute_call_execution_ids(
+        str(project_id), call_execution_ids
+    )
 
     # Collect trace IDs and build trace_details
     trace_ids = set()
@@ -9664,6 +9685,7 @@ def add_trace_details_to_call_executions(call_executions):
         trace_to_session = {}
         traces_with_sessions = Trace.objects.filter(
             id__in=trace_ids,
+            project_id=project_id,
             session__isnull=False,
         ).values_list("id", "session_id")
 
