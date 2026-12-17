@@ -56,7 +56,7 @@ beforeEach(() => {
 
 describe("useHarnessScenarios", () => {
   it("polls after 15 seconds only while disconnected", async () => {
-    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    vi.useFakeTimers();
     const socket = vi.spyOn(epoch, "useEpochSocket");
     try {
       socket.mockReturnValue({ connected: false, workspaceConnected: false });
@@ -64,7 +64,8 @@ describe("useHarnessScenarios", () => {
         () => useHarnessScenarios({ jobId: "job-1" }),
         { wrapper },
       );
-      await waitFor(() => expect(result.current.isSuccess).toBe(true));
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      expect(result.current.isSuccess).toBe(true);
       await act(async () => {
         await vi.advanceTimersByTimeAsync(14_999);
       });

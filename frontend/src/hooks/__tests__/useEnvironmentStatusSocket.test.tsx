@@ -22,6 +22,18 @@ vi.mock("src/config-global", () => ({
 
 vi.mock("src/api/harness/harness", () => ({
   getHarnessJob: mocks.getHarnessJob,
+  harnessIdempotencyKey: () => "progress-1",
+}));
+
+vi.mock("src/utils/axios", () => ({
+  default: {
+    get: async () => ({ data: {} }),
+    post: async () => ({ data: {} }),
+  },
+}));
+
+vi.mock("src/api/agent-definition/agent-definition-version", () => ({
+  useAgentDefinitionVersions: () => ({}),
 }));
 
 vi.mock("src/utils/logger", () => ({
@@ -334,6 +346,53 @@ describe("useEnvironmentStatusSocket", () => {
         { active: true, baseMs: 5000 },
       ),
     ).toBe(5000);
+  });
+
+  it("invalidates fit and adapted versions only for matching agent IDs", async () => {
+    const { useAdaptedVersion, useFit } = await import(
+      "src/sections/simulate/environments/buildDrawer/starts/useAgentFit"
+    );
+    const client = new QueryClient();
+    const invalidate = vi.spyOn(client, "invalidateQueries");
+    const { unmount } = renderHook(
+      () => {
+        useAdaptedVersion("agent-1");
+        useFit({ suiteId: "suite-1", agentVersionId: "version-1" });
+      },
+      {
+        wrapper: ({ children }: { children: ReactNode }) => (
+          <QueryClientProvider client={client}>{children}</QueryClientProvider>
+        ),
+      },
+    );
+    const socket = FakeWebSocket.instances[0];
+    act(() => socket.open());
+    const emit = (ids: Record<string, string>) =>
+      act(() => {
+        socket.emitMessage({
+          type: "environment_update",
+          data: {
+            resource: ENVIRONMENT_UPDATE_RESOURCE.VERSIONING,
+            organization_id: "org-1",
+            workspace_id: "ws-1",
+            ...ids,
+          },
+        });
+        vi.advanceTimersByTime(300);
+      });
+    emit({});
+    expect(invalidate).not.toHaveBeenCalled();
+    emit({ agent_definition_id: "agent-1" });
+    expect(invalidate).toHaveBeenCalledTimes(1);
+    expect(invalidate).toHaveBeenCalledWith({
+      queryKey: ["agent-definition-versions", "agent-1"],
+    });
+    emit({ agent_version_id: "version-1" });
+    expect(invalidate).toHaveBeenCalledTimes(2);
+    expect(invalidate).toHaveBeenCalledWith({
+      queryKey: ["harness-release-fit", "suite-1", "version-1", null],
+    });
+    unmount();
   });
 
   it("drives useHarnessJob with zero polling when connected, push refetch < 2s, >= 5s backoff when down, and zero polls when hidden", async () => {
