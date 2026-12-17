@@ -8,9 +8,12 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/accountpool"
+	"github.com/futureagi/agentcc-gateway/internal/async"
 	"github.com/futureagi/agentcc-gateway/internal/config"
+	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
@@ -343,4 +346,140 @@ func TestChatCompletionRefusalReleasesAccountPoolReservation(t *testing.T) {
 		t.Fatalf("the refused request must release its reservation so the account has headroom under its daily cap again")
 	}
 	srv.accountPoolMgr.Quota().Release(id)
+}
+
+// A 202-accepted async chat request must transfer its pooled-account quota
+// reservation to the background job so concurrent requests cannot exceed the
+// account's cap while the job runs, and must release the hold once the job finishes.
+// If queueing fails (SubmitErr error), the HTTP handler must still release the hold.
+func TestChatCompletionAsyncAcceptedHoldsAccountPoolReservationUntilFinished(t *testing.T) {
+	srv := newKeyAuthRouteServer(t)
+
+	started := make(chan struct{}, 2)
+	releaseUpstream := make(chan struct{})
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case started <- struct{}{}:
+		default:
+		}
+		<-releaseUpstream
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"chatcmpl-async","object":"chat.completion","created":1,"model":"llama-3.3-70b","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}`))
+	}))
+	defer upstream.Close()
+	orgCache := providers.NewOrgProviderCache(map[string]config.ProviderConfig{
+		"groq": {BaseURL: upstream.URL, APIFormat: "openai", Type: "groq"},
+	}, false)
+	t.Cleanup(orgCache.EvictAll)
+	srv.handlers.orgProviderCache = orgCache
+	// Authenticate with middleware.KeyAuth (to populate KeyIdentity for workspace
+	// account-pool routing) while leaving srv.handlers.keyStore nil so
+	// AsyncMiddleware accepts 202 on this branch.
+	authKS := srv.keyStore
+	_, key := authKS.Create("async-pool-member", "alice", nil, nil, map[string]string{
+		"org_id":  "org-async-pool",
+		"user_id": "alice",
+	})
+	srv.handlers.keyStore = nil
+	handler := middleware.KeyAuth(authKS, true, nil, "/v1")(http.HandlerFunc(srv.handlers.ChatCompletion))
+
+	srv.asyncWorker.Stop()
+	store := async.NewStore()
+	worker := async.NewWorker(store, async.WorkerConfig{
+		MaxWorkers:       2,
+		MaxWorkersPerOrg: 2,
+		MaxJobTimeout:    10 * time.Second,
+	})
+	worker.Start()
+	t.Cleanup(worker.Stop)
+	srv.handlers.asyncStore = store
+	srv.handlers.asyncWorker = worker
+
+	adminCaller := accountpool.Caller{WorkspaceID: "org-async-pool", UserID: "admin", IsAdmin: true}
+	const dailyCap = 1000
+	view, err := srv.accountPoolMgr.CreateAccount(adminCaller, accountpool.CreateAccountRequest{
+		Provider:         "groq",
+		Label:            "Primary",
+		AuthType:         accountpool.AuthTypeOAuth2,
+		Scope:            accountpool.ScopeWorkspacePool,
+		OAuthAccessToken: "oa-async-secret",
+		Models:           []string{"llama-3.3-70b"},
+		DailyTokenCap:    dailyCap,
+	})
+	if err != nil {
+		t.Fatalf("CreateAccount: %v", err)
+	}
+	fallbackOff := false
+	if _, err := srv.accountPoolMgr.UpdatePolicy(adminCaller, accountpool.UpdatePolicyRequest{FallbackToBYOK: &fallbackOff}); err != nil {
+		t.Fatalf("UpdatePolicy: %v", err)
+	}
+
+	makeReq := func() *http.Request {
+		req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions",
+			strings.NewReader(`{"model":"llama-3.3-70b","max_tokens":1000,"messages":[{"role":"user","content":"hi"}]}`))
+		req.Header.Set("Authorization", "Bearer "+key)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("x-agentcc-async", "true")
+		return req
+	}
+
+	// 1. First async request is accepted with 202 and starts executing upstream.
+	w1 := httptest.NewRecorder()
+	handler.ServeHTTP(w1, makeReq())
+	if w1.Code != http.StatusAccepted {
+		t.Fatalf("first async request = %d, want 202; body=%s", w1.Code, w1.Body.String())
+	}
+	var accepted struct {
+		JobID string `json:"job_id"`
+	}
+	if err := json.Unmarshal(w1.Body.Bytes(), &accepted); err != nil || accepted.JobID == "" {
+		t.Fatalf("decode 202 response: err=%v body=%s", err, w1.Body.String())
+	}
+
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for async job to reach upstream")
+	}
+
+	// 2. While job 1 is still running, its reservation must block an excess concurrent request.
+	w2 := httptest.NewRecorder()
+	handler.ServeHTTP(w2, makeReq())
+	if w2.Code != http.StatusTooManyRequests || !strings.Contains(w2.Body.String(), "account_pool_exhausted") {
+		t.Fatalf("concurrent request past pool cap = %d, want 429 account_pool_exhausted; body=%s", w2.Code, w2.Body.String())
+	}
+
+	// 3. Unblock upstream and wait for the job to complete; reservation must be released.
+	close(releaseUpstream)
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if snap := store.Get(accepted.JobID); snap != nil && snap.Status == async.StatusCompleted {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	snap := store.Get(accepted.JobID)
+	if snap == nil || snap.Status != async.StatusCompleted {
+		t.Fatalf("async job did not complete cleanly: %+v", snap)
+	}
+
+	acct := &accountpool.Account{ID: view.ID, WorkspaceID: "org-async-pool", Provider: "groq", DailyTokenCap: dailyCap}
+	resvID, ok := srv.accountPoolMgr.Quota().Reserve(acct, 1, 0)
+	if !ok {
+		t.Fatalf("reservation must be released after async job completes so account has headroom again")
+	}
+	srv.accountPoolMgr.Quota().Release(resvID)
+
+	// 4. If SubmitErr fails (stopped worker), the handler defer must still release the reservation.
+	worker.Stop()
+	w3 := httptest.NewRecorder()
+	handler.ServeHTTP(w3, makeReq())
+	if w3.Code != http.StatusServiceUnavailable {
+		t.Fatalf("stopped worker submit = %d, want 503; body=%s", w3.Code, w3.Body.String())
+	}
+	resvID2, ok := srv.accountPoolMgr.Quota().Reserve(acct, 1, 0)
+	if !ok {
+		t.Fatalf("failed async submission must release its reservation immediately")
+	}
+	srv.accountPoolMgr.Quota().Release(resvID2)
 }
