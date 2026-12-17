@@ -16,6 +16,10 @@ SWAGGER_PATH = REPO_ROOT / "api_contracts" / "openapi" / "swagger.json"
 _KNOWN_UNLISTED_ROUTED_PATHS = frozenset(
     {
         "/accounts/organization/audit-logs/",
+        # Omega session exchange: an internal hand-off, auto_schema=None.
+        "/accounts/omega/session-exchange/",
+        # The /sos page's one-time code redeem; kept out of the public schema.
+        "/accounts/sos/redeem/",
         "/tracer/charts/",
         "/tracer/charts/{}/",
         "/tracer/trace-annotation/",

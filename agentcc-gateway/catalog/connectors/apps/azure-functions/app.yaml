@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "azure-functions"
-version: "1.0.0"
+version: "1.0.1"
 name: "Azure Functions"
 description: "Manage Azure Functions apps, deployment slots, host keys, and scaling plans."
 vendor:
@@ -23,7 +23,8 @@ tags:
 docsUrl: "https://learn.microsoft.com/en-us/rest/api/appservice/web-apps"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://learn.microsoft.com/en-us/rest/api/appservice/web-apps"

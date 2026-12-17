@@ -18,9 +18,10 @@ from accounts.services.aws_marketplace import (
     AWSMarketplaceNotConfigured,
     AWSMarketplaceService,
 )
-from accounts.utils import generate_password, process_post_registration
+from accounts.utils import process_post_registration
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
+from tfc.middleware.workspace_context import restored_workspace_context
 
 logger = structlog.get_logger(__name__)
 try:
@@ -104,10 +105,15 @@ def get_or_create_aws_customer(
         customer_aws_account_id, product_code, product_id, agreement_id
     )
 
-    aws_customer, _created = AWSMarketplaceCustomer.objects.get_or_create(
-        customer_identifier=customer_identifier,
-        defaults=defaults,
-    )
+    # Create the customer unlinked regardless of any ambient request
+    # organization/workspace context (e.g., if verify-token is called with a
+    # Bearer session). BaseModel.save and post_save signals would otherwise
+    # auto-fill organization from the caller's context.
+    with restored_workspace_context(workspace=None, organization=None):
+        aws_customer, _created = AWSMarketplaceCustomer.objects.get_or_create(
+            customer_identifier=customer_identifier,
+            defaults=defaults,
+        )
 
     return aws_customer
 
@@ -148,10 +154,41 @@ def create_onboarding_token(aws_customer, customer_identifier, product_code):
 
 
 def has_user_in_organization(aws_customer):
-    has_user = bool(
-        aws_customer.organization and aws_customer.organization.members.exists()
+    organization = aws_customer.organization
+    if not organization:
+        return False
+
+    from django.db.models import Q
+
+    from accounts.models.organization_membership import OrganizationMembership
+    from tfc.constants.levels import Level
+    from tfc.constants.roles import OrganizationRoles
+
+    has_membership_owner = (
+        OrganizationMembership.no_workspace_objects.filter(
+            organization=organization,
+            is_active=True,
+            deleted=False,
+            user__is_active=True,
+        )
+        .filter(
+            Q(level__gte=Level.OWNER)
+            | Q(level__isnull=True, role=OrganizationRoles.OWNER)
+        )
+        .exists()
     )
-    return has_user
+    if has_membership_owner:
+        return True
+
+    return (
+        User.objects.filter(
+            organization=organization,
+            is_active=True,
+            organization_role=OrganizationRoles.OWNER,
+        )
+        .exclude(organization_memberships__organization=organization)
+        .exists()
+    )
 
 
 def onboard_aws_customer(
@@ -210,18 +247,20 @@ def check_if_user_exists(email):
 
 def _create_user_account(email, full_name, aws_customer):
     """
-    Create a user account
+    Create a user account. It has no usable password until the owner sets
+    one through the link in the welcome email.
     """
     email = _normalize_email(email)
-    generated_password = generate_password()
 
     user = User.objects.create_user(
         email=email,
         name=full_name,
-        password=generated_password,
+        password=None,
         organization=aws_customer.organization,
         organization_role=OrganizationRoles.OWNER,
     )
+    user.set_unusable_password()
+    user.save(update_fields=["password"])
 
     from accounts.models.organization_membership import OrganizationMembership
 
@@ -234,7 +273,7 @@ def _create_user_account(email, full_name, aws_customer):
             "is_active": True,
         },
     )
-    return user, generated_password
+    return user
 
 
 def process_aws_signup(email, full_name, customer_identifier):
@@ -253,9 +292,9 @@ def process_aws_signup(email, full_name, customer_identifier):
     ):
         raise AWSMarketplaceUserError(CUSTOMER_HAS_ACCOUNT)
 
-    user, generated_password = _create_user_account(email, full_name, aws_customer)
+    user = _create_user_account(email, full_name, aws_customer)
 
-    process_post_registration(user.id, generated_password)
+    process_post_registration(user.id)
 
     return aws_customer, user.email
 
@@ -767,10 +806,8 @@ def process_aws_launch_software(registration_token):
         except AWSMarketplaceCustomer.DoesNotExist:
             return None, "AWS Marketplace customer not found. Please sign up first."
 
-        # Check if user exists
-        has_user = bool(
-            aws_customer.organization and aws_customer.organization.members.exists()
-        )
+        # Check if an active organization Owner exists
+        has_user = has_user_in_organization(aws_customer)
 
         if not has_user:
             onboarding_token = _create_onboarding_token_for_launch(

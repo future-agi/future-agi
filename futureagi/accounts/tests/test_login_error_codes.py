@@ -408,7 +408,7 @@ class TestAccountBlockedErrorCode:
         with (
             patch("accounts.views.signup.is_oss", return_value=False),
             patch("accounts.views.signup.track_mixpanel_event"),
-            patch("accounts.views.signup.email_helper") as mail,
+            patch("accounts.services.password_reset.email_helper") as mail,
         ):
             started = api_client.post(
                 "/accounts/password-reset-initiate/",
@@ -449,7 +449,7 @@ class TestAccountBlockedErrorCode:
         with (
             patch("accounts.views.signup.is_oss", return_value=False),
             patch("accounts.views.signup.track_mixpanel_event"),
-            patch("accounts.views.signup.email_helper") as mail,
+            patch("accounts.services.password_reset.email_helper") as mail,
         ):
             started = api_client.post(
                 "/accounts/password-reset-initiate/",
@@ -482,14 +482,17 @@ class TestAccountBlockedErrorCode:
         settings.MAX_LOGIN_ATTEMPTS = 2
         settings.MAX_LOGIN_ATTEMPTS_PER_ACCOUNT = 2
         sharp, plain = "owner@straße.example", "owner@strasse.example"
-        User.objects.create_user(
+        # Sign-up now refuses a domain that IDNA folds to ASCII (ß -> ss), so
+        # the ß account is one stored before that check, written as such.
+        sharp_user = User(
             email=sharp,
-            password="testpassword123",
             name="Sharp S User",
             organization=user.organization,
             organization_role=OrganizationRoles.MEMBER,
             is_active=True,
         )
+        sharp_user.set_password("testpassword123")
+        sharp_user.save()
         user.email = plain
         user.save(update_fields=["email"])
         peer = "192.0.2.80"
@@ -584,7 +587,7 @@ class TestResetClearsAdmissionSignInPair:
         with (
             patch("accounts.views.signup.is_oss", return_value=False),
             patch("accounts.views.signup.track_mixpanel_event"),
-            patch("accounts.views.signup.email_helper") as mail,
+            patch("accounts.services.password_reset.email_helper") as mail,
         ):
             started = api_client.post(
                 "/accounts/password-reset-initiate/",

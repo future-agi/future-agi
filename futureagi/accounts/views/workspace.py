@@ -44,7 +44,6 @@ from accounts.services.workspace_membership import (
     workspace_role_and_level,
 )
 from accounts.utils import (
-    generate_password,
     lock_account_and_membership,
     resolve_org,
     resolve_org_role,
@@ -349,12 +348,24 @@ class WorkspaceManagementView(APIView):
         # Apply ordering
         workspaces = workspaces.order_by("-created_at")
 
+        workspace_list = list(workspaces)
+        workspace_ids = [ws.id for ws in workspace_list]
+        member_counts: dict = {}
+        if workspace_ids:
+            all_seats = WorkspaceMembership.no_workspace_objects.filter(
+                workspace_id__in=workspace_ids, is_active=True
+            ).select_related("user", "organization_membership")
+            valid_seats = _filter_non_deactivated_seats(
+                seats_still_in_organization(all_seats, organization)
+            )
+            for seat in valid_seats:
+                member_counts[seat.workspace_id] = (
+                    member_counts.get(seat.workspace_id, 0) + 1
+                )
+
         workspace_data = []
-        for workspace in workspaces:
-            # Get member count for each workspace
-            member_count = WorkspaceMembership.no_workspace_objects.filter(
-                workspace=workspace, is_active=True
-            ).count()
+        for workspace in workspace_list:
+            member_count = member_counts.get(workspace.id, 0)
 
             workspace_data.append(
                 {
@@ -387,7 +398,11 @@ class WorkspaceManagementView(APIView):
     )
     @transaction.atomic
     def post(self, request, *args, **kwargs):
-        """Create a new workspace"""
+        """Create a new workspace.
+
+        Requires an active Admin or Owner organization membership; an account without an active Admin/Owner membership or legacy admin
+        role in the resolved organization fails closed with HTTP 403.
+        """
         if kwargs.get("workspace_id"):
             return self._gm.bad_request(
                 "Workspace detail POST is not supported; use /accounts/workspaces/ to create a workspace"
@@ -504,6 +519,21 @@ class WorkspaceManagementView(APIView):
             if workspace_invite_has_deactivated_account(emails):
                 return self._gm.bad_request(get_error_message("CANNOT_INVITE_ADDRESS"))
 
+            # Lock every user row found by requested email (including accounts
+            # in other organizations) in canonical pk order before the org lock.
+            normalized_emails = sorted(
+                {e.strip().lower() for e in emails if isinstance(e, str) and e.strip()}
+            )
+            if normalized_emails:
+                email_q = Q()
+                for normalized_email in normalized_emails:
+                    email_q |= Q(email__iexact=normalized_email)
+                list(
+                    User.objects.select_for_update(no_key=True)
+                    .filter(email_q)
+                    .order_by("pk")
+                )
+
             # Create new workspace under a per-org row lock so concurrent
             # requests cannot race past the active workspace plan limit.
             with transaction.atomic():
@@ -540,9 +570,13 @@ class WorkspaceManagementView(APIView):
             failed_users = []
             other_org_users: list[dict[str, str]] = []
             pending_emails: list[tuple[str, str, dict, list[str], str]] = []
+            seen_emails: set[str] = set()
             for email in emails:
                 # Addresses are stored lower-case, as the other invite paths do.
                 email = email.strip().lower()
+                if email in seen_emails:
+                    continue
+                seen_emails.add(email)
                 try:
                     # Find user by email in the organization. Two accounts
                     # that differ only by case are never resolved by picking
@@ -682,7 +716,6 @@ class WorkspaceManagementView(APIView):
                             name = " ".join(word.capitalize() for word in name.split())
 
                             # Generate password for new user
-                            password = generate_password()
 
                             # Determine organization role
                             if role in organization_level_roles:
@@ -706,7 +739,7 @@ class WorkspaceManagementView(APIView):
                                 )
 
                                 # Set password
-                                new_member.set_password(password)
+                                new_member.set_unusable_password()
                                 new_member.save()
 
                                 # Add user to workspace
@@ -733,7 +766,6 @@ class WorkspaceManagementView(APIView):
                                         "workspace_name": workspace.name,
                                         "invited_by": user.name,
                                         "email": email,
-                                        "password": password,
                                         "app_url": settings.APP_URL,
                                         "ssl": ssl_context,
                                         "uid": str(uidb64),
@@ -907,31 +939,96 @@ class WorkspaceManagementView(APIView):
         if workspace.is_default:
             return self._gm.bad_request("Cannot delete default workspace")
 
-        # Both writes land together or not at all, so a failure part way never
-        # leaves active memberships in an inactive workspace.
-        with transaction.atomic():
-            active_seats = list(
-                WorkspaceMembership.no_workspace_objects.select_for_update(of=("self",))
-                .filter(workspace=workspace, is_active=True)
-                .select_related("user", "organization_membership")
-                .order_by("pk")
+        # The workspace's gateway keys are revoked first, each recorded as soon as
+        # the gateway confirms it, so none keeps working once the workspace is gone.
+        # When the gateway does not confirm one, nothing below runs and the delete
+        # can be retried.
+        from django.utils import timezone
+
+        from agentcc.services.auth_bridge import retire_workspace_keys
+        from agentcc.services.gateway_client import GatewayClientError
+
+        delete_started_at = timezone.now()
+        confirmed_key_ids: set[object] = set()
+        try:
+            retire_workspace_keys(workspace, confirmed_ids=confirmed_key_ids)
+        except GatewayClientError as e:
+            logger.warning(
+                "workspace_delete_gateway_keys_not_revoked",
+                workspace_id=str(workspace.id),
+                status_code=e.status_code,
             )
-            member_ids = [seat.user_id for seat in active_seats]
-            other_ws_user_ids = (
-                set(
-                    WorkspaceMembership.no_workspace_objects.filter(
-                        user_id__in=member_ids,
+            return self._gm.bad_request(
+                "The workspace's gateway keys could not be revoked, so the "
+                "workspace was not deleted. Try again."
+            )
+
+        # Both writes land together or not at all, so a failure part way never
+        # leaves active memberships in an inactive workspace. Lock affected
+        # members in deterministic ascending id order (matching member-removal
+        # paths) and re-check remaining active workspace seats so a concurrent
+        # removal or delete never strands a member with zero active workspaces.
+        with transaction.atomic():
+            member_user_ids = list(
+                WorkspaceMembership.no_workspace_objects.filter(
+                    workspace=workspace,
+                    is_active=True,
+                )
+                .order_by("user_id")
+                .values_list("user_id", flat=True)
+                .distinct()
+            )
+            if member_user_ids:
+                # Canonical batched PK-ordered locks: ALL User -> ALL OrganizationMembership
+                # before locking Workspace and WorkspaceMembership rows.
+                list(
+                    User.objects.select_for_update(no_key=True)
+                    .filter(pk__in=member_user_ids)
+                    .order_by("pk")
+                )
+                list(
+                    OrganizationMembership.all_objects.select_for_update()
+                    .filter(organization=organization, user_id__in=member_user_ids)
+                    .order_by("pk")
+                )
+
+            locked_workspace = (
+                Workspace.no_workspace_objects.select_for_update()
+                .filter(pk=workspace.pk, organization=organization, is_active=True)
+                .first()
+            )
+            if locked_workspace is None:
+                return self._gm.not_found("Workspace not found")
+            if locked_workspace.is_default:
+                return self._gm.bad_request("Cannot delete default workspace")
+            workspace = locked_workspace
+
+            all_active_seats = (
+                list(
+                    WorkspaceMembership.no_workspace_objects.select_for_update(
+                        of=("self",)
+                    )
+                    .filter(
+                        user_id__in=member_user_ids,
                         workspace__organization=organization,
                         workspace__is_active=True,
                         workspace__deleted=False,
                         is_active=True,
                     )
-                    .exclude(workspace=workspace)
-                    .values_list("user_id", flat=True)
+                    .select_related("user", "organization_membership")
+                    .order_by("pk")
                 )
-                if member_ids
-                else set()
+                if member_user_ids
+                else []
             )
+            active_seats = [
+                seat for seat in all_active_seats if seat.workspace_id == workspace.pk
+            ]
+            other_ws_user_ids = {
+                seat.user_id
+                for seat in all_active_seats
+                if seat.workspace_id != workspace.pk
+            }
             sole_seats = [
                 seat for seat in active_seats if seat.user_id not in other_ws_user_ids
             ]
@@ -976,15 +1073,103 @@ class WorkspaceManagementView(APIView):
                     )
 
             # Soft delete workspace
-            workspace.is_active = False
-            workspace.save()
+            locked_workspace.is_active = False
+            locked_workspace.save(update_fields=["is_active", "updated_at"])
 
             # Remove all workspace memberships
-            WorkspaceMembership.no_workspace_objects.filter(workspace=workspace).update(
-                is_active=False
+            WorkspaceMembership.no_workspace_objects.filter(
+                workspace=locked_workspace
+            ).update(is_active=False)
+
+        # Revoke any keys stored while the delete ran; keys already confirmed in
+        # the first pass are skipped, and each late key is attempted on the
+        # gateway and marked revoked locally.
+        try:
+            retire_workspace_keys(
+                workspace,
+                resend_revoked=False,
+                resend_revoked_since=delete_started_at,
+                skip_revoked_ids=confirmed_key_ids,
+                continue_on_error=True,
+            )
+        except GatewayClientError as e:
+            logger.warning(
+                "workspace_delete_late_gateway_key_not_revoked",
+                workspace_id=str(workspace.id),
+                status_code=e.status_code,
             )
 
         return self._gm.success_response({"message": "Workspace deleted successfully"})
+
+
+def _deactivated_user_ids(users) -> set:
+    inactive_ids = [u.id for u in users if u is not None and not u.is_active]
+    if not inactive_ids:
+        return set()
+    return set(
+        User.objects.filter(id__in=inactive_ids)
+        .filter(User.ever_activated_q())
+        .values_list("id", flat=True)
+    )
+
+
+def _filter_non_deactivated_seats(seats):
+    deactivated_ids = _deactivated_user_ids([seat.user for seat in seats])
+    if not deactivated_ids:
+        return seats
+    return [seat for seat in seats if seat.user_id not in deactivated_ids]
+
+
+def _active_org_inviter_ids(seats, organization) -> set:
+    inviters = {
+        seat.invited_by_id: seat.invited_by
+        for seat in seats
+        if seat.invited_by_id is not None
+    }
+    if not inviters:
+        return set()
+
+    inviter_ids = list(inviters)
+    active_member_ids = set(
+        OrganizationMembership.objects.filter(
+            organization=organization,
+            user_id__in=inviter_ids,
+            is_active=True,
+            deleted=False,
+        ).values_list("user_id", flat=True)
+    )
+    legacy_candidates = [
+        uid
+        for uid, inviter in inviters.items()
+        if uid not in active_member_ids and inviter.organization_id == organization.id
+    ]
+    if legacy_candidates:
+        users_with_any_row = set(
+            OrganizationMembership._base_manager.filter(
+                organization=organization, user_id__in=legacy_candidates
+            ).values_list("user_id", flat=True)
+        )
+        active_member_ids.update(
+            uid for uid in legacy_candidates if uid not in users_with_any_row
+        )
+
+    deactivated = _deactivated_user_ids(
+        [inviters[uid] for uid in active_member_ids if uid in inviters]
+    )
+    return active_member_ids - deactivated
+
+
+def _has_removed_org_membership(target_user, organization) -> bool:
+    if OrganizationMembership.objects.filter(
+        user=target_user,
+        organization=organization,
+        is_active=True,
+        deleted=False,
+    ).exists():
+        return False
+    return OrganizationMembership._base_manager.filter(
+        user=target_user, organization=organization
+    ).exists()
 
 
 class WorkspaceMembershipView(APIView):
@@ -1045,15 +1230,24 @@ class WorkspaceMembershipView(APIView):
         # organization is neither listed nor found, as in the other member list.
         memberships = WorkspaceMembership.no_workspace_objects.filter(
             workspace=workspace, is_active=True
-        ).select_related("user", "organization_membership")
+        ).select_related("user", "organization_membership", "invited_by")
         if member_id:
             memberships = memberships.filter(user_id=member_id)
-        seats = seats_still_in_organization(memberships, organization)
+        seats = _filter_non_deactivated_seats(
+            seats_still_in_organization(memberships, organization)
+        )
         if member_id and not seats:
             return self._gm.not_found("User not found in workspace")
 
+        active_inviters = _active_org_inviter_ids(seats, organization)
         members_data = []
         for membership in seats:
+            inviter_name = (
+                membership.invited_by.name
+                if membership.invited_by_id in active_inviters
+                and membership.invited_by is not None
+                else None
+            )
             members_data.append(
                 {
                     "user_id": str(membership.user.id),
@@ -1061,9 +1255,7 @@ class WorkspaceMembershipView(APIView):
                     "name": membership.user.name,
                     "role": membership.role,
                     "joined_at": membership.created_at.strftime("%Y-%m-%d"),
-                    "invited_by": (
-                        membership.invited_by.name if membership.invited_by else None
-                    ),
+                    "invited_by": inviter_name,
                 }
             )
 
@@ -1204,6 +1396,17 @@ class WorkspaceMembershipView(APIView):
                     email=user_email, organization=organization
                 ).first()
 
+                if target_user and _has_removed_org_membership(
+                    target_user, organization
+                ):
+                    errors.append(
+                        {
+                            "email": user_email,
+                            "error": "User does not have an active organization membership",
+                        }
+                    )
+                    continue
+
                 if not target_user:
                     # Check if user is invited to organization
                     from accounts.models.organization_membership import (
@@ -1299,9 +1502,6 @@ class WorkspaceMembershipView(APIView):
                                     word.capitalize() for word in name.split()
                                 )
 
-                                # Generate password for new user
-                                password = generate_password()
-
                                 # Determine organization role
                                 if user_role in organization_level_roles:
                                     # Role is organization-level, use it for org role
@@ -1325,8 +1525,8 @@ class WorkspaceMembershipView(APIView):
                                         },
                                     )
 
-                                    # Set password
-                                    target_user.set_password(password)
+                                    # Account has no usable password until the invitee sets one via the link
+                                    target_user.set_unusable_password()
                                     target_user.save()
 
                                 uidb64 = urlsafe_base64_encode(
@@ -1346,7 +1546,6 @@ class WorkspaceMembershipView(APIView):
                                             "workspace_name": workspace.name,
                                             "invited_by": user.name,
                                             "email": user_email,
-                                            "password": password,
                                             "app_url": settings.APP_URL,
                                             "ssl": ssl_context,
                                             "uid": str(uidb64),
@@ -1588,6 +1787,7 @@ class WorkspaceMembershipView(APIView):
             active_ws_count = WorkspaceMembership.no_workspace_objects.filter(
                 user_id=member_id,
                 workspace__organization=organization,
+                workspace__is_active=True,
                 is_active=True,
             ).count()
             if active_ws_count <= 1:

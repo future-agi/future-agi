@@ -5,12 +5,14 @@ Called when org configs are created, activated, or deleted.
 
 import copy
 import functools
+import hashlib
 import json
 import math
 import sys
 import types
 import uuid
-from typing import Any, Union, get_args, get_origin
+from collections.abc import Iterable, Mapping
+from typing import Any, NamedTuple, Union, get_args, get_origin
 
 import httpx
 import structlog
@@ -38,6 +40,7 @@ from agentcc.guardrail_config_validation import (
     BUILTIN_CONFIG_ALIASES,
     BUILTIN_CONFIG_NAMES,
     colliding_check_names,
+    guardrail_check_config_error,
 )
 from agentcc.guardrail_settings import (
     DESTINATION_FINGERPRINT_KEY,
@@ -347,6 +350,52 @@ def _inject_guardrail_credentials(checks, org_id, *, policies=None):
                     policy_id=str(policy.id),
                 )
 
+    def _strip_sentinels(mapping):
+        stack = [mapping]
+        while stack:
+            current = stack.pop()
+            for key, value in list(current.items()):
+                if isinstance(value, dict):
+                    stack.append(value)
+                elif value == ENCRYPTED_SENTINEL:
+                    del current[key]
+
+    def _lookup_secret(secret_bucket, path):
+        if not isinstance(secret_bucket, dict):
+            return False, None
+        if path in secret_bucket:
+            return True, secret_bucket[path]
+        current = secret_bucket
+        for part in path.split("."):
+            if not isinstance(current, dict) or part not in current:
+                return False, None
+            current = current[part]
+        return True, current
+
+    def _restore_mapping(mapping, secret_bucket, destination_matches):
+        dropped_any = False
+        stack = [(mapping, "")]
+        while stack:
+            current, prefix = stack.pop()
+            for key, value in list(current.items()):
+                path = f"{prefix}.{key}" if prefix else key
+                if isinstance(value, dict):
+                    stack.append((value, path))
+                elif value == ENCRYPTED_SENTINEL:
+                    found, secret_val = _lookup_secret(secret_bucket, path)
+                    if (
+                        destination_matches
+                        and path != DESTINATION_FINGERPRINT_KEY
+                        and found
+                    ):
+                        current[key] = secret_val
+                    else:
+                        del current[key]
+                        dropped_any = dropped_any or any(
+                            k != DESTINATION_FINGERPRINT_KEY for k in secret_bucket
+                        )
+        return dropped_any
+
     # Inject real credentials into each check's config
     if isinstance(checks, list):
         items = [(check.get("name"), check) for check in checks]
@@ -360,9 +409,7 @@ def _inject_guardrail_credentials(checks, org_id, *, policies=None):
         if not isinstance(cfg, dict):
             continue
         if not pid or not check_name:
-            for key, value in list(cfg.items()):
-                if value == ENCRYPTED_SENTINEL:
-                    del cfg[key]
+            _strip_sentinels(cfg)
             continue
         policy_secrets = decrypted_map.get(pid, {})
         check_secrets = policy_secrets.get(check_name, {})
@@ -373,21 +420,7 @@ def _inject_guardrail_credentials(checks, org_id, *, policies=None):
         destination_matches = same_destination(
             cfg, stored
         ) and destination_fingerprint_matches(cfg, check_secrets)
-        dropped = False
-        for key, value in list(cfg.items()):
-            if value == ENCRYPTED_SENTINEL:
-                if (
-                    destination_matches
-                    and key != DESTINATION_FINGERPRINT_KEY
-                    and key in check_secrets
-                ):
-                    cfg[key] = check_secrets[key]
-                else:
-                    # No usable stored value: remove the sentinel.
-                    del cfg[key]
-                    dropped = dropped or any(
-                        k != DESTINATION_FINGERPRINT_KEY for k in check_secrets
-                    )
+        dropped = _restore_mapping(cfg, check_secrets, destination_matches)
         if dropped and not destination_matches:
             logger.warning(
                 "guardrail_credential_destination_mismatch",
@@ -461,6 +494,18 @@ def _collapse_colliding_checks(
     return merged
 
 
+def _list_rule_config(rule: dict[str, Any]) -> dict[str, Any]:
+    raw_cfg = rule.get("config")
+    if raw_cfg is None:
+        return {}
+    if not isinstance(raw_cfg, dict):
+        raise OrgConfigRejected(
+            "The gateway cannot accept this config. "
+            "Guardrail check config must be a JSON object."
+        )
+    return dict(raw_cfg)
+
+
 def _transform_guardrails(
     guardrails_data, org_id=None, *, policies=None, refuse_collisions=False
 ):
@@ -472,9 +517,9 @@ def _transform_guardrails(
     alias, or the same name twice) it raises GuardrailCheckCollision if
     ``refuse_collisions`` is set (a save). Otherwise (stored data being pushed
     or served) the colliding entries become one entry copied from one of them:
-    enabled over disabled, then block over warn over log, then the lowest
-    confidence threshold, then the last stored. The rest of the config is
-    built as usual.
+    enabled over disabled, then block over redact over warn over log, then
+    the lowest confidence threshold, then the last stored. The rest of the
+    config is built as usual.
 
     Django stores: {"rules": [{"name": "pii-detector", "action": "block", ...}], "enabled": true}
     Gateway expects: {"checks": {"pii-detection": {"enabled": true, "action": "block", ...}}}
@@ -521,7 +566,7 @@ def _transform_guardrails(
             rule_name = rule.get("name", "")
             registry_name = _RULE_TO_REGISTRY.get(rule_name, rule_name)
             list_spellings.setdefault(registry_name, []).append(rule_name)
-            cfg = dict(rule.get("config") or {})
+            cfg = _list_rule_config(rule)
             if rule_name in _RULE_PROVIDER_DEFAULTS and "provider" not in cfg:
                 cfg["provider"] = _RULE_PROVIDER_DEFAULTS[rule_name]
             _normalize_eval_ids(cfg)
@@ -615,7 +660,7 @@ def _transform_guardrails(
         rule_name = rule.get("name", "")
         registry_name = _RULE_TO_REGISTRY.get(rule_name, rule_name)
         rule_spellings.setdefault(registry_name, []).append(rule_name)
-        cfg = dict(rule.get("config") or {})
+        cfg = _list_rule_config(rule)
         if rule_name in _RULE_PROVIDER_DEFAULTS and "provider" not in cfg:
             cfg["provider"] = _RULE_PROVIDER_DEFAULTS[rule_name]
         _normalize_eval_ids(cfg)
@@ -775,11 +820,16 @@ def _inject_fi_credentials(checks, org_id):
             enabled=True,
             deleted=False,
         ).first()
-        if org_key:
+        if org_key and org_key.secret_key:
             cfg["api_key"] = org_key.api_key
             cfg["secret_key"] = org_key.secret_key
             logger.info(
                 "fi_credentials_injected",
+                org_id=str(org_id),
+            )
+        elif org_key:
+            logger.warning(
+                "fi_credentials_unreadable",
                 org_id=str(org_id),
             )
         else:
@@ -838,6 +888,13 @@ def _normalize_provider_credentials(provider_name, decrypted):
     return normalized, sorted(unsupported)
 
 
+# The provider model listing Model Hub stores in extra_config
+# (model_hub.services.gateway_provider_keys.DISCOVERY_EXTRA_CONFIG_KEYS).
+_MODEL_DISCOVERY_EXTRA_CONFIG_KEYS = frozenset(
+    {"discovered_models", "models_catalog_authoritative"}
+)
+
+
 def _normalize_provider_extra_config(provider_name, extra_config):
     if not isinstance(extra_config, dict):
         return {}
@@ -848,6 +905,9 @@ def _normalize_provider_extra_config(provider_name, extra_config):
         if key in SECRET_FIELD_SPELLINGS:
             # Only ever a fallback for the encrypted credentials; see
             # _extra_config_secret_fallback.
+            continue
+        if key in _MODEL_DISCOVERY_EXTRA_CONFIG_KEYS:
+            # Model Hub's stored model listing, never a gateway setting.
             continue
         if key in _PROVIDER_INPUT_FIELDS:
             normalized[key] = value
@@ -1638,12 +1698,23 @@ _ENTITLEMENT_LOG_STORAGE_FEATURES = (
 )
 
 
+def _normalize_config_log_storage_mode(raw_mode: Any) -> str:
+    normalized = str(raw_mode).strip().lower()
+    if normalized == "zdr":
+        return "off"
+    if normalized in _VALID_LOG_STORAGE_MODES:
+        return normalized
+    return "off"
+
+
 def resolve_org_log_storage_mode(org_id, privacy=None) -> str:
     """Resolve the org's gateway_log_storage_mode for config push / ZDR checks.
 
     Checks ``OrganizationRetentionPolicy`` (when installed), then
-    ``PlanEntitlement`` per-org overrides, then ``privacy['gateway_log_storage_mode']``.
-    Fails closed to ``"off"`` on lookup error.
+    ``PlanEntitlement`` per-org overrides, then ``privacy['gateway_log_storage_mode']``
+    (reading the active ``AgentccOrgConfig.privacy`` when ``privacy`` is None),
+    then the ingestion default (``log_ingestion._default_log_storage_mode``).
+    Fails closed to ``"off"`` on unknown values or lookup error.
     """
     try:
         retention_policy_cls: Any = None
@@ -1665,8 +1736,7 @@ def resolve_org_log_storage_mode(org_id, privacy=None) -> str:
                 .first()
             )
             if mode is not None:
-                normalized = str(mode).strip().lower()
-                return normalized if normalized in _VALID_LOG_STORAGE_MODES else "off"
+                return _normalize_config_log_storage_mode(mode)
 
         entitlement_model: Any = None
         try:
@@ -1680,30 +1750,56 @@ def resolve_org_log_storage_mode(org_id, privacy=None) -> str:
             ent = (
                 entitlement_model.objects.filter(
                     organization_id=org_id,
-                    feature__in=_ENTITLEMENT_LOG_STORAGE_FEATURES,
+                    feature="gateway_log_storage_mode",
                     deleted=False,
                 )
                 .only("value_int", "value_bool")
                 .first()
             )
+            if ent is None:
+                ent = (
+                    entitlement_model.objects.filter(
+                        organization_id=org_id,
+                        feature__in=_ENTITLEMENT_LOG_STORAGE_FEATURES,
+                        deleted=False,
+                    )
+                    .only("value_int", "value_bool")
+                    .first()
+                )
             if ent is not None:
                 if ent.value_bool is False or ent.value_int == 0:
                     return "off"
                 if ent.value_int == 2:
                     return "observe_100"
-                if ent.value_bool is True or ent.value_int == 1:
+                if ent.value_int == 1 or (
+                    ent.value_int is None and ent.value_bool is True
+                ):
                     return "raw_050"
+                return "off"
 
-        if isinstance(privacy, dict):
-            raw_mode = privacy.get("gateway_log_storage_mode") or privacy.get(
-                "gatewayLogStorageMode"
+        effective_privacy = privacy
+        if effective_privacy is None:
+            effective_privacy = (
+                AgentccOrgConfig.no_workspace_objects.filter(
+                    organization_id=org_id,
+                    is_active=True,
+                    deleted=False,
+                )
+                .values_list("privacy", flat=True)
+                .first()
             )
+        if isinstance(effective_privacy, dict):
+            raw_mode = effective_privacy.get(
+                "gateway_log_storage_mode"
+            ) or effective_privacy.get("gatewayLogStorageMode")
             if raw_mode is not None:
-                normalized = str(raw_mode).strip().lower()
-                return normalized if normalized in _VALID_LOG_STORAGE_MODES else "off"
+                return _normalize_config_log_storage_mode(raw_mode)
 
-        return "raw_050"
-    except Exception:
+        # No explicit choice: the same default ingestion applies ("off" on Cloud).
+        from agentcc.services.log_ingestion import _default_log_storage_mode
+
+        return _default_log_storage_mode()
+    except Exception:  # noqa: BLE001 - fail closed to off so ZDR is never bypassed
         logger.exception(
             "gateway_log_storage_mode_config_push_lookup_failed",
             org_id=str(org_id),
@@ -1787,6 +1883,24 @@ def _build_payload(org_id, config, *, refuse_collisions=False):
         "model_database": config.model_database,
         "model_map": config.model_map,
     }
+    version = getattr(config, "version", None)
+    if isinstance(version, int) and not isinstance(version, bool) and version > 0:
+        from django.utils import timezone
+
+        updated_at = getattr(config, "updated_at", None)
+        pushed_at = (
+            updated_at.isoformat()
+            if updated_at is not None and hasattr(updated_at, "isoformat")
+            else timezone.now().isoformat()
+        )
+        meta: dict[str, Any] = {
+            "version": version,
+            "pushed_at": pushed_at,
+        }
+        config_id = getattr(config, "id", None)
+        if config_id:
+            meta["config_id"] = str(config_id)
+        payload["meta"] = meta
     if key_policies:
         return _transport_key_configs(org_id, payload, key_policies)
     return GatewayOrgConfig.model_validate(payload).model_dump(
@@ -2030,6 +2144,29 @@ def _not_sendable_message(error):
     )
 
 
+def lock_org_payload(org_id: object) -> None:
+    """Serialize gateway-payload measure-and-write transactions per organization.
+
+    Acquire inside ``transaction.atomic()`` before measuring, mutating, or
+    validating providers, org configs, or policies that contribute to the
+    organization's gateway payload. The PostgreSQL advisory lock is held until
+    the enclosing transaction commits or rolls back.
+    """
+    conn = transaction.get_connection()
+    if conn.vendor != "postgresql":
+        return
+    key = getattr(org_id, "pk", None)
+    if key is None:
+        key = getattr(org_id, "id", org_id)
+    lock_id = int.from_bytes(
+        hashlib.sha256(f"agentcc-org-payload:{key}".encode()).digest()[:8],
+        "big",
+        signed=True,
+    )
+    with conn.cursor() as cursor:
+        cursor.execute("SELECT pg_advisory_xact_lock(%s)", [lock_id])
+
+
 def validate_org_config(config):
     """
     Raise OrgConfigRejected if the gateway cannot accept `config`.
@@ -2047,6 +2184,8 @@ def validate_org_config(config):
     bulk sync would leave it out and running gateways would drop the org's
     providers instead.
     """
+    if reason := guardrail_check_config_error(config.guardrails):
+        raise OrgConfigRejected(f"The gateway cannot accept this config: {reason}")
     try:
         body = _build_payload(
             str(config.organization_id), config, refuse_collisions=True
@@ -2080,9 +2219,12 @@ def validate_org_config(config):
             f"The gateway cannot accept this config ({type(e).__name__})."
         ) from None
     try:
-        rendered_org_payload(body)
+        rendered = rendered_org_payload(body)
     except OrgPayloadUnbuildable as e:
         raise OrgConfigRejected(_not_sendable_message(e)) from None
+    entry_size = bulk_entry_size(config.organization_id, len(rendered))
+    if budget_err := bulk_budget_error(config.organization_id, entry_size):
+        raise OrgConfigRejected(budget_err)
 
 
 def push_org_config(org_id, config, *, replica_only=False):
@@ -2094,8 +2236,8 @@ def push_org_config(org_id, config, *, replica_only=False):
         config: AgentccOrgConfig instance
         replica_only: report whether the one replica the push reaches took
             it, for a caller that then uses that replica only (the
-            playground). By default a push counts as synced only when the
-            bulk sync also serves the org to every other replica.
+            playground). By default a push counts as synced unless the bulk
+            sync leaves the org out of what it sends every other replica.
 
     Returns:
         True on success, False on failure.
@@ -2109,17 +2251,25 @@ def push_org_config(org_id, config, *, replica_only=False):
         client.set_org_config(org_id, payload)
         logger.info("config_push_success", org_id=org_id, version=config.version)
         # The push reached one replica. Every other one loads the org from
-        # the bulk sync, which leaves out an org over the per-org limit and
-        # one its last run named unbuilt (over the response budget, say):
-        # for those, running gateways are not up to date.
+        # the bulk sync, which leaves out an org over the per-org limit or
+        # the shared response budget. Report not synced when the last bulk
+        # sync left this org out, or when its entry no longer fits next to
+        # the orgs that sync served. An org the last sync has not seen yet
+        # (a new org, or a save within one sync interval of its first
+        # config) gets this config at the next sync, so it counts as synced
+        # when it fits. With no snapshot (cache miss, expiry or error)
+        # nothing says the org is left out.
         if replica_only:
             return True
         if size > ORG_PAYLOAD_MAX_BYTES:
             log_org_config_unbuilt(org_id, "too_large")
             return False
-        if org_left_out_of_last_bulk(org_id):
+        record = _read_last_bulk_record()
+        if record is None:
+            return True
+        if str(org_id) in record.unbuilt:
             return False
-        return True
+        return _fits_last_bulk_budget(record, org_id, bulk_entry_size(org_id, size))
     except GatewayClientError as e:
         logger.warning("config_push_failed", org_id=org_id, **error_log_fields(e))
         return False
@@ -2151,17 +2301,100 @@ def _built_for_push(org_id, config):
     return payload, size
 
 
-# The org ids the last bulk sync left out, so a later write for one of them
-# says it is not synced even when its own push reached a replica.
-_LAST_BULK_UNBUILT_KEY = "agentcc:org_config_bulk:unbuilt_org_ids"
-_LAST_BULK_UNBUILT_TTL = 60 * 60
+# Snapshot of the last bulk sync: the org ids served in the response, the org
+# ids left out, and the rendered entry sizes seen for built orgs. A later
+# write reports not synced when this record names the org left out or the
+# org's entry would not fit next to the orgs it served. A miss, expiry or
+# cache error reads as unknown: it names no org left out.
+_LAST_BULK_SYNC_KEY = "agentcc:org_config_bulk:last_sync"
+_LAST_BULK_SYNC_TTL = 60 * 60
 
 
-def remember_last_bulk_unbuilt(org_ids) -> bool:
-    """Record omitted org ids and return whether the cache write completed."""
+class _LastBulkRecord(NamedTuple):
+    served: frozenset[str]
+    unbuilt: frozenset[str]
+    org_sizes: dict[str, int]
+
+
+def bulk_entry_size(org_id: object, rendered_bytes: int) -> int:
+    """Bytes one org's entry adds to the bulk response map."""
+    return rendered_bytes + len(str(org_id)) + 4
+
+
+def _read_last_bulk_record(*, log_errors: bool = True) -> _LastBulkRecord | None:
+    """Read and validate the last bulk sync snapshot, or None when unknown."""
+    try:
+        raw = cache.get(_LAST_BULK_SYNC_KEY)
+    except Exception as e:  # noqa: BLE001 - cache backend errors vary by backend
+        if log_errors:
+            logger.warning("org_config_bulk_record_failed", **error_log_fields(e))
+        return None
+    if not isinstance(raw, dict):
+        return None
+    raw_served = raw.get("served")
+    raw_unbuilt = raw.get("unbuilt")
+    raw_sizes = raw.get("org_sizes", {})
+    if (
+        not isinstance(raw_served, list)
+        or not isinstance(raw_unbuilt, list)
+        or not isinstance(raw_sizes, dict)
+    ):
+        return None
+    served = [item for item in raw_served if isinstance(item, str)]
+    unbuilt = [item for item in raw_unbuilt if isinstance(item, str)]
+    if len(served) != len(raw_served) or len(unbuilt) != len(raw_unbuilt):
+        return None
+    org_sizes: dict[str, int] = {}
+    for key, value in raw_sizes.items():
+        if not isinstance(key, str):
+            return None
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            return None
+        org_sizes[key] = value
+    return _LastBulkRecord(
+        served=frozenset(served),
+        unbuilt=frozenset(unbuilt),
+        org_sizes=org_sizes,
+    )
+
+
+def _org_in_record(record: _LastBulkRecord, org_id: object) -> bool:
+    key = str(org_id)
+    return key not in record.unbuilt and key in record.served
+
+
+def _other_served_bytes(record: _LastBulkRecord, org_id: object) -> int:
+    key = str(org_id)
+    return sum(
+        size
+        for other_id, size in record.org_sizes.items()
+        if other_id != key and other_id in record.served
+    )
+
+
+def _fits_last_bulk_budget(
+    record: _LastBulkRecord, org_id: object, entry_size: int
+) -> bool:
+    return _other_served_bytes(record, org_id) + entry_size <= BULK_RESULT_MAX_BYTES
+
+
+def remember_last_bulk_sync(
+    served_org_ids: Iterable[object],
+    unbuilt_org_ids: Iterable[object] = (),
+    *,
+    org_sizes: Mapping[Any, int] | None = None,
+) -> bool:
+    """Record the last bulk sync snapshot and return whether the write succeeded."""
+    record = {
+        "served": sorted({str(org_id) for org_id in served_org_ids}),
+        "unbuilt": sorted({str(org_id) for org_id in unbuilt_org_ids}),
+        "org_sizes": {
+            str(org_id): int(size) for org_id, size in (org_sizes or {}).items()
+        },
+    }
     try:
         written = cache.set(  # type: ignore[func-returns-value]
-            _LAST_BULK_UNBUILT_KEY, sorted(org_ids), _LAST_BULK_UNBUILT_TTL
+            _LAST_BULK_SYNC_KEY, record, _LAST_BULK_SYNC_TTL
         )
     except Exception:  # noqa: BLE001 - cache backend errors vary by backend
         return False
@@ -2169,13 +2402,43 @@ def remember_last_bulk_unbuilt(org_ids) -> bool:
     return written is not False
 
 
-def org_left_out_of_last_bulk(org_id):
-    """Whether the last bulk sync left ``org_id`` out. False when unknown."""
+def clear_last_bulk_sync() -> None:
+    """Clear the cached last bulk sync snapshot."""
     try:
-        return str(org_id) in (cache.get(_LAST_BULK_UNBUILT_KEY) or ())
-    except Exception as e:  # noqa: BLE001 - cache backend errors vary by backend
-        logger.warning("org_config_bulk_record_failed", **error_log_fields(e))
+        cache.delete(_LAST_BULK_SYNC_KEY)
+    except Exception:  # noqa: BLE001 - cache backend errors vary by backend
+        return
+
+
+def remember_last_bulk_unbuilt(org_ids: Iterable[object]) -> bool:
+    """Record omitted org ids and return whether the cache write completed."""
+    return remember_last_bulk_sync((), org_ids)
+
+
+def org_in_last_bulk(org_id: object) -> bool | None:
+    """Whether the last bulk sync served ``org_id``, or ``None`` when unknown."""
+    record = _read_last_bulk_record()
+    if record is None:
+        return None
+    return _org_in_record(record, org_id)
+
+
+def org_left_out_of_last_bulk(org_id: object) -> bool:
+    """Whether the last bulk sync left ``org_id`` out. False when unknown."""
+    record = _read_last_bulk_record()
+    if record is None:
         return False
+    return str(org_id) in record.unbuilt
+
+
+def last_bulk_served_sizes(
+    *, log_errors: bool = True
+) -> tuple[frozenset[str], dict[str, int]]:
+    """Return ``(served_org_ids, org_sizes)`` from the last bulk sync."""
+    record = _read_last_bulk_record(log_errors=log_errors)
+    if record is None:
+        return frozenset(), {}
+    return record.served, record.org_sizes
 
 
 def measure_org_payload(org_id):
@@ -2213,6 +2476,47 @@ ORG_PAYLOAD_GROWTH_ERROR = (
     f"the {ORG_PAYLOAD_MAX_BYTES >> 20} MiB one organization may use, so it "
     "is not saved. Remove models or other settings first."
 )
+
+BULK_BUDGET_GROWTH_ERROR = (
+    "This change would take all active organizations' gateway configs over "
+    f"the {BULK_RESULT_MAX_BYTES >> 20} MiB shared sync limit, so it is "
+    "not saved. Remove models or other settings first."
+)
+
+
+def bulk_budget_error(
+    org_id: object,
+    entry_size: int,
+    *,
+    old_entry_size: int | None = None,
+    key_only: bool = False,
+) -> str | None:
+    """``BULK_BUDGET_GROWTH_ERROR`` when ``entry_size`` exceeds shared sync budget.
+
+    Evaluates ``entry_size`` against the rendered sizes of the other orgs
+    served in the last bulk sync. Allows any write that fits within
+    ``BULK_RESULT_MAX_BYTES``, any write that does not grow the org's
+    rendered entry, and a ``key_only`` rotation for an org already over the
+    shared budget. Returns ``None`` when no bulk sync snapshot is cached.
+    """
+    record = _read_last_bulk_record()
+    if record is None:
+        return None
+    other_bytes = _other_served_bytes(record, org_id)
+    if other_bytes + entry_size <= BULK_RESULT_MAX_BYTES:
+        return None
+    previous = old_entry_size
+    if previous is None:
+        previous = record.org_sizes.get(str(org_id))
+    if previous is not None and entry_size <= previous:
+        return None
+    if (
+        key_only
+        and previous is not None
+        and other_bytes + previous > BULK_RESULT_MAX_BYTES
+    ):
+        return None
+    return BULK_BUDGET_GROWTH_ERROR
 
 
 def provider_change_error(before, after, *, key_only=False):
@@ -2257,7 +2561,21 @@ def provider_write_error(org_id, before, cred=None, *, key_only=False):
     if cred is not None and not key_only and (reason := provider_row_error(cred)):
         return reason
     after = measure_org_payload(org_id)
-    return provider_change_error(before, after, key_only=key_only)
+    if reason := provider_change_error(before, after, key_only=key_only):
+        return reason
+    size, _ = after
+    if size is None:
+        return None
+    old_size, _ = before
+    old_entry_size: int | None = None
+    if old_size is not None:
+        old_entry_size = bulk_entry_size(org_id, old_size)
+    return bulk_budget_error(
+        org_id,
+        bulk_entry_size(org_id, size),
+        old_entry_size=old_entry_size,
+        key_only=key_only,
+    )
 
 
 def delete_org_config(org_id):

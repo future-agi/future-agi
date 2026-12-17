@@ -714,7 +714,7 @@ def test_detail_get_query_count_constant(auth_client, organization, workspace, u
     with CaptureQueriesContext(connection) as ctx_500:
         resp_500 = auth_client.get(url)
     assert resp_500.status_code == status.HTTP_200_OK, resp_500.data
-    assert len(resp_500.data["results"]) == 500
+    assert len(resp_500.data["results"]) == 200
     assert len(ctx_500) == len(ctx_10)
 
 
@@ -828,7 +828,8 @@ def test_api_test_executions_query_count_constant(
         te = fx["test_execution"]
         served = by_id[str(te.id)]
         assert len(served["calls"]) == 10
-        assert len(served["calls"][0]["transcripts"]) == 1
+        # The org-wide list does not load transcripts (bounded payload).
+        assert served["calls"][0]["transcripts"] == []
         assert len(served["calls"][0]["error_localizer_tasks"]) == 1
         fresh = SimTestExecution.objects.get(id=te.id)
         unprefetched = TestExecutionSerializer(fresh).data
@@ -857,8 +858,17 @@ def test_api_test_executions_query_count_constant(
     assert resp_500.status_code == status.HTTP_200_OK, resp_500.data
     assert len(resp_500.data["results"]) == 2
     by_id_500 = {str(row["id"]): row for row in resp_500.data["results"]}
-    assert len(by_id_500[str(fx1["test_execution"].id)]["calls"]) == 500
-    assert len(by_id_500[str(fx2["test_execution"].id)]["calls"]) == 500
+    # Nested calls are capped per listed execution; the counts stay exact.
+    for fx in (fx1, fx2):
+        served = by_id_500[str(fx["test_execution"].id)]
+        assert len(served["calls"]) == 25
+        fresh = SimTestExecution.objects.get(id=fx["test_execution"].id)
+        unprefetched = TestExecutionSerializer(fresh).data
+        assert served["calls_attempted"] == unprefetched["calls_attempted"]
+        assert (
+            served["calls_connected_percentage"]
+            == unprefetched["calls_connected_percentage"]
+        )
     assert len(ctx_500) == len(ctx_10)
 
 

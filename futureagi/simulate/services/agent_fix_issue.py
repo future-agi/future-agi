@@ -27,7 +27,11 @@ from simulate.models import (
     HarnessSuiteMember,
     HostedHarnessJob,
 )
-from simulate.pydantic_schemas.agent_fix import variations_per_case_for
+from simulate.pydantic_schemas.agent_fix import (
+    mark_budget_in_usd_credits,
+    stored_budget_in_usd_credits,
+    variations_per_case_for,
+)
 from simulate.pydantic_schemas.agent_fix_issue import (
     IssueJobEnding,
     IssueJobPhase,
@@ -670,16 +674,16 @@ def _run(
         added, keys = _launch_cases(
             environment, locked.evidence_import, case_ids, launch
         )
-        if blocked := tree_check.blocker(baseline_tree(environment)):
-            raise blocked
         organization_id = str(environment.organization_id)
         require_agent_fix_usage(organization_id)
         require_harness_call_usage(environment)
         # Writing the variations is a builder turn, billed as authoring.
         require_harness_authoring(organization_id)
+        if blocked := tree_check.blocker(baseline_tree(environment)):
+            raise blocked
         if blocked := org_epoch_admission_blocker(
             environment.organization_id,
-            requested_budget_usd=Decimal(launch.budget_credits) / Decimal(100),
+            requested_budget_usd=Decimal(launch.budget_credits),
             consume_rate=False,
         ):
             raise blocked
@@ -738,7 +742,7 @@ def _run(
             # An explicit blank string clears a Step-1 diagnosis override.
             override = launch.diagnosis_override.strip() or None
         launch = launch.model_copy(update={"diagnosis_override": override})
-        locked.launch = launch.model_dump(mode="json")
+        locked.launch = mark_budget_in_usd_credits(launch.model_dump(mode="json"))
         locked.baseline_run = run
         locked.save(update_fields=["launch", "baseline_run", "updated_at"])
         schedule_issue_epoch_update(locked)
@@ -851,7 +855,10 @@ def advance_issue_job(job_id: str) -> bool:
         if tree_check is None:
             # Finished since the unlocked read. Check its tree on the next look.
             return False
-        launch = IssueLaunch.model_validate(job.launch)
+        stored_launch = job.launch
+        if isinstance(stored_launch, dict):
+            stored_launch = stored_budget_in_usd_credits(stored_launch)
+        launch = IssueLaunch.model_validate(stored_launch)
         # A test-split case is never must-pass: the search would learn from it.
         test = locked_test_keys(run)
         # The issue's last root-cause analysis, as the feed shows the issue now.
@@ -865,7 +872,7 @@ def advance_issue_job(job_id: str) -> bool:
                 ],
                 surfaces=launch.surfaces,
                 locked_paths=launch.locked_paths,
-                budget_usd=launch.budget_credits / 100,
+                budget_usd=float(launch.budget_credits),
                 max_minutes=launch.max_minutes,
                 user=job.created_by,
                 allowed_models=launch.allowed_models,

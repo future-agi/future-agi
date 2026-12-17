@@ -434,21 +434,21 @@ const RowHoverActions = ({ data, context, text }) => (
     {context?.onSideBySide && (
       <CellAction
         title="Open side by side: every run's steps in lanes"
-        icon="mdi:compare-horizontal"
+        icon="solar:transfer-horizontal-linear"
         onClick={() => context.onSideBySide(data)}
       />
     )}
     {context?.onOpenRow && (
       <CellAction
         title="Open row (Enter)"
-        icon="mdi:arrow-expand"
+        icon="solar:maximize-square-linear"
         onClick={() => context.onOpenRow(data)}
       />
     )}
     {text ? (
       <CellAction
         title="Copy input"
-        icon="mdi:content-copy"
+        icon="solar:copy-linear"
         onClick={async () => {
           const ok = await copyText(text);
           notify(ok ? "Input copied" : "Couldn't copy the input", {

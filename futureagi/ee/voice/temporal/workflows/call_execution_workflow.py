@@ -16,6 +16,7 @@ from datetime import timedelta
 
 from temporalio import workflow
 from temporalio.exceptions import ActivityError, ApplicationError
+from temporalio.exceptions import CancelledError as ActivityCancelledError
 from temporalio.exceptions import TimeoutError as ActivityTimeoutError
 from temporalio.workflow import ActivityCancellationType
 
@@ -83,8 +84,12 @@ with workflow.unsafe.imports_passed_through():
 _REQUIRE_CALL_DATA_PATCH = "require-fetched-call-data"
 # A Vapi call result counts only when the read returned the initiated call id.
 _CALL_RESULT_TRUST_PATCH = "call-result-trust-v1"
+# Extend the verified-result rule to non-Vapi providers (LiveKit, Bland, Retell).
+_ALL_PROVIDER_RESULT_TRUST_PATCH = "call-result-trust-all-providers-v1"
 # A poll the provider refused for good bills the duration the monitor verified.
 _MONITOR_UNREADABLE_BILL_PATCH = "monitor-unreadable-bill-v1"
+# A cancellation during a Vapi result read bills monitored usage and stops cleanly.
+_CANCEL_RESULT_READ_PATCH = "cancel-vapi-result-read-v1"
 
 # A Vapi result read makes one GET per attempt; Temporal retries it within a
 # window, so a burst of rate limiting is ridden out and a hung read ends.
@@ -105,9 +110,15 @@ def _is_unavailable_result_read(error: ActivityError) -> bool:
     cause = error.cause
     if isinstance(cause, ActivityTimeoutError):
         return True
-    return (
-        isinstance(cause, ApplicationError) and cause.type == "VapiCallDataFetchError"
-    )
+    return isinstance(cause, ApplicationError) and cause.type in {
+        "VapiCallDataFetchError",
+        "CallDataFetchError",
+    }
+
+
+def _is_cancelled_result_read(error: ActivityError | None) -> bool:
+    """A result read stopped by Temporal cancellation of the activity."""
+    return error is not None and isinstance(error.cause, ActivityCancelledError)
 
 
 @workflow.defn
@@ -161,6 +172,7 @@ class CallExecutionWorkflow:
         self._slot_granted = False
         self._slot_granted_event = asyncio.Event()
         self._cancelled = False
+        self._result_read_cancelled = False
 
         # Resource lifecycle tracking
         self._slot_requested = False  # True after request_call_slot activity completes
@@ -349,9 +361,21 @@ class CallExecutionWorkflow:
                     self._phone_requested = True
 
                     # Wait for phone_number_granted signal or cancellation
-                    await workflow.wait_condition(
-                        lambda: self._phone_granted or self._cancelled
-                    )
+                    if workflow.patched("phone-wait-timeout"):
+                        try:
+                            await workflow.wait_condition(
+                                lambda: self._phone_granted or self._cancelled,
+                                timeout=timedelta(minutes=30),
+                            )
+                        except TimeoutError:
+                            return await self._fail(
+                                input,
+                                "Timed out waiting for an outbound phone number to become available.",
+                            )
+                    else:
+                        await workflow.wait_condition(
+                            lambda: self._phone_granted or self._cancelled
+                        )
 
                     if self._cancelled:
                         raise asyncio.CancelledError()
@@ -765,20 +789,36 @@ class CallExecutionWorkflow:
                 task_queue=QUEUE_L,
                 result_type=FetchAndPersistCallResultOutput,
             )
-            # Only the activity's own failure is captured here; the decision
-            # below sees the result or the failure before any other command.
+            # Only the activity's own failure or cancellation is captured here;
+            # the decision below sees the outcome before any other command.
             fetch_error: ActivityError | None = None
+            fetch_cancelled = False
             try:
                 fetch_persist_result = await fetch_activity
             except ActivityError as exc:
                 fetch_error = exc
                 fetch_persist_result = FetchAndPersistCallResultOutput(success=False)
+            except asyncio.CancelledError:
+                if not vapi_result:
+                    raise
+                fetch_cancelled = True
+                fetch_persist_result = FetchAndPersistCallResultOutput(success=False)
 
             trust = workflow.patched(_CALL_RESULT_TRUST_PATCH)
-            if trust and vapi_result:
-                # A Vapi result counts only when this run's read returned the
+            trust_result = trust and (
+                vapi_result or workflow.patched(_ALL_PROVIDER_RESULT_TRUST_PATCH)
+            )
+            if trust_result:
+                # A call result counts only when this run's read returned the
                 # initiated call id. Anything else is unavailable: billed on the
                 # monitored duration, with nothing derived from it.
+                cancelled = fetch_cancelled or _is_cancelled_result_read(fetch_error)
+                if cancelled and workflow.patched(_CANCEL_RESULT_READ_PATCH):
+                    self._result_read_cancelled = True
+                    await self._deduct_call_cost(input)
+                    raise asyncio.CancelledError() from fetch_error
+                if fetch_cancelled:
+                    raise asyncio.CancelledError()
                 expected_id = self._provider_call_id or ""
                 verified = bool(
                     expected_id
@@ -803,6 +843,8 @@ class CallExecutionWorkflow:
                     )
                 await self._process_verified_result(input, prepare_result, expected_id)
             else:
+                if fetch_cancelled:
+                    raise asyncio.CancelledError()
                 if fetch_error is not None and not (
                     isinstance(fetch_error.cause, ApplicationError)
                     and fetch_error.cause.type == "VapiCallDataFetchError"
@@ -1177,11 +1219,19 @@ class CallExecutionWorkflow:
         self._phone_granted = True
 
     def _prepare_livekit_monitoring(self, room_sid: str) -> None:
-        """Bind monitoring to the active room and clear any stale pre-monitoring signal."""
+        """Bind monitoring to the active room and clear a stale pre-monitoring signal.
+
+        A signal is stale only when it names another room than the active one.
+        One that names no room (or arrives before the room is known) cannot be
+        told apart from this call's own end, so it is kept: dropping it would
+        leave the call unmeasured and unbilled until the monitoring cap.
+        """
         self._active_room_sid = room_sid
-        if self._call_ended and (
-            not self._call_ended_room_sid
-            or (room_sid and self._call_ended_room_sid != room_sid)
+        if (
+            self._call_ended
+            and room_sid
+            and self._call_ended_room_sid
+            and self._call_ended_room_sid != room_sid
         ):
             self._call_ended = False
             self._call_ended_status = ""
@@ -1938,7 +1988,9 @@ class CallExecutionWorkflow:
             ):
                 self._phone_released = True
 
-        if workflow.patched("livekit-cancel-cleanup"):
+        if not self._result_read_cancelled and workflow.patched(
+            "livekit-cancel-cleanup"
+        ):
             # New path: persist status + clean up provider resources (LiveKit room/egress)
             vapi_result = self._result_owner_is_vapi()
             try:
@@ -1982,7 +2034,8 @@ class CallExecutionWorkflow:
                     f"Failed to persist cancelled status for {input.call_id}: {str(e)}"
                 )
         else:
-            # Old path: just update DB status directly
+            # Old path (or a Vapi result read cancelled in flight): update DB
+            # status directly without starting another provider read.
             try:
                 await workflow.execute_activity(
                     "update_call_status",
@@ -1990,6 +2043,9 @@ class CallExecutionWorkflow:
                         call_id=input.call_id,
                         status=CallExecutionModel.CallStatus.CANCELLED,
                         test_execution_id=input.test_execution_id,
+                        result_storage_error=(
+                            "cancelled" if self._result_read_cancelled else None
+                        ),
                     ),
                     start_to_close_timeout=timedelta(seconds=30),
                     retry_policy=DB_RETRY_POLICY,

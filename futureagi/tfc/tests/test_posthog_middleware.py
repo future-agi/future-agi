@@ -141,6 +141,10 @@ def test_api_request_groups_use_authenticated_scope(outcome, workspace_org, stat
         patch.object(
             APIKeyAuthentication, "_get_user_default_workspace", return_value=None
         ),
+        patch(
+            "ee.usage.middleware.rate_limit.check_org_api_rate_limit",
+            return_value=None,
+        ),
         patch("tfc.deployment_telemetry.events.record_request_event"),
         patch("analytics.posthog_util.posthog_tracker", is_enabled=True) as tracker,
     ):
@@ -353,6 +357,7 @@ def test_authenticated_200_api_request_is_unchanged(monkeypatch):
         "duration_ms": 12.5,
         "content_type": "application/json",
         "environment": "test-env",
+        "request_id": request.META["HTTP_X_REQUEST_ID"],
         "organization_id": "org-1",
         "workspace_id": "ws-1",
     }

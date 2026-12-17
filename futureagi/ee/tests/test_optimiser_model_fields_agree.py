@@ -73,7 +73,7 @@ def test_simulation_optimiser_fallback_with_disagreeing_model_fields_builds_no_e
         score, reason = evaluator._run_eval_with_config(config, "hello", "prompt", {})
 
     fallback.assert_not_called()
-    assert score == 0.0
+    assert score is None
     assert reason == "evaluation failed"
     assert MESSAGE not in reason
 

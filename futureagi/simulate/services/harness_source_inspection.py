@@ -22,7 +22,7 @@ import tarfile
 import time
 import tomllib
 from dataclasses import dataclass, field
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 import yaml
 
@@ -30,9 +30,13 @@ from simulate.credential_validation import is_reserved_environment_name
 from simulate.services.hosted_harness_gateway import (
     _SCRIPT_SUFFIXES,
     _code_only,
+    _is_agent_key_source,
     _relative_source_path,
     _source_texts,
 )
+
+if TYPE_CHECKING:
+    from simulate.services.hosted_harness import HostedHarnessError
 
 # Copied byte-for-byte from ALK src/fi/alk/harness/public_material.py:23-31 (D7).
 # A complete ellipsis-only example contains no key; malformed key bodies still fail closed.
@@ -235,7 +239,7 @@ _SUBFOLDER_CANDIDATE_SKIP_DIRS: frozenset[str] = frozenset(
         "doc",
     }
 )
-_SUBFOLDER_CANDIDATE_MAX_DEPTH = 2
+_SUBFOLDER_CANDIDATE_MAX_DEPTH = 3
 
 _ENTRYPOINT_SKIP_DIRS: frozenset[str] = frozenset(
     {
@@ -357,9 +361,13 @@ def _is_supported_manifest(basename_lower: str) -> bool:
     )
 
 
-def _subfolder_candidate_dir(rel_path: str, basename_lower: str) -> str | None:
-    """Return the relative subdirectory path (depth 1..2) when ``rel_path`` is a
-    supported manifest inside a non-vendor, non-dot subdirectory; else ``None``."""
+def _subfolder_candidate_dir(
+    rel_path: str, basename_lower: str, *, base_folder: str | None = None
+) -> str | None:
+    """Return the repo-relative subdirectory path when ``rel_path`` (relative to
+    ``base_folder`` or the repository root) is a supported manifest at depth
+    ``1.._SUBFOLDER_CANDIDATE_MAX_DEPTH`` inside a non-vendor, non-dot
+    subdirectory; else ``None``."""
     if not _is_supported_manifest(basename_lower) or "/" not in rel_path:
         return None
     dir_path = rel_path.rsplit("/", 1)[0]
@@ -370,7 +378,22 @@ def _subfolder_candidate_dir(rel_path: str, basename_lower: str) -> str | None:
         lower = part.lower()
         if not part or part.startswith(".") or lower in _SUBFOLDER_CANDIDATE_SKIP_DIRS:
             return None
-    return _safe_evidence_path(dir_path)
+    full_path = f"{base_folder}/{dir_path}" if base_folder else dir_path
+    return _safe_evidence_path(full_path)
+
+
+def _prune_nested_candidates(
+    dirs: set[str], *, limit: int = MAX_CANDIDATES
+) -> list[str]:
+    """Return up to ``limit`` sorted candidate folders, dropping any nested under another candidate."""
+    kept: list[str] = []
+    for candidate in sorted(dirs):
+        if any(candidate.startswith(f"{parent}/") for parent in kept):
+            continue
+        kept.append(candidate)
+        if len(kept) >= limit:
+            break
+    return kept
 
 
 def _is_test_or_doc_path(rel_path: str) -> bool:
@@ -684,7 +707,7 @@ def inspect_source(
     unsupported_evidence: list[tuple[str, int]] = []
     has_container_manifest = False
     has_compose_manifest = False
-    has_root_manifest = False
+    has_scope_manifest = False
     subdir_manifest_dirs: set[str] = set()
     truncated_flags: list[bool] = []
 
@@ -699,19 +722,13 @@ def inspect_source(
     ancestor_extras: set[str] = set()
     archive_corrupt = False
     files_read = 0
+    entry_path = _relative_source_path(entry if isinstance(entry, str) else "")
 
     def observe_member(rel_path: str, _size: int) -> None:
         nonlocal total_files, folder_files, has_container_manifest, has_compose_manifest
-        nonlocal has_root_manifest
+        nonlocal has_scope_manifest
         total_files += 1
         basename_lower = rel_path.rsplit("/", 1)[-1].lower()
-        if folder is None:
-            if "/" not in rel_path and _is_supported_manifest(basename_lower):
-                has_root_manifest = True
-            elif not has_root_manifest:
-                candidate_dir = _subfolder_candidate_dir(rel_path, basename_lower)
-                if candidate_dir:
-                    subdir_manifest_dirs.add(candidate_dir)
         if not _in_folder(rel_path, folder):
             # Track root/ancestor supported manifests for monorepo subfolders that
             # hold config/code relying on a parent pyproject.toml or package.json.
@@ -725,6 +742,15 @@ def inspect_source(
             elif basename_lower in _NODE_MANIFESTS:
                 ancestor_supported_languages.add("node")
             return
+        scoped_path = rel_path[len(folder) + 1 :] if folder else rel_path
+        if "/" not in scoped_path and _is_supported_manifest(basename_lower):
+            has_scope_manifest = True
+        elif not has_scope_manifest:
+            candidate_dir = _subfolder_candidate_dir(
+                scoped_path, basename_lower, base_folder=folder
+            )
+            if candidate_dir:
+                subdir_manifest_dirs.add(candidate_dir)
         folder_files += 1
         archive_files_in_scope.add(rel_path)
 
@@ -800,14 +826,17 @@ def inspect_source(
                         if len(secret_evidence) >= MAX_EVIDENCE_ITEMS:
                             break
 
-            # 2. General env-var reads scan.
-            for var_name, ev_path, line_no in _scan_env_reads_in_text(
-                rel_path, basename_lower, text
-            ):
-                locations = env_reads_map.setdefault(var_name, [])
-                loc = (ev_path, line_no)
-                if loc not in locations and len(locations) < MAX_EVIDENCE_ITEMS:
-                    locations.append(loc)
+            # 2. General env-var reads scan, over the agent's own code only: the
+            # same files preflight reads for the keys it asks for, so example,
+            # doc and sample scripts do not add variables the agent never reads.
+            if _is_agent_key_source(rel_path, folder, entry_path):
+                for var_name, ev_path, line_no in _scan_env_reads_in_text(
+                    rel_path, basename_lower, text
+                ):
+                    locations = env_reads_map.setdefault(var_name, [])
+                    loc = (ev_path, line_no)
+                    if loc not in locations and len(locations) < MAX_EVIDENCE_ITEMS:
+                        locations.append(loc)
 
             # 3. pyproject.toml extras & [project.scripts].
             if basename_lower == "pyproject.toml":
@@ -1051,8 +1080,8 @@ def inspect_source(
 
     python_extras = tuple(sorted(folder_extras or ancestor_extras))
     subfolder_candidates = (
-        tuple(sorted(subdir_manifest_dirs)[:MAX_CANDIDATES])
-        if folder is None and not has_root_manifest and subdir_manifest_dirs
+        tuple(_prune_nested_candidates(subdir_manifest_dirs, limit=MAX_CANDIDATES))
+        if not has_scope_manifest and subdir_manifest_dirs
         else ()
     )
     elapsed_ms = max(0, int((time.monotonic() - started) * 1000))
@@ -1090,6 +1119,25 @@ def blocker_error_message(finding: SourceFinding) -> str:
     if code.startswith("entry_"):
         return _entry_detail(finding)
     return "Your repository couldn't be prepared for building."
+
+
+def blocker_error(finding: SourceFinding) -> HostedHarnessError:
+    """Turn a blocking ``SourceFinding`` into the 422 ``HostedHarnessError`` raised by
+    scan and submit gates."""
+    from simulate.services.hosted_harness import HostedHarnessError
+
+    return HostedHarnessError(
+        finding.reason_code or "source_folder_unusable",
+        blocker_error_message(finding),
+        status_code=422,
+        details={
+            "attribution": finding.attribution,
+            "reason_code": finding.reason_code,
+            "evidence": [
+                {"path": path, "line": line} for path, line in finding.evidence
+            ],
+        },
+    )
 
 
 def _entry_detail(finding: SourceFinding) -> str:
@@ -1221,6 +1269,7 @@ __all__ = [
     "SECRET_CONTENT_STR_PATTERNS",
     "SourceFinding",
     "SourceInspection",
+    "blocker_error",
     "blocker_error_message",
     "entry_finding",
     "manifest_finding",

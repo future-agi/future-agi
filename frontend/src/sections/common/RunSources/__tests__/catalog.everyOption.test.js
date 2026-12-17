@@ -97,7 +97,7 @@ describe("step 1 lists every promised way to run", () => {
         "code",
         "code",
         "Your code (SDK / CLI)",
-        "mdi:code-braces",
+        "solar:braces-linear",
         "Your Python or TypeScript agent, any framework.",
       ],
     ]);
@@ -109,7 +109,7 @@ describe("step 1 lists every promised way to run", () => {
       id: "harness",
       kind: "harness",
       title: "Agent harness",
-      icon: "mdi:console",
+      icon: "solar:programming-linear",
       line: "Claude Code, Codex CLI and more, with your tools.",
       tip: "Run a coding-agent CLI on every row, in your own environment.",
     });
@@ -170,7 +170,7 @@ describe("step 1 lists every promised way to run", () => {
         id: "voice",
         kind: "voice",
         title: "Voice agent",
-        icon: "mdi:phone-in-talk",
+        icon: "solar:phone-calling-linear",
         line: "Simulated callers talk to your agent.",
       });
       expect(card.held).toBeFalsy();

@@ -53,7 +53,7 @@ def _programs() -> dict[str, dict[str, str]]:
     }
 
 
-def test_standalone_compose_is_three_containers_plus_two_profiles() -> None:
+def test_standalone_compose_is_four_containers_plus_one_profile() -> None:
     services = _compose(STANDALONE_COMPOSE)["services"]
     assert set(services) == {
         "app",
@@ -63,9 +63,12 @@ def test_standalone_compose_is_three_containers_plus_two_profiles() -> None:
         "code-executor",
     }
     assert services["serving"]["profiles"] == ["ml"]
-    assert services["code-executor"]["profiles"] == ["sandbox"]
-    assert services["code-executor"]["privileged"] is True
-    for name in ("app", "postgres", "clickhouse"):
+    assert "profiles" not in services["code-executor"]
+    assert "privileged" not in services["code-executor"]
+    assert services["code-executor"]["user"] == "65534:65534"
+    assert services["code-executor"]["cap_drop"] == ["ALL"]
+    assert services["code-executor"]["cap_add"] == ["NET_ADMIN"]
+    for name in ("app", "postgres", "clickhouse", "code-executor"):
         assert "profiles" not in services[name]
     # Datastores stay on the compose network.
     assert "ports" not in services["postgres"]
@@ -73,11 +76,11 @@ def test_standalone_compose_is_three_containers_plus_two_profiles() -> None:
     assert "rabbitmq" not in STANDALONE_COMPOSE.read_text(encoding="utf-8").lower()
 
 
-def test_no_privileged_service_is_published_beyond_the_host() -> None:
-    """code-executor runs whatever code it is sent, without authentication."""
+def test_code_executor_and_privileged_services_are_host_only() -> None:
+    """code-executor stays loopback-only even without privileged mode."""
     for compose in (STANDALONE_COMPOSE, DISTRIBUTED_COMPOSE):
         for name, service in _compose(compose)["services"].items():
-            if not service.get("privileged"):
+            if name != "code-executor" and not service.get("privileged"):
                 continue
             for mapping in service.get("ports", []):
                 assert mapping.startswith("127.0.0.1:"), (
@@ -172,7 +175,8 @@ def test_standalone_app_service_contract() -> None:
     assert env["TEMPORAL_HOST"] == "127.0.0.1:7233"
     # The worker flag belongs to the API process only, not `compose exec`.
     assert "FI_EMBEDDED_TEMPORAL_WORKER" not in env
-    assert "code-executor:127.0.0.1" in app["extra_hosts"]
+    assert "code-executor:127.0.0.1" not in app.get("extra_hosts", [])
+    assert env["CODE_EXECUTOR_URL"] == "${CODE_EXECUTOR_URL:-http://code-executor:8060}"
     assert app["stop_grace_period"] == "60s"
     # The image's HEALTHCHECK command, with its proxy-free opener.
     assert "test" not in app["healthcheck"]
@@ -231,9 +235,11 @@ def test_secrets_are_mounted_where_eval_code_cannot_read_them() -> None:
     assert f"{SECRETS_DIR}/vertex.json" in targets
     for target in targets:
         assert target == "/data" or target.startswith(f"{SECRETS_DIR}/"), target
-    gateway = _programs()["gateway"]
+    programs = _programs()
+    assert "sandbox" not in programs
+    gateway = programs["gateway"]
     assert gateway["user"] == "appuser"
-    assert _programs()["sandbox"]["user"] == "sandbox"
+
     assert "--config %(ENV_AGENTCC_CONFIG_FILE)s" in gateway["command"]
     assert (
         'GOOGLE_APPLICATION_CREDENTIALS="%(ENV_STANDALONE_VERTEX_CREDENTIALS)s"'
@@ -365,7 +371,6 @@ def test_supervisor_runs_the_contracted_processes() -> None:
         "billing_consumer",
         "collector",
         "gateway",
-        "sandbox",
         "web",
     }
     api = programs["api"]
@@ -380,21 +385,9 @@ def test_supervisor_runs_the_contracted_processes() -> None:
     assert "--db-filename /data/temporal/" in programs["temporal"]["command"]
     for attribute in ("OrgId", "ProjectId", "RunType", "Status"):
         assert f"EvalTask{attribute}=Keyword" in programs["temporal"]["command"]
-    sandbox = programs["sandbox"]
-    assert sandbox["user"] == "sandbox"
-    assert sandbox["command"].startswith("/usr/bin/env -i ")
-    # No user site-packages an eval could plant code in for the server.
-    assert "PYTHONNOUSERSITE=1" in sandbox["command"]
-    # The only setting of the container's that the server's scrubbed
-    # environment keeps: .env's egress ports.
-    assert (
-        'CODE_EXECUTOR_EGRESS_PORTS="%(ENV_CODE_EXECUTOR_EGRESS_PORTS)s"'
-        in sandbox["command"]
-    )
-    assert "HOME=/tmp" not in sandbox["command"]
     assert programs["bootstrap"]["autorestart"] == "unexpected"
     # The API stops first: its worker drains while everything it calls
-    # (datastores, gateway, sandbox, collector) is still up.
+    # (datastores, gateway, collector) is still up.
     for name, program in programs.items():
         if name != "api":
             assert int(program.get("priority", 999)) < int(api["priority"]), name
@@ -410,10 +403,10 @@ def test_the_gateway_loads_keys_from_the_app_and_sends_it_request_logs() -> None
     # And every minute, so a gateway that started before the app catches up.
     assert app["AGENTCC_SYNC_INTERVAL"] == "${AGENTCC_SYNC_INTERVAL:-60s}"
     assert app["AGENTCC_WEBHOOK_SECRET"] == "${AGENTCC_WEBHOOK_SECRET:-}"
-    # It loads the keys once the API is up, not during a long bootstrap.
-    assert _programs()["gateway"]["command"].startswith(
-        "/opt/futureagi/bin/after-bootstrap agentcc-gateway "
-    )
+    # It starts at once, not after the bootstrap, so its port answers 503 with
+    # Retry-After instead of resetting connections while the app starts; the
+    # startup key sync retries until the API answers (OME-1643).
+    assert _programs()["gateway"]["command"].startswith("agentcc-gateway ")
 
     distributed = _compose(DISTRIBUTED_COMPOSE)
     gateway = distributed["services"]["agentcc-gateway"]["environment"]
@@ -454,6 +447,49 @@ def test_start_makes_a_webhook_secret_only_when_none_is_set(
         assert result.stdout == configured
     else:
         assert re.fullmatch(r"[0-9a-f]{64}", result.stdout)
+
+
+@pytest.mark.parametrize("configured", ["", "from-dot-env"])
+def test_start_warns_when_code_executor_token_is_unset_without_writing_token_file(
+    tmp_path, configured
+) -> None:
+    import subprocess
+
+    section = _start_section('if [ -z "${CODE_EXECUTOR_API_TOKEN:-}" ]; then', "\nfi\n")
+    script = tmp_path / "token.sh"
+    script.write_text(
+        f"set -euo pipefail\n{section}\n",
+        encoding="utf-8",
+    )
+    env = {
+        "PATH": os.environ["PATH"],
+        "CODE_EXECUTOR_API_TOKEN": configured,
+    }
+    result = subprocess.run(
+        ["bash", str(script)], env=env, capture_output=True, text=True, check=True
+    )
+    if configured:
+        assert result.stderr == ""
+    else:
+        assert "needs CODE_EXECUTOR_API_TOKEN in .env" in result.stderr
+    start = (STANDALONE / "bin" / "start").read_text(encoding="utf-8")
+    assert "/run/futureagi/code-executor-token" not in start
+    assert "chown sandbox:sandbox" not in start
+    assert "COMPOSE_PROFILES" not in start or "code-executor-nsjail" not in start
+
+
+def test_code_evals_share_one_executor_token() -> None:
+    """The app or backends send the token code-executor checks, from .env."""
+    token = "${CODE_EXECUTOR_API_TOKEN:-}"
+    standalone = _compose(STANDALONE_COMPOSE)["services"]
+    assert standalone["app"]["environment"]["CODE_EXECUTOR_API_TOKEN"] == token
+    assert (
+        standalone["code-executor"]["environment"]["CODE_EXECUTOR_API_TOKEN"] == token
+    )
+    distributed = _compose(DISTRIBUTED_COMPOSE)
+    assert distributed["x-backend-env"]["CODE_EXECUTOR_API_TOKEN"] == token
+    executor = distributed["services"]["code-executor"]["environment"]
+    assert executor["CODE_EXECUTOR_API_TOKEN"] == token
 
 
 def test_supervisor_keeps_secrets_off_command_lines_and_out_of_tmp() -> None:
@@ -620,7 +656,7 @@ def test_start_exports_every_value_supervisor_interpolates() -> None:
     start = (STANDALONE / "bin" / "start").read_text(encoding="utf-8")
     before_supervisor = start[: start.index("exec supervisord")]
     names = set(re.findall(r"%\(ENV_([A-Z0-9_]+)\)s", "\n".join(settings)))
-    assert "CODE_EXECUTOR_EGRESS_PORTS" in names
+    assert "AGENTCC_CONFIG_FILE" in names
     for name in names:
         assert re.search(rf"^\s*export {name}\b", before_supervisor, re.M), name
 
@@ -636,37 +672,6 @@ def _start_section(first_line: str, last_line: str) -> str:
     start = (STANDALONE / "bin" / "start").read_text(encoding="utf-8")
     begin = start.index(first_line)
     return start[begin : start.index(last_line, begin) + len(last_line)]
-
-
-@pytest.mark.parametrize(
-    "profiles, configured, expected",
-    [
-        ("", "http://code-executor:8060", "http://code-executor:8060"),
-        ("ml", "http://code-executor:8060", "http://code-executor:8060"),
-        ("ml,sandbox", "http://code-executor:8060", "http://code-executor-nsjail:8060"),
-        ("sandbox", "http://other:8060", "http://other:8060"),
-    ],
-)
-def test_sandbox_profile_routes_code_evals_to_nsjail(
-    tmp_path, profiles, configured, expected
-) -> None:
-    import subprocess
-
-    section = _start_section('case ",${COMPOSE_PROFILES', "esac\n")
-    script = tmp_path / "route.sh"
-    script.write_text(
-        f'set -euo pipefail\n{section}\nprintf %s "$CODE_EXECUTOR_URL"\n',
-        encoding="utf-8",
-    )
-    env = {
-        "PATH": os.environ["PATH"],
-        "COMPOSE_PROFILES": profiles,
-        "CODE_EXECUTOR_URL": configured,
-    }
-    result = subprocess.run(
-        ["bash", str(script)], env=env, capture_output=True, text=True, check=True
-    )
-    assert result.stdout.splitlines()[-1] == expected
 
 
 @pytest.mark.parametrize(
@@ -942,6 +947,8 @@ STANDALONE_OWN_BACKEND_ENV = {
     "TEMPORAL_NAMESPACE": "the in-container Temporal serves the default one",
     "WEBSOCKET_ENDPOINT": "the API runs in the app container",
     "CODE_EXECUTOR_URL": "bin/start points it at the nsjail executor when asked",
+    "AGENTCC_ADMIN_TOKEN": "bin/start generates a random token per start when unset",
+    "AGENTCC_INTERNAL_API_KEY": "bin/start generates a random key per start when unset",
     # Choices of the setup.
     "FI_CDC_MODE": "Standalone syncs through the outbox, Distributed through PeerDB",
     "CODE_EXECUTOR_LOCAL_FALLBACK": "the API process holds every secret and /data",
@@ -1204,10 +1211,22 @@ def _load_executor(monkeypatch):
             pass
 
     falcon.App = App
+    falcon.HTTP_503 = "503 Service Unavailable"
+    guard_spec = importlib.util.spec_from_file_location(
+        "egress_guard", CODE_EXECUTOR.parent / "egress_guard.py"
+    )
+    guard = importlib.util.module_from_spec(guard_spec)
+    guard_spec.loader.exec_module(guard)
     monkeypatch.setitem(sys.modules, "falcon", falcon)
+    monkeypatch.setitem(sys.modules, "egress_guard", guard)
+    monkeypatch.setenv("CODE_EXECUTOR_API_TOKEN", "synthetic-" + "0" * 32)
     spec = importlib.util.spec_from_file_location("code_executor_server", CODE_EXECUTOR)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+    monkeypatch.setattr(module, "_prepare_network", lambda: None)
+    monkeypatch.setattr(module, "_network_command", lambda argv: argv)
+    monkeypatch.setattr(module, "FALLBACK_ALLOWED", True)
+    monkeypatch.setattr(module, "EVAL_UID", os.getuid())
     return module
 
 
@@ -1417,8 +1436,8 @@ def evaluate(ports, **kwargs):
     _landlock_abi() < 4, reason="needs Landlock's TCP rules (Linux 6.7+)"
 )
 def test_fallback_connects_only_to_the_egress_ports(monkeypatch) -> None:
-    """Temporal (7233, no auth), ClickHouse, Postgres and Redis listen next to
-    the Standalone sandbox: a run may reach only the listed ports."""
+    """Temporal (7233, no auth), ClickHouse, Postgres and Redis may listen on
+    host/fallback tests: a guarded fallback run may reach only the listed ports."""
     with _listening() as allowed, _listening() as internal:
         ports = [allowed.getsockname()[1], internal.getsockname()[1]]
         monkeypatch.setenv("CODE_EXECUTOR_EGRESS_PORTS", str(ports[0]))
@@ -1439,26 +1458,19 @@ def test_fallback_reaches_every_port_where_the_kernel_cannot_restrict_it(
     assert result["data"]["reason"] == "connected listened"
 
 
-@pytest.mark.parametrize(
-    ("nsjail", "landlock", "ports"),
-    [(False, True, [80, 443]), (False, False, None), (True, True, None)],
-)
+@pytest.mark.parametrize("nsjail", [False, True])
 def test_health_says_which_ports_code_evals_can_reach(
-    executor, monkeypatch, capsys, nsjail, landlock, ports
+    executor, monkeypatch, nsjail
 ) -> None:
     monkeypatch.setattr(executor, "NSJAIL_AVAILABLE", nsjail)
-    monkeypatch.setattr(executor, "LANDLOCK_TCP_RULES", landlock)
 
     class Response:
         media = None
 
     executor.HealthResource().on_get(None, Response)
-    assert Response.media["egress_ports"] == ports
-    executor._warn_if_egress_is_open()
-    # The server's log says so once, at start, when runs reach every port.
-    assert ("no Landlock network rules" in capsys.readouterr().err) == (
-        not nsjail and not landlock
-    )
+    assert Response.media["egress_ports"] == [80, 443]
+    assert Response.media["network_isolated"] is nsjail
+    assert Response.media["token_configured"] is True
 
 
 @pytest.mark.parametrize(
@@ -1484,6 +1496,7 @@ def test_a_malformed_egress_port_list_stops_the_server(monkeypatch, setting) -> 
 def test_execute_clamps_the_requested_timeout(executor, monkeypatch, timeout, expected):
     seen = []
     monkeypatch.setattr(executor, "NSJAIL_AVAILABLE", False)
+    monkeypatch.setattr(executor, "API_TOKEN", "unit-test-token")
     monkeypatch.setattr(
         executor,
         "_execute_python_fallback",
@@ -1491,6 +1504,10 @@ def test_execute_clamps_the_requested_timeout(executor, monkeypatch, timeout, ex
     )
 
     class Request:
+        @staticmethod
+        def get_header(name):
+            return "Bearer unit-test-token" if name == "Authorization" else None
+
         class bounded_stream:
             @staticmethod
             def read():
@@ -1509,14 +1526,14 @@ def test_execute_clamps_the_requested_timeout(executor, monkeypatch, timeout, ex
 def test_a_javascript_eval_without_node_says_how_to_run_it(
     executor, monkeypatch
 ) -> None:
-    """The standalone image ships no Node.js; the `sandbox` profile's nsjail
-    executor has it (futureagi/code-executor/Dockerfile.base)."""
+    """An executor without Node.js surfaces EXECUTOR_NO_NODE_MESSAGE; the
+    code-executor image ships Node.js (futureagi/code-executor/Dockerfile.base)."""
     monkeypatch.setattr(executor, "NODE_PATH", None)
 
     result = executor._execute_javascript("function evaluate() {}", {}, 5)
 
     assert result["status"] == "error"
-    assert "COMPOSE_PROFILES=sandbox" in result["data"]
+    assert "COMPOSE_PROFILES" not in result["data"]
     assert result["setup_error"] is True
     # The eval playground shows it because the backend knows this exact text.
     from agentic_eval.core_evals.fi_utils import sandbox
@@ -1526,3 +1543,24 @@ def test_a_javascript_eval_without_node_says_how_to_run_it(
         encoding="utf-8"
     )
     assert "nodejs" in base
+
+
+def test_the_boot_banner_names_the_trace_collector_fi_traces_url(
+    monkeypatch,
+) -> None:
+    """FI_BASE_URL is the API's address; the SDKs send traces to FI_TRACES_URL
+    (README Quickstart, INSTALLATION.md). The banner's Traces row must name
+    the variable that takes the collector's URL (OME-1711 item 3)."""
+    spec = importlib.util.spec_from_file_location(
+        "standalone_bootstrap_banner", STANDALONE / "bin" / "bootstrap.py"
+    )
+    bootstrap = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(bootstrap)
+    monkeypatch.setenv("FI_COLLECTOR_PUBLIC_URL", "http://traces.example:4318")
+
+    traces = [line for line in bootstrap.boot_summary() if "Traces" in line]
+
+    assert len(traces) == 1, traces
+    assert "http://traces.example:4318" in traces[0]
+    assert "FI_TRACES_URL" in traces[0]
+    assert "FI_BASE_URL" not in traces[0]
