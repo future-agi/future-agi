@@ -575,7 +575,12 @@ describe("Compare, for a topic", () => {
     expect(screen.queryByRole("menu")).toBeNull();
     fireEvent.mouseOver(compareButton().parentElement);
     expect(await screen.findByRole("tooltip")).toHaveTextContent(reason);
-    expect(axios.get).not.toHaveBeenCalled();
+    // No release is read for it (the Scope's topics are read as the page
+    // opens, for its own list).
+    const reads = vi.mocked(axios.get).mock.calls.map(([path]) => path);
+    expect(reads.filter((path) => String(path).includes("markers"))).toEqual(
+      [],
+    );
   });
 });
 

@@ -2839,10 +2839,11 @@ export function whereModel(result, saved = result?.decompose) {
   const segments = listOf(split?.segments).filter(
     (row) => isRow(row) && row.kind !== "other",
   );
-  // A split needs two values to compare across: with one, "Even across
-  // services" over a single row would say nothing, so the section goes.
+  // A split needs two rows to compare across (a value beside "Not set"
+  // counts): with one, "Even across services" over a single row would say
+  // nothing, so the section goes.
   const values = segments.filter((row) => row.kind !== "not_set").length;
-  if (values < 2) {
+  if (!values || segments.length < 2) {
     const reason = values === 0 ? SPLIT_REASONS[saved.reason] : null;
     return reason
       ? { title, key, by, answer: reason, rows: [], even: null, unit }

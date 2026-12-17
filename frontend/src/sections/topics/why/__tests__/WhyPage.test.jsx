@@ -2037,8 +2037,11 @@ describe("A topic's toolbar", () => {
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
       "Before Nov 18–24 · After Nov 25–Dec 1",
     );
-    // A topic's own menus read Topics only once opened.
-    expect(state.liveReads).toEqual([]);
+    // Only the Scope's topics are read before a menu opens, so its list is
+    // there at once; the measures wait for Measure.
+    expect(state.liveReads.map((read) => read.kind)).not.toContain(
+      "measures",
+    );
   });
 
   it("names a topic's other measure by itself, and keeps the topic in the question", () => {
@@ -2099,7 +2102,9 @@ describe("A topic's toolbar", () => {
         .getAllByRole("menuitem")
         .map((item) => item.textContent),
     ).toEqual(["Resolution rate", "Escalation rate"]);
-    expect(state.liveReads[0]).toMatchObject({
+    expect(
+      state.liveReads.find((read) => read.kind === "measures"),
+    ).toMatchObject({
       kind: "measures",
       params: { project_id: "p1", lens: "want" },
     });

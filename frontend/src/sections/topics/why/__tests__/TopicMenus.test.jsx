@@ -224,8 +224,11 @@ describe("A topic's toolbar", () => {
       expect(control).toHaveAttribute("aria-haspopup", "menu");
       expect(control.querySelector("svg")).not.toBeNull();
     }
-    // Nothing is read until a menu opens.
-    expect(state.reads).toEqual([]);
+    // Only the Scope's topics are read before a menu opens, so its list is
+    // there at once; the measures wait for Measure.
+    expect(new Set(state.reads.map((read) => read.kind))).toEqual(
+      new Set(["overview"]),
+    );
   });
 
   it("offers the lens's measures a topic can explain, grouped as Topics groups them", async () => {
