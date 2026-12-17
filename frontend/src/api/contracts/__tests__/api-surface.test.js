@@ -123,7 +123,6 @@ describe("api surface contract", () => {
       "/model-hub/datasets/{dataset_id}/rows/{row_id}/",
       "/model-hub/datasets/{dataset_id}/schema/",
       "/model-hub/datasets/{dataset_id}/trace-runs/",
-      "/model-hub/datasets/{dataset_id}/transfer/",
       "/model-hub/eval-mapping-preview/",
       "/model-hub/eval-templates/dag/inputs/",
       "/model-hub/eval-templates/{template_id}/composite/jury/",
