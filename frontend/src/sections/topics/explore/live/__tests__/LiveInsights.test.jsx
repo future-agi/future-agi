@@ -1132,7 +1132,7 @@ describe("Evals vs users", () => {
     expect(stored.some((raw) => raw?.includes("plan_tier"))).toBe(false);
   });
 
-  it("keeps the eval and outcome rates on the rows", () => {
+  it("keeps the outcome and eval rates beside the lead topic", () => {
     reads.views.evals = envelope("evals", {
       items: [
         {
@@ -1143,11 +1143,104 @@ describe("Evals vs users", () => {
           gap: 0.28,
         },
       ],
-      extra: { evals: [{ id: "e1", label: "Task completion" }] },
+      extra: {
+        eval_id: "e1",
+        evals: [{ id: "e1", label: "Task completion" }],
+      },
     });
     setup("evals");
-    expect(screen.getByText("89% eval")).toBeVisible();
-    expect(screen.getByText("61% resolved")).toBeVisible();
+    expect(
+      screen.getByText("Resolved 61% · Task completion 89%"),
+    ).toBeVisible();
+    // A topic with no daily readings says so instead of an empty chart.
+    expect(screen.getByText("No daily readings in this window.")).toBeVisible();
+  });
+});
+
+// Users (solid) against the eval (dashed) for 14 days, the pink wedge where
+// the eval missed it, the other misses as tiles and the rest folded.
+describe("Evals vs users, drawn", () => {
+  const DAYS = Array.from(
+    { length: 14 },
+    (_, i) => `2026-12-${String(i + 1).padStart(2, "0")}`,
+  );
+  // Users fall from 90% to 60% on day 8; the eval stays at 90%.
+  const dropped = DAYS.map((date, i) => ({
+    date,
+    outcome: i < 7 ? 0.9 : 0.6,
+    eval: 0.9,
+  }));
+  const steady = DAYS.map((date) => ({ date, outcome: 0.8, eval: 0.82 }));
+  const topic = (id, name, chip, series = steady) => ({
+    topic_id: id,
+    name,
+    chip,
+    eval_rate: 0.9,
+    outcome_rate: 0.6,
+    gap: 0.3,
+    sessions: 100,
+    series,
+  });
+  const drawn = (items) => {
+    reads.views.evals = envelope("evals", {
+      items,
+      extra: {
+        eval_id: "e1",
+        evals: [{ id: "e1", label: "Task completion", default: true }],
+      },
+    });
+    return setup("evals");
+  };
+
+  it("draws the lead's two lines with the wedge where the eval missed", () => {
+    const { onOpen } = drawn([
+      topic("refund", "Refund status", "eval_missed", dropped),
+      topic("billing", "Billing", null),
+    ]);
+    expect(screen.getByText("Eval missed this")).toBeVisible();
+    expect(screen.getByText("Missed")).toBeVisible();
+    // Days 8–14: the eval 30 points over users.
+    expect(screen.getAllByTestId("eval-missed-wedge")).toHaveLength(1);
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Open Refund status: Resolved 60% · Task completion 90%",
+      }),
+    );
+    expect(onOpen).toHaveBeenCalledWith(
+      expect.objectContaining({ topic_id: "refund", lens: "want" }),
+      undefined,
+    );
+  });
+
+  it("draws no wedge and no Missed key when the eval tracks users", () => {
+    drawn([topic("billing", "Billing", null)]);
+    expect(screen.queryByTestId("eval-missed-wedge")).toBeNull();
+    expect(screen.queryByText("Missed")).toBeNull();
+    expect(screen.getByText("Resolved")).toBeVisible();
+    expect(screen.getByText("Eval")).toBeVisible();
+  });
+
+  it("shows the other misses as tiles, one marked, and folds the rest", () => {
+    drawn([
+      topic("refund", "Refund status", "eval_missed", dropped),
+      topic("cancel", "Cancel order", "eval_missed", dropped),
+      topic("address", "Change address", "eval_missed", dropped),
+      topic("billing", "Billing", null),
+      topic("tone", "Rude replies", "both_low"),
+      topic("human", "Talk to a person", "handoff_expected"),
+    ]);
+    const tile = (name) =>
+      screen.getByRole("button", { name: new RegExp(`^Open ${name}:`) });
+    expect(tile("Cancel order")).toHaveAttribute("data-tone", "marked");
+    expect(tile("Change address")).toHaveAttribute("data-tone", "muted");
+    expect(screen.queryByRole("button", { name: /^Open Billing:/ })).toBeNull();
+    expect(screen.getByText("3 more · eval tracks users")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Show" }));
+    expect(tile("Billing")).toBeInTheDocument();
+    expect(screen.getByText("Both low")).toBeInTheDocument();
+    expect(screen.getByText("Hand-off expected")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Show fewer" }));
+    expect(screen.queryByRole("button", { name: /^Open Billing:/ })).toBeNull();
   });
 });
 

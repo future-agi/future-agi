@@ -209,6 +209,7 @@ const pct1 = (value) =>
 function Swatch({ color, variant = "box" }) {
   const shape = {
     box: { width: 8, height: 8, borderRadius: "2px", bgcolor: color },
+    line: { width: 12, borderTop: "2px solid", borderColor: color },
     dashed: { width: 12, borderTop: "1px dashed", borderColor: color },
     tick: { width: 2, height: 10, borderRadius: "1px", bgcolor: color },
   };
@@ -216,7 +217,7 @@ function Swatch({ color, variant = "box" }) {
 }
 Swatch.propTypes = {
   color: PropTypes.string.isRequired,
-  variant: PropTypes.oneOf(["box", "dashed", "tick"]),
+  variant: PropTypes.oneOf(["box", "line", "dashed", "tick"]),
 };
 
 function Legend({ items }) {
@@ -2285,17 +2286,453 @@ SilentView.propTypes = {
   onLens: PropTypes.func,
 };
 
-// ---- Evals vs users, and any view without its own chart ------------------
+// ---- Did your evals notice where users lost out? ------------------------
+
+// The pink wedge: days the eval sits 10+ points over what users got.
+const EVAL_MISS_GAP = 0.1;
+const MISS_TIP =
+  "Missed: users are 5+ points below their average here, but the eval moved less than a third as much. A low eval that drops with users is “Both low” instead.";
+const EVAL_CHIPS = {
+  eval_missed: ["Eval missed this", "bad"],
+  both_low: ["Both low", "neutral"],
+  handoff_expected: ["Hand-off expected", "neutral"],
+};
+const EVAL_LINES = {
+  eval_missed: "The eval does not check what went wrong here",
+  both_low:
+    "Both low: users and the eval are both 10+ points below their averages, so the eval sees it",
+  handoff_expected:
+    "Hand-off expected: handing over to a person is the right outcome here",
+};
+const evalLine = (item) =>
+  EVAL_LINES[item.chip] ?? "The eval moves with users here";
+
+// Unbroken runs of days that pass `keep`, as lists of day indexes.
+function dayRuns(series, keep) {
+  const out = [];
+  let run = [];
+  series.forEach((day, i) => {
+    if (keep(day)) run.push(i);
+    else {
+      if (run.length) out.push(run);
+      run = [];
+    }
+  });
+  if (run.length) out.push(run);
+  return out;
+}
+
+// The chart's range in points: whole tens around both lines, 20 at least.
+function evalRange(series) {
+  const values = series
+    .flatMap((day) => [day.outcome, day.eval])
+    .filter(Number.isFinite)
+    .map((v) => v * 100);
+  if (!values.length) return [0, 100];
+  const hi = Math.min(100, Math.ceil((Math.max(...values) + 3) / 10) * 10);
+  let lo = Math.max(0, Math.floor((Math.min(...values) - 5) / 10) * 10);
+  if (hi - lo < 20) lo = Math.max(0, hi - 20);
+  return [lo, hi];
+}
+
+/**
+ * Users' resolution (solid) against the eval (dashed) day by day, with the
+ * pink wedge where the eval missed what users lost. `mini` drops the axes.
+ */
+function EvalLines({
+  series,
+  height,
+  label,
+  mini = false,
+  missed = false,
+  muted = false,
+  handoff = false,
+}) {
+  const theme = useTheme();
+  const W = mini ? 160 : 600;
+  const [lo, hi] = evalRange(series);
+  const span = Math.max(1, series.length - 1);
+  const x = (i) => (i / span) * W;
+  const y = (v) => (1 - (v * 100 - lo) / (hi - lo)) * height;
+  const both = (day) =>
+    Number.isFinite(day.outcome) && Number.isFinite(day.eval);
+  const path = (key) =>
+    dayRuns(series, (day) => Number.isFinite(day[key]))
+      .map((run) =>
+        run
+          .map((i, k) => `${k ? "L" : "M"}${x(i)},${y(series[i][key])}`)
+          .join(""),
+      )
+      .join("");
+  const wedges = missed
+    ? dayRuns(
+        series,
+        (day) => both(day) && day.eval - day.outcome >= EVAL_MISS_GAP,
+      ).filter((run) => run.length > 1)
+    : [];
+  const ticks = mini ? [] : [lo, (lo + hi) / 2, hi];
+  const users = seriesColor(theme, 0);
+  const svg = (
+    <svg
+      width="100%"
+      height={height}
+      viewBox={`0 0 ${W} ${height}`}
+      preserveAspectRatio="none"
+      aria-hidden="true"
+      style={{ display: "block", overflow: "visible" }}
+    >
+      {ticks.map((t) => (
+        <line
+          key={t}
+          x1={0}
+          x2={W}
+          y1={y(t / 100)}
+          y2={y(t / 100)}
+          stroke={theme.palette.divider}
+          strokeDasharray="3 3"
+          vectorEffect="non-scaling-stroke"
+        />
+      ))}
+      {mini && (
+        <line
+          x1={0}
+          x2={W}
+          y1={height}
+          y2={height}
+          stroke={theme.palette.divider}
+          vectorEffect="non-scaling-stroke"
+        />
+      )}
+      {wedges.map((run) => (
+        <path
+          key={run[0]}
+          data-testid="eval-missed-wedge"
+          d={`${run.map((i, k) => `${k ? "L" : "M"}${x(i)},${y(series[i].eval)}`).join("")}${[
+            ...run,
+          ]
+            .reverse()
+            .map((i) => `L${x(i)},${y(series[i].outcome)}`)
+            .join("")}Z`}
+          fill={alpha(theme.palette.status.danger.solid, 0.16)}
+        />
+      ))}
+      <path
+        d={path("outcome")}
+        fill="none"
+        stroke={muted ? alpha(users, 0.4) : users}
+        strokeWidth={mini ? 2 : 2.5}
+        strokeLinecap="round"
+        vectorEffect="non-scaling-stroke"
+      />
+      <path
+        d={path("eval")}
+        fill="none"
+        stroke={theme.palette.text.secondary}
+        strokeWidth={mini ? 1.5 : 2}
+        strokeDasharray={mini ? "3 2" : "5 4"}
+        strokeLinecap="round"
+        opacity={handoff ? 0.45 : 1}
+        vectorEffect="non-scaling-stroke"
+      />
+      {!mini &&
+        series.map((day, i) => (
+          <rect
+            key={day.date ?? i}
+            x={x(i) - W / span / 2}
+            y={0}
+            width={W / span}
+            height={height}
+            fill="transparent"
+          >
+            <title>
+              {`${shortDay(day.date)} · Resolved ${formatPercent(day.outcome)} · ${label} ${formatPercent(day.eval)}`}
+            </title>
+          </rect>
+        ))}
+    </svg>
+  );
+  if (mini) return svg;
+  const days = series.map((day) => day.date).filter(Boolean);
+  const dayMarks = days.length
+    ? [days[0], days[Math.floor((days.length - 1) / 2)], days.at(-1)]
+    : [];
+  return (
+    <Box sx={{ display: "flex", gap: 1 }}>
+      <Box
+        aria-hidden="true"
+        sx={{
+          position: "relative",
+          width: 32,
+          flexShrink: 0,
+          height,
+          typography: "s3",
+          color: "text.secondary",
+          textAlign: "right",
+        }}
+      >
+        {ticks.map((t) => (
+          <Box
+            key={t}
+            component="span"
+            sx={{
+              position: "absolute",
+              right: 0,
+              top: y(t / 100),
+              transform: "translateY(-50%)",
+              fontVariantNumeric: "tabular-nums",
+            }}
+          >
+            {`${Math.round(t)}%`}
+          </Box>
+        ))}
+      </Box>
+      <Box sx={{ flex: 1, minWidth: 0 }}>
+        {svg}
+        <Stack
+          direction="row"
+          justifyContent="space-between"
+          aria-hidden="true"
+          sx={{ mt: 0.5, typography: "s3", color: "text.secondary" }}
+        >
+          {dayMarks.map((date, i) => (
+            <span key={`${date}-${i}`}>{shortDay(date)}</span>
+          ))}
+        </Stack>
+      </Box>
+    </Box>
+  );
+}
+EvalLines.propTypes = {
+  // [{date, outcome, eval}]: rates 0–1 or null on a day with no reading.
+  series: PropTypes.array.isRequired,
+  height: PropTypes.number.isRequired,
+  // The eval's name, for each day's hover.
+  label: PropTypes.string,
+  mini: PropTypes.bool,
+  missed: PropTypes.bool,
+  muted: PropTypes.bool,
+  handoff: PropTypes.bool,
+};
+
+function EvalChip({ chip, tip = false }) {
+  const known = EVAL_CHIPS[chip];
+  if (!known) return null;
+  const [text, tone] = known;
+  const pill = <Pill tone={tone}>{text}</Pill>;
+  if (!tip) return pill;
+  return (
+    <Tooltip
+      title={chip === "eval_missed" ? MISS_TIP : EVAL_LINES[chip]}
+      arrow
+      describeChild
+    >
+      <span>{pill}</span>
+    </Tooltip>
+  );
+}
+EvalChip.propTypes = {
+  chip: PropTypes.string,
+  // The chip's own tooltip (off inside a tile, whose tooltip says it).
+  tip: PropTypes.bool,
+};
+
+const readings = (item) =>
+  (item.series ?? []).some(
+    (day) => Number.isFinite(day.outcome) || Number.isFinite(day.eval),
+  );
+
+/**
+ * The topic the eval misses most, drawn over 14 days, with the other missed
+ * topics as small tiles; topics where the eval tracks users fold into
+ * "N more · eval tracks users · Show".
+ */
+function EvalsView({ data, items, open }) {
+  const theme = useTheme();
+  const [all, setAll] = useState(false);
+  const extra = data.extra ?? {};
+  const label =
+    (extra.evals ?? []).find((option) => option.id === extra.eval_id)?.label ??
+    items[0]?.eval_label ??
+    "Eval";
+  const [lead, ...rest] = items;
+  const missed = (item) => item.chip === "eval_missed";
+  const shown = all ? rest : rest.filter(missed).slice(0, 4);
+  const folded = rest.length - shown.length;
+  // One tile keeps its colour: the widest gap left that is not a hand-off.
+  const marked = shown.find((item) => item.chip !== "handoff_expected");
+  const numbers = (item, name = label) =>
+    `Resolved ${formatPercent(item.outcome_rate)} · ${name} ${formatPercent(item.eval_rate)}`;
+  const wedge = alpha(theme.palette.status.danger.solid, 0.16);
+  return (
+    <>
+      <Legend
+        items={[
+          {
+            color: seriesColor(theme, 0),
+            variant: "line",
+            label: "Resolved",
+            tip: "Users' resolution rate",
+          },
+          {
+            color: "text.secondary",
+            variant: "dashed",
+            label: "Eval",
+            tip: `Eval: ${label}`,
+          },
+          items.some(missed) && {
+            color: wedge,
+            label: "Missed",
+            tip: MISS_TIP,
+          },
+        ]}
+      />
+      <Stack direction="row" alignItems="center" gap={0.75} flexWrap="wrap">
+        <Typography variant="s1" sx={{ fontWeight: 600 }}>
+          {lead.name}
+        </Typography>
+        <EvalChip chip={lead.chip} tip />
+        <Typography
+          variant="s1"
+          color="text.secondary"
+          sx={{ ml: "auto", fontVariantNumeric: "tabular-nums" }}
+        >
+          {numbers(lead)}
+        </Typography>
+      </Stack>
+      <ButtonBase
+        onClick={() => open(lead)}
+        disabled={!lead.topic_id}
+        aria-label={`Open ${lead.name}: ${numbers(lead)}`}
+        sx={{
+          display: "block",
+          width: "100%",
+          mt: 1,
+          textAlign: "left",
+          borderRadius: "6px",
+          "&.Mui-focusVisible": {
+            outline: "2px solid",
+            outlineColor: "border.focus",
+          },
+        }}
+      >
+        {readings(lead) ? (
+          <EvalLines
+            series={lead.series}
+            height={200}
+            label={label}
+            missed={missed(lead)}
+            handoff={lead.chip === "handoff_expected"}
+          />
+        ) : (
+          <Typography variant="s1" color="text.secondary">
+            No daily readings in this window.
+          </Typography>
+        )}
+      </ButtonBase>
+      {shown.length > 0 && (
+        <Box
+          sx={{
+            display: "grid",
+            gridTemplateColumns: "repeat(auto-fill, minmax(176px, 1fr))",
+            gap: 1,
+            mt: 1.5,
+            ...fadeOthers,
+          }}
+        >
+          {shown.map((item) => {
+            const on = item === marked;
+            return (
+              <RowTip
+                key={item.topic_id}
+                lines={[item.name, numbers(item), evalLine(item)]}
+                go={openGo(item.name)}
+              >
+                <ButtonBase
+                  onClick={() => open(item)}
+                  aria-label={`Open ${item.name}: ${numbers(item)}`}
+                  data-tone={on ? "marked" : "muted"}
+                  sx={{
+                    display: "flex",
+                    flexDirection: "column",
+                    alignItems: "stretch",
+                    gap: 0.75,
+                    p: 1,
+                    minWidth: 0,
+                    border: "1px solid",
+                    borderColor: "divider",
+                    borderRadius: "6px",
+                    textAlign: "left",
+                    "&:hover": { bgcolor: "action.hover" },
+                    "&.Mui-focusVisible": {
+                      outline: "2px solid",
+                      outlineColor: "border.focus",
+                    },
+                  }}
+                >
+                  <Stack
+                    direction="row"
+                    alignItems="center"
+                    gap={0.75}
+                    sx={{ minWidth: 0 }}
+                  >
+                    <Typography
+                      variant="s1"
+                      noWrap
+                      sx={{ flex: 1, minWidth: 0 }}
+                    >
+                      {item.name}
+                    </Typography>
+                    <EvalChip chip={item.chip} />
+                  </Stack>
+                  <EvalLines
+                    series={item.series ?? []}
+                    height={44}
+                    label={label}
+                    mini
+                    missed={on && missed(item)}
+                    muted={!on}
+                    handoff={item.chip === "handoff_expected"}
+                  />
+                  <Typography
+                    variant="s2"
+                    color={on ? "text.primary" : "text.secondary"}
+                    sx={{ fontVariantNumeric: "tabular-nums" }}
+                  >
+                    {numbers(item, "Eval")}
+                  </Typography>
+                </ButtonBase>
+              </RowTip>
+            );
+          })}
+        </Box>
+      )}
+      {rest.length > 0 && (folded > 0 || all) && (
+        <Stack direction="row" alignItems="center" gap={1} sx={{ mt: 1 }}>
+          {!all && (
+            <Typography variant="s1" color="text.secondary">
+              {`${formatCount(folded)} more · eval tracks users`}
+            </Typography>
+          )}
+          <Button size="small" color="inherit" onClick={() => setAll(!all)}>
+            {all ? "Show fewer" : "Show"}
+          </Button>
+        </Stack>
+      )}
+    </>
+  );
+}
+EvalsView.propTypes = {
+  data: PropTypes.object.isRequired,
+  items: PropTypes.array.isRequired,
+  open: PropTypes.func.isRequired,
+};
+
+// ---- Any view without its own chart -------------------------------------
 
 const ROW_COLUMNS = "minmax(160px,1fr) minmax(160px,2fr) 130px 140px";
 
-function rowValue(view, item) {
-  if (view === "evals")
-    return [
-      item.gap,
-      `${formatPercent(item.eval_rate)} eval`,
-      `${formatPercent(item.outcome_rate)} resolved`,
-    ];
+// A view the page does not know yet: its topics, with no number of their own.
+function rowValue() {
   return [null, "–", ""];
 }
 
@@ -2496,6 +2933,7 @@ const VIEWS = {
   fixfirst: FixFirstView,
   spend: SpendView,
   silent: SilentView,
+  evals: EvalsView,
 };
 
 export default function LiveInsights({
