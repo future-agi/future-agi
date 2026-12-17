@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -35,6 +36,13 @@ func (s *Server) submitCallerBatchHandler(w http.ResponseWriter, r *http.Request
 		return
 	}
 
+	idempotencyKey := r.Header.Get(batchIdempotencyKeyHeader)
+	if idempotencyKey != "" && !validIdempotencyKey(idempotencyKey) {
+		models.WriteError(w, models.ErrBadRequest("invalid_idempotency_key",
+			batchIdempotencyKeyHeader+" must be 1 to 128 letters, digits or the characters : _ . -"))
+		return
+	}
+
 	const maxBatchBodySize = 10 << 20
 	limited := io.LimitReader(r.Body, maxBatchBodySize+1)
 
@@ -62,7 +70,29 @@ func (s *Server) submitCallerBatchHandler(w http.ResponseWriter, r *http.Request
 	}
 
 	caller := batch.CallerForAPIKey(r, id.KeyID, id.OrgID)
-	b, err := s.batchProcessor.SubmitFor(body.Requests, body.MaxConcurrency, w.Header().Get("x-agentcc-trace-id"), caller)
+	traceID := w.Header().Get("x-agentcc-trace-id")
+	var (
+		b   *batch.Batch
+		err error
+	)
+	if idempotencyKey != "" {
+		// A retry with the same Idempotency-Key gets the batch already
+		// submitted and runs nothing new, on any replica (SubmitWithKeyAs).
+		// The keyed id is scoped to the org; the submitting key's id is added
+		// so another key of the same org never gets this key's batch.
+		b, err = s.batchProcessor.SubmitWithKeyAs(r.Context(), caller, id.KeyID+"\x00"+idempotencyKey, traceID, body.Requests, body.MaxConcurrency)
+		if errors.Is(err, batch.ErrIdempotencyKeyReused) {
+			models.WriteError(w, models.ErrIdempotencyReused(batchIdempotencyKeyHeader+" was already used for a different batch request"))
+			return
+		}
+		if errors.Is(err, batch.ErrIdempotencyKeyExpired) {
+			models.WriteError(w, &models.APIError{Status: http.StatusConflict, Type: models.ErrTypeInvalidRequest, Code: "idempotency_key_expired",
+				Message: batchIdempotencyKeyHeader + " was already used for a batch that is no longer stored; nothing was submitted"})
+			return
+		}
+	} else {
+		b, err = s.batchProcessor.SubmitFor(body.Requests, body.MaxConcurrency, traceID, caller)
+	}
 	if writeBatchOutcomeUnknown(w, err) {
 		return
 	}
