@@ -370,7 +370,7 @@ def test_update_alert_channel_endpoint_refuses_without_saving(
         )
 
     assert resp.status_code == 400
-    assert "already has a channel named 'audit-log'" in str(resp.content)
+    assert "already has a channel named 'audit-log'" in resp.content.decode()
     push.assert_not_called()
     assert _active(organization).version == 1
 
@@ -397,7 +397,7 @@ def test_update_alert_channel_endpoint_refuses_private_url(
         format="json",
     )
     assert resp.status_code == 400
-    assert "alerting.channels[0].url" in str(resp.content)
+    assert "alerting.channels[0].url" in resp.content.decode()
     assert _active(organization).version == 1
 
 
@@ -519,7 +519,7 @@ def test_test_alert_channel_refuses_unknown_and_off_channels(
         )
 
     assert missing.status_code == 400
-    assert "no channel named 'gone'" in str(missing.content)
+    assert "no channel named 'gone'" in missing.content.decode()
     assert off.status_code == 400
-    assert "is off" in str(off.content)
+    assert "is off" in off.content.decode()
     client.test_alert_channel.assert_not_called()
