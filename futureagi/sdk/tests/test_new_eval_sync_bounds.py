@@ -1,0 +1,280 @@
+"""Unit tests for synchronous bounds, timeouts, and timing logs on new-eval."""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
+from uuid import uuid4
+
+import pytest
+
+from sdk.tests import test_evaluations as evaluation_fixtures
+from sdk.utils.evaluations import (
+    SYNC_EVAL_TIMEOUT_CODE,
+    StandaloneEvalTimeoutError,
+    _run_batched_standalone_eval,
+)
+
+api_key = evaluation_fixtures.api_key
+eval_template = evaluation_fixtures.eval_template
+sdk_client = evaluation_fixtures.sdk_client
+
+
+@pytest.mark.unit
+def test_batched_standalone_eval_stops_at_deadline_and_preserves_completed_results():
+    eval_tmpl = SimpleNamespace(id=uuid4(), name="groundedness", config={})
+    user = SimpleNamespace(id=uuid4())
+    workspace = SimpleNamespace(id=uuid4())
+
+    first_result = {"name": "groundedness", "output": 0.9, "eval_id": str(uuid4())}
+    # Monotonic clock progression:
+    # deadline = 100.0 + 10.0 = 110.0
+    # item 0 pre-check: 101.0 (< 110.0), item_started_at: 101.0, item 0 log: 112.0
+    # item 1 pre-check: 112.0 (>= 110.0) -> timeout before starting item 1
+    ticks = iter([100.0, 101.0, 101.0, 112.0, 112.0])
+
+    with (
+        patch("sdk.utils.evaluations.time.monotonic", side_effect=lambda: next(ticks)),
+        patch(
+            "sdk.utils.evaluations._run_standalone_eval",
+            return_value=first_result,
+        ) as run_single,
+    ):
+        with pytest.raises(StandaloneEvalTimeoutError) as exc_info:
+            _run_batched_standalone_eval(
+                eval_template=eval_tmpl,
+                inputs={"text": ["first", "second", "third"]},
+                model="gpt-4o-mini",
+                user=user,
+                workspace=workspace,
+                eval_config={},
+                error_localizer_enabled=False,
+                trace_eval=False,
+                custom_eval_name=None,
+                span_id=None,
+                timeout_seconds=10.0,
+            )
+
+    assert run_single.call_count == 1
+    err = exc_info.value
+    assert err.status_code == 504
+    assert err.code == SYNC_EVAL_TIMEOUT_CODE
+    assert err.completed_results == [first_result]
+    assert err.failed_index == 1
+
+
+@pytest.mark.unit
+def test_batched_standalone_eval_converts_item_timeout_error_to_structured_timeout():
+    eval_tmpl = SimpleNamespace(id=uuid4(), name="groundedness", config={})
+    user = SimpleNamespace(id=uuid4())
+    workspace = SimpleNamespace(id=uuid4())
+
+    first_result = {"name": "groundedness", "output": 0.9, "eval_id": str(uuid4())}
+
+    with patch(
+        "sdk.utils.evaluations._run_standalone_eval",
+        side_effect=[first_result, TimeoutError("upstream timed out")],
+    ) as run_single:
+        with pytest.raises(StandaloneEvalTimeoutError) as exc_info:
+            _run_batched_standalone_eval(
+                eval_template=eval_tmpl,
+                inputs={"text": ["first", "second", "third"]},
+                model="gpt-4o-mini",
+                user=user,
+                workspace=workspace,
+                eval_config={},
+                error_localizer_enabled=False,
+                trace_eval=False,
+                custom_eval_name=None,
+                span_id=None,
+                timeout_seconds=30.0,
+            )
+
+    assert run_single.call_count == 2
+    err = exc_info.value
+    assert err.status_code == 504
+    assert err.code == SYNC_EVAL_TIMEOUT_CODE
+    assert err.completed_results == [first_result]
+    assert err.failed_index == 1
+
+
+@pytest.mark.django_db
+def test_new_eval_rejects_sync_batch_exceeding_limit_before_execution(
+    sdk_client, eval_template, settings
+):
+    settings.SDK_NEW_EVAL_MAX_SYNC_BATCH_SIZE = 2
+    eval_template.config = {**eval_template.config, "required_keys": ["input"]}
+    eval_template.save(update_fields=["config"])
+
+    with patch("sdk.views.evaluations._run_batched_standalone_eval") as run_batched:
+        response = sdk_client.post(
+            "/sdk/api/v1/new-eval/",
+            {
+                "eval_name": eval_template.name,
+                "inputs": {"input": ["a", "b", "c"]},
+                "is_async": False,
+            },
+            format="json",
+        )
+
+    assert response.status_code == 400, response.data
+    assert response.data["code"] == "sync_batch_size_exceeded"
+    assert "is_async=true" in response.data["message"]
+    run_batched.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_new_eval_allows_async_batch_exceeding_sync_limit(
+    sdk_client, eval_template, settings
+):
+    settings.SDK_NEW_EVAL_MAX_SYNC_BATCH_SIZE = 2
+    eval_template.config = {**eval_template.config, "required_keys": ["input"]}
+    eval_template.save(update_fields=["config"])
+
+    with patch(
+        "sdk.views.evaluations._handle_async_eval",
+        return_value={"eval_ids": ["1", "2", "3"]},
+    ) as run_async:
+        response = sdk_client.post(
+            "/sdk/api/v1/new-eval/",
+            {
+                "eval_name": eval_template.name,
+                "inputs": {"input": ["a", "b", "c"]},
+                "is_async": True,
+            },
+            format="json",
+        )
+
+    assert response.status_code == 200, response.data
+    run_async.assert_called_once()
+
+
+@pytest.mark.django_db
+def test_new_eval_rejects_mismatched_batched_input_list_lengths(
+    sdk_client, eval_template
+):
+    with patch("sdk.views.evaluations._run_batched_standalone_eval") as run_batched:
+        response = sdk_client.post(
+            "/sdk/api/v1/new-eval/",
+            {
+                "eval_name": eval_template.name,
+                "inputs": {
+                    "input": [["a"], ["b"]],
+                    "output": ["x", "y", "z"],
+                },
+                "is_async": False,
+            },
+            format="json",
+        )
+
+    assert response.status_code == 400, response.data
+    assert response.data["code"] == "invalid_batch_inputs"
+    run_batched.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_new_eval_returns_504_with_partial_results_on_batch_timeout(
+    sdk_client, eval_template
+):
+    completed = [{"name": eval_template.name, "output": 1.0, "eval_id": str(uuid4())}]
+    timeout_err = StandaloneEvalTimeoutError(
+        completed_results=completed,
+        failed_index=1,
+    )
+
+    with patch(
+        "sdk.views.evaluations._run_batched_standalone_eval",
+        side_effect=timeout_err,
+    ):
+        response = sdk_client.post(
+            "/sdk/api/v1/new-eval/",
+            {
+                "eval_name": eval_template.name,
+                "inputs": {"input": ["one", "two"], "output": ["a", "b"]},
+                "is_async": False,
+            },
+            format="json",
+        )
+
+    assert response.status_code == 504, response.data
+    assert response.data["code"] == SYNC_EVAL_TIMEOUT_CODE
+    assert response.data["completed_results"] == completed
+    assert response.data["failed_index"] == 1
+
+
+@pytest.mark.django_db
+def test_new_eval_returns_504_on_single_eval_timeout_error(sdk_client, eval_template):
+    with patch(
+        "sdk.views.evaluations._run_standalone_eval",
+        side_effect=TimeoutError("provider timed out"),
+    ):
+        response = sdk_client.post(
+            "/sdk/api/v1/new-eval/",
+            {
+                "eval_name": eval_template.name,
+                "inputs": {"input": "secret-prompt-text", "output": "secret-output"},
+                "is_async": False,
+            },
+            format="json",
+        )
+
+    assert response.status_code == 504, response.data
+    assert response.data["code"] == SYNC_EVAL_TIMEOUT_CODE
+    assert "secret-prompt-text" not in str(response.data)
+
+
+@pytest.mark.django_db
+def test_new_eval_emits_structured_timing_log_without_payloads(
+    sdk_client, eval_template, settings
+):
+    settings.SDK_NEW_EVAL_SLOW_LOG_MS = 100.0
+    stub_result = {
+        "name": eval_template.name,
+        "reason": "ok",
+        "runtime": 0.2,
+        "output": 1.0,
+        "output_type": "score",
+        "eval_id": str(uuid4()),
+    }
+    ticks = iter([10.0, 10.25])  # 250 ms -> slow_tail=True
+    mock_logger = MagicMock()
+
+    with (
+        patch("sdk.views.evaluations.time.monotonic", side_effect=lambda: next(ticks)),
+        patch("sdk.views.evaluations.logger", mock_logger),
+        patch(
+            "sdk.views.evaluations._run_standalone_eval",
+            return_value=stub_result,
+        ),
+    ):
+        response = sdk_client.post(
+            "/sdk/api/v1/new-eval/",
+            {
+                "eval_name": eval_template.name,
+                "inputs": {
+                    "input": "sensitive-user-input-payload",
+                    "output": "sensitive-user-output-payload",
+                },
+                "is_async": False,
+            },
+            format="json",
+        )
+
+    assert response.status_code == 200, response.data
+    timing_calls = [
+        call
+        for call in mock_logger.warning.call_args_list
+        if call.args and call.args[0] == "sdk_new_eval_timing"
+    ]
+    assert len(timing_calls) == 1
+    kwargs = timing_calls[0].kwargs
+    assert kwargs["eval_template_id"] == str(eval_template.id)
+    assert kwargs["eval_name"] == eval_template.name
+    assert kwargs["is_batched"] is False
+    assert kwargs["is_async"] is False
+    assert kwargs["batch_size"] == 1
+    assert kwargs["duration_ms"] == 250.0
+    assert kwargs["outcome"] == "ok"
+    assert kwargs["slow_tail"] is True
+    assert "sensitive-user-input-payload" not in str(kwargs)
+    assert "sensitive-user-output-payload" not in str(kwargs)
