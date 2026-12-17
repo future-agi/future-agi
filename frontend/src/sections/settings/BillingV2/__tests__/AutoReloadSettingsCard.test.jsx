@@ -112,6 +112,44 @@ describe("AutoReloadSettingsCard", () => {
     );
   });
 
+  it("tells the owner when a declined card turned auto-reload off", async () => {
+    mockGet.mockResolvedValue({
+      data: {
+        result: {
+          ...MOCK_AUTO_RELOAD_OFF.data.result,
+          threshold_usd: 5,
+          amount_usd: 25,
+          last_failure_reason: "card_declined",
+        },
+      },
+    });
+
+    const { default: AutoReloadSettingsCard } = await import(
+      "../AutoReloadSettingsCard"
+    );
+    renderWithQuery(<AutoReloadSettingsCard />);
+
+    expect(
+      await screen.findByText(
+        /Automatic reload was turned off because your card was declined/i,
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("shows no failure notice when auto-reload has not failed", async () => {
+    const { default: AutoReloadSettingsCard } = await import(
+      "../AutoReloadSettingsCard"
+    );
+    renderWithQuery(<AutoReloadSettingsCard />);
+
+    await waitFor(() =>
+      expect(screen.getByText("Automatic Credit Reload")).toBeInTheDocument(),
+    );
+    expect(
+      screen.queryByText(/Automatic reload was turned off/i),
+    ).not.toBeInTheDocument();
+  });
+
   it("disables save and warns when no saved payment method exists", async () => {
     mockGet.mockResolvedValue({
       data: {
