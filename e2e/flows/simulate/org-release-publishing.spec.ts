@@ -45,11 +45,11 @@ interface InstallPayload {
 }
 
 test(
-  "SIM-E2E-103: an admin publishes immutable organization environment versions and a teammate installs and runs versions N and N+1 side by side",
+  "SIM-E2E-107: an admin publishes immutable organization environment versions and a teammate installs and runs versions N and N+1 side by side",
   {
     tag: ["@flow"],
     annotation: flowAnnotation({
-      id: "SIM-E2E-103",
+      id: "SIM-E2E-107",
       area: "simulate",
       userGoal:
         "A workspace admin publishes numbered versions of a private organization environment release, and a teammate installs both v1 and v2 side by side and switches between them in the Catalogue entry drawer",

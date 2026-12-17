@@ -1,9 +1,12 @@
 # athina/evals/__init__.py
-from ...core_evals.fi_evals.base_evaluator import BaseEvaluator
-from ...core_evals.fi_evals.function.function_evaluator import FunctionEvaluator
-from ...core_evals.fi_evals.function.wrapper import (
+from agentic_eval.core_evals.fi_evals.base_evaluator import BaseEvaluator
+from agentic_eval.core_evals.fi_evals.function.function_evaluator import (
+    FunctionEvaluator,
+)
+from agentic_eval.core_evals.fi_evals.function.wrapper import (
     Accuracy,
     ApiCall,
+    BalancedAccuracy,
     BleuScore,
     CharacterErrorRate,
     ChrfScore,
@@ -20,11 +23,14 @@ from ...core_evals.fi_evals.function.wrapper import (
     ContainsNone,
     ContainsValidLink,
     CustomCodeEval,
+    DistinctN,
     EmbeddingSimilarity,
     EndsWith,
     Equals,
     F1Score,
+    FBetaScore,
     FidScore,
+    FleissKappa,
     FuzzyMatch,
     GleuScore,
     HammingSimilarity,
@@ -33,6 +39,7 @@ from ...core_evals.fi_evals.function.wrapper import (
     IsEmail,
     IsHtml,
     IsJson,
+    IsRefusal,
     IsSql,
     IsUrl,
     IsXml,
@@ -41,64 +48,60 @@ from ...core_evals.fi_evals.function.wrapper import (
     JsonDiff,
     JsonSchema,
     JsonValidation,
+    LatencyCheck,
     LengthBetween,
     LengthGreaterThan,
     LengthLessThan,
     LevenshteinSimilarity,
+    LogLoss,
+    MatchErrorRate,
     MatthewsCorrelation,
+    MeanAveragePrecision,
     MeteorScore,
     Mrr,
     NdcgAtK,
     NoInvalidLinks,
+    NonLlmContextPrecision,
+    NonLlmContextRecall,
     NumericSimilarity,
-    SymbolicMath,
     OneLine,
+    PearsonCorrelation,
     PrecisionAtK,
     PrecisionScore,
+    PromptInjectionDetection,
     Psnr,
+    R2Score,
     ReadabilityScore,
     RecallAtK,
     RecallScore,
     Regex,
     RegexPiiDetection,
-    SecretKeyDetection,
-    PromptInjectionDetection,
+    RepetitionRate,
+    Rmse,
     RougeScore,
+    SecretKeyDetection,
     SemanticListContains,
     SentenceCount,
+    SpearmanCorrelation,
+    SquadScore,
     Ssim,
     StartsWith,
     StepCount,
+    SymbolicMath,
     SyntaxValidation,
     ToolCallAccuracy,
     TrajectoryMatch,
     TranslationEditRate,
+    TypeTokenRatio,
     WordCountInRange,
     WordErrorRate,
-    PearsonCorrelation,
-    SpearmanCorrelation,
-    R2Score,
-    Rmse,
-    BalancedAccuracy,
-    FBetaScore,
-    LogLoss,
-    MeanAveragePrecision,
-    SquadScore,
-    MatchErrorRate,
     WordInfoLost,
     WordInfoPreserved,
-    NonLlmContextPrecision,
-    NonLlmContextRecall,
-    DistinctN,
-    TypeTokenRatio,
-    RepetitionRate,
-    IsRefusal,
-    LatencyCheck,
-    FleissKappa,
 )
-
-from ...core_evals.fi_evals.grounded.grounded_evaluator import GroundedEvaluator
-from ...core_evals.fi_evals.grounded.wrapper import AnswerSimilarity
+from agentic_eval.core_evals.fi_evals.grounded.grounded_evaluator import (
+    GroundedEvaluator,
+)
+from agentic_eval.core_evals.fi_evals.grounded.wrapper import AnswerSimilarity
 from tfc.ee_stub import _ee_stub
 
 try:
@@ -111,7 +114,7 @@ try:
 except ImportError:
     RankingEvaluator = _ee_stub("RankingEvaluator")
 
-from ...core_evals.fi_evals.llm.custom_prompt_evaluator.evaluator import (
+from agentic_eval.core_evals.fi_evals.llm.custom_prompt_evaluator.evaluator import (
     CustomPromptEvaluator,
 )
 

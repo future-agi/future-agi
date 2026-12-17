@@ -48,8 +48,9 @@ import {
   useResumeRun,
 } from "src/api/simulate-environments/rerunScenarios";
 import {
-  formatRunCredits,
+  formatCreditLimit,
   formatRunCreditsWithUnit,
+  parseCredits,
 } from "src/api/simulate-environments/runCost";
 
 import SectionCard from "../../../components/SectionCard";
@@ -479,8 +480,8 @@ export default function RunDetail({
     runCost && runCost.reason !== "billing_off" && !fixRun,
   );
   const runLimitText =
-    runCost?.max_credits != null && Number(runCost.max_credits) > 0
-      ? ` · limit ${formatRunCredits(Number(runCost.max_credits))}`
+    (parseCredits(runCost?.max_credits) ?? 0) > 0
+      ? ` · limit ${formatCreditLimit(runCost.max_credits)}`
       : "";
   const harnessJobId = location.state?.harnessJobId ?? null;
   const resumeState = identity?.resume;
@@ -494,7 +495,7 @@ export default function RunDetail({
       split: identity?.split ?? undefined,
     },
     seed: identity?.seed ?? undefined,
-    maxCredits: runCost?.max_credits ?? undefined,
+    maxCredits: parseCredits(runCost?.max_credits) ?? undefined,
   };
 
   // A check run opened from a fix carries the fix page as its way back; it is

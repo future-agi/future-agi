@@ -6,11 +6,12 @@ provider is pinned on the call, and the key must be a usable credential of
 that provider. A model name for another provider is refused, and so is a key
 whose provider is not known. A saved dict credential is held to the same
 rules by the last payload check. A call without a saved key keeps its model name
-as given. Validation pins the saved provider. Transcription refuses saved
-Vertex AI credentials. A saved Azure AD token is used only when it is a
-literal token.
+as given. Validation pins the saved provider. Transcription passes a saved
+Vertex AI service account and refuses other saved Vertex AI credentials. A
+saved Azure AD token is used only when it is a literal token.
 """
 
+import json
 import re
 import sys
 import types
@@ -28,14 +29,15 @@ from model_hub.utils.custom_model_credentials import (
     AZURE_CREDENTIALS_REQUIRED,
     BEDROCK_API_KEY_REQUIRED,
     MODEL_PROVIDER_MISMATCH,
+    MODEL_VALIDATION_FAILED,
     PROVIDER_UNKNOWN,
-    VERTEX_AUDIO_NOT_SUPPORTED,
     VERTEX_CREDENTIALS_REQUIRED,
     CustomModelCredentialError,
     check_litellm_payload_credentials,
     literal_azure_ad_token,
     model_name_provider,
     normalize_saved_key_config,
+    service_account_info,
 )
 
 PROMPT = [{"role": "user", "content": "Score this."}]
@@ -295,6 +297,26 @@ def test_validation_refuses_a_saved_key_under_another_providers_model(monkeypatc
     provider_call.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    "raised",
+    ["plain failure", "litellm.BadRequestError: x\nTraceback y"],
+    ids=["plain", "litellm-prefixed"],
+)
+def test_validation_failure_returns_the_fixed_message_not_the_provider_text(
+    monkeypatch, raised
+):
+    from model_hub.utils.utils import validate_model_working
+
+    provider_call = Mock(side_effect=Exception(raised))
+    monkeypatch.setattr(litellm, "completion", provider_call)
+
+    result = validate_model_working("gpt-4o", {"key": "synthetic-key"}, "openai")
+
+    assert isinstance(result, Exception)
+    assert str(result) == MODEL_VALIDATION_FAILED
+    provider_call.assert_called_once()
+
+
 # ---------------------------------------------------------------------------
 # Transcription
 # ---------------------------------------------------------------------------
@@ -319,7 +341,9 @@ def _stt_handler(monkeypatch, model, provider, api_key):
     # execute_sync builds the adapter; the transcription step only reads audio.
     handler._adapter = SimpleNamespace(_get_input_audio_from_messages=lambda: "x")
     monkeypatch.setattr(
-        AudioProcessor, "normalize_audio_for_stt", lambda _audio: (b"audio", "mp3")
+        AudioProcessor,
+        "normalize_audio_for_stt",
+        lambda _audio, **_kwargs: (b"audio", "mp3"),
     )
     monkeypatch.setattr(
         AudioProcessor,
@@ -331,20 +355,34 @@ def _stt_handler(monkeypatch, model, provider, api_key):
     return handler, transcription
 
 
-@pytest.mark.parametrize(
-    "api_key", [SERVICE_ACCOUNT, "synthetic-key"], ids=["service-account", "string"]
-)
-def test_transcription_refuses_saved_vertex_credentials(monkeypatch, api_key):
+def test_transcription_refuses_saved_vertex_string_key(monkeypatch):
     handler, transcription = _stt_handler(
-        monkeypatch, "vertex_ai/chirp", "vertex_ai", api_key
+        monkeypatch, "vertex_ai/chirp", "vertex_ai", "synthetic-key"
     )
 
     with pytest.raises(
-        CustomModelCredentialError, match=_matches(VERTEX_AUDIO_NOT_SUPPORTED)
+        CustomModelCredentialError, match=_matches(VERTEX_CREDENTIALS_REQUIRED)
     ):
-        handler._execute_transcription(api_key)
+        handler._execute_transcription("synthetic-key")
 
     transcription.assert_not_called()
+
+
+def test_transcription_sends_saved_vertex_service_account(monkeypatch):
+    handler, transcription = _stt_handler(
+        monkeypatch, "vertex_ai/chirp", "vertex_ai", dict(SERVICE_ACCOUNT)
+    )
+
+    with pytest.raises(RuntimeError, match="provider called"):
+        handler._execute_transcription(dict(SERVICE_ACCOUNT))
+
+    kwargs = transcription.call_args.kwargs
+    assert kwargs["custom_llm_provider"] == "vertex_ai"
+    assert json.loads(kwargs["vertex_credentials"]) == service_account_info(
+        SERVICE_ACCOUNT
+    )
+    assert kwargs["vertex_project"] == SERVICE_ACCOUNT["project_id"]
+    assert "api_key" not in kwargs
 
 
 def test_transcription_sends_the_saved_string_key(monkeypatch):

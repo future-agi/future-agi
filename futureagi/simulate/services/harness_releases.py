@@ -52,6 +52,7 @@ from simulate.models import (
     HostedHarnessJob,
     HostedHarnessScenario,
 )
+from simulate.services.harness_storage import put_private
 from simulate.services.harness_versioning.world_sqlite import (
     UnquotableNameError,
     open_world,
@@ -64,11 +65,12 @@ from simulate.services.hosted_harness import (
     canonical_digest,
     canonical_json_bytes,
     create_hosted_job,
+    next_run_cycle,
 )
 from simulate.services.hosted_harness_validation import validate_jsonb_strings
 from tfc.settings.settings import UPLOAD_BUCKET_NAME
 from tfc.utils.evaluation_denials import EvaluationDenied
-from tfc.utils.storage_client import ensure_bucket, get_storage_client
+from tfc.utils.storage_client import get_storage_client
 
 if TYPE_CHECKING:
     from simulate.services.harness_capacity import WidthLimit
@@ -236,15 +238,7 @@ def _archive(directory: Path) -> bytes:
 
 
 def _upload(object_key: str, body: bytes) -> None:
-    client = get_storage_client()
-    ensure_bucket(client, UPLOAD_BUCKET_NAME)
-    client.put_object(
-        bucket_name=UPLOAD_BUCKET_NAME,
-        object_name=object_key,
-        data=io.BytesIO(body),
-        length=len(body),
-        content_type="application/gzip",
-    )
+    put_private(object_key, body, "application/gzip")
 
 
 def upload_release_archive(object_key: str, body: bytes) -> None:
@@ -1154,7 +1148,7 @@ def create_composition(
             str(entry["key"]) for entry in suite.manifest.get("scenarios") or []
         },
     )
-    HarnessAgentBinding.no_workspace_objects.get_or_create(
+    binding_row, created = HarnessAgentBinding._base_manager.get_or_create(
         organization=organization,
         digest=binding["digest"],
         defaults={
@@ -1164,6 +1158,10 @@ def create_composition(
             "document": binding,
         },
     )
+    if not created and binding_row.deleted:
+        binding_row.deleted = False
+        binding_row.deleted_at = None
+        binding_row.save(update_fields=["deleted", "deleted_at", "updated_at"])
     payload["metadata"]["release_composition"] = {
         "environment": [
             {
@@ -1253,9 +1251,10 @@ def create_composition(
             ]
         )
         # The scenarios the chat and the Scenarios tab address by number (contract §7.8).
-        index_suite_release_scenarios(job, suite, prune=bool(onto))
+        sealed = release_scenario_documents(suite)
+        index_suite_release_scenarios(job, suite, prune=bool(onto), documents=sealed)
         # Its releases as versions, so it can be locked; never its default pointers.
-        land_release_pair(job)
+        land_release_pair(job, documents=sealed)
         now = timezone.now()
         job.run_test = run_test
         job.state = HostedHarnessJob.State.COMPLETED
@@ -2936,19 +2935,27 @@ def _contract_tools(environment: HarnessEnvironmentRelease) -> list[dict[str, st
     ]
 
 
+def release_scenario_documents(suite: HarnessSuiteRelease) -> list[dict[str, Any]]:
+    """A sealed suite release's scenarios as the scenario index reads them, from its
+    stored archive."""
+    files = archive_files(_download(suite.object_key))
+    return scenario_documents(suite.manifest, files.__getitem__)
+
+
 def index_suite_release_scenarios(
     job: HostedHarnessJob,
     suite: HarnessSuiteRelease,
     *,
     prune: bool = False,
+    documents: list[dict[str, Any]] | None = None,
 ) -> int:
-    """Index a sealed suite release's scenarios onto `job` so the Scenarios tab lists them."""
+    """Index a sealed suite release's scenarios onto `job` so the Scenarios tab lists them;
+    `documents` are those scenarios when the caller has read them already."""
     from simulate.services.harness_scenarios import index_scenarios
 
-    files = archive_files(_download(suite.object_key))
     return index_scenarios(
         job,
-        scenario_documents(suite.manifest, files.__getitem__),
+        release_scenario_documents(suite) if documents is None else documents,
         strict_keys=True,
         prune=prune,
     )
@@ -3155,6 +3162,9 @@ def _run_measurable(job: HostedHarnessJob, composition_id: str) -> HostedHarness
         }
     except HostedHarnessError as exc:
         outcome["run_failure"] = {"code": exc.code, "message": exc.message}
+        if run is not None:
+            # The run records why it never started, as the adaptation does.
+            fail_unscheduled_run(run, exc.message, code=exc.code)
     except EvaluationDenied as exc:
         outcome["run_failure"] = {"code": exc.code, "message": str(exc)}
     except Exception:
@@ -3425,6 +3435,11 @@ def design_waiting(output: Path | None) -> bool:
     )
 
 
+def _parked_checkpoint_key(job: Any, digest: str) -> str:
+    owner = job.organization_id
+    return f"harness-customizations/{owner}/{job.id}/{digest}.tar.gz"
+
+
 def park_customization(job: HostedHarnessJob, checkpoint: bytes) -> HostedHarnessJob:
     """Keep a copy whose design paused on an unanswered question: its workspace is stored and the
     job waits, not ended, until Continue starts it again from there. A copy cancelled meanwhile
@@ -3444,9 +3459,9 @@ def park_customization(job: HostedHarnessJob, checkpoint: bytes) -> HostedHarnes
         if _settled_before_parking(locked):
             return locked
     digest = hashlib.sha256(checkpoint).hexdigest()
-    owner = job.organization_id
-    object_key = f"harness-customizations/{owner}/{job.id}/{digest}.tar.gz"
+    object_key = _parked_checkpoint_key(job, digest)
     _upload(object_key, checkpoint)
+    replaced_key: str | None = None
     with transaction.atomic():
         locked = HostedHarnessJob._base_manager.select_for_update().get(id=job.id)
         if _settled_before_parking(locked):
@@ -3455,6 +3470,9 @@ def park_customization(job: HostedHarnessJob, checkpoint: bytes) -> HostedHarnes
             if (parked_checkpoint(locked) or {}).get("object_key") != object_key:
                 _remove(object_key)
             return locked
+        previous_key = (parked_checkpoint(locked) or {}).get("object_key")
+        if previous_key and previous_key != object_key:
+            replaced_key = str(previous_key)
         now = timezone.now()
         payload = dict(locked.payload)
         payload["metadata"] = {
@@ -3486,6 +3504,8 @@ def park_customization(job: HostedHarnessJob, checkpoint: bytes) -> HostedHarnes
         HostedHarnessConversation.no_workspace_objects.filter(job=locked).update(
             blocking_input=None, updated_at=now
         )
+    if replaced_key:
+        _remove(replaced_key)
     return locked
 
 
@@ -3542,6 +3562,7 @@ def recoverable_customization(job: HostedHarnessJob, conversation: Any = None) -
 
 def continue_customization(job: HostedHarnessJob) -> tuple[HostedHarnessJob, bool]:
     """Resume a paused or checkpointed timed-out copy; an already queued copy is idempotent."""
+    stale_parked_key: str | None = None
     with transaction.atomic():
         locked = HostedHarnessJob._base_manager.select_for_update().get(id=job.id)
         if customization_of(locked) is None:
@@ -3569,14 +3590,16 @@ def continue_customization(job: HostedHarnessJob) -> tuple[HostedHarnessJob, boo
             conversation = HostedHarnessConversation.no_workspace_objects.get(
                 job=locked
             )
-            metadata["customization_resume_object_key"] = (
-                conversation.latest_workspace_object_key
-            )
+            previous_key = (parked_checkpoint(locked) or {}).get("object_key")
+            resume_key = conversation.latest_workspace_object_key
+            metadata["customization_resume_object_key"] = resume_key
             # A previous pause must not replace the newer validated-world checkpoint.
             metadata.pop("customization_parked", None)
+            if previous_key and previous_key != resume_key:
+                stale_parked_key = str(previous_key)
         metadata["design"] = {**metadata["design"], "resume_from": str(locked.id)}
         # The resumed design gets the infrastructure retry budget of a new copy.
-        metadata["attempt_cycle_start"] = locked.current_attempt_number + 1
+        metadata.update(next_run_cycle(locked))
         payload["metadata"] = metadata
         locked.payload = payload
         locked.state = HostedHarnessJob.State.QUEUED
@@ -3593,6 +3616,8 @@ def continue_customization(job: HostedHarnessJob) -> tuple[HostedHarnessJob, boo
                 "updated_at",
             ]
         )
+    if stale_parked_key:
+        _remove(stale_parked_key)
     return locked, True
 
 
@@ -3713,12 +3738,15 @@ def _settle_customization(
                 result, failure = _customized(job, Path(output), attempt_id)
             except HostedHarnessError as exc:
                 failure = _customization_failure(exc.code, exc.message)
+    stale_parked_key = (parked_checkpoint(job) or {}).get("object_key")
     now = timezone.now()
     payload = dict(job.payload)
-    payload["metadata"] = {
+    metadata = {
         **(payload.get("metadata") or {}),
         "customization_result": result or None,
     }
+    metadata.pop("customization_parked", None)
+    payload["metadata"] = metadata
     job.payload = payload
     job.state = (
         HostedHarnessJob.State.CANCELED
@@ -3745,3 +3773,5 @@ def _settle_customization(
     HostedHarnessConversation.no_workspace_objects.filter(job=job).update(
         blocking_input=None, updated_at=now
     )
+    if stale_parked_key:
+        _remove(str(stale_parked_key))

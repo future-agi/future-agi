@@ -313,25 +313,20 @@ def _missing_fields(required: set[str], available: list[str]) -> list[str]:
     )
 
 
-def _http_chat_config(agent_version) -> dict[str, Any] | None:
+def is_chat_endpoint_agent(agent_version) -> bool:
+    """A self-hosted HTTP chat endpoint (an "others" text agent with an http(s) URL). It has no
+    tools of its own, so the world's tools stay unpaired and the agent is reached by its URL."""
     definition = getattr(agent_version, "agent_definition", None)
     if definition is None:
-        return None
-    provider = str(getattr(definition, "provider", "") or "").strip().lower()
+        return False
+    connector = str(getattr(definition, "provider", "") or "").strip().lower()
     agent_type = str(getattr(definition, "agent_type", "") or "").strip().lower()
-    if provider != "others" or agent_type != "text":
-        return None
     endpoint_url = str(getattr(definition, "websocket_url", "") or "").strip()
-    if not endpoint_url.startswith(("http://", "https://")):
-        return None
-    config: dict[str, Any] = {"url": endpoint_url}
-    model_name = str(getattr(definition, "model", "") or "").strip()
-    if model_name:
-        config["model"] = model_name
-    prompt_text = str(getattr(definition, "description", "") or "").strip()
-    if prompt_text:
-        config["target_system_prompt"] = prompt_text
-    return config
+    return (
+        connector == "others"
+        and agent_type == "text"
+        and endpoint_url.startswith(("http://", "https://"))
+    )
 
 
 def agent_of(agent_version, *, allow_empty_tools: bool = False) -> dict[str, Any]:
@@ -345,11 +340,20 @@ def agent_of(agent_version, *, allow_empty_tools: bool = False) -> dict[str, Any
         return harness_code_agents.agent_of(
             agent_version, allow_empty_tools=allow_empty_tools
         )
-    if (chat_config := _http_chat_config(agent_version)) is not None:
+    if is_chat_endpoint_agent(agent_version):
+        definition = agent_version.agent_definition
+        endpoint_url = str(getattr(definition, "websocket_url", "") or "").strip()
+        instructions = str(getattr(definition, "description", "") or "").strip()
+        model_name = str(getattr(definition, "model", "") or "").strip()
+        chat_config: dict[str, Any] = {"url": endpoint_url}
+        if model_name:
+            chat_config["model"] = model_name
+        if instructions:
+            chat_config["target_system_prompt"] = instructions
         return {
             "tools": [],
             "platform_actions": [],
-            "instructions": str(chat_config.get("target_system_prompt") or ""),
+            "instructions": instructions,
             "digest": http_chat_digest(chat_config),
         }
     definition = agent_version.agent_definition
@@ -736,7 +740,7 @@ def _release_fit(
 ) -> dict[str, Any]:
     progress.start("agent")
     world_tools = _world_tools(suite)
-    is_http_chat = _http_chat_config(agent_version) is not None
+    is_http_chat = is_chat_endpoint_agent(agent_version)
     allow_empty_tools = is_public_benchmark_suite(suite) or is_http_chat
     agent = agent_of(agent_version, allow_empty_tools=allow_empty_tools)
     agent_tools, platform_actions = agent["tools"], agent["platform_actions"]

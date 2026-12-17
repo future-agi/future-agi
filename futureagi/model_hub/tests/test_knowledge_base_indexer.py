@@ -170,22 +170,30 @@ class TestProcessFileDispatch:
 
         process_content.assert_not_called()
 
-    @pytest.mark.parametrize("filename", ["doc.csv", "doc.PDF", "doc"])
+    @pytest.mark.parametrize("filename", ["doc.csv", "doc.xlsx", "doc"])
     def test_unsupported_extension_fails_rather_than_silently_passing(
         self, mocker, indexer, filename
     ):
-        """An unroutable extension fails loudly rather than indexing nothing.
-
-        No ``else`` branch assigns ``text``, so the guard raises
-        UnboundLocalError. The dispatch is case-sensitive, so ``.PDF`` takes the
-        same path as ``.csv``.
-        """
+        """An unroutable extension fails loudly with ValueError rather than indexing nothing."""
         process_content = mocker.patch.object(indexer, "process_content")
 
-        with pytest.raises((UnboundLocalError, ValueError)):
+        with pytest.raises(ValueError, match="Unsupported file format"):
             indexer.process_file(f"/tmp/{filename}", "file-1", "kb-1", "org-1")
 
         process_content.assert_not_called()
+
+    def test_uppercase_pdf_extension_dispatches_to_process_pdf(self, mocker, indexer):
+        process_pdf = mocker.patch.object(
+            indexer, "process_pdf", return_value="extracted pdf"
+        )
+        process_content = mocker.patch.object(indexer, "process_content")
+
+        indexer.process_file("/tmp/doc.PDF", "file-1", "kb-1", "org-1")
+
+        process_pdf.assert_called_once_with("/tmp/doc.PDF")
+        process_content.assert_called_once_with(
+            "extracted pdf", "file-1", "kb-1", "org-1"
+        )
 
 
 class TestProcessContent:

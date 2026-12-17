@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "pantheon"
-version: "1.0.0"
+version: "1.0.1"
 name: "Pantheon"
 description: "WebOps CMS hosting platform powering WordPress and Drupal sites, Multidev branches, and CDN."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.pantheon.io/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.pantheon.io/"

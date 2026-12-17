@@ -141,13 +141,20 @@ import { Client } from "@future-agi/sdk";
 
 const client = new Client();`;
 
+// The workspace maximum (Settings → Usage Summary) caps a run started from
+// any client: the server applies it when the request names no cap. The
+// published CLI and SDKs have no per-run cap or cost estimate yet, so nothing
+// here passes one (OME-2209).
+const workspaceCapNote = (maxCredits?: number | null) =>
+  maxCredits != null
+    ? `The workspace maximum of ${maxCredits} credits per run applies.`
+    : "A workspace maximum, if one is set in Settings → Usage Summary, applies.";
+
 export function cliSteps({
   envId,
   trials,
   maxCredits,
 }: RunFromCodeInput): RunFromCodeStep[] {
-  const maxCreditsFlag =
-    maxCredits != null ? ` --max-credits ${maxCredits}` : "";
   return [
     {
       title: "Install and sign in",
@@ -155,26 +162,19 @@ export function cliSteps({
       cmd: CLI_INSTALL_AND_SIGN_IN,
     },
     {
-      title: "Preview and estimate cost",
-      body: "Prints what would run and the list-rate credit estimate from earlier runs of this environment. Nothing runs.",
+      title: "Preview",
+      body: "Prints what would run. Nothing runs, and it is not a cost estimate.",
       cmd: `fagi sim run --env ${envId} --suite <suite-version-id> --trials ${trials} --dry-run`,
       hint: `Find a suite version ID with: fagi sim suites list --env ${envId}`,
     },
     {
       title: "Run this environment",
-      body:
-        maxCredits != null
-          ? "Runs every scenario in that suite version against the default agent and environment versions and stops admitting new calls at the credit limit."
-          : "Runs every scenario in that suite version against the default agent and environment versions and prints the run's ID. Pass --max-credits N to cap a run at list rates.",
-      cmd: `fagi sim run --env ${envId} --suite <suite-version-id> --trials ${trials}${maxCreditsFlag} --wait`,
-      hint:
-        maxCredits != null
-          ? "--max-credits cannot exceed the workspace maximum set in Settings → Usage Summary."
-          : "Omit --max-credits to inherit the workspace maximum if one is configured.",
+      body: `Runs every scenario in that suite version against the default agent and environment versions and prints the run's ID. ${workspaceCapNote(maxCredits)}`,
+      cmd: `fagi sim run --env ${envId} --suite <suite-version-id> --trials ${trials} --wait`,
     },
     {
       title: "Read the results",
-      body: "Pass rate, provisional or final credits used at list rates, and any calls not started at the limit.",
+      body: "Pass rate, provisional or final credits used at standard rates, and any calls not started at the limit.",
       cmd: "fagi sim runs results <run-id>",
     },
   ];
@@ -187,7 +187,6 @@ export function pythonBlocks({
   sdkUrls,
   maxCredits,
 }: RunFromCodeInput): RunFromCodeBlock[] {
-  const maxCreditsArg = maxCredits != null ? `, max_credits=${maxCredits}` : "";
   const run = `${pySetup(sdkUrls)}
 
 env_id = "${envId}"
@@ -195,7 +194,8 @@ env_id = "${envId}"
 plan = client.simulation.environments.run_plan(env_id)
 print(plan.runnable, plan.warnings)  # whether it can start; nothing runs
 
-started = client.simulation.environments.run(env_id, trials=${trials}${maxCreditsArg})
+# ${workspaceCapNote(maxCredits)}
+started = client.simulation.environments.run(env_id, trials=${trials})
 run_id = started.test_execution_id  # the run's ID, as on its page here
 
 run = client.simulation.wait_for_run(started.job_id, test_execution_id=run_id)
@@ -233,8 +233,6 @@ export function nodeBlocks({
   sdkUrls,
   maxCredits,
 }: RunFromCodeInput): RunFromCodeBlock[] {
-  const maxCreditsLine =
-    maxCredits != null ? `\n  max_credits: ${maxCredits},` : "";
   const run = `${jsSetup(sdkUrls)}
 
 const envId = "${envId}";
@@ -243,8 +241,9 @@ const envId = "${envId}";
 const plan = await client.simulation.environments.runPlan(envId);
 console.log(plan.runnable, plan.warnings);
 
+// ${workspaceCapNote(maxCredits)}
 const started = await client.simulation.environments.run(envId, {
-  trials: ${trials},${maxCreditsLine}
+  trials: ${trials},
 });
 const runId = started.test_execution_id; // the run's ID, as on its page here
 

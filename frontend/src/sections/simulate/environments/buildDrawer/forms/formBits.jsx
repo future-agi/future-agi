@@ -624,6 +624,14 @@ function checksOf(result, probeOutcomes) {
   const checkRows = serverChecks
     .filter((check) => {
       if (
+        hasRequirementDetail &&
+        CREDENTIAL_REQUIREMENT_CHECK_IDS.has(check?.id) &&
+        check?.status !== "block" &&
+        !(Array.isArray(check?.evidence) && check.evidence.length > 0)
+      ) {
+        return false;
+      }
+      if (
         check?.status === "block" ||
         check?.reason_code ||
         (Array.isArray(check?.evidence) && check.evidence.length > 0)
@@ -638,12 +646,6 @@ function checksOf(result, probeOutcomes) {
       ) {
         return false;
       }
-      if (
-        hasRequirementDetail &&
-        CREDENTIAL_REQUIREMENT_CHECK_IDS.has(check?.id)
-      ) {
-        return false;
-      }
       if (hasProbeDetail && CREDENTIAL_PROBE_CHECK_IDS.has(check?.id)) {
         return false;
       }
@@ -651,8 +653,15 @@ function checksOf(result, probeOutcomes) {
     })
     .map((check, index) => ({
       ...normalizePreflightCheck(check, index),
-      serverCheck: Boolean(credentials) && check?.status === "failed",
-      fields: check?.status === "failed" ? fieldsOfCheck(check) : [],
+      serverCheck:
+        Boolean(credentials) &&
+        (check?.status === "failed" || check?.status === "block"),
+      fields:
+        check?.status === "failed" ||
+        check?.status === "block" ||
+        check?.status === "warn"
+          ? fieldsOfCheck(check)
+          : [],
     }));
 
   if (!credentials && !checkRows.length) {

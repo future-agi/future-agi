@@ -26,7 +26,11 @@ from .alk_idempotency import ALKSimulateIdempotency
 from .ask import SimulateAsk
 from .call_log_entry import CallLogEntry
 from .chat_message import ChatMessageModel
-from .chat_simulator import ChatSimulatorAssistant, ChatSimulatorSession
+from .chat_simulator import (
+    ChatSimulatorAssistant,
+    ChatSimulatorSession,
+    SDKPromptChatSend,
+)
 from .code_archive import CodeArchive
 from .component_evaluation import ComponentEvaluation
 from .eval_config import SimulateEvalConfig, SimulateEvalConfigRemovedKeys
@@ -211,6 +215,7 @@ __all__ = [
     "ChatMessageModel",
     "ChatSimulatorAssistant",
     "ChatSimulatorSession",
+    "SDKPromptChatSend",
     "TrialItemResult",
     "HostedHarnessArtifact",
     "HostedHarnessAttempt",

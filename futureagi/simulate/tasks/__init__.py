@@ -16,4 +16,5 @@ from .rl_evaluations import *  # noqa: F403
 from .rl_sessions import *  # noqa: F403
 from .sandbox_admission import *  # noqa: F403
 from .scenario_tasks import *  # noqa: F403
+from .stranded_runs_sweep import *  # noqa: F403
 from .suite_schedules import *  # noqa: F403
