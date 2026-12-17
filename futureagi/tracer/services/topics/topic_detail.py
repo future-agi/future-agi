@@ -1563,17 +1563,37 @@ def _signals(ctx) -> dict:
 
 
 def _silent_failure(ctx, signals: dict) -> bool:
-    """30 or more units, none erroring, yet users show it: a signal at least
-    5 points above the project (SPEC.md:92)."""
-    if ctx.n_now < MIN_N or not signals:
+    """The Topics list's own rule (``analytics.silent_signal``), so the page
+    and the row it came from agree: 30 or more units, errors logged on at
+    most 2% of them, yet some signal at least twice the project's rate and
+    10 points above it. The topic's counts come from its row's read; the
+    project's rates are the page's own averages."""
+    analytics = _optional("analytics")
+    group = ((ctx.row_context or {}).get("now") or {}).get(ctx.tid)
+    if analytics is None or not group or not signals:
         return False
-    erroring = ctx.summary_now["erroring"] > 0
-    if erroring:
-        return False
-    return any(
-        (item["rate"] or 0) >= (item["project_rate"] or 0) + SIGNAL_LIFT - 1e-9
-        for item in signals.values()
-    )
+    base = {
+        key: float(item.get("project_rate") or 0.0) for key, item in signals.items()
+    }
+    return bool(analytics.silent_signal(group, base))
+
+
+# Chips a one-topic read can't decide: "Costs the most" compares the topic
+# with every other topic of the lens, which the page does not read.
+LIST_ONLY_CHIPS = frozenset({"costs_most"})
+
+
+def _page_chips(row: dict) -> list:
+    """The row's chips as the page shows them: the silent failure the page
+    found, and none that only the whole list can decide."""
+    chips = [
+        chip
+        for chip in row.get("chips") or []
+        if chip not in LIST_ONLY_CHIPS and chip != "silent_failure"
+    ]
+    if row.get("silent_failure"):
+        chips.insert(0, "silent_failure")
+    return chips
 
 
 def _errors(ctx) -> int | None:
@@ -2163,6 +2183,7 @@ def _detail_body(ctx) -> dict:
     row["silent_failure"] = _safe(
         "silent_failure", False, _silent_failure, ctx, signals
     )
+    row["chips"] = _page_chips(row)
     goal = _safe("goal", {}, _goal, ctx)
     result.update(
         goal=goal.get("goal"),

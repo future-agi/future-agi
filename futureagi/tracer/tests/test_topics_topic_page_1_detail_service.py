@@ -704,6 +704,32 @@ def test_a_silent_failure_needs_no_errors_and_users_showing_it(observe_project, 
     assert loud["topic"]["silent_failure"] is False
 
 
+def test_the_page_marks_a_silent_failure_as_the_topics_list_does(
+    observe_project, config
+):
+    """Promo code: users re-ask and the readings saw the agent fall short,
+    but no error was logged. The list calls it a silent failure, so the page
+    does too (it once counted any shortfall as an error), and it never says
+    "Costs the most" from a read of this one topic."""
+    promo = make_topic(observe_project, "Promo code not working")
+    add_facts(
+        observe_project,
+        promo,
+        40,
+        signals={"reasked": 1},
+        failure_present=True,
+        metrics={"error_count": 0, "cost_usd": 0.05},
+    )
+    add_facts(observe_project, None, 160, signals={"reasked": 0})
+
+    result = read(observe_project, promo)
+
+    assert result["topic"]["silent_failure"] is True
+    assert result["topic"]["chips"][0] == "silent_failure"
+    assert "costs_most" not in result["topic"]["chips"]
+    assert result["story"] == "silent"
+
+
 # ─── Incidence ───────────────────────────────────────────────────────────────
 PROMPT = {
     "key": "prompt_version",
