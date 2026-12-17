@@ -221,6 +221,14 @@ func TestSharedRedisWorkerLogAndStoredErrorOmitRequestOrgSecret(t *testing.T) {
 	if !strings.Contains(got.Error.Message, "upstream rejected org key") {
 		t.Errorf("shared async job error lost diagnosis: %q", got.Error.Message)
 	}
+	// The worker logs the outcome after it stores the job, so the stored
+	// failure can be read before the line is written; wait for the job's
+	// goroutine to finish before reading the log.
+	drainCtx, cancelDrain := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancelDrain()
+	if err := w.Drain(drainCtx); err != nil {
+		t.Fatalf("drain worker: %v", err)
+	}
 	out := buf.String()
 	if !strings.Contains(out, "async job failed") {
 		t.Fatalf("failure line missing from log output: %q", out)
