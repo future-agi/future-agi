@@ -19,8 +19,8 @@ func TestCatalogHonestVerificationAndExcludesUnservedRestApps(t *testing.T) {
 	if cat.UnservedRestExcludedCount < 75 {
 		t.Fatalf("UnservedRestExcludedCount = %d, want >= 75 (~80 vendor_mcp-only apps)", cat.UnservedRestExcludedCount)
 	}
-	if cat.Bundle.ToolCount < 500 || len(cat.tools) != cat.Bundle.ToolCount {
-		t.Fatalf("indexed tools = %d (bundle=%d), want >= 500 validated tools matching bundle", len(cat.tools), cat.Bundle.ToolCount)
+	if cat.Bundle.ToolCount < 350 || len(cat.tools) != cat.Bundle.ToolCount {
+		t.Fatalf("indexed tools = %d (bundle=%d), want >= 350 spec-backed tools matching bundle", len(cat.tools), cat.Bundle.ToolCount)
 	}
 
 	// ListConnectors must never fabricate Verified=true for listed catalog entries.
@@ -61,7 +61,7 @@ func TestCatalogHonestVerificationAndExcludesUnservedRestApps(t *testing.T) {
 	}
 
 	// Sunset/unvalidated long-tail template REST apps and unfixed self-hosted apps must serve 0 REST tools.
-	for _, sunsetRestSlug := range []string{"abacum", "woodpecker-ci", "gerrit-code-review", "jfrog-artifactory"} {
+	for _, sunsetRestSlug := range []string{"abacum", "woodpecker-ci", "gerrit-code-review", "jfrog-artifactory", "okta", "jira", "brave-search", "harbor-registry"} {
 		matches, _ := cat.ListConnectors("", "", sunsetRestSlug, 0, 50)
 		for _, m := range matches {
 			if m.Slug == sunsetRestSlug && (m.ToolCount != 0 || m.RestRuntimeServed) {

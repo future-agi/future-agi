@@ -37,8 +37,8 @@ func TestGatewayToolsRoutesListSearchExecute(t *testing.T) {
 	if listBody.ConnectorCount < 2048 || listBody.TotalConnectors != listBody.ConnectorCount {
 		t.Fatalf("GET /v1/tools connector_count = %d (totalConnectors %d), want >= 2048", listBody.ConnectorCount, listBody.TotalConnectors)
 	}
-	if listBody.ToolCount < 500 || listBody.TotalTools != listBody.ToolCount {
-		t.Fatalf("GET /v1/tools tool_count = %d (totalTools %d), want >= 500 validated tools", listBody.ToolCount, listBody.TotalTools)
+	if listBody.ToolCount < 350 || listBody.TotalTools != listBody.ToolCount {
+		t.Fatalf("GET /v1/tools tool_count = %d (totalTools %d), want >= 350 spec-backed tools", listBody.ToolCount, listBody.TotalTools)
 	}
 	if len(listBody.VerticalCounts) < 25 {
 		t.Fatalf("GET /v1/tools verticalCounts len = %d, want >= 25", len(listBody.VerticalCounts))
@@ -74,7 +74,7 @@ func TestGatewayToolsRoutesListSearchExecute(t *testing.T) {
 			if err := json.Unmarshal(searchRec.Body.Bytes(), &searchBody); err != nil {
 				t.Fatalf("decode /v1/tools/search: %v", err)
 			}
-			if searchBody.TotalToolsIndexed < 500 || len(searchBody.Results) == 0 {
+			if searchBody.TotalToolsIndexed < 350 || len(searchBody.Results) == 0 {
 				t.Fatalf("unexpected search response: %+v", searchBody)
 			}
 			if searchBody.TokenReductionPct < 95.0 {

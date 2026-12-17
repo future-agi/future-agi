@@ -29,6 +29,7 @@ from agentcc.serializers.contracts import AgentccErrorResponseSerializer
 from agentcc.services import connector_virtual_bundles as virtual_bundles
 from agentcc.services.connector_catalog_filter import (
     filter_app_providers,
+    is_sunset_app,
     resolve_app_alias,
     search_and_paginate_catalog,
 )
@@ -513,7 +514,7 @@ class ConnectorCatalogAppView(_ConnectorCatalogBaseView):
         # A retired twin id (for example grafana-mcp) resolves to the app that
         # replaced it, so old links and connections open the product's card.
         app, chain = resolve_app_alias(app_id, apps_by_id)
-        if app is None:
+        if app is None or is_sunset_app(app):
             return self.gm.not_found(f"Connector app '{app_id}' not found.")
         servers_by_app = _org_catalog_servers_by_app(org, apps_by_id)
         connected_ids = _connected_app_ids(org, apps_by_id, servers_by_app)

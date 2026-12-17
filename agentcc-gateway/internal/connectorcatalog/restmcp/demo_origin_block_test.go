@@ -214,91 +214,126 @@ func TestEmbeddedCatalogHasNoDemoOrUnselectedPlaceholderRestOriginsAndCompilesMa
 		}
 	}
 
-	// All 10 self-hosted apps + Finix + Marqeta declare host_selector, and
-	// the 10 self-hosted apps accept customer-owned domains while refusing
-	// public demo/fixed project origins.
-	selfHostedSlugs := map[string]string{
-		"harbor-registry":   "X-Harbor-URL",
-		"prometheus-api":    "X-Prometheus-URL",
-		"backstage-spotify": "X-Backstage-URL",
-		"orthanc-dicom":     "X-Orthanc-URL",
-		"moodle-lms":        "X-Moodle-URL",
-		"akeneo":            "X-Akeneo-URL",
-		"jenkins":           "X-Jenkins-URL",
-		"discourse":         "X-Discourse-URL",
-		"coder-workspaces":  "X-Coder-URL",
-		"forgejo":           "X-Forgejo-URL",
+	// Active spec-backed REST apps with host_selector compile with their declared host header.
+	for slug, wantHeader := range map[string]string{
+		"activecampaign": "X-ActiveCampaign-URL",
+		"mailgun":        "X-Mailgun-API-URL",
+		"shopify":        "X-Shopify-Shop-URL",
+	} {
+		compiled := byID[slug]
+		if compiled == nil {
+			t.Fatalf("missing compiled spec-backed REST app %s", slug)
+		}
+		if compiled.cred == nil || compiled.cred.host == nil {
+			t.Fatalf("%s: expected host_selector on compiled credentialSpec", slug)
+		}
+		if compiled.cred.host.name != wantHeader {
+			t.Errorf("%s: host header = %q, want %q", slug, compiled.cred.host.name, wantHeader)
+		}
 	}
+
+	// Unbacked template REST apps are sunset and excluded from compiled active REST apps.
 	for _, slug := range []string{
 		"harbor-registry", "prometheus-api", "backstage-spotify",
 		"orthanc-dicom", "moodle-lms", "akeneo",
 		"jenkins", "discourse", "coder-workspaces", "forgejo",
 		"finix", "marqeta",
+		"brave-search", "openweather", "sec-edgar", "serper",
 	} {
-		compiled := byID[slug]
-		if compiled == nil {
-			t.Fatalf("missing compiled REST app %s", slug)
-		}
-		if compiled.cred == nil || compiled.cred.host == nil {
-			t.Errorf("%s: expected host_selector on compiled credentialSpec", slug)
-			continue
-		}
-		if hdr, isSelfHosted := selfHostedSlugs[slug]; isSelfHosted {
-			if !compiled.cred.host.selfHosted {
-				t.Errorf("%s: expected self_hosted hostMatch", slug)
-			}
-			if compiled.cred.host.name != hdr {
-				t.Errorf("%s: host header = %q, want %q", slug, compiled.cred.host.name, hdr)
-			}
-			// Customer self-hosted domain is accepted.
-			if h, reason := selectHostWithMode("https://instance.acme-corp.internal.example-customer.com", compiled.cred.host.domains, compiled.cred.host.ports, compiled.cred.host.selfHosted); reason != "" || h.host == "" {
-				t.Errorf("%s: customer self-hosted domain refused: %q", slug, reason)
-			}
-			// Public demo / fixed project origins and IP literals are refused.
-			for _, bad := range []string{
-				"https://demo.goharbor.io",
-				"https://registry.goharbor.io",
-				"https://ci.jenkins.io",
-				"https://meta.discourse.org",
-				"https://dev.coder.com",
-				"https://codeberg.org",
-				"http://harbor.acme-corp.com",
-				"https://169.254.169.254",
-			} {
-				if _, reason := selectHostWithMode(bad, compiled.cred.host.domains, compiled.cred.host.ports, compiled.cred.host.selfHosted); reason == "" {
-					t.Errorf("%s: expected %q to be refused by self-hosted selector", slug, bad)
-				}
-			}
+		if byID[slug] != nil {
+			t.Errorf("sunset unbacked template REST app %s must not be compiled as active", slug)
 		}
 	}
 
-	// OME-1440: All 4 REST managed providers exist in the gateway embedded catalog
-	// and accept Authorization: Bearer <platform_key> mapped to their API-key header.
-	for slug, wantHeader := range map[string]string{
-		"brave-search": "X-Subscription-Token",
-		"openweather":  "X-API-Key",
-		"sec-edgar":    "X-API-Key",
-		"serper":       "X-API-KEY",
+	// Self-hosted host_selector enforcement: customer domains are accepted while
+	// public demo, fixed project origins, HTTP, and IP literals are refused.
+	if h, reason := selectHostWithMode("https://instance.acme-corp.internal.example-customer.com", nil, nil, true); reason != "" || h.host == "" {
+		t.Errorf("self-hosted selector refused customer domain: %q", reason)
+	}
+	for _, bad := range []string{
+		"https://demo.goharbor.io",
+		"https://registry.goharbor.io",
+		"https://ci.jenkins.io",
+		"https://meta.discourse.org",
+		"https://dev.coder.com",
+		"https://codeberg.org",
+		"http://harbor.acme-corp.com",
+		"https://169.254.169.254",
 	} {
-		appRec := cat.Records.App(slug)
-		if appRec == nil || appRec.Provider("managed") == nil {
-			t.Fatalf("embedded catalog missing %s/managed provider", slug)
+		if _, reason := selectHostWithMode(bad, nil, nil, true); reason == "" {
+			t.Errorf("expected %q to be refused by self-hosted selector", bad)
 		}
-		if appRec.Provider("managed").Auth.Verify == nil || appRec.Provider("managed").Auth.Verify.Tool == "" {
-			t.Fatalf("embedded catalog %s/managed missing auth.verify.tool", slug)
-		}
-		compiled := byID[slug]
-		if compiled == nil || !compiled.cred.managedBearerFallback {
-			t.Fatalf("compiled %s missing managedBearerFallback", slug)
-		}
-		req := httptest.NewRequest(http.MethodPost, "https://connectors.test/"+slug+"/mcp", nil)
-		req.Header.Set("Authorization", "Bearer fagi-platform-key-fixture")
-		cred, ch := compiled.cred.extract(req)
-		if ch != nil || cred == nil {
-			t.Fatalf("%s managed bearer extract failed: ch=%+v", slug, ch)
-		}
-		if got := cred.header.Get(wantHeader); got != "fagi-platform-key-fixture" {
-			t.Errorf("%s mapped managed bearer to %s=%q, want platform key", slug, wantHeader, got)
-		}
+	}
+
+	// Managed bearer fallback maps Authorization: Bearer <platform_key> to the REST
+	// provider's API-key header when an active managed sibling provider is present.
+	managedCat := &manifest.Catalog{
+		Apps: []*manifest.App{{
+			ID:     "acme-search",
+			Name:   "Acme Search",
+			Vendor: manifest.Vendor{Name: "Acme", Domains: []string{"acme.test"}},
+			Providers: []*manifest.Provider{
+				{
+					App:       "acme-search",
+					ID:        "futureagi-rest",
+					Kind:      manifest.KindREST,
+					Transport: manifest.Transport{Kind: "http", URL: "https://{connectorsHost}/acme-search/mcp", Variant: "streamable"},
+					Lifecycle: manifest.ProviderLifecycle{Status: "active"},
+					Auth: manifest.Auth{
+						Kind: manifest.AuthAPIKey,
+						CredentialParts: []manifest.CredentialPart{
+							{In: "header", Name: "X-API-Key", Secret: true},
+						},
+					},
+					Tools: manifest.Tools{
+						Source: manifest.ToolsOperations,
+						Items: []manifest.Tool{{
+							Name:        "search",
+							Title:       "Search",
+							Description: "Search Acme.",
+							Operation:   &manifest.Operation{Method: "GET", Path: "/v1/search"},
+							InputSchema: []byte(`{"type":"object","x-origin":"https://api.acme.test","properties":{},"additionalProperties":false}`),
+						}},
+					},
+				},
+				{
+					App:       "acme-search",
+					ID:        "managed",
+					Kind:      manifest.KindREST,
+					Transport: manifest.Transport{Kind: "http", URL: "https://{connectorsHost}/acme-search/mcp", Variant: "streamable"},
+					Lifecycle: manifest.ProviderLifecycle{Status: "active"},
+					Auth: manifest.Auth{
+						Kind:   manifest.AuthManagedVendor,
+						Verify: &manifest.Verify{Tool: "search"},
+					},
+					Tools: manifest.Tools{
+						Source: manifest.ToolsOperations,
+						Items: []manifest.Tool{{
+							Name:        "search",
+							Title:       "Search",
+							Description: "Search Acme.",
+							Operation:   &manifest.Operation{Method: "GET", Path: "/v1/search"},
+							InputSchema: []byte(`{"type":"object","x-origin":"https://api.acme.test","properties":{},"additionalProperties":false}`),
+						}},
+					},
+				},
+			},
+		}},
+	}
+	managedApps, err := Compile(managedCat)
+	if err != nil || len(managedApps) != 1 {
+		t.Fatalf("Compile(managedCat) = (%d apps, %v), want 1 app", len(managedApps), err)
+	}
+	if !managedApps[0].cred.managedBearerFallback {
+		t.Fatalf("compiled acme-search missing managedBearerFallback")
+	}
+	req := httptest.NewRequest(http.MethodPost, "https://connectors.test/acme-search/mcp", nil)
+	req.Header.Set("Authorization", "Bearer fagi-platform-key-fixture")
+	cred, ch := managedApps[0].cred.extract(req)
+	if ch != nil || cred == nil {
+		t.Fatalf("acme-search managed bearer extract failed: ch=%+v", ch)
+	}
+	if got := cred.header.Get("X-API-Key"); got != "fagi-platform-key-fixture" {
+		t.Errorf("acme-search mapped managed bearer to X-API-Key=%q, want platform key", got)
 	}
 }
