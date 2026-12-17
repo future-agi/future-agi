@@ -327,6 +327,27 @@ class TopicConcentrationCardSerializer(serializers.Serializer):
     note = serializers.CharField(allow_null=True)
 
 
+class TopicCountGoalSerializer(serializers.Serializer):
+    now = serializers.FloatField()
+    previous = serializers.FloatField(allow_null=True)
+    goal = serializers.IntegerField()
+    why = serializers.CharField()
+
+
+class TopicRouteSerializer(serializers.Serializer):
+    model = serializers.CharField()
+    # Cost a unit now and on the cheaper model, in USD.
+    cost = serializers.FloatField()
+    routed_cost = serializers.FloatField()
+    saving = serializers.FloatField()
+    resolution = serializers.FloatField()
+    # The units the cheaper model already served, and how many it resolved.
+    model_units = serializers.IntegerField()
+    model_resolution = serializers.FloatField()
+    # Resolution must stay at or above this after routing.
+    guard = serializers.FloatField()
+
+
 # ─── Responses ───────────────────────────────────────────────────────────────
 class TopicDetailResultSerializer(serializers.Serializer):
     topic = TopicDetailTopicSerializer()
@@ -343,6 +364,16 @@ class TopicDetailResultSerializer(serializers.Serializer):
     signals = serializers.DictField(child=TopicSignalSerializer())
     concentration = TopicConcentrationCardSerializer(many=True)
     story = serializers.ChoiceField(choices=STORIES)
+    # The suggested goal for a rate and why it is there ("the average
+    # across all sessions: 84%"); on the falls-short lens the goal is on the
+    # units a day instead: {now, previous, goal, why}.
+    goal = serializers.FloatField(allow_null=True, required=False)
+    goal_why = serializers.CharField(allow_null=True, required=False)
+    count_goal = TopicCountGoalSerializer(allow_null=True, required=False)
+    # How many of the topic's units logged an error.
+    errors = serializers.IntegerField(allow_null=True, required=False)
+    # A cheaper model already serving the topic as well, or null.
+    route = TopicRouteSerializer(allow_null=True, required=False)
 
 
 class TopicDetailResponseSerializer(serializers.Serializer):

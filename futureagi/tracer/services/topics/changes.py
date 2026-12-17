@@ -36,7 +36,7 @@ logger = structlog.get_logger(__name__)
 MAX_CARDS = 3
 # Kept as long as the Topics list's copy, keyed the same way.
 CARDS_CACHE_S = analytics.OVERVIEW_CACHE_S
-CARDS_CACHE_PREFIX = "topics-changes:v1"
+CARDS_CACHE_PREFIX = "topics-changes:v2"
 MIN_N = 30
 DROP_POINTS = 0.03  # overview.js:1369
 COUNT_RATIO = 1.5  # new
@@ -178,6 +178,52 @@ def count_goal(per_day, prev_per_day) -> int:
     return nice_down(per_day * 0.7)
 
 
+def rate_goal_why(
+    value,
+    previous,
+    average,
+    higher_is_better: bool,
+    *,
+    many: str = "sessions",
+    before: str = "of the period before",
+) -> str | None:
+    """Why ``rate_goal`` suggests its goal, as the goal's tooltip says it
+    (overview.js:675-677): back to the level before a drop, up to the
+    project's average, or 5 points short of today. None without a goal.
+    ``before`` names the level before: "of the week before", or "before
+    Prompt v2.4" when the change is measured against a release."""
+    goal = rate_goal(value, previous, average, higher_is_better)
+    if goal is None:
+        return None
+
+    def flip(v):
+        return v if v is None or higher_is_better else 1 - v
+
+    v, p, a = flip(value), flip(previous), flip(average)
+    if p is not None and p - v >= 0.05:
+        # "just under the 92%" when the goal is rounded down from it.
+        near = abs(flip(goal) - p) >= 0.005
+        word = ("just under " if higher_is_better else "just over ") if near else ""
+        return f"{word}the {_pct(previous)} {before}"
+    if a is not None and v < a:
+        return f"the average across all {many}: {_pct(average)}"
+    side = "under" if higher_is_better else "over"
+    return f"about 5 points {side} today, so a slip is caught early"
+
+
+def count_goal_why(
+    per_day, prev_per_day, *, before: str = "of the period before"
+) -> str:
+    """Why ``count_goal`` suggests its goal: the level before the topic
+    grew, else a 30% cut to start from (overview.js:633-646)."""
+    if prev_per_day and per_day >= prev_per_day * 1.15:
+        return f"the level {before}: {round(prev_per_day):,} a day"
+    return (
+        f"a starting goal Topics suggests, 30% under today ({round(per_day):,} "
+        "a day). Set your own any time"
+    )
+
+
 def worse_than(value: float | None, goal: float | None, higher_is_better: bool) -> bool:
     if value is None or goal is None:
         return False
@@ -292,7 +338,8 @@ def _cross(project, lens, other_lens, window, unit_ids) -> dict:
 
 def _cheaper_model(project, lens, topic_id, window, unit_ids, resolution, cost):
     """The cheapest model that already serves the topic at its resolution
-    (within 2 points) on 30+ units: {"model", "cost"}, or None."""
+    (within 2 points) on 30+ units: {"model", "cost", "n", "resolution"}
+    (the units it served and how many it resolved), or None."""
     model = KeyTextTransform("model", "fact__attrs")
     rows = (
         _store()
@@ -315,11 +362,17 @@ def _cheaper_model(project, lens, topic_id, window, unit_ids, resolution, cost):
         if not row["model_name"] or n < MIN_N or not cost_n:
             continue
         per = float(row["cost_sum"] or 0) / cost_n
-        if int(row["resolved"] or 0) / n < resolution - COST_GUARD or per >= cost:
+        rate = int(row["resolved"] or 0) / n
+        if rate < resolution - COST_GUARD or per >= cost:
             continue
         if best is None or per < best["cost"]:
-            best = {"model": row["model_name"], "cost": per}
+            best = {"model": row["model_name"], "cost": per, "n": n, "resolution": rate}
     return best
+
+
+def cheaper_model(project, lens, topic_id, window, unit_ids, resolution, cost):
+    """``_cheaper_model`` for the topic page's Cheaper model step."""
+    return _cheaper_model(project, lens, topic_id, window, unit_ids, resolution, cost)
 
 
 def _filtered_note(
@@ -546,6 +599,14 @@ def _cards_body(
             1.0, (compared["end"] - compared["start"]).total_seconds() / 86400
         )
     project_rates = analytics.project_rates(now)
+    # The level a goal goes back to, as its tooltip names it: before the
+    # release the changes are measured against, else the period before.
+    compared_marker = compared.get("marker") if isinstance(compared, dict) else None
+    goal_before = (
+        f"before {compared_marker['name']}"
+        if isinstance(compared_marker, dict) and compared_marker.get("name")
+        else f"of {period_before}"
+    )
 
     span = (end - timedelta(days=analytics.DAILY_DAYS), end)
     # A release is looked for over the days the card's chart draws, or the
@@ -589,7 +650,8 @@ def _cards_body(
         return bad / n if n else 0.0
 
     def frame(tid) -> dict:
-        """{"goal", "bad", "count"}: what fixing the topic means."""
+        """{"goal", "why", "bad", "count"}: what fixing the topic means, and
+        why the goal is where it is."""
         row = by_id[tid]
         if lens == "short":
             per = n_of(tid) / days
@@ -597,6 +659,7 @@ def _cards_body(
             goal: float | None = count_goal(per, prev_per)
             return {
                 "goal": goal,
+                "why": count_goal_why(per, prev_per, before=goal_before),
                 "bad": per > goal,
                 "count": True,
                 "per": per,
@@ -604,8 +667,22 @@ def _cards_body(
             }
         value = row["measure"]["value"]
         if m_unit == measures.PCT:
-            goal = rate_goal(value, row["measure"]["previous"], average, hib)
-            return {"goal": goal, "bad": worse_than(value, goal, hib), "count": False}
+            previous = row["measure"]["previous"]
+            goal = rate_goal(value, previous, average, hib)
+            why = rate_goal_why(
+                value,
+                previous,
+                average,
+                hib,
+                many=words["many"],
+                before=goal_before,
+            )
+            return {
+                "goal": goal,
+                "why": why,
+                "bad": worse_than(value, goal, hib),
+                "count": False,
+            }
         worse = row["measure"]["significant"] and analytics.is_worse(
             row["measure"]["delta"], hib
         )
@@ -983,6 +1060,7 @@ def _cards_body(
             "tooltip": candidate["tooltip"],
             "value": value,
             "goal": goal,
+            "goal_why": fr.get("why") if goal is not None else None,
             "chip": chip,
             "series": series_of(tid, volume=candidate.get("volume", False)),
             "marker": _card_marker(marker),
@@ -1103,6 +1181,7 @@ def _hero_frame(card: dict, row: dict, fr: dict, m_unit: str, series_of) -> None
         }
         card["series"] = series_of(card["topic_id"], volume=False)
     card["goal"] = fr.get("goal")
+    card["goal_why"] = fr.get("why") if card["goal"] is not None else None
 
 
 def _concentration_cards(

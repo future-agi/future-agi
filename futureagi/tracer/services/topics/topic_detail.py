@@ -15,11 +15,14 @@ metric's delta is the relative change (value / previous - 1).
 
 Beside the contract's keys the page carries ``compare`` (the window its
 changes are measured against, named as the Topics list names it),
-``goal`` and ``measure_average`` (the goal the change cards suggest for a
-rate, none on the falls-short lens whose cards count, and the measure over
-every unit in scope), ``outcome_labels`` (the outcome buckets in the
-project's words) and ``series_days`` (the series always spans the 14 days
-to the window's end, whatever the window).
+``goal``, ``goal_why`` and ``measure_average`` (the goal the change cards
+suggest for a rate and why, none on the falls-short lens whose cards count,
+and the measure over every unit in scope), ``count_goal`` (that lens's goal
+on the units a day), ``errors`` (the units that logged an error),
+``route`` (a cheaper model already serving a well-served request as well),
+``outcome_labels`` (the outcome buckets in the project's words) and
+``series_days`` (the series always spans the 14 days to the window's end,
+whatever the window).
 """
 
 from __future__ import annotations
@@ -74,7 +77,7 @@ SERIES_DAYS = 14
 # windows that end on the hour, so a page opened again within the hour is
 # read from the copy.
 DETAIL_CACHE_S = 600
-DETAIL_CACHE_PREFIX = "topics-detail:v1"
+DETAIL_CACHE_PREFIX = "topics-detail:v2"
 COMPARE_DAYS = {"prev7": 7, "prev30": 30}
 # With no compare, the goal reads the period before as the change cards do:
 # the 7 days before a window of up to 8 days, else the 30 days before.
@@ -918,7 +921,11 @@ def _envelope(ctx, topic_row: dict) -> dict:
         "markers": [],
         "alert": None,
         "goal": None,
+        "goal_why": None,
+        "count_goal": None,
         "measure_average": None,
+        "errors": None,
+        "route": None,
         "subtopics": [],
         "cross_lens": [],
         "signals": {},
@@ -1220,32 +1227,98 @@ def _goal_previous(ctx):
     return measure_value(ctx.measure_id, facts) if facts.exists() else None
 
 
+def _goal_before(ctx) -> str:
+    """The level a goal goes back to, as its reason names it: "before
+    Prompt v2.4" against a release, "of the previous 7 days" against a
+    window, and with no compare the period the goal reads ("of the 7 days
+    before")."""
+    if ctx.compare != "none":
+        cw = ctx.cw
+        marker = cw.get("marker")
+        if isinstance(marker, dict) and marker.get("name"):
+            return f"before {marker['name']}"
+        label = str(cw.get("label") or "").strip()
+        if label:
+            return f"of the {label[:1].lower()}{label[1:]}"
+    return f"of the {COMPARE_DAYS[goal_compare(ctx.window)]} days before"
+
+
+def _count_previous(ctx):
+    """The topic's units a day in the window before, as the change cards
+    count them: the compare window's, or with no compare the period the
+    goal reads (``goal_compare``). None with none before."""
+    if ctx.compare != "none":
+        start, end = ctx.prev_window or (None, None)
+        n = ctx.n_prev
+    else:
+        cw = compare_window(ctx.project, ctx.window, goal_compare(ctx.window))
+        start, end = _as_dt(cw.get("start")), _as_dt(cw.get("end"))
+        n = (
+            ctx._facts((start, end), ctx._assignments((start, end))).count()
+            if start is not None and end is not None and start < end
+            else None
+        )
+    if not n or start is None or end is None:
+        return None
+    return n / max(1.0, (end - start).total_seconds() / 86400)
+
+
+def _count_goal(ctx, changes) -> dict | None:
+    """On the falls-short lens, the goal the change cards set on the units a
+    day (``changes.count_goal``): ``{now, previous, goal, why}``."""
+    if ctx.lens != SHORT or not ctx.n_now:
+        return None
+    days = max(1.0, (ctx.window[1] - ctx.window[0]).total_seconds() / 86400)
+    per = ctx.n_now / days
+    previous = _count_previous(ctx)
+    return {
+        "now": round(per, 2),
+        "previous": round(previous, 2) if previous is not None else None,
+        "goal": changes.count_goal(per, previous),
+        "why": changes.count_goal_why(per, previous, before=_goal_before(ctx)),
+    }
+
+
 def _goal(ctx) -> dict:
-    """``{"goal", "measure_average"}`` for this window and these filters.
+    """``{"goal", "goal_why", "count_goal", "measure_average"}`` for this
+    window and these filters.
 
     The average is the selected measure over every unit in scope (the
     project, narrowed as the page is). The goal is the one the change cards
     suggest for a rate (``changes.rate_goal``): back to the level before a
     drop of 5 points or more, else up to that average, else 5 points better
-    than now. No goal for any other measure, on the falls-short lens (its
-    cards set their goal on the units a day, ``changes.count_goal``, not on
-    the measure), or without the changes module.
+    than now, with the reason its tooltip gives (``goal_why``). No goal for
+    any other measure, on the falls-short lens (its cards set their goal on
+    the units a day: ``count_goal``), or without the changes module.
     """
-    out: dict[str, Any] = {"goal": None, "measure_average": None}
+    out: dict[str, Any] = {
+        "goal": None,
+        "goal_why": None,
+        "count_goal": None,
+        "measure_average": None,
+    }
     if not ctx.n_now:
         return out
     average = _summary_value(ctx.summary_scope, ctx.measure_id, ctx.scope_now)
     out["measure_average"] = _r4(average)
     changes = _optional("changes")
-    if changes is None or ctx.measure["unit"] != "pct" or ctx.lens == SHORT:
+    if changes is None:
         return out
-    out["goal"] = _r4(
-        changes.rate_goal(
-            ctx.measure_now,
-            _goal_previous(ctx),
-            average,
-            bool(ctx.measure["higher_is_better"]),
-        )
+    if ctx.lens == SHORT:
+        out["count_goal"] = _count_goal(ctx, changes)
+        return out
+    if ctx.measure["unit"] != "pct":
+        return out
+    previous = _goal_previous(ctx)
+    higher = bool(ctx.measure["higher_is_better"])
+    out["goal"] = _r4(changes.rate_goal(ctx.measure_now, previous, average, higher))
+    out["goal_why"] = changes.rate_goal_why(
+        ctx.measure_now,
+        previous,
+        average,
+        higher,
+        many=ctx.unit_label["many"],
+        before=_goal_before(ctx),
     )
     return out
 
@@ -1472,6 +1545,53 @@ def _silent_failure(ctx, signals: dict) -> bool:
         (item["rate"] or 0) >= (item["project_rate"] or 0) + SIGNAL_LIFT - 1e-9
         for item in signals.values()
     )
+
+
+def _errors(ctx) -> int | None:
+    """How many of the topic's units logged an error (a failed step or an
+    error count), from the page's one pass: Close the loop's "N with
+    errors" line. None with no units."""
+    if not ctx.n_now:
+        return None
+    return int(ctx.summary_now["erroring"])
+
+
+def _route(ctx, row: dict) -> dict | None:
+    """A cheaper route for a well-served, high-volume request, by the change
+    cards' cost rule (F279): a topic of What users want, resolved 85% or
+    more, with 10% or more of the units, whose cheapest model already
+    serving it does as well (within 2 points) on 30 or more units for
+    less. ``{model, cost, routed_cost, saving, resolution, model_units,
+    model_resolution, guard}`` (costs a unit, in USD), or None."""
+    changes = _optional("changes")
+    if changes is None or ctx.lens != WANT or ctx.n_now < MIN_N:
+        return None
+    n = int(row.get("sessions") or 0)
+    resolved = int((row.get("outcomes") or {}).get("resolved") or 0)
+    cost = (row.get("cost") or {}).get("per_session_usd")
+    share = row.get("share") or 0
+    if not n or not cost:
+        return None
+    resolution = resolved / n
+    if resolution < changes.COST_RESOLUTION or share < changes.COST_SHARE:
+        return None
+    cheaper = changes.cheaper_model(
+        ctx.project, ctx.lens, ctx.tid, ctx.window, ctx.unit_ids, resolution, cost
+    )
+    if not cheaper:
+        return None
+    routed = float(cheaper["cost"])
+    return {
+        "model": str(cheaper["model"]),
+        "cost": round(float(cost), 6),
+        "routed_cost": round(routed, 6),
+        "saving": _r4(1 - routed / cost),
+        "resolution": _r4(resolution),
+        "model_units": int(cheaper["n"]),
+        "model_resolution": _r4(cheaper["resolution"]),
+        # Resolution must stay at or above this after routing.
+        "guard": _r4(max(0.0, resolution - changes.COST_GUARD)),
+    }
 
 
 # ─── Which groups ────────────────────────────────────────────────────────────
@@ -2012,7 +2132,11 @@ def _detail_body(ctx) -> dict:
     goal = _safe("goal", {}, _goal, ctx)
     result.update(
         goal=goal.get("goal"),
+        goal_why=goal.get("goal_why"),
+        count_goal=goal.get("count_goal"),
         measure_average=goal.get("measure_average"),
+        errors=_safe("errors", None, _errors, ctx),
+        route=_safe("route", None, _route, ctx, row),
         metrics=_safe("metrics", [], _metrics, ctx, row),
         series=_safe("series", [], _series, ctx),
         subtopics=_safe("subtopics", [], _subtopics, ctx),

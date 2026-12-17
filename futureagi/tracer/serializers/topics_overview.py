@@ -345,6 +345,9 @@ class TopicChangeCardSerializer(serializers.Serializer):
     tooltip = serializers.CharField(allow_blank=True)
     value = TopicCardValueSerializer()
     goal = serializers.FloatField(allow_null=True)
+    # Why the goal is where it is ("the average across all sessions: 84%"),
+    # or null with no goal.
+    goal_why = serializers.CharField(allow_null=True, required=False)
     chip = serializers.ChoiceField(choices=CARD_CHIPS)
     series = TopicCardPointSerializer(many=True)
     marker = TopicMarkerSerializer(allow_null=True)

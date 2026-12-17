@@ -121,7 +121,11 @@ RESULT_KEYS = {
     # The page's own keys beside the contract's.
     "compare",
     "goal",
+    "goal_why",
+    "count_goal",
     "measure_average",
+    "errors",
+    "route",
     "outcome_labels",
     "series_days",
 }
