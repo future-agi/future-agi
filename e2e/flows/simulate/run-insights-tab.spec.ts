@@ -3,7 +3,7 @@ import { test, expect, signInThroughPage } from '../../lib/licensed-page-sign-in
 import { flowAnnotation } from '../../lib/flow-meta';
 import { seedHarnessEnvironment } from '../../lib/simulate-seed';
 
-// The run page's Insights tab, reached as a customer reaches it: sign in on the sign-in page, then Environment in the
+// The run page's Insights tab, reached as a customer reaches it: sign in on the sign-in page, then Environments in the
 // sidebar, the seeded environment, its Runs tab and the run. On the finished run, open Insights, start a new report
 // from the "Where is the agent failing?" template after reading how many trials it reads, and find the report kept
 // under the run. The licensed customer's org may use Insights (lib/licensed-page-sign-in.ts,
@@ -37,10 +37,10 @@ const runsRoute = (run: string) => `${insights(run)}runs/`;
 // overview.name is the name the environments list shows (e2e/lib/harness_environment_seed.py sets it).
 const environmentDetail = (env: string) => `/simulate/api/harness-environments/${env}/`;
 // The way in, as SIM-E2E-096 pins it. frontend/src/layouts/dashboard/config-navigation.jsx: the sidebar's
-// "Environment" link; environments/components/EnvironmentFilters.jsx: the list's search box (the worker's org is
+// "Environments" link; environments/components/EnvironmentFilters.jsx: the list's search box (the worker's org is
 // shared with other specs, so the list is searched by the seeded name rather than paged).
-const NAV_ENVIRONMENT = 'Environment';
-const ENV_SEARCH = 'Search by name, agent or status';
+const NAV_ENVIRONMENT = 'Environments';
+const ENV_SEARCH = 'Search by environment name, repository or exact ID';
 // workspace/workspace.constants.js: the Runs tab ("Runs" and a count badge); workspace/runs/summary/SummaryTable.jsx:
 // a run's row opens the run, its box is "Select <run label>", and the label's text is clicked.
 const RUNS_TAB = /^Runs\b/;
@@ -104,7 +104,7 @@ test(
         'seed a finished run of two chat calls (lib/simulate-seed.ts, seedHarnessEnvironment with chatCalls) for the licensed customer',
         'read the environment\'s name through the API',
         'sign in on the sign-in page with the actor\'s email and password',
-        'open Environment in the sidebar, search the list for the environment\'s name and open it',
+        'open Environments in the sidebar, search the list for the environment\'s name and open it',
         'open its Runs tab and the one run there',
         'click the run\'s Insights tab: the empty state with New report',
         'click New report: the failures template is chosen, and the estimate goes out',
