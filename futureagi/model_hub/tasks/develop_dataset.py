@@ -3,8 +3,8 @@ import json
 import random
 import time
 import traceback
-from uuid import UUID
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from uuid import UUID
 
 import numpy as np
 import structlog
@@ -50,8 +50,8 @@ from model_hub.serializers.develop_dataset import ColumnSerializer
 from model_hub.utils.kb_helpers import is_kb_deleted_or_cancelled
 from model_hub.utils.kb_indexer import KB_TABLE_NAME, KBIndexer
 from model_hub.utils.synthetic_task_manager import SyntheticTaskManager
-from tfc.temporal import temporal_activity
 from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
+from tfc.temporal import temporal_activity
 
 try:
     from ee.usage.utils.usage_entries import (
