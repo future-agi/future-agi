@@ -10283,14 +10283,14 @@ class HostedHarnessGateway:
                         str(sandbox.id),
                         slot_id=chat_slot.id,
                         ephemeral_key_id=minted_chat_key_id,
-                        revoke_key=minted_chat_key_id is not None,
+                        revoke_key=bool(minted_chat_key_id),
                     )
                 else:
                     self._discard_failed_chat_sandbox(
                         sandbox,
                         conversation.id,
                         ephemeral_key_id=minted_chat_key_id,
-                        revoke_key=minted_chat_key_id is not None,
+                        revoke_key=bool(minted_chat_key_id),
                     )
 
     @staticmethod

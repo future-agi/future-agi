@@ -480,8 +480,8 @@ def retire_chat_runtime(
             expired += 1
             stops.append((conversation_id, ref))
     stop_chat_sandboxes_after_commit(stops)
-    expired += retireable.exclude(
-        id__in=[lease_id for lease_id, _, _, _ in running]
+    expired += retireable.filter(
+        Q(provider_ref="") | Q(provider_ref__startswith="pending:")
     ).update(state=State.EXPIRED, updated_at=now)
     return expired
 

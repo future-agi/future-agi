@@ -2104,29 +2104,32 @@ def test_abandon_leaves_an_attempts_sandbox_alone(
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("kind", ["starting", "pending"])
+@pytest.mark.parametrize(
+    "state, provider_ref",
+    [
+        ("starting", ""),
+        ("starting", "pending:abc"),
+        ("active", ""),
+        ("active", "pending:abc"),
+    ],
+)
 def test_abandon_does_not_stop_a_sandbox_that_never_started(
-    organization, stops, django_capture_on_commit_callbacks, kind
+    organization, stops, django_capture_on_commit_callbacks, state, provider_ref
 ):
     from django.utils import timezone
 
     from simulate.services.hosted_harness_conversation import _abandon_outstanding
 
+    ref_label = "pending" if provider_ref else "blank"
     conversation, _command = _started_turn(
         organization,
-        f"abandon-{kind}",
+        f"abandon-{state}-{ref_label}",
         queued_ago=timedelta(minutes=40),
         polled_ago=timedelta(minutes=16),
     )
-    fields = (
-        {
-            "state": "starting",
-            "provider_ref": "sandbox-real",
-            "heartbeat_at": timezone.now() - timedelta(minutes=11),
-        }
-        if kind == "starting"
-        else {"state": "active", "provider_ref": "pending:abc"}
-    )
+    fields = {"state": state, "provider_ref": provider_ref}
+    if state == "starting":
+        fields["heartbeat_at"] = timezone.now() - timedelta(minutes=11)
     HostedHarnessConversationLease.no_workspace_objects.filter(
         conversation=conversation
     ).update(**fields)
@@ -2134,7 +2137,40 @@ def test_abandon_does_not_stop_a_sandbox_that_never_started(
     with django_capture_on_commit_callbacks(execute=True):
         assert _abandon_outstanding(conversation.id) == 1
 
+    assert _lease_of(conversation).state == "expired"
     assert stops == []
+
+
+@pytest.mark.django_db
+def test_abandon_stops_a_stale_starting_sandbox_with_a_real_ref(
+    organization, stops, django_capture_on_commit_callbacks
+):
+    from django.utils import timezone
+
+    from simulate.services.hosted_harness_conversation import _abandon_outstanding
+
+    conversation, _command = _started_turn(
+        organization,
+        "abandon-stale-starting",
+        queued_ago=timedelta(minutes=40),
+        polled_ago=timedelta(minutes=16),
+    )
+    HostedHarnessConversationLease.no_workspace_objects.filter(
+        conversation=conversation
+    ).update(
+        state="starting",
+        provider_ref="sandbox-real",
+        heartbeat_at=timezone.now() - timedelta(minutes=11),
+    )
+
+    with django_capture_on_commit_callbacks(execute=False) as callbacks:
+        assert _abandon_outstanding(conversation.id) == 1
+
+    assert _lease_of(conversation).state == "expired"
+    assert stops == []
+    assert len(callbacks) == 1
+    callbacks[0]()
+    assert stops == [(str(conversation.id), "sandbox-real")]
 
 
 @pytest.mark.django_db
