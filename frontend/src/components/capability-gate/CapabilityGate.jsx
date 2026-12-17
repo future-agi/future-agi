@@ -20,6 +20,7 @@ const CAPABILITY_PREVIEW = Object.freeze({
   [CAPABILITY.FALCON_AI]: "falconAI",
   [CAPABILITY.INSTANT_EVAL]: "instantEval",
   [CAPABILITY.INSIGHTS]: "insights",
+  [CAPABILITY.TOPICS]: "topics",
   [CAPABILITY.FIX_MY_AGENT]: "fixMyAgent",
   [CAPABILITY.OPTIMIZATION]: "optimization",
   [CAPABILITY.DATA_MASKING]: "dataMasking",
