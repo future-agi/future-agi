@@ -58622,6 +58622,54 @@ export const InstantEvalStartRequestApiDatePreset = {
   Custom: "Custom",
 } as const;
 
+export type InstantEvalOriginApiKind =
+  (typeof InstantEvalOriginApiKind)[keyof typeof InstantEvalOriginApiKind];
+
+export const InstantEvalOriginApiKind = {
+  why: "why",
+  topic: "topic",
+  view: "view",
+  ask: "ask",
+} as const;
+
+export type InstantEvalOriginSplitApiBy =
+  (typeof InstantEvalOriginSplitApiBy)[keyof typeof InstantEvalOriginSplitApiBy];
+
+export const InstantEvalOriginSplitApiBy = {
+  model: "model",
+  prompt_version: "prompt_version",
+  window: "window",
+} as const;
+
+export interface InstantEvalOriginSplitApi {
+  by: InstantEvalOriginSplitApiBy;
+  /** @maxLength 255 */
+  value?: string;
+  /** @maxLength 64 */
+  at?: string;
+  /** @maxLength 200 */
+  label?: string;
+}
+
+export type InstantEvalOriginApiCheck =
+  (typeof InstantEvalOriginApiCheck)[keyof typeof InstantEvalOriginApiCheck];
+
+export const InstantEvalOriginApiCheck = {
+  resolution: "resolution",
+} as const;
+
+export interface InstantEvalOriginApi {
+  kind: InstantEvalOriginApiKind;
+  /** @maxLength 200 */
+  label?: string;
+  /** @maxLength 2000 */
+  href?: string;
+  split?: InstantEvalOriginSplitApi;
+  check?: InstantEvalOriginApiCheck;
+  /** @maxLength 100 */
+  problem?: string;
+}
+
 export interface InstantEvalStartRequestApi {
   project_id: string;
   unit: InstantEvalStartRequestApiUnit;
@@ -58644,6 +58692,7 @@ export interface InstantEvalStartRequestApi {
   confirm?: boolean;
   /** @minimum 0 */
   confirmed_rows?: number;
+  origin?: InstantEvalOriginApi;
 }
 
 export interface InstantEvalStartApi {
@@ -64304,6 +64353,8 @@ export const TopicMapMetaApiState = {
   no_layout: "no_layout",
 } as const;
 
+export type TopicMapMetaApiOutcomeLabels = { [key: string]: string };
+
 export interface TopicMapMetaApi {
   /** @minLength 1 */
   lens: string;
@@ -64312,6 +64363,7 @@ export interface TopicMapMetaApi {
   /** @minLength 1 */
   unit: string;
   unit_label: TopicMapUnitLabelApi;
+  outcome_labels?: TopicMapMetaApiOutcomeLabels;
   sessions_per_point: number;
   min_dots: number;
   total: number;
@@ -79578,6 +79630,7 @@ export type TracerInstantEvalRunsListParams = {
    */
   search?: string;
   task_id?: string;
+  live?: boolean;
   /**
    * @minimum 0
    */

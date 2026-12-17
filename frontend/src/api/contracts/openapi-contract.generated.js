@@ -58819,6 +58819,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
               format: "uuid",
             },
           },
+          live: {
+            required: false,
+            schema: {
+              type: "boolean",
+              default: false,
+            },
+          },
           page_number: {
             required: false,
             schema: {
@@ -113282,6 +113289,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Confirmed rows",
           type: "integer",
           minimum: 0,
+        },
+        origin: {
+          $ref: "#/definitions/InstantEvalOrigin",
         },
       },
     },
@@ -174160,6 +174170,42 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    InstantEvalOrigin: {
+      required: ["kind"],
+      type: "object",
+      properties: {
+        kind: {
+          title: "Kind",
+          type: "string",
+          enum: ["why", "topic", "view", "ask"],
+        },
+        label: {
+          title: "Label",
+          type: "string",
+          maxLength: 200,
+        },
+        href: {
+          title: "Href",
+          type: "string",
+          maxLength: 2000,
+        },
+        split: {
+          $ref: "#/definitions/InstantEvalOriginSplit",
+        },
+        check: {
+          title: "Check",
+          type: "string",
+          enum: ["resolution"],
+          "x-nullable": true,
+        },
+        problem: {
+          title: "Problem",
+          type: "string",
+          maxLength: 100,
+        },
+      },
+      "x-nullable": true,
+    },
     InstantEvalStart: {
       required: [
         "task_id",
@@ -214954,6 +215000,33 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    InstantEvalOriginSplit: {
+      required: ["by"],
+      type: "object",
+      properties: {
+        by: {
+          title: "By",
+          type: "string",
+          enum: ["model", "prompt_version", "window"],
+        },
+        value: {
+          title: "Value",
+          type: "string",
+          maxLength: 255,
+        },
+        at: {
+          title: "At",
+          type: "string",
+          maxLength: 64,
+        },
+        label: {
+          title: "Label",
+          type: "string",
+          maxLength: 200,
+        },
+      },
+      "x-nullable": true,
+    },
     InstantEvalFailure: {
       required: ["message", "every", "ai_providers"],
       type: "object",
@@ -229184,6 +229257,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         unit_label: {
           $ref: "#/definitions/TopicMapUnitLabel",
+        },
+        outcome_labels: {
+          title: "Outcome labels",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            minLength: 1,
+          },
         },
         sessions_per_point: {
           title: "Sessions per point",

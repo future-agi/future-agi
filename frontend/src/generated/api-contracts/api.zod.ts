@@ -147298,6 +147298,7 @@ export const TracerInstantEvalRowsCreateResponse =
 
 export const tracerInstantEvalRunsListQuerySearchMax = 200;
 
+export const tracerInstantEvalRunsListQueryLiveDefault = false;
 export const tracerInstantEvalRunsListQueryPageNumberDefault = 0;
 export const tracerInstantEvalRunsListQueryPageNumberMin = 0;
 
@@ -147309,6 +147310,7 @@ export const TracerInstantEvalRunsListQueryParams = zod.object({
   unit: zod.enum(["traces", "spans", "sessions", "users"]).optional(),
   search: zod.string().max(tracerInstantEvalRunsListQuerySearchMax).optional(),
   task_id: zod.guid().optional(),
+  live: zod.boolean().default(tracerInstantEvalRunsListQueryLiveDefault),
   page_number: zod
     .number()
     .min(tracerInstantEvalRunsListQueryPageNumberMin)
@@ -147382,6 +147384,18 @@ export const tracerInstantEvalStartCreateBodyConfigIdsMax = 5;
 
 export const tracerInstantEvalStartCreateBodyConfirmDefault = false;
 export const tracerInstantEvalStartCreateBodyConfirmedRowsMin = 0;
+
+export const tracerInstantEvalStartCreateBodyOriginLabelMax = 200;
+
+export const tracerInstantEvalStartCreateBodyOriginHrefMax = 2000;
+
+export const tracerInstantEvalStartCreateBodyOriginSplitValueMax = 255;
+
+export const tracerInstantEvalStartCreateBodyOriginSplitAtMax = 64;
+
+export const tracerInstantEvalStartCreateBodyOriginSplitLabelMax = 200;
+
+export const tracerInstantEvalStartCreateBodyOriginProblemMax = 100;
 
 export const TracerInstantEvalStartCreateBody = zod.object({
   project_id: zod.guid(),
@@ -147487,6 +147501,41 @@ export const TracerInstantEvalStartCreateBody = zod.object({
   confirmed_rows: zod
     .number()
     .min(tracerInstantEvalStartCreateBodyConfirmedRowsMin)
+    .optional(),
+  origin: zod
+    .object({
+      kind: zod.enum(["why", "topic", "view", "ask"]),
+      label: zod
+        .string()
+        .max(tracerInstantEvalStartCreateBodyOriginLabelMax)
+        .optional(),
+      href: zod
+        .string()
+        .max(tracerInstantEvalStartCreateBodyOriginHrefMax)
+        .optional(),
+      split: zod
+        .object({
+          by: zod.enum(["model", "prompt_version", "window"]),
+          value: zod
+            .string()
+            .max(tracerInstantEvalStartCreateBodyOriginSplitValueMax)
+            .optional(),
+          at: zod
+            .string()
+            .max(tracerInstantEvalStartCreateBodyOriginSplitAtMax)
+            .optional(),
+          label: zod
+            .string()
+            .max(tracerInstantEvalStartCreateBodyOriginSplitLabelMax)
+            .optional(),
+        })
+        .optional(),
+      check: zod.enum(["resolution"]).optional(),
+      problem: zod
+        .string()
+        .max(tracerInstantEvalStartCreateBodyOriginProblemMax)
+        .optional(),
+    })
     .optional(),
 });
 
@@ -159080,6 +159129,7 @@ export const TracerTopicsMapListResponse = zod.object({
         one: zod.string().min(1),
         many: zod.string().min(1),
       }),
+      outcome_labels: zod.record(zod.string(), zod.string().min(1)).optional(),
       sessions_per_point: zod.number(),
       min_dots: zod.number(),
       total: zod.number(),
