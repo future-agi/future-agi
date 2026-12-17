@@ -14,6 +14,9 @@ STARTUP_SAFE_MANAGEMENT_COMMANDS = frozenset(
         "check",
         # Pricing V2 go-live environment and Stripe read-only check; writes nothing.
         "check_billing_v2_env",
+        # Read-only deployment summary (mode, Stripe key mode, webhook signing
+        # secret status); reads settings and the environment, writes nothing.
+        "deployment_status",
         "collectstatic",
         # First-account bootstrap and account recovery that self-hosted
         # installs tell an operator to run ("Forgot password" without email

@@ -750,6 +750,14 @@ const EvalPickerConfigFull = ({
   };
   const [compositeChildWeights, setCompositeChildWeights] = useState({});
   const [compositeReady, setCompositeReady] = useState(false);
+  const hydrateCompositeWeights = useCallback((children) => {
+    if (!Array.isArray(children)) return;
+    const weights = {};
+    children.forEach((c) => {
+      if (c?.child_id != null) weights[c.child_id] = c.weight ?? 1;
+    });
+    setCompositeChildWeights(weights);
+  }, []);
   const compositePopulatedRef = useRef(false);
   useEffect(() => {
     if (!isComposite) return;
@@ -1192,6 +1200,8 @@ const EvalPickerConfigFull = ({
       ),
     );
 
+    if (versionSelectionChanged) hydrateCompositeWeights(config.children);
+
     if (isEditMode) {
       setEvalName(evalData?.name || fullEval?.name || "");
       setEvalDescription(readInstanceDescription(evalData));
@@ -1218,6 +1228,7 @@ const EvalPickerConfigFull = ({
     loadedVersion,
     defaultVersion,
     runsDefaultVersion,
+    hydrateCompositeWeights,
   ]);
 
   // ── Populate from eval detail (same logic as EvalDetailPage) ──
@@ -1692,6 +1703,7 @@ const EvalPickerConfigFull = ({
                   : selectedVersionId,
             }
           : {}),
+        isDirty,
         data_injection: dataInjection,
         error_localizer_enabled: errorLocalizerActive,
         composite_weight_overrides: compositeChildWeights,
@@ -1731,6 +1743,7 @@ const EvalPickerConfigFull = ({
       },
       ...decision.payload,
       versionId: selectedVersionId,
+      isDirty,
       ...(selectedVersionId
         ? {
             pinned_version_id:
@@ -1804,6 +1817,7 @@ const EvalPickerConfigFull = ({
     decision.active,
     decision.payload,
     decisionRunConfig,
+    isDirty,
   ]);
 
   const draftBinding = useMemo(
@@ -2149,10 +2163,17 @@ const EvalPickerConfigFull = ({
             : ["variables_only"],
         );
         setUseInternet(config.check_internet ?? false);
+        hydrateCompositeWeights(config.children);
         setIsDirty(false);
       }
     },
-    [versions, fullEval, normalizedFullEval, normalizedEvalData],
+    [
+      versions,
+      fullEval,
+      normalizedFullEval,
+      normalizedEvalData,
+      hydrateCompositeWeights,
+    ],
   );
 
   // ── Save as new version (user evals only) ──
