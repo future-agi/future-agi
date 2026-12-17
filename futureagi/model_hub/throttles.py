@@ -30,6 +30,7 @@ from collections.abc import Sequence
 from typing import TYPE_CHECKING, NoReturn
 
 from django.conf import settings
+from django.core.exceptions import ImproperlyConfigured
 from rest_framework.exceptions import Throttled
 from rest_framework.request import Request
 from rest_framework.throttling import BaseThrottle
@@ -138,7 +139,11 @@ class PlatformFeatureLimited(_LimitedViewBase):
     def get_throttles(self) -> list[BaseThrottle]:
         throttles = super().get_throttles()
         self._platform_throttle = None
-        if self.request.method == "POST" and self.platform_throttle is not None:
+        if self.request.method == "POST":
+            if self.platform_throttle is None:
+                raise ImproperlyConfigured(
+                    f"{type(self).__name__} must set platform_throttle."
+                )
             self._platform_throttle = self.platform_throttle()
             throttles.append(self._platform_throttle)
         return throttles
