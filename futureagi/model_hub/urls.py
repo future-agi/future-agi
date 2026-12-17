@@ -141,6 +141,10 @@ from model_hub.views.experiments import (
 )
 from model_hub.views.judge_agreement import JudgeAgreementView
 from model_hub.views.kb import KnowledgeBaseViewSet
+from model_hub.views.leaderboards import (
+    LeaderboardDetailView,
+    LeaderboardsView,
+)
 from model_hub.views.metric import (
     AllMetricApiView,
     CreateMetricApiView,
@@ -1495,4 +1499,11 @@ urlpatterns += [
         name="dataset-folder",
     ),
     path("datasets/query/", DatasetQueryView.as_view(), name="datasets-query"),
+    # Leaderboards: saved boards that rank runs across datasets.
+    path("leaderboards/", LeaderboardsView.as_view(), name="leaderboards"),
+    path(
+        "leaderboards/<uuid:leaderboard_id>/",
+        LeaderboardDetailView.as_view(),
+        name="leaderboard-detail",
+    ),
 ]
