@@ -212,3 +212,263 @@ test("live gateway sustains > 40 concurrent sandbox exec/s per member without wr
   assert.equal(over.allowed, false);
   assert.ok(over.retryAfterMs > 0);
 });
+
+
+test("429 response names rateClass, limit, and plan, and refused API-key calls skip key exchange", async (t) => {
+  const config = configFor(t);
+  const tightLimiter = createRateLimiter({
+    store: createMemoryStore(),
+    classes: {
+      ...RATE_CLASSES,
+      "sandbox-exec": [{ scope: "user", capacity: 2, perSecond: 0.001 }],
+    },
+  });
+  const gateway = await startGateway(t, {
+    config,
+    manifest,
+    routePolicy,
+    rateLimiter: tightLimiter,
+    handler: {
+      exchange: () =>
+        new Response(
+          JSON.stringify({
+            accessToken: mintKeyAssertion({
+              sub: IDENTITY.sub,
+              org_id: IDENTITY.orgId,
+              workspace_id: IDENTITY.workspaceId,
+              role: "member",
+              products: { sandboxes: "active" },
+            }),
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+    },
+  });
+
+  const headers = {
+    "x-api-key": "test-api-key-1",
+    "x-secret-key": "test-secret-key-1",
+    "content-type": "application/json",
+  };
+  const call = () =>
+    fetch(`${gateway.base}${EXEC_PATH}`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ command: "echo ok" }),
+    });
+
+  const r1 = await call();
+  assert.equal(r1.status, 200);
+  const r2 = await call();
+  assert.equal(r2.status, 200);
+  assert.equal(gateway.calls.exchange.length, 2);
+  assert.equal(gateway.calls.upstream.length, 2);
+
+  // Third call hits sandbox-exec 429 BEFORE key exchange is called again.
+  const r3 = await call();
+  assert.equal(r3.status, 429);
+  assert.ok(Number(r3.headers.get("retry-after")) >= 1);
+  const body = await r3.json();
+  assert.equal(body.error, "omega_rate_limited");
+  assert.equal(body.rateClass, "sandbox-exec");
+  assert.equal(body.plan, "default");
+  assert.deepEqual(body.limit, {
+    scope: "user",
+    perSecond: 50,
+    burst: 100,
+  });
+  assert.equal(
+    gateway.calls.exchange.length,
+    2,
+    "refused 429 call must not pay a key exchange",
+  );
+  assert.equal(gateway.calls.upstream.length, 2);
+});
+
+test("concurrent first calls on one cold API key pay one key exchange and are then limited before theirs", async (t) => {
+  const tightLimiter = createRateLimiter({
+    store: createMemoryStore(),
+    classes: {
+      ...RATE_CLASSES,
+      "sandbox-exec": [{ scope: "user", capacity: 2, perSecond: 0.001 }],
+    },
+  });
+  const gateway = await startGateway(t, {
+    config: configFor(t),
+    manifest,
+    routePolicy,
+    rateLimiter: tightLimiter,
+    handler: {
+      exchange: async () => {
+        // A slow exchange, so every call arrives while the first one is still in flight.
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        return new Response(
+          JSON.stringify({
+            accessToken: mintKeyAssertion({
+              sub: IDENTITY.sub,
+              org_id: IDENTITY.orgId,
+              workspace_id: IDENTITY.workspaceId,
+              role: "member",
+              products: { sandboxes: "active" },
+            }),
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      },
+    },
+  });
+  const responses = await Promise.all(
+    Array.from({ length: 6 }, () =>
+      fetch(`${gateway.base}${EXEC_PATH}`, {
+        method: "POST",
+        headers: {
+          "x-api-key": "test-api-key-cold",
+          "x-secret-key": "test-secret-key-cold",
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ command: "echo ok" }),
+      }),
+    ),
+  );
+  const statuses = responses.map((response) => response.status).sort();
+  assert.deepEqual(statuses, [200, 200, 429, 429, 429, 429]);
+  assert.equal(gateway.calls.upstream.length, 2);
+  // Without the shared cold exchange every one of the 6 calls paid one. Here only the first
+  // call and the calls the limiter admitted do (the first call itself may be the one refused).
+  assert.ok(
+    gateway.calls.exchange.length <= 3,
+    `refused calls paid key exchanges: ${gateway.calls.exchange.length}`,
+  );
+});
+
+test("a token taken on cached API-key claims is refunded when the exchange or the fresh claims refuse the call", async (t) => {
+  const tightLimiter = createRateLimiter({
+    store: createMemoryStore(),
+    classes: {
+      ...RATE_CLASSES,
+      "sandbox-exec": [{ scope: "user", capacity: 2, perSecond: 0.001 }],
+    },
+  });
+  const keyAssertion = (sandboxes) =>
+    new Response(
+      JSON.stringify({
+        accessToken: mintKeyAssertion({
+          sub: IDENTITY.sub,
+          org_id: IDENTITY.orgId,
+          workspace_id: IDENTITY.workspaceId,
+          role: "member",
+          products: { sandboxes },
+        }),
+      }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    );
+  // What the key exchange answers next: the key is valid, then revoked, then its workspace's
+  // sandboxes are paused, then valid again.
+  let next = "active";
+  const gateway = await startGateway(t, {
+    config: configFor(t),
+    manifest,
+    routePolicy,
+    rateLimiter: tightLimiter,
+    handler: {
+      exchange: () =>
+        next === "revoked"
+          ? new Response(JSON.stringify({ code: "invalid_api_key" }), {
+              status: 401,
+              headers: { "content-type": "application/json" },
+            })
+          : keyAssertion(next),
+    },
+  });
+  const call = () =>
+    fetch(`${gateway.base}${EXEC_PATH}`, {
+      method: "POST",
+      headers: {
+        "x-api-key": "test-api-key-refund",
+        "x-secret-key": "test-secret-key-refund",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ command: "echo ok" }),
+    });
+
+  // Spends one of the two tokens and caches the key's claims.
+  assert.equal((await call()).status, 200);
+  // The cached claims admit the call, so it is pre-limited; the exchange then refuses it.
+  next = "revoked";
+  assert.equal((await call()).status, 401);
+  // The cached claims still admit; the fresh claims close the product to new work.
+  next = "paused";
+  assert.equal((await call()).status, 503);
+  // Both refused calls gave their token back, so one token is left for this call...
+  next = "active";
+  assert.equal((await call()).status, 200);
+  // ...and none after it.
+  assert.equal((await call()).status, 429);
+  assert.equal(gateway.calls.upstream.length, 2);
+});
+
+test("a key back after more than 5 idle minutes is limited before its key exchange, and a token taken for an identity the exchange no longer returns is refunded", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const OTHER_SUB = "00000002-2222-4222-8222-222222222222";
+  const store = createMemoryStore();
+  const tightLimiter = createRateLimiter({
+    store,
+    classes: {
+      ...RATE_CLASSES,
+      "sandbox-exec": [{ scope: "user", capacity: 2, perSecond: 0.00001 }],
+    },
+  });
+  let sub = IDENTITY.sub;
+  const gateway = await startGateway(t, {
+    config: configFor(t),
+    manifest,
+    routePolicy,
+    rateLimiter: tightLimiter,
+    handler: {
+      exchange: () =>
+        new Response(
+          JSON.stringify({
+            accessToken: mintKeyAssertion({
+              sub,
+              org_id: IDENTITY.orgId,
+              workspace_id: IDENTITY.workspaceId,
+              role: "member",
+              products: { sandboxes: "active" },
+            }),
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+    },
+  });
+  const call = (apiKey) =>
+    fetch(`${gateway.base}${EXEC_PATH}`, {
+      method: "POST",
+      headers: {
+        "x-api-key": apiKey,
+        "x-secret-key": "test-secret-key-idle",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ command: "echo ok" }),
+    });
+
+  // Key B spends one of its person's two tokens, then sits idle for 10 minutes; the exchange
+  // now returns another person for it (a re-pinned key).
+  assert.equal((await call("test-api-key-idle-b")).status, 200);
+  t.mock.timers.tick(10 * 60 * 1000);
+  sub = OTHER_SUB;
+  // Its cached identity takes the first person's last token before the exchange; the exchange
+  // names the other person, so that token goes back and the other person's bucket pays.
+  assert.equal((await call("test-api-key-idle-b")).status, 200);
+  // The refunded token is there for key A, a cold key of the first person...
+  sub = IDENTITY.sub;
+  assert.equal((await call("test-api-key-idle-a")).status, 200);
+  // ...and the bucket is now empty. Key A sits idle for 10 minutes and comes back: its call is
+  // refused on the cached identity before any key exchange.
+  t.mock.timers.tick(10 * 60 * 1000);
+  const exchanges = gateway.calls.exchange.length;
+  const refused = await call("test-api-key-idle-a");
+  assert.equal(refused.status, 429);
+  assert.equal((await refused.json()).rateClass, "sandbox-exec");
+  assert.equal(gateway.calls.exchange.length, exchanges);
+  assert.equal(gateway.calls.upstream.length, 3);
+});

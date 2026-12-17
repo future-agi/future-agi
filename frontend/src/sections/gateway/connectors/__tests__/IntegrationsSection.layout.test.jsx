@@ -12,7 +12,13 @@ import { LAYOUT_STORAGE_KEY } from "./ag-grid-mock";
 
 // The Connectors page opens on its card grid; Grid | List switches to the
 // comparison table and back, and the browser keeps the choice.
-const { api } = vi.hoisted(() => ({ api: { catalog: null } }));
+const { api } = vi.hoisted(() => ({
+  api: {
+    catalog: null,
+    catalogPromise: null,
+    myConnections: [],
+  },
+}));
 
 vi.mock(
   "src/sections/gateway/providers/hooks/useGatewayConfig",
@@ -27,7 +33,13 @@ vi.mock(
 );
 vi.mock("src/utils/axios", () => ({
   default: {
-    get: async () => ({ data: api.catalog }),
+    get: async (url) => {
+      if (url === "/agentcc/mcp/connect/") {
+        return { data: { result: { connections: api.myConnections } } };
+      }
+      if (api.catalogPromise) return api.catalogPromise;
+      return { data: api.catalog };
+    },
     post: vi.fn(),
     delete: vi.fn(),
   },
@@ -36,6 +48,7 @@ vi.mock("src/utils/axios", () => ({
       connectorCatalog: "/agentcc/connectors/catalog/",
       connectorAdd: (appId) => `/agentcc/connectors/apps/${appId}/add/`,
       mcpCredentials: "/agentcc/mcp/credentials/",
+      mcpConnections: "/agentcc/mcp/connect/",
     },
   },
 }));
@@ -85,6 +98,8 @@ function renderPage() {
 
 beforeEach(() => {
   api.catalog = clone(noneAdded);
+  api.catalogPromise = null;
+  api.myConnections = [];
   // No saved choice: the page's own default.
   window.localStorage.removeItem(LAYOUT_STORAGE_KEY);
 });
@@ -135,6 +150,114 @@ describe("the Connectors page layout", () => {
       "data-layout",
       "list",
     );
+  });
+  it("renders the catalog grid before MarketplaceMetricsStrip, PopularConnectorsStrip, and MyConnections with a single primary header action", async () => {
+    const user = userEvent.setup();
+    const baseApp = noneAdded.results[0];
+    const nativeApp = (id, name, ee_category) => ({
+      ...clone(baseApp),
+      id,
+      name,
+      ee_category,
+      default_provider: `${id}-mcp`,
+      providers: [
+        {
+          ...clone(baseApp.providers[0]),
+          id: `${id}-mcp`,
+          kind: "rest_openapi",
+          catalog_ref: `${id}/${id}-mcp@2026.12.1`,
+          tier: "verified",
+        },
+      ],
+    });
+    api.catalog = {
+      ...clone(noneAdded),
+      count: 3,
+      results: [
+        nativeApp("github", "GitHub", "developer"),
+        nativeApp("slack", "Slack", "communication"),
+        nativeApp("linear", "Linear", "productivity"),
+      ],
+    };
+    api.myConnections = [
+      {
+        server_id: "github",
+        app_slug: "github",
+        status: "active",
+        connected: true,
+        account_label: "dev@example.test",
+      },
+    ];
+
+    renderPage();
+    await screen.findByTestId("row-github");
+
+    const searchInput = screen.getByRole("textbox", { name: "Search apps" });
+    const grid = screen.getByTestId("integrations-grid");
+    const metricsStrip = screen.getByTestId("connectors-metrics-strip");
+    const popularStrip = screen.getByTestId("popular-connectors-strip");
+    const myConnections = await screen.findByRole("region", {
+      name: "Your accounts",
+    });
+
+    expect(
+      Boolean(
+        searchInput.compareDocumentPosition(grid) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ),
+    ).toBe(true);
+    expect(
+      Boolean(
+        grid.compareDocumentPosition(myConnections) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ),
+    ).toBe(true);
+    expect(
+      Boolean(
+        grid.compareDocumentPosition(metricsStrip) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ),
+    ).toBe(true);
+    expect(
+      Boolean(
+        grid.compareDocumentPosition(popularStrip) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ),
+    ).toBe(true);
+
+    // Single primary header action + overflow menu for secondary actions.
+    expect(screen.getByTestId("open-universal-mcp-btn")).toBeVisible();
+    expect(screen.queryByTestId("open-tool-router-btn")).toBeNull();
+    expect(
+      screen.queryByRole("link", { name: "Custom MCP server" }),
+    ).toBeNull();
+    expect(
+      screen.getByTestId("integrations-page").textContent,
+    ).not.toContain("bundle safe toolkits");
+
+    await user.click(screen.getByTestId("connectors-more-actions-btn"));
+    expect(
+      await screen.findByRole("menuitem", {
+        name: "Tool router & Virtual MCP",
+      }),
+    ).toBeVisible();
+    expect(
+      screen.getByRole("menuitem", { name: "Custom MCP server" }),
+    ).toHaveAttribute("href", "/dashboard/gateway/mcp?tab=servers");
+  });
+
+  it("renders ContentSkeleton instead of plain Loading apps text while loading", async () => {
+    api.catalogPromise = new Promise(() => {});
+    renderPage();
+
+    const loadingStatus = await screen.findByRole("status", {
+      name: "Loading apps",
+    });
+    expect(loadingStatus).toBeVisible();
+    expect(
+      loadingStatus.querySelectorAll(".MuiSkeleton-root").length,
+    ).toBeGreaterThan(0);
+    expect(screen.queryByText("Loading apps…")).toBeNull();
   });
 });
 

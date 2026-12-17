@@ -164,13 +164,15 @@ const ObservePage = React.memo(() => {
         params.set("tab", tabKey);
 
         if (isUsersView) {
-          // Users-typed views use a different config schema (config.filters is
-          // an object, not an array) and its own URL-state key pair.
-          if (activeConfig?.filters?.dateFilter) {
-            params.set(
-              "userDateFilter",
-              JSON.stringify(activeConfig.filters.dateFilter),
-            );
+          // Users views keep their date in display.dateFilter (UsersView
+          // getConfig; migration 0078 moved the legacy filters.dateFilter
+          // there). Seed it with the tab so the list does not render, and
+          // query, the default date between the switch and applyConfig.
+          const userDateFilter =
+            activeConfig?.display?.dateFilter ??
+            activeConfig?.filters?.dateFilter;
+          if (userDateFilter) {
+            params.set("userDateFilter", JSON.stringify(userDateFilter));
           }
         } else if (isSessionsView) {
           // Sessions uses sessionFilter / sessionDateFilter URL keys.

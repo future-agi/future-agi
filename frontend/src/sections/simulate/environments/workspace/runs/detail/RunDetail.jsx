@@ -29,6 +29,7 @@ import { RouterLink } from "src/routes/components";
 import { paths } from "src/routes/paths";
 import { fToNow } from "src/utils/format-time";
 import { CAPABILITY, useFeatureAllowed } from "src/hooks/useCapabilities";
+import CapabilityGate from "src/components/capability-gate";
 import {
   useDebugAnalysis,
   useRunDetail,
@@ -115,6 +116,7 @@ import useCallListNavigation from "./useCallListNavigation";
 import { trialsOf } from "./trialsOf";
 import useOpenCallParam from "./useOpenCallParam";
 import EvaluateTab from "./evaluate/EvaluateTab";
+import RunInsightsTab from "./insights/RunInsightsTab";
 import {
   UNKNOWN_COUNTS_REASON,
   debugFailuresBlockedReason,
@@ -207,6 +209,7 @@ export default function RunDetail({
     trials: showTrials && selfImprovementOpen,
     analytics: true,
     evaluate: backed,
+    insights: backed,
     report: showReportTab,
     logs: true,
   };
@@ -1201,6 +1204,7 @@ export default function RunDetail({
             )}
             <Tab value="analytics" label="Analytics" />
             {backed && <Tab value="evaluate" label="Evaluate" />}
+            {backed && <Tab value="insights" label="Insights" />}
             {showReportTab && <Tab value="report" label="Report" />}
             <Tab value="logs" label="Logs" />
           </CustomTabs>
@@ -1345,6 +1349,61 @@ export default function RunDetail({
               askFor={askFor}
               onAskCallsUsed={() => setAskFor(null)}
             />
+          )}
+
+          {/* Reports on this run's saved calls, as Observe's Insights. A
+              licensed feature, as on Observe: without it the tab shows the
+              upgrade gate. Mounted only while open, so its reads wait for it.
+              A finding's Improve agent opens the Launch fix dialog on the
+              finding's scenarios, the finding as its opening note. */}
+          {tab === "insights" && backed && (
+            <CapabilityGate feature={CAPABILITY.INSIGHTS} label="Insights">
+              <RunInsightsTab
+                executionId={executionId}
+                runLabel={
+                  fixRun
+                    ? `Check run ${fixRun.label}`
+                    : identity
+                      ? `Run ${identity.ordinal}`
+                      : "This run"
+                }
+                disabledReason={
+                  !access.canRun
+                    ? "You don't have permission to run reports on this run."
+                    : live
+                      ? "Wait for this run to finish before reporting on its trials."
+                      : null
+                }
+                onOpenCall={(callId) => openById(callId)}
+                onShowCalls={(callIds) =>
+                  openCallsWith({ callExecutionId: callIds })
+                }
+                onImproveAgent={
+                  canOfferEpoch && access.canRun
+                    ? ({ scenarioKeys, brief }) => {
+                        // Only a case that failed can be a target: a passing one is also a
+                        // must-pass case, and the server refuses a fix whose targets passed.
+                        const fixable = new Set(
+                          (fixOptions?.scenarios ?? [])
+                            .filter((one) => one.failing_sub_goals?.length)
+                            .map((one) => one.key),
+                        );
+                        const keys = scenarioKeys.filter((key) =>
+                          fixable.has(key),
+                        );
+                        // With none of the finding's cases fixable the form opens on its own
+                        // suggestion, so the finding's brief does not go beside cases it
+                        // does not describe.
+                        setFixTargets({
+                          keys: keys.length ? keys : undefined,
+                          note: keys.length ? brief || undefined : undefined,
+                        });
+                        setFixLaunching(true);
+                      }
+                    : undefined
+                }
+              />
+            </CapabilityGate>
           )}
 
           {tab === "report" && showReportTab && (
