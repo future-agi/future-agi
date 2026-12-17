@@ -36,6 +36,43 @@ const loginPaths = {
 };
 
 const LEGACY_TOKEN_PARAMS = ["access_token", "refresh_token", "sso_token", "sso_code"];
+// Sign-in handoff parameters can arrive in the URL fragment or the query
+// string; both are cleared once read. A bearer sso_token is never honoured
+// from the URL any more (only the one-time sso_code is redeemed), but a stale
+// one is still scrubbed.
+const SSO_URL_PARAMS = ["sso_code", "sso_token", "is_new_user"];
+
+function readHandoffParam(hashParams, queryParams, name) {
+  return hashParams.get(name) ?? queryParams.get(name);
+}
+
+function stripSsoParamsFromUrl(queryParams, hashParams) {
+  const hasQueryParam = SSO_URL_PARAMS.some((name) => queryParams.has(name));
+  const hasHashParam = SSO_URL_PARAMS.some((name) => hashParams.has(name));
+  if (!hasQueryParam && !hasHashParam) return;
+
+  let nextSearch = window.location.search || "";
+  if (hasQueryParam) {
+    const cleanQuery = new URLSearchParams(queryParams);
+    SSO_URL_PARAMS.forEach((name) => cleanQuery.delete(name));
+    const serialized = cleanQuery.toString();
+    nextSearch = serialized ? `?${serialized}` : "";
+  }
+
+  let nextHash = window.location.hash || "";
+  if (hasHashParam) {
+    const cleanHash = new URLSearchParams(hashParams);
+    SSO_URL_PARAMS.forEach((name) => cleanHash.delete(name));
+    const serialized = cleanHash.toString();
+    nextHash = serialized ? `#${serialized}` : "";
+  }
+
+  window.history.replaceState(
+    null,
+    "",
+    `${window.location.pathname}${nextSearch}${nextHash}`,
+  );
+}
 
 // ----------------------------------------------------------------------
 
@@ -70,17 +107,25 @@ function Container({ children }) {
   } = useOrganization();
 
   const check = useCallback(() => {
-    const queryParams = new URLSearchParams(location.search);
+    const hashParams = new URLSearchParams(
+      (window.location.hash || "").replace(/^#/, ""),
+    );
+    const queryParams = new URLSearchParams(window.location.search);
     // AWS Marketplace launches no longer put access/refresh tokens in the
     // URL; they arrive at sign-in with a link code (see aws-marketplace-link).
-    const ssoCode = queryParams.get("sso_code");
-    const handoffKind = queryParams.get("auth") === "saml" ? "saml" : "sso";
-    const isNewOAuthUser = queryParams.get("is_new_user") === "true";
+    const ssoCode = readHandoffParam(hashParams, queryParams, "sso_code");
+    const handoffKind =
+      readHandoffParam(hashParams, queryParams, "auth") === "saml"
+        ? "saml"
+        : "sso";
+    const isNewOAuthUser =
+      readHandoffParam(hashParams, queryParams, "is_new_user") === "true";
 
     if (!authenticated) {
       if (ssoCode) {
         if (handoffAttempted.current) return;
         handoffAttempted.current = true;
+        stripSsoParamsFromUrl(queryParams, hashParams);
         redeemSsoHandoff(ssoCode, handoffKind)
           .then(() => {
             if (isNewOAuthUser) {
@@ -145,6 +190,7 @@ function Container({ children }) {
 
       router.replace(href);
     } else {
+      stripSsoParamsFromUrl(queryParams, hashParams);
       const storedSamlNext = sessionStorage.getItem("fai_saml_next");
       if (storedSamlNext !== null) {
         sessionStorage.removeItem("fai_saml_next");

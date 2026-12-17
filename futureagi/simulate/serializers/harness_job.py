@@ -3,6 +3,7 @@ from __future__ import annotations
 import math
 import re
 from collections.abc import Mapping
+from decimal import Decimal
 from typing import Any, get_args
 from urllib.parse import urlsplit
 
@@ -1707,9 +1708,12 @@ class HarnessRunCreateSerializer(serializers.Serializer):
     agent_version_id = serializers.UUIDField(required=False, allow_null=True)
     environment_version_id = serializers.UUIDField(required=False, allow_null=True)
     suite_version_id = serializers.UUIDField(required=False, allow_null=True)
-    max_credits = serializers.IntegerField(
-        min_value=1,
-        max_value=MAX_RUN_CREDITS,
+    max_credits = serializers.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        coerce_to_string=False,
+        min_value=Decimal("0.01"),
+        max_value=Decimal(str(MAX_RUN_CREDITS)),
         required=False,
         allow_null=True,
         help_text=(
@@ -1977,11 +1981,186 @@ class HarnessPreflightCredentialsSerializer(serializers.Serializer):
     requirements = serializers.ListField(child=serializers.JSONField())
     credential_choices = serializers.ListField(child=serializers.JSONField())
     probe = serializers.ListField(child=serializers.JSONField())
+    verdict = serializers.ChoiceField(
+        choices=("pass", "warn", "block"),
+        required=False,
+        allow_null=True,
+    )
+
+
+class HarnessPreflightIssueSerializer(serializers.Serializer):
+    code = serializers.CharField()
+    message = serializers.CharField(allow_blank=True)
+    fix_suggestion = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True
+    )
+    evidence = serializers.ListField(
+        child=JsonValueField(allow_null=True), required=False, default=list
+    )
+
+
+class HarnessPreflightMissingEnvPromptSerializer(serializers.Serializer):
+    required = serializers.ListField(  # type: ignore[assignment]
+        child=serializers.CharField(), required=False, default=list
+    )
+    either_or_groups = serializers.ListField(
+        child=serializers.ListField(child=serializers.CharField()),
+        required=False,
+        default=list,
+    )
+    optional = serializers.ListField(
+        child=serializers.CharField(), required=False, default=list
+    )
+    missing_required = serializers.ListField(
+        child=serializers.CharField(), required=False, default=list
+    )
+    unsatisfied_groups = serializers.ListField(
+        child=serializers.ListField(child=serializers.CharField()),
+        required=False,
+        default=list,
+    )
+    all_required = serializers.ListField(
+        child=serializers.CharField(), required=False, default=list
+    )
+    all_optional = serializers.ListField(
+        child=serializers.CharField(), required=False, default=list
+    )
+
+
+class HarnessPreflightGatePromptSerializer(serializers.Serializer):
+    has_prompt = serializers.BooleanField(required=False)
+    text = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+    prompt_text = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True
+    )
+    files = serializers.ListField(
+        child=serializers.CharField(), required=False, default=list
+    )
+    prompt_files = serializers.ListField(
+        child=serializers.CharField(), required=False, default=list
+    )
+    prompt_source = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True
+    )
+    evidence = serializers.ListField(
+        child=JsonValueField(allow_null=True), required=False, default=list
+    )
+    confidence = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True
+    )
+
+
+class HarnessPreflightGateEnvVarsSerializer(serializers.Serializer):
+    required = serializers.ListField(  # type: ignore[assignment]
+        child=serializers.CharField(), required=False, default=list
+    )
+    optional = serializers.ListField(
+        child=serializers.CharField(), required=False, default=list
+    )
+    either_or_groups = serializers.ListField(
+        child=serializers.ListField(child=serializers.CharField()),
+        required=False,
+        default=list,
+    )
+    all_names = serializers.ListField(
+        child=serializers.CharField(), required=False, default=list
+    )
+    evidence = serializers.DictField(
+        child=JsonValueField(allow_null=True), required=False, default=dict
+    )
+    confidence = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True
+    )
+
+
+class HarnessPreflightGateConfidenceSerializer(serializers.Serializer):
+    overall = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+    framework = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+    tools = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+    prompt = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+    env_vars = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+    run_mode = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+
+
+class HarnessPreflightGateSourceStatsSerializer(serializers.Serializer):
+    total_files = serializers.IntegerField(min_value=0, required=False)
+    total_bytes = serializers.IntegerField(min_value=0, required=False)
+    code_or_config_files = serializers.IntegerField(min_value=0, required=False)
+    skipped_oversized_files = serializers.IntegerField(min_value=0, required=False)
+    subfolder = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+
+
+class HarnessPreflightGateComputeSavedSerializer(serializers.Serializer):
+    sandbox_skipped = serializers.BooleanField(required=False)
+    sandbox_seconds = serializers.FloatField(min_value=0, required=False)
+    estimated_credits = serializers.FloatField(min_value=0, required=False)
+
+
+class HarnessPreflightPrebuildGateSerializer(serializers.Serializer):
+    verdict = serializers.ChoiceField(choices=("pass", "warn", "block"))
+    should_start_sandbox = serializers.BooleanField(required=False)
+    agent_found = serializers.BooleanField(required=False)
+    entrypoints = serializers.ListField(
+        child=serializers.CharField(), required=False, default=list
+    )
+    framework = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+    framework_version = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True
+    )
+    secondary_frameworks = serializers.ListField(
+        child=serializers.CharField(), required=False, default=list
+    )
+    tools = serializers.ListField(
+        child=JsonValueField(allow_null=True), required=False, default=list
+    )
+    tool_names = serializers.ListField(
+        child=serializers.CharField(), required=False, default=list
+    )
+    prompt = HarnessPreflightGatePromptSerializer(required=False, allow_null=True)
+    env_vars = HarnessPreflightGateEnvVarsSerializer(required=False, allow_null=True)
+    run_mode = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+    install_command = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True
+    )
+    install_family = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True
+    )
+    start_command = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True
+    )
+    confidence = HarnessPreflightGateConfidenceSerializer(
+        required=False, allow_null=True
+    )
+    evidence = JsonValueField(required=False, allow_null=True)
+    suggested_subfolders = serializers.ListField(
+        child=serializers.CharField(), required=False, default=list
+    )
+    source_stats = HarnessPreflightGateSourceStatsSerializer(
+        required=False, allow_null=True
+    )
+    estimated_compute_saved = HarnessPreflightGateComputeSavedSerializer(
+        required=False, allow_null=True
+    )
+    elapsed_ms = serializers.FloatField(min_value=0, required=False)
 
 
 class HarnessPreflightResponseSerializer(serializers.Serializer):
     ready_to_submit = serializers.BooleanField()
     state = serializers.ChoiceField(choices=("connected", "failed"))
+    verdict = serializers.ChoiceField(
+        choices=("pass", "warn", "block"),
+        required=False,
+        allow_null=True,
+    )
+    warnings = HarnessPreflightIssueSerializer(many=True, required=False)
+    blocks = HarnessPreflightIssueSerializer(many=True, required=False)
+    info_notes = HarnessPreflightIssueSerializer(many=True, required=False)
+    missing_env_prompt = HarnessPreflightMissingEnvPromptSerializer(
+        required=False, allow_null=True
+    )
+    prebuild_gate = HarnessPreflightPrebuildGateSerializer(
+        required=False, allow_null=True
+    )
     checks = HarnessPreflightCheckSerializer(many=True)
     credentials = HarnessPreflightCredentialsSerializer()
     parallelism_enabled = serializers.BooleanField()

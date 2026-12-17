@@ -224,7 +224,7 @@ class TestMigrationAndUrlWiring:
         assert normalize_gateway_log_storage_mode("indexed") == "observe_100"
         assert normalize_gateway_log_storage_mode("zdr") == "off"
 
-    def test_fresh_org_defaults_gateway_log_storage_mode_to_raw_050_and_honors_zdr_off(
+    def test_fresh_org_defaults_gateway_log_storage_mode_to_off_and_honors_zdr_off(
         self, retention_env
     ):
         field = OrganizationRetentionPolicy._meta.get_field("gateway_log_storage_mode")
@@ -235,11 +235,10 @@ class TestMigrationAndUrlWiring:
             "u-fresh-admin", "fresh-admin@example.com", org, level=Level.ADMIN
         )
 
-        # Fresh org with no retention row defaults to raw_050 (ON)
+        # A Cloud org with no gateway_logs row stores nothing until it turns
+        # storage on (stored logs are billed per GB).
         summary = get_org_retention_summary(org, stored_gb_map={})
-        assert (
-            summary["gateway_log_storage_mode"] == GatewayLogStorageModeChoices.RAW_050
-        )
+        assert summary["gateway_log_storage_mode"] == GatewayLogStorageModeChoices.OFF
 
         # Explicit ZDR opt-out still turns storage OFF
         updated_off = apply_retention_change(

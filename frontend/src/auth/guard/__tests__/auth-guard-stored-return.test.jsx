@@ -80,7 +80,11 @@ const SSO_SEARCH = "?sso_code=handoff-code";
 let assigned;
 let origin;
 
-function stubLocation(pathname = CURRENT_PATH, search = SSO_SEARCH) {
+function stubLocation(
+  pathname = CURRENT_PATH,
+  search = SSO_SEARCH,
+  hash = "",
+) {
   assigned = [];
   const stub = {
     origin,
@@ -88,9 +92,9 @@ function stubLocation(pathname = CURRENT_PATH, search = SSO_SEARCH) {
     host: new URL(origin).host,
     pathname,
     search,
-    hash: "",
+    hash,
     get href() {
-      return `${origin}${pathname}${search}`;
+      return `${origin}${pathname}${search}${hash}`;
     },
     set href(value) {
       assigned.push(value);
@@ -194,6 +198,74 @@ describe("auth guard stored return path after single sign-on", () => {
     await waitFor(() => expect(assigned).toEqual(["/dashboard/falcon-ai"]));
     expect(localStorage.getItem("initial-render")).toBe("done");
     expect(localStorage.getItem("redirectUrl")).toBeNull();
+  });
+
+  it("redeems sso_code and is_new_user from the URL fragment", async () => {
+    const replaceStateSpy = vi.spyOn(window.history, "replaceState");
+    stubLocation(CURRENT_PATH, "", "#sso_code=fragment-code&is_new_user=true");
+
+    renderGuard();
+
+    await waitFor(() => expect(assigned).toEqual([CURRENT_PATH]));
+    expect(mocks.post).toHaveBeenCalledWith(
+      "/accounts/handoff/redeem/",
+      { code: "fragment-code", kind: "sso" },
+      { withCredentials: true, headers: { Authorization: "" } },
+    );
+    expect(localStorage.getItem("accessToken")).toBe("token-value");
+    expect(localStorage.getItem("isNewOAuthSignup")).toBe("1");
+    expect(replaceStateSpy).toHaveBeenCalledWith(null, "", CURRENT_PATH);
+    replaceStateSpy.mockRestore();
+  });
+
+  it("prefers fragment sso_code over query and strips both while keeping other params", async () => {
+    const replaceStateSpy = vi.spyOn(window.history, "replaceState");
+    stubLocation(
+      CURRENT_PATH,
+      "?sso_code=query-code&tab=runs",
+      "#sso_code=fragment-code",
+    );
+
+    renderGuard();
+
+    await waitFor(() => expect(assigned).toEqual([CURRENT_PATH]));
+    expect(mocks.post).toHaveBeenCalledWith(
+      "/accounts/handoff/redeem/",
+      { code: "fragment-code", kind: "sso" },
+      { withCredentials: true, headers: { Authorization: "" } },
+    );
+    expect(replaceStateSpy).toHaveBeenCalledWith(
+      null,
+      "",
+      `${CURRENT_PATH}?tab=runs`,
+    );
+    replaceStateSpy.mockRestore();
+  });
+
+  it("never signs in with a legacy sso_token from the URL fragment", () => {
+    stubLocation(CURRENT_PATH, "", "#sso_token=fragment-token");
+
+    renderGuard();
+
+    expect(mocks.post).not.toHaveBeenCalled();
+    expect(localStorage.getItem("accessToken")).toBeNull();
+    expect(assigned).toEqual([]);
+  });
+
+  it("strips fragment sso_token when already authenticated", () => {
+    const replaceStateSpy = vi.spyOn(window.history, "replaceState");
+    mocks.auth.authenticated = true;
+    stubLocation(CURRENT_PATH, "?tab=runs", "#sso_token=fragment-token");
+
+    renderGuard();
+
+    expect(replaceStateSpy).toHaveBeenCalledWith(
+      null,
+      "",
+      `${CURRENT_PATH}?tab=runs`,
+    );
+    expect(assigned).toEqual([]);
+    replaceStateSpy.mockRestore();
   });
 });
 

@@ -86,15 +86,24 @@ export async function awaitPendingSsoHandoff() {
   }
 }
 
+const HANDOFF_URL_PARAMS = ["sso_code", "sso_token", "auth", "next", "is_new_user"];
+
 export function bootstrapSamlSession() {
+  // Handoff parameters may arrive in the URL fragment or the query string;
+  // the fragment wins and both are cleared. Only the one-time sso_code is
+  // redeemed; a bearer sso_token in the URL is never used.
+  const hash = new URLSearchParams(
+    (window.location.hash || "").replace(/^#/, ""),
+  );
   const query = new URLSearchParams(window.location.search);
-  const code = query.get("sso_code");
+  const param = (name) => hash.get(name) ?? query.get(name);
+  const code = param("sso_code");
   if (!code) {
     pendingHandoffPromise = null;
     return false;
   }
 
-  const isSaml = query.get("auth") === "saml";
+  const isSaml = param("auth") === "saml";
   const kind = isSaml ? "saml" : "sso";
 
   if (isSaml) {
@@ -119,14 +128,14 @@ export function bootstrapSamlSession() {
     delete axios.defaults.headers.common.Authorization;
   }
 
-  const next = query.get("next");
+  const next = param("next");
   if (isSaml) {
     if (isSafeSamlNext(next)) {
       sessionStorage.setItem(SAML_NEXT_KEY, next);
     }
   } else {
     sessionStorage.setItem(OAUTH_HANDOFF_KEY, "1");
-    if (query.get("is_new_user") === "true") {
+    if (param("is_new_user") === "true") {
       localStorage.setItem("isNewOAuthSignup", "1");
       localStorage.setItem("isNewOAuthSignupAt", String(Date.now()));
     }
@@ -135,13 +144,20 @@ export function bootstrapSamlSession() {
     }
   }
 
-  ["sso_code", "auth", "next", "is_new_user"].forEach((param) =>
-    query.delete(param),
-  );
+  const hashHadHandoff = HANDOFF_URL_PARAMS.some((name) => hash.has(name));
+  HANDOFF_URL_PARAMS.forEach((name) => {
+    query.delete(name);
+    hash.delete(name);
+  });
   const remaining = query.toString();
+  let nextHash = window.location.hash || "";
+  if (hashHadHandoff) {
+    const remainingHash = hash.toString();
+    nextHash = remainingHash ? `#${remainingHash}` : "";
+  }
   const nextLocation = `${window.location.pathname}${
     remaining ? `?${remaining}` : ""
-  }${window.location.hash}`;
+  }${nextHash}`;
   history.replaceState(null, "", nextLocation);
 
   pendingHandoffPromise = redeemSsoHandoff(code, kind);
