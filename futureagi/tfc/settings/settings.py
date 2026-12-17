@@ -159,6 +159,17 @@ METRICS_RETENTION_DAYS_PROVIDER = (
     "tfc.capabilities.retention.current_trace_retention_days"
 )
 
+# ClickHouse trace retention (manage.py ch_trace_retention). 0 keeps all data
+# outside Cloud; data goes only after its window plus the grace.
+TRACE_RETENTION_DAYS = _bounded_env_int(
+    "TRACE_RETENTION_DAYS", 0, minimum=0, maximum=3650
+)
+TRACE_RETENTION_GRACE_DAYS = _bounded_env_int(
+    "TRACE_RETENTION_GRACE_DAYS", 90, minimum=0, maximum=365
+)
+# Empty on a single node; the cluster name ch25_apply_schema --cluster uses.
+TRACE_RETENTION_CH_CLUSTER = os.getenv("TRACE_RETENTION_CH_CLUSTER", "").strip()
+
 # Optional ClickHouse cluster whose entries intentionally expose each physical
 # replica as one read shard. Dashboard heavy reads use it only after validating
 # the identifier in the query builder; an empty value keeps the local-table
