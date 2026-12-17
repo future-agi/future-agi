@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "coreweave"
-version: "1.0.0"
+version: "1.0.1"
 name: "CoreWeave"
 description: "Orchestrate CoreWeave GPU Kubernetes clusters, Slurm partitions, InfiniBand, and NVMe volumes."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.coreweave.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.coreweave.com/"

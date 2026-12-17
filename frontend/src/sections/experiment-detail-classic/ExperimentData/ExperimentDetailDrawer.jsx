@@ -1,6 +1,7 @@
-import { Alert, Box, Button, Drawer } from "@mui/material";
+import { Alert, Box, Button } from "@mui/material";
 import PropTypes from "prop-types";
 import React, { useEffect, useState } from "react";
+import SideDrawer from "src/components/side-drawer";
 import ExperimentDetailDrawerContent from "./ExperimentDetailDrawerContent";
 import { useMutation } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
@@ -792,12 +793,13 @@ const ExperimentDetailDrawer = ({
   const prevRowId = row?.index <= 0;
 
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
       open={open}
       onClose={onClose}
+      size="lg"
       PaperProps={{
         sx: {
+          width: "auto",
           height: "100vh",
           position: "fixed",
           zIndex: 9999,
@@ -856,7 +858,7 @@ const ExperimentDetailDrawer = ({
         refreshGrid={refreshGrid}
         showDiffModeButton={showDiffModeButton}
       />
-    </Drawer>
+    </SideDrawer>
   );
 };
 

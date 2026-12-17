@@ -91,6 +91,22 @@ EVAL_USAGE_CLICKHOUSE_ENABLED = os.getenv(
     "true",
 ).lower() in ("true", "1", "t", "yes", "y")
 
+# Agent-eval Data Injection: trace and session contexts carry a bounded digest
+# of span inputs/outputs (tool spans first) so the judge sees tool evidence
+# without having to call explore_trace, and the session read behind it is
+# capped (tracer.utils.eval.SESSION_CONTEXT_SPAN_READ_CAP). On by default for
+# Test Evaluation in the eval builder, whose session read is capped either
+# way. Off by default for eval tasks: with it off, task runs read and send
+# exactly the contexts they did before the digest existed.
+_TRUTHY_ENV = ("true", "1", "t", "yes", "y", "on")
+AGENT_EVAL_CONTEXT_DIGEST_PLAYGROUND = (
+    os.getenv("AGENT_EVAL_CONTEXT_DIGEST_PLAYGROUND", "true").strip().lower()
+    in _TRUTHY_ENV
+)
+AGENT_EVAL_CONTEXT_DIGEST_TASKS = (
+    os.getenv("AGENT_EVAL_CONTEXT_DIGEST_TASKS", "false").strip().lower() in _TRUTHY_ENV
+)
+
 
 def _split_env(name: str, default: str = "") -> list[str]:
     """Parse a comma-separated env var into a list."""
@@ -864,6 +880,9 @@ ACTIVATION_RUNTIME_STATE_REQUIRED = os.environ.get(
 FUTUREAGI_CLOUD_GATEWAY_URL = os.environ.get(
     "FUTUREAGI_CLOUD_GATEWAY_URL", "https://gateway.futureagi.com"
 )
+# Shared gateway budget for Protect and Protect Flash, in seconds. The
+# evaluator falls back to 20 unless this is a positive, finite number.
+PROTECT_TIMEOUT_SECONDS = os.environ.get("PROTECT_TIMEOUT_SECONDS", "20")
 
 # ── Multi-Region ──────────────────────────────────────────────
 REGION = os.environ.get("REGION", "us")
@@ -1459,6 +1478,10 @@ ALK_HOSTED_BUILDER_SESSION = os.getenv(
 )
 # Development only: an ALK source tree a chat sandbox runs instead of the one in its image.
 ALK_HOSTED_SOURCE_OVERLAY = os.getenv("ALK_HOSTED_SOURCE_OVERLAY", "")
+ALK_RUNNER_PYTHON = os.getenv("ALK_RUNNER_PYTHON", "")
+AGENTCC_BASE_URL = os.getenv("AGENTCC_BASE_URL", "")
+AGENTCC_API_KEY = os.getenv("AGENTCC_API_KEY", "")
+ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY", "")
 DAYTONA_API_KEY = os.getenv("DAYTONA_API_KEY", "")
 DAYTONA_API_URL = os.getenv("DAYTONA_API_URL") or None
 DAYTONA_TARGET = os.getenv("DAYTONA_TARGET") or None
@@ -1521,9 +1544,23 @@ AGENT_FIX_MAX_RUNNING_PER_ORG = _env_int("AGENT_FIX_MAX_RUNNING_PER_ORG", 3)
 # Per-org Epoch defaults when PlanEntitlement has no value (OSS, self-hosted, or pre-sync; -1 = unlimited).
 AGENT_FIX_MAX_QUEUED_PER_ORG = _env_int("AGENT_FIX_MAX_QUEUED_PER_ORG", 10)
 AGENT_FIX_MONTHLY_RUNS_PER_ORG = _env_int("AGENT_FIX_MONTHLY_RUNS_PER_ORG", -1)
-AGENT_FIX_MONTHLY_SPEND_CREDITS_PER_ORG = int(
-    os.getenv("AGENT_FIX_MONTHLY_SPEND_CREDITS_PER_ORG", "-1")
-)
+# Monthly Epoch spend per org in $1.00 credits (-1 = unlimited). Set it with
+# AGENT_FIX_MONTHLY_SPEND_USD_PER_ORG. The older AGENT_FIX_MONTHLY_SPEND_CREDITS_PER_ORG
+# was in $0.01 credits; when only it is set, it is read in those units (1500 = $15),
+# rounded down to whole credits with at least 1 for a positive cap.
+if os.getenv("AGENT_FIX_MONTHLY_SPEND_USD_PER_ORG", "").strip():
+    AGENT_FIX_MONTHLY_SPEND_CREDITS_PER_ORG = int(
+        os.environ["AGENT_FIX_MONTHLY_SPEND_USD_PER_ORG"]
+    )
+else:
+    _legacy_epoch_spend_cents = int(
+        os.getenv("AGENT_FIX_MONTHLY_SPEND_CREDITS_PER_ORG", "-1")
+    )
+    AGENT_FIX_MONTHLY_SPEND_CREDITS_PER_ORG = (
+        _legacy_epoch_spend_cents
+        if _legacy_epoch_spend_cents <= 0
+        else max(1, _legacy_epoch_spend_cents // 100)
+    )
 AGENT_FIX_START_RATE_PER_HOUR = _env_int("AGENT_FIX_START_RATE_PER_HOUR", 30)
 # Optional emergency ops ceiling on how long a queued fix waits for capacity (0 = never
 # times out in queue). When positive, a fix whose time limit plus
@@ -1812,6 +1849,14 @@ RL_TEST_EVALUATION_AUTHORED_POLICY_ONLY = _rl_flag(
 # When False, /health still refuses missing or "unavailable" isolation while allowing
 # "fixed_user" on templates that report it; True requires "per_user" isolation.
 RL_SESSION_REQUIRE_ISOLATION = _rl_flag("RL_SESSION_REQUIRE_ISOLATION", False)
+# RL episode metering (OME-2660): each session's simulator calls go through its own gateway key
+# in the platform's organization and are charged what the gateway logged. The organization is
+# this one when set, else the one holding AGENTCC_HARNESS_API_KEY; with neither, episodes are
+# charged the sandbox's own usage record. The settle waits this long for the gateway's log flush.
+RL_METERING_PLATFORM_ORG_ID = os.getenv("RL_METERING_PLATFORM_ORG_ID", "").strip()
+RL_METERING_SETTLE_DELAY_SECONDS = _rl_positive_int(
+    "RL_METERING_SETTLE_DELAY_SECONDS", 120
+)
 RL_READY_WITHHELD = [
     w.strip() for w in os.getenv("RL_READY_WITHHELD", "").split(",") if w.strip()
 ]
@@ -1958,14 +2003,29 @@ HARNESS_HOSTED_DESIGN_REVIEW_ENABLED = os.getenv(
 HARNESS_EVAL_SUGGESTIONS_ENABLED = os.getenv(
     "HARNESS_EVAL_SUGGESTIONS_ENABLED", ""
 ).lower() in ("1", "true", "yes")
-# Container-image world inspection/proof/sealing ("World from your image"). Off by
-# default until execution moves from in-process web workers to hosted sandbox jobs
-# (`python -m fi.alk.harness.container_image`).
+# Container-image world inspection/proof/sealing ("World from your image"). On by
+# default; set to "false"/"0"/"no"/"off" to disable.
 HARNESS_CONTAINER_IMAGE_WORLDS_ENABLED = os.getenv(
-    "HARNESS_CONTAINER_IMAGE_WORLDS_ENABLED", ""
-).lower() in ("1", "true", "yes")
+    "HARNESS_CONTAINER_IMAGE_WORLDS_ENABLED", "true"
+).strip().lower() not in ("0", "false", "no", "off")
 HARNESS_CONTAINER_IMAGE_PROOF_POSTGRES_DSN = (
     os.getenv("HARNESS_CONTAINER_IMAGE_PROOF_POSTGRES_DSN", "").strip() or None
+)
+# Where container-image inspection and build pre-check execute: "sandbox" (default,
+# isolated E2B helper sandbox using pure-Python OCI registry pulls) or "in_process"
+# (local dev with fi.alk and Docker installed). Any other value fails loud with 503.
+HARNESS_CONTAINER_IMAGE_EXECUTOR = (
+    (os.getenv("HARNESS_CONTAINER_IMAGE_EXECUTOR") or "sandbox").strip().lower()
+)
+# Additional egress domains (comma-separated, wildcards like *.example.com allowed)
+# permitted for the isolated container-image inspection sandbox on top of the
+# per-registry allowlist.
+HARNESS_CONTAINER_IMAGE_INSPECT_EGRESS_DOMAINS = tuple(
+    domain.strip().lower()
+    for domain in os.getenv("HARNESS_CONTAINER_IMAGE_INSPECT_EGRESS_DOMAINS", "").split(
+        ","
+    )
+    if domain.strip()
 )
 # Pauses hosted harness phone, Vapi and Retell voice environments and their runs: on,
 # creation, chat, page and API runs, reruns and resumes are refused before any write,
@@ -2437,6 +2497,24 @@ if (
         _secrets.token_bytes(32)
     ).decode()
     INTEGRATION_ENCRYPTION_KEY_EPHEMERAL = True
+# Two-phase rolling-deploy switch for Model Hub credential Fernet writes:
+# - false (default, Phase 1 rolling deploy): read both enc:: Fernet ciphertext
+#   and legacy salted-base64/plaintext, while writing legacy salted-base64 so
+#   old pods and rollbacks remain compatible.
+# - true (Phase 2, after all pods run this release): write enc:: Fernet
+#   ciphertext and allow post-rollout backfill to upgrade legacy rows.
+FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET = os.getenv(
+    "FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET", "false"
+).strip().lower() in ("1", "true", "yes", "on")
+
+# HMAC-SHA256 pepper(s) shared with fi-collector for verifying OrgApiKey secrets.
+API_SECRET_PEPPER = os.getenv(
+    "FI_API_SECRET_PEPPER",
+    "test-only-api-secret-pepper-for-ci-0123456789abcdef"
+    if os.environ.get("DJANGO_SETTINGS_MODULE") == "tfc.settings.test"
+    else "",
+)
+API_SECRET_PEPPERS_RETIRED = os.getenv("FI_API_SECRET_PEPPERS_RETIRED", "")
 ENABLE_INTEGRATIONS = os.getenv("ENABLE_INTEGRATIONS", "false").lower() == "true"
 PROVIDER_KEY_AUTH_EMAIL_ENABLED = (
     os.getenv("PROVIDER_KEY_AUTH_EMAIL_ENABLED", "false").lower() == "true"
@@ -2921,6 +2999,9 @@ from . import refresh_cookie as _refresh_cookie  # noqa: E402
 MIDDLEWARE = _refresh_cookie.with_refresh_cookie_middleware(MIDDLEWARE)
 # One header more than the fixed-length tuple above, hence the ignore.
 CORS_ALLOW_HEADERS = _refresh_cookie.with_token_transport_header(CORS_ALLOW_HEADERS)  # type: ignore[assignment]
+CORS_EXPOSE_HEADERS = list(
+    dict.fromkeys([*globals().get("CORS_EXPOSE_HEADERS", []), "X-FI-WS-Auth-Uid"])
+)
 (
     FI_REFRESH_COOKIE_SAMESITE,
     FI_REFRESH_COOKIE_DOMAIN,

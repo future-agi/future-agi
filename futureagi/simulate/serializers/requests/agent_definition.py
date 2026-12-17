@@ -324,6 +324,15 @@ class AgentDefinitionCreateRequestSerializer(ProductionProjectFieldsMixin):
         min_value=1,
         max_value=DEFAULT_ORG_LIMIT,
     )
+    # Vapi public key: write-only. Absent or blank keeps/leaves unset;
+    # explicit null removes. Never returned.
+    vapi_public_key = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        allow_null=True,
+        default=None,
+        max_length=500,
+    )
 
     # -- Field-level validators --
 
@@ -524,9 +533,7 @@ class AgentDefinitionEditRequestSerializer(ProductionProjectFieldsMixin):
     agent_type = serializers.ChoiceField(
         choices=AgentTypeChoices.choices, required=False
     )
-    description = serializers.CharField(
-        required=False, allow_blank=True, allow_null=True
-    )
+    description = serializers.CharField(required=False, allow_blank=True)
     provider = serializers.CharField(required=False, allow_blank=True, allow_null=True)
     api_key = serializers.CharField(required=False, allow_blank=True, allow_null=True)
     assistant_id = serializers.CharField(
@@ -576,6 +583,10 @@ class AgentDefinitionEditRequestSerializer(ProductionProjectFieldsMixin):
     livekit_config_json = serializers.JSONField(required=False, allow_null=True)
     livekit_max_concurrency = serializers.IntegerField(
         required=False, allow_null=True, min_value=1, max_value=DEFAULT_ORG_LIMIT
+    )
+    # Vapi public key: write-only. Absent or blank keeps; null removes. Never returned.
+    vapi_public_key = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True, max_length=500
     )
     epoch_constraints = AgentEpochConstraintsPatchSerializer(
         required=False, allow_null=True

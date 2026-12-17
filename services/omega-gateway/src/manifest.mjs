@@ -204,11 +204,11 @@ export function compileConsoleRouteManifest(
       }
     }
     const path = route.path;
-    // Browser routes are /workspace or /os; eeOnly never is.
+    // Browser routes are /workspace only; eeOnly never is.
     if (
       typeof path !== "string" ||
       !path.startsWith("/") ||
-      (surface === "browser") !== /^\/(?:workspace|os)(?:\/|$)/.test(path)
+      (surface === "browser") !== /^\/workspace(?:\/|$)/.test(path)
     ) {
       throw new Error(`Route ${String(path)} is in the wrong manifest list.`);
     }

@@ -3,6 +3,12 @@
 // Imported by every file that renders an AgGridReact, not by main.jsx, so the
 // grid code (~400 KB gzipped) loads with the first grid instead of before the
 // first paint. ES modules run this once however many grids import it.
+//
+// Enterprise modules are registered only when an AG Grid licence key is
+// configured (VITE_AG_GRID_LICENSE_KEY, read by config-global.js). Without a key
+// the grid runs AG Grid Community only, so it shows no trial watermark and
+// logs no licence banner; src/components/ag-grid/AgGridReact.jsx gives the
+// grids Community stand-ins for the Enterprise features they use.
 import {
   CellSelectionModule,
   LicenseManager,
@@ -21,8 +27,13 @@ import {
 } from "ag-grid-community";
 import AgGridLoadingOverlay from "src/components/ag-grid/AgGridLoadingOverlay";
 import { AG_GRID_LICENSE_KEY } from "src/config-global";
+import { isAgGridEnterpriseEnabled } from "src/utils/ag-grid-license";
 
-const enterpriseModules = [
+// Server-side grids (traces, spans, sessions, users, annotations, Error Feed,
+// alerts, knowledge bases, datasets) still render without a key: the wrapper
+// runs them on the Community infinite row model. With a key every build
+// registers the Enterprise modules below and sets the licence.
+const ENTERPRISE_MODULES = [
   ServerSideRowModelModule,
   ServerSideRowModelApiModule,
   StatusBarModule,
@@ -33,17 +44,11 @@ const enterpriseModules = [
   CellSelectionModule,
 ];
 
-// Register Enterprise modules unless Community-only mode is explicitly requested
-// via VITE_AG_GRID_COMMUNITY_ONLY=true (the 36 serverSide rowModelType grids
-// require ServerSideRowModelModule to avoid AG Grid error #200 until migrated).
-const communityOnly =
-  (typeof window !== "undefined" &&
-    window._env_?.VITE_AG_GRID_COMMUNITY_ONLY === "true") ||
-  import.meta.env?.VITE_AG_GRID_COMMUNITY_ONLY === "true";
+export const AG_GRID_ENTERPRISE = isAgGridEnterpriseEnabled();
 
 ModuleRegistry.registerModules(
-  !communityOnly || AG_GRID_LICENSE_KEY
-    ? [AllCommunityModule, ...enterpriseModules]
+  AG_GRID_ENTERPRISE
+    ? [AllCommunityModule, ...ENTERPRISE_MODULES]
     : [AllCommunityModule],
 );
 
@@ -65,6 +70,6 @@ provideGlobalGridOptions(
   "deep",
 );
 
-if (AG_GRID_LICENSE_KEY) {
+if (AG_GRID_ENTERPRISE && AG_GRID_LICENSE_KEY) {
   LicenseManager.setLicenseKey(AG_GRID_LICENSE_KEY);
 }

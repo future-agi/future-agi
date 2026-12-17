@@ -157,7 +157,7 @@ export const BUILT_IN_CHECKS = [
     name: "input-validation",
     label: "Input validation",
     description:
-      "Enforces Go RE2 regex deny/require patterns and character length limits on incoming messages.",
+      "Enforces Go RE2 regex deny/require patterns and UTF-8 byte length limits on incoming messages.",
     requiresOneOf: [
       "deny_patterns",
       "require_patterns",

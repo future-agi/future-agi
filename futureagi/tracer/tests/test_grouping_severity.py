@@ -1,10 +1,13 @@
 """Severity authority tests: real database writes, no paid model calls."""
 
+import json
 import uuid
 from datetime import timedelta
 from decimal import Decimal
+from io import StringIO
 
 import pytest
+from django.core.management import call_command
 from django.test import override_settings
 from django.utils import timezone
 
@@ -297,6 +300,97 @@ def test_budget_exhaustion_prevents_severity_call(assessment):
     with override_settings(ERROR_FEED_GROUPING_PROJECT_BUDGET_USD="0"):
         with pytest.raises(GroupingConflict):
             _receipt(attempt, claim)
+
+
+def _exhaust_severity_job(claim):
+    TraceGroupingSeverityJob.no_workspace_objects.filter(pk=claim["attempt_id"]).update(
+        attempt_number=severity.MAX_ATTEMPTS,
+        lease_expires_at=timezone.now() - timedelta(seconds=1),
+    )
+    result = severity.claim_severity(worker_id="exhaust", limit=1)
+    assert result["claims"] == []
+    return TraceGroupingSeverityJob.no_workspace_objects.get(pk=claim["attempt_id"])
+
+
+def test_failed_severity_records_reason_and_metrics(assessment):
+    issue, _, claim = assessment
+    job = _exhaust_severity_job(claim)
+
+    assert job.state == "failed"
+    assert job.failure_code == "attempts_exhausted_or_unresolved_receipt"
+    issue.cluster.refresh_from_db()
+    assert issue.cluster.severity_assessment_status == "failed"
+    assert (
+        issue.cluster.severity_reason
+        == severity.FAILURE_REASONS["attempts_exhausted_or_unresolved_receipt"]
+    )
+    metrics = severity.severity_pass_metrics(project_id=issue.scope.project_id)
+    assert metrics["failed"] == 1
+    assert metrics["total_terminal"] == 1
+    assert metrics["failure_rate"] == 1.0
+    assert metrics["failure_codes"] == {"attempts_exhausted_or_unresolved_receipt": 1}
+
+
+def test_requeue_failed_severity_preview_apply_and_command(assessment):
+    issue, attempt, claim = assessment
+    job = _exhaust_severity_job(claim)
+    project_id = issue.scope.project_id
+
+    preview = severity.requeue_failed_severity(project_id=project_id, apply=False)
+    assert preview["applied"] is False
+    assert preview["requeued_count"] == 0
+    assert len(preview["jobs"]) == 1
+    assert preview["jobs"][0]["eligible"] is True
+    assert preview["metrics"]["failure_rate"] == 1.0
+
+    stdout = StringIO()
+    call_command(
+        "requeue_failed_severity",
+        "--project-id",
+        str(project_id),
+        "--job-id",
+        str(job.id),
+        "--apply",
+        stdout=stdout,
+    )
+    applied = json.loads(stdout.getvalue())
+    assert applied["applied"] is True
+    assert applied["requeued_count"] == 1
+
+    job.refresh_from_db()
+    issue.cluster.refresh_from_db()
+    assert job.state == "pending"
+    assert job.attempt_number == 0
+    assert job.failure_code == ""
+    assert issue.cluster.severity_assessment_status == "pending"
+    assert issue.cluster.severity_reason == ""
+
+    reclaimed = severity.claim_severity(worker_id="rerun", limit=1)["claims"][0]
+    receipt = _receipt(attempt, reclaimed, "high")
+    published = severity.publish_severity(
+        job_id=job.id,
+        lease_token=reclaimed["lease_token"],
+        receipt_id=receipt,
+    )
+    assert published == {"status": "completed"}
+    metrics = severity.severity_pass_metrics(project_id=project_id)
+    assert metrics["completed"] == 1
+    assert metrics["failed"] == 0
+    assert metrics["failure_rate"] == 0.0
+
+
+def test_requeue_failed_severity_skips_manual_override(assessment):
+    issue, _, claim = assessment
+    _exhaust_severity_job(claim)
+    issue.cluster.severity_source = "manual"
+    issue.cluster.save(update_fields=["severity_source"])
+
+    applied = severity.requeue_failed_severity(
+        project_id=issue.scope.project_id, apply=True
+    )
+    assert applied["requeued_count"] == 0
+    assert applied["jobs"][0]["eligible"] is False
+    assert applied["jobs"][0]["skip_reason"] == "issue_not_current_or_manual"
 
 
 def test_new_revision_supersedes_unclaimed_jobs_and_stales_old_result(assessment):

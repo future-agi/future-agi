@@ -8,7 +8,8 @@ This module provides:
 
 Usage:
     from tfc.temporal.agent_playground import (
-        start_graph_execution,
+        GraphExecutionDeletedError,
+    start_graph_execution,
         get_graph_execution_status,
         cancel_graph_execution,
     )
@@ -58,6 +59,7 @@ def get_activities():
 __all__ = [
     # Client API
     "GraphExecutionWorkflowStartError",
+    "GraphExecutionDeletedError",
     "start_graph_execution",
     "start_graph_execution_async",
     "get_graph_execution_status",

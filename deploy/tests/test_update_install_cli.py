@@ -6302,8 +6302,8 @@ class InstallRound4ComposeMatrixTests(unittest.TestCase):
             services, components = self.check(inst, commands)
             self.assertEqual(sorted(components), ["app", "code-executor", "serving"])
             self.assertEqual([services[name]["active"] for name in ("app", "code-executor", "serving")],
-                             [True, False, False])
-            self.assertEqual([entry["service"] for entry in inst.futureagi_services()], ["app"])
+                             [True, True, False])
+            self.assertEqual([entry["service"] for entry in inst.futureagi_services()], ["app", "code-executor"])
         self.each_release("standalone", self.checkout("standalone"), check)
 
     def test_distributed(self):
