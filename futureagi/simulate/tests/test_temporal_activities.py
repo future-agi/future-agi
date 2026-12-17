@@ -5835,9 +5835,7 @@ def _install_fake_tool_eval_modules(
 
     usage_entries_mod = types.ModuleType("ee.usage.utils.usage_entries")
     usage_entries_mod.log_and_deduct_cost_for_api_request = log_cost_fn
-    monkeypatch.setitem(
-        sys.modules, "ee.usage.utils.usage_entries", usage_entries_mod
-    )
+    monkeypatch.setitem(sys.modules, "ee.usage.utils.usage_entries", usage_entries_mod)
 
 
 def _create_eval_setup(organization, run_test, call_execution, *, count: int = 2):
@@ -5931,9 +5929,7 @@ async def test_run_simulate_evaluations_mid_grading_cancel_real_thread_stop(
         coord_id = None
 
     def _setup():
-        _, configs = _create_eval_setup(
-            organization, run_test, call_execution, count=2
-        )
+        _, configs = _create_eval_setup(organization, run_test, call_execution, count=2)
         # Enter ANALYZING with live ownership first; for user-cancelled case we
         # flip run status to CANCELLING once Eval 1 is already inside grading.
         initial_run_status = (
@@ -6317,9 +6313,7 @@ async def test_stale_eval_only_activities_noop_after_restore_cancel_or_r2(
     restored_outputs = {"kept": {"output": "Pass", "reason": "restored"}}
 
     def _setup():
-        _, configs = _create_eval_setup(
-            organization, run_test, call_execution, count=2
-        )
+        _, configs = _create_eval_setup(organization, run_test, call_execution, count=2)
         run_test.enable_tool_evaluation = True
         run_test.save(update_fields=["enable_tool_evaluation"])
         agent_definition.agent_type = AgentDefinition.AgentTypeChoices.TEXT
@@ -6403,9 +6397,9 @@ async def test_stale_eval_only_activities_noop_after_restore_cancel_or_r2(
                     tool_outputs={},
                     evaluation_data={},
                 ),
-                type(eval_cfg_1).objects.filter(id=eval_cfg_1.id).update(
-                    status=StatusType.COMPLETED.value
-                ),
+                type(eval_cfg_1)
+                .objects.filter(id=eval_cfg_1.id)
+                .update(status=StatusType.COMPLETED.value),
             )
         )()
 
@@ -6513,9 +6507,9 @@ async def test_stale_eval_only_activities_noop_after_restore_cancel_or_r2(
                 },
                 eval_outputs={str(eval_cfg_1.id): harness_row},
             ),
-            type(eval_cfg_1).objects.filter(id=eval_cfg_1.id).update(
-                status=StatusType.COMPLETED.value
-            ),
+            type(eval_cfg_1)
+            .objects.filter(id=eval_cfg_1.id)
+            .update(status=StatusType.COMPLETED.value),
         )
     )()
 
@@ -6828,9 +6822,7 @@ async def test_rerun_call_executions_mode_guard_and_numeric_child_unchanged(
             active_workflow_id=eval_only_wf,
         )
         assert cross_mode["merged"] is False
-        assert cross_mode["workflow_id"].startswith(
-            f"rerun-coord-{test_execution.id}-"
-        )
+        assert cross_mode["workflow_id"].startswith(f"rerun-coord-{test_execution.id}-")
         assert not cross_mode["workflow_id"].startswith("rerun-coord-eval-")
 
         same_mode = await _rerun_call_executions_async(
@@ -7111,3 +7103,176 @@ async def test_run_simulate_evaluations_cancel_during_enter_analyzing_cleans_up(
 
     await sync_to_async(call_execution.refresh_from_db)()
     assert call_execution.status == CallExecution.CallStatus.ANALYZING
+
+
+@pytest.mark.requires_ee
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.asyncio
+async def test_fetch_and_persist_call_result_noops_for_eval_only_child(
+    call_execution,
+):
+    """A cancelled eval-only child calling fetch_and_persist_call_result must
+    return immediately with zero LiveKit/provider calls and zero DB writes."""
+    from types import SimpleNamespace
+
+    voice_large = _ee_voice_large()
+    ended_at = timezone.now()
+    await sync_to_async(
+        lambda: CallExecution.objects.filter(id=call_execution.id).update(
+            status=CallExecution.CallStatus.COMPLETED,
+            ended_reason="customer-ended-call",
+            ended_at=ended_at,
+        )
+    )()
+    create_call = await sync_to_async(CreateCallExecution.objects.create)(
+        phone_number_id=VAPI_PHONE_NUMBER_ID,
+        to_number="+1234567890",
+        system_prompt="Test prompt",
+        metadata={},
+        voice_settings={},
+        call_execution=call_execution,
+        status=CreateCallExecution.CallStatus.ONGOING,
+    )
+
+    eval_only_wf = f"call-exec-rerun-{call_execution.id}-e1733000000000deadbeef"
+    with (
+        patch(
+            "temporalio.activity.info",
+            return_value=SimpleNamespace(workflow_id=eval_only_wf),
+        ),
+        patch("ee.voice.services.voice_service_manager.VoiceServiceManager") as vsm,
+    ):
+        result = await voice_large.fetch_and_persist_call_result(
+            FetchAndPersistCallResultInput(
+                call_id=str(call_execution.id),
+                provider_call_id="livekit-room-live",
+                status=CallExecution.CallStatus.CANCELLED,
+                provider="livekit",
+                call_type=CallType.INBOUND,
+                allow_missing_provider_data=True,
+                end_reason="cancelled",
+            )
+        )
+
+    assert result.success is True
+    vsm.assert_not_called()
+
+    await sync_to_async(call_execution.refresh_from_db)()
+    await sync_to_async(create_call.refresh_from_db)()
+    assert call_execution.status == CallExecution.CallStatus.COMPLETED
+    assert call_execution.ended_reason == "customer-ended-call"
+    assert call_execution.ended_at == ended_at
+    assert create_call.status == CreateCallExecution.CallStatus.ONGOING
+
+
+@pytest.mark.django_db(transaction=True)
+def test_tool_evaluation_eval_only_checks_ownership_per_call_and_skips_running_rows(
+    monkeypatch,
+    agent_definition,
+    run_test,
+    test_execution,
+    call_execution,
+):
+    """Eval-only tool evaluation does not persist Phase 1 'running' placeholders
+    in tool_outputs and re-checks ownership before billing each Phase 2 tool
+    call so mid-loop cancellation stops billing and leaves no stranded rows."""
+    from types import SimpleNamespace
+
+    from simulate.services.call_rerun import (
+        EVAL_ONLY_PRIOR_STATUS_KEY,
+        EVAL_ONLY_RERUN_ID_KEY,
+    )
+    from simulate.temporal.activities import xl
+    from tfc.constants.api_calls import APICallStatusChoices
+
+    rerun_id = "e1733000000000deadbeef"
+    coord_wf = f"rerun-coord-eval-{test_execution.id}-{rerun_id}"
+
+    agent_definition.agent_type = AgentDefinition.AgentTypeChoices.TEXT
+    agent_definition.save(update_fields=["agent_type"])
+    run_test.enable_tool_evaluation = True
+    run_test.save(update_fields=["enable_tool_evaluation"])
+    test_execution.status = TestExecution.ExecutionStatus.EVALUATING
+    test_execution.execution_metadata = {"active_rerun_workflow_id": coord_wf}
+    test_execution.save(update_fields=["status", "execution_metadata"])
+    call_execution.simulation_call_type = CallExecution.SimulationCallType.TEXT
+    call_execution.status = CallExecution.CallStatus.ANALYZING
+    call_execution.tool_outputs = {}
+    call_execution.evaluation_data = {}
+    call_execution.call_metadata = {
+        EVAL_ONLY_RERUN_ID_KEY: rerun_id,
+        EVAL_ONLY_PRIOR_STATUS_KEY: CallExecution.CallStatus.COMPLETED,
+    }
+    call_execution.save(
+        update_fields=[
+            "simulation_call_type",
+            "status",
+            "tool_outputs",
+            "evaluation_data",
+            "call_metadata",
+        ]
+    )
+
+    observed_during_call_1: dict[str, Any] = {}
+    usage_checks = 0
+    cost_logs = 0
+    eval_calls = 0
+
+    def _check_usage(*_a, **_k):
+        nonlocal usage_checks
+        usage_checks += 1
+        return SimpleNamespace(allowed=True)
+
+    def _log_cost(**_k):
+        nonlocal cost_logs
+        cost_logs += 1
+        return SimpleNamespace(status=APICallStatusChoices.PROCESSING.value)
+
+    class _FakeJudge:
+        llm = SimpleNamespace(model_name="fake-llm", cost={})
+
+        def evaluate_tool_calls(self, _messages):
+            return {
+                "tool_calls_data": [
+                    {"tool_name": "lookup_order", "tool_call_id": "tc-1"},
+                    {"tool_name": "lookup_order", "tool_call_id": "tc-2"},
+                ],
+                "conversation_context": [],
+            }
+
+        def _evaluate_single_tool_call(self, **_kwargs):
+            nonlocal eval_calls
+            eval_calls += 1
+            observed_during_call_1["tool_outputs"] = dict(
+                CallExecution.objects.get(id=call_execution.id).tool_outputs or {}
+            )
+            # Lose ownership during tool call 1 before tool call 2 bills.
+            TestExecution.objects.filter(id=test_execution.id).update(
+                status=TestExecution.ExecutionStatus.CANCELLED
+            )
+            return {"result": True, "summary": "verified"}
+
+    class _FakeAdapter:
+        def get_tool_call_transcript(self, _call):
+            return []
+
+    _install_fake_tool_eval_modules(
+        monkeypatch,
+        judge_cls=_FakeJudge,
+        adapter_cls=_FakeAdapter,
+        check_usage_fn=_check_usage,
+        log_cost_fn=_log_cost,
+    )
+
+    xl._run_tool_evaluation_standalone(
+        call_execution,
+        test_execution,
+        child_rerun_id=rerun_id,
+    )
+
+    assert observed_during_call_1["tool_outputs"] == {}
+    assert usage_checks == 1
+    assert cost_logs == 1
+    assert eval_calls == 1
+    call_execution.refresh_from_db()
+    assert call_execution.tool_outputs == {}

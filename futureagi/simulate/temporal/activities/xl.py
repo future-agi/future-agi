@@ -46,12 +46,6 @@ from simulate.models.eval_config import resolve_eval_config_kb_id
 from simulate.models.test_execution import CallExecution, CallTranscript, TestExecution
 from simulate.selectors.call_transcripts import with_speakers
 from simulate.services.agent_definition import resolve_api_key_for_version
-from simulate.services.call_rerun import (
-    EVAL_ONLY_RERUN_ID_KEY,
-    extract_eval_only_child_rerun_id,
-    is_eval_only_child_owner,
-    resolve_eval_only_prior_status,
-)
 from simulate.services.evaluation_denials import record_evaluation_denial
 from simulate.services.execution_metadata import (
     append_tool_columns_to_execution_metadata,
@@ -149,6 +143,8 @@ def _current_eval_only_child_rerun_id() -> str | None:
     raw_wf_id = getattr(info, "workflow_id", None)
     if not isinstance(raw_wf_id, str) or not raw_wf_id:
         return None
+    from simulate.services.call_rerun import extract_eval_only_child_rerun_id
+
     return extract_eval_only_child_rerun_id(raw_wf_id)
 
 
@@ -166,6 +162,8 @@ def _is_eval_only_owner_for_locked_call(
 ) -> bool:
     if child_rerun_id is None:
         return True
+    from simulate.services.call_rerun import is_eval_only_child_owner
+
     te_row = (
         TestExecution.no_workspace_objects.filter(id=locked_call.test_execution_id)
         .values("status", "execution_metadata")
@@ -201,6 +199,11 @@ def _leave_analyzing_on_abort_locked(
     child_rerun_id: str | None,
     prior_status: str | None,
 ) -> None:
+    from simulate.services.call_rerun import (
+        EVAL_ONLY_RERUN_ID_KEY,
+        resolve_eval_only_prior_status,
+    )
+
     with transaction.atomic():
         locked = CallExecution.objects.select_for_update().filter(id=call_id).first()
         if locked is None or locked.status != CallExecution.CallStatus.ANALYZING:
@@ -220,6 +223,7 @@ def _leave_analyzing_on_abort_locked(
             TestExecution.ExecutionStatus.CANCELLING,
             TestExecution.ExecutionStatus.CANCELLED,
         )
+        target: str
         if run_cancelled:
             target = CallExecution.CallStatus.CANCELLED
         elif child_rerun_id is not None:
@@ -336,7 +340,6 @@ async def run_simulate_evaluations(
                     f"{input.call_execution_id}"
                 )
                 cancel_event.set()
-                may_have_entered_analyzing = False
                 if child_rerun_id is None:
                     call_execution.status = CallExecution.CallStatus.CANCELLED
                     await call_execution.asave(update_fields=["status"])
@@ -344,6 +347,7 @@ async def run_simulate_evaluations(
                     await sync_to_async(_leave_analyzing_on_abort_locked)(
                         call_execution.id, child_rerun_id, prior_status
                     )
+                may_have_entered_analyzing = False
                 raise asyncio.CancelledError("Activity cancelled before evaluations")
 
             # Run evaluations standalone (no TestExecutor)
@@ -388,7 +392,7 @@ async def run_simulate_evaluations(
                     await sync_to_async(_leave_analyzing_on_abort_locked)(
                         call_execution.id, child_rerun_id, prior_status
                     )
-                except Exception:
+                except Exception:  # noqa: BLE001 - best-effort abort cleanup
                     logger.warning(
                         "eval_abort_analyzing_cleanup_failed",
                         call_execution_id=str(input.call_execution_id),
@@ -416,7 +420,7 @@ async def run_simulate_evaluations(
                     await sync_to_async(_leave_analyzing_on_abort_locked)(
                         call_execution.id, child_rerun_id, prior_status
                     )
-                except Exception:
+                except Exception:  # noqa: BLE001 - best-effort abort cleanup
                     logger.warning(
                         "eval_abort_analyzing_cleanup_failed",
                         call_execution_id=str(input.call_execution_id),
@@ -1485,8 +1489,9 @@ def _run_single_evaluation(
                     )
                 except Exception as e:
                     logger.error(
-                        f"Error triggering error localization for evaluation "
-                        f"{eval_config.id}: {str(e)}"
+                        "error_localization_trigger_failed",
+                        eval_config_id=str(eval_config.id),
+                        error=str(e),
                     )
 
             eval_config.status = StatusType.COMPLETED.value
@@ -1675,17 +1680,18 @@ def _check_eval_completion(
                             call_execution_locked.call_metadata = locked_meta
                             call_execution_locked.save(update_fields=["call_metadata"])
                             logger.info(
-                                f"All evaluations completed for call "
-                                f"{call_execution_locked.id} "
-                                f"({len(expected_eval_configs)} eval configs)"
+                                "simulate_evaluations_completed",
+                                call_execution_id=str(call_execution_locked.id),
+                                eval_config_count=len(expected_eval_configs),
                             )
             except Exception as e:
                 if child_rerun_id is not None or (
                     cancel_event is not None and cancel_event.is_set()
                 ):
                     logger.warning(
-                        f"Skipping unlocked eval_completed fallback for call "
-                        f"{call_execution.id}: {str(e)}"
+                        "eval_completed_unlocked_fallback_skipped",
+                        call_execution_id=str(call_execution.id),
+                        error=str(e),
                     )
                     return
                 # Fallback to regular update if select_for_update fails
@@ -1815,8 +1821,8 @@ def _run_evaluations_standalone(
         # Handle no transcript
         if not transcript_data["transcript"]:
             logger.info(
-                f"No transcript data available for call execution "
-                f"{call_execution.id}, skipping evaluations"
+                "simulate_evaluations_skipped_no_transcript",
+                call_execution_id=str(call_execution.id),
             )
             eval_config_list = list(eval_configs)
             with transaction.atomic():
@@ -1851,9 +1857,7 @@ def _run_evaluations_standalone(
                     skipped_payload["output_type"] = derive_kpi_output_type(
                         eval_config.eval_template
                     )
-                    store_eval_row(
-                        locked_outputs, str(eval_config.id), skipped_payload
-                    )
+                    store_eval_row(locked_outputs, str(eval_config.id), skipped_payload)
                 meta = (
                     dict(locked.call_metadata)
                     if isinstance(locked.call_metadata, dict)
@@ -1888,8 +1892,9 @@ def _run_evaluations_standalone(
                     and str(eval_config.id) in call_execution.eval_outputs
                 ):
                     logger.info(
-                        f"Evaluation {eval_config.id} already exists for call "
-                        f"{call_execution.id}, it will be overwritten"
+                        "simulate_evaluation_overwriting_existing",
+                        eval_config_id=str(eval_config.id),
+                        call_execution_id=str(call_execution.id),
                     )
 
                 test_execution = TestExecution.objects.filter(
@@ -1906,6 +1911,8 @@ def _run_evaluations_standalone(
                     continue
 
                 if child_rerun_id is not None:
+                    from simulate.services.call_rerun import is_eval_only_child_owner
+
                     fresh_call = (
                         CallExecution.objects.filter(id=call_execution.id)
                         .values("status", "call_metadata")
@@ -1932,8 +1939,10 @@ def _run_evaluations_standalone(
                     owner_lost=owner_lost,
                 )
                 logger.info(
-                    f"Successfully ran evaluation {eval_config.name} "
-                    f"({eval_config.id}) on call execution {call_execution.id}"
+                    "simulate_evaluation_completed",
+                    eval_name=eval_config.name,
+                    eval_config_id=str(eval_config.id),
+                    call_execution_id=str(call_execution.id),
                 )
             except EvaluationDenied as denial:
                 logger.warning("simulation_evaluation_denied", code=denial.code)
@@ -2417,8 +2426,8 @@ def _run_tool_evaluation_standalone(
         # Initialize tool_outputs
         if call_execution.tool_outputs:
             logger.info(
-                f"Tool outputs already exist for call execution "
-                f"{call_execution.id}, skipping"
+                "simulate_tool_outputs_already_exist",
+                call_execution_id=str(call_execution.id),
             )
             return
 
@@ -2456,9 +2465,11 @@ def _run_tool_evaluation_standalone(
 
                 # Check if column already exists in test_execution
                 existing_col = existing_tool_cols.get(column_name)
-                tool_eval_id = existing_col["id"] if existing_col else None
+                raw_existing_id = (
+                    existing_col.get("id") if isinstance(existing_col, dict) else None
+                )
 
-                if not existing_col:
+                if not existing_col or not isinstance(raw_existing_id, str):
                     tool_eval_id = str(uuid4())
                     column_def = {
                         "column_name": column_name,
@@ -2476,6 +2487,7 @@ def _run_tool_evaluation_standalone(
                     test_column_order.append(column_def)
                     new_tool_columns.append(column_def)
                 else:
+                    tool_eval_id = raw_existing_id
                     column_def = existing_col
 
                 call_column_order.append(column_def)
@@ -2545,12 +2557,16 @@ def _run_tool_evaluation_standalone(
                     canonical_id = (
                         canonical.get("id") if isinstance(canonical, dict) else None
                     )
-                    if canonical_id and canonical_id != info["tool_eval_id"]:
+                    if (
+                        isinstance(canonical_id, str)
+                        and canonical_id
+                        and canonical_id != info["tool_eval_id"]
+                    ):
                         old_id = info["tool_eval_id"]
                         info["tool_eval_id"] = canonical_id
                         if old_id in phase1_tool_outputs:
-                            phase1_tool_outputs[canonical_id] = (
-                                phase1_tool_outputs.pop(old_id)
+                            phase1_tool_outputs[canonical_id] = phase1_tool_outputs.pop(
+                                old_id
                             )
 
         if _is_persisted_call_execution(call_execution):
@@ -2564,8 +2580,8 @@ def _run_tool_evaluation_standalone(
                     return
                 if locked.tool_outputs:
                     logger.info(
-                        f"Tool outputs already exist for call execution "
-                        f"{call_execution.id}, skipping"
+                        "simulate_tool_outputs_already_exist",
+                        call_execution_id=str(call_execution.id),
                     )
                     return
                 eval_data = (
@@ -2574,17 +2590,24 @@ def _run_tool_evaluation_standalone(
                     else {}
                 )
                 eval_data["tool_column_order"] = call_column_order
-                locked.tool_outputs = dict(phase1_tool_outputs)
                 locked.evaluation_data = eval_data
-                locked.save(update_fields=["tool_outputs", "evaluation_data"])
-            call_execution.tool_outputs = dict(phase1_tool_outputs)
+                update_fields = ["evaluation_data"]
+                if child_rerun_id is None:
+                    locked.tool_outputs = dict(phase1_tool_outputs)
+                    update_fields.append("tool_outputs")
+                locked.save(update_fields=update_fields)
+            if child_rerun_id is None:
+                call_execution.tool_outputs = dict(phase1_tool_outputs)
             call_execution.evaluation_data = eval_data
         else:
             if not call_execution.evaluation_data:
                 call_execution.evaluation_data = {}
-            call_execution.tool_outputs = dict(phase1_tool_outputs)
             call_execution.evaluation_data["tool_column_order"] = call_column_order
-            call_execution.save(update_fields=["tool_outputs", "evaluation_data"])
+            update_fields = ["evaluation_data"]
+            if child_rerun_id is None:
+                call_execution.tool_outputs = dict(phase1_tool_outputs)
+                update_fields.append("tool_outputs")
+            call_execution.save(update_fields=update_fields)
 
         phase2_tool_outputs = dict(phase1_tool_outputs)
 
@@ -2592,6 +2615,18 @@ def _run_tool_evaluation_standalone(
         for idx, tool_eval_info in tool_eval_ids_map.items():
             if cancel_event is not None and cancel_event.is_set():
                 return
+            if child_rerun_id is not None and _is_persisted_call_execution(
+                call_execution
+            ):
+                fresh_call = (
+                    CallExecution.objects.filter(id=call_execution.pk)
+                    .only("id", "status", "call_metadata", "test_execution_id")
+                    .first()
+                )
+                if fresh_call is None or not _is_eval_only_owner_for_locked_call(
+                    fresh_call, child_rerun_id
+                ):
+                    return
             try:
                 tool_eval_id = tool_eval_info["tool_eval_id"]
                 column_name = tool_eval_info["column_name"]
@@ -2636,8 +2671,9 @@ def _run_tool_evaluation_standalone(
 
                 if not api_call_log_row:
                     logger.error(
-                        f"API call not allowed for tool evaluation: "
-                        f"{tool_name} #{idx + 1}"
+                        "simulate_tool_eval_api_call_disallowed",
+                        tool_name=tool_name,
+                        tool_call_index=idx + 1,
                     )
                     phase2_tool_outputs[tool_eval_id] = {
                         "value": "",
@@ -2690,8 +2726,10 @@ def _run_tool_evaluation_standalone(
 
                 result_status = "PASSED" if evaluation.get("result") else "FAILED"
                 logger.info(
-                    f"Successfully evaluated {column_name} for call "
-                    f"{call_execution.id}: {result_status}"
+                    "simulate_tool_call_evaluated",
+                    column_name=column_name,
+                    call_execution_id=str(call_execution.id),
+                    result_status=result_status,
                 )
 
                 # Dual-write: emit cost-based usage event

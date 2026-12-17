@@ -2654,6 +2654,12 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     text = "Mark a run summary or Fix My Agent job failed when its worker dies. Turn on only after every worker runs this release; before rolling workers back, turn it off and wait out the longest job (about two hours)."
 
     [[part.section.row]]
+    keys = ["EVAL_ONLY_RERUN_OWNER_STAMP_ENABLED"]
+    default = "`false`"
+    setups = ["S", "D", "H"]
+    text = "Stamp eval-only reruns with an owner id so cancelled or superseded children cannot overwrite results and stalled analyzing calls can be recovered. Read where reruns start (web). Turn on only after every web pod and Temporal worker runs this release; before rolling workers back, turn it off and wait for in-flight eval-only reruns to finish."
+
+    [[part.section.row]]
     keys = ["FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET"]
     default = "`false`"
     setups = ["S", "D", "H"]

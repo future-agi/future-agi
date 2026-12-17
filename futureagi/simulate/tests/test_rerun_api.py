@@ -5935,3 +5935,92 @@ def test_call_and_eval_returns_409_while_eval_only_claim_or_marker_active(
     assert test_execution.execution_metadata["rerun_dispatch_failed"] == "rpc timed out"
     for key, val in exec_meta.items():
         assert test_execution.execution_metadata[key] == val
+
+
+@pytest.mark.django_db(transaction=True)
+def test_cancel_test_clears_active_rerun_workflow_id_allowing_call_and_eval_rerun(
+    auth_client,
+    test_execution,
+    call_execution,
+):
+    """TestExecutor.cancel_test clears active_rerun_workflow_id (while keeping
+    any eval_only_rerun_claim intact) so a subsequent call_and_eval rerun is
+    not permanently blocked with HTTP 409."""
+    from simulate.services.call_rerun import (
+        EVAL_ONLY_CLAIM_KEY,
+        EVAL_ONLY_PRIOR_STATUS_KEY,
+        EVAL_ONLY_RERUN_ID_KEY,
+    )
+    from simulate.services.test_executor import TestExecutor
+
+    rerun_id = "e1733000000000deadbeef"
+    eval_only_wf = f"rerun-coord-eval-{test_execution.id}-{rerun_id}"
+    test_execution.status = TestExecution.ExecutionStatus.EVALUATING
+    test_execution.picked_up_by_executor = True
+    test_execution.execution_metadata = {
+        "active_rerun_workflow_id": eval_only_wf,
+        "keep_key": "preserved",
+    }
+    test_execution.save(
+        update_fields=["status", "picked_up_by_executor", "execution_metadata"]
+    )
+    call_execution.status = CallExecution.CallStatus.ANALYZING
+    call_execution.call_metadata = {
+        EVAL_ONLY_RERUN_ID_KEY: rerun_id,
+        EVAL_ONLY_PRIOR_STATUS_KEY: CallExecution.CallStatus.COMPLETED,
+    }
+    call_execution.save(update_fields=["status", "call_metadata"])
+
+    executor = TestExecutor(initialize_voice_service=False)
+    cancel_result = executor.cancel_test(test_execution_id=str(test_execution.id))
+    assert cancel_result["success"] is True
+
+    test_execution.refresh_from_db()
+    assert test_execution.status == TestExecution.ExecutionStatus.CANCELLED
+    assert test_execution.picked_up_by_executor is False
+    assert "active_rerun_workflow_id" not in test_execution.execution_metadata
+    assert test_execution.execution_metadata["keep_key"] == "preserved"
+
+    # A subsequent call_and_eval rerun succeeds (not 409).
+    with (
+        patch("simulate.views.run_test._voice_sim_gate_response", return_value=None),
+        patch("simulate.views.run_test._hosted_execution_eligible", return_value=False),
+        patch(
+            "simulate.temporal.client.rerun_call_executions",
+            return_value={
+                "workflow_id": f"rerun-coord-{test_execution.id}-2000",
+                "merged": False,
+            },
+        ) as mock_rerun,
+    ):
+        resp = auth_client.post(
+            f"/simulate/test-executions/{test_execution.id}/rerun-calls/",
+            {
+                "rerun_type": "call_and_eval",
+                "call_execution_ids": [str(call_execution.id)],
+            },
+            format="json",
+        )
+
+    assert resp.status_code == status.HTTP_200_OK
+    mock_rerun.assert_called_once()
+
+    # When both active_rerun_workflow_id and eval_only_rerun_claim exist,
+    # cancel_test clears active_rerun_workflow_id while keeping the claim.
+    claim_payload = {
+        "token": "inflight-tok",
+        "claimed_at": timezone.now().isoformat(),
+        "rerun_id": rerun_id,
+    }
+    TestExecution.objects.filter(id=test_execution.id).update(
+        status=TestExecution.ExecutionStatus.EVALUATING,
+        execution_metadata={
+            "active_rerun_workflow_id": eval_only_wf,
+            EVAL_ONLY_CLAIM_KEY: claim_payload,
+        },
+    )
+    executor.cancel_test(test_execution_id=str(test_execution.id))
+    test_execution.refresh_from_db()
+    assert test_execution.status == TestExecution.ExecutionStatus.CANCELLED
+    assert "active_rerun_workflow_id" not in test_execution.execution_metadata
+    assert test_execution.execution_metadata[EVAL_ONLY_CLAIM_KEY] == claim_payload

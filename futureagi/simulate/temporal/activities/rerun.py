@@ -463,7 +463,7 @@ async def cancel_rerun_calls(input: CancelRerunCallsInput) -> None:
                 test_execution_id=input.test_execution_id,
             )
 
-        current_wf_id, _ = _current_activity_context()
+        current_wf_id, attempt = _current_activity_context()
         coord_rerun_id = extract_eval_only_coordinator_rerun_id(current_wf_id)
 
         def _cancel_locked() -> int | None:
@@ -481,7 +481,20 @@ async def cancel_rerun_calls(input: CancelRerunCallsInput) -> None:
                 raw_meta = test_execution.execution_metadata
                 metadata = dict(raw_meta) if isinstance(raw_meta, dict) else {}
                 active_wf = metadata.get("active_rerun_workflow_id")
+                claim = metadata.get(EVAL_ONLY_CLAIM_KEY)
+                claim_rid = (
+                    claim.get("rerun_id") if isinstance(claim, Mapping) else None
+                )
                 claim_active = has_active_eval_only_claim(metadata, now=timezone.now())
+                if (
+                    not active_wf
+                    and claim_active
+                    and is_eval_only_coordinator_workflow_id(current_wf_id)
+                    and attempt is not None
+                    and attempt < DB_RETRY_POLICY.maximum_attempts
+                    and (coord_rerun_id is None or claim_rid in (None, coord_rerun_id))
+                ):
+                    raise _EvalOnlyRerunClaimInFlight("eval_only_rerun_claim_in_flight")
                 if claim_active or (
                     current_wf_id is not None and active_wf != current_wf_id
                 ):
@@ -560,6 +573,15 @@ async def cancel_rerun_calls(input: CancelRerunCallsInput) -> None:
             test_execution_id=input.test_execution_id,
             cancelled_count=cancelled_count,
         )
+
+    except _EvalOnlyRerunClaimInFlight:
+        logger.info(
+            "cancel_rerun_calls_waiting_for_claim",
+            test_execution_id=input.test_execution_id,
+            workflow_id=current_wf_id,
+            attempt=attempt,
+        )
+        raise
 
     except Exception as e:
         logger.error(

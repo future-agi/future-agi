@@ -3457,11 +3457,6 @@ class TestExecutor:
                         )
                         | Q(
                             test_execution=test_execution_record,
-                            status=CallExecution.CallStatus.ANALYZING,
-                            call_metadata__has_key=EVAL_ONLY_RERUN_ID_KEY,
-                        )
-                        | Q(
-                            test_execution=test_execution_record,
                             call_metadata__has_any_keys=[
                                 EVAL_ONLY_RERUN_ID_KEY,
                                 EVAL_ONLY_PRIOR_STATUS_KEY,
@@ -3516,20 +3511,36 @@ class TestExecutor:
                 # 3. Update TestExecution status, unless the run has finished meanwhile:
                 # its outcome and completion time stay as they are.
                 now = timezone.now()
-                TestExecution.no_workspace_objects.filter(
-                    id=test_execution_record.id
-                ).exclude(
-                    status__in=[
-                        TestExecution.ExecutionStatus.COMPLETED,
-                        TestExecution.ExecutionStatus.FAILED,
-                        TestExecution.ExecutionStatus.CANCELLED,
-                    ]
-                ).update(
-                    status=TestExecution.ExecutionStatus.CANCELLED,
-                    completed_at=now,
-                    picked_up_by_executor=False,
-                    updated_at=now,
-                )
+                cancelled_status = TestExecution.ExecutionStatus.CANCELLED
+                if test_execution_record.status not in (
+                    TestExecution.ExecutionStatus.COMPLETED,
+                    TestExecution.ExecutionStatus.FAILED,
+                ):
+                    update_fields: list[str] = []
+                    if test_execution_record.status != cancelled_status:
+                        test_execution_record.status = cancelled_status
+                        test_execution_record.completed_at = now
+                        test_execution_record.picked_up_by_executor = False
+                        update_fields = [
+                            "status",
+                            "completed_at",
+                            "picked_up_by_executor",
+                        ]
+                    exec_meta = (
+                        dict(test_execution_record.execution_metadata)
+                        if isinstance(test_execution_record.execution_metadata, dict)
+                        else {}
+                    )
+                    if "active_rerun_workflow_id" in exec_meta:
+                        # Keep any in-flight eval_only_rerun_claim intact so Tx2
+                        # matches its token and observes CANCELLED.
+                        exec_meta.pop("active_rerun_workflow_id", None)
+                        test_execution_record.execution_metadata = exec_meta
+                        update_fields.append("execution_metadata")
+                    if update_fields:
+                        test_execution_record.updated_at = now
+                        update_fields.append("updated_at")
+                        test_execution_record.save(update_fields=update_fields)
 
             test_execution_record.refresh_from_db()
             logger.info(

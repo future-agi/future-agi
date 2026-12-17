@@ -261,7 +261,7 @@ def locked_store_eval_row(
     ):
         with transaction.atomic():
             fields = ["id", "eval_outputs"]
-            if child_rerun_id is not None or cancel_event is not None:
+            if child_rerun_id is not None:
                 fields.extend(["status", "call_metadata", "test_execution_id"])
             locked = (
                 CallExecution.objects.select_for_update()

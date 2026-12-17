@@ -145,11 +145,8 @@ def resume_native_voice_run(
         execution = TestExecution.no_workspace_objects.select_for_update().get(
             id=test_execution.id
         )
-        if (
-            execution.status not in SETTLED_RUN_STATUSES
-            or has_active_eval_only_rerun(
-                execution.execution_metadata, now=timezone.now()
-            )
+        if execution.status not in SETTLED_RUN_STATUSES or has_active_eval_only_rerun(
+            execution.execution_metadata, now=timezone.now()
         ):
             raise HostedHarnessError(
                 "rerun_in_progress",
@@ -318,9 +315,7 @@ def resume_native_voice_run(
             if not has_active_eval_only_rerun(locked_meta, now=now):
                 locked_exec.status = TestExecution.ExecutionStatus.FAILED
                 locked_exec.completed_at = now
-                locked_exec.error_reason = (
-                    "Native voice resume could not be scheduled."
-                )
+                locked_exec.error_reason = "Native voice resume could not be scheduled."
                 update_fields.extend(["status", "completed_at", "error_reason"])
             locked_exec.save(update_fields=update_fields)
         raise HostedHarnessError(

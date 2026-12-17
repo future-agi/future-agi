@@ -438,14 +438,14 @@ def resolve_eval_only_prior_status(
     call_metadata: Mapping[str, Any] | None,
     fallback_status: str | None = None,
 ) -> str:
-    candidates = []
+    candidates: list[Any] = []
     if isinstance(call_metadata, Mapping):
         candidates.append(call_metadata.get(EVAL_ONLY_PRIOR_STATUS_KEY))
     candidates.append(fallback_status)
     for status in candidates:
-        if status in _TERMINAL_CALL_STATUSES:
+        if isinstance(status, str) and status in _TERMINAL_CALL_STATUSES:
             return status
-    return CallExecution.CallStatus.COMPLETED
+    return str(CallExecution.CallStatus.COMPLETED)
 
 
 def is_eval_only_child_owner(
@@ -482,17 +482,19 @@ def is_eval_only_child_owner(
     return False
 
 
-def clear_eval_only_rerun_stamps(queryset) -> int:
-    return queryset.filter(
-        call_metadata__has_any_keys=[
-            EVAL_ONLY_RERUN_ID_KEY,
-            EVAL_ONLY_PRIOR_STATUS_KEY,
-        ]
-    ).update(
-        call_metadata=RawSQL(
-            "call_metadata - %s::text - %s::text",
-            [EVAL_ONLY_RERUN_ID_KEY, EVAL_ONLY_PRIOR_STATUS_KEY],
-            output_field=JSONField(),
+def clear_eval_only_rerun_stamps(queryset: Any) -> int:
+    return int(
+        queryset.filter(
+            call_metadata__has_any_keys=[
+                EVAL_ONLY_RERUN_ID_KEY,
+                EVAL_ONLY_PRIOR_STATUS_KEY,
+            ]
+        ).update(
+            call_metadata=RawSQL(
+                "call_metadata - %s::text - %s::text",
+                [EVAL_ONLY_RERUN_ID_KEY, EVAL_ONLY_PRIOR_STATUS_KEY],
+                output_field=JSONField(),
+            )
         )
     )
 

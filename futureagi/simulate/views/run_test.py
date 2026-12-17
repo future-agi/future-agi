@@ -8823,10 +8823,12 @@ class CallExecutionRerunView(APIView):
                             updated_at=now,
                         )
 
+                    raw_wf_id = rerun_result.get("workflow_id")
+                    wf_id = raw_wf_id if isinstance(raw_wf_id, str) else None
                     _record_call_and_eval_dispatch_locked(
                         test_execution.id,
                         dispatch_error_message=dispatch_error_message,
-                        workflow_id=rerun_result.get("workflow_id"),
+                        workflow_id=wf_id,
                         merged=bool(rerun_result.get("merged")),
                     )
 
@@ -9393,10 +9395,12 @@ class TestExecutionRerunView(APIView):
                             updated_at=now,
                         )
 
+                    raw_wf_id = rerun_result.get("workflow_id")
+                    wf_id = raw_wf_id if isinstance(raw_wf_id, str) else None
                     _record_call_and_eval_dispatch_locked(
                         test_execution.id,
                         dispatch_error_message=dispatch_error_message,
-                        workflow_id=rerun_result.get("workflow_id"),
+                        workflow_id=wf_id,
                         merged=bool(rerun_result.get("merged")),
                     )
 
