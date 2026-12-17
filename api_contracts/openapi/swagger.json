@@ -178556,7 +178556,8 @@
                 "is_default": {
                     "title": "Is default",
                     "type": "boolean",
-                    "readOnly": true
+                    "readOnly": true,
+                    "default": false
                 },
                 "labels": {
                     "type": "array",
