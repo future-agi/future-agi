@@ -83,7 +83,7 @@ const SyntheticDataDrawer = ({
   const navigate = useNavigate();
 
   const { data: knowledgeBaseList, refetch: refetchKnowledgeBaseList } =
-    useKnowledgeBaseList("", { enabled: !!open });
+    useKnowledgeBaseList("", { enabled: !!open }, { status: true });
 
   const knowledgeBaseOptions = useMemo(
     () =>

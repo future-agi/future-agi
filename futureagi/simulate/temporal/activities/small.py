@@ -253,9 +253,14 @@ async def check_call_balance(input: CheckBalanceInput) -> CheckBalanceOutput:
         except ImportError:
             check_usage = None
 
-        # Check voice_call limit (covers both voice and text — both are sim calls)
+        # Meter the call as its usage is recorded (text_call or voice_call).
         if check_usage is not None:
-            result = await sync_to_async(check_usage)(input.org_id, "voice_call")
+            action = "voice_call"
+            if input.call_id:
+                from simulate.services.harness_usage import native_call_action_for_call
+
+                action = await sync_to_async(native_call_action_for_call)(input.call_id)
+            result = await sync_to_async(check_usage)(input.org_id, action)
 
             if not result.allowed:
                 activity.logger.warning(
