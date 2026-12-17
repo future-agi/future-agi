@@ -13,7 +13,7 @@ from agentcc.org_config_defaults import (
     default_cost_tracking_config,
     normalize_cost_tracking_config,
 )
-from agentcc.services.config_push import push_org_config, validate_org_config
+from agentcc.services.config_push import validate_org_config
 from agentcc.services.gateway_runtime import hosted_profile_from_env
 from agentcc.services.guardrail_sync import lock_org_config_writer
 from tfc.capabilities import service as capability_service
@@ -78,8 +78,9 @@ def seed_selfhost_mcp_default(org: Organization | None) -> bool:
 
     No-op on cloud or hosted-profile deployments, when ``org`` is ``None``, or
     when the organization already has any non-deleted ``AgentccOrgConfig`` row
-    (preserving explicit operator disables). Validates the seeded version and
-    pushes it to the gateway via ``push_org_config``.
+    (preserving explicit operator disables). Validates and persists the seeded
+    version without making an outbound gateway call; the gateway pulls active
+    org configs via its bulk sync endpoint.
     """
     if org is None or not _is_self_hosted_deployment():
         return False
@@ -105,5 +106,4 @@ def seed_selfhost_mcp_default(org: Organization | None) -> bool:
         except IntegrityError:
             return False
 
-    push_org_config(str(org.id), candidate)
     return True

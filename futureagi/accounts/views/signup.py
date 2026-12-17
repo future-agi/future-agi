@@ -1156,13 +1156,14 @@ def activate_account(request, uidb64, token):
                     OrgApiKey.no_workspace_objects.create(
                         organization=organization, type="system"
                     )
-            try:
-                from agentcc.services.org_config_service import (
-                    seed_selfhost_mcp_default,
-                )
+            from agentcc.services.config_push import OrgConfigRejected
+            from agentcc.services.org_config_service import (
+                seed_selfhost_mcp_default,
+            )
 
+            try:
                 seed_selfhost_mcp_default(organization)
-            except DatabaseError:
+            except (DatabaseError, OrgConfigRejected, ValueError):
                 logger.warning(
                     "agentcc_selfhost_mcp_seed_failed",
                     org_id=str(organization.id),

@@ -478,11 +478,12 @@ def first_signup(data, mode=None, telemetry_source="web", *, seed_demo_data=True
             seed_selfhost_defaults()
         except Exception:  # noqa: BLE001 - rollout seeding must not block signup
             logger.warning("omega_rollout_signup_seed_failed", exc_info=True)
-        try:
-            from agentcc.services.org_config_service import seed_selfhost_mcp_default
+        from agentcc.services.config_push import OrgConfigRejected
+        from agentcc.services.org_config_service import seed_selfhost_mcp_default
 
+        try:
             seed_selfhost_mcp_default(organization)
-        except DatabaseError:
+        except (DatabaseError, OrgConfigRejected, ValueError):
             logger.warning(
                 "agentcc_selfhost_mcp_seed_failed",
                 org_id=str(organization.id),
