@@ -514,27 +514,6 @@ class TraceEvalNamesResponseSerializer(serializers.Serializer):
     result = TraceEvalOptionSerializer(many=True)
 
 
-class _ExtraSessionCellsMixin:
-    """Validate and preserve tenant-defined session table cells."""
-
-    def to_internal_value(self, data):
-        validated = super().to_internal_value(data)
-        dynamic_cell = JsonValueField(allow_null=True)
-        for key, value in data.items():
-            if key not in self.fields:
-                validated[key] = dynamic_cell.run_validation(value)
-        return validated
-
-    def to_representation(self, instance):
-        representation = super().to_representation(instance)
-        if isinstance(instance, dict):
-            dynamic_cell = JsonValueField(allow_null=True)
-            for key, value in instance.items():
-                if key not in self.fields:
-                    representation[key] = dynamic_cell.to_representation(value)
-        return representation
-
-
 class TraceSessionTableRowSerializer(_ExtraSessionCellsMixin, serializers.Serializer):
     """Typed core cells for one Observe session row.
 
