@@ -119,3 +119,112 @@ describe("helpers", () => {
     expect(queryErrorSentence({ response: { status: 500 } })).toBeNull();
   });
 });
+
+
+describe("datasetListQueryConfig server query routing", () => {
+  it("routes starred-only and folder filters via datasets/query when capabilities are enabled, and falls back when disabled", async () => {
+    const { vi } = await import("vitest");
+    vi.resetModules();
+    const apiGet = vi.fn().mockResolvedValue({ data: { result: { datasets: [] } } });
+    vi.doMock("src/utils/axios", () => ({
+      default: { get: apiGet },
+      endpoints: {
+        develop: {
+          getDatasets: () => "/model-hub/develops/get-datasets/",
+          w9: { datasetsQuery: "/model-hub/datasets/query/" },
+        },
+      },
+    }));
+    const { datasetListQueryConfig } = await import("../useDatasetListQuery");
+    const { setLaunchOverrideForTest } = await import("src/launch/launchSwitch");
+    setLaunchOverrideForTest({
+      showUnreleased: false,
+      launch: true,
+      madeReal: [],
+    });
+
+    const starredCfg = datasetListQueryConfig({ starred: true }, true);
+    expect(starredCfg.queryKey[1]).toBe("query");
+    expect(JSON.parse(starredCfg.queryKey.at(-1).filters)).toEqual([
+      {
+        column_id: "starred",
+        filter_config: {
+          filter_type: "boolean",
+          filter_op: "equals",
+          filter_value: true,
+        },
+      },
+    ]);
+    await starredCfg.queryFn();
+    expect(apiGet).toHaveBeenLastCalledWith("/model-hub/datasets/query/", {
+      params: starredCfg.queryKey.at(-1),
+    });
+
+    const folderCfg = datasetListQueryConfig({ folderPath: "support" }, true);
+    expect(folderCfg.queryKey[1]).toBe("query");
+    expect(JSON.parse(folderCfg.queryKey.at(-1).filters)).toEqual([
+      {
+        column_id: "folder",
+        filter_config: {
+          filter_type: "folder",
+          filter_op: "starts_with",
+          filter_value: "support",
+        },
+      },
+    ]);
+    await folderCfg.queryFn();
+    expect(apiGet).toHaveBeenLastCalledWith("/model-hub/datasets/query/", {
+      params: folderCfg.queryKey.at(-1),
+    });
+
+    const fallbackCfg = datasetListQueryConfig(
+      { folderPath: "support" },
+      true,
+      "get-datasets",
+    );
+    expect(fallbackCfg.queryKey.slice(0, 3)).toEqual([
+      "datasets",
+      "list",
+      "get-datasets",
+    ]);
+    await fallbackCfg.queryFn();
+    expect(apiGet).toHaveBeenLastCalledWith(
+      "/model-hub/develops/get-datasets/",
+      { params: fallbackCfg.queryKey.at(-1) },
+    );
+
+    vi.resetModules();
+    vi.doMock("src/utils/axios", () => ({
+      default: { get: apiGet },
+      endpoints: {
+        develop: {
+          getDatasets: () => "/model-hub/develops/get-datasets/",
+          w9: undefined,
+        },
+      },
+    }));
+    const { datasetListQueryConfig: noW9Config } = await import(
+      "../useDatasetListQuery"
+    );
+    const { setLaunchOverrideForTest: setNoW9Launch } = await import(
+      "src/launch/launchSwitch"
+    );
+    setNoW9Launch({
+      showUnreleased: false,
+      launch: true,
+      madeReal: [],
+    });
+    const noW9Cfg = noW9Config({ starred: true, folderPath: "support" }, true);
+    expect(noW9Cfg.queryKey.slice(0, 3)).toEqual([
+      "datasets",
+      "list",
+      "get-datasets",
+    ]);
+    expect(noW9Cfg.queryKey.at(-1)).not.toHaveProperty("folder_path");
+
+    setNoW9Launch(null);
+    setLaunchOverrideForTest(null);
+    vi.doUnmock("src/utils/axios");
+    vi.resetModules();
+  });
+});

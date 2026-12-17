@@ -503,6 +503,9 @@ def _is_uuid(value) -> bool:
     return True
 
 
+PROMPT_CHAT_ACTIVITY_TIMEOUT = 1800
+
+
 def _empty_call_log_summary(reason: str) -> dict:
     return {
         "total_entries": 0,

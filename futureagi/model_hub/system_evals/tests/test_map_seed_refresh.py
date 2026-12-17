@@ -57,6 +57,7 @@ def test_map_upgrade_preserves_catalog_and_repeat_seed_is_idempotent(
     # Use the actual local subprocess executor, not a mocked evaluator result.
     monkeypatch.setattr(sandbox, "CODE_EXECUTOR_URL", "")
     settings.CODE_EXECUTOR_LOCAL_FALLBACK = True
+    monkeypatch.setattr(sandbox, "_local_fallback_allowed", lambda _lang: True)
     settings.CLOUD_DEPLOYMENT = ""
     try:
         with monkeypatch.context() as old_install:

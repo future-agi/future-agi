@@ -106,7 +106,7 @@ def prepare_prompt(
         # A whole literal-data run lets trim cross empty/whitespace values,
         # and normalises even CR/LF pairs split across authored text and data.
         # This string is display data ONLY: it is never scanned or compiled.
-        chunks = []
+        chunks: list[str] = []
         pos = start
         for tag_start, tag_end, name in tags:
             chunks.extend((template[pos:tag_start], str(values[name])))

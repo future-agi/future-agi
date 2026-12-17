@@ -108,7 +108,7 @@ describe("docs pages the product links", () => {
 
   it("the MCP clients notice names a section of the MCP guide", () => {
     const source = read(
-      "frontend/src/sections/gateway/mcp/MCPManagementSection.jsx",
+      "frontend/src/sections/gateway/mcp/clients/clientStatus.js",
     );
     const cited = /docs\/gateway\/mcp\.md, section "([^"]+)"/.exec(source);
     expect(cited).not.toBeNull();

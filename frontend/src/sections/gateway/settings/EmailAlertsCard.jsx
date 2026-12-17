@@ -1,6 +1,7 @@
 import { getGatewayAuthenticationErrorMessage } from "src/utils/errorUtils";
 import React, { useState } from "react";
 import PropTypes from "prop-types";
+import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import IconButton from "@mui/material/IconButton";
@@ -239,6 +240,11 @@ export default function EmailAlertsCard() {
   const { mutate: testAlert, isPending: testing } = useTestEmailAlert();
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingAlert, setEditingAlert] = useState(null);
+  // The list says whether a Temporal worker is there to send event emails;
+  // without one, events are queued but no email goes out.
+  const noWorker = alerts.some(
+    (alert) => alert.delivery_worker_available === false,
+  );
 
   const openDialog = (alert) => {
     setEditingAlert(alert);
@@ -286,6 +292,17 @@ export default function EmailAlertsCard() {
           )
         }
       >
+        {noWorker && (
+          <Alert
+            severity="warning"
+            sx={{ mb: 1.5 }}
+            data-testid="gateway-email-alerts-no-worker"
+          >
+            No Temporal worker is sending alert emails, so events do not send
+            emails. Send test still works. Check that Temporal and a worker for
+            the default queue are running.
+          </Alert>
+        )}
         {isLoading && (
           <Typography typography="s2" color="text.secondary">
             Loading...

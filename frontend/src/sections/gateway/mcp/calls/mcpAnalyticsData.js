@@ -2,7 +2,14 @@ import { useQuery } from "@tanstack/react-query";
 import { paths } from "src/routes/paths";
 import axios, { endpoints } from "src/utils/axios";
 
-export function buildMcpCallLogsHref({ connectorId, userId, apiKeyId, callId } = {}) {
+export function buildMcpCallLogsHref({
+  connectorId,
+  userId,
+  apiKeyId,
+  callId,
+  range,
+  scope,
+} = {}) {
   const params = new URLSearchParams();
   params.set("hub", "calls");
   params.set("sub", "log");
@@ -10,6 +17,8 @@ export function buildMcpCallLogsHref({ connectorId, userId, apiKeyId, callId } =
   if (userId) params.set("user_id", String(userId));
   if (apiKeyId) params.set("api_key_id", String(apiKeyId));
   if (callId) params.set("call", String(callId));
+  if (range) params.set("range", String(range));
+  if (scope && scope !== "all") params.set("scope", String(scope));
   return `${paths.dashboard.gateway.connectors}?${params.toString()}`;
 }
 
