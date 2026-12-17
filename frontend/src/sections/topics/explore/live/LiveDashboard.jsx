@@ -1456,10 +1456,12 @@ function ReadyDashboard({
           {lens && (
             <Choice
               label="Group by"
-              options={groupByOptions(
-                map ? mapGroupings(groupings, config) : groupings,
-                canAddGrouping,
-              )}
+              // Each grouping in the page's words ("Sorting" while it is
+              // first sorted, as the design names it), then Add grouping.
+              options={[
+                ...(map ? mapGroupings(groupings, config) : groupings),
+                ...groupByOptions([], canAddGrouping),
+              ]}
               value={mapDid ? "did" : lens.id}
               onSelect={chooseGrouping}
               caption={`Which way to group the ${counted.many}. Each one is a list of topics found by itself.`}
@@ -1486,10 +1488,10 @@ function ReadyDashboard({
                 caption={measureCaption}
               />
             )}
-          {/* Split by on the grid, where a split draws on the outcome bars,
-              and on Who is hit hardest, which then checks only that
-              attribute. */}
-          {(grid || view === "hurt") && (
+          {/* Split by on the pictures and the map, where a split draws on
+              the outcome bars, and on Who is hit hardest, which then checks
+              only that attribute; the other Explore views don't read it. */}
+          {(!diagnostic || view === "hurt") && (
             <Suspense fallback={null}>
               <LiveSplit
                 scope={scope}
