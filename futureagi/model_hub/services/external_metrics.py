@@ -313,6 +313,7 @@ def create_or_reuse_external_metric(
             choice_scores=None,
             error_localizer_enabled=False,
             eval_tags=[EXTERNAL_EVAL_TYPE],
+            make_default=True,
         )
     if existing is not None:
         existing.pinned_version = version
