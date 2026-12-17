@@ -19,6 +19,13 @@ from model_hub.views.custom_model import (
     UpdateMetricCustomAIModelView,
 )
 from model_hub.views.dataset_optimization import DatasetOptimizationViewSet
+from model_hub.views.dataset_version_changes import DatasetVersionChangesView
+from model_hub.views.dataset_version_table import DatasetVersionTableView
+from model_hub.views.dataset_versions import (
+    DatasetVersionDetailView,
+    DatasetVersionListView,
+    DatasetVersionResolveView,
+)
 from model_hub.views.datasets.add_rows.existing_dataset import AddRowsFromExistingView
 from model_hub.views.datasets.add_rows.huggingface import AddRowsFromHuggingFaceView
 from model_hub.views.datasets.add_rows.synthetic import AddSyntheticData
@@ -618,6 +625,32 @@ urlpatterns = [
         "datasets/<uuid:dataset_id>/duplicate/",
         DuplicateDatasetView.as_view(),  # noqa: F405
         name="duplicate-dataset",
+    ),
+    # Dataset version identity and source provenance (M1 compatibility API)
+    path(
+        "datasets/<uuid:dataset_id>/versions/",
+        DatasetVersionListView.as_view(),
+        name="dataset-version-list",
+    ),
+    path(
+        "datasets/<uuid:dataset_id>/versions/resolve/",
+        DatasetVersionResolveView.as_view(),
+        name="dataset-version-resolve",
+    ),
+    path(
+        "datasets/<uuid:dataset_id>/versions/<uuid:version_id>/",
+        DatasetVersionDetailView.as_view(),
+        name="dataset-version-detail",
+    ),
+    path(
+        "datasets/<uuid:dataset_id>/versions/<uuid:version_id>/changes/",
+        DatasetVersionChangesView.as_view(),
+        name="dataset-version-changes",
+    ),
+    path(
+        "datasets/<uuid:dataset_id>/versions/<uuid:version_id>/table/",
+        DatasetVersionTableView.as_view(),
+        name="dataset-version-table",
     ),
     path(
         "dataset/<str:dataset_id>/run-prompt-stats/",

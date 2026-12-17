@@ -1519,6 +1519,29 @@ export const endpoints = {
       update: apiPath("/model-hub/api-keys/"),
       delete: (id) => apiPath("/model-hub/api-keys/{id}/", { id: id }),
     },
+    // Dataset versions: list, one version (read / tag / description), the
+    // saved table of a version and its changes against another version.
+    versions: {
+      list: (datasetId) =>
+        apiPath("/model-hub/datasets/{dataset_id}/versions/", {
+          dataset_id: datasetId,
+        }),
+      detail: (datasetId, versionId) =>
+        apiPath("/model-hub/datasets/{dataset_id}/versions/{version_id}/", {
+          dataset_id: datasetId,
+          version_id: versionId,
+        }),
+      table: (datasetId, versionId) =>
+        apiPath(
+          "/model-hub/datasets/{dataset_id}/versions/{version_id}/table/",
+          { dataset_id: datasetId, version_id: versionId },
+        ),
+      changes: (datasetId, versionId) =>
+        apiPath(
+          "/model-hub/datasets/{dataset_id}/versions/{version_id}/changes/",
+          { dataset_id: datasetId, version_id: versionId },
+        ),
+    },
   },
   stripe: {
     createCheckoutSession: apiPath("/usage/create-checkout-session/"),

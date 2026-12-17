@@ -16280,6 +16280,339 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/model-hub/datasets/{dataset_id}/versions/": {
+      get: {
+        operationId: "model-hub_datasets_versions_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          limit: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 500,
+              default: 100,
+            },
+          },
+          offset: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 0,
+              maximum: 2147483647,
+              default: 0,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/DatasetVersionListResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/datasets/{dataset_id}/versions/resolve/": {
+      get: {
+        operationId: "dataset_versions_resolve",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          tag: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 30,
+            },
+          },
+          as_of: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "date-time",
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/DatasetVersionResolveResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/datasets/{dataset_id}/versions/{version_id}/": {
+      get: {
+        operationId: "model-hub_datasets_versions_read",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          limit: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 500,
+              default: 100,
+            },
+          },
+          offset: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 0,
+              maximum: 2147483647,
+              default: 0,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/DatasetVersionDetailResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      patch: {
+        operationId: "dataset_versions_update",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/DatasetVersionUpdate",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/DatasetVersionUpdateResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/datasets/{dataset_id}/versions/{version_id}/changes/": {
+      get: {
+        operationId: "dataset_version_changes",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          against: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 36,
+              default: "parent",
+            },
+          },
+          row_id: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+          page: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 0,
+              maximum: 2147483647,
+              default: 0,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/DatasetVersionChangesResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          413: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/datasets/{dataset_id}/versions/{version_id}/table/": {
+      get: {
+        operationId: "dataset_version_table_read",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          page_size: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 500,
+              default: 30,
+            },
+          },
+          current_page_index: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 0,
+              maximum: 2147483647,
+              default: 0,
+            },
+          },
+          row_ids: {
+            required: false,
+            schema: {
+              type: "string",
+              default: "",
+            },
+          },
+          filters: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              default: "[]",
+            },
+          },
+          sort: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              default: "[]",
+            },
+          },
+          search: {
+            required: false,
+            schema: {
+              type: "string",
+              default: "{}",
+            },
+          },
+          compare: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: ["since", "in", "none"],
+              default: "since",
+            },
+          },
+          change: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: ["added", "modified", "deleted"],
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/DatasetVersionTableResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/model-hub/delete-eval-template/": {
       post: {
         operationId: "model-hub_delete-eval-template_create",
@@ -90464,6 +90797,104 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    DatasetVersionChangesResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/DatasetVersionChangesResult",
+        },
+      },
+    },
+    DatasetVersionDetailResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/DatasetVersionDetailResult",
+        },
+      },
+    },
+    DatasetVersionListResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/DatasetVersionListResult",
+        },
+      },
+    },
+    DatasetVersionResolveResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/DatasetVersionResolveResult",
+        },
+      },
+    },
+    DatasetVersionTableResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/DatasetVersionTableResult",
+        },
+      },
+    },
+    DatasetVersionUpdate: {
+      type: "object",
+      properties: {
+        tag: {
+          title: "Tag",
+          type: "string",
+          "x-nullable": true,
+        },
+        description: {
+          title: "Description",
+          type: "string",
+        },
+        note: {
+          title: "Note",
+          type: "string",
+          maxLength: 200,
+        },
+      },
+      additionalProperties: false,
+    },
+    DatasetVersionUpdateResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/DatasetVersionUpdateResult",
+        },
+      },
+    },
     DeactivateUser: {
       required: ["user_id"],
       type: "object",
@@ -119369,6 +119800,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
             "prototype_run",
             "call_execution",
             "trace_session",
+            "pairwise",
           ],
         },
         source_id: {
@@ -124984,7 +125416,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
         key: {
           title: "Key",
           type: "string",
-          maxLength: 2500,
           "x-nullable": true,
         },
         created_at: {
@@ -150307,6 +150738,196 @@ export const OPENAPI_CONTRACT = Object.freeze({
         is_processing_data: {
           title: "Is processing data",
           type: "boolean",
+        },
+      },
+    },
+    DatasetVersionChangesResult: {
+      required: [
+        "to",
+        "counts",
+        "rows",
+        "status_rows",
+        "split_defs",
+        "emptied_by_type_change",
+        "has_more",
+        "from",
+      ],
+      type: "object",
+      properties: {
+        to: {
+          title: "To",
+          type: "integer",
+          minimum: 1,
+        },
+        counts: {
+          $ref: "#/definitions/VersionChangeCounts",
+        },
+        rows: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/VersionChangeRow",
+          },
+        },
+        status_rows: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/VersionChangeStatus",
+          },
+        },
+        split_defs: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/VersionChangeSplitDefinition",
+          },
+        },
+        emptied_by_type_change: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+          maxItems: 0,
+        },
+        has_more: {
+          title: "Has more",
+          type: "boolean",
+        },
+        from: {
+          title: "From",
+          type: "integer",
+          minimum: 0,
+        },
+      },
+    },
+    DatasetVersionDetailResult: {
+      required: ["version", "items", "limit", "offset", "has_more"],
+      type: "object",
+      properties: {
+        version: {
+          $ref: "#/definitions/DatasetVersionRead",
+        },
+        items: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/DatasetVersionItemRead",
+          },
+        },
+        limit: {
+          title: "Limit",
+          type: "integer",
+        },
+        offset: {
+          title: "Offset",
+          type: "integer",
+        },
+        has_more: {
+          title: "Has more",
+          type: "boolean",
+        },
+      },
+    },
+    DatasetVersionListResult: {
+      required: ["dataset_id", "versions", "limit", "offset", "has_more"],
+      type: "object",
+      properties: {
+        dataset_id: {
+          title: "Dataset id",
+          type: "string",
+          format: "uuid",
+        },
+        versions: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/DatasetVersionRead",
+          },
+        },
+        limit: {
+          title: "Limit",
+          type: "integer",
+        },
+        offset: {
+          title: "Offset",
+          type: "integer",
+        },
+        has_more: {
+          title: "Has more",
+          type: "boolean",
+        },
+      },
+    },
+    DatasetVersionResolveResult: {
+      required: ["version"],
+      type: "object",
+      properties: {
+        version: {
+          $ref: "#/definitions/DatasetVersionRead",
+        },
+      },
+    },
+    DatasetVersionTableResult: {
+      required: [
+        "metadata",
+        "column_config",
+        "table",
+        "dataset_config",
+        "synthetic_dataset",
+        "is_processing_data",
+      ],
+      type: "object",
+      properties: {
+        metadata: {
+          $ref: "#/definitions/DatasetVersionTableMetadata",
+        },
+        column_config: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: {
+              type: "string",
+              "x-nullable": true,
+            },
+          },
+        },
+        table: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: {
+              type: "string",
+              "x-nullable": true,
+            },
+          },
+        },
+        dataset_config: {
+          title: "Dataset config",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+        },
+        synthetic_dataset: {
+          title: "Synthetic dataset",
+          type: "boolean",
+        },
+        is_processing_data: {
+          title: "Is processing data",
+          type: "boolean",
+        },
+      },
+    },
+    DatasetVersionUpdateResult: {
+      required: ["version", "tag_moved_from"],
+      type: "object",
+      properties: {
+        version: {
+          $ref: "#/definitions/DatasetVersionRead",
+        },
+        tag_moved_from: {
+          title: "Tag moved from",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
         },
       },
     },
@@ -196972,6 +197593,480 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    VersionChangeCounts: {
+      required: [
+        "added",
+        "modified",
+        "deleted",
+        "split_changes",
+        "status_changes",
+      ],
+      type: "object",
+      properties: {
+        added: {
+          title: "Added",
+          type: "integer",
+          minimum: 0,
+        },
+        modified: {
+          title: "Modified",
+          type: "integer",
+          minimum: 0,
+        },
+        deleted: {
+          title: "Deleted",
+          type: "integer",
+          minimum: 0,
+        },
+        split_changes: {
+          title: "Split changes",
+          type: "integer",
+          minimum: 0,
+        },
+        status_changes: {
+          title: "Status changes",
+          type: "integer",
+          minimum: 0,
+        },
+      },
+    },
+    VersionChangeRow: {
+      required: [
+        "row_id",
+        "order",
+        "row_label",
+        "kind",
+        "version",
+        "cells",
+        "splits",
+        "preview",
+      ],
+      type: "object",
+      properties: {
+        row_id: {
+          title: "Row id",
+          type: "string",
+          format: "uuid",
+        },
+        order: {
+          title: "Order",
+          type: "integer",
+          "x-nullable": true,
+        },
+        row_label: {
+          title: "Row label",
+          type: "string",
+          minLength: 1,
+        },
+        kind: {
+          title: "Kind",
+          type: "string",
+          enum: ["added", "modified", "deleted", "splits"],
+        },
+        version: {
+          title: "Version",
+          type: "integer",
+          minimum: 1,
+        },
+        cells: {
+          title: "Cells",
+          type: "object",
+          additionalProperties: {
+            $ref: "#/definitions/VersionChangeCell",
+          },
+        },
+        splits: {
+          $ref: "#/definitions/VersionChangeSplits",
+        },
+        preview: {
+          $ref: "#/definitions/VersionChangePreview",
+        },
+      },
+    },
+    VersionChangeSplitDefinition: {
+      required: ["id", "name", "color"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        color: {
+          title: "Color",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
+    VersionChangeStatus: {
+      required: ["row_id", "order", "row_label", "before", "after"],
+      type: "object",
+      properties: {
+        row_id: {
+          title: "Row id",
+          type: "string",
+          format: "uuid",
+        },
+        order: {
+          title: "Order",
+          type: "integer",
+          "x-nullable": true,
+        },
+        row_label: {
+          title: "Row label",
+          type: "string",
+          minLength: 1,
+        },
+        before: {
+          title: "Before",
+          type: "object",
+          "x-nullable": true,
+          "x-json-value": true,
+          description: "Any valid JSON value.",
+        },
+        after: {
+          title: "After",
+          type: "object",
+          "x-nullable": true,
+          "x-json-value": true,
+          description: "Any valid JSON value.",
+        },
+      },
+    },
+    DatasetVersionItemRead: {
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+          readOnly: true,
+        },
+        example_id: {
+          title: "Example id",
+          type: "string",
+          format: "uuid",
+          readOnly: true,
+        },
+        external_id: {
+          title: "External id",
+          type: "string",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        input: {
+          title: "Input",
+          type: "object",
+          readOnly: true,
+          "x-json-value": true,
+          "x-nullable": false,
+          description: "Any non-null JSON value; nested nulls are allowed.",
+        },
+        expected: {
+          title: "Expected",
+          type: "object",
+          readOnly: true,
+          "x-nullable": true,
+          "x-json-value": true,
+          description: "Any valid JSON value.",
+        },
+        metadata: {
+          title: "Metadata",
+          type: "object",
+          additionalProperties: {
+            type: "object",
+            "x-nullable": true,
+            "x-json-value": true,
+            description: "Any valid JSON value.",
+          },
+          readOnly: true,
+        },
+        source_trace_id: {
+          title: "Source trace id",
+          type: "string",
+          readOnly: true,
+        },
+        source_span_id: {
+          title: "Source span id",
+          type: "string",
+          readOnly: true,
+        },
+        content_hash: {
+          title: "Content hash",
+          type: "string",
+          readOnly: true,
+        },
+        legacy_row: {
+          title: "Legacy row",
+          type: "string",
+          format: "uuid",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          format: "date-time",
+          readOnly: true,
+        },
+        updated_at: {
+          title: "Updated at",
+          type: "string",
+          format: "date-time",
+          readOnly: true,
+        },
+      },
+    },
+    DatasetVersionRead: {
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+          readOnly: true,
+        },
+        dataset: {
+          title: "Dataset",
+          type: "string",
+          format: "uuid",
+          readOnly: true,
+        },
+        parent_version: {
+          title: "Parent version",
+          type: "string",
+          format: "uuid",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        created_by: {
+          title: "Created by",
+          type: "object",
+          readOnly: true,
+          "x-nullable": true,
+          "x-json-value": true,
+          description: "Any valid JSON value.",
+        },
+        organization: {
+          title: "Organization",
+          type: "string",
+          format: "uuid",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        workspace: {
+          title: "Workspace",
+          type: "string",
+          format: "uuid",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        content_hash: {
+          title: "Content hash",
+          type: "string",
+          readOnly: true,
+        },
+        description: {
+          title: "Description",
+          type: "string",
+          readOnly: true,
+        },
+        metadata: {
+          title: "Metadata",
+          type: "object",
+          readOnly: true,
+        },
+        source_revision: {
+          title: "Source revision",
+          type: "string",
+          readOnly: true,
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          format: "date-time",
+          readOnly: true,
+        },
+        updated_at: {
+          title: "Updated at",
+          type: "string",
+          format: "date-time",
+          readOnly: true,
+        },
+        item_count: {
+          title: "Item count",
+          type: "integer",
+          readOnly: true,
+        },
+        tags: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+          readOnly: true,
+        },
+        number: {
+          title: "Number",
+          type: "integer",
+          readOnly: true,
+        },
+        is_latest: {
+          title: "Is latest",
+          type: "boolean",
+          readOnly: true,
+        },
+        row_count: {
+          title: "Row count",
+          type: "integer",
+          readOnly: true,
+        },
+        counts: {
+          title: "Counts",
+          type: "object",
+          additionalProperties: {
+            type: "integer",
+            "x-nullable": true,
+          },
+          readOnly: true,
+        },
+        labels: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: {
+              type: "string",
+              "x-nullable": true,
+            },
+          },
+          readOnly: true,
+        },
+        environment_labels: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+          readOnly: true,
+          default: [],
+        },
+        label_moves: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: {
+              type: "string",
+              "x-nullable": true,
+            },
+          },
+          readOnly: true,
+        },
+      },
+    },
+    DatasetVersionTableMetadata: {
+      required: [
+        "dataset_name",
+        "total_rows",
+        "total_pages",
+        "page_size",
+        "current_page_index",
+        "has_more",
+        "next_page_index",
+        "next_cursor",
+        "is_exact",
+        "snapshot_bound",
+        "error_messages",
+        "status",
+        "as_of",
+        "splits",
+      ],
+      type: "object",
+      properties: {
+        dataset_name: {
+          title: "Dataset name",
+          type: "string",
+          minLength: 1,
+        },
+        total_rows: {
+          title: "Total rows",
+          type: "integer",
+        },
+        total_pages: {
+          title: "Total pages",
+          type: "integer",
+        },
+        page_size: {
+          title: "Page size",
+          type: "integer",
+        },
+        current_page_index: {
+          title: "Current page index",
+          type: "integer",
+        },
+        has_more: {
+          title: "Has more",
+          type: "boolean",
+        },
+        next_page_index: {
+          title: "Next page index",
+          type: "integer",
+          "x-nullable": true,
+        },
+        next_cursor: {
+          title: "Next cursor",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        is_exact: {
+          title: "Is exact",
+          type: "boolean",
+        },
+        snapshot_bound: {
+          title: "Snapshot bound",
+          type: "boolean",
+        },
+        error_messages: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        status: {
+          title: "Status",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+        },
+        as_of: {
+          title: "As of",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+        },
+        splits: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: {
+              type: "string",
+              "x-nullable": true,
+            },
+          },
+        },
+      },
+    },
     Recommendation: {
       required: [
         "id",
@@ -221466,6 +222561,71 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Percentage change",
           type: "number",
           "x-nullable": true,
+        },
+      },
+    },
+    VersionChangeCell: {
+      required: ["column_name", "before", "after"],
+      type: "object",
+      properties: {
+        column_name: {
+          title: "Column name",
+          type: "string",
+        },
+        before: {
+          title: "Before",
+          type: "object",
+          "x-nullable": true,
+          "x-json-value": true,
+          description: "Any valid JSON value.",
+        },
+        after: {
+          title: "After",
+          type: "object",
+          "x-nullable": true,
+          "x-json-value": true,
+          description: "Any valid JSON value.",
+        },
+      },
+    },
+    VersionChangePreview: {
+      required: ["column_id", "column_name", "value"],
+      type: "object",
+      properties: {
+        column_id: {
+          title: "Column id",
+          type: "string",
+          minLength: 1,
+        },
+        column_name: {
+          title: "Column name",
+          type: "string",
+        },
+        value: {
+          title: "Value",
+          type: "string",
+          minLength: 1,
+        },
+      },
+      "x-nullable": true,
+    },
+    VersionChangeSplits: {
+      required: ["before", "after"],
+      type: "object",
+      properties: {
+        before: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        after: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
         },
       },
     },

@@ -8434,6 +8434,7 @@ export const QueueItemApiSourceType = {
   prototype_run: "prototype_run",
   call_execution: "call_execution",
   trace_session: "trace_session",
+  pairwise: "pairwise",
 } as const;
 
 export type QueueItemApiStatus =
@@ -10796,6 +10797,295 @@ export interface PreviewDatasetOperationResultApi {
 export interface PreviewDatasetOperationResponseApi {
   status: boolean;
   result: PreviewDatasetOperationResultApi;
+}
+
+/**
+ * Any valid JSON value.
+ */
+export type DatasetVersionReadApiCreatedBy = { [key: string]: unknown };
+
+export type DatasetVersionReadApiMetadata = { [key: string]: unknown };
+
+export type DatasetVersionReadApiCounts = { [key: string]: number };
+
+export type DatasetVersionReadApiLabelsItem = { [key: string]: string };
+
+export type DatasetVersionReadApiLabelMovesItem = { [key: string]: string };
+
+export interface DatasetVersionReadApi {
+  readonly id?: string;
+  readonly dataset?: string;
+  readonly parent_version?: string;
+  /** Any valid JSON value. */
+  readonly created_by?: DatasetVersionReadApiCreatedBy;
+  readonly organization?: string;
+  readonly workspace?: string;
+  readonly content_hash?: string;
+  readonly description?: string;
+  readonly metadata?: DatasetVersionReadApiMetadata;
+  readonly source_revision?: string;
+  readonly created_at?: string;
+  readonly updated_at?: string;
+  readonly item_count?: number;
+  readonly tags?: readonly string[];
+  readonly number?: number;
+  readonly is_latest?: boolean;
+  readonly row_count?: number;
+  readonly counts?: DatasetVersionReadApiCounts;
+  readonly labels?: readonly DatasetVersionReadApiLabelsItem[];
+  readonly environment_labels?: readonly string[];
+  readonly label_moves?: readonly DatasetVersionReadApiLabelMovesItem[];
+}
+
+export interface DatasetVersionListResultApi {
+  dataset_id: string;
+  versions: DatasetVersionReadApi[];
+  limit: number;
+  offset: number;
+  has_more: boolean;
+}
+
+export interface DatasetVersionListResponseApi {
+  status: boolean;
+  result: DatasetVersionListResultApi;
+}
+
+export interface DatasetVersionResolveResultApi {
+  version: DatasetVersionReadApi;
+}
+
+export interface DatasetVersionResolveResponseApi {
+  status: boolean;
+  result: DatasetVersionResolveResultApi;
+}
+
+/**
+ * Any non-null JSON value; nested nulls are allowed.
+ */
+export type DatasetVersionItemReadApiInput = { [key: string]: unknown };
+
+/**
+ * Any valid JSON value.
+ */
+export type DatasetVersionItemReadApiExpected = { [key: string]: unknown };
+
+export type DatasetVersionItemReadApiMetadata = {
+  [key: string]: { [key: string]: unknown };
+};
+
+export interface DatasetVersionItemReadApi {
+  readonly id?: string;
+  readonly example_id?: string;
+  readonly external_id?: string;
+  /** Any non-null JSON value; nested nulls are allowed. */
+  readonly input?: DatasetVersionItemReadApiInput;
+  /** Any valid JSON value. */
+  readonly expected?: DatasetVersionItemReadApiExpected;
+  readonly metadata?: DatasetVersionItemReadApiMetadata;
+  readonly source_trace_id?: string;
+  readonly source_span_id?: string;
+  readonly content_hash?: string;
+  readonly legacy_row?: string;
+  readonly created_at?: string;
+  readonly updated_at?: string;
+}
+
+export interface DatasetVersionDetailResultApi {
+  version: DatasetVersionReadApi;
+  items: DatasetVersionItemReadApi[];
+  limit: number;
+  offset: number;
+  has_more: boolean;
+}
+
+export interface DatasetVersionDetailResponseApi {
+  status: boolean;
+  result: DatasetVersionDetailResultApi;
+}
+
+export interface DatasetVersionUpdateApi {
+  tag?: string;
+  description?: string;
+  /** @maxLength 200 */
+  note?: string;
+}
+
+export interface DatasetVersionUpdateResultApi {
+  version: DatasetVersionReadApi;
+  tag_moved_from: string;
+}
+
+export interface DatasetVersionUpdateResponseApi {
+  status: boolean;
+  result: DatasetVersionUpdateResultApi;
+}
+
+export interface VersionChangeCountsApi {
+  /** @minimum 0 */
+  added: number;
+  /** @minimum 0 */
+  modified: number;
+  /** @minimum 0 */
+  deleted: number;
+  /** @minimum 0 */
+  split_changes: number;
+  /** @minimum 0 */
+  status_changes: number;
+}
+
+export type VersionChangeRowApiKind =
+  (typeof VersionChangeRowApiKind)[keyof typeof VersionChangeRowApiKind];
+
+export const VersionChangeRowApiKind = {
+  added: "added",
+  modified: "modified",
+  deleted: "deleted",
+  splits: "splits",
+} as const;
+
+/**
+ * Any valid JSON value.
+ */
+export type VersionChangeCellApiBefore = { [key: string]: unknown };
+
+/**
+ * Any valid JSON value.
+ */
+export type VersionChangeCellApiAfter = { [key: string]: unknown };
+
+export interface VersionChangeCellApi {
+  column_name: string;
+  /** Any valid JSON value. */
+  before: VersionChangeCellApiBefore;
+  /** Any valid JSON value. */
+  after: VersionChangeCellApiAfter;
+}
+
+export interface VersionChangeSplitsApi {
+  before: string[];
+  after: string[];
+}
+
+export interface VersionChangePreviewApi {
+  /** @minLength 1 */
+  column_id: string;
+  column_name: string;
+  /** @minLength 1 */
+  value: string;
+}
+
+export type VersionChangeRowApiCells = { [key: string]: VersionChangeCellApi };
+
+export interface VersionChangeRowApi {
+  row_id: string;
+  order: number;
+  /** @minLength 1 */
+  row_label: string;
+  kind: VersionChangeRowApiKind;
+  /** @minimum 1 */
+  version: number;
+  cells: VersionChangeRowApiCells;
+  splits: VersionChangeSplitsApi;
+  preview: VersionChangePreviewApi;
+}
+
+/**
+ * Any valid JSON value.
+ */
+export type VersionChangeStatusApiBefore = { [key: string]: unknown };
+
+/**
+ * Any valid JSON value.
+ */
+export type VersionChangeStatusApiAfter = { [key: string]: unknown };
+
+export interface VersionChangeStatusApi {
+  row_id: string;
+  order: number;
+  /** @minLength 1 */
+  row_label: string;
+  /** Any valid JSON value. */
+  before: VersionChangeStatusApiBefore;
+  /** Any valid JSON value. */
+  after: VersionChangeStatusApiAfter;
+}
+
+export interface VersionChangeSplitDefinitionApi {
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  color: string;
+}
+
+export interface DatasetVersionChangesResultApi {
+  /** @minimum 1 */
+  to: number;
+  counts: VersionChangeCountsApi;
+  rows: VersionChangeRowApi[];
+  status_rows: VersionChangeStatusApi[];
+  split_defs: VersionChangeSplitDefinitionApi[];
+  /** @maxItems 0 */
+  emptied_by_type_change: string[];
+  has_more: boolean;
+  /** @minimum 0 */
+  from: number;
+}
+
+export interface DatasetVersionChangesResponseApi {
+  status: boolean;
+  result: DatasetVersionChangesResultApi;
+}
+
+export type DatasetVersionTableMetadataApiStatus = { [key: string]: string };
+
+export type DatasetVersionTableMetadataApiAsOf = { [key: string]: string };
+
+export type DatasetVersionTableMetadataApiSplitsItem = {
+  [key: string]: string;
+};
+
+export interface DatasetVersionTableMetadataApi {
+  /** @minLength 1 */
+  dataset_name: string;
+  total_rows: number;
+  total_pages: number;
+  page_size: number;
+  current_page_index: number;
+  has_more: boolean;
+  next_page_index: number;
+  /** @minLength 1 */
+  next_cursor: string;
+  is_exact: boolean;
+  snapshot_bound: boolean;
+  error_messages: string[];
+  status: DatasetVersionTableMetadataApiStatus;
+  as_of: DatasetVersionTableMetadataApiAsOf;
+  splits: DatasetVersionTableMetadataApiSplitsItem[];
+}
+
+export type DatasetVersionTableResultApiColumnConfigItem = {
+  [key: string]: string;
+};
+
+export type DatasetVersionTableResultApiTableItem = { [key: string]: string };
+
+export type DatasetVersionTableResultApiDatasetConfig = {
+  [key: string]: string;
+};
+
+export interface DatasetVersionTableResultApi {
+  metadata: DatasetVersionTableMetadataApi;
+  column_config: DatasetVersionTableResultApiColumnConfigItem[];
+  table: DatasetVersionTableResultApiTableItem[];
+  dataset_config: DatasetVersionTableResultApiDatasetConfig;
+  synthetic_dataset: boolean;
+  is_processing_data: boolean;
+}
+
+export interface DatasetVersionTableResponseApi {
+  status: boolean;
+  result: DatasetVersionTableResultApi;
 }
 
 export interface DeleteEvalTemplateApi {
@@ -16787,7 +17077,6 @@ export interface SecretApi {
   secret_type?: SecretApiSecretType;
   /** @minLength 1 */
   readonly secret_type_display?: string;
-  /** @maxLength 2500 */
   key?: string;
   readonly created_at?: string;
   readonly updated_at?: string;
@@ -68778,6 +69067,98 @@ export type ModelHubDatasetOptimizationList200 = {
   previous?: string;
   results: DatasetOptimizationListApi[];
 };
+
+export type ModelHubDatasetsVersionsListParams = {
+  /**
+   * @minimum 1
+   * @maximum 500
+   */
+  limit?: number;
+  /**
+   * @minimum 0
+   * @maximum 2147483647
+   */
+  offset?: number;
+};
+
+export type DatasetVersionsResolveParams = {
+  /**
+   * @minLength 1
+   * @maxLength 30
+   */
+  tag?: string;
+  as_of?: string;
+};
+
+export type ModelHubDatasetsVersionsReadParams = {
+  /**
+   * @minimum 1
+   * @maximum 500
+   */
+  limit?: number;
+  /**
+   * @minimum 0
+   * @maximum 2147483647
+   */
+  offset?: number;
+};
+
+export type DatasetVersionChangesParams = {
+  /**
+   * @minLength 1
+   * @maxLength 36
+   */
+  against?: string;
+  row_id?: string;
+  /**
+   * @minimum 0
+   * @maximum 2147483647
+   */
+  page?: number;
+};
+
+export type DatasetVersionTableReadParams = {
+  /**
+   * @minimum 1
+   * @maximum 500
+   */
+  page_size?: number;
+  /**
+   * @minimum 0
+   * @maximum 2147483647
+   */
+  current_page_index?: number;
+  row_ids?: string;
+  /**
+   * @minLength 1
+   */
+  filters?: string;
+  /**
+   * @minLength 1
+   */
+  sort?: string;
+  search?: string;
+  compare?: DatasetVersionTableReadCompare;
+  change?: DatasetVersionTableReadChange;
+};
+
+export type DatasetVersionTableReadCompare =
+  (typeof DatasetVersionTableReadCompare)[keyof typeof DatasetVersionTableReadCompare];
+
+export const DatasetVersionTableReadCompare = {
+  since: "since",
+  in: "in",
+  none: "none",
+} as const;
+
+export type DatasetVersionTableReadChange =
+  (typeof DatasetVersionTableReadChange)[keyof typeof DatasetVersionTableReadChange];
+
+export const DatasetVersionTableReadChange = {
+  added: "added",
+  modified: "modified",
+  deleted: "deleted",
+} as const;
 
 export type ModelHubDevelopsGetDatasetsListParams = {
   search_text?: string;
