@@ -3048,7 +3048,7 @@ export const endpoints = {
     analyticsLatency: apiPath("/agentcc/analytics/latency-stats/"),
     analyticsErrors: apiPath("/agentcc/analytics/error-breakdown/"),
     analyticsModels: apiPath("/agentcc/analytics/model-comparison/"),
-    managedCredits: uncontractedApiPath("/agentcc/managed-credits/"),
+    managedCredits: apiPath("/agentcc/managed-credits/"),
     providerCredentialTest: (id) =>
       apiPath("/agentcc/provider-credentials/{id}/test/", { id: id }),
     providerCredentialRotate: (id) =>
