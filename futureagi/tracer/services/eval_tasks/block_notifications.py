@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 from collections import defaultdict
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -143,6 +143,7 @@ def _rollout_cutoff() -> datetime | None:
     raw = getattr(settings, "EVAL_BLOCK_EMAIL_CUTOFF", None)
     if not raw:
         return None
+    dt: datetime | None
     if isinstance(raw, datetime):
         dt = raw
     else:
@@ -150,7 +151,7 @@ def _rollout_cutoff() -> datetime | None:
     if dt is None:
         return None
     if timezone.is_naive(dt):
-        dt = timezone.make_aware(dt, timezone.utc)
+        dt = timezone.make_aware(dt, UTC)
     return dt
 
 
@@ -415,6 +416,8 @@ def check_and_notify_blocked_continuous_evals(
     workspaces_by_id: dict[UUID, Workspace] = {}
     for task in continuous_tasks:
         ws = task.project.workspace
+        if ws is None:
+            continue
         workspaces_by_id[ws.id] = ws
         tasks_by_workspace[ws.id][str(task.id)] = task
 
@@ -438,10 +441,11 @@ def check_and_notify_blocked_continuous_evals(
 
             # Compute per-cause eligibility and lower timestamp bound.
             eligible_bounds: dict[str, tuple[datetime, bool]] = {}
-            for cause in (
+            causes: tuple[str, ...] = (
                 EvalBlockCause.RATE_LIMIT,
                 EvalBlockCause.INSUFFICIENT_CREDITS,
-            ):
+            )
+            for cause in causes:
                 if cause == EvalBlockCause.RATE_LIMIT and is_enterprise_or_custom:
                     continue
                 state = existing_state.get((workspace_id, cause))
@@ -484,10 +488,10 @@ def check_and_notify_blocked_continuous_evals(
                 lambda: defaultdict(list)
             )
             for entry in candidates:
-                cause = classify_eval_logger_block(entry)
-                if cause is None or cause not in eligible_bounds:
+                entry_cause = classify_eval_logger_block(entry)
+                if entry_cause is None or entry_cause not in eligible_bounds:
                     continue
-                bound, strictly_after = eligible_bounds[cause]
+                bound, strictly_after = eligible_bounds[entry_cause]
                 ts = entry.updated_at
                 if strictly_after:
                     if ts <= bound:
@@ -495,7 +499,7 @@ def check_and_notify_blocked_continuous_evals(
                 else:
                     if ts < bound:
                         continue
-                blocked_by_cause[cause][str(entry.eval_task_id)].append(ts)
+                blocked_by_cause[entry_cause][str(entry.eval_task_id)].append(ts)
 
             workspace_name = (
                 workspace.display_name or workspace.name or str(workspace.id)
