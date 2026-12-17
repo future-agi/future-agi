@@ -587,6 +587,17 @@ const MCP_SLUG_TO_HUB = {
   calls: { hub: "calls", sub: "" },
 };
 
+function LegacyConnectorsRedirect() {
+  const { search, hash, state } = useLocation();
+  return (
+    <Navigate
+      to={{ pathname: paths.dashboard.gateway.connectors, search, hash }}
+      state={state}
+      replace
+    />
+  );
+}
+
 function McpUnifiedHubRedirect() {
   const { tab: pathTab } = useParams();
   const { search, hash, state } = useLocation();
@@ -981,11 +992,11 @@ export const dashboardRoutes = (
     // Legacy settings connector paths redirect to AI Gateway Connectors.
     {
       path: "falcon-ai-connectors",
-      element: <Navigate to={paths.dashboard.gateway.connectors} replace />,
+      element: <LegacyConnectorsRedirect />,
     },
     {
       path: "connectors",
-      element: <Navigate to={paths.dashboard.gateway.connectors} replace />,
+      element: <LegacyConnectorsRedirect />,
     },
   ];
 

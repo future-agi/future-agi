@@ -50,9 +50,9 @@ describe("Connectors navigation destination", () => {
     const idx = source.indexOf('path: "falcon-ai-connectors"');
     expect(idx).toBeGreaterThan(-1);
     const snippet = source.slice(idx, idx + 320);
-    expect(snippet).toContain(
-      "<Navigate to={paths.dashboard.gateway.connectors} replace />",
-    );
+    expect(snippet).toContain("<LegacyConnectorsRedirect />");
+    expect(source).toContain("function LegacyConnectorsRedirect()");
+    expect(source).toContain("pathname: paths.dashboard.gateway.connectors");
     expect(snippet).toContain('path: "connectors"');
     expect(snippet).not.toContain("FalconAIConnectorsPage");
   });
