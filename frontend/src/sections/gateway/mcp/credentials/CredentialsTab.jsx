@@ -485,6 +485,7 @@ function EnabledCredentialsTab({ gatewayId, catalogEnabled }) {
 
 EnabledCredentialsTab.propTypes = {
   gatewayId: PropTypes.string,
+  catalogEnabled: PropTypes.bool,
 };
 
 CredentialsTab.propTypes = {

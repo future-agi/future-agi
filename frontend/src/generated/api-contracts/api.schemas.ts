@@ -3624,8 +3624,13 @@ export interface GatewayProviderStatusApi {
   error_rate?: number;
 }
 
+export type GatewayProvidersResultApiGatewayModelsItem = {
+  [key: string]: unknown;
+};
+
 export interface GatewayProvidersResultApi {
   providers: GatewayProviderStatusApi[];
+  gateway_models?: GatewayProvidersResultApiGatewayModelsItem[];
 }
 
 export interface GatewayProvidersResponseApi {

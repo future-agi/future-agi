@@ -20494,6 +20494,40 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/model-hub/experiment-runs/compare/": {
+      post: {
+        operationId: "experiment_runs_compare",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/RunComparisonRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/RunComparisonResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/model-hub/experiments/": {
       get: {
         operationId: "model-hub_experiments_list",
@@ -124765,6 +124799,76 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    RunComparisonRequest: {
+      required: ["baseline_run_id", "candidate_run_id", "metric_id"],
+      type: "object",
+      properties: {
+        baseline_run_id: {
+          title: "Baseline run id",
+          type: "string",
+          format: "uuid",
+        },
+        candidate_run_id: {
+          title: "Candidate run id",
+          type: "string",
+          format: "uuid",
+        },
+        metric_id: {
+          title: "Metric id",
+          type: "string",
+          format: "uuid",
+        },
+        passing_score: {
+          title: "Passing score",
+          type: "number",
+          "x-nullable": true,
+        },
+        higher_is_better: {
+          title: "Higher is better",
+          type: "boolean",
+          default: true,
+        },
+        include_trial_stability: {
+          title: "Include trial stability",
+          type: "boolean",
+          default: false,
+        },
+        release_gate: {
+          $ref: "#/definitions/ReleaseGatePolicy",
+        },
+        diff_case: {
+          $ref: "#/definitions/DiffCaseRequest",
+        },
+        metadata_equals: {
+          title: "Metadata equals",
+          type: "object",
+          additionalProperties: {
+            type: "object",
+            "x-json-value": true,
+            description: "Any valid JSON value.",
+          },
+        },
+        split_name: {
+          title: "Split name",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+      },
+    },
+    RunComparisonResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/RunComparisonResult",
+        },
+      },
+    },
     RunExportV3Request: {
       type: "object",
       properties: {
@@ -128183,6 +128287,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         key: {
           title: "Key",
           type: "string",
+          maxLength: 2500,
           "x-nullable": true,
         },
         created_at: {
@@ -160608,6 +160713,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/GatewayProviderStatus",
           },
         },
+        gateway_models: {
+          type: "array",
+          items: {
+            type: "object",
+          },
+        },
       },
     },
     AnnotationLabelResponse: {
@@ -181659,6 +181770,119 @@ export const OPENAPI_CONTRACT = Object.freeze({
         has_step_trajectories: {
           title: "Has step trajectories",
           type: "boolean",
+        },
+      },
+    },
+    DiffCaseRequest: {
+      required: ["example_id", "trial_number"],
+      type: "object",
+      properties: {
+        example_id: {
+          title: "Example id",
+          type: "string",
+          format: "uuid",
+        },
+        trial_number: {
+          title: "Trial number",
+          type: "integer",
+          maximum: 2147483647,
+          minimum: 1,
+        },
+      },
+      additionalProperties: false,
+    },
+    ReleaseGatePolicy: {
+      type: "object",
+      properties: {
+        max_regressions: {
+          title: "Max regressions",
+          type: "integer",
+          default: 0,
+          minimum: 0,
+        },
+        critical_cases: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/ReleaseGateCase",
+          },
+          default: [],
+          maxItems: 10000,
+        },
+      },
+      additionalProperties: false,
+    },
+    RunComparisonResult: {
+      required: [
+        "baseline_run_id",
+        "candidate_run_id",
+        "dataset_version_id",
+        "metric_id",
+        "evaluator_version_id",
+        "comparison",
+        "baseline_counts",
+        "candidate_counts",
+        "missing_by_side",
+        "trace_refs",
+      ],
+      type: "object",
+      properties: {
+        baseline_run_id: {
+          title: "Baseline run id",
+          type: "string",
+          format: "uuid",
+        },
+        candidate_run_id: {
+          title: "Candidate run id",
+          type: "string",
+          format: "uuid",
+        },
+        dataset_version_id: {
+          title: "Dataset version id",
+          type: "string",
+          format: "uuid",
+        },
+        metric_id: {
+          title: "Metric id",
+          type: "string",
+          format: "uuid",
+        },
+        evaluator_version_id: {
+          title: "Evaluator version id",
+          type: "string",
+          format: "uuid",
+        },
+        comparison: {
+          $ref: "#/definitions/RunComparisonSummary",
+        },
+        baseline_counts: {
+          $ref: "#/definitions/RunCounts",
+        },
+        candidate_counts: {
+          $ref: "#/definitions/RunCounts",
+        },
+        missing_by_side: {
+          $ref: "#/definitions/MissingRunItems",
+        },
+        trace_refs: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/RunCaseTraceReferences",
+          },
+        },
+        release_gate: {
+          $ref: "#/definitions/ReleaseGateReport",
+        },
+        trial_stability: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/TrialStability",
+          },
+        },
+        case_diff: {
+          $ref: "#/definitions/CaseOutputDiff",
+        },
+        selection: {
+          $ref: "#/definitions/ComparisonSelection",
         },
       },
     },
@@ -215917,6 +216141,295 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    ReleaseGateCase: {
+      required: ["example_id", "trial_number"],
+      type: "object",
+      properties: {
+        example_id: {
+          title: "Example id",
+          type: "string",
+          format: "uuid",
+        },
+        trial_number: {
+          title: "Trial number",
+          type: "integer",
+          maximum: 2147483647,
+          minimum: 1,
+        },
+      },
+      additionalProperties: false,
+    },
+    CaseOutputDiff: {
+      required: [
+        "example_id",
+        "trial_number",
+        "baseline",
+        "candidate",
+        "output_comparison",
+      ],
+      type: "object",
+      properties: {
+        example_id: {
+          title: "Example id",
+          type: "string",
+          format: "uuid",
+        },
+        trial_number: {
+          title: "Trial number",
+          type: "integer",
+          minimum: 1,
+        },
+        baseline: {
+          $ref: "#/definitions/OutputDiffSide",
+        },
+        candidate: {
+          $ref: "#/definitions/OutputDiffSide",
+        },
+        output_comparison: {
+          $ref: "#/definitions/OutputDiffComparison",
+        },
+      },
+    },
+    ComparisonSelection: {
+      required: [
+        "total_plan_count",
+        "selected_count",
+        "metadata_equals",
+        "split_name",
+      ],
+      type: "object",
+      properties: {
+        total_plan_count: {
+          title: "Total plan count",
+          type: "integer",
+          minimum: 0,
+        },
+        selected_count: {
+          title: "Selected count",
+          type: "integer",
+          minimum: 0,
+        },
+        metadata_equals: {
+          title: "Metadata equals",
+          type: "object",
+          additionalProperties: {
+            type: "object",
+            "x-json-value": true,
+            description: "Any valid JSON value.",
+          },
+        },
+        split_name: {
+          title: "Split name",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
+    },
+    MissingRunItems: {
+      required: ["baseline", "candidate"],
+      type: "object",
+      properties: {
+        baseline: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/RunItemIdentity",
+          },
+        },
+        candidate: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/RunItemIdentity",
+          },
+        },
+      },
+    },
+    ReleaseGateReport: {
+      required: [
+        "verdict",
+        "expected_count",
+        "comparable_count",
+        "regression_count",
+        "policy",
+        "passing_score",
+        "higher_is_better",
+        "blockers",
+      ],
+      type: "object",
+      properties: {
+        verdict: {
+          title: "Verdict",
+          type: "string",
+          enum: ["pass", "fail"],
+        },
+        expected_count: {
+          title: "Expected count",
+          type: "integer",
+          minimum: 0,
+        },
+        comparable_count: {
+          title: "Comparable count",
+          type: "integer",
+          minimum: 0,
+        },
+        regression_count: {
+          title: "Regression count",
+          type: "integer",
+          minimum: 0,
+        },
+        policy: {
+          $ref: "#/definitions/ReleaseGatePolicy",
+        },
+        passing_score: {
+          title: "Passing score",
+          type: "number",
+          "x-nullable": true,
+        },
+        higher_is_better: {
+          title: "Higher is better",
+          type: "boolean",
+        },
+        blockers: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/ReleaseGateBlocker",
+          },
+        },
+      },
+    },
+    RunCaseTraceReferences: {
+      required: ["example_id", "trial_number", "baseline", "candidate"],
+      type: "object",
+      properties: {
+        example_id: {
+          title: "Example id",
+          type: "string",
+          format: "uuid",
+        },
+        trial_number: {
+          title: "Trial number",
+          type: "integer",
+          minimum: 1,
+        },
+        baseline: {
+          $ref: "#/definitions/RunTraceReference",
+        },
+        candidate: {
+          $ref: "#/definitions/RunTraceReference",
+        },
+      },
+    },
+    RunComparisonSummary: {
+      required: [
+        "baseline",
+        "candidate",
+        "cases",
+        "status_counts",
+        "comparable_count",
+      ],
+      type: "object",
+      properties: {
+        baseline: {
+          $ref: "#/definitions/RunAggregate",
+        },
+        candidate: {
+          $ref: "#/definitions/RunAggregate",
+        },
+        cases: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/RunCaseComparison",
+          },
+        },
+        status_counts: {
+          title: "Status counts",
+          type: "object",
+          additionalProperties: {
+            type: "integer",
+            minimum: 0,
+          },
+        },
+        comparable_count: {
+          title: "Comparable count",
+          type: "integer",
+          minimum: 0,
+        },
+      },
+    },
+    RunCounts: {
+      required: [
+        "expected",
+        "recorded",
+        "missing",
+        "completed",
+        "failed",
+        "assessed",
+      ],
+      type: "object",
+      properties: {
+        expected: {
+          title: "Expected",
+          type: "integer",
+          minimum: 0,
+        },
+        recorded: {
+          title: "Recorded",
+          type: "integer",
+          minimum: 0,
+        },
+        missing: {
+          title: "Missing",
+          type: "integer",
+          minimum: 0,
+        },
+        completed: {
+          title: "Completed",
+          type: "integer",
+          minimum: 0,
+        },
+        failed: {
+          title: "Failed",
+          type: "integer",
+          minimum: 0,
+        },
+        assessed: {
+          title: "Assessed",
+          type: "integer",
+          minimum: 0,
+        },
+      },
+    },
+    TrialStability: {
+      required: [
+        "example_id",
+        "expected_trial_count",
+        "baseline",
+        "candidate",
+        "paired",
+      ],
+      type: "object",
+      properties: {
+        example_id: {
+          title: "Example id",
+          type: "string",
+          format: "uuid",
+        },
+        expected_trial_count: {
+          title: "Expected trial count",
+          type: "integer",
+          minimum: 1,
+        },
+        baseline: {
+          $ref: "#/definitions/TrialAggregate",
+        },
+        candidate: {
+          $ref: "#/definitions/TrialAggregate",
+        },
+        paired: {
+          $ref: "#/definitions/TrialDeltaAggregate",
+        },
+      },
+    },
     RunPromptChoiceOption: {
       required: ["value", "label"],
       type: "object",
@@ -229329,6 +229842,404 @@ export const OPENAPI_CONTRACT = Object.freeze({
         calls: {
           title: "Calls",
           type: "integer",
+        },
+      },
+    },
+    OutputDiffComparison: {
+      required: [
+        "status",
+        "missing_side",
+        "changed_paths",
+        "changed_path_count",
+        "truncated",
+      ],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "string",
+          enum: ["unchanged", "changed", "not_comparable"],
+        },
+        missing_side: {
+          title: "Missing side",
+          type: "string",
+          enum: ["baseline", "candidate", "both"],
+          "x-nullable": true,
+        },
+        changed_paths: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+          maxItems: 100,
+        },
+        changed_path_count: {
+          title: "Changed path count",
+          type: "integer",
+          minimum: 0,
+          "x-nullable": true,
+        },
+        truncated: {
+          title: "Truncated",
+          type: "boolean",
+        },
+      },
+    },
+    OutputDiffSide: {
+      required: [
+        "item_id",
+        "status",
+        "output_state",
+        "output_digest",
+        "output_bytes",
+        "output_preview",
+        "preview_omitted",
+      ],
+      type: "object",
+      properties: {
+        item_id: {
+          title: "Item id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        output_state: {
+          title: "Output state",
+          type: "string",
+          enum: [
+            "missing",
+            "unavailable",
+            "over_limit",
+            "invalid",
+            "available",
+          ],
+        },
+        output_digest: {
+          title: "Output digest",
+          type: "string",
+          "x-nullable": true,
+        },
+        output_bytes: {
+          title: "Output bytes",
+          type: "integer",
+          minimum: 0,
+          "x-nullable": true,
+        },
+        output_preview: {
+          title: "Output preview",
+          type: "object",
+          "x-nullable": true,
+          "x-json-value": true,
+          description: "Any valid JSON value.",
+        },
+        preview_omitted: {
+          title: "Preview omitted",
+          type: "boolean",
+        },
+      },
+    },
+    RunItemIdentity: {
+      required: ["example_id", "trial_number"],
+      type: "object",
+      properties: {
+        example_id: {
+          title: "Example id",
+          type: "string",
+          format: "uuid",
+        },
+        trial_number: {
+          title: "Trial number",
+          type: "integer",
+          minimum: 1,
+        },
+      },
+    },
+    ReleaseGateBlocker: {
+      required: ["example_id", "trial_number", "reason"],
+      type: "object",
+      properties: {
+        example_id: {
+          title: "Example id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        trial_number: {
+          title: "Trial number",
+          type: "integer",
+          minimum: 1,
+          "x-nullable": true,
+        },
+        reason: {
+          title: "Reason",
+          type: "string",
+          enum: [
+            "missing",
+            "duplicate",
+            "invalid",
+            "error",
+            "unknown",
+            "unsupported",
+            "not_assessed",
+            "critical_regression",
+            "critical_threshold",
+            "regression_limit_exceeded",
+            "empty_plan",
+          ],
+        },
+      },
+    },
+    RunTraceReference: {
+      required: ["run_item_id", "trace_id", "root_span_id"],
+      type: "object",
+      properties: {
+        run_item_id: {
+          title: "Run item id",
+          type: "string",
+          format: "uuid",
+        },
+        trace_id: {
+          title: "Trace id",
+          type: "string",
+          "x-nullable": true,
+        },
+        root_span_id: {
+          title: "Root span id",
+          type: "string",
+          "x-nullable": true,
+        },
+      },
+      "x-nullable": true,
+    },
+    RunAggregate: {
+      required: [
+        "item_count",
+        "completed_count",
+        "failed_count",
+        "score_count",
+        "score_average",
+        "score_min",
+        "score_max",
+        "pass_count",
+        "pass_rate",
+        "status_counts",
+        "score_status_counts",
+      ],
+      type: "object",
+      properties: {
+        item_count: {
+          title: "Item count",
+          type: "integer",
+          minimum: 0,
+        },
+        completed_count: {
+          title: "Completed count",
+          type: "integer",
+          minimum: 0,
+        },
+        failed_count: {
+          title: "Failed count",
+          type: "integer",
+          minimum: 0,
+        },
+        score_count: {
+          title: "Score count",
+          type: "integer",
+          minimum: 0,
+        },
+        score_average: {
+          title: "Score average",
+          type: "number",
+          "x-nullable": true,
+        },
+        score_min: {
+          title: "Score min",
+          type: "number",
+          "x-nullable": true,
+        },
+        score_max: {
+          title: "Score max",
+          type: "number",
+          "x-nullable": true,
+        },
+        pass_count: {
+          title: "Pass count",
+          type: "integer",
+          minimum: 0,
+          "x-nullable": true,
+        },
+        pass_rate: {
+          title: "Pass rate",
+          type: "number",
+          "x-nullable": true,
+        },
+        status_counts: {
+          title: "Status counts",
+          type: "object",
+          additionalProperties: {
+            type: "integer",
+            minimum: 0,
+          },
+        },
+        score_status_counts: {
+          title: "Score status counts",
+          type: "object",
+          additionalProperties: {
+            type: "integer",
+            minimum: 0,
+          },
+        },
+      },
+    },
+    RunCaseComparison: {
+      required: [
+        "example_id",
+        "trial_number",
+        "status",
+        "baseline_status",
+        "candidate_status",
+        "baseline_score",
+        "candidate_score",
+        "score_delta",
+        "missing_side",
+      ],
+      type: "object",
+      properties: {
+        example_id: {
+          title: "Example id",
+          type: "string",
+          format: "uuid",
+        },
+        trial_number: {
+          title: "Trial number",
+          type: "integer",
+          minimum: 1,
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          enum: [
+            "improved",
+            "regressed",
+            "tie",
+            "missing",
+            "duplicate",
+            "invalid",
+            "error",
+            "unknown",
+            "unsupported",
+            "not_assessed",
+          ],
+        },
+        baseline_status: {
+          title: "Baseline status",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        candidate_status: {
+          title: "Candidate status",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        baseline_score: {
+          title: "Baseline score",
+          type: "number",
+          "x-nullable": true,
+        },
+        candidate_score: {
+          title: "Candidate score",
+          type: "number",
+          "x-nullable": true,
+        },
+        score_delta: {
+          title: "Score delta",
+          type: "number",
+          "x-nullable": true,
+        },
+        missing_side: {
+          title: "Missing side",
+          type: "string",
+          enum: ["baseline", "candidate"],
+          "x-nullable": true,
+        },
+      },
+    },
+    TrialAggregate: {
+      required: [
+        "recorded_trial_count",
+        "missing_trial_count",
+        "assessed_trial_count",
+        "score_average",
+        "score_min",
+        "score_max",
+        "score_stddev",
+      ],
+      type: "object",
+      properties: {
+        recorded_trial_count: {
+          title: "Recorded trial count",
+          type: "integer",
+          minimum: 0,
+        },
+        missing_trial_count: {
+          title: "Missing trial count",
+          type: "integer",
+          minimum: 0,
+        },
+        assessed_trial_count: {
+          title: "Assessed trial count",
+          type: "integer",
+          minimum: 0,
+        },
+        score_average: {
+          title: "Score average",
+          type: "number",
+          "x-nullable": true,
+        },
+        score_min: {
+          title: "Score min",
+          type: "number",
+          "x-nullable": true,
+        },
+        score_max: {
+          title: "Score max",
+          type: "number",
+          "x-nullable": true,
+        },
+        score_stddev: {
+          title: "Score stddev",
+          type: "number",
+          "x-nullable": true,
+        },
+      },
+    },
+    TrialDeltaAggregate: {
+      required: ["paired_trial_count", "delta_average", "delta_stddev"],
+      type: "object",
+      properties: {
+        paired_trial_count: {
+          title: "Paired trial count",
+          type: "integer",
+          minimum: 0,
+        },
+        delta_average: {
+          title: "Delta average",
+          type: "number",
+          "x-nullable": true,
+        },
+        delta_stddev: {
+          title: "Delta stddev",
+          type: "number",
+          "x-nullable": true,
         },
       },
     },
