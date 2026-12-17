@@ -117922,6 +117922,7 @@
                         "type": "string",
                         "enum": [
                             "sessions",
+                            "unresolved",
                             "measure",
                             "change",
                             "name",
@@ -117948,6 +117949,13 @@
                     },
                     {
                         "name": "with_why",
+                        "in": "query",
+                        "required": false,
+                        "type": "boolean",
+                        "default": false
+                    },
+                    {
+                        "name": "daily_measure",
                         "in": "query",
                         "required": false,
                         "type": "boolean",
@@ -298981,6 +298989,12 @@
                     "type": "number",
                     "x-nullable": true
                 },
+                "goal_why": {
+                    "title": "Goal why",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
                 "chip": {
                     "title": "Chip",
                     "type": "string",
@@ -304533,6 +304547,22 @@
                 },
                 "why": {
                     "$ref": "#/definitions/OverviewTopicWhyRef"
+                },
+                "description": {
+                    "title": "Description",
+                    "type": "string"
+                },
+                "first_seen_at": {
+                    "title": "First seen at",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "measure_daily": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/TopicSparkPoint"
+                    }
                 }
             }
         },
@@ -307410,6 +307440,11 @@
                     "title": "Measure",
                     "type": "number",
                     "x-nullable": true
+                },
+                "ended_badly": {
+                    "title": "Ended badly",
+                    "type": "integer",
+                    "x-nullable": true
                 }
             }
         },
@@ -307806,6 +307841,85 @@
                 }
             }
         },
+        "TopicCountGoal": {
+            "required": [
+                "now",
+                "previous",
+                "goal",
+                "why"
+            ],
+            "type": "object",
+            "properties": {
+                "now": {
+                    "title": "Now",
+                    "type": "number"
+                },
+                "previous": {
+                    "title": "Previous",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "goal": {
+                    "title": "Goal",
+                    "type": "integer"
+                },
+                "why": {
+                    "title": "Why",
+                    "type": "string",
+                    "minLength": 1
+                }
+            },
+            "x-nullable": true
+        },
+        "TopicRoute": {
+            "required": [
+                "model",
+                "cost",
+                "routed_cost",
+                "saving",
+                "resolution",
+                "model_units",
+                "model_resolution",
+                "guard"
+            ],
+            "type": "object",
+            "properties": {
+                "model": {
+                    "title": "Model",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "cost": {
+                    "title": "Cost",
+                    "type": "number"
+                },
+                "routed_cost": {
+                    "title": "Routed cost",
+                    "type": "number"
+                },
+                "saving": {
+                    "title": "Saving",
+                    "type": "number"
+                },
+                "resolution": {
+                    "title": "Resolution",
+                    "type": "number"
+                },
+                "model_units": {
+                    "title": "Model units",
+                    "type": "integer"
+                },
+                "model_resolution": {
+                    "title": "Model resolution",
+                    "type": "number"
+                },
+                "guard": {
+                    "title": "Guard",
+                    "type": "number"
+                }
+            },
+            "x-nullable": true
+        },
         "TopicDetailResult": {
             "required": [
                 "topic",
@@ -307902,6 +308016,28 @@
                         "falls_short",
                         "default"
                     ]
+                },
+                "goal": {
+                    "title": "Goal",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "goal_why": {
+                    "title": "Goal why",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "count_goal": {
+                    "$ref": "#/definitions/TopicCountGoal"
+                },
+                "errors": {
+                    "title": "Errors",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "route": {
+                    "$ref": "#/definitions/TopicRoute"
                 }
             }
         },

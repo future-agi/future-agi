@@ -157590,6 +157590,7 @@ export const TracerTopicsChangesListResponse = zod.object({
           delta: zod.number(),
         }),
         goal: zod.number(),
+        goal_why: zod.string().min(1).optional(),
         chip: zod.enum([
           "got_worse",
           "new",
@@ -159786,6 +159787,7 @@ export const tracerTopicsOverviewListQueryMeasureMax = 220;
 
 export const tracerTopicsOverviewListQuerySourceDefault = `live`;
 export const tracerTopicsOverviewListQueryWithWhyDefault = false;
+export const tracerTopicsOverviewListQueryDailyMeasureDefault = false;
 
 export const TracerTopicsOverviewListQueryParams = zod.object({
   project_id: zod.guid(),
@@ -159808,13 +159810,16 @@ export const TracerTopicsOverviewListQueryParams = zod.object({
     .optional(),
   filters: zod.string().min(1).optional(),
   sort: zod
-    .enum(["sessions", "measure", "change", "name", "position"])
+    .enum(["sessions", "unresolved", "measure", "change", "name", "position"])
     .optional(),
   source: zod
     .enum(["live", "insights_report"])
     .default(tracerTopicsOverviewListQuerySourceDefault),
   run_id: zod.guid().optional(),
   with_why: zod.boolean().default(tracerTopicsOverviewListQueryWithWhyDefault),
+  daily_measure: zod
+    .boolean()
+    .default(tracerTopicsOverviewListQueryDailyMeasureDefault),
 });
 
 export const tracerTopicsOverviewListResponseStatusDefault = true;
@@ -159913,6 +159918,16 @@ export const TracerTopicsOverviewListResponse = zod.object({
           clickable: zod.boolean(),
           create: zod.record(zod.string(), zod.unknown()).optional(),
         }),
+        description: zod.string().optional(),
+        first_seen_at: zod.string().min(1).optional(),
+        measure_daily: zod
+          .array(
+            zod.object({
+              date: zod.string().min(1),
+              value: zod.number(),
+            }),
+          )
+          .optional(),
       }),
     ),
     other: zod.object({
@@ -160948,6 +160963,7 @@ export const TracerTopicsReadResponse = zod.object({
         date: zod.string().min(1),
         sessions: zod.number(),
         measure: zod.number(),
+        ended_badly: zod.number().optional(),
       }),
     ),
     markers: zod.array(
@@ -161042,6 +161058,29 @@ export const TracerTopicsReadResponse = zod.object({
       }),
     ),
     story: zod.enum(["silent", "concentrated", "falls_short", "default"]),
+    goal: zod.number().optional(),
+    goal_why: zod.string().min(1).optional(),
+    count_goal: zod
+      .object({
+        now: zod.number(),
+        previous: zod.number(),
+        goal: zod.number(),
+        why: zod.string().min(1),
+      })
+      .optional(),
+    errors: zod.number().optional(),
+    route: zod
+      .object({
+        model: zod.string().min(1),
+        cost: zod.number(),
+        routed_cost: zod.number(),
+        saving: zod.number(),
+        resolution: zod.number(),
+        model_units: zod.number(),
+        model_resolution: zod.number(),
+        guard: zod.number(),
+      })
+      .optional(),
   }),
 });
 

@@ -64661,7 +64661,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
             required: false,
             schema: {
               type: "string",
-              enum: ["sessions", "measure", "change", "name", "position"],
+              enum: [
+                "sessions",
+                "unresolved",
+                "measure",
+                "change",
+                "name",
+                "position",
+              ],
             },
           },
           source: {
@@ -64680,6 +64687,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
             },
           },
           with_why: {
+            required: false,
+            schema: {
+              type: "boolean",
+              default: false,
+            },
+          },
+          daily_measure: {
             required: false,
             schema: {
               type: "boolean",
@@ -196631,6 +196645,28 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           enum: ["silent", "concentrated", "falls_short", "default"],
         },
+        goal: {
+          title: "Goal",
+          type: "number",
+          "x-nullable": true,
+        },
+        goal_why: {
+          title: "Goal why",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        count_goal: {
+          $ref: "#/definitions/TopicCountGoal",
+        },
+        errors: {
+          title: "Errors",
+          type: "integer",
+          "x-nullable": true,
+        },
+        route: {
+          $ref: "#/definitions/TopicRoute",
+        },
       },
     },
     TopicSplitPart: {
@@ -227442,6 +227478,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "number",
           "x-nullable": true,
         },
+        goal_why: {
+          title: "Goal why",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
         chip: {
           title: "Chip",
           type: "string",
@@ -227904,6 +227946,31 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
       "x-nullable": true,
     },
+    TopicCountGoal: {
+      required: ["now", "previous", "goal", "why"],
+      type: "object",
+      properties: {
+        now: {
+          title: "Now",
+          type: "number",
+        },
+        previous: {
+          title: "Previous",
+          type: "number",
+          "x-nullable": true,
+        },
+        goal: {
+          title: "Goal",
+          type: "integer",
+        },
+        why: {
+          title: "Why",
+          type: "string",
+          minLength: 1,
+        },
+      },
+      "x-nullable": true,
+    },
     TopicCrossLens: {
       required: [
         "lens",
@@ -228202,6 +228269,55 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    TopicRoute: {
+      required: [
+        "model",
+        "cost",
+        "routed_cost",
+        "saving",
+        "resolution",
+        "model_units",
+        "model_resolution",
+        "guard",
+      ],
+      type: "object",
+      properties: {
+        model: {
+          title: "Model",
+          type: "string",
+          minLength: 1,
+        },
+        cost: {
+          title: "Cost",
+          type: "number",
+        },
+        routed_cost: {
+          title: "Routed cost",
+          type: "number",
+        },
+        saving: {
+          title: "Saving",
+          type: "number",
+        },
+        resolution: {
+          title: "Resolution",
+          type: "number",
+        },
+        model_units: {
+          title: "Model units",
+          type: "integer",
+        },
+        model_resolution: {
+          title: "Model resolution",
+          type: "number",
+        },
+        guard: {
+          title: "Guard",
+          type: "number",
+        },
+      },
+      "x-nullable": true,
+    },
     TopicSeriesPoint: {
       required: ["date", "sessions", "measure"],
       type: "object",
@@ -228218,6 +228334,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
         measure: {
           title: "Measure",
           type: "number",
+          "x-nullable": true,
+        },
+        ended_badly: {
+          title: "Ended badly",
+          type: "integer",
           "x-nullable": true,
         },
       },
@@ -229733,6 +229854,22 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         why: {
           $ref: "#/definitions/OverviewTopicWhyRef",
+        },
+        description: {
+          title: "Description",
+          type: "string",
+        },
+        first_seen_at: {
+          title: "First seen at",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        measure_daily: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/TopicSparkPoint",
+          },
         },
       },
     },

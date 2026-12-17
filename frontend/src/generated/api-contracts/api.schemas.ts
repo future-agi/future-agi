@@ -63202,6 +63202,8 @@ export interface TopicChangeCardApi {
   tooltip: string;
   value: TopicCardValueApi;
   goal: number;
+  /** @minLength 1 */
+  goal_why?: string;
   chip: TopicChangeCardApiChip;
   series: TopicCardPointApi[];
   marker: OverviewTopicMarkerApi;
@@ -65224,6 +65226,10 @@ export interface TopicRowApi {
   position: number;
   sorting: OverviewTopicSortingApi;
   why: OverviewTopicWhyRefApi;
+  description?: string;
+  /** @minLength 1 */
+  first_seen_at?: string;
+  measure_daily?: TopicSparkPointApi[];
 }
 
 export interface TopicOtherApi {
@@ -66334,6 +66340,7 @@ export interface TopicSeriesPointApi {
   date: string;
   sessions: number;
   measure: number;
+  ended_badly?: number;
 }
 
 export interface TopicTopicMarkerApi {
@@ -66468,6 +66475,26 @@ export const TopicDetailResultApiStory = {
   default: "default",
 } as const;
 
+export interface TopicCountGoalApi {
+  now: number;
+  previous: number;
+  goal: number;
+  /** @minLength 1 */
+  why: string;
+}
+
+export interface TopicRouteApi {
+  /** @minLength 1 */
+  model: string;
+  cost: number;
+  routed_cost: number;
+  saving: number;
+  resolution: number;
+  model_units: number;
+  model_resolution: number;
+  guard: number;
+}
+
 export type TopicDetailResultApiSignals = { [key: string]: TopicSignalApi };
 
 export interface TopicDetailResultApi {
@@ -66486,6 +66513,12 @@ export interface TopicDetailResultApi {
   signals: TopicDetailResultApiSignals;
   concentration: TopicConcentrationCardApi[];
   story: TopicDetailResultApiStory;
+  goal?: number;
+  /** @minLength 1 */
+  goal_why?: string;
+  count_goal?: TopicCountGoalApi;
+  errors?: number;
+  route?: TopicRouteApi;
 }
 
 export interface TopicDetailResponseApi {
@@ -80559,6 +80592,7 @@ export type TracerTopicsOverviewListParams = {
   source?: TracerTopicsOverviewListSource;
   run_id?: string;
   with_why?: boolean;
+  daily_measure?: boolean;
 };
 
 export type TracerTopicsOverviewListSort =
@@ -80566,6 +80600,7 @@ export type TracerTopicsOverviewListSort =
 
 export const TracerTopicsOverviewListSort = {
   sessions: "sessions",
+  unresolved: "unresolved",
   measure: "measure",
   change: "change",
   name: "name",
