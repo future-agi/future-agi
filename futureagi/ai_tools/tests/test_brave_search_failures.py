@@ -37,7 +37,7 @@ def test_web_search_failure_reports_safe_metadata(error, expected_status, error_
         patch.object(tool, "_request_json", side_effect=error),
         patch("ai_tools.tools.web.brave_search.logger.warning") as warning,
     ):
-        result = tool._execute_web_search(params, {}, None)
+        result = tool._execute_web_search(params, {}, None, organization_id="org-test")
 
     assert result.is_error
     assert result.error_code == error_code
@@ -65,7 +65,7 @@ def test_llm_context_failure_logs_only_safe_metadata_before_fallback():
         patch("ai_tools.tools.web.brave_search.logger.warning") as warning,
         patch("ai_tools.tools.web.brave_search._correlation_id", return_value="test-request"),
     ):
-        result = tool._execute_llm_context(params, {}, None)
+        result = tool._execute_llm_context(params, {}, None, organization_id="org-test")
 
     assert result is None
     warning.assert_called_once_with(
