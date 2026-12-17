@@ -321,3 +321,48 @@ def test_pg_callers_share_policy_and_restore_previous_setting():
         "(str(timeout),)",
         "(previous_timeout,)",
     }
+
+
+def test_release_after_statement_closes_transaction_before_external_io():
+    pg = FakePostgres(outer=False, timeout="750ms")
+    in_tx_during_clickhouse = []
+    with pg.scope(release_after_statement=True):
+        assert pg.execute("SELECT scope_check") == "SELECT scope_check"
+        # After the PG statement finishes, no transaction may remain open
+        # while waiting on ClickHouse or formatting responses.
+        in_tx_during_clickhouse.append(pg.in_atomic_block)
+        assert pg.execute("SELECT overlay_lookup") == "SELECT overlay_lookup"
+        in_tx_during_clickhouse.append(pg.in_atomic_block)
+    assert in_tx_during_clickhouse == [False, False]
+    assert pg.query_timeouts == ["0", "0"]
+    assert pg.timeout == "750ms" and not pg.in_atomic_block and not pg.wrappers
+    commits = [ev for ev, _ in pg.events if ev == "commit"]
+    assert len(commits) == 2
+    # The caller fetches the statement's rows from the same cursor, so no
+    # control statement may run on it between the statement and the commit.
+    for query in ("SELECT scope_check", "SELECT overlay_lookup"):
+        at = pg.events.index((query, ()))
+        assert pg.events[at + 1] == ("commit", None)
+
+
+def test_bounded_list_postgres_reads_does_not_hold_transaction_across_clickhouse(
+    monkeypatch,
+):
+    from unittest import mock
+
+    from tracer.services.clickhouse import list_request_deadline as list_deadline
+
+    pg = FakePostgres(outer=False, timeout="750ms")
+    monkeypatch.setattr(list_deadline, "connection", pg)
+    monkeypatch.setattr(list_deadline.transaction, "atomic", pg.atomic)
+    deadline = mock.MagicMock()
+    deadline.remaining_ms.return_value = 8_000
+
+    with list_deadline.bounded_list_postgres_reads(deadline):
+        pg.execute("SELECT project_scope")
+        assert pg.in_atomic_block is False
+        # Simulated ClickHouse I/O happens here with zero open PG transaction.
+        pg.execute("SELECT annotation_labels")
+        assert pg.in_atomic_block is False
+
+    assert pg.timeout == "750ms" and not pg.in_atomic_block and not pg.wrappers
