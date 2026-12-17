@@ -75,6 +75,7 @@ on:
       - "scripts/test_install_smoke.py"
       - "scripts/reclaim-runner-disk.sh"
       - ".github/workflows/standalone-ci.yml"
+      - ".github/actions/pull-pinned-buildkit/**"
   workflow_dispatch:
   # Weekly upgrade check (Monday) + nightly default Standalone compose smoke.
   schedule:
@@ -138,6 +139,7 @@ jobs:
               - 'scripts/test_install_smoke.py'
               - 'scripts/reclaim-runner-disk.sh'
               - '.github/workflows/standalone-ci.yml'
+              - '.github/actions/pull-pinned-buildkit/**'
             distributed_cdc:
               - 'docker-compose.distributed.yml'
               - 'bin/install'
@@ -531,6 +533,17 @@ jobs:
             fail "supervised programs not running: ${down:-no status}"
           fi
           pass "every supervised program is running"
+
+          # A restarted gateway answers 503 with Retry-After while it loads
+          # its connector catalog, never a connection reset, and is ready
+          # within the budget (OME-1643). Ready takes the catalog load plus
+          # 5 s of delegated-nonce warm-up: 16-18 s on a loaded 2-4 CPU VM.
+          # The restart is a SIGTERM from appuser: supervisorctl cannot signal
+          # the gateway in this container (no CAP_KILL; install-smoke.sh).
+          why=$(smoke_restart_gateway 60 2>&1) || fail "$why"
+          pass "$why"
+          why=$(smoke_gateway_startup_budget "http://127.0.0.1:8090" 30 2>&1) || fail "$why"
+          pass "gateway restart: $why"
 
           token=$(smoke_sign_in) || fail "sign-in as $FAGI_ADMIN_EMAIL (POST /accounts/token/)"
           pass "sign-in with the account ./bin/install created"

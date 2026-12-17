@@ -208,7 +208,14 @@ def call_cost(
             model,
             {"prompt_tokens": prompt_tokens, "completion_tokens": completion_tokens},
         )
-        return float(priced["total_cost"])
+        raw_total = priced.get("total_cost")
+        if raw_total is None:
+            logger.warning("insight_call_unpriced_ceiling_applied", model=model)
+            return (
+                prompt_tokens * UNPRICED_CEILING[0]
+                + completion_tokens * UNPRICED_CEILING[1]
+            ) / 1_000_000.0
+        return float(raw_total)
     except Exception:
         logger.warning("insight_call_unpriced", model=model, exc_info=True)
         return 0.0

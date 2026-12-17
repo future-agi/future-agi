@@ -23,6 +23,7 @@ import { enqueueSnackbar } from "notistack";
 import { copyToClipboard } from "src/utils/utils";
 import SvgColor from "src/components/svg-color";
 import { handleError } from "src/utils/queryErrorHandler";
+import { replayBlockProps } from "src/utils/replay-block";
 import { expiresAtFromDate } from "./keyExpiry";
 
 // KEY_NAME_EXISTS is sent as a message, with the same code as other 400s.
@@ -169,6 +170,7 @@ const CreateApiKey = ({ open, onClose, refreshGrid }) => {
           </ShowComponent>
           <ShowComponent condition={isSecretKey}>
             <Box
+              {...replayBlockProps()}
               sx={{
                 marginTop: 2,
                 display: "flex",

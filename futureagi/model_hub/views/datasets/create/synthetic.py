@@ -6,6 +6,9 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 from drf_yasg.utils import swagger_auto_schema
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.views import APIView
+
 from model_hub.models.choices import CellStatus, SourceChoices, StatusType
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 from model_hub.serializers.contracts import (
@@ -36,8 +39,6 @@ from model_hub.views.utils.dataset_limit import (
     dataset_row_limit_reached_response,
 )
 from model_hub.views.utils.synthetic_data import determine_data_type_syn_data
-from rest_framework.permissions import IsAuthenticated
-from rest_framework.views import APIView
 from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import DatasetLimitCheckFailedErrorSerializer
@@ -106,6 +107,45 @@ def _knowledge_base_refusal(gm, request, validated_data):
     return None
 
 
+def _synthetic_credentials_refusal(gm, request, organization):
+    """Return a structured 400 response when no synthetic LLM provider is configured.
+
+    Runs before usage deductions, dataset creation, or task enqueue so callers
+    receive an immediate actionable 4xx instead of an empty dataset that fails
+    asynchronously with SyntheticDataCredentialsError.
+    """
+    try:
+        from ee.agenthub.synthetic_data_agent.provider_resolver import (
+            SyntheticDataCredentialsError,
+            resolve_synthetic_llm_config,
+        )
+        from ee.agenthub.synthetic_data_agent.synthetic_data_agent import (
+            DEFAULT_SDA_MODEL_CONFIG,
+        )
+    except ImportError:
+        return None
+
+    workspace = getattr(request, "workspace", None)
+    try:
+        resolve_synthetic_llm_config(
+            model_name=DEFAULT_SDA_MODEL_CONFIG.model_name,
+            provider=DEFAULT_SDA_MODEL_CONFIG.provider,
+            temperature=DEFAULT_SDA_MODEL_CONFIG.temperature,
+            max_tokens=DEFAULT_SDA_MODEL_CONFIG.max_tokens,
+            organization_id=str(organization.id) if organization else None,
+            workspace_id=str(workspace.id) if workspace else None,
+        )
+    except SyntheticDataCredentialsError as exc:
+        from rest_framework import status as drf_status
+
+        return gm.custom_error_response(
+            drf_status.HTTP_400_BAD_REQUEST,
+            str(exc),
+            code="SYNTHETIC_DATA_CREDENTIALS_REQUIRED",
+        )
+    return None
+
+
 class CreateSyntheticDataset(APIView):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
@@ -169,6 +209,12 @@ class CreateSyntheticDataset(APIView):
             kb_refusal = _knowledge_base_refusal(self._gm, request, validated_data)
             if kb_refusal is not None:
                 return kb_refusal
+
+            cred_refusal = _synthetic_credentials_refusal(
+                self._gm, request, organization
+            )
+            if cred_refusal is not None:
+                return cred_refusal
 
             if log_and_deduct_cost_for_resource_request is not None:
                 call_log_row_entry = log_and_deduct_cost_for_resource_request(
@@ -387,6 +433,12 @@ class UpdateSyntheticDatasetConfigView(APIView):
             kb_refusal = _knowledge_base_refusal(self._gm, request, validated_data)
             if kb_refusal is not None:
                 return kb_refusal
+
+            cred_refusal = _synthetic_credentials_refusal(
+                self._gm, request, _request_organization(request)
+            )
+            if cred_refusal is not None:
+                return cred_refusal
 
             task_manager = SyntheticTaskManager()
 

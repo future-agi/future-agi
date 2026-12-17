@@ -16,13 +16,13 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.viewsets import ModelViewSet
 
+from common.utils.page_limits import clamp_page_size
 from tfc.utils.api_contracts import ExplicitQueryAutoSchema, validated_request
 from tfc.utils.api_serializers import ApiErrorResponseSerializer
 from tfc.utils.base_viewset import (
     BaseModelViewSetMixin,
     BaseModelViewSetMixinWithUserOrg,
-    no_rows_q,
-    withholds_workspace_rows,
+    no_workspace_q,
 )
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
@@ -78,7 +78,7 @@ def _parse_page_params(query_params, default_size: int = 30) -> tuple[int, int]:
     """
     page_number = int(query_params.get("page_number", 0))
     page_size = int(query_params.get("page_size", default_size))
-    return max(page_number, 0), max(page_size, 1)
+    return max(page_number, 0), clamp_page_size(max(page_size, 1), default=default_size)
 
 
 def _apply_monitor_list_filters(
@@ -143,10 +143,11 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
     def _workspace_scope_q(self, field_name="workspace"):
         workspace = getattr(self.request, "workspace", None)
         if not workspace:
-            # A request that reads no workspace rows reads none here either.
-            if withholds_workspace_rows(self.request):
-                return no_rows_q()
-            return Q()
+            return no_workspace_q(
+                self.request,
+                organization=getattr(self.request, "organization", None),
+                organization_lookup="organization",
+            )
         if getattr(workspace, "is_default", False):
             return (
                 Q(**{field_name: workspace})
@@ -826,6 +827,9 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             slack_webhook_url=monitor.slack_webhook_url,
             slack_notes=monitor.slack_notes,
             webhook_url=monitor.webhook_url,
+            pagerduty_routing_key=monitor.pagerduty_routing_key,
+            dynatrace_environment_url=monitor.dynatrace_environment_url,
+            dynatrace_api_token=monitor.dynatrace_api_token,
             is_mute=False,
             filters=monitor.filters,
             logs=[
@@ -1069,10 +1073,11 @@ class UserAlertMonitorLogView(BaseModelViewSetMixin, ModelViewSet):
     def _workspace_scope_q(self):
         workspace = getattr(self.request, "workspace", None)
         if not workspace:
-            # A request that reads no workspace rows reads none here either.
-            if withholds_workspace_rows(self.request):
-                return no_rows_q()
-            return Q()
+            return no_workspace_q(
+                self.request,
+                organization=getattr(self.request, "organization", None),
+                organization_lookup="alert__organization",
+            )
         if getattr(workspace, "is_default", False):
             return (
                 Q(alert__workspace=workspace)
@@ -1087,10 +1092,11 @@ class UserAlertMonitorLogView(BaseModelViewSetMixin, ModelViewSet):
     def _alert_workspace_scope_q(self):
         workspace = getattr(self.request, "workspace", None)
         if not workspace:
-            # A request that reads no workspace rows reads none here either.
-            if withholds_workspace_rows(self.request):
-                return no_rows_q()
-            return Q()
+            return no_workspace_q(
+                self.request,
+                organization=getattr(self.request, "organization", None),
+                organization_lookup="organization",
+            )
         if getattr(workspace, "is_default", False):
             return (
                 Q(workspace=workspace)

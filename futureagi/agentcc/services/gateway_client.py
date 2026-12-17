@@ -1,6 +1,7 @@
 import json
 import os
 from datetime import datetime
+from urllib.parse import quote
 
 import httpx
 import structlog
@@ -75,6 +76,14 @@ class GatewayClientError(Exception):
         self.status_code = status_code
         self.error_code = error_code or "gateway_error"
 
+    @property
+    def code(self):
+        return self.error_code
+
+    @property
+    def public_message(self):
+        return "The gateway service is temporarily unavailable."
+
 
 class GatewayClient:
     """HTTP client for communicating with the Agentcc Go gateway admin API."""
@@ -103,9 +112,23 @@ class GatewayClient:
                     json=json_body,
                 )
             if resp.status_code >= 400:
+                error_code = None
+                try:
+                    payload = resp.json()
+                    if isinstance(payload, dict):
+                        err_obj = payload.get("error")
+                        if isinstance(err_obj, dict) and isinstance(
+                            err_obj.get("code"), str
+                        ):
+                            error_code = err_obj["code"]
+                        elif isinstance(payload.get("code"), str):
+                            error_code = payload["code"]
+                except (ValueError, TypeError):
+                    pass
                 raise GatewayClientError(
                     f"Gateway returned {resp.status_code}: {resp.text}",
                     status_code=resp.status_code,
+                    error_code=error_code,
                 )
             return resp.json() if resp.content else {}
         except httpx.ConnectError as e:
@@ -299,13 +322,19 @@ class GatewayClient:
 
     # --- MCP ---
 
-    def mcp_status(self):
+    def mcp_status(self, org_id=None):
         """Get MCP gateway status: enabled, sessions, tools, servers."""
-        return self._request("GET", "/-/mcp/status")
+        params = {"org_id": str(org_id)} if org_id else None
+        return self._request("GET", "/-/mcp/status", params=params)
 
-    def mcp_tools(self):
-        """Get all registered MCP tools with stats."""
-        return self._request("GET", "/-/mcp/tools")
+    def mcp_tools(self, org_id=None, vs=None):
+        """Get registered MCP tools for an organization and optional virtual server."""
+        params = {}
+        if org_id is not None:
+            params["org_id"] = str(org_id)
+        if vs:
+            params["vs"] = vs
+        return self._request("GET", "/-/mcp/tools", params=params or None)
 
     def mcp_test_tool(self, name, arguments=None):
         """Execute an MCP tool call in the playground."""
@@ -379,6 +408,18 @@ class GatewayClient:
 
     def get_metrics(self):
         return self._request("GET", "/-/metrics")
+
+    def get_org_models(self, org_id):
+        """GET /-/orgs/{org_id}/models -- enriched models visible to the org."""
+        encoded_org = quote(str(org_id), safe="")
+        return self._request("GET", f"/-/orgs/{encoded_org}/models")
+
+    def get_catalog(self):
+        return self._request("GET", "/-/catalog")
+
+    def get_org_credits(self, org_id):
+        encoded_org = quote(str(org_id), safe="")
+        return self._request("GET", f"/-/orgs/{encoded_org}/credits")
 
 
 def get_gateway_client():

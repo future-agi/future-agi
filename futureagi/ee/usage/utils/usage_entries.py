@@ -1,5 +1,6 @@
 import json
 import math
+import time
 import traceback
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
@@ -11,10 +12,17 @@ from typing import Any
 import structlog
 import tiktoken
 from django.contrib.auth import get_user_model  # Importing the custom user model
-from django.db import DatabaseError, transaction
+from django.db import (
+    DatabaseError,
+    OperationalError,
+    connections,
+    router,
+    transaction,
+)
 from django.db.models import F, Q
 from django.utils import timezone
 from PIL import Image
+from psycopg.errors import ConnectionTimeout
 
 from accounts.models.organization import Organization
 from agentic_eval.core.utils.functions import detect_input_type
@@ -43,12 +51,22 @@ from tfc.settings.settings import (
     BUSINESS_YEARLY_STRIPE_PRICE_IDS_ALL,
 )
 from tfc.utils.error_codes import get_error_message
-from tfc.utils.lazy_extras import av
-from tfc.utils.storage import download_audio_from_url, upload_audio_to_s3
+from tfc.utils.lazy_extras import av, is_missing_extra
+from tfc.utils.ssrf_guard import safe_fetch
+from tfc.utils.storage import (
+    MAX_AUDIO_FILE_SIZE,
+    download_audio_from_url,
+    names_own_storage,
+    read_own_storage_media,
+    upload_audio_to_s3,
+)
+from tfc.utils.storage_client import storage_endpoint_address
 from tracer.models.project import ProjectSourceChoices
 
 logger = structlog.get_logger(__name__)
 User = get_user_model()
+# Per-operation timeout for fetching a caller's audio URL in process_audio.
+_AUDIO_URL_TIMEOUT_SECONDS = 100
 
 DATASET_LIMIT_REACHED_MESSAGE = "Dataset limit reached. \
       Please delete existing datasets or upgrade to a higher tier to \
@@ -62,6 +80,11 @@ TRACES_LIMIT_REACHED_MESSAGE = "Traces limit reached. \
       Please delete existing traces or upgrade to a higher tier to \
       avail more traces."
 
+# One retry of a usage-logging database connect that timed out. Interactive
+# views call this path too, so each retry can cost one more connect timeout;
+# keep the budget to a single short retry.
+_CONNECT_TIMEOUT_RETRIES = 1
+_CONNECT_TIMEOUT_RETRY_DELAY_SECONDS = 0.25
 
 EVALUATOR_CALLS = [
     APICallTypeChoices.TURING_LARGE_EVALUATOR.value,
@@ -1417,6 +1440,44 @@ def log_api_call(
         return None
 
 
+def _connect_usage_databases(api_call_type):
+    """Open the usage-logging connections before any statement runs.
+
+    log_and_deduct_cost_for_api_request reads the call type and then writes one
+    APICallLog row unless a typed denial is raised; the read may be routed to a replica while the
+    write always goes to the primary. Connecting both aliases here, retrying a
+    connect timeout once, moves the connect step ahead of every statement, so a
+    retry never repeats a statement and cannot record or charge anything twice.
+    An already-open connection is left as is. A connect timeout inside a
+    caller's transaction, a second timeout, or any other error propagates to
+    the caller's handling unchanged.
+    """
+    aliases = dict.fromkeys(
+        (router.db_for_read(APICallType), router.db_for_write(APICallLog))
+    )
+    for alias in aliases:
+        connection = connections[alias]
+        # Read before connecting: Django's connect() resets in_atomic_block.
+        in_caller_transaction = connection.in_atomic_block
+        for attempt in range(_CONNECT_TIMEOUT_RETRIES + 1):
+            try:
+                connection.ensure_connection()
+                break
+            except OperationalError as error:
+                if not isinstance(error.__cause__, ConnectionTimeout):
+                    raise
+                if in_caller_transaction or attempt == _CONNECT_TIMEOUT_RETRIES:
+                    logger.warning(
+                        "usage_logging_db_connect_timeout",
+                        api_call_type=api_call_type,
+                        alias=alias,
+                        attempts=attempt + 1,
+                    )
+                    raise
+                connection.close()
+                time.sleep(_CONNECT_TIMEOUT_RETRY_DELAY_SECONDS)
+
+
 # Function to log api call request in APICallLog table
 def log_and_deduct_cost_for_api_request(
     organization,
@@ -1438,7 +1499,8 @@ def log_and_deduct_cost_for_api_request(
         source_id = str(source_id)
 
     try:
-        has_audio, audio_second = check_audio_in_mappings(config)
+        has_audio, audio_second = check_audio_in_mappings(config, organization)
+        _connect_usage_databases(api_call_type)
         api_call_type_instance = APICallType.objects.get(name=api_call_type)
 
         if has_audio:
@@ -1632,6 +1694,10 @@ def log_and_deduct_cost_for_resource_request(
                     request_status, detail = check_if_row_limit_reached(
                         organization, config.get("total_rows")
                     )
+                    if not request_status and detail.get("unverified"):
+                        # Limit check failed transiently: refuse with 503 without
+                        # logging a resource-limit hit or sending an upgrade alert.
+                        return None
                 case APICallTypeChoices.KNOWLEDGE_BASE.value:
                     request_status, detail = check_if_kb_creation_is_allowed(
                         organization
@@ -2335,10 +2401,7 @@ def check_if_row_limit_reached(organization, row_count):
         logger.exception(
             f"Error checking total number of rows per dataset allowed: {str(e)}"
         )
-        detail = {}
-        detail["resource_name"] = ResourceTypeChoices.ROWS.value
-        detail["limit"] = 0
-        return False, detail
+        return False, {"unverified": True}
 
 
 # This function is used for OBSERVE Projects
@@ -2641,16 +2704,51 @@ def check_if_kb_creation_is_allowed(organization):
         return False, detail
 
 
-def process_audio(value):
+def _fetch_audio_url(url: str) -> bytes:
+    """The body at a caller's audio ``url``, fetched through the URL guard
+    (``safe_fetch``): the connection goes to the address that was checked,
+    every redirect hop is checked again, no hop connects to a private,
+    link-local or metadata address or to a storage endpoint's address, and
+    the body is bounded by ``MAX_AUDIO_FILE_SIZE``."""
+    response = safe_fetch(
+        url,
+        method="GET",
+        timeout=_AUDIO_URL_TIMEOUT_SECONDS,
+        max_bytes=MAX_AUDIO_FILE_SIZE,
+        refuse_address=storage_endpoint_address,
+    )
+    if response.status_code != 200:
+        raise ValueError(f"Audio URL answered HTTP {response.status_code}")
+    return bytes(response.content)
+
+
+def process_audio(value, organization_id=None):
+    if is_missing_extra(av):
+        logger.warning(
+            "audio_duration_skipped_missing_extra",
+            extras_group="audio",
+            module="av",
+        )
+        return 0.0
     if isinstance(value, str) and value.startswith(("http://", "https://")):
-        container_source = value
-    else:
-        if isinstance(value, (bytes, bytearray)):
-            audio_bytes = bytes(value)
+        # PyAV gets the bytes, never the URL: given a URL, FFmpeg would
+        # resolve and follow it itself, outside the guard. A URL into our
+        # own bucket is read by key for this organization, never over HTTP.
+        if names_own_storage(value):
+            audio_bytes = read_own_storage_media(value, organization_id)
         else:
-            audio_url = upload_audio_to_s3(value)
-            audio_bytes = download_audio_from_url(audio_url)
-        container_source = BytesIO(audio_bytes)
+            audio_bytes = _fetch_audio_url(value)
+    elif isinstance(value, (bytes, bytearray)):
+        audio_bytes = bytes(value)
+    else:
+        audio_url = upload_audio_to_s3(value)
+        # audio_url is the return value of our own upload just above, so
+        # it may be on the storage endpoint's address. A value the upload
+        # returns unchanged is the caller's own URL and gets no opt-out.
+        audio_bytes = download_audio_from_url(
+            audio_url, allow_storage_address=audio_url != value
+        )
+    container_source = BytesIO(audio_bytes)
 
     # Get audio duration using PyAV
     with av.open(container_source) as container:
@@ -2670,12 +2768,14 @@ def process_audio(value):
     return duration_seconds
 
 
-def check_audio_in_mappings(config):
+def check_audio_in_mappings(config, organization=None):
     """
     Check config mappings for audio content and calculate total audio length.
 
     Args:
         config (dict): Configuration dictionary containing mappings
+        organization: the request's organization; audio in our own bucket is
+            read only for it
 
     Returns:
         tuple: (bool, float) - (has_audio, total_audio_length_in_seconds)
@@ -2704,7 +2804,7 @@ def check_audio_in_mappings(config):
                     has_audio = True
                     # Download and process audio to get length
                     try:
-                        total_audio_length += process_audio(value)
+                        total_audio_length += process_audio(value, organization)
 
                     except Exception as e:
                         logger.exception(
@@ -2723,7 +2823,9 @@ def check_audio_in_mappings(config):
                             ):
                                 has_audio = True
                                 try:
-                                    total_audio_length += process_audio(item)
+                                    total_audio_length += process_audio(
+                                        item, organization
+                                    )
                                 except Exception as e:
                                     logger.exception(
                                         f"Error processing audio in list: {str(e)}"
@@ -2738,7 +2840,9 @@ def check_audio_in_mappings(config):
                             ):
                                 has_audio = True
                                 try:
-                                    total_audio_length += process_audio(sub_value)
+                                    total_audio_length += process_audio(
+                                        sub_value, organization
+                                    )
                                 except Exception as e:
                                     logger.exception(
                                         f"Error processing audio in dict: {str(e)}"

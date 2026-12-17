@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "netsuite"
-version: "1.0.0"
+version: "1.0.1"
 name: "Oracle NetSuite"
 description: "Cloud ERP suite for multi-subsidiary general ledger, order-to-cash, procurement, and SuiteQL."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://docs.oracle.com/en/cloud/saas/netsuite/ns-online-help/chapter_1540391670.html"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.oracle.com/en/cloud/saas/netsuite/ns-online-help/chapter_1540391670.html"
