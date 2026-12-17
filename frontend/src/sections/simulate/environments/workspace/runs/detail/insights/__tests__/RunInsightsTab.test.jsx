@@ -28,6 +28,7 @@ const mocks = vi.hoisted(() => ({
   cost: null,
   startRunReport: vi.fn(),
   previewRunReport: vi.fn(),
+  fetchRunConfigs: vi.fn(),
 }));
 
 vi.mock("../runInsightsApi", () => ({
@@ -39,6 +40,8 @@ vi.mock("../runInsightsApi", () => ({
   useRunReportCost: () => mocks.cost,
   startRunReport: (...args) => mocks.startRunReport(...args),
   previewRunReport: (...args) => mocks.previewRunReport(...args),
+  fetchRunConfigs: (...args) => mocks.fetchRunConfigs(...args),
+  runConfigBody: (draft) => ({ lens: draft.lens, question: draft.question }),
 }));
 
 // The run's call index, which the report view reads for scenarios.
@@ -92,6 +95,8 @@ beforeEach(() => {
   mocks.configs = { data: [], isLoading: false, isError: false };
   mocks.cost = PRICED;
   mocks.startRunReport.mockReset();
+  mocks.fetchRunConfigs.mockReset();
+  mocks.fetchRunConfigs.mockResolvedValue([]);
   mocks.startRunReport.mockResolvedValue({ config_id: "cfg1", run_id: "r1" });
 });
 
@@ -318,5 +323,66 @@ describe("RunInsightsTab", () => {
       screen.getByText("Credits could not be checked just now."),
     ).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Open billing" })).toBeNull();
+  });
+
+  // A start whose answer never came back may still have made its report. A second start
+  // would make and charge another, so the list is read first and the made one is opened.
+  it("opens the report a lost start made instead of starting a second", async () => {
+    const user = userEvent.setup();
+    mocks.startRunReport.mockRejectedValueOnce(new Error("network down"));
+    renderTab();
+    await user.click(emptyStateNew());
+    await user.click(screen.getByRole("button", { name: "Run report" }));
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Run report" })).toBeEnabled(),
+    );
+    mocks.fetchRunConfigs.mockResolvedValue([
+      {
+        id: "cfg-made",
+        lens: "failures",
+        question: "Where is the agent failing?",
+        latest_run: { id: "r-made" },
+      },
+    ]);
+
+    await user.click(screen.getByRole("button", { name: "Run report" }));
+
+    expect(await screen.findByText("Report cfg-made")).toBeInTheDocument();
+    expect(mocks.startRunReport).toHaveBeenCalledTimes(1);
+  });
+
+  it("starts again after a lost start when the list shows no report made", async () => {
+    const user = userEvent.setup();
+    mocks.startRunReport.mockRejectedValueOnce(new Error("network down"));
+    renderTab();
+    await user.click(emptyStateNew());
+    await user.click(screen.getByRole("button", { name: "Run report" }));
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Run report" })).toBeEnabled(),
+    );
+
+    await user.click(screen.getByRole("button", { name: "Run report" }));
+
+    expect(await screen.findByText("Report cfg1")).toBeInTheDocument();
+    expect(mocks.startRunReport).toHaveBeenCalledTimes(2);
+  });
+
+  it("starts again without reading the list after the server refused a start", async () => {
+    const user = userEvent.setup();
+    mocks.startRunReport.mockRejectedValueOnce(
+      Object.assign(new Error("refused"), { response: { status: 400 } }),
+    );
+    renderTab();
+    await user.click(emptyStateNew());
+    await user.click(screen.getByRole("button", { name: "Run report" }));
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Run report" })).toBeEnabled(),
+    );
+
+    await user.click(screen.getByRole("button", { name: "Run report" }));
+
+    expect(await screen.findByText("Report cfg1")).toBeInTheDocument();
+    expect(mocks.fetchRunConfigs).not.toHaveBeenCalled();
+    expect(mocks.startRunReport).toHaveBeenCalledTimes(2);
   });
 });
