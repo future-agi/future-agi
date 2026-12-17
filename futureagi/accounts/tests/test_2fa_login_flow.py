@@ -459,7 +459,7 @@ class TestTwoFactorPasswordStepUniformity:
         with patch(
             "accounts.views.two_factor_views.verify_authentication",
             return_value=None,
-        ):
+        ) as mock_verify:
             verify_resp = client.post(
                 "/accounts/2fa/verify/passkey/",
                 {
@@ -473,6 +473,7 @@ class TestTwoFactorPasswordStepUniformity:
         assert verify_resp.status_code == 400
         assert verify_resp.json()["message"] == "Passkey verification failed."
         assert "access" not in verify_resp.json()
+        mock_verify.assert_not_called()
 
     def test_wrong_password_does_not_save_remember_me_and_still_locks_out(self, user):
         from django.conf import settings as django_settings
@@ -567,3 +568,29 @@ class TestTwoFactorPasswordStepUniformity:
         assert resp.status_code == 400
         result = resp.json().get("result", resp.json())
         assert result["error_code"] == "LOGIN_INVALID_CREDENTIALS"
+
+    def test_wrong_password_challenge_uses_separate_cache_prefix(self, user):
+        self._setup_totp(user)
+        client = APIClient()
+
+        wrong_resp = client.post(
+            "/accounts/token/",
+            {"email": user.email, "password": "wrong-password-1"},
+            format="json",
+            REMOTE_ADDR="198.51.100.69",
+        )
+        assert wrong_resp.status_code == 200
+        wrong_id = wrong_resp.json()["challenge_token"]
+        assert cache.get(f"2fa_challenge:{wrong_id}") is None
+        assert cache.get(f"2fa_unverified_challenge:{wrong_id}") is not None
+
+        right_resp = client.post(
+            "/accounts/token/",
+            {"email": user.email, "password": "testpassword123"},
+            format="json",
+            REMOTE_ADDR="198.51.100.70",
+        )
+        assert right_resp.status_code == 200
+        right_id = right_resp.json()["challenge_token"]
+        assert cache.get(f"2fa_challenge:{right_id}") is not None
+        assert cache.get(f"2fa_unverified_challenge:{right_id}") is None

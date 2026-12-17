@@ -503,6 +503,12 @@ class TwoFactorVerifyPasskeyView(APIView):
         # succeeds, and narrows the replay window to a single request.
         cache.delete(challenge_cache_key)
 
+        # Refuse unverified-password challenges before WebAuthn verification so
+        # no passkey sign_count or last_used_at database state is mutated.
+        if not challenge_data.get("password_verified", True):
+            log_challenge_outcome("failed", user.id, method="passkey")
+            return self._gm.bad_request("Passkey verification failed.")
+
         try:
             webauthn_challenge_data = json.loads(raw_challenge_data)
             expected_challenge = base64url_to_bytes(
@@ -515,10 +521,6 @@ class TwoFactorVerifyPasskeyView(APIView):
                 user_id_hash=hashed_user_id(user.id),
                 error_type=type(e).__name__,
             )
-            log_challenge_outcome("failed", user.id, method="passkey")
-            return self._gm.bad_request("Passkey verification failed.")
-
-        if not challenge_data.get("password_verified", True):
             log_challenge_outcome("failed", user.id, method="passkey")
             return self._gm.bad_request("Passkey verification failed.")
 
