@@ -13672,7 +13672,7 @@
         "/agentcc/managed-models/catalog/": {
             "get": {
                 "operationId": "agentcc_managed-models_catalog",
-                "summary": "Every managed model, with upstream and billed (marked-up) prices.",
+                "summary": "Every managed model in the gateway's catalog, with its prices.",
                 "description": "On a gateway that offers no managed models the catalog is\n`available: false`, with no providers or models, as\nGET /agentcc/managed-models/ reports.",
                 "parameters": [],
                 "responses": {

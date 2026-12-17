@@ -97,10 +97,7 @@ class TestManagedModelsStatus:
     def test_reports_offer_opt_in_and_balance(self, auth_client, user, opted_in):
         _active_config(user.organization)
         client = MagicMock()
-        client.get_org_credits.return_value = {
-            "balance_usd": 12.5,
-            "markup_percent": 5,
-        }
+        client.get_org_credits.return_value = {"balance_usd": 12.5}
         with patch(CLIENT, return_value=client):
             response = auth_client.get(STATUS_URL)
 
@@ -191,7 +188,7 @@ class TestManagedModelsStatus:
 @pytest.mark.integration
 @pytest.mark.api
 class TestManagedCatalog:
-    def test_catalog_is_proxied_cached_and_markup_free(self, auth_client):
+    def test_catalog_is_proxied_cached_and_internal_fields_dropped(self, auth_client):
         catalog = {
             "providers": [
                 {
@@ -204,7 +201,7 @@ class TestManagedCatalog:
             "models": [{"id": "anthropic/claude-sonnet-5.5", "provider": "openrouter"}],
         }
         client = MagicMock()
-        client.get_catalog.return_value = {**catalog, "markup_percent": 5}
+        client.get_catalog.return_value = {**catalog, "markup_percent": 0}
         with patch(CLIENT, return_value=client):
             first = auth_client.get(CATALOG_URL)
             second = auth_client.get(CATALOG_URL)

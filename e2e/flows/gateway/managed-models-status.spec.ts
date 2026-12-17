@@ -31,7 +31,7 @@ test(
       ],
       backendChecks: [
         "GET /agentcc/managed-models/ returns 200 with available false, enabled false and a null balance (the gateway's 404 managed_models_disabled answer)",
-        'GET /agentcc/managed-models/catalog/ returns 200 with available false and no providers or models, and no markup field',
+        'GET /agentcc/managed-models/catalog/ returns 200 with available false and no providers or models',
         'the Models page read of /agentcc/managed-models/ answers 200 and the page shows Your models without "Couldn\'t load the model catalog"',
       ],
     }),

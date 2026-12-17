@@ -18222,7 +18222,7 @@ export const getAgentccManagedModelsCatalogUrl = () => {
  * On a gateway that offers no managed models the catalog is
 `available: false`, with no providers or models, as
 GET /agentcc/managed-models/ reports.
- * @summary Every managed model, with upstream and billed (marked-up) prices.
+ * @summary Every managed model in the gateway's catalog, with its prices.
  */
 export const agentccManagedModelsCatalog = async (
   options?: RequestInit,

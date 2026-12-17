@@ -1,8 +1,7 @@
 """FutureAGI-managed models: the gateway's managed providers' catalog, and an
 org's opt-in and credit balance. The org opts in through its org config
 (managed_models.enabled, via the gateway's update-config action); requests
-the managed providers serve are billed at upstream cost plus the gateway's
-managed markup, drawn from the org's balance."""
+the managed providers serve are drawn from the org's balance."""
 
 import structlog
 from django.core.cache import cache
@@ -59,8 +58,9 @@ def _managed_models_enabled(config):
     return bool(isinstance(managed, dict) and managed.get("enabled"))
 
 
-def _without_markup(data):
-    # The managed markup is the gateway's; the console shows billed prices only.
+def _catalog_for_console(data):
+    # The console reads the catalog's providers and models; the gateway's
+    # internal pricing field stays server-side.
     if isinstance(data, dict) and "markup_percent" in data:
         return {k: v for k, v in data.items() if k != "markup_percent"}
     return data
@@ -131,7 +131,7 @@ class AgentccManagedModelsViewSet(ViewSet):
     )
     @action(detail=False, methods=["get"])
     def catalog(self, request):
-        """Every managed model, with upstream and billed (marked-up) prices.
+        """Every managed model in the gateway's catalog, with its prices.
 
         On a gateway that offers no managed models the catalog is
         `available: false`, with no providers or models, as
@@ -155,4 +155,4 @@ class AgentccManagedModelsViewSet(ViewSet):
                 cache.set(CATALOG_CACHE_KEY, data, CATALOG_CACHE_SECONDS)
             except Exception:  # noqa: BLE001 - a cache outage never stops the read
                 logger.info("managed_models_catalog_cache_unavailable")
-        return self._gm.success_response(_without_markup(data))
+        return self._gm.success_response(_catalog_for_console(data))
