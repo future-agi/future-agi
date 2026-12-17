@@ -698,7 +698,7 @@
     },
     {
       "path": "deploy/standalone/bin/bootstrap.py",
-      "before_sha256": "1f59ef14518fb058b150942ef8014d304f212e4bb0b6b408cca9d5fead83aace",
+      "before_sha256": "be6ff2dfc399be84ad20796c9ad3a7f6d91d455db3256ddc05010427aea7e8a6",
       "after_sha256": "1192cdc40c9a19733eb25e93efb81166e75c61c25f27a223085b10bac7d8e2e5",
       "declaration": {
         "schema_version": 1,
@@ -727,9 +727,9 @@
           "clickhouse:derived_metric_snapshot_buckets",
           "clickhouse:schema_versions"
         ],
-        "mitigation": "No ClickHouse statement or step change; the single DROP DATABASE text in an operator log hint is untouched. Dev's file (1f59ef14) already carries round 4's change (migrate_and_seed removes the boot fingerprint file before migrate and seeds, so an interrupted migrate is rerun on the next boot). Two changes against dev: (1) startup_detail() and phase_message(): on an ImproperlyConfigured failure the retrying phase of the /health/ placeholder and status.json carry the refusal's first line, capped at 300 characters with environment values redacted. (2) telemetry_summary() (#8764, reviewed at https://github.com/future-agi/future-agi/pull/8764#discussion_r4961726782): only the boot summary's telemetry wording and the event retry interval it reads from config.get_event_flush_seconds(). No new I/O: no database lock, no scan, no ClickHouse schema or data change. Rollback: revert file.",
+        "mitigation": "No ClickHouse statement or step change; the single DROP DATABASE text in an operator log hint is untouched. Dev's file (be6ff2df, after round 6 #12524) already carries round 4's change (migrate_and_seed removes the boot fingerprint file before migrate and seeds, so an interrupted migrate is rerun on the next boot) and #12452's startup_detail()/phase_message() (the retrying phase shows a redacted, 300-character first line of an ImproperlyConfigured refusal). The one change against dev is telemetry_summary() (#8764, reviewed at https://github.com/future-agi/future-agi/pull/8764#discussion_r4961726782): only the boot summary's telemetry wording and the event retry interval it reads from config.get_event_flush_seconds(). No new I/O: no database lock, no scan, no ClickHouse schema or data change. Rollback: revert file.",
         "reviewer": "nik13",
-        "review": "https://github.com/future-agi/future-agi/pull/12539#discussion_r4964081129",
+        "review": "https://github.com/future-agi/future-agi/pull/12539#discussion_r4964925012",
         "large_volume_rehearsal": true
       }
     },
