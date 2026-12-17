@@ -221,6 +221,67 @@ class TestVirtualBundlesAPI:
         assert resp.status_code == 400
         assert resp.json()["code"] == "mcp_virtual_servers_disabled"
 
+    @patch("agentcc.services.gateway_client.GatewayClient._request")
+    def test_mcp_status_features_follow_the_switch_the_save_checks(
+        self, gateway_request, auth_client, user, monkeypatch
+    ):
+        # The console reads features.virtual_servers from this payload to leave
+        # the bundle drawer's preview state; the frontend hub test replays it.
+        self._seed_connected_org(user.organization)
+        monkeypatch.delenv("AGENTCC_DEPLOYMENT_PROFILE", raising=False)
+        monkeypatch.delenv("AGENTCC_MCP_VIRTUAL_SERVERS_ENABLED", raising=False)
+        gateway_request.side_effect = lambda method, path, *args, **kwargs: (
+            {
+                "deployment_profile": "self-hosted",
+                "mcp": {"enabled": True, "virtual_servers_enabled": True},
+                "tools": {"enabled": True},
+                "triggers": {"enabled": False},
+            }
+            if (method, path) == ("GET", "/-/config")
+            else {}
+        )
+        status_url = "/agentcc/gateways/default/mcp-status/"
+
+        on = auth_client.get(status_url)
+        assert on.status_code == 200
+        result = on.json()["result"]
+        # jsonb keeps its own key order, so compare the server list by id.
+        result["servers"] = sorted(result["servers"], key=lambda s: s["id"])
+        assert result == {
+            "enabled": True,
+            "sessions": 0,
+            "tools": 0,
+            "resources": 0,
+            "prompts": 0,
+            "servers": [
+                {"id": "github", "status": "configured"},
+                {"id": "linear", "status": "configured"},
+                {"id": "slack", "status": "configured"},
+            ],
+            "deployment_profile": "self-hosted",
+            "gateway_mcp_enabled": True,
+            "gateway_tools_enabled": True,
+            "gateway_triggers_enabled": False,
+            "features": {"virtual_servers": True},
+        }
+
+        with override_settings(AGENTCC_MCP_VIRTUAL_SERVERS_ENABLED=False):
+            off = auth_client.get(status_url)
+            assert off.status_code == 200
+            assert off.json()["result"]["features"] == {"virtual_servers": False}
+            refused = auth_client.post(
+                VIRTUAL_BUNDLES_URL,
+                {
+                    "slug": "preview-bundle",
+                    "connectors": ["github"],
+                    "mode": "search",
+                    "require_approval_for_write": True,
+                },
+                format="json",
+            )
+            assert refused.status_code == 400
+            assert refused.json()["code"] == "mcp_virtual_servers_disabled"
+
     def test_conflicts_permissions_and_cross_org_workspace_isolation(
         self, auth_client, user
     ):

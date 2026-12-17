@@ -77,6 +77,7 @@ class TestGatewayMCPStatus:
             "prompts": 0,
             "servers": [{"id": "server-a", "status": "configured"}],
             "reason": "gateway_unreachable",
+            "features": {"virtual_servers": True},
         }
         mock_client.assert_not_called()
 
