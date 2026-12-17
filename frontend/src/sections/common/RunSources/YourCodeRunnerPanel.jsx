@@ -243,7 +243,7 @@ export default function YourCodeRunnerPanel({ context, onRunInApp }) {
                   "application/jsonl",
                 )
               }
-              startIcon={<Iconify icon="mdi:download-outline" width={16} />}
+              startIcon={<Iconify icon="solar:download-minimalistic-linear" width={16} />}
               data-testid="download-sample-rows"
             >
               {`Download sample_rows.jsonl (${nSample} ${nSample === 1 ? "row" : "rows"})`}
