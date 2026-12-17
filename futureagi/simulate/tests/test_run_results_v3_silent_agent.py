@@ -27,7 +27,7 @@ from simulate.models import (
     TestExecution,
 )
 from simulate.selectors.held_back import verify_result
-from simulate.serializers.test_execution import CallExecutionSerializer
+from simulate.serializers.test_execution import CallExecutionDetailSerializer
 from simulate.services.call_rerun import clear_call_for_rerun
 from simulate.services.evidence_reproduce import _settle_chunk
 from simulate.services.harness_environment import _receipts, _results, _status_of
@@ -353,6 +353,7 @@ class TestPgThreeValuedNullSafety:
     ):
         execution, scenario = run
         status_enum = CallExecution.SurfaceMeasurementStatus
+        eval_config = _required_eval_config(execution.run_test, required=False)
         # Answered pass with harness_verdict_withheld omitted.
         _call(
             execution,
@@ -365,6 +366,20 @@ class TestPgThreeValuedNullSafety:
             execution,
             scenario,
             {"harness_outcome_status": "passed", HARNESS_VERDICT_WITHHELD_KEY: True},
+            surface_measurement_status=status_enum.MEASURED,
+        )
+        # Silent pass with a failing platform eval: still excluded from harness metrics.
+        _call(
+            execution,
+            scenario,
+            {"harness_outcome_status": "passed", HARNESS_VERDICT_WITHHELD_KEY: True},
+            eval_outputs={
+                str(eval_config.id): {
+                    "name": eval_config.name,
+                    "status": "completed",
+                    "output": "Failed",
+                }
+            },
             surface_measurement_status=status_enum.MEASURED,
         )
         # Silent explicit failure: kept in measured_calls (denominator) as failure.
@@ -384,13 +399,18 @@ class TestPgThreeValuedNullSafety:
 
         sql_metrics = live_web_run_metrics(execution)
         assert sql_metrics is not None
-        assert sql_metrics["total_calls"] == 4
+        assert sql_metrics["total_calls"] == 5
         assert sql_metrics["measured_calls"] == 3
         assert sql_metrics["measured_pass_rate"] == pytest.approx(1 / 3)
 
         scanned_rows = scan_call_values(execution, [], "-started_at")
-        row_metrics = live_web_run_metrics_from_rows(scanned_rows)
-        assert row_metrics == sql_metrics
+        assert live_web_run_metrics_from_rows(scanned_rows) == sql_metrics
+
+        page_rows = _call_values(run_calls_queryset(execution), [], {})
+        assert live_web_run_metrics_from_rows(page_rows) == sql_metrics
+
+        dash_rows = dashboard_call_rows(queryset=run_calls_queryset(execution))
+        assert live_web_run_metrics_from_rows(dash_rows) == sql_metrics
 
     def test_page_call_values_and_dashboard_rows_handle_absent_and_withheld_flags(
         self, run
@@ -402,24 +422,39 @@ class TestPgThreeValuedNullSafety:
             scenario,
             {"harness_outcome_status": "passed", HARNESS_VERDICT_WITHHELD_KEY: True},
         )
+        failed_withheld = _call(
+            execution,
+            scenario,
+            {"harness_outcome_status": "failed", HARNESS_VERDICT_WITHHELD_KEY: True},
+        )
 
         page_rows = {
             row["id"]: row
             for row in _call_values(run_calls_queryset(execution), [], {})
         }
         assert page_rows[str(answered.id)]["result_harness_passed"] is True
+        assert page_rows[str(answered.id)]["result_harness_failed"] is False
         assert page_rows[str(answered.id)]["result_verdict_withheld"] is False
         assert page_rows[str(withheld.id)]["result_harness_passed"] is False
+        assert page_rows[str(withheld.id)]["result_harness_failed"] is False
         assert page_rows[str(withheld.id)]["result_verdict_withheld"] is True
+        assert page_rows[str(failed_withheld.id)]["result_harness_passed"] is False
+        assert page_rows[str(failed_withheld.id)]["result_harness_failed"] is True
+        assert page_rows[str(failed_withheld.id)]["result_verdict_withheld"] is True
 
         dash_rows = {
             str(row["id"]): row
             for row in dashboard_call_rows(queryset=run_calls_queryset(execution))
         }
         assert dash_rows[str(answered.id)]["result_harness_passed"] is True
+        assert dash_rows[str(answered.id)]["result_harness_failed"] is False
         assert dash_rows[str(answered.id)]["result_verdict_withheld"] is False
         assert dash_rows[str(withheld.id)]["result_harness_passed"] is False
+        assert dash_rows[str(withheld.id)]["result_harness_failed"] is False
         assert dash_rows[str(withheld.id)]["result_verdict_withheld"] is True
+        assert dash_rows[str(failed_withheld.id)]["result_harness_passed"] is False
+        assert dash_rows[str(failed_withheld.id)]["result_harness_failed"] is True
+        assert dash_rows[str(failed_withheld.id)]["result_verdict_withheld"] is True
 
 
 @pytest.mark.django_db
@@ -472,14 +507,16 @@ class TestCallRowsAndReceiptGrading:
         assert by_name["booked"]["passed"] is None
         assert by_name["booked"]["result"] == "inconclusive"
         assert by_name["policy_ok"]["passed"] is False
-        assert CallExecutionSerializer().get_harness_outcome_status(call) == "failed"
+        assert (
+            CallExecutionDetailSerializer().get_harness_outcome_status(call) == "failed"
+        )
 
     def test_serializer_hides_passing_harness_outcome_status_when_withheld(self, run):
         execution, scenario = run
         silent = _call(execution, scenario, _sealed_pass(skipped=True))
         answered = _call(execution, scenario, _sealed_pass())
 
-        serializer = CallExecutionSerializer()
+        serializer = CallExecutionDetailSerializer()
         assert serializer.get_harness_outcome_status(silent) is None
         assert serializer.get_harness_outcome_status(answered) == "passed"
 

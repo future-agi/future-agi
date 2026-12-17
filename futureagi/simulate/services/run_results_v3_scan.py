@@ -1127,6 +1127,7 @@ def scan_call_values(
                     "result_harness_passed": (
                         not bool(withheld) and harness_status in _HARNESS_PASSED
                     ),
+                    "result_harness_failed": harness_status in _HARNESS_FAILED,
                     "result_verdict_withheld": bool(withheld),
                     "result_has_step_trajectory": bool(has_step_trajectory),
                     "scores": scores,

@@ -1621,13 +1621,16 @@ def test_new_attempt_atomically_replaces_prior_scenario_receipt(organization):
         body["digest"] = canonical_digest(body)
         return body
 
-    original, created = ingest_result_receipt(
-        first.attempt, receipt(first, scenario_attempt=1, status="passed")
-    )
+    with patch(
+        "simulate.services.test_executor.conversation_presence_signals",
+        return_value=(2, True, True),
+    ):
+        original, created = ingest_result_receipt(
+            first.attempt, receipt(first, scenario_attempt=1, status="passed")
+        )
     assert created is True
     job.refresh_from_db()
-    # The receipt has no call and no agent turn, so its sealed pass is not counted.
-    assert job.completed_count == 0
+    assert job.completed_count == 1
     second = register_attempt(job.id, endpoint_base_url="https://platform.example")
     update_execution_counts(job)
     job.refresh_from_db()

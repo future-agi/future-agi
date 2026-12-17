@@ -802,7 +802,8 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
             from simulate.utils.speaker_roles import SpeakerRoleResolver
 
             provider = SpeakerRoleResolver.detect_provider(
-                getattr(obj, "provider_call_data", None)
+                getattr(obj, "provider_call_data", None),
+                call_metadata=call_metadata,
             )
             is_outbound = SpeakerRoleResolver.detect_is_outbound(obj)
             if not hosted_speaker_tracks and SpeakerRoleResolver.is_simulator(
@@ -998,7 +999,8 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
         return SpeakerRoleResolver.align_transcript_rows(
             rows,
             provider=SpeakerRoleResolver.detect_provider(
-                getattr(obj, "provider_call_data", None)
+                getattr(obj, "provider_call_data", None),
+                call_metadata=call_metadata,
             ),
             is_outbound=SpeakerRoleResolver.detect_is_outbound(obj),
         )
@@ -1949,7 +1951,8 @@ class CallExecutionSerializer(serializers.ModelSerializer):
         return SpeakerRoleResolver.align_transcript_rows(
             rows,
             provider=SpeakerRoleResolver.detect_provider(
-                getattr(obj, "provider_call_data", None)
+                getattr(obj, "provider_call_data", None),
+                call_metadata=call_metadata,
             ),
             is_outbound=SpeakerRoleResolver.detect_is_outbound(obj),
         )

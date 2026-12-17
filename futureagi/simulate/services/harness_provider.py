@@ -1701,9 +1701,9 @@ def serialize_job(
     stage_outputs = _filter_registered_scenario_stage_outputs(job, stage_outputs)
     # Scenarios — bounded to job.scenario_count.
     scenario_regs = list(
-        HostedHarnessScenario.no_workspace_objects.filter(job=job).order_by(
-            "created_at"
-        )[: job.scenario_count]
+        HostedHarnessScenario.no_workspace_objects.filter(job=job)
+        .select_related("call_execution")
+        .order_by("created_at")[: job.scenario_count]
     )
     scenarios = [_scenario_row(reg) for reg in scenario_regs]
     # Receipts — bounded.

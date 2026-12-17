@@ -3016,7 +3016,7 @@ def live_web_run_metrics_from_rows(
             if (
                 bool(row.get("result_verdict_withheld"))
                 and sms != status_enum.AGENT_INDUCED_BLOCK
-                and row.get("result_outcome") != "failed"
+                and not bool(row.get("result_harness_failed"))
             ):
                 continue
             measured_calls += 1

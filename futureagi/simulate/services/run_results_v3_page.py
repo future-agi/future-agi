@@ -66,6 +66,7 @@ from simulate.services.run_results_v3_queries import (
 )
 from simulate.services.run_results_v3_scan import scan_call_values
 from simulate.services.run_results_v3_scoring import (
+    HARNESS_FAILED,
     HARNESS_PASSED,
     LiveEvals,
     live_eval_specs,
@@ -99,11 +100,12 @@ CALL_VALUE_FIELDS = (
     "result_actors",
     "surface_measurement_status",
     "result_harness_passed",
+    "result_harness_failed",
     "result_verdict_withheld",
     "result_has_step_trajectory",
 )
 # What the cached rows hold; a change to CALL_VALUE_FIELDS bumps it.
-ROWS_SHAPE = "calls:v13"
+ROWS_SHAPE = "calls:v14"
 GRADING_RULES_VERSION = "v6"
 RUN_SUMMARY_SHAPE = f"run-summary:{GRADING_RULES_VERSION}"
 RUN_VERDICTS_SHAPE = f"run-verdicts:v2:{GRADING_RULES_VERSION}"
@@ -175,6 +177,14 @@ def _call_values(
             ),
             When(
                 call_metadata__harness_outcome_status__in=list(HARNESS_PASSED),
+                then=Value(True),
+            ),
+            default=Value(False),
+            output_field=BooleanField(),
+        ),
+        result_harness_failed=Case(
+            When(
+                call_metadata__harness_outcome_status__in=list(HARNESS_FAILED),
                 then=Value(True),
             ),
             default=Value(False),
