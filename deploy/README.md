@@ -833,16 +833,24 @@ Compose refuses to start the overlay until each of these is set:
 
 | Setting | What it is |
 | --- | --- |
-| `OMEGA_GATEWAY_IMAGE` | An `omega-gateway` image you built or can pull. None is published yet, so there is no default. |
 | `OMEGA_ASSERTION_JWKS_FILE` | Host path of the Omega issuer JWKS file the gateway checks assertions with. |
 | `OMEGA_HOST_EVENTS_SECRETS_FILE` | Host path of the host-events secrets file that Omega EE also reads; `OMEGA_GATEWAY_HOST_EVENTS_KEY_ID` picks the key (default `selfhost-1`). |
 | `OMEGA_GATEWAY_ROUTE_POLICY_FILE` | Host path of the gateway route policy file. |
 | `OMEGA_CONSOLE_STATIC_DIR` | Host path of the built Omega Console. |
 
+`./services/omega-gateway/scripts/init-selfhost.sh` writes a host-events
+secrets file, and `services/omega-gateway/config/selfhost-route-policy.json` is
+a default route policy.
+
 The gateway runs with a read-only root filesystem, so the four files are
 bind-mounted read-only into `/etc/omega-gateway/` and `/srv/omega-console`.
 Set `OMEGA_REMOTE_BASE_URL` to your Omega EE endpoint (default
 `http://host.docker.internal:8787`).
+
+No `omega-gateway` image is published yet. With `OMEGA_GATEWAY_IMAGE` unset,
+Compose builds the gateway from this checkout's `services/omega-gateway` and
+tags it `futureagi/omega-gateway:local` (add `--build` to `up` to rebuild after
+an update). Set `OMEGA_GATEWAY_IMAGE` to run an image you can pull instead.
 
 ### Runtime frontend toggle
 
