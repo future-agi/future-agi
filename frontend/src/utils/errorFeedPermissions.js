@@ -57,20 +57,19 @@ export function canTriageErrorFeed({ organization, workspace, auth } = {}) {
     return true;
   }
 
+  // The workspace role string is checked before the numeric level: user-info
+  // reports `ws_level` as max(org level, workspace level), so an org Member
+  // who is a workspace_viewer arrives with wsLevel 3, while the role string
+  // still says workspace_viewer (and the backend denies their writes).
   const wsRole = normalizeRole(workspace?.currentWorkspaceRole);
-  const wsLevel = workspace?.wsLevel ?? null;
-
-  if (typeof wsLevel === "number") {
-    return wsLevel >= MEMBER_LEVEL;
-  }
   if (wsRole) {
     if (VIEWER_ROLES.has(wsRole)) return false;
     if (WRITER_ROLES.has(wsRole)) return true;
   }
 
-  const fallbackWsLevel = auth?.wsLevel ?? auth?.user?.ws_level ?? null;
-  if (typeof fallbackWsLevel === "number") {
-    return fallbackWsLevel >= MEMBER_LEVEL;
+  const wsLevel = workspace?.wsLevel ?? null;
+  if (typeof wsLevel === "number") {
+    return wsLevel >= MEMBER_LEVEL;
   }
 
   const fallbackRole = normalizeRole(
@@ -79,6 +78,11 @@ export function canTriageErrorFeed({ organization, workspace, auth } = {}) {
   if (fallbackRole) {
     if (VIEWER_ROLES.has(fallbackRole)) return false;
     if (WRITER_ROLES.has(fallbackRole)) return true;
+  }
+
+  const fallbackWsLevel = auth?.wsLevel ?? auth?.user?.ws_level ?? null;
+  if (typeof fallbackWsLevel === "number") {
+    return fallbackWsLevel >= MEMBER_LEVEL;
   }
 
   if (typeof orgLevel === "number") {
