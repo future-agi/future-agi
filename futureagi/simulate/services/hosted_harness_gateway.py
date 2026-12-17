@@ -9631,18 +9631,15 @@ class HostedHarnessGateway:
             elif runtime_start_pending(lease, now=now):
                 return lease
             elif (
-                (
-                    not keeps_warm
-                    and not runtime_is_live(lease, now=now)
-                    and settle_stop_only_queue(conversation)
-                )
-                or (
-                    not keeps_warm
-                    and not _unacked_commands(conversation).exists()
-                    and conversation.messages.filter(
-                        role=HostedHarnessConversationMessage.Role.USER
-                    ).exists()
-                )
+                not keeps_warm
+                and not runtime_is_live(lease, now=now)
+                and settle_stop_only_queue(conversation)
+            ) or (
+                not keeps_warm
+                and not _unacked_commands(conversation).exists()
+                and conversation.messages.filter(
+                    role=HostedHarnessConversationMessage.Role.USER
+                ).exists()
             ):
                 # Retire any stale own-chat lease without starting an idle sandbox.
                 retired_ref = _retire_stale_chat_lease(lease)

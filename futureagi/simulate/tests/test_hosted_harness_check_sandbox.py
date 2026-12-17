@@ -299,7 +299,12 @@ def test_the_end_of_the_platforms_turn_stops_its_sandbox(
 
 @pytest.mark.django_db
 def test_a_stop_that_cannot_be_scheduled_retains_marker_and_is_redispatched(
-    organization, storage, inline, django_capture_on_commit_callbacks, monkeypatch, caplog
+    organization,
+    storage,
+    inline,
+    django_capture_on_commit_callbacks,
+    monkeypatch,
+    caplog,
 ):
     real = nudge_tasks.schedule_sandbox_stop
 

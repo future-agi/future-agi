@@ -519,7 +519,9 @@ def test_start_chat_after_platform_landing_ignores_normal_turns_and_live_runtime
         state=Lease.State.EXPIRED
     )
     dispatched = []
-    real_apply = conversation_tasks.ensure_hosted_harness_conversation_runtime.apply_async
+    real_apply = (
+        conversation_tasks.ensure_hosted_harness_conversation_runtime.apply_async
+    )
 
     def capture_apply_async(*, args, task_id=None, **options):
         dispatched.append((task_id, list(args)))
@@ -576,15 +578,19 @@ def test_give_up_platform_landing_is_idempotent_under_concurrency(
             close_old_connections()
 
     with ThreadPoolExecutor(max_workers=2) as pool:
-        outcomes = [future.result(timeout=30) for future in (
-            pool.submit(attempt_give_up),
-            pool.submit(attempt_give_up),
-        )]
+        outcomes = [
+            future.result(timeout=30)
+            for future in (
+                pool.submit(attempt_give_up),
+                pool.submit(attempt_give_up),
+            )
+        ]
 
     assert sorted(outcomes) == [False, True]
     # A subsequent sequential call is also a no-op.
     assert (
-        give_up_platform_landing(job=_job(ctx), conversation=_conversation(ctx)) is False
+        give_up_platform_landing(job=_job(ctx), conversation=_conversation(ctx))
+        is False
     )
     notices = _lines(ctx, PLATFORM_LANDING_NOT_KEPT)
     assert len(notices) == 1
@@ -772,7 +778,9 @@ def test_settle_stop_only_queue_skipped_while_build_attempt_keeps_warm(
     gateway = _gateway()
     started_lease = SimpleNamespace(id=uuid4(), provider_ref="sandbox-build")
     with (
-        patch.object(gateway, "_start_chat_in_sandbox", return_value=started_lease) as start_in,
+        patch.object(
+            gateway, "_start_chat_in_sandbox", return_value=started_lease
+        ) as start_in,
         patch.object(gateway, "_delete_chat_sandbox", return_value=True),
     ):
         result = gateway.ensure_conversation_runtime(
@@ -1295,12 +1303,9 @@ def test_platform_landing_pending_sees_committed_settlement_with_stale_job(
             state=HostedHarnessJob.State.FAILED
         )
 
-    stale_checkpoints = (
-        ((stale_job.payload or {}).get("metadata") or {}).get(
-            "conversation_checkpoints"
-        )
-        or {}
-    )
+    stale_checkpoints = ((stale_job.payload or {}).get("metadata") or {}).get(
+        "conversation_checkpoints"
+    ) or {}
     assert stale_job.state == HostedHarnessJob.State.COMPLETED
     assert str(ctx.conversation.id) not in stale_checkpoints
 
