@@ -900,6 +900,60 @@ AVAILABLE_REGIONS = os.environ.get("AVAILABLE_REGIONS", "")
 # instead.
 TOPICS_EXPLORE = topics_explore_setting()
 
+
+# API and workers must agree on the live-processing kill switch.
+def _topics_tab(environ):
+    return environ.get("TOPICS_LIVE", "off").strip().lower() in ("on", "true", "1")
+
+
+TOPICS_LIVE = _topics_tab(os.environ)
+TOPICS_TAB = TOPICS_LIVE
+TOPICS_MAX_UNITS_PER_DAY = _bounded_env_int(
+    "TOPICS_MAX_UNITS_PER_DAY", 20_000, minimum=0, maximum=1_000_000
+)
+TOPICS_EMBED_MODEL = os.environ.get("TOPICS_EMBED_MODEL", "").strip()
+TOPICS_MAP = TOPICS_LIVE and os.environ.get("TOPICS_MAP", "on").strip().lower() in (
+    "on",
+    "true",
+    "1",
+)
+# The test-only switch that fails a Topics read on purpose to record its
+# error states (tracer/services/topics/faults.py). Always off here and never
+# read from the environment: only the E2E settings module can turn it on.
+TOPICS_FAULT_SWITCH = False
+
+# The Insights hub on a self-hosted install: the reads only the hub makes
+# (recent Instant eval questions across projects) answer 404 unless this is
+# on. The web app has its own switch, VITE_INSIGHTS_HUB; set both. A
+# hosted deployment (CLOUD_DEPLOYMENT names a region) ignores this and reads
+# the insightsHub PostHog flag for the organization instead.
+INSIGHTS_HUB = os.environ.get("INSIGHTS_HUB", "off").strip().lower() in (
+    "on",
+    "true",
+    "1",
+)
+
+# Ask's split by prompt version on a self-hosted install: when on, a run
+# stores the prompt version of each row it reads, and a run's answers can be
+# split by it. A hosted deployment (CLOUD_DEPLOYMENT names a region) ignores
+# this and reads the askVersionSplit PostHog flag for the organization.
+ASK_VERSION_SPLIT = os.environ.get("ASK_VERSION_SPLIT", "off").strip().lower() in (
+    "on",
+    "true",
+    "1",
+)
+
+# The change explainer on a self-hosted install: its write APIs (release
+# markers, saved explanations) answer 404 unless this is on. The web app has
+# its own switch, VITE_WHY_EXPLAINER; set both. A hosted deployment
+# (CLOUD_DEPLOYMENT names a region) ignores this and reads the whyExplainer
+# PostHog flag for the organization instead.
+WHY_EXPLAINER = os.environ.get("WHY_EXPLAINER", "off").strip().lower() in (
+    "on",
+    "true",
+    "1",
+)
+
 # Addresses (CIDRs, comma-separated) of the reverse proxies in front of the
 # API. When set, the client address is read from X-Forwarded-For only through
 # them (tfc.utils.client_ip); when empty, X-Forwarded-For is ignored and the
@@ -2299,6 +2353,13 @@ AUTH0_CALLBACK_URL = f"{BASE_URL}/saml2_auth/auth/callback/"
 GITHUB_CALLBACK_URL = f"{BASE_URL}/saml2_auth/github/callback/"
 MICROSOFT_CALLBACK_URL = f"{BASE_URL}/saml2_auth/microsoft/callback/"
 get_assertion_url = f"{BASE_URL}/saml2_auth/acs/"
+# Step-up re-authentication: how long a fresh credential check keeps a session
+# "stepped up", and where the IdP sends an SSO step-up back to (register this
+# URL as an authorized redirect URI of the Google OAuth client).
+STEP_UP_WINDOW_SECONDS = int(os.getenv("STEP_UP_WINDOW_SECONDS", "600"))
+STEP_UP_SSO_CALLBACK_URL = os.getenv(
+    "STEP_UP_SSO_CALLBACK_URL", f"{BASE_URL}/accounts/step-up/sso/callback/"
+)
 
 
 def _app_base_url(host, scheme, default_scheme):
@@ -2941,6 +3002,22 @@ INSIGHTS_EVIDENCE_FETCH_EXTERNAL_MEDIA = os.getenv(
     "INSIGHTS_EVIDENCE_FETCH_EXTERNAL_MEDIA", ""
 ).strip().lower() in ("1", "true", "yes", "on")
 
+# New attachments never inherit legacy public-media credentials or buckets.
+from .attachments import (  # noqa: E402,F401
+    FI_ATTACHMENTS_AUDIT_RETENTION_DAYS,
+    FI_ATTACHMENTS_BIND_LOOKBACK_HOURS,
+    FI_ATTACHMENTS_BINDING_ACCESS,
+    FI_ATTACHMENTS_ENABLED,
+    FI_ATTACHMENTS_ENVELOPE_KEYS,
+    FI_ATTACHMENTS_IMPORT_BYTES_PER_SECOND,
+    FI_ATTACHMENTS_IMPORT_GLOBAL_PERCENT,
+    FI_ATTACHMENTS_IMPORT_HOSTS,
+    FI_ATTACHMENTS_MEDIA_ORIGIN,
+    FI_ATTACHMENTS_ORPHAN_GRACE_HOURS,
+    FI_ATTACHMENTS_STORAGE,
+    FI_ATTACHMENTS_TRANSFER_SECONDS,
+    FI_ATTACHMENTS_WORK_DIR,
+)
 
 # Skills v1.1 operational rollout (core OSS, not license gates). Protection
 # always remains enforced, including while paid tests/GitHub are disabled.

@@ -90,13 +90,13 @@ from tracer.serializers.filters import (
     ObserveGraphDataResponseSerializer,
     PageDepthExceededErrorSerializer,
 )
+from tracer.serializers.topics_assignments import TraceSessionListTopicQuerySerializer
 from tracer.serializers.trace import TraceSessionListResponseSerializer
 from tracer.serializers.trace_session import (
     TraceSessionDetailResponseSerializer,
     TraceSessionExportQuerySerializer,
     TraceSessionFilterValuesQuerySerializer,
     TraceSessionGraphDataRequestSerializer,
-    TraceSessionListQuerySerializer,
     TraceSessionRetrieveQuerySerializer,
     TraceSessionSerializer,
 )
@@ -193,6 +193,11 @@ from tracer.services.simulation_recordings import (
     request_recording_memo,
     spans_may_link_a_call,
     strict_mode_payload,
+)
+from tracer.services.topics.observe_filter import (
+    apply_topic_filter,
+    attach_topic_meta,
+    project_of_query,
 )
 from tracer.services.user_filter_capabilities import is_native_user_id_filter
 from tracer.utils.bounded_csv import (
@@ -448,6 +453,24 @@ def _bounded_session_list_postgres_reads(deadline):
         yield
 
 
+def _serve_session_rows_without_attachments(response) -> None:
+    """A session list page, and the export built from it, with no attachment
+    reference in any column of any row (``without_attachment_attributes``).
+    Changes the page's rows in place."""
+    from simulate.utils.recording_visibility import without_attachment_attributes
+
+    data = getattr(response, "data", None)
+    result = data.get("result") if isinstance(data, dict) else None
+    table = result.get("table") if isinstance(result, dict) else None
+    if not isinstance(table, list):
+        return
+    for row in table:
+        if isinstance(row, dict):
+            served = without_attachment_attributes(row)
+            row.clear()
+            row.update(served)
+
+
 def _bounded_session_list_request(view_method):
     """Own one wall across session scope, overlay, ClickHouse, and formatting."""
 
@@ -463,6 +486,7 @@ def _bounded_session_list_request(view_method):
                     _session_list_read_deadline=deadline,
                     **kwargs,
                 )
+                _serve_session_rows_without_attachments(response)
                 return response
         except (ReadDeadlineExceeded, DatabaseError) as exc:
             session_logger.warning(
@@ -1052,6 +1076,11 @@ def _soft_delete_trace_session_tree(trace_sessions):
     from django.db.models import Q
 
     from tracer.services.analysis_retention import retire_analysis_sources
+    from tracer.services.attachments.retention import (
+        run_deletion_hook,
+        tombstone_deleted_traces,
+    )
+    from tracer.services.attachments.session_deletion import sweep_deleted_sessions
 
     # Keep the request's project mapping before reading fresh database rows.
     authorized = {session.pk: session.project_id for session in trace_sessions}
@@ -1123,7 +1152,13 @@ def _soft_delete_trace_session_tree(trace_sessions):
                     trace_session__isnull=True,
                 ).order_by("pk")
             )
+            # Materialize before the soft-delete manager hides the updated rows.
+            deleted_traces = list(
+                traces.filter(pk__in=trace_ids).only("id", "project_id")
+            )
             traces.filter(pk__in=trace_ids).update(deleted=True, deleted_at=now)
+            # Only the locked, same-project parents may tombstone attachment media.
+            tombstone_deleted_traces(deleted_traces)
             soft_delete_eval_results(
                 EvalLogger.no_workspace_objects.filter(
                     config_scope,
@@ -1145,6 +1180,9 @@ def _soft_delete_trace_session_tree(trace_sessions):
                 trace_ids=project_trace_ids,
                 session_ids=session_ids,
             )
+
+            # The durable PG session marker denies grants even if CH cleanup fails.
+            run_deletion_hook(sweep_deleted_sessions, project_id=project_id)
 
 
 class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
@@ -1510,6 +1548,13 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                 trace_session_id=str(canonical_session_id),
                 error=str(e)[:200],
             )
+        from tracer.services.attachments.retention import run_deletion_hook
+        from tracer.services.attachments.session_deletion import sweep_deleted_sessions
+
+        # The committed PG marker denies existing grants, regardless of CH availability.
+        # Queue bounded erasure now; the lifecycle sweep retries outages and the tail.
+        run_deletion_hook(sweep_deleted_sessions, project_id=project_id)
+
         return Response(status=drf_status.HTTP_204_NO_CONTENT)
 
     def perform_destroy(self, instance):
@@ -1801,6 +1846,9 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                     if marker is not None:
                         eval_map[key] = {"type": "status", **marker}
 
+        # The session's traces are served as a list is: with no attachment
+        # reference in their content.
+        from simulate.utils.recording_visibility import without_attachment_references
         from tracer.services.clickhouse.v2.trajectory_hydration import (
             CONTENT_UNAVAILABLE_KEY,
             content_unavailable_sides,
@@ -1811,8 +1859,8 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
             trace_id_str = trace_row["trace_id"]
             result = {
                 "trace_id": trace_id_str,
-                "input": trace_row.get("input"),
-                "output": trace_row.get("output"),
+                "input": without_attachment_references(trace_row.get("input")),
+                "output": without_attachment_references(trace_row.get("output")),
                 **(
                     {CONTENT_UNAVAILABLE_KEY: unavailable}
                     if (unavailable := content_unavailable_sides(trace_row))
@@ -2418,7 +2466,7 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
     @_bounded_session_list_request
     @validated_request(
         read_post=True,
-        query_serializer=TraceSessionListQuerySerializer,
+        query_serializer=TraceSessionListTopicQuerySerializer,
         responses={
             200: TraceSessionListResponseSerializer,
             400: ApiErrorResponseSerializer,
@@ -2441,6 +2489,7 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                 # KeyError; real HTTP calls always receive the outer wrapper's
                 # earlier deadline and PostgreSQL execute wrapper.
                 read_deadline = ReadDeadline.start(SESSION_LIST_WALL_DEADLINE_MS)
+            topic_meta = apply_topic_filter(request, project_of_query)
             validated_data = dict(request.validated_query_data)
             if kwargs.get("bounded_export"):
                 validated_data.update(
@@ -2505,7 +2554,10 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
             else:
                 project = _project_queryset_for_request(request).get(id=project_id)
                 if project.source == ProjectSourceChoices.SIMULATOR.value:
-                    return self._empty_session_list_response(project, export=export)
+                    return attach_topic_meta(
+                        self._empty_session_list_response(project, export=export),
+                        topic_meta,
+                    )
                 org_project_ids = None
 
             # The physical ClickHouse timestamp is non-null. A valid datetime
@@ -2516,7 +2568,10 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                 filters,
                 strict=True,
             ).empty:
-                return self._empty_session_list_response(project, export=export)
+                return attach_topic_meta(
+                    self._empty_session_list_response(project, export=export),
+                    topic_meta,
+                )
 
             # Sessions are direct-write CH25 telemetry. Bind the endpoint and
             # its bookmark-remap read to the matching service explicitly; the
@@ -2541,7 +2596,7 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                 deadline=read_deadline,
             )
             try:
-                return self._list_sessions_clickhouse(
+                session_page = self._list_sessions_clickhouse(
                     request,
                     project_id,
                     project,
@@ -2552,6 +2607,7 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                     read_deadline=read_deadline,
                     export=export,
                 )
+                return attach_topic_meta(session_page, topic_meta)
             except UnsupportedFilterShapeError:
                 raise
             except Exception as e:

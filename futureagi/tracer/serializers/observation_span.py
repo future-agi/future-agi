@@ -477,18 +477,41 @@ class ObservationSpanSerializer(serializers.ModelSerializer):
             return PROVIDER_LOGOS.get(provider.lower())
         return None
 
-    def to_representation(self, instance):
-        result = super().to_representation(instance)
-        if result.get("span_events"):
-            result["span_events"] = stored_events(result["span_events"])
-        return result
-
     def get_span_attributes(self, obj):
         """
         Return span_attributes as the canonical source.
         Falls back to eval_attributes for old data.
+        Neither serves attachment references (``without_attachment_attributes``)
+        nor skill file-read evidence (``stored_file_attributes``).
         """
-        return stored_file_attributes(obj.span_attributes or obj.eval_attributes)
+        from simulate.utils.recording_visibility import without_attachment_attributes
+
+        if obj.span_attributes and obj.span_attributes != {}:
+            attributes = without_attachment_attributes(obj.span_attributes)
+        else:
+            attributes = without_attachment_attributes(obj.eval_attributes or {})
+        return stored_file_attributes(attributes)
+
+    # Span content this serializer serves with no attachment reference in it.
+    _CONTENT_FIELDS = ("input", "output", "metadata", "span_events")
+
+    def to_representation(self, instance):
+        """The span as stored, with no attachment reference in its content
+        (``without_attachment_references``) and no skill file-read evidence in
+        its events (``stored_events``): attachments are served only by the
+        trace and voice detail reads, beside their authorized projection.
+        """
+        from simulate.utils.recording_visibility import (
+            without_attachment_references,
+        )
+
+        data = super().to_representation(instance)
+        if data.get("span_events"):
+            data["span_events"] = stored_events(data["span_events"])
+        for field in self._CONTENT_FIELDS:
+            if field in data:
+                data[field] = without_attachment_references(data[field])
+        return data
 
 
 class SpanExportQuerySerializer(StrictInputSerializer):
