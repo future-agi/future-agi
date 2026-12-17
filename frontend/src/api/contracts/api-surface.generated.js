@@ -1412,6 +1412,18 @@ export const API_SURFACE_CONTRACT = Object.freeze({
         ["post"],
       "/simulate/api/harness-environments/{environment_id}/scenarios/{scenario_key}/quality-review/":
         ["put"],
+      "/simulate/api/harness-environments/{environment_id}/suite-schedules/": [
+        "get",
+        "post",
+      ],
+      "/simulate/api/harness-environments/{environment_id}/suite-schedules/{schedule_id}/":
+        ["delete", "get", "patch"],
+      "/simulate/api/harness-environments/{environment_id}/suite-schedules/{schedule_id}/history/":
+        ["get"],
+      "/simulate/api/harness-environments/{environment_id}/suite-schedules/{schedule_id}/pause/":
+        ["post"],
+      "/simulate/api/harness-environments/{environment_id}/suite-schedules/{schedule_id}/resume/":
+        ["post"],
       "/simulate/api/harness-environments/{id}/": ["delete", "get", "patch"],
       "/simulate/api/harness-environments/{id}/actor-limits/": ["put"],
       "/simulate/api/harness-environments/{id}/actor-unresolved/accept/": [
@@ -1633,6 +1645,10 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/simulate/api/harness-releases/customize/{job_id}/continue/": ["post"],
       "/simulate/api/harness-releases/fit/": ["post"],
       "/simulate/api/harness-releases/fit/progress/{progress_id}/": ["get"],
+      "/simulate/api/harness-releases/publishing/install/": ["post"],
+      "/simulate/api/harness-releases/publishing/installs/": ["get"],
+      "/simulate/api/harness-releases/publishing/publish/": ["post"],
+      "/simulate/api/harness-releases/publishing/versions/": ["get"],
       "/simulate/api/harness-source-reviews/": ["post"],
       "/simulate/api/harness-source-reviews/{id}/": ["get"],
       "/simulate/api/harness-source-reviews/{id}/accept/": ["post"],
@@ -1825,6 +1841,11 @@ export const API_SURFACE_CONTRACT = Object.freeze({
         ["get"],
       "/simulate/test-executions/{test_execution_id}/eval-explanation-summary/refresh/":
         ["post"],
+      "/simulate/test-executions/{test_execution_id}/grader-agreement/": [
+        "get",
+      ],
+      "/simulate/test-executions/{test_execution_id}/grader-agreement/regrade/":
+        ["post"],
       "/simulate/test-executions/{test_execution_id}/kpis/": ["get"],
       "/simulate/test-executions/{test_execution_id}/optimiser-analysis/": [
         "get",
@@ -1838,6 +1859,11 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/simulate/test-executions/{test_execution_id}/rerun-calls/": ["post"],
       "/simulate/test-executions/{test_execution_id}/status/": ["get"],
       "/simulate/test-executions/{test_execution_id}/transcripts/": ["get"],
+      "/simulate/test-executions/{test_execution_id}/verdict-overrides/": [
+        "delete",
+        "get",
+        "put",
+      ],
       "/simulate/v3/call-executions/{call_execution_id}/": ["get"],
       "/simulate/v3/call-executions/{call_execution_id}/sandbox-logs/": ["get"],
       "/simulate/v3/call-executions/{call_execution_id}/workers/": ["get"],
@@ -3614,6 +3640,18 @@ export const API_SURFACE_PATHS = Object.freeze({
     ["post"],
   "/simulate/api/harness-environments/{environment_id}/scenarios/{scenario_key}/quality-review/":
     ["put"],
+  "/simulate/api/harness-environments/{environment_id}/suite-schedules/": [
+    "get",
+    "post",
+  ],
+  "/simulate/api/harness-environments/{environment_id}/suite-schedules/{schedule_id}/":
+    ["delete", "get", "patch"],
+  "/simulate/api/harness-environments/{environment_id}/suite-schedules/{schedule_id}/history/":
+    ["get"],
+  "/simulate/api/harness-environments/{environment_id}/suite-schedules/{schedule_id}/pause/":
+    ["post"],
+  "/simulate/api/harness-environments/{environment_id}/suite-schedules/{schedule_id}/resume/":
+    ["post"],
   "/simulate/api/harness-environments/{id}/": ["delete", "get", "patch"],
   "/simulate/api/harness-environments/{id}/actor-limits/": ["put"],
   "/simulate/api/harness-environments/{id}/actor-unresolved/accept/": ["post"],
@@ -3805,6 +3843,10 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/simulate/api/harness-releases/customize/{job_id}/continue/": ["post"],
   "/simulate/api/harness-releases/fit/": ["post"],
   "/simulate/api/harness-releases/fit/progress/{progress_id}/": ["get"],
+  "/simulate/api/harness-releases/publishing/install/": ["post"],
+  "/simulate/api/harness-releases/publishing/installs/": ["get"],
+  "/simulate/api/harness-releases/publishing/publish/": ["post"],
+  "/simulate/api/harness-releases/publishing/versions/": ["get"],
   "/simulate/api/harness-source-reviews/": ["post"],
   "/simulate/api/harness-source-reviews/{id}/": ["get"],
   "/simulate/api/harness-source-reviews/{id}/accept/": ["post"],
@@ -3990,6 +4032,10 @@ export const API_SURFACE_PATHS = Object.freeze({
   ],
   "/simulate/test-executions/{test_execution_id}/eval-explanation-summary/refresh/":
     ["post"],
+  "/simulate/test-executions/{test_execution_id}/grader-agreement/": ["get"],
+  "/simulate/test-executions/{test_execution_id}/grader-agreement/regrade/": [
+    "post",
+  ],
   "/simulate/test-executions/{test_execution_id}/kpis/": ["get"],
   "/simulate/test-executions/{test_execution_id}/optimiser-analysis/": ["get"],
   "/simulate/test-executions/{test_execution_id}/optimiser-analysis/refresh/": [
@@ -4000,6 +4046,11 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/simulate/test-executions/{test_execution_id}/rerun-calls/": ["post"],
   "/simulate/test-executions/{test_execution_id}/status/": ["get"],
   "/simulate/test-executions/{test_execution_id}/transcripts/": ["get"],
+  "/simulate/test-executions/{test_execution_id}/verdict-overrides/": [
+    "delete",
+    "get",
+    "put",
+  ],
   "/simulate/v3/call-executions/{call_execution_id}/": ["get"],
   "/simulate/v3/call-executions/{call_execution_id}/sandbox-logs/": ["get"],
   "/simulate/v3/call-executions/{call_execution_id}/workers/": ["get"],
