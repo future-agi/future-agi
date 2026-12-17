@@ -3013,6 +3013,10 @@ _SDK_CALLS_MAX = 50
 _SDK_DEFINITION_BEFORE = re.compile(r"""\b(?:class|def|function)\s+\Z""")
 _CALL_BRACKETS = re.compile(r"""[()\[\]{}]""")
 _GOOGLE_SDK_KEYS = frozenset({"GEMINI_API_KEY", "GOOGLE_API_KEY"})
+# Every key one Google SDK or another reads: two of them are one vendor, not a choice.
+# _GOOGLE_SDK_KEYS stays for the Vertex subtraction, since the Vercel AI SDK's Google
+# provider does not switch to Vertex AI.
+_GOOGLE_VENDOR_KEYS = _GOOGLE_SDK_KEYS | {"GOOGLE_GENERATIVE_AI_API_KEY"}
 _PY_SDK_CTOR_KEYS: Mapping[str, str] = {
     "AsyncOpenAI": "OPENAI_API_KEY",
     "OpenAI": "OPENAI_API_KEY",
@@ -3480,7 +3484,7 @@ def _split_py_sdk_implied_keys(
     if (
         len(sdk_required) < 2
         or not (sdk_required <= MODEL_PROVIDER_API_KEYS)
-        or sdk_required <= _GOOGLE_SDK_KEYS
+        or sdk_required <= _GOOGLE_VENDOR_KEYS
     ):
         return set(sdk_required), set()
     try:
@@ -3583,7 +3587,7 @@ def _split_py_sdk_implied_keys(
 
     alternatives = (sdk_required - unconditional_keys) & conditional_keys
     hard = sdk_required - alternatives
-    if len(alternatives) < 2 or alternatives <= _GOOGLE_SDK_KEYS:
+    if len(alternatives) < 2 or alternatives <= _GOOGLE_VENDOR_KEYS:
         return set(sdk_required), set()
     return hard, alternatives
 
@@ -3602,7 +3606,7 @@ def _split_js_sdk_implied_keys(
     if (
         len(sdk_required) < 2
         or not (sdk_required <= MODEL_PROVIDER_API_KEYS)
-        or sdk_required <= _GOOGLE_SDK_KEYS
+        or sdk_required <= _GOOGLE_VENDOR_KEYS
     ):
         return set(sdk_required), set()
 
@@ -3775,7 +3779,7 @@ def _split_js_sdk_implied_keys(
 
     alternatives = (sdk_required - unconditional_keys) & conditional_keys
     hard = sdk_required - alternatives
-    if len(alternatives) < 2 or alternatives <= _GOOGLE_SDK_KEYS:
+    if len(alternatives) < 2 or alternatives <= _GOOGLE_VENDOR_KEYS:
         return set(sdk_required), set()
     return hard, alternatives
 
@@ -3848,7 +3852,7 @@ def detect_source_api_key_reads(
         if (
             len(group) >= 2
             and group <= MODEL_PROVIDER_API_KEYS
-            and not (group <= _GOOGLE_SDK_KEYS)
+            and not (group <= _GOOGLE_VENDOR_KEYS)
         ):
             nullable |= group
         else:
