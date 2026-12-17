@@ -409,7 +409,7 @@ class RemoteScoreRunView(APIView):
             def enqueue():
                 try:
                     score_remote_run.delay(str(job.id))
-                except Exception:
+                except Exception:  # noqa: BLE001 - queue boundary; the job is marked failed instead
                     RemoteEvalJob.objects.filter(id=job.id).update(
                         status="failed", error="Could not queue remote scoring."
                     )
