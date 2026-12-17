@@ -16,16 +16,24 @@ const mocks = vi.hoisted(() => ({
   config: { data: null, isLoading: false, isError: false },
   run: { data: null, isLoading: false, isError: false },
   units: { data: [] },
+  unitsError: null,
+  runIds: [],
   model: { tree: [], categories: [], order: [] },
 }));
 
 vi.mock("../runInsightsApi", () => ({
   useRunInsightsConfig: () => mocks.config,
-  useRunReport: () => mocks.run,
+  useRunReport: (_executionId, runId) => {
+    mocks.runIds.push(runId);
+    return mocks.run;
+  },
   useRunReportUnits: () => mocks.units,
   runReportUnitsQuery: (executionId, runId) => ({
     queryKey: ["units", executionId, runId],
-    queryFn: async () => mocks.units.data,
+    queryFn: async () => {
+      if (mocks.unitsError) throw mocks.unitsError;
+      return mocks.units.data;
+    },
   }),
   runReportUnitsUrl: (executionId, runId) => `/units/${executionId}/${runId}`,
 }));
@@ -141,6 +149,8 @@ beforeEach(() => {
   mocks.config = { data: CONFIG, isLoading: false, isError: false };
   mocks.run = { data: completedRun("run1"), isLoading: false, isError: false };
   mocks.units = { data: UNITS };
+  mocks.unitsError = null;
+  mocks.runIds = [];
   mocks.model = { tree: CATEGORIES, categories: [], order: [] };
 });
 
@@ -264,5 +274,37 @@ describe("RunReportView", () => {
     render(view());
 
     expect(screen.getByText("ask panel mounted for run1")).toBeInTheDocument();
+  });
+
+  it("opens on the run just started, not the last one the report names", () => {
+    render(view({ startedRunId: "run-new" }));
+
+    expect(mocks.runIds.at(-1)).toBe("run-new");
+  });
+
+  it("says so when a category's trials could not be loaded", async () => {
+    const user = userEvent.setup();
+    const onShowCalls = vi.fn();
+    mocks.unitsError = new Error("network down");
+    render(view({ onShowCalls }));
+
+    await user.click(screen.getByRole("button", { name: "open category a" }));
+
+    expect(
+      await screen.findByText("Those trials could not be loaded. Try again."),
+    ).toBeInTheDocument();
+    expect(onShowCalls).not.toHaveBeenCalled();
+  });
+
+  it("does not open a category's trials after the report was closed", async () => {
+    const user = userEvent.setup();
+    const onShowCalls = vi.fn();
+    const { unmount } = render(view({ onShowCalls }));
+
+    await user.click(screen.getByRole("button", { name: "open category a" }));
+    unmount();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(onShowCalls).not.toHaveBeenCalled();
   });
 });
