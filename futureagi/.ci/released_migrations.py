@@ -18,19 +18,25 @@ single file with no import beside the standard library, because the planning
 job copies it out of the base commit and runs it alone.
 
 Usage: released_migrations.py --event NAME [--target BRANCH] [--merge-group-base SHA]
-                              [--head-sha SHA] [--repo DIR]
+                              [--head-sha SHA] [--ref REF] [--repo DIR]
 
   strict mode  every name at the reference tag must be in HEAD.
-  delta mode   (pull request into any branch but main, and every merge group)
-               fail only for a name this change removes: at the tag AND at the
-               base AND not in HEAD. A name the base already lacks is a
-               warning. The base is the first parent of the test merge commit
-               (never the event's base sha, which can predate it) or, for a
-               merge group, the group's base sha.
+  delta mode   (a pull request or a merge group into a named branch other
+               than main) fail only for a name this change removes: at the tag
+               AND at the base AND not in HEAD. A name the base already lacks
+               is a warning. A pull request or group that names no branch, or
+               main, is strict. The base is the first parent of the test merge
+               commit (never the event's base sha, which can predate it) or,
+               for a merge group, the commit the caller computed: the merge
+               base of the group with the landed branch, never the group's own
+               base sha, which can be an earlier entry's unlanded head.
 
 The reference tag is the newest exact release tag vX.Y.Z (previews such as
 v1.33.1-pr2483.11b8626a0 are not releases). When HEAD is itself a release, the
 reference is the newest release strictly below it, never the release itself.
+A run on a tag ref vX.Y.Z-rc.N or vX.Y.Z-beta.N (--ref refs/tags/...) is held
+only to the releases strictly below vX.Y.Z: a prerelease of an older line,
+cut after a newer release, never had what that release added.
 
 Exit 0 passes, 1 fails with the names, 2 gives no verdict (tags, history or
 the base cannot be read): that is never a pass.
@@ -48,6 +54,9 @@ ROOT = "futureagi"
 # the two copies to the same answer on a fixture.
 SKIP_DIRS = {"node_modules", "site-packages", "__pycache__"}
 TAG = re.compile(r"v([0-9]+)\.([0-9]+)\.([0-9]+)")
+TAG_REF = re.compile(
+    r"refs/tags/v([0-9]+)\.([0-9]+)\.([0-9]+)(?:-(?:beta|rc)\.[0-9]+)?"
+)
 SHA = re.compile(r"[0-9a-f]{40}")
 GIT_TIMEOUT_SECONDS = 60
 
@@ -110,21 +119,35 @@ def migration_names(repo, rev):
 
 
 def release_tags(repo):
-    """Exact release tags as (version tuple, name, commit), oldest first."""
-    raw = run_git(repo, "for-each-ref", "--format=%(refname:strip=2)", "refs/tags")
+    """Exact release tags as (version tuple, name, commit), oldest first: one
+    git call, each tag read to the commit it names."""
+    raw = run_git(
+        repo,
+        "for-each-ref",
+        "--format=%(refname:strip=2)%00%(objecttype)%00%(objectname)"
+        "%00%(*objecttype)%00%(*objectname)",
+        "refs/tags",
+    )
     found = []
-    for tag in raw.decode("utf-8", "replace").split():
+    for line in raw.decode("utf-8", "replace").splitlines():
+        tag, kind, name, peeled_kind, peeled = (line.split("\0") + [""] * 5)[:5]
         match = TAG.fullmatch(tag)
-        if match:
-            found.append(
-                (tuple(int(n) for n in match.groups()), tag, commit_of(repo, tag))
-            )
+        if not match:
+            continue
+        if kind == "commit":
+            commit = name
+        elif kind == "tag" and peeled_kind == "commit":
+            commit = peeled
+        else:
+            continue
+        found.append((tuple(int(n) for n in match.groups()), tag, commit))
     return sorted(found)
 
 
-def reference_tag(repo, head):
-    """The tag to compare with. Not a tag at HEAD; if HEAD is a release,
-    strictly below it."""
+def reference_tag(repo, head, ref=""):
+    """The tag to compare with, as (name, commit). Not a tag at HEAD; if HEAD
+    is a release, or the run is for a release or prerelease tag, strictly below
+    it."""
     tags = release_tags(repo)
     if not tags:
         raise NoVerdict(
@@ -132,16 +155,19 @@ def reference_tag(repo, head):
         )
     at_head = [t for t in tags if t[2] == head]
     others = [t for t in tags if t[2] != head]
-    if at_head:
-        ceiling = max(t[0] for t in at_head)
-        others = [t for t in others if t[0] < ceiling]
+    ceilings = [max(t[0] for t in at_head)] if at_head else []
+    on_tag = TAG_REF.fullmatch(ref or "")
+    if on_tag:
+        ceilings.append(tuple(int(n) for n in on_tag.groups()))
+    if ceilings:
+        others = [t for t in others if t[0] < min(ceilings)]
     if not others:
         raise NoVerdict(
             "no earlier release tag to compare this release with"
-            if at_head
+            if ceilings
             else "no release tag (vX.Y.Z) in this checkout: fetch the tags and full history"
         )
-    return others[-1][1]
+    return others[-1][1], others[-1][2]
 
 
 def first_parent_base(repo, head, head_sha):
@@ -209,10 +235,14 @@ def explain(missing, tag, event, delta):
     return lines
 
 
-def check(repo, event, target, merge_group_base, head_sha):
+def check(repo, event, target, merge_group_base, head_sha, ref=""):
+    """(exit code, lines, headline): the headline is the one line that names a
+    failure, for the error annotation."""
     head = commit_of(repo, "HEAD")
-    tag = reference_tag(repo, head)
-    delta = event == "merge_group" or (event == "pull_request" and target != "main")
+    tag, tag_commit = reference_tag(repo, head, ref)
+    delta = (
+        event in ("pull_request", "merge_group") and bool(target) and target != "main"
+    )
     # In delta mode the base is read first, even when nothing is missing: a
     # checkout whose base cannot be read is not a pass, whatever it holds.
     base = None
@@ -221,7 +251,9 @@ def check(repo, event, target, merge_group_base, head_sha):
             base = group_base(repo, head, merge_group_base)
         else:
             base = first_parent_base(repo, head, head_sha)
-    at_tag = migration_names(repo, tag)
+    at_tag = migration_names(repo, tag_commit)
+    if not at_tag:
+        raise NoVerdict(f"{tag} holds no migration file: the tag tree cannot be read")
     now = migration_names(repo, head)
     gone = at_tag - now
     out = [
@@ -229,9 +261,10 @@ def check(repo, event, target, merge_group_base, head_sha):
     ]
     if not gone:
         out.append(f"All {len(at_tag)} migration names at {tag} are in this tree.")
-        return 0, out
+        return 0, out, ""
     if not delta:
-        return 1, out + explain(gone, tag, event, False)
+        lines = explain(gone, tag, event, False)
+        return 1, out + lines, lines[0]
     at_base = migration_names(repo, base)
     removed = gone & at_base
     already = gone - at_base
@@ -242,9 +275,10 @@ def check(repo, event, target, merge_group_base, head_sha):
         )
         out += [f"  {name}" for name in sorted(already)]
     if removed:
-        return 1, out + explain(removed, tag, event, True)
+        lines = explain(removed, tag, event, True)
+        return 1, out + lines, lines[0]
     out.append("This change removes no released migration.")
-    return 0, out
+    return 0, out, ""
 
 
 def say(text):
@@ -257,6 +291,7 @@ def main(argv):
     parser.add_argument("--target", default="")
     parser.add_argument("--merge-group-base", default="")
     parser.add_argument("--head-sha", default="")
+    parser.add_argument("--ref", default="")
     parser.add_argument("--repo", default=".")
     args, unknown = parser.parse_known_args(argv)
     if unknown:
@@ -267,17 +302,20 @@ def main(argv):
         say("error: --event is required; no verdict")
         return 2
     try:
-        code, lines = check(
-            args.repo, args.event, args.target, args.merge_group_base, args.head_sha
+        code, lines, headline = check(
+            args.repo,
+            args.event,
+            args.target,
+            args.merge_group_base,
+            args.head_sha,
+            args.ref,
         )
     except NoVerdict as exc:
         say(f"error: released migrations: no verdict: {exc}")
         return 2
     say("\n".join(lines))
     if code and os.environ.get("GITHUB_ACTIONS") == "true":
-        say(
-            f"::error title=Released migrations::{lines[1] if len(lines) > 1 else lines[0]}"
-        )
+        say(f"::error title=Released migrations::{headline or lines[0]}")
     return code
 
 

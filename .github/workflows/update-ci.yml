@@ -368,14 +368,10 @@ jobs:
         # The daily alarm: every migration file name at the newest release tag
         # must still be in this branch (futureagi/.ci/released_migrations.py).
         # Scheduled runs only; a pull request and a push get the check in
-        # Backend CI. Until the file reaches this branch it says so and passes.
+        # Backend CI. A branch without the file fails here: a missing guard is
+        # not a pass.
         if: github.event_name == 'schedule'
-        run: |
-          if [[ ! -f futureagi/.ci/released_migrations.py ]]; then
-            echo "::notice title=Released migrations::futureagi/.ci/released_migrations.py is not on this branch yet; nothing to check."
-            exit 0
-          fi
-          python3 -I futureagi/.ci/released_migrations.py --event schedule
+        run: python3 -I futureagi/.ci/released_migrations.py --event schedule
       - name: Daemon-free safety fixtures
         run: python -m unittest discover -s deploy/tests -p test_update_safety_gate.py -v
       - name: Compose layout, complete backup coverage, unattended env and ClickHouse risk
