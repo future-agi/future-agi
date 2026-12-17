@@ -391,7 +391,6 @@ def _dataset_knowledge_base_id(kb_id, dataset_id, organization_id):
     return str(kb.pk)
 
 
-
 class SyntheticDataUsageLimitExceeded(ValueError):
     """The organization has no synthetic-data usage left."""
 

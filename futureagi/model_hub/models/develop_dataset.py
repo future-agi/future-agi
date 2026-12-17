@@ -148,6 +148,7 @@ class Dataset(BaseModel):
         max_length=50,
         choices=StatusType.get_choices(),
         default=StatusType.COMPLETED.value,
+        db_default=StatusType.COMPLETED.value,
     )
     failure_reason = models.TextField(blank=True, null=True)
 
