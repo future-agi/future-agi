@@ -172,10 +172,16 @@ const ResourcesTab = ({ gatewayId, runtimeOff = false }) => {
           getId={(row) => `${row.server_id}:${row.uri}`}
           onOpen={openResource}
           renderTitle={(row) => row.name || row.uri}
+          // At most three meta lines: the URI, where it comes from, and
+          // what it holds.
           renderMeta={(row) => [
-            row.uri,
-            row.server_id ? `Server: ${row.server_id}` : null,
-            row.mimeType ? `Type: ${row.mimeType}` : null,
+            row.name ? row.uri : null,
+            [
+              row.server_id ? `Server: ${row.server_id}` : null,
+              row.mimeType ? `Type: ${row.mimeType}` : null,
+            ]
+              .filter(Boolean)
+              .join(" · ") || null,
             row.description,
           ]}
         />
