@@ -533,7 +533,10 @@ class TestIntegrationsReencryptLifecycle:
         )
 
         from tracer.models.external_eval_config import ExternalEvalConfig
-        from tracer.models.monitor import EncryptedDeliveryField
+        from tracer.models.monitor import (
+            EncryptedDeliverySecretField,
+            UserAlertMonitor,
+        )
 
         delivery_registered = {
             (model, col) for model, cols in reencrypt.DELIVERY_COLUMNS for col in cols
@@ -543,12 +546,16 @@ class TestIntegrationsReencryptLifecycle:
             if model._meta.abstract or model._meta.proxy:
                 continue
             for field in model._meta.local_fields:
-                if isinstance(field, EncryptedDeliveryField):
+                if isinstance(field, EncryptedDeliverySecretField):
                     if (model, field.name) not in delivery_registered:
                         missing_delivery.append(f"{model._meta.label}.{field.name}")
         assert missing_delivery == [], (
-            f"EncryptedDeliveryField columns missing from reencrypt.DELIVERY_COLUMNS: {missing_delivery}"
+            f"EncryptedDeliverySecretField columns missing from reencrypt.DELIVERY_COLUMNS: {missing_delivery}"
         )
+        assert {
+            (UserAlertMonitor, "pagerduty_routing_key"),
+            (UserAlertMonitor, "dynatrace_api_token"),
+        } <= delivery_registered
 
         from simulate.models.agent_definition import AgentDefinition
         from simulate.models.fields import EncryptedTokenField
@@ -1060,6 +1067,8 @@ def test_real_db_reencrypt_rotates_monitor_delivery_and_external_eval_credential
         project=proj,
         slack_webhook_url="https://hooks.slack.com/services/T0/B0/ROTATE1",
         webhook_url="https://example.com/webhooks/ROTATE2",
+        pagerduty_routing_key="pd-routing-key-rotate-3",
+        dynatrace_api_token="dt0c01.rotate-token-4",
     )
     ext_cfg = ExternalEvalConfig.objects.create(
         organization=org,
@@ -1083,6 +1092,12 @@ def test_real_db_reencrypt_rotates_monitor_delivery_and_external_eval_credential
     assert dry["remaining_by_column"]["tracer_useralertmonitor.slack_webhook_url"] >= 1
     assert dry["remaining_by_column"]["tracer_useralertmonitor.webhook_url"] >= 1
     assert (
+        dry["remaining_by_column"]["tracer_useralertmonitor.pagerduty_routing_key"] >= 1
+    )
+    assert (
+        dry["remaining_by_column"]["tracer_useralertmonitor.dynatrace_api_token"] >= 1
+    )
+    assert (
         dry["remaining_by_column"][
             "tracer_external_eval_config.credentials.langfuse_secret_key"
         ]
@@ -1090,7 +1105,7 @@ def test_real_db_reencrypt_rotates_monitor_delivery_and_external_eval_credential
     )
 
     res = reencrypt.run()
-    assert res["migrated"] >= 3
+    assert res["migrated"] >= 5
     assert res["remaining"] == 0
     assert res["undecryptable"] == 0
 
@@ -1099,6 +1114,8 @@ def test_real_db_reencrypt_rotates_monitor_delivery_and_external_eval_credential
     monitor.refresh_from_db()
     assert monitor.slack_webhook_url == "https://hooks.slack.com/services/T0/B0/ROTATE1"
     assert monitor.webhook_url == "https://example.com/webhooks/ROTATE2"
+    assert monitor.pagerduty_routing_key == "pd-routing-key-rotate-3"
+    assert monitor.dynatrace_api_token == "dt0c01.rotate-token-4"
 
     ext_cfg.refresh_from_db()
     decrypted = ext_cfg.get_decrypted_credentials()

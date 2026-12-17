@@ -26,13 +26,15 @@ Covers every store sharing this key set across installed apps:
   and so are read and rewritten at the SQL level:
   - ``simulate.AgentDefinition.api_key``
   - any other installed ``EncryptedTokenField`` column
-- ``enc:v1:``-prefixed ``EncryptedDeliveryField`` columns:
-  - ``tracer.UserAlertMonitor.slack_webhook_url`` and ``webhook_url``
+- ``enc:v1:``-prefixed ``EncryptedDeliverySecretField`` columns (including
+  the ``EncryptedDeliveryField`` URL subclass):
+  - ``tracer.UserAlertMonitor.slack_webhook_url``, ``webhook_url``,
+    ``pagerduty_routing_key``, and ``dynatrace_api_token``
 - ``enc:v1:``-prefixed secrets stored inside ``JSONField`` columns:
   - ``tracer.ExternalEvalConfig.credentials["langfuse_secret_key"]``
 - Any additional installed ``BinaryField``, ``TextField``, ``CharField``
-  columns prefixed with ``encrypted_``, or using ``EncryptedDeliveryField`` or
-  ``EncryptedTokenField``, that share this key set.
+  columns prefixed with ``encrypted_``, or using ``EncryptedDeliverySecretField``
+  or ``EncryptedTokenField``, that share this key set.
 
 A retired key may be removed from ``INTEGRATION_ENCRYPTION_KEYS`` /
 ``INTEGRATION_ENCRYPTION_PREVIOUS_KEYS`` ONLY once ``remaining`` is 0 and
@@ -74,7 +76,7 @@ from simulate.models.rl_session import RlSession
 from tracer.models.bulk_export import BulkExportJob
 from tracer.models.export_schedule import ExportSchedule
 from tracer.models.external_eval_config import ExternalEvalConfig
-from tracer.models.monitor import EncryptedDeliveryField, UserAlertMonitor
+from tracer.models.monitor import EncryptedDeliverySecretField, UserAlertMonitor
 from tracer.models.otlp_forwarding import ProjectOtlpForwarding
 
 log = logging.getLogger("integrations.reencrypt")
@@ -114,11 +116,19 @@ OPTIONAL_MODEL_COLUMNS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ),
 )
 
-# Auto-decrypting EncryptedDeliveryField columns (``enc:v1:`` raw Fernet tokens)
+# Auto-decrypting EncryptedDeliverySecretField columns (``enc:v1:`` raw Fernet tokens)
 # that must be read and updated at the SQL level so from_db_value never masks
 # whether a row is still encrypted under a retired key.
 DELIVERY_COLUMNS: tuple[tuple[type[models.Model], tuple[str, ...]], ...] = (
-    (UserAlertMonitor, ("slack_webhook_url", "webhook_url")),
+    (
+        UserAlertMonitor,
+        (
+            "slack_webhook_url",
+            "webhook_url",
+            "pagerduty_routing_key",
+            "dynatrace_api_token",
+        ),
+    ),
 )
 
 # Auto-decrypting EncryptedTokenField columns (``enc::`` CredentialManager
@@ -205,7 +215,9 @@ def discover_columns() -> tuple[tuple[type[models.Model], tuple[str, ...]], ...]
                 if isinstance(
                     field, (models.BinaryField, models.TextField, models.CharField)
                 )
-                and not isinstance(field, (EncryptedDeliveryField, EncryptedTokenField))
+                and not isinstance(
+                    field, (EncryptedDeliverySecretField, EncryptedTokenField)
+                )
                 and field.name.startswith("encrypted_")
                 and field.name not in seen.get(installed_model, ())
             ]
@@ -251,8 +263,8 @@ def _discover_field_columns(
 def discover_delivery_columns() -> tuple[
     tuple[type[models.Model], tuple[str, ...]], ...
 ]:
-    """Return ``DELIVERY_COLUMNS`` plus any other installed EncryptedDeliveryField columns."""
-    return _discover_field_columns(DELIVERY_COLUMNS, EncryptedDeliveryField)
+    """Return ``DELIVERY_COLUMNS`` plus any other installed EncryptedDeliverySecretField columns."""
+    return _discover_field_columns(DELIVERY_COLUMNS, EncryptedDeliverySecretField)
 
 
 def discover_token_columns() -> tuple[tuple[type[models.Model], tuple[str, ...]], ...]:
@@ -339,7 +351,7 @@ def _count_delivery_columns(
 ) -> None:
     """Count raw ``prefix`` ciphertexts in auto-decrypting columns via SQL.
 
-    ``targets`` defaults to the EncryptedDeliveryField columns; pass the
+    ``targets`` defaults to the EncryptedDeliverySecretField columns; pass the
     EncryptedTokenField columns with ``prefix=ENC_PREFIX`` for those.
     """
     if targets is None:

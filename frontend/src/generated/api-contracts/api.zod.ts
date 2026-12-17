@@ -162854,6 +162854,10 @@ export const tracerUserAlertsListResponseResultsItemSlackWebhookUrlMax = 200;
 
 export const tracerUserAlertsListResponseResultsItemWebhookUrlMax = 200;
 
+export const tracerUserAlertsListResponseResultsItemPagerdutyRoutingKeyMax = 255;
+
+export const tracerUserAlertsListResponseResultsItemDynatraceApiTokenMax = 255;
+
 export const tracerUserAlertsListResponseResultsItemMetricMax = 2556;
 
 export const tracerUserAlertsListResponseResultsItemThresholdMetricValueMax = 255;
@@ -162873,11 +162877,7 @@ export const tracerUserAlertsListResponseResultsItemAnomalyHistoryPeriodsMax = 2
 
 export const tracerUserAlertsListResponseResultsItemLastEvaluationStateMax = 32;
 
-export const tracerUserAlertsListResponseResultsItemPagerdutyRoutingKeyMax = 255;
-
 export const tracerUserAlertsListResponseResultsItemDynatraceEnvironmentUrlMax = 200;
-
-export const tracerUserAlertsListResponseResultsItemDynatraceApiTokenMax = 255;
 
 export const TracerUserAlertsListResponse = zod.object({
   count: zod.number(),
@@ -162898,6 +162898,18 @@ export const TracerUserAlertsListResponse = zod.object({
         .url()
         .max(tracerUserAlertsListResponseResultsItemWebhookUrlMax)
         .optional(),
+      pagerduty_routing_key: zod
+        .string()
+        .max(tracerUserAlertsListResponseResultsItemPagerdutyRoutingKeyMax)
+        .optional(),
+      dynatrace_api_token: zod
+        .string()
+        .max(tracerUserAlertsListResponseResultsItemDynatraceApiTokenMax)
+        .optional(),
+      slack_configured: zod.boolean().optional(),
+      webhook_configured: zod.boolean().optional(),
+      pagerduty_configured: zod.boolean().optional(),
+      dynatrace_configured: zod.boolean().optional(),
       created_at: zod.iso.datetime({ offset: true }).optional(),
       updated_at: zod.iso.datetime({ offset: true }).optional(),
       deleted: zod.boolean().optional(),
@@ -162997,17 +163009,9 @@ export const TracerUserAlertsListResponse = zod.object({
         .describe("The last time the monitor was checked for alerts."),
       last_derived_run_id: zod.guid().optional(),
       slack_notes: zod.string().optional(),
-      pagerduty_routing_key: zod
-        .string()
-        .max(tracerUserAlertsListResponseResultsItemPagerdutyRoutingKeyMax)
-        .optional(),
       dynatrace_environment_url: zod
         .url()
         .max(tracerUserAlertsListResponseResultsItemDynatraceEnvironmentUrlMax)
-        .optional(),
-      dynatrace_api_token: zod
-        .string()
-        .max(tracerUserAlertsListResponseResultsItemDynatraceApiTokenMax)
         .optional(),
       is_mute: zod.boolean().optional(),
       filters: zod.looseObject({}).optional(),
@@ -163022,6 +163026,10 @@ export const TracerUserAlertsListResponse = zod.object({
 export const tracerUserAlertsCreateBodySlackWebhookUrlMax = 200;
 
 export const tracerUserAlertsCreateBodyWebhookUrlMax = 200;
+
+export const tracerUserAlertsCreateBodyPagerdutyRoutingKeyMax = 255;
+
+export const tracerUserAlertsCreateBodyDynatraceApiTokenMax = 255;
 
 export const tracerUserAlertsCreateBodyMetricMax = 2556;
 
@@ -163042,11 +163050,7 @@ export const tracerUserAlertsCreateBodyAnomalyHistoryPeriodsMax = 2147483647;
 
 export const tracerUserAlertsCreateBodyLastEvaluationStateMax = 32;
 
-export const tracerUserAlertsCreateBodyPagerdutyRoutingKeyMax = 255;
-
 export const tracerUserAlertsCreateBodyDynatraceEnvironmentUrlMax = 200;
-
-export const tracerUserAlertsCreateBodyDynatraceApiTokenMax = 255;
 
 export const TracerUserAlertsCreateBody = zod.object({
   project: zod.guid(),
@@ -163059,6 +163063,14 @@ export const TracerUserAlertsCreateBody = zod.object({
   webhook_url: zod
     .url()
     .max(tracerUserAlertsCreateBodyWebhookUrlMax)
+    .optional(),
+  pagerduty_routing_key: zod
+    .string()
+    .max(tracerUserAlertsCreateBodyPagerdutyRoutingKeyMax)
+    .optional(),
+  dynatrace_api_token: zod
+    .string()
+    .max(tracerUserAlertsCreateBodyDynatraceApiTokenMax)
     .optional(),
   metric_type: zod.enum([
     "count_of_errors",
@@ -163150,17 +163162,9 @@ export const TracerUserAlertsCreateBody = zod.object({
     .optional()
     .describe("Anomaly detection: when the last check ran."),
   slack_notes: zod.string().optional(),
-  pagerduty_routing_key: zod
-    .string()
-    .max(tracerUserAlertsCreateBodyPagerdutyRoutingKeyMax)
-    .optional(),
   dynatrace_environment_url: zod
     .url()
     .max(tracerUserAlertsCreateBodyDynatraceEnvironmentUrlMax)
-    .optional(),
-  dynatrace_api_token: zod
-    .string()
-    .max(tracerUserAlertsCreateBodyDynatraceApiTokenMax)
     .optional(),
   is_mute: zod.boolean().optional(),
   filters: zod.looseObject({}).optional(),
@@ -163340,6 +163344,10 @@ export const tracerUserAlertsPreviewGraphBodySlackWebhookUrlMax = 200;
 
 export const tracerUserAlertsPreviewGraphBodyWebhookUrlMax = 200;
 
+export const tracerUserAlertsPreviewGraphBodyPagerdutyRoutingKeyMax = 255;
+
+export const tracerUserAlertsPreviewGraphBodyDynatraceApiTokenMax = 255;
+
 export const tracerUserAlertsPreviewGraphBodyMetricMax = 2556;
 
 export const tracerUserAlertsPreviewGraphBodyThresholdMetricValueMax = 255;
@@ -163359,11 +163367,7 @@ export const tracerUserAlertsPreviewGraphBodyAnomalyHistoryPeriodsMax = 21474836
 
 export const tracerUserAlertsPreviewGraphBodyLastEvaluationStateMax = 32;
 
-export const tracerUserAlertsPreviewGraphBodyPagerdutyRoutingKeyMax = 255;
-
 export const tracerUserAlertsPreviewGraphBodyDynatraceEnvironmentUrlMax = 200;
-
-export const tracerUserAlertsPreviewGraphBodyDynatraceApiTokenMax = 255;
 
 export const TracerUserAlertsPreviewGraphBody = zod.object({
   project: zod.guid(),
@@ -163376,6 +163380,14 @@ export const TracerUserAlertsPreviewGraphBody = zod.object({
   webhook_url: zod
     .url()
     .max(tracerUserAlertsPreviewGraphBodyWebhookUrlMax)
+    .optional(),
+  pagerduty_routing_key: zod
+    .string()
+    .max(tracerUserAlertsPreviewGraphBodyPagerdutyRoutingKeyMax)
+    .optional(),
+  dynatrace_api_token: zod
+    .string()
+    .max(tracerUserAlertsPreviewGraphBodyDynatraceApiTokenMax)
     .optional(),
   metric_type: zod.enum([
     "count_of_errors",
@@ -163467,17 +163479,9 @@ export const TracerUserAlertsPreviewGraphBody = zod.object({
     .optional()
     .describe("Anomaly detection: when the last check ran."),
   slack_notes: zod.string().optional(),
-  pagerduty_routing_key: zod
-    .string()
-    .max(tracerUserAlertsPreviewGraphBodyPagerdutyRoutingKeyMax)
-    .optional(),
   dynatrace_environment_url: zod
     .url()
     .max(tracerUserAlertsPreviewGraphBodyDynatraceEnvironmentUrlMax)
-    .optional(),
-  dynatrace_api_token: zod
-    .string()
-    .max(tracerUserAlertsPreviewGraphBodyDynatraceApiTokenMax)
     .optional(),
   is_mute: zod.boolean().optional(),
   filters: zod.looseObject({}).optional(),
@@ -163526,6 +163530,10 @@ export const tracerUserAlertsReadResponseSlackWebhookUrlMax = 200;
 
 export const tracerUserAlertsReadResponseWebhookUrlMax = 200;
 
+export const tracerUserAlertsReadResponsePagerdutyRoutingKeyMax = 255;
+
+export const tracerUserAlertsReadResponseDynatraceApiTokenMax = 255;
+
 export const tracerUserAlertsReadResponseMetricMax = 2556;
 
 export const tracerUserAlertsReadResponseThresholdMetricValueMax = 255;
@@ -163545,11 +163553,7 @@ export const tracerUserAlertsReadResponseAnomalyHistoryPeriodsMax = 2147483647;
 
 export const tracerUserAlertsReadResponseLastEvaluationStateMax = 32;
 
-export const tracerUserAlertsReadResponsePagerdutyRoutingKeyMax = 255;
-
 export const tracerUserAlertsReadResponseDynatraceEnvironmentUrlMax = 200;
-
-export const tracerUserAlertsReadResponseDynatraceApiTokenMax = 255;
 
 export const TracerUserAlertsReadResponse = zod.object({
   id: zod.guid().optional(),
@@ -163565,6 +163569,18 @@ export const TracerUserAlertsReadResponse = zod.object({
     .url()
     .max(tracerUserAlertsReadResponseWebhookUrlMax)
     .optional(),
+  pagerduty_routing_key: zod
+    .string()
+    .max(tracerUserAlertsReadResponsePagerdutyRoutingKeyMax)
+    .optional(),
+  dynatrace_api_token: zod
+    .string()
+    .max(tracerUserAlertsReadResponseDynatraceApiTokenMax)
+    .optional(),
+  slack_configured: zod.boolean().optional(),
+  webhook_configured: zod.boolean().optional(),
+  pagerduty_configured: zod.boolean().optional(),
+  dynatrace_configured: zod.boolean().optional(),
   created_at: zod.iso.datetime({ offset: true }).optional(),
   updated_at: zod.iso.datetime({ offset: true }).optional(),
   deleted: zod.boolean().optional(),
@@ -163664,17 +163680,9 @@ export const TracerUserAlertsReadResponse = zod.object({
     .describe("The last time the monitor was checked for alerts."),
   last_derived_run_id: zod.guid().optional(),
   slack_notes: zod.string().optional(),
-  pagerduty_routing_key: zod
-    .string()
-    .max(tracerUserAlertsReadResponsePagerdutyRoutingKeyMax)
-    .optional(),
   dynatrace_environment_url: zod
     .url()
     .max(tracerUserAlertsReadResponseDynatraceEnvironmentUrlMax)
-    .optional(),
-  dynatrace_api_token: zod
-    .string()
-    .max(tracerUserAlertsReadResponseDynatraceApiTokenMax)
     .optional(),
   is_mute: zod.boolean().optional(),
   filters: zod.looseObject({}).optional(),
@@ -163691,6 +163699,10 @@ export const TracerUserAlertsUpdateParams = zod.object({
 export const tracerUserAlertsUpdateBodySlackWebhookUrlMax = 200;
 
 export const tracerUserAlertsUpdateBodyWebhookUrlMax = 200;
+
+export const tracerUserAlertsUpdateBodyPagerdutyRoutingKeyMax = 255;
+
+export const tracerUserAlertsUpdateBodyDynatraceApiTokenMax = 255;
 
 export const tracerUserAlertsUpdateBodyMetricMax = 2556;
 
@@ -163711,11 +163723,7 @@ export const tracerUserAlertsUpdateBodyAnomalyHistoryPeriodsMax = 2147483647;
 
 export const tracerUserAlertsUpdateBodyLastEvaluationStateMax = 32;
 
-export const tracerUserAlertsUpdateBodyPagerdutyRoutingKeyMax = 255;
-
 export const tracerUserAlertsUpdateBodyDynatraceEnvironmentUrlMax = 200;
-
-export const tracerUserAlertsUpdateBodyDynatraceApiTokenMax = 255;
 
 export const TracerUserAlertsUpdateBody = zod.object({
   project: zod.guid(),
@@ -163728,6 +163736,14 @@ export const TracerUserAlertsUpdateBody = zod.object({
   webhook_url: zod
     .url()
     .max(tracerUserAlertsUpdateBodyWebhookUrlMax)
+    .optional(),
+  pagerduty_routing_key: zod
+    .string()
+    .max(tracerUserAlertsUpdateBodyPagerdutyRoutingKeyMax)
+    .optional(),
+  dynatrace_api_token: zod
+    .string()
+    .max(tracerUserAlertsUpdateBodyDynatraceApiTokenMax)
     .optional(),
   metric_type: zod.enum([
     "count_of_errors",
@@ -163819,17 +163835,9 @@ export const TracerUserAlertsUpdateBody = zod.object({
     .optional()
     .describe("Anomaly detection: when the last check ran."),
   slack_notes: zod.string().optional(),
-  pagerduty_routing_key: zod
-    .string()
-    .max(tracerUserAlertsUpdateBodyPagerdutyRoutingKeyMax)
-    .optional(),
   dynatrace_environment_url: zod
     .url()
     .max(tracerUserAlertsUpdateBodyDynatraceEnvironmentUrlMax)
-    .optional(),
-  dynatrace_api_token: zod
-    .string()
-    .max(tracerUserAlertsUpdateBodyDynatraceApiTokenMax)
     .optional(),
   is_mute: zod.boolean().optional(),
   filters: zod.looseObject({}).optional(),
@@ -163841,6 +163849,10 @@ export const TracerUserAlertsUpdateBody = zod.object({
 export const tracerUserAlertsUpdateResponseSlackWebhookUrlMax = 200;
 
 export const tracerUserAlertsUpdateResponseWebhookUrlMax = 200;
+
+export const tracerUserAlertsUpdateResponsePagerdutyRoutingKeyMax = 255;
+
+export const tracerUserAlertsUpdateResponseDynatraceApiTokenMax = 255;
 
 export const tracerUserAlertsUpdateResponseMetricMax = 2556;
 
@@ -163861,11 +163873,7 @@ export const tracerUserAlertsUpdateResponseAnomalyHistoryPeriodsMax = 2147483647
 
 export const tracerUserAlertsUpdateResponseLastEvaluationStateMax = 32;
 
-export const tracerUserAlertsUpdateResponsePagerdutyRoutingKeyMax = 255;
-
 export const tracerUserAlertsUpdateResponseDynatraceEnvironmentUrlMax = 200;
-
-export const tracerUserAlertsUpdateResponseDynatraceApiTokenMax = 255;
 
 export const TracerUserAlertsUpdateResponse = zod.object({
   id: zod.guid().optional(),
@@ -163881,6 +163889,18 @@ export const TracerUserAlertsUpdateResponse = zod.object({
     .url()
     .max(tracerUserAlertsUpdateResponseWebhookUrlMax)
     .optional(),
+  pagerduty_routing_key: zod
+    .string()
+    .max(tracerUserAlertsUpdateResponsePagerdutyRoutingKeyMax)
+    .optional(),
+  dynatrace_api_token: zod
+    .string()
+    .max(tracerUserAlertsUpdateResponseDynatraceApiTokenMax)
+    .optional(),
+  slack_configured: zod.boolean().optional(),
+  webhook_configured: zod.boolean().optional(),
+  pagerduty_configured: zod.boolean().optional(),
+  dynatrace_configured: zod.boolean().optional(),
   created_at: zod.iso.datetime({ offset: true }).optional(),
   updated_at: zod.iso.datetime({ offset: true }).optional(),
   deleted: zod.boolean().optional(),
@@ -163980,17 +164000,9 @@ export const TracerUserAlertsUpdateResponse = zod.object({
     .describe("The last time the monitor was checked for alerts."),
   last_derived_run_id: zod.guid().optional(),
   slack_notes: zod.string().optional(),
-  pagerduty_routing_key: zod
-    .string()
-    .max(tracerUserAlertsUpdateResponsePagerdutyRoutingKeyMax)
-    .optional(),
   dynatrace_environment_url: zod
     .url()
     .max(tracerUserAlertsUpdateResponseDynatraceEnvironmentUrlMax)
-    .optional(),
-  dynatrace_api_token: zod
-    .string()
-    .max(tracerUserAlertsUpdateResponseDynatraceApiTokenMax)
     .optional(),
   is_mute: zod.boolean().optional(),
   filters: zod.looseObject({}).optional(),
@@ -164007,6 +164019,10 @@ export const TracerUserAlertsPartialUpdateParams = zod.object({
 export const tracerUserAlertsPartialUpdateBodySlackWebhookUrlMax = 200;
 
 export const tracerUserAlertsPartialUpdateBodyWebhookUrlMax = 200;
+
+export const tracerUserAlertsPartialUpdateBodyPagerdutyRoutingKeyMax = 255;
+
+export const tracerUserAlertsPartialUpdateBodyDynatraceApiTokenMax = 255;
 
 export const tracerUserAlertsPartialUpdateBodyMetricMax = 2556;
 
@@ -164027,11 +164043,7 @@ export const tracerUserAlertsPartialUpdateBodyAnomalyHistoryPeriodsMax = 2147483
 
 export const tracerUserAlertsPartialUpdateBodyLastEvaluationStateMax = 32;
 
-export const tracerUserAlertsPartialUpdateBodyPagerdutyRoutingKeyMax = 255;
-
 export const tracerUserAlertsPartialUpdateBodyDynatraceEnvironmentUrlMax = 200;
-
-export const tracerUserAlertsPartialUpdateBodyDynatraceApiTokenMax = 255;
 
 export const TracerUserAlertsPartialUpdateBody = zod.object({
   project: zod.guid(),
@@ -164044,6 +164056,14 @@ export const TracerUserAlertsPartialUpdateBody = zod.object({
   webhook_url: zod
     .url()
     .max(tracerUserAlertsPartialUpdateBodyWebhookUrlMax)
+    .optional(),
+  pagerduty_routing_key: zod
+    .string()
+    .max(tracerUserAlertsPartialUpdateBodyPagerdutyRoutingKeyMax)
+    .optional(),
+  dynatrace_api_token: zod
+    .string()
+    .max(tracerUserAlertsPartialUpdateBodyDynatraceApiTokenMax)
     .optional(),
   metric_type: zod.enum([
     "count_of_errors",
@@ -164135,17 +164155,9 @@ export const TracerUserAlertsPartialUpdateBody = zod.object({
     .optional()
     .describe("Anomaly detection: when the last check ran."),
   slack_notes: zod.string().optional(),
-  pagerduty_routing_key: zod
-    .string()
-    .max(tracerUserAlertsPartialUpdateBodyPagerdutyRoutingKeyMax)
-    .optional(),
   dynatrace_environment_url: zod
     .url()
     .max(tracerUserAlertsPartialUpdateBodyDynatraceEnvironmentUrlMax)
-    .optional(),
-  dynatrace_api_token: zod
-    .string()
-    .max(tracerUserAlertsPartialUpdateBodyDynatraceApiTokenMax)
     .optional(),
   is_mute: zod.boolean().optional(),
   filters: zod.looseObject({}).optional(),
@@ -164157,6 +164169,10 @@ export const TracerUserAlertsPartialUpdateBody = zod.object({
 export const tracerUserAlertsPartialUpdateResponseSlackWebhookUrlMax = 200;
 
 export const tracerUserAlertsPartialUpdateResponseWebhookUrlMax = 200;
+
+export const tracerUserAlertsPartialUpdateResponsePagerdutyRoutingKeyMax = 255;
+
+export const tracerUserAlertsPartialUpdateResponseDynatraceApiTokenMax = 255;
 
 export const tracerUserAlertsPartialUpdateResponseMetricMax = 2556;
 
@@ -164177,11 +164193,7 @@ export const tracerUserAlertsPartialUpdateResponseAnomalyHistoryPeriodsMax = 214
 
 export const tracerUserAlertsPartialUpdateResponseLastEvaluationStateMax = 32;
 
-export const tracerUserAlertsPartialUpdateResponsePagerdutyRoutingKeyMax = 255;
-
 export const tracerUserAlertsPartialUpdateResponseDynatraceEnvironmentUrlMax = 200;
-
-export const tracerUserAlertsPartialUpdateResponseDynatraceApiTokenMax = 255;
 
 export const TracerUserAlertsPartialUpdateResponse = zod.object({
   id: zod.guid().optional(),
@@ -164197,6 +164209,18 @@ export const TracerUserAlertsPartialUpdateResponse = zod.object({
     .url()
     .max(tracerUserAlertsPartialUpdateResponseWebhookUrlMax)
     .optional(),
+  pagerduty_routing_key: zod
+    .string()
+    .max(tracerUserAlertsPartialUpdateResponsePagerdutyRoutingKeyMax)
+    .optional(),
+  dynatrace_api_token: zod
+    .string()
+    .max(tracerUserAlertsPartialUpdateResponseDynatraceApiTokenMax)
+    .optional(),
+  slack_configured: zod.boolean().optional(),
+  webhook_configured: zod.boolean().optional(),
+  pagerduty_configured: zod.boolean().optional(),
+  dynatrace_configured: zod.boolean().optional(),
   created_at: zod.iso.datetime({ offset: true }).optional(),
   updated_at: zod.iso.datetime({ offset: true }).optional(),
   deleted: zod.boolean().optional(),
@@ -164296,17 +164320,9 @@ export const TracerUserAlertsPartialUpdateResponse = zod.object({
     .describe("The last time the monitor was checked for alerts."),
   last_derived_run_id: zod.guid().optional(),
   slack_notes: zod.string().optional(),
-  pagerduty_routing_key: zod
-    .string()
-    .max(tracerUserAlertsPartialUpdateResponsePagerdutyRoutingKeyMax)
-    .optional(),
   dynatrace_environment_url: zod
     .url()
     .max(tracerUserAlertsPartialUpdateResponseDynatraceEnvironmentUrlMax)
-    .optional(),
-  dynatrace_api_token: zod
-    .string()
-    .max(tracerUserAlertsPartialUpdateResponseDynatraceApiTokenMax)
     .optional(),
   is_mute: zod.boolean().optional(),
   filters: zod.looseObject({}).optional(),
@@ -164328,6 +164344,10 @@ export const tracerUserAlertsMonitorDetailsResponseSlackWebhookUrlMax = 200;
 
 export const tracerUserAlertsMonitorDetailsResponseWebhookUrlMax = 200;
 
+export const tracerUserAlertsMonitorDetailsResponsePagerdutyRoutingKeyMax = 255;
+
+export const tracerUserAlertsMonitorDetailsResponseDynatraceApiTokenMax = 255;
+
 export const tracerUserAlertsMonitorDetailsResponseMetricMax = 2556;
 
 export const tracerUserAlertsMonitorDetailsResponseThresholdMetricValueMax = 255;
@@ -164347,11 +164367,7 @@ export const tracerUserAlertsMonitorDetailsResponseAnomalyHistoryPeriodsMax = 21
 
 export const tracerUserAlertsMonitorDetailsResponseLastEvaluationStateMax = 32;
 
-export const tracerUserAlertsMonitorDetailsResponsePagerdutyRoutingKeyMax = 255;
-
 export const tracerUserAlertsMonitorDetailsResponseDynatraceEnvironmentUrlMax = 200;
-
-export const tracerUserAlertsMonitorDetailsResponseDynatraceApiTokenMax = 255;
 
 export const TracerUserAlertsMonitorDetailsResponse = zod.object({
   id: zod.guid().optional(),
@@ -164367,6 +164383,18 @@ export const TracerUserAlertsMonitorDetailsResponse = zod.object({
     .url()
     .max(tracerUserAlertsMonitorDetailsResponseWebhookUrlMax)
     .optional(),
+  pagerduty_routing_key: zod
+    .string()
+    .max(tracerUserAlertsMonitorDetailsResponsePagerdutyRoutingKeyMax)
+    .optional(),
+  dynatrace_api_token: zod
+    .string()
+    .max(tracerUserAlertsMonitorDetailsResponseDynatraceApiTokenMax)
+    .optional(),
+  slack_configured: zod.boolean().optional(),
+  webhook_configured: zod.boolean().optional(),
+  pagerduty_configured: zod.boolean().optional(),
+  dynatrace_configured: zod.boolean().optional(),
   created_at: zod.iso.datetime({ offset: true }).optional(),
   updated_at: zod.iso.datetime({ offset: true }).optional(),
   deleted: zod.boolean().optional(),
@@ -164466,17 +164494,9 @@ export const TracerUserAlertsMonitorDetailsResponse = zod.object({
     .describe("The last time the monitor was checked for alerts."),
   last_derived_run_id: zod.guid().optional(),
   slack_notes: zod.string().optional(),
-  pagerduty_routing_key: zod
-    .string()
-    .max(tracerUserAlertsMonitorDetailsResponsePagerdutyRoutingKeyMax)
-    .optional(),
   dynatrace_environment_url: zod
     .url()
     .max(tracerUserAlertsMonitorDetailsResponseDynatraceEnvironmentUrlMax)
-    .optional(),
-  dynatrace_api_token: zod
-    .string()
-    .max(tracerUserAlertsMonitorDetailsResponseDynatraceApiTokenMax)
     .optional(),
   is_mute: zod.boolean().optional(),
   filters: zod.looseObject({}).optional(),
