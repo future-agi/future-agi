@@ -25,7 +25,9 @@ function RunReportCard({ config, selected, onOpen }) {
   const bar = railSegments(config, theme.palette.mode);
   const trialCount = latest?.sample_size ?? latest?.population_size;
   const line = [
-    Number.isFinite(trialCount) ? `${trialCount} trials` : null,
+    Number.isFinite(trialCount)
+      ? `${trialCount} ${trialCount === 1 ? "trial" : "trials"}`
+      : null,
     isRunActive(latest?.status)
       ? "Reading…"
       : formatWhen(latest?.created_at || config.created_at),

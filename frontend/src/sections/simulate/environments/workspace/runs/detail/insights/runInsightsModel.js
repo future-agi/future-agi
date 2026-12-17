@@ -1,6 +1,6 @@
 import {
-  buildColorOrder,
   buildSegments,
+  reportColorOrder,
   resultTops,
   runTops,
 } from "src/sections/projects/Insights/insightsDistribution";
@@ -121,8 +121,11 @@ export const reportSegments = (model) =>
 export function railSegments(config, mode) {
   const run = config?.latest_run;
   if (run?.status !== "completed") return [];
-  const order = buildColorOrder({ taxonomy: config.taxonomy, runs: [run] });
-  return buildSegments(runTops(run), { order, mode });
+  // The report's own colour order, so a card's bar matches its open report.
+  return buildSegments(runTops(run), {
+    order: reportColorOrder(config),
+    mode,
+  });
 }
 
 /**

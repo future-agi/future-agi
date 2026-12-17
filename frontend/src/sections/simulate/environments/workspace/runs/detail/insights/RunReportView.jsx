@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import { useCallback, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Alert, Box, Button, Skeleton, Stack, Typography } from "@mui/material";
 
@@ -172,13 +172,30 @@ export default function RunReportView({
     (unitId) => onOpenCall(String(unitId)),
     [onOpenCall],
   );
-  // A category's trials, in the run's calls table.
+  const open = useRef(true);
+  useEffect(() => {
+    open.current = true;
+    return () => {
+      open.current = false;
+    };
+  }, []);
+  const [openFailed, setOpenFailed] = useState(false);
+  // A category's trials, in the run's calls table. Said so when they can't be read, and left
+  // alone once the report is closed.
   const openCategory = useCallback(
     async (categoryId) => {
       if (!run?.id) return;
-      const all = await queryClient
-        .ensureQueryData(runReportUnitsQuery(executionId, run.id))
-        .catch(() => null);
+      setOpenFailed(false);
+      let all;
+      try {
+        all = await queryClient.ensureQueryData(
+          runReportUnitsQuery(executionId, run.id),
+        );
+      } catch {
+        if (open.current) setOpenFailed(true);
+        return;
+      }
+      if (!open.current) return;
       const ids = callIdsOf(all || [], [categoryId]);
       if (ids.length) onShowCalls(ids);
     },
@@ -308,6 +325,12 @@ export default function RunReportView({
             Run again
           </Button>
         </Stack>
+
+        {openFailed && (
+          <Alert severity="error" sx={{ mt: 2 }}>
+            Those trials could not be loaded. Try again.
+          </Alert>
+        )}
 
         {!categoryCount ? (
           <Typography sx={{ typography: "s1", color: "text.secondary", mt: 3 }}>

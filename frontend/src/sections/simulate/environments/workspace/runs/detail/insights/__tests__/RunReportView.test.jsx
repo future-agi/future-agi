@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   run: { data: null, isLoading: false, isError: false },
   units: { data: [] },
   unitsError: null,
+  unitsGate: null,
   runIds: [],
   model: { tree: [], categories: [], order: [] },
 }));
@@ -31,6 +32,7 @@ vi.mock("../runInsightsApi", () => ({
   runReportUnitsQuery: (executionId, runId) => ({
     queryKey: ["units", executionId, runId],
     queryFn: async () => {
+      if (mocks.unitsGate) await mocks.unitsGate;
       if (mocks.unitsError) throw mocks.unitsError;
       return mocks.units.data;
     },
@@ -150,6 +152,7 @@ beforeEach(() => {
   mocks.run = { data: completedRun("run1"), isLoading: false, isError: false };
   mocks.units = { data: UNITS };
   mocks.unitsError = null;
+  mocks.unitsGate = null;
   mocks.runIds = [];
   mocks.model = { tree: CATEGORIES, categories: [], order: [] };
 });
@@ -299,10 +302,15 @@ describe("RunReportView", () => {
   it("does not open a category's trials after the report was closed", async () => {
     const user = userEvent.setup();
     const onShowCalls = vi.fn();
+    let release;
+    mocks.unitsGate = new Promise((resolve) => {
+      release = resolve;
+    });
     const { unmount } = render(view({ onShowCalls }));
 
     await user.click(screen.getByRole("button", { name: "open category a" }));
     unmount();
+    release();
     await new Promise((resolve) => setTimeout(resolve, 20));
 
     expect(onShowCalls).not.toHaveBeenCalled();
