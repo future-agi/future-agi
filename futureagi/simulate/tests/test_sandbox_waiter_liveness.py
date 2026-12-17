@@ -389,6 +389,14 @@ def test_the_sql_form_of_the_staleness_rule_agrees_with_the_python_form(settings
         "no heartbeat, queued a second earlier": {
             "enqueued_at": cutoff - timedelta(seconds=1)
         },
+        "old heartbeat but a retry time still ahead": {
+            "wait_heartbeat_at": cutoff - timedelta(minutes=30),
+            "retry_after_at": now + timedelta(minutes=5),
+        },
+        "old heartbeat and a retry time already past": {
+            "wait_heartbeat_at": cutoff - timedelta(minutes=30),
+            "retry_after_at": now - timedelta(minutes=1),
+        },
     }
     rows = {}
     for label, fields in cases.items():
@@ -414,4 +422,40 @@ def test_the_sql_form_of_the_staleness_rule_agrees_with_the_python_form(settings
     assert live_in_sql == {
         rows["heartbeat at the cutoff"].id,
         rows["no heartbeat, queued at the cutoff"].id,
+        rows["old heartbeat but a retry time still ahead"].id,
     }
+
+
+@pytest.mark.django_db
+def test_a_rate_limited_waiter_backing_off_for_a_long_time_is_not_stale(settings):
+    _settings(settings)
+    held, (waiter, newer) = _queue(_org(), 2)
+    # The provider asked it to come back in 15 minutes: its poll gap is that long.
+    SandboxSlot.no_workspace_objects.filter(id=_row(waiter).id).update(
+        wait_heartbeat_at=timezone.now() - timedelta(minutes=10),
+        retry_after_at=timezone.now() + timedelta(minutes=5),
+    )
+    messages: list[str] = []
+    with (
+        patch(SLACK, side_effect=lambda msg, **_kw: messages.append(msg) or True),
+        patch(DESIGN),
+    ):
+        stats = sandbox_admission.reconcile_sandbox_slots()
+    assert stats["alerts_stale_waiting"] == 0
+    assert not [m for m in messages if "stopped polling" in m]
+    # It is still ahead of the newer waiter: it keeps its place in the ranking.
+    _free_the_slot(held)
+    assert not sandbox_admission.try_acquire_hosted_job_slot(str(newer.id)).admitted
+
+
+@pytest.mark.django_db
+def test_a_waiter_whose_backoff_has_passed_goes_stale_like_any_other(settings):
+    _settings(settings)
+    _held, (waiter,) = _queue(_org(), 1)
+    SandboxSlot.no_workspace_objects.filter(id=_row(waiter).id).update(
+        wait_heartbeat_at=timezone.now() - timedelta(minutes=30),
+        retry_after_at=timezone.now() - timedelta(minutes=10),
+    )
+    with patch(SLACK, return_value=True), patch(DESIGN):
+        stats = sandbox_admission.reconcile_sandbox_slots()
+    assert stats["alerts_stale_waiting"] == 1

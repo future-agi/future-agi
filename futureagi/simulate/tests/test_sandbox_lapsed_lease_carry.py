@@ -298,3 +298,37 @@ def test_a_self_resuming_stale_waiter_keeps_its_retry_time(org):
     assert not sandbox_admission.try_acquire_hosted_job_slot(str(job.id)).admitted
     row = _rows(job, state=SandboxSlot.State.WAITING).get()
     assert row.retry_after_at == later
+
+
+@pytest.mark.django_db
+def test_a_lapse_then_a_failure_then_a_rerun_starts_from_now(org):
+    from simulate.models import HostedHarnessJob
+
+    two_days_ago = timezone.now() - timedelta(days=2)
+    job, other = _job(org), _job(org)
+    slot = _admit(job, enqueued_at=two_days_ago)
+    _rows(job, id=slot).update(max_wait_alerted_at=two_days_ago)
+    _lapse(slot)
+    sandbox_admission._expire_stale_leases(timezone.now())
+    # The job ends before it polls again, and is later put back for a rerun: the
+    # rerun path fences what the old attempt left.
+    HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
+        state=HostedHarnessJob.State.FAILED
+    )
+    sandbox_admission.fence_lapsed_hosted_job_slots(job.id)
+    assert sandbox_admission.try_acquire_hosted_job_slot(str(other.id)).admitted
+    assert not sandbox_admission.try_acquire_hosted_job_slot(str(job.id)).admitted
+    row = _rows(job, state=SandboxSlot.State.WAITING).get()
+    assert row.enqueued_at > timezone.now() - timedelta(minutes=1)
+    assert row.max_wait_alerted_at is None
+
+
+@pytest.mark.django_db
+def test_the_index_exists_in_the_database_not_only_in_the_model():
+    from django.db import connection
+
+    with connection.cursor() as cursor:
+        constraints = connection.introspection.get_constraints(
+            cursor, SandboxSlot._meta.db_table
+        )
+    assert "idx_sbx_slot_rel_owner" in constraints

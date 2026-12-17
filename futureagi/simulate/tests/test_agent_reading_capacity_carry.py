@@ -69,8 +69,9 @@ def test_with_no_carried_time_the_loop_uses_its_own_start():
 
 
 def test_a_carried_time_in_the_future_is_clamped_to_the_loop_start():
-    asks = _launch_once(caller_enqueued_at=timezone.now() + timedelta(hours=1))
-    assert asks[0]["caller_enqueued_at"] <= timezone.now()
+    before = timezone.now()
+    asks = _launch_once(caller_enqueued_at=before + timedelta(hours=1))
+    assert before <= asks[0]["caller_enqueued_at"] <= timezone.now()
 
 
 def _run_activity(monkeypatch, step_input, *, run_id="workflow-run-1"):
