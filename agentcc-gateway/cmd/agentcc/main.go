@@ -613,8 +613,22 @@ func main() {
 	if cfg.Prometheus.Enabled {
 		metricsRegistry = metrics.NewRegistry()
 		plugins = append(plugins, promplugin.New(metricsRegistry, true))
-		if spoolingFlusher != nil && spoolingFlusher.Spool() != nil {
-			metricsRegistry.SetCollector("logspool", spoolingFlusher.SpoolMetrics)
+		if spoolingFlusher != nil {
+			// The telemetry_drops collector set below already reports the
+			// flusher's dropped-records counter; skip it here so it renders once.
+			metricsRegistry.SetCollector("logflusher", func() []metrics.Family {
+				families := spoolingFlusher.FlusherMetrics()
+				kept := make([]metrics.Family, 0, len(families))
+				for _, family := range families {
+					if family.Name != "agentcc_log_flusher_dropped_records_total" {
+						kept = append(kept, family)
+					}
+				}
+				return kept
+			})
+			if spoolingFlusher.Spool() != nil {
+				metricsRegistry.SetCollector("logspool", spoolingFlusher.SpoolMetrics)
+			}
 		}
 		if redisDurability != nil {
 			metricsRegistry.RecordStateStoreDurability(redisDurability.Stores, string(redisDurability.Status), redisDurability.Durable)
