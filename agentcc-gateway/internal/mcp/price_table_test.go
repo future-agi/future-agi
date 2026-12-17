@@ -66,8 +66,8 @@ func TestManagedToolPriceTableDefaultsAndRefresh(t *testing.T) {
 		t.Fatalf("expected exa default card")
 	}
 	u, b, m := card.ComputeCosts(1)
-	if u != 5000 || b != 5000 || m != 0 {
-		t.Fatalf("exa costs = (%d,%d,%d), want (5000,5000,0)", u, b, m)
+	if u != 4000 || b != 4000 || m != 0 {
+		t.Fatalf("exa costs = (%d,%d,%d), want (4000,4000,0)", u, b, m)
 	}
 
 	// Verify live refresh from Django internal feed endpoint with X-Agentcc-MCP-Internal auth.
@@ -158,7 +158,7 @@ func TestPriceMetaExposesPricingOnToolsList(t *testing.T) {
 	if !ok {
 		t.Fatalf("expected _meta.pricing on managed tool, got _meta=%+v", out.Tools[0].Meta)
 	}
-	if pricing["app_id"] != "exa" || pricing["billed_micros_per_unit"] != float64(5000) || pricing["cost_source"] != "price_card" || pricing["markup_bps"] != float64(0) {
+	if pricing["app_id"] != "exa" || pricing["billed_micros_per_unit"] != float64(4000) || pricing["cost_source"] != "price_card" || pricing["markup_bps"] != float64(0) {
 		t.Fatalf("unexpected _meta.pricing: %+v", pricing)
 	}
 	if _, ok := out.Tools[0].Meta[gatewayPricingMetaKey]; !ok {
@@ -170,13 +170,13 @@ func TestReserveAndSettleCreditsFlow(t *testing.T) {
 	s := NewServer(ServerConfig{MaxAgentDepth: 5, ToolCallTimeout: 5 * time.Second, SessionTTL: time.Minute, Separator: "_"})
 	t.Cleanup(s.Close)
 
-	holder := &stubCreditHolder{balanceMicros: 8000}
+	holder := &stubCreditHolder{balanceMicros: 6000}
 	deps := *s.Deps()
 	deps.ToolPrices = DefaultManagedToolPriceTable()
 	deps.Credits = holder
 	s.SetDeps(deps)
 
-	// 1. Managed call with sufficient balance succeeds, holds 5000 micros (0% pass-through), settles 5000, stamps record.
+	// 1. Managed call with sufficient balance succeeds, holds 4000 micros (0% pass-through), settles 4000, stamps record.
 	cc := &CallContext{
 		ToolCallID: "tc_managed_1",
 		Upstream:   UpstreamRef{ServerID: "exa", Managed: true},
@@ -188,23 +188,23 @@ func TestReserveAndSettleCreditsFlow(t *testing.T) {
 	if d := reserveCredits(s, cc); d != nil {
 		t.Fatalf("unexpected reserve denial: %+v", d)
 	}
-	if cc.Billing.BilledMicros != 5000 || cc.Billing.UpstreamMicros != 5000 || cc.Billing.MarkupMicros != 0 || cc.Billing.MarkupBps != 0 || cc.Billing.CostSource != "price_card" {
+	if cc.Billing.BilledMicros != 4000 || cc.Billing.UpstreamMicros != 4000 || cc.Billing.MarkupMicros != 0 || cc.Billing.MarkupBps != 0 || cc.Billing.CostSource != "price_card" {
 		t.Fatalf("unexpected billing after reserve: %+v", cc.Billing)
 	}
 	if d := settleCredits(s, cc); d != nil {
 		t.Fatalf("unexpected settle denial: %+v", d)
 	}
 	cc.runFinalizers()
-	if !cc.Billing.Settled || holder.holds[0].settled == nil || *holder.holds[0].settled != 5000 {
-		t.Fatalf("expected settled=5000, got hold=%+v billing=%+v", holder.holds[0], cc.Billing)
+	if !cc.Billing.Settled || holder.holds[0].settled == nil || *holder.holds[0].settled != 4000 {
+		t.Fatalf("expected settled=4000, got hold=%+v billing=%+v", holder.holds[0], cc.Billing)
 	}
 	rec := s.buildRecord(cc, time.Now(), time.Now())
-	if rec.UpstreamCostMicros != 5000 || rec.BilledCostMicros != 5000 || rec.CostSource != "price_card" {
+	if rec.UpstreamCostMicros != 4000 || rec.BilledCostMicros != 4000 || rec.CostSource != "price_card" {
 		t.Fatalf("unexpected ToolCallRecord billing: upstream=%d billed=%d source=%q",
 			rec.UpstreamCostMicros, rec.BilledCostMicros, rec.CostSource)
 	}
 
-	// 2. Remaining balance is 3000 < 5000: next managed call is refused fail-closed!
+	// 2. Remaining balance is 2000 < 4000: next managed call is refused fail-closed!
 	ccInsufficient := &CallContext{
 		ToolCallID: "tc_managed_2",
 		Upstream:   UpstreamRef{ServerID: "exa", Managed: true},
@@ -342,7 +342,7 @@ func TestPriceMetaUsesCatalogRefForAliasedServer(t *testing.T) {
 	if !ok {
 		t.Fatalf("expected _meta.pricing on aliased server via CatalogRef, got _meta=%+v", out.Tools[0].Meta)
 	}
-	if pricing["app_id"] != "exa" || pricing["billed_micros_per_unit"] != float64(5000) || pricing["markup_bps"] != float64(0) || pricing["cost_source"] != "price_card" {
+	if pricing["app_id"] != "exa" || pricing["billed_micros_per_unit"] != float64(4000) || pricing["markup_bps"] != float64(0) || pricing["cost_source"] != "price_card" {
 		t.Fatalf("unexpected aliased _meta.pricing: %+v", pricing)
 	}
 }
