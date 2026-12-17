@@ -158,3 +158,4 @@ class CancelRerunCallsInput:
     call_execution_ids: list[str]
     rerun_id: str
     reason: str = "Cancelled by user"
+    child_workflow_ids: list[str] = field(default_factory=list)

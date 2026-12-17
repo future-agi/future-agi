@@ -468,6 +468,20 @@ class RerunCoordinatorWorkflow:
         """Check if all calls have completed."""
         return (self._completed_calls + self._failed_calls) >= self._total_calls
 
+    def _child_workflow_ids_to_cancel(
+        self, input: RerunCoordinatorInput
+    ) -> list[str]:
+        workflow_ids: list[str] = []
+        for call_id in self._all_call_ids:
+            attempts = max(1, self._launch_counts.get(call_id, 0))
+            for attempt in range(1, attempts + 1):
+                suffix = f"-r{attempt}" if attempt > 1 else ""
+                workflow_ids.append(
+                    f"{RERUN_CALL_EXECUTION_WORKFLOW_ID_PREFIX}-"
+                    f"{call_id}-{input.rerun_id}{suffix}"
+                )
+        return workflow_ids
+
     async def _fail(
         self, input: RerunCoordinatorInput, error: str
     ) -> RerunCoordinatorOutput:
@@ -486,6 +500,7 @@ class RerunCoordinatorWorkflow:
                         call_execution_ids=self._all_call_ids,
                         rerun_id=input.rerun_id,
                         reason=f"Rerun coordinator failed: {error}",
+                        child_workflow_ids=self._child_workflow_ids_to_cancel(input),
                     ),
                     start_to_close_timeout=timedelta(minutes=2),
                     retry_policy=DB_RETRY_POLICY,
@@ -546,6 +561,7 @@ class RerunCoordinatorWorkflow:
                     call_execution_ids=self._all_call_ids,
                     rerun_id=input.rerun_id,
                     reason="Rerun cancelled by user",
+                    child_workflow_ids=self._child_workflow_ids_to_cancel(input),
                 ),
                 start_to_close_timeout=timedelta(minutes=2),
                 retry_policy=DB_RETRY_POLICY,

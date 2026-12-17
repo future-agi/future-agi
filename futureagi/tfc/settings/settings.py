@@ -951,6 +951,9 @@ CELERY_IMPORTS = [
 TEMPORAL_TEST_EXECUTION_ENABLED = os.getenv(
     "TEMPORAL_TEST_EXECUTION_ENABLED", "false"
 ).lower() in ("true", "1", "yes")
+EVAL_ONLY_RERUN_OWNER_STAMP_ENABLED = os.getenv(
+    "EVAL_ONLY_RERUN_OWNER_STAMP_ENABLED", "false"
+).lower() in ("true", "1", "yes")
 # Seconds a .delay()/.apply_async() made inside an activity waits to start its
 # workflow when the caller sets no dispatch_timeout_seconds (0 = no limit).
 TEMPORAL_IN_ACTIVITY_DISPATCH_TIMEOUT_SECONDS = _admission_env_int(

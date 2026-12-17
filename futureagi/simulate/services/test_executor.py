@@ -3423,100 +3423,146 @@ class TestExecutor:
             Dict containing cancellation status
         """
         try:
-            test_execution_record = TestExecution.objects.filter(
-                id=test_execution_id
-            ).get()
-
-            logger.info(f"Cancelling test execution {test_execution_record.id}")
-
-            # 1. Cancel all CreateCallExecution records (prevents new calls from being created)
-            create_call_executions = CreateCallExecution.objects.filter(
-                call_execution__test_execution=test_execution_record,
-                status__in=[
-                    CreateCallExecution.CallStatus.PENDING,
-                    CreateCallExecution.CallStatus.REGISTERED,
-                ],
+            from simulate.services.call_rerun import (
+                EVAL_ONLY_PRIOR_STATUS_KEY,
+                EVAL_ONLY_RERUN_ID_KEY,
+                clear_eval_only_rerun_stamps,
             )
 
-            cancelled_create_calls = create_call_executions.update(
-                status=CreateCallExecution.CallStatus.CANCELLED
+            call_phase_statuses = (
+                CallExecution.CallStatus.PENDING,
+                CallExecution.CallStatus.REGISTERED,
+                CallExecution.CallStatus.ONGOING,
             )
+
+            with transaction.atomic():
+                test_execution_record = (
+                    TestExecution.no_workspace_objects.select_for_update()
+                    .filter(id=test_execution_id)
+                    .first()
+                )
+                if test_execution_record is None:
+                    raise TestExecution.DoesNotExist(
+                        f"TestExecution {test_execution_id} not found"
+                    )
+
+                logger.info(f"Cancelling test execution {test_execution_record.id}")
+
+                locked_calls = list(
+                    CallExecution.objects.select_for_update()
+                    .filter(
+                        Q(
+                            test_execution=test_execution_record,
+                            status__in=call_phase_statuses,
+                        )
+                        | Q(
+                            test_execution=test_execution_record,
+                            status=CallExecution.CallStatus.ANALYZING,
+                            call_metadata__has_key=EVAL_ONLY_RERUN_ID_KEY,
+                        )
+                        | Q(
+                            test_execution=test_execution_record,
+                            call_metadata__has_any_keys=[
+                                EVAL_ONLY_RERUN_ID_KEY,
+                                EVAL_ONLY_PRIOR_STATUS_KEY,
+                            ],
+                        )
+                    )
+                    .order_by("id")
+                )
+
+                active_calls = [
+                    call for call in locked_calls if call.status in call_phase_statuses
+                ]
+                cancel_ids = [
+                    call.id
+                    for call in locked_calls
+                    if call.status in call_phase_statuses
+                    or (
+                        call.status == CallExecution.CallStatus.ANALYZING
+                        and isinstance(call.call_metadata, dict)
+                        and EVAL_ONLY_RERUN_ID_KEY in call.call_metadata
+                    )
+                ]
+                locked_ids = [call.id for call in locked_calls]
+
+                # 1. Cancel all CreateCallExecution records
+                cancelled_create_calls = CreateCallExecution.objects.filter(
+                    call_execution__test_execution=test_execution_record,
+                    status__in=[
+                        CreateCallExecution.CallStatus.PENDING,
+                        CreateCallExecution.CallStatus.REGISTERED,
+                    ],
+                ).update(status=CreateCallExecution.CallStatus.CANCELLED)
+                logger.info(
+                    f"Cancelled {cancelled_create_calls} pending "
+                    "CreateCallExecution records"
+                )
+
+                # 2. Cancel locked CallExecution rows and strip eval-only stamps
+                cancelled_calls = (
+                    CallExecution.objects.filter(id__in=cancel_ids).update(
+                        status=CallExecution.CallStatus.CANCELLED,
+                        ended_reason="Cancelled by user",
+                    )
+                    if cancel_ids
+                    else 0
+                )
+                if locked_ids:
+                    clear_eval_only_rerun_stamps(
+                        CallExecution.objects.filter(id__in=locked_ids)
+                    )
+
+                # 3. Update TestExecution status, unless the run has finished meanwhile:
+                # its outcome and completion time stay as they are.
+                now = timezone.now()
+                TestExecution.no_workspace_objects.filter(
+                    id=test_execution_record.id
+                ).exclude(
+                    status__in=[
+                        TestExecution.ExecutionStatus.COMPLETED,
+                        TestExecution.ExecutionStatus.FAILED,
+                        TestExecution.ExecutionStatus.CANCELLED,
+                    ]
+                ).update(
+                    status=TestExecution.ExecutionStatus.CANCELLED,
+                    completed_at=now,
+                    picked_up_by_executor=False,
+                    updated_at=now,
+                )
+
+            test_execution_record.refresh_from_db()
             logger.info(
-                f"Cancelled {cancelled_create_calls} pending CreateCallExecution records"
+                f"Successfully cancelled test execution {test_execution_record.id} "
+                f"({cancelled_calls} calls)"
             )
 
-            # 2. Cancel all active CallExecution records
-            call_executions = CallExecution.objects.filter(
-                test_execution=test_execution_record,
-                status__in=[
-                    CallExecution.CallStatus.PENDING,
-                    CallExecution.CallStatus.REGISTERED,
-                    CallExecution.CallStatus.ONGOING,
-                ],
-            )
-            # Read once: update() below clears the queryset's cache, and the calls it
-            # cancels no longer match, so iterating it again would end no provider call.
-            active_calls = list(call_executions)
-
-            # Release phone numbers for outbound calls before cancelling (if phone was acquired)
-
+            # Release phone numbers and end provider calls post-commit for
+            # call-phase calls only (never holding DB locks across external I/O).
+            failed_cancellations = 0
             for call_execution in active_calls:
                 try:
-                    is_outbound = (
-                        call_execution.call_metadata.get("call_direction") == "outbound"
+                    call_meta = (
+                        call_execution.call_metadata
+                        if isinstance(call_execution.call_metadata, dict)
+                        else {}
                     )
+                    is_outbound = call_meta.get("call_direction") == "outbound"
                     if is_outbound:
-                        # Only release if phone was actually acquired (check if phone_id exists in metadata)
-                        simulation_phone_id = call_execution.call_metadata.get(
-                            "simulation_phone_id"
-                        )
+                        simulation_phone_id = call_meta.get("simulation_phone_id")
                         if simulation_phone_id:
                             PhoneNumberService.release_phone_number(simulation_phone_id)
                             logger.info(
-                                f"Released phone number for cancelled call {call_execution.id}"
+                                f"Released phone number for cancelled call "
+                                f"{call_execution.id}"
                             )
                 except Exception as e:
                     logger.error(
-                        f"Error releasing phone for cancelled call {call_execution.id}: {str(e)}"
+                        f"Error releasing phone for cancelled call "
+                        f"{call_execution.id}: {str(e)}"
                     )
 
-            cancelled_calls = 0
-            failed_cancellations = 0
-            call_executions.update(
-                status=CallExecution.CallStatus.CANCELLED,
-                ended_reason="Cancelled by user",
-            )
-
-            logger.info(
-                f"Cancelled {cancelled_calls} CallExecution records, {failed_cancellations} failed"
-            )
-
-            # 3. Update TestExecution status, unless the run has finished meanwhile:
-            # its outcome and completion time stay as they are.
-            now = timezone.now()
-            TestExecution.no_workspace_objects.filter(
-                id=test_execution_record.id
-            ).exclude(
-                status__in=[
-                    TestExecution.ExecutionStatus.COMPLETED,
-                    TestExecution.ExecutionStatus.FAILED,
-                    TestExecution.ExecutionStatus.CANCELLED,
-                ]
-            ).update(
-                status=TestExecution.ExecutionStatus.CANCELLED,
-                completed_at=now,
-                picked_up_by_executor=False,
-                updated_at=now,
-            )
-            test_execution_record.refresh_from_db()
-
-            logger.info(
-                f"Successfully cancelled test execution {test_execution_record.id}"
-            )
-
-            for call_execution in active_calls:
                 try:
-                    # If call has a service_provider_call_id and is ongoing, try to cancel it via API
                     if call_execution.service_provider_call_id:
                         try:
                             provider_payload = None
@@ -3532,13 +3578,14 @@ class TestExecutor:
                                 EndCallInput(provider_call_payload=provider_payload)
                             )
                             logger.info(
-                                f"Cancelled provider call {call_execution.service_provider_call_id}"
+                                f"Cancelled provider call "
+                                f"{call_execution.service_provider_call_id}"
                             )
                         except Exception as e:
                             logger.warning(
-                                f"Failed to cancel provider call {call_execution.service_provider_call_id}: {str(e)}"
+                                f"Failed to cancel provider call "
+                                f"{call_execution.service_provider_call_id}: {str(e)}"
                             )
-                            # Continue anyway to mark as cancelled in database
 
                 except Exception as e:
                     logger.error(

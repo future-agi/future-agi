@@ -80,6 +80,7 @@ class Filed(NamedTuple):
 
 _VIEWS = "simulate/views/run_test.py"
 _EXECUTOR = "simulate/services/test_executor.py"
+_SMALL = "simulate/temporal/activities/small.py"
 _XL = "simulate/temporal/activities/xl.py"
 
 WRITERS = {
@@ -144,13 +145,11 @@ WRITERS = {
         "saves the harness's own verdicts that _apply_harness_evaluation_outputs "
         "wrote into the slots, with the rest of the hosted call's receipt",
     ),
-    "simulate/temporal/activities/small.py::persist_processing_skip_state": Filed(
+    f"{_SMALL}::_persist_processing_skip_state_locked": Filed(
         GRADES,
-        "the call workflow's failure step: overwrites only what the current "
-        "attempt wrote, and the verdicts the rerun replaced were kept by its "
-        "route. Known loss: verdicts that attempt wrote before failing. A "
-        "failure step does as little as it can, so it gets no write; the later "
-        "fix is to mark only slots that hold no verdict",
+        "the call workflow's failure step under a row lock: fenced by eval-only "
+        "owner stamp, skips slots holding a sealed platform or harness verdict, "
+        "restores held harness results, and marks only unsealed slots skipped",
     ),
     # --- placeholders -------------------------------------------------------------
     "simulate/services/scoring_status.py::close_due_scoring": Filed(
