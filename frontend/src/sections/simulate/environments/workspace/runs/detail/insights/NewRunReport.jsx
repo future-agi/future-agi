@@ -14,6 +14,7 @@ import Iconify from "src/components/iconify";
 import { creditWords } from "src/sections/projects/LLMTracing/InstantEval/page/askFilter";
 import PreviewExamples from "src/sections/projects/Insights/PreviewExamples";
 import { insightsErrorMessage } from "src/sections/projects/Insights/insightsApi";
+import { errorStatus } from "src/sections/projects/requestErrors";
 import { formatCount } from "src/sections/projects/Insights/insightsFormat";
 import { useCancellable } from "src/sections/projects/Insights/insightsHooks";
 import { ErrorText } from "src/sections/projects/Insights/parts";
@@ -205,11 +206,14 @@ export default function NewRunReport({
         if (made) created = { config_id: made.id, run_id: made.latest_run?.id };
       }
       if (!created) {
-        const known = new Set(
-          (
-            queryClient.getQueryData(runInsightsKeys.configs(executionId)) || []
-          ).map((one) => one.id),
+        // The reports known before this start. Unknown while the list is not loaded: every
+        // report would then look new to a retry.
+        const cached = queryClient.getQueryData(
+          runInsightsKeys.configs(executionId),
         );
+        const known = Array.isArray(cached)
+          ? new Set(cached.map((one) => one.id))
+          : null;
         try {
           created = await startRunReport({
             executionId,
@@ -218,10 +222,13 @@ export default function NewRunReport({
           });
         } catch (error) {
           // No response: the outcome is unknown. A refusal has one, and made nothing.
-          if (!error?.response) lost.current = lost.current || known;
-          else lost.current = null;
-          // A dropped request (no response) may still have made the report.
-          if (!error?.response) refresh();
+          // No status at all: nothing answered, so the outcome is unknown. A refusal has one
+          // (the app's axios keeps it as `statusCode`) and made nothing.
+          const unanswered = errorStatus(error) == null;
+          if (unanswered) {
+            if (known) lost.current = lost.current || known;
+            refresh();
+          } else lost.current = null;
           throw error;
         }
       }
