@@ -117,11 +117,11 @@ automatic-update opt-in could not be completed.
 
 When the installer prints **Future AGI is up**, it lists the next steps and:
 
-- **UI**: <http://localhost:3000>
+- **UI**: <http://localhost:3000>, this machine only by default (`FI_UI_BIND=127.0.0.1`)
 - **API**: <http://localhost:8000>
 - **Traces** (OTLP/HTTP): <http://localhost:4318>, this machine only (or
   `FI_COLLECTOR_PUBLIC_URL` when you set one)
-- **LLM gateway**: <http://localhost:8090>
+- **LLM gateway**: <http://localhost:8090>, this machine only by default (`FI_GATEWAY_BIND=127.0.0.1`)
 
 To open the UI from another device, see
 [Opening the UI from another machine](#opening-the-ui-from-another-machine).
@@ -469,8 +469,10 @@ of the installer and plain `docker compose` commands stay on Distributed.
 `COMPOSE_PROFILES=all` in `.env` adds the per-queue workers, the Temporal UI
 and the PeerDB UI; `workers`, `observability` and `peerdb` add one group each.
 
-The UI, API, gateway and serving ports listen on all interfaces; the
-code-executor and the data stores on `127.0.0.1` (see
+The API port listens on all interfaces; the UI (`FI_UI_BIND`) and LLM gateway
+(`FI_GATEWAY_BIND`) default to `127.0.0.1` (set either to `0.0.0.0` in `.env`
+to expose it on all interfaces), while serving, code-executor and the data
+stores bind to `127.0.0.1` (see
 [Host ports](https://docs.futureagi.com/docs/self-hosting/configuration/reference#host-ports)). Put a reverse proxy in front for HTTPS in
 any non-laptop deployment. For production on Compose, layer the
 [production overlay](deploy/README.md) on this file.
@@ -826,8 +828,9 @@ sent. See [Telemetry and outbound connections](#telemetry-and-outbound-connectio
 On a fresh install `./bin/install` generates the secrets and writes them to
 `.env`. Without it, the compose files fall back to defaults that are published
 in this repository, and so are the same on every install (for `CH_PASSWORD`,
-no password at all), while the API (port 8000) and the gateway (port 8090)
-listen on all interfaces: set your own before anyone else can reach the
+no password at all), while the API (port 8000) listens on all interfaces (and the UI on `3000` and
+gateway on `8090` do too when `FI_UI_BIND=0.0.0.0` / `FI_GATEWAY_BIND=0.0.0.0`):
+set your own before anyone else can reach the
 deployment. Which keys these are, their defaults, how to generate one, what
 the installer does on an existing install and what breaks when you change one
 later are in
@@ -947,17 +950,25 @@ To run a second copy next to an existing install, use
 
 #### Opening the UI from another machine
 
-The UI (3000) and the API (8000) listen on all interfaces, but a browser on
-another machine needs three things:
+The API (`8000`) listens on all interfaces, while the UI (`3000`) and LLM
+gateway (`8090`) bind to `127.0.0.1` by default (`FI_UI_BIND` and
+`FI_GATEWAY_BIND`, in Standalone, Distributed and
+`docker-compose.frontend.yml`). Opening the UI from another machine needs four
+things:
 
-1. **The API's address.** The UI calls the API at `VITE_HOST_API`, which
+1. **Expose the UI (or proxy it).** Set `FI_UI_BIND=0.0.0.0` in `.env` and run
+   `docker compose up -d` so port `3000` accepts connections from other hosts
+   (or put a TLS reverse proxy on the host in front of `127.0.0.1:3000`). If
+   remote callers also reach the LLM gateway directly on port `8090`, set
+   `FI_GATEWAY_BIND=0.0.0.0` in `.env` as well and run `docker compose up -d`.
+2. **The API's address.** The UI calls the API at `VITE_HOST_API`, which
    defaults to `http://localhost:8000` (the port follows `BACKEND_PORT`): on
    another device, `localhost` is that device. Set
    `VITE_HOST_API=http://<host>:8000` (or your API's https URL) in `.env` and
-   run `docker compose up -d`. The installer prints the exact line
-   for your LAN address. The API accepts any origin by default (see
-   `CORS_ALLOWED_ORIGINS`).
-2. **A route to object storage.** Object storage (9005) listens on `127.0.0.1`
+   run `docker compose up -d`. Once `FI_UI_BIND` exposes the UI, the installer
+   prints the exact line for your LAN address. The API accepts any origin by
+   default (see `CORS_ALLOWED_ORIGINS`).
+3. **A route to object storage.** Object storage (9005) listens on `127.0.0.1`
    only, in both Compose setups (`./bin/dev --distributed` excepted), because
    its API accepts the root credentials. Every link to a stored file (dataset
    uploads and downloads, exports, audio and image previews) sends the browser
@@ -967,7 +978,7 @@ another machine needs three things:
    that passes the path through unchanged (file URLs are
    `<MINIO_URL>/<bucket>/<key>`). For a single user, an SSH tunnel works too:
    `ssh -L 9005:127.0.0.1:9005 your-host`.
-3. **`MINIO_URL` set to the URL the browser uses**, such as
+4. **`MINIO_URL` set to the URL the browser uses**, such as
    `https://files.example.com` (or `http://localhost:9005` with the tunnel), in
    `.env`, followed by `docker compose up -d`.
 
@@ -1345,6 +1356,14 @@ Before `migrate` runs on Standalone, Distributed, or Helm (`bootstrap_install`),
 
 When you upgrade from an earlier release, note these changes:
 
+- **UI and LLM gateway default to `127.0.0.1`.** Standalone, Distributed and
+  `docker-compose.frontend.yml` now default `FI_UI_BIND` and `FI_GATEWAY_BIND`
+  to `127.0.0.1` instead of `0.0.0.0`. Existing remote installs reached from
+  another host directly on `:3000` or `:8090` will get connection refused after
+  upgrading (`./bin/update` or `git pull && ./bin/install`) unless `.env` sets
+  `FI_UI_BIND=0.0.0.0` (and `FI_GATEWAY_BIND=0.0.0.0` if remote callers use
+  the gateway on `:8090`) followed by `docker compose up -d`, or a reverse
+  proxy on the host forwards to `127.0.0.1`.
 - An install with telemetry turned off sends nothing, no registration
   included. Earlier releases still sent one registration, without email
   addresses.
@@ -1781,6 +1800,21 @@ password on first boot only. Either:
 
 - Revert `PG_PASSWORD` to the original, or
 - Wipe and reinitialize: `docker compose down -v` (destroys all data).
+
+### UI or LLM gateway refuses connections from another machine
+
+`FRONTEND_PORT` (`3000`) and `AGENTCC_GATEWAY_PORT` (`8090`) bind to
+`127.0.0.1` by default (`FI_UI_BIND` and `FI_GATEWAY_BIND`). Remote browsers
+and clients get connection refused unless a local reverse proxy forwards to
+`127.0.0.1` or you expose the port(s) in `.env` and run `docker compose up -d`:
+
+```bash
+FI_UI_BIND=0.0.0.0
+FI_GATEWAY_BIND=0.0.0.0   # only if external callers reach the gateway on :8090
+```
+
+Remote browsers also need `VITE_HOST_API` and `MINIO_URL`; see
+[Opening the UI from another machine](#opening-the-ui-from-another-machine).
 
 ### Frontend loads but API calls fail with CORS errors
 

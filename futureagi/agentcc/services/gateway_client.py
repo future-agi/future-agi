@@ -409,6 +409,11 @@ class GatewayClient:
     def get_metrics(self):
         return self._request("GET", "/-/metrics")
 
+    def get_org_models(self, org_id):
+        """GET /-/orgs/{org_id}/models -- enriched models visible to the org."""
+        encoded_org = quote(str(org_id), safe="")
+        return self._request("GET", f"/-/orgs/{encoded_org}/models")
+
     def get_catalog(self):
         return self._request("GET", "/-/catalog")
 

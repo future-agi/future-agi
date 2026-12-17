@@ -245,6 +245,14 @@
           "type": "integer",
           "description": "[ALK_HOSTED_SANDBOX_MAX_CONCURRENT] platform-wide concurrent hosted sandbox limit across all backend and worker pods (backed by shared Redis leases). `0` disables the cap."
         },
+        "adminEnabled": {
+          "type": "boolean",
+          "description": "[ADMIN_ENABLED] Django `/admin/` support portal. Off by default (`false`) so admin paths answer 404 until enabled; keep `false` while preparing `adminRequire2fa`."
+        },
+        "adminRequire2fa": {
+          "type": "boolean",
+          "description": "[ADMIN_REQUIRE_2FA] require a confirmed authenticator-app code after password sign-in on Django `/admin/`."
+        },
         "omegaEeInternalUrl": {
           "type": "string",
           "description": "[OMEGA_EE_INTERNAL_URL] internal HTTP(S) base URL of Omega EE for workspace deployment ownership verification. Empty leaves ownership checks unconfigured (503 fail-closed unless `omega.gateway.ee.url`, `OMEGA_REMOTE_BASE_URL`, or `config.extraEnv` sets one)."
@@ -353,6 +361,14 @@
         "gatewayPoolMasterKey": {
           "type": "string",
           "description": "[GATEWAY_POOL_MASTER_KEY] encryption key for the gateway's Connected Accounts vault (32 random bytes, URL-safe base64). Empty: read from `existingSecret` when that is set, else generated."
+        },
+        "apiSecretPepper": {
+          "type": "string",
+          "description": "[FI_API_SECRET_PEPPER] server-side HMAC-SHA256 pepper (at least 32 characters) shared by Django and `fi-collector` to hash and verify `OrgApiKey` secrets. Empty: read from `existingSecret` (optional on upgrade) when that is set, else generated."
+        },
+        "apiSecretPeppersRetired": {
+          "type": "string",
+          "description": "[FI_API_SECRET_PEPPERS_RETIRED] comma-separated retired `FI_API_SECRET_PEPPER` values still accepted while rotating peppers. Empty: read from `existingSecret` (optional) when that is set, else empty."
         },
         "omegaEeInternalToken": {
           "type": "string",

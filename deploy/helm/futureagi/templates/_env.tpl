@@ -46,6 +46,15 @@ never through postgres.pooler or a read replica.
 {{- if and $v.codeExecutor.enabled (not (hasKey ($v.secrets.extra | default dict) "CODE_EXECUTOR_API_TOKEN")) -}}
 {{- $secretEnv = append $secretEnv (include "futureagi.codeExecutorTokenRef" $root | fromJson) -}}
 {{- end -}}
+{{- /* OrgApiKey HMAC-SHA256 pepper(s) shared with fi-collector (secrets.extra adds them below when given there). */ -}}
+{{- $pepperOptional := and (ne (toString $v.secrets.existingSecret) "") (not $v.secrets.apiSecretPepper) (not (hasKey ($v.secrets.extra | default dict) "FI_API_SECRET_PEPPER")) -}}
+{{- $retiredPepperOptional := and (ne (toString $v.secrets.existingSecret) "") (not $v.secrets.apiSecretPeppersRetired) (not (hasKey ($v.secrets.extra | default dict) "FI_API_SECRET_PEPPERS_RETIRED")) -}}
+{{- if not (hasKey ($v.secrets.extra | default dict) "FI_API_SECRET_PEPPER") -}}
+{{- $secretEnv = append $secretEnv (dict "name" "FI_API_SECRET_PEPPER" "secret" (include "futureagi.apiSecretPepperSecretName" $root) "key" "FI_API_SECRET_PEPPER" "optional" $pepperOptional) -}}
+{{- end -}}
+{{- if not (hasKey ($v.secrets.extra | default dict) "FI_API_SECRET_PEPPERS_RETIRED") -}}
+{{- $secretEnv = append $secretEnv (dict "name" "FI_API_SECRET_PEPPERS_RETIRED" "secret" (include "futureagi.apiSecretPeppersRetiredSecretName" $root) "key" "FI_API_SECRET_PEPPERS_RETIRED" "optional" $retiredPepperOptional) -}}
+{{- end -}}
 {{- if $v.secrets.omegaEeInternalToken -}}
 {{- $secretEnv = append $secretEnv (dict "name" "OMEGA_EE_INTERNAL_TOKEN" "secret" $chartSecret "key" "OMEGA_EE_INTERNAL_TOKEN") -}}
 {{- end -}}
@@ -124,6 +133,8 @@ wildcard "*" by default). */ -}}
       "FUTURE_AGI_ANALYTICS" (ternary "true" "false" $telemetryEnabled)
       "OTEL_ENABLED" (toString $v.config.otel)
       "RECAPTCHA_ENABLED" (toString $v.config.recaptcha)
+      "ADMIN_ENABLED" (toString $v.config.adminEnabled)
+      "ADMIN_REQUIRE_2FA" (toString $v.config.adminRequire2fa)
       "ALLOWED_HOSTS" $allowedHosts
       "BASE_URL" ($apiUrl | default "http://localhost:8000")
       "FRONTEND_URL" ($appUrl | default "http://localhost:3000")
@@ -328,6 +339,17 @@ publishes them to Kafka instead, for your own fi-property-catalog-consumer.
 {{- end }}
 {{- if and (eq $observedMode "direct") (not (hasKey $overrides "FI_OBSERVED_CATALOG_CH_PASSWORD")) }}
 {{ include "futureagi.secretEnv" (dict "name" "FI_OBSERVED_CATALOG_CH_PASSWORD" "secret" (include "futureagi.appSecretName" $root) "key" "PROPERTY_CATALOG_CONSUMER_PASSWORD") }}
+{{- end }}
+{{- if not (hasKey $overrides "FI_COLLECTOR_ADMIN_TOKEN") }}
+{{ include "futureagi.secretEnv" (include "futureagi.collectorAdminTokenRef" $root | fromJson) }}
+{{- end }}
+{{- $collectorPepperOptional := and (ne (toString $v.secrets.existingSecret) "") (not $v.secrets.apiSecretPepper) (not (hasKey ($v.secrets.extra | default dict) "FI_API_SECRET_PEPPER")) }}
+{{- $collectorRetiredPepperOptional := and (ne (toString $v.secrets.existingSecret) "") (not $v.secrets.apiSecretPeppersRetired) (not (hasKey ($v.secrets.extra | default dict) "FI_API_SECRET_PEPPERS_RETIRED")) }}
+{{- if not (hasKey $overrides "FI_API_SECRET_PEPPER") }}
+{{ include "futureagi.secretEnv" (dict "name" "FI_API_SECRET_PEPPER" "secret" (include "futureagi.apiSecretPepperSecretName" $root) "key" "FI_API_SECRET_PEPPER" "optional" $collectorPepperOptional) }}
+{{- end }}
+{{- if not (hasKey $overrides "FI_API_SECRET_PEPPERS_RETIRED") }}
+{{ include "futureagi.secretEnv" (dict "name" "FI_API_SECRET_PEPPERS_RETIRED" "secret" (include "futureagi.apiSecretPeppersRetiredSecretName" $root) "key" "FI_API_SECRET_PEPPERS_RETIRED" "optional" $collectorRetiredPepperOptional) }}
 {{- end }}
 {{- /* The observed-attribute spool gets half its default cap: it shares the
 pod's 1Gi emptyDir with the dead-letter file. */ -}}

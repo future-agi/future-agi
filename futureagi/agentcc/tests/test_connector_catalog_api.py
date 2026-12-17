@@ -14,6 +14,7 @@ from agentcc.services.connector_catalog_filter import (
     REST_RUNTIME_NOT_CONFIGURED_REASON,
     filter_app_providers,
 )
+from agentcc.views import connector_catalog as catalog_views
 from agentcc.views.connector_catalog import (
     ConnectorCatalogAppView,
     ConnectorCatalogListView,
@@ -426,3 +427,185 @@ def test_ome1791_rest_app_held_only_when_runtime_known_absent():
         open_ = filter_app_providers(app, rest_runtime_configured=state)
         assert open_.get("unavailable_reason") is None
         assert open_["default_provider"] == "futureagi-rest"
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("app_id", "app_name", "tenant_label"),
+    [
+        ("okta", "Okta", "Okta domain URL"),
+        ("jira", "Jira", "Jira site URL"),
+        ("confluence", "Confluence", "Confluence site URL"),
+    ],
+)
+def test_rest_connectors_report_runtime_reason_and_unlock_with_env(
+    tmp_path, monkeypatch, app_id, app_name, tenant_label
+):
+    bundle_file = tmp_path / "catalog-runtime.json"
+    bundle_file.write_text(
+        json.dumps(
+            {
+                "version": "2026.12.13",
+                "sha256": "abc123",
+                "sourceCommit": "deadbeef",
+                "apps": [
+                    {
+                        "id": app_id,
+                        "name": app_name,
+                        "category": "productivity",
+                        "tier": "verified",
+                        "description": f"{app_name} REST connector",
+                    },
+                    {
+                        "id": "local-stdio-app",
+                        "name": "Local Stdio App",
+                        "category": "developer-tools",
+                        "tier": "listed",
+                        "description": "Runs locally via stdio",
+                    },
+                ],
+                "providers": [
+                    {
+                        "id": "futureagi-rest",
+                        "app": app_id,
+                        "kind": "rest",
+                        "auth": {
+                            "kind": "api_key",
+                            "credentialParts": [
+                                {"kind": "host_selector", "label": tenant_label},
+                                {"kind": "secret", "label": "API token"},
+                            ],
+                        },
+                        "transport": {
+                            "kind": "http",
+                            "url": f"https://{{connectorsHost}}/{app_id}/mcp",
+                        },
+                    },
+                    {
+                        "id": "local-stdio",
+                        "app": "local-stdio-app",
+                        "kind": "vendor_local",
+                        "transport": {"kind": "stdio"},
+                    },
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("AGENTCC_CONNECTOR_CATALOG_PATH", str(bundle_file))
+    org = SimpleNamespace(id="org-runtime")
+
+    # 1. Explicit runtime-not-configured signal holds REST-only apps cleanly,
+    # while local/stdio apps carry local_only=True and transport="stdio".
+    monkeypatch.delenv("AGENTCC_CONNECTORS_RUNTIME_URL", raising=False)
+    monkeypatch.setenv("AGENTCC_REST_RUNTIME_CONFIGURED", "false")
+    with patch(
+        "agentcc.views.connector_catalog._connected_app_ids", return_value=set()
+    ):
+        held_resp = ConnectorCatalogAppView.as_view()(
+            _make_request(f"/agentcc/connectors/catalog/{app_id}/", org=org),
+            app_id=app_id,
+        )
+        assert held_resp.status_code == 200
+        held = held_resp.data["result"]
+        assert held["status"] == "coming_soon"
+        assert held["unavailable_reason"] == REST_RUNTIME_NOT_CONFIGURED_REASON
+        assert held["rest_runtime_required"] is True
+        assert held["default_provider"] is None
+        assert held.get("local_only") is not True
+
+        held_list = ConnectorCatalogListView.as_view()(
+            _make_request(f"/agentcc/connectors/catalog/?q={app_id}", org=org)
+        )
+        assert held_list.status_code == 200
+        assert (
+            held_list.data["results"][0]["unavailable_reason"]
+            == REST_RUNTIME_NOT_CONFIGURED_REASON
+        )
+
+        local_resp = ConnectorCatalogAppView.as_view()(
+            _make_request("/agentcc/connectors/catalog/local-stdio-app/", org=org),
+            app_id="local-stdio-app",
+        )
+        assert local_resp.status_code == 200
+        assert local_resp.data["result"]["local_only"] is True
+        assert local_resp.data["result"]["transport"] == "stdio"
+        assert (
+            local_resp.data["result"].get("unavailable_reason")
+            != REST_RUNTIME_NOT_CONFIGURED_REASON
+        )
+
+    # 2. With both env vars unset, backend fails open so REST apps stay connectable.
+    monkeypatch.delenv("AGENTCC_REST_RUNTIME_CONFIGURED", raising=False)
+    with patch(
+        "agentcc.views.connector_catalog._connected_app_ids", return_value=set()
+    ):
+        open_resp = ConnectorCatalogAppView.as_view()(
+            _make_request(f"/agentcc/connectors/catalog/{app_id}/", org=org),
+            app_id=app_id,
+        )
+        assert open_resp.status_code == 200
+        res = open_resp.data["result"]
+        assert res.get("status") != "coming_soon"
+        assert res.get("unavailable_reason") is None
+        assert res["default_provider"] == "futureagi-rest"
+        assert res.get("local_only") is not True
+
+    # 3. With AGENTCC_CONNECTORS_RUNTIME_URL set: connectable (200, not 409) with tenant URL fields.
+    monkeypatch.setenv(
+        "AGENTCC_CONNECTORS_RUNTIME_URL", "http://connectors-runtime:8090"
+    )
+    with patch(
+        "agentcc.views.connector_catalog._connected_app_ids", return_value=set()
+    ):
+        unlocked_resp = ConnectorCatalogAppView.as_view()(
+            _make_request(f"/agentcc/connectors/catalog/{app_id}/", org=org),
+            app_id=app_id,
+        )
+        assert unlocked_resp.status_code == 200
+        unlocked = unlocked_resp.data["result"]
+        assert unlocked.get("status") != "coming_soon"
+        assert unlocked.get("unavailable_reason") is None
+        assert unlocked["default_provider"] == "futureagi-rest"
+        parts = unlocked["providers"][0]["auth"]["credentialParts"]
+        assert any(part.get("label") == tenant_label for part in parts)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("app_id", "tenant_label"),
+    [
+        ("okta", "Okta domain URL"),
+        ("jira", "Jira site URL"),
+        ("confluence", "Confluence site URL"),
+    ],
+)
+def test_shipped_bundle_serves_rest_apps_with_tenant_urls_when_runtime_set(
+    monkeypatch, app_id, tenant_label
+):
+    monkeypatch.delenv("AGENTCC_CONNECTOR_CATALOG_PATH", raising=False)
+    monkeypatch.delenv("AGENTCC_REST_RUNTIME_CONFIGURED", raising=False)
+    monkeypatch.setenv(
+        "AGENTCC_CONNECTORS_RUNTIME_URL", "http://connectors-runtime:8090"
+    )
+    monkeypatch.setattr(catalog_views, "_CACHED_KEY", None)
+    monkeypatch.setattr(catalog_views, "_CACHED_BUNDLE", None)
+
+    org = SimpleNamespace(id="org-shipped")
+    with patch(
+        "agentcc.views.connector_catalog._connected_app_ids", return_value=set()
+    ):
+        resp = ConnectorCatalogAppView.as_view()(
+            _make_request(f"/agentcc/connectors/catalog/{app_id}/", org=org),
+            app_id=app_id,
+        )
+    assert resp.status_code == 200
+    result = resp.data["result"]
+    assert result.get("status") != "coming_soon"
+    assert result.get("unavailable_reason") is None
+    assert result["default_provider"] == "futureagi-rest"
+    parts = result["providers"][0]["auth"]["credentialParts"]
+    assert any(
+        part.get("kind") == "host_selector" and part.get("label") == tenant_label
+        for part in parts
+    )

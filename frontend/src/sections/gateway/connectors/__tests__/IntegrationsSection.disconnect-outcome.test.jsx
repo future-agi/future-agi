@@ -335,6 +335,7 @@ describe("the disconnect confirm of a sign-in app", () => {
     expect(items).toEqual([
       `Everyone’s gateway sign-ins for ${SLATE_NAME}, including yours.`,
       `The organization's OAuth setup for ${SLATE_NAME}.`,
+      `${SLATE} — impact could not be confirmed`,
     ]);
     expect(confirm).toHaveTextContent(
       "Vendor accounts and data will not be deleted.",
@@ -369,6 +370,7 @@ describe("the disconnect confirm of a sign-in app", () => {
     ).toEqual([
       `Everyone’s gateway sign-ins for ${SLATE_NAME}, including yours.`,
       `The organization's OAuth setup for ${SLATE_NAME}.`,
+      `${SLATE} — impact could not be confirmed`,
     ]);
   });
 
@@ -393,6 +395,7 @@ describe("the disconnect confirm of a sign-in app", () => {
     ).toEqual([
       `Any gateway sign-ins people made for ${SLATE_NAME}.`,
       `The organization’s shared gateway sign-in for ${SLATE_NAME}.`,
+      `${SLATE} — impact could not be confirmed`,
     ]);
   });
 });

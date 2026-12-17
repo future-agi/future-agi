@@ -1451,7 +1451,7 @@ func (f *LogFlusher) spoolRecords(records []TraceRecord, events []json.RawMessag
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	evicted, err := f.spool.Put(ctx, batch)
+	evictedBatches, evictedRecords, err := f.spool.Put(ctx, batch)
 	if err != nil {
 		slog.Error("log flusher: spool write failed", "error", err, "count", len(records))
 		return false
@@ -1460,11 +1460,15 @@ func (f *LogFlusher) spoolRecords(records []TraceRecord, events []json.RawMessag
 		slog.Warn("log flusher: entries without a request id are not spooled", "count", skipped)
 		f.countLost(skipped)
 		f.countDropped(reasonNoRequestID, int64(skipped))
+		f.droppedRecords.Add(int64(skipped))
 	}
-	if evicted > 0 {
+	if evictedBatches > 0 {
 		slog.Warn("log flusher: spool full, oldest batches dropped (their spend is kept for the budget seed)",
-			"dropped_batches", evicted)
-		f.countDropped(logspool.ReasonSize, int64(evicted))
+			"dropped_batches", evictedBatches, "dropped_records", evictedRecords)
+		f.countDropped(logspool.ReasonSize, int64(evictedBatches))
+	}
+	if evictedRecords > 0 {
+		f.droppedRecords.Add(int64(evictedRecords))
 	}
 	f.spoolMu.Lock()
 	f.spooled++
@@ -1484,6 +1488,7 @@ func (f *LogFlusher) spoolSpill() {
 	}
 	if !f.spoolRecords(spill, nil) {
 		slog.Error("log flusher: could not spool records the buffer refused, dropping them", "count", len(spill))
+		f.droppedRecords.Add(int64(len(spill)))
 		f.drop(spill)
 	}
 }
@@ -1495,6 +1500,13 @@ func (f *LogFlusher) countDropped(reason string, n int64) {
 		f.dropped = map[string]int64{}
 	}
 	f.dropped[reason] += n
+}
+
+func (f *LogFlusher) countSpooledDrop(reason string, b *logspool.Batch) {
+	f.countDropped(reason, 1)
+	if b != nil && len(b.Entries) > 0 {
+		f.droppedRecords.Add(int64(len(b.Entries)))
+	}
 }
 
 // requestDrain asks Run to deliver the spooled batches.
@@ -1563,7 +1575,7 @@ func (f *LogFlusher) drainOne(ctx context.Context, lease *logspool.Lease, st log
 	switch {
 	case st.Corrupt || st.Batch == nil || !st.Batch.Verify(f.spoolKey):
 		if lease.Drop(ctx, st.ID) == nil {
-			f.countDropped(logspool.ReasonMAC, 1)
+			f.countSpooledDrop(logspool.ReasonMAC, st.Batch)
 			slog.Error("log flusher: a spooled batch failed its integrity check and was dropped")
 		}
 		return true
@@ -1571,7 +1583,7 @@ func (f *LogFlusher) drainOne(ctx context.Context, lease *logspool.Lease, st log
 		return lease.Remove(ctx, st.ID) == nil
 	case !st.ExpireAt.IsZero() && time.Now().After(st.ExpireAt):
 		if lease.Evict(ctx, st.ID) == nil {
-			f.countDropped(logspool.ReasonAge, 1)
+			f.countSpooledDrop(logspool.ReasonAge, st.Batch)
 			slog.Warn("log flusher: a spooled batch passed its age bound and was dropped (its spend is kept for the budget seed)")
 		}
 		return true
@@ -1588,7 +1600,7 @@ func (f *LogFlusher) drainOne(ctx context.Context, lease *logspool.Lease, st log
 		return lease.Delivered(ctx, st.ID) == nil
 	case err == nil && permanentRefusal(status, code):
 		if lease.Remove(ctx, st.ID) == nil {
-			f.countDropped(logspool.ReasonRefused, 1)
+			f.countSpooledDrop(logspool.ReasonRefused, st.Batch)
 			slog.Error("log flusher: the webhook refused a spooled batch as malformed; it was removed", "status", status)
 		}
 		return true

@@ -463,6 +463,71 @@ def reconcile_model_hub_credentials(
     }
 
 
+def reconcile_org_api_keys(*, using: str = DEFAULT_DB_ALIAS) -> dict[str, Any]:
+    """Idempotently seal legacy plaintext OrgApiKey secrets once persistent keys exist."""
+    from accounts import api_secrets
+    from accounts.management.commands.seal_org_api_keys import (
+        inspect_status,
+        run_backfill,
+        seal_columns_present,
+    )
+    from accounts.services.org_api_key_secret import (
+        has_api_secret_pepper,
+        has_persistent_encryption_key,
+    )
+    from integrations.services.credentials import EncryptionKeyNotConfigured
+
+    if not seal_columns_present(using=using):
+        return {
+            "sealed": 0,
+            "updated": 0,
+            "status": "skipped_schema_not_migrated",
+        }
+
+    status_counts = inspect_status(using=using)
+    if (
+        status_counts["legacy_plaintext"] == 0
+        and status_counts["needs_hash_or_hint"] == 0
+    ):
+        return {"sealed": 0, "updated": 0, **status_counts, "status": "clean"}
+
+    try:
+        has_key = has_persistent_encryption_key()
+    except EncryptionKeyNotConfigured:
+        return {
+            "sealed": 0,
+            "updated": 0,
+            **status_counts,
+            "status": "skipped_invalid_key",
+        }
+    if not has_key:
+        return {
+            "sealed": 0,
+            "updated": 0,
+            **status_counts,
+            "status": "skipped_ephemeral_key",
+        }
+
+    try:
+        has_pepper = has_api_secret_pepper()
+    except api_secrets.ApiSecretConfigError:
+        return {
+            "sealed": 0,
+            "updated": 0,
+            **status_counts,
+            "status": "skipped_invalid_pepper",
+        }
+    if not has_pepper:
+        return {
+            "sealed": 0,
+            "updated": 0,
+            **status_counts,
+            "status": "skipped_unconfigured_pepper",
+        }
+
+    return run_backfill(batch_size=BATCH_SIZE, using=using)
+
+
 def reconcile_all(
     *,
     phase: str | None = None,
@@ -481,6 +546,7 @@ def reconcile_all(
     if effective_phase in ("all", "post-rollout"):
         summary["monitors"] = reconcile_monitor_delivery_credentials(using=using)
         summary["model_hub_credentials"] = reconcile_model_hub_credentials(using=using)
+        summary["org_api_keys"] = reconcile_org_api_keys(using=using)
 
     return summary
 
