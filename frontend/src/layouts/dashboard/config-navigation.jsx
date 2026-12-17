@@ -142,13 +142,13 @@ const ICONS = {
 // ----------------------------------------------------------------------
 
 export function useNavData() {
-  const omegaProducts = useOmegaProducts();
+  const { currentWorkspaceId, currentWorkspaceRole } = useWorkspace();
+  const omegaProducts = useOmegaProducts({ workspaceId: currentWorkspaceId });
   const { enabled: omegaEnabled } = useOmegaConsole();
   const pathname = usePathname();
   const omegaOff = !omegaEnabled && omegaConsoleSwitch() === OMEGA_SWITCH.OFF;
   const omegaOffPath = omegaOff ? agentInfrastructureOffPath(pathname) : null;
   const { user } = useAuthContext();
-  const { currentWorkspaceRole } = useWorkspace();
   const userOrgRole = user?.organization_role;
   const userDefaultWsRole = user?.default_workspace_role;
   const isOwner = userOrgRole === "Owner";
@@ -438,7 +438,11 @@ export function useNavData() {
       sections,
       omegaEnabled,
       omegaProducts.listed,
-      { hostedWithheld: omegaProducts.hostedWithheld, offPath: omegaOffPath },
+      {
+        hostedWithheld: omegaProducts.hostedWithheld,
+        offPath: omegaOffPath,
+        needsSetup: omegaProducts.needsSetup,
+      }
     );
   }, [
     isOwner,
@@ -456,6 +460,7 @@ export function useNavData() {
     omegaOffPath,
     omegaProducts.listed,
     omegaProducts.hostedWithheld,
+    omegaProducts.needsSetup,
   ]);
   return data;
 }

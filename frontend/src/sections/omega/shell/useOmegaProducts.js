@@ -1,7 +1,9 @@
-import { useMemo } from "react";
+import { useCallback, useMemo, useSyncExternalStore } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 
 import { useCapabilities } from "src/hooks/useCapabilities";
 
+import { isDeploymentsOff } from "../deployments/lib/engineHint";
 import { isOmegaConsoleEnabled } from "./flags";
 
 import {
@@ -22,16 +24,51 @@ const SELF_HOSTED_MODES = new Set(["oss", "oss_locked", "enterprise"]);
 const isNotAdmitted = (feature) =>
   feature?.allowed === false && feature.reason_code === "PRODUCT_NOT_ADMITTED";
 
+function hasDeploymentsEngineMissing(queryClient, workspaceId) {
+  if (
+    workspaceId === null ||
+    workspaceId === undefined ||
+    workspaceId === ""
+  ) {
+    return false;
+  }
+  const listQuery = queryClient.getQueryCache().find({
+    queryKey: ["omega-deployments", workspaceId, "list"],
+    exact: true,
+  });
+  if (!listQuery || listQuery.state.status === "success") {
+    return false;
+  }
+  return (
+    listQuery.state.status === "error" &&
+    isDeploymentsOff(listQuery.state.error)
+  );
+}
+
 /**
  * Product admission and hosted-withheld sidebar information share one cached
  * /api/capabilities/ observation. The informational rows never change
  * statusOf/listed, which still decide route access and working navigation.
  */
-export function useOmegaProducts() {
+export function useOmegaProducts({ workspaceId = null } = {}) {
   // Plain Future AGI builds (flag off) keep the capabilities query's default.
   const { data, isLoading, isError } = useCapabilities({
     staleTime: isOmegaConsoleEnabled() ? ROLLOUT_STALE_MS : Infinity,
   });
+  const queryClient = useQueryClient();
+  const subscribeDeployments = useCallback(
+    (onStoreChange) => queryClient.getQueryCache().subscribe(onStoreChange),
+    [queryClient],
+  );
+  const getDeploymentsMissing = useCallback(
+    () => hasDeploymentsEngineMissing(queryClient, workspaceId),
+    [queryClient, workspaceId],
+  );
+  const deploymentsEngineMissing = useSyncExternalStore(
+    subscribeDeployments,
+    getDeploymentsMissing,
+    () => false,
+  );
   return useMemo(() => {
     const statuses = Object.fromEntries(
       OMEGA_PRODUCTS.map((product) => [
@@ -66,8 +103,12 @@ export function useOmegaProducts() {
         Boolean(HOSTED_PART[product]) &&
         isNotAdmitted(data?.features?.[HOSTED_PART[product]]) &&
         isNotAdmitted(data?.features?.[capabilityIdFor(product)]),
+      needsSetup: (product) =>
+        isSelfHosted &&
+        product === OMEGA_PRODUCT.DEPLOYMENTS &&
+        deploymentsEngineMissing,
     };
-  }, [data, isLoading, isError]);
+  }, [data, isLoading, isError, deploymentsEngineMissing]);
 }
 
 export function useOmegaProductStatus(product) {
