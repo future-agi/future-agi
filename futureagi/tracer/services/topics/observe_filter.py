@@ -5,10 +5,12 @@ travel inside ``filters``: the list views validate filter columns strictly.
 The list action calls ``apply_topic_filter`` first in its body, after
 validation; it turns the topic into the id-list filter the lists already
 accept (``session_id`` or ``trace_id`` ``in`` the newest MAX_IDS units of the
-topic in the list's window). The action passes its 200 response through
-``attach_topic_meta``, which adds ``metadata.topic_filter`` so the page can
-say what it shows. These are calls, not a decorator: the list deadline
-wrappers expect ``@action`` to sit directly on the handler.
+topic in the list's window). The ClickHouse client sends a list that long
+as external data (``clickhouse.external_id_sets``), never as SQL text, so a
+topic of any size stays under ``max_query_size``. The action passes its 200
+response through ``attach_topic_meta``, which adds ``metadata.topic_filter``
+so the page can say what it shows. These are calls, not a decorator: the
+list deadline wrappers expect ``@action`` to sit directly on the handler.
 
 An unknown topic, a topic of another project, or Topics off for the caller
 leaves the list as it is, with no ``topic_filter`` in the response.

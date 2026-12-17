@@ -243,6 +243,120 @@ def test_an_unknown_read_post_field_is_still_refused(observe_project):
     assert captured == {}
 
 
+def _bulk_sorted(observe_project, count):
+    """A topic of ``count`` sessions, one a second back from now, newest
+    first in the returned facts."""
+    from tracer.models.topics import TopicAssignment, TopicSessionFact
+
+    refunds = _topics.topic(observe_project, "Refunds")
+    now = timezone.now()
+    facts = [
+        TopicSessionFact(
+            project=observe_project,
+            unit="sessions",
+            unit_id=str(uuid.uuid4()),
+            started_at=now - timedelta(seconds=index + 1),
+        )
+        for index in range(count)
+    ]
+    TopicSessionFact.no_workspace_objects.bulk_create(facts, batch_size=2000)
+    TopicAssignment.no_workspace_objects.bulk_create(
+        [
+            TopicAssignment(
+                project=observe_project,
+                lens="want",
+                fact=fact,
+                unit_id=fact.unit_id,
+                started_at=fact.started_at,
+                topic=refunds,
+                assigned_by="centroid",
+                taxonomy_version=1,
+            )
+            for fact in facts
+        ],
+        batch_size=2000,
+    )
+    return refunds, facts, now
+
+
+@pytest.mark.django_db
+def test_a_13k_topic_filters_to_its_newest_10000_and_counts_all(observe_project):
+    refunds, facts, now = _bulk_sorted(observe_project, 13_000)
+
+    entries, meta = observe_filter.topic_filter_entries(
+        str(observe_project.id),
+        f"want:{refunds.id}",
+        "sessions",
+        (now - timedelta(days=1), now),
+    )
+
+    (id_filter,) = entries
+    assert id_filter["column_id"] == "session_id"
+    assert id_filter["filter_config"]["filter_value"] == [
+        fact.unit_id for fact in facts[: observe_filter.MAX_IDS]
+    ]
+    topic_filter = meta["topic_filter"]
+    assert topic_filter["matched"] == 13_000
+    assert topic_filter["truncated"] is True
+
+
+@pytest.mark.django_db
+def test_the_session_list_statements_send_a_10k_topic_as_external_data():
+    """Every statement the session list issues for a topic of 10,000
+    sessions keeps the ids out of its SQL text: the client sends them as
+    an external table, so the statement stays far under max_query_size."""
+    from tracer.services.clickhouse.external_id_sets import externalize_id_sets
+    from tracer.services.clickhouse.v2.query_builders.session_list import (
+        SessionListQueryBuilderV2,
+    )
+
+    ids = [str(uuid.uuid4()) for _ in range(observe_filter.MAX_IDS)]
+    end = timezone.now()
+    builder = SessionListQueryBuilderV2(
+        project_id=PROJECT,
+        filters=[
+            {
+                "column_id": "created_at",
+                "filter_config": {
+                    "filter_type": "datetime",
+                    "filter_op": "between",
+                    "filter_value": [
+                        (end - timedelta(days=7)).isoformat(),
+                        end.isoformat(),
+                    ],
+                },
+            },
+            {
+                "column_id": "session_id",
+                "filter_config": {
+                    "filter_type": "text",
+                    "filter_op": "in",
+                    "filter_value": ids,
+                },
+            },
+        ],
+        page_size=25,
+    )
+    statements = [
+        builder.build_candidate_page_query(),
+        builder.build_candidate_count_query(),
+    ]
+    for sql, params in statements:
+        assert any(
+            isinstance(value, tuple) and len(value) == len(ids)
+            for value in params.values()
+        )
+        sent, bound, tables = externalize_id_sets(sql, params)
+        assert tables, sql[:400]
+        assert all(len(table["data"]) == len(ids) for table in tables)
+        assert not any(
+            isinstance(value, tuple | list) and len(value) > 100
+            for value in bound.values()
+        )
+        assert ids[0] not in sent and ids[-1] not in sent
+        assert len(sent) < 200_000
+
+
 @pytest.mark.django_db
 def test_with_topics_off_the_session_list_reads_as_before(observe_project):
     from tracer.views.trace_session import TraceSessionView
