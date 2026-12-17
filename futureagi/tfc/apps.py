@@ -38,7 +38,7 @@ class TfcConfig(AppConfig):
     def _tighten_bundled_storage_policy():
         import sys
 
-        if any(
+        if (sys.argv and sys.argv[0] == "-c") or any(
             arg in sys.argv
             for arg in (
                 "pytest",

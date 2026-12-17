@@ -18,6 +18,7 @@ import {
   Menu,
   MenuItem,
   Stack,
+  Tooltip,
   Typography,
 } from "@mui/material";
 import {
@@ -46,6 +47,7 @@ import {
 } from "../components/frame";
 import ConfirmDialog from "../components/ConfirmDialog";
 import GatewayAdminOnly from "../components/GatewayAdminOnly";
+import { GATEWAY_VIEWER_KEY_REASON as VIEWER_KEY_REASON } from "../constants/gatewayAdmin";
 import StackedRowCards from "../components/StackedRowCards";
 import StackedCardsSkeleton from "../components/StackedCardsSkeleton";
 import { useGatewayContext } from "../context/useGatewayContext";
@@ -467,22 +469,26 @@ function rotationFeedback(result) {
   return { rotationStatus, notes };
 }
 
+// The server refuses a gateway key write below the organization Member level
+// (CanManageGatewayAPIKeys, agentcc/permissions.py), so a Viewer's Create key
+// is disabled and the page says why, with a key list or without one.
+const KEY_CREATE_LEVEL = 3;
+
 // Providers & keys > Gateway keys: the keys apps use to call the gateway, on the
-// gateway page frame. Personal creation belongs to every active org member,
-// including Viewers. Configuration controls retain their admin gate;
-// the server checks live membership and authenticated session provenance.
+// gateway page frame. Personal creation belongs to every active org Member or
+// above; Viewers are read-only. Configuration controls retain their admin
+// gate; the server checks live membership and authenticated session provenance.
 export default function KeyManagementSection() {
   const { canEdit: canWrite } = useGatewayAdmin();
   const { canRevoke, userId, organizationId } = useKeyRevocation();
   const { orgLevel, currentOrganizationId, isReady } = useOrganization();
   const parsedOrgLevel =
     orgLevel != null && orgLevel !== "" ? Number(orgLevel) : NaN;
-  const canCreate = Boolean(
-    isReady &&
-      currentOrganizationId &&
-      Number.isFinite(parsedOrgLevel) &&
-      parsedOrgLevel >= 1,
+  const membershipLoaded = Boolean(
+    isReady && currentOrganizationId && Number.isFinite(parsedOrgLevel),
   );
+  const canCreate = membershipLoaded && parsedOrgLevel >= KEY_CREATE_LEVEL;
+  const viewerOnly = membershipLoaded && parsedOrgLevel < KEY_CREATE_LEVEL;
   const {
     gatewayId,
     gateway,
@@ -1039,6 +1045,19 @@ export default function KeyManagementSection() {
     );
   }
 
+  const createKeyButton = (
+    <Button
+      ref={createButtonRef}
+      variant="contained"
+      color="primary"
+      startIcon={<FaIcon name="add" />}
+      onClick={() => canCreate && setCreateOpen(true)}
+      disabled={!canCreate}
+    >
+      Create key
+    </Button>
+  );
+
   return (
     <GatewayPageFrame
       title="Gateway keys"
@@ -1062,21 +1081,31 @@ export default function KeyManagementSection() {
               {syncMutation.isPending ? "Syncing..." : "Sync from gateway"}
             </Button>
           </GatewayAdminOnly>
-          {!noKeys && (
-            <Button
-              ref={createButtonRef}
-              variant="contained"
-              color="primary"
-              startIcon={<FaIcon name="add" />}
-              onClick={() => canCreate && setCreateOpen(true)}
-              disabled={!canCreate}
-            >
-              Create key
-            </Button>
-          )}
+          {!noKeys &&
+            (viewerOnly ? (
+              // A disabled button fires no events: the tooltip sits on a span.
+              <Tooltip title={VIEWER_KEY_REASON}>
+                <span style={{ display: "inline-flex" }}>
+                  {createKeyButton}
+                </span>
+              </Tooltip>
+            ) : (
+              createKeyButton
+            ))}
         </>
       }
     >
+      {viewerOnly && (
+        <Typography
+          component="p"
+          typography="s2"
+          color="text.secondary"
+          data-testid="gateway-keys-viewer-reason"
+          sx={{ mb: 1.5 }}
+        >
+          {VIEWER_KEY_REASON}
+        </Typography>
+      )}
       {body}
 
       <KeyDetailDrawer

@@ -1,19 +1,62 @@
 // Shared Scaling & Concurrency + Opt-In Observe Tracing model, defaults,
 // validation and cost/capacity helpers for Deployments (Create Wizard + Detail).
 
-export const PLAN_MAX_REPLICAS = {
-  dev: 2,
-  team: 25,
-  business: 150,
-  enterprise: 500,
-};
+import {
+  DEPLOYMENT_TIER_LIMITS,
+  PLAN_ALIAS_MAP,
+} from "src/sections/settings/PricingV3/constants";
 
-export const PLAN_LABELS = {
-  dev: "Dev",
-  team: "Team",
-  business: "Business",
-  enterprise: "Enterprise",
-};
+export const PLAN_MAX_REPLICAS = Object.freeze({
+  dev: DEPLOYMENT_TIER_LIMITS.developer.maxReplicas,
+  developer: DEPLOYMENT_TIER_LIMITS.developer.maxReplicas,
+  free: DEPLOYMENT_TIER_LIMITS.developer.maxReplicas,
+  startup: DEPLOYMENT_TIER_LIMITS.team.maxReplicas,
+  team: DEPLOYMENT_TIER_LIMITS.team.maxReplicas,
+  business: DEPLOYMENT_TIER_LIMITS.business.maxReplicas,
+  enterprise: DEPLOYMENT_TIER_LIMITS.enterprise.maxReplicas,
+  custom: DEPLOYMENT_TIER_LIMITS.enterprise.maxReplicas,
+});
+
+export const PLAN_LABELS = Object.freeze({
+  dev: DEPLOYMENT_TIER_LIMITS.developer.label,
+  developer: DEPLOYMENT_TIER_LIMITS.developer.label,
+  free: DEPLOYMENT_TIER_LIMITS.developer.label,
+  startup: DEPLOYMENT_TIER_LIMITS.team.label,
+  team: DEPLOYMENT_TIER_LIMITS.team.label,
+  business: DEPLOYMENT_TIER_LIMITS.business.label,
+  enterprise: DEPLOYMENT_TIER_LIMITS.enterprise.label,
+  custom: DEPLOYMENT_TIER_LIMITS.enterprise.label,
+});
+
+export function normalizeDeploymentPlan(rawPlan, fallback = "team") {
+  if (typeof rawPlan !== "string") return fallback;
+  const key = rawPlan.trim().toLowerCase();
+  if (!key) return fallback;
+  if (key === "dev") return "developer";
+  if (Object.hasOwn(PLAN_ALIAS_MAP, key)) return PLAN_ALIAS_MAP[key];
+  if (Object.hasOwn(DEPLOYMENT_TIER_LIMITS, key)) return key;
+  return fallback;
+}
+
+export function isUnlimitedReplicaCap(cap) {
+  if (cap === Infinity) return true;
+  return typeof cap === "string" && cap.trim().toLowerCase() === "unlimited";
+}
+
+export function planMaxReplicasFor(plan, fallback = "team") {
+  const tier = normalizeDeploymentPlan(plan, fallback);
+  return (
+    DEPLOYMENT_TIER_LIMITS[tier]?.maxReplicas ??
+    DEPLOYMENT_TIER_LIMITS.team.maxReplicas
+  );
+}
+
+export function clampReplicaCountToCap(value, cap) {
+  if (isUnlimitedReplicaCap(cap)) return value;
+  const n = Number(cap);
+  if (!Number.isFinite(n) || n <= 0) return value;
+  return Math.min(n, value);
+}
 
 export const DEFAULT_SCALING = Object.freeze({
   minReplicas: 0,
@@ -21,6 +64,19 @@ export const DEFAULT_SCALING = Object.freeze({
   concurrencyPerReplica: 10,
   idleScaleToZeroSeconds: 300,
 });
+
+export function defaultScalingForPlan(plan) {
+  const cap = planMaxReplicasFor(plan);
+  const maxReplicas = Math.max(
+    1,
+    clampReplicaCountToCap(DEFAULT_SCALING.maxReplicas, cap),
+  );
+  return {
+    ...DEFAULT_SCALING,
+    minReplicas: Math.min(DEFAULT_SCALING.minReplicas, maxReplicas),
+    maxReplicas,
+  };
+}
 
 export const DEFAULT_TRACING = Object.freeze({
   enabled: false,
@@ -170,13 +226,26 @@ export function normalizeTracing(raw = {}, observeFallback = null) {
   };
 }
 
-export function scalingProblems(scaling, { planCap = PLAN_MAX_REPLICAS.team } = {}) {
+export function scalingProblems(scaling, { plan, planCap } = {}) {
   const s = scaling || DEFAULT_SCALING;
   const problems = {};
   const minR = Number(s.minReplicas);
   const maxR = Number(s.maxReplicas);
   const conc = Number(s.concurrencyPerReplica);
   const idle = Number(s.idleScaleToZeroSeconds);
+  const resolvedCap =
+    planCap !== undefined
+      ? planCap
+      : plan !== undefined
+        ? planMaxReplicasFor(plan)
+        : PLAN_MAX_REPLICAS.team;
+  const numericCap =
+    !isUnlimitedReplicaCap(resolvedCap) &&
+    typeof resolvedCap === "number" &&
+    Number.isFinite(resolvedCap) &&
+    resolvedCap > 0
+      ? resolvedCap
+      : null;
 
   if (!Number.isInteger(minR) || minR < 0) {
     problems.minReplicas = "Min replicas must be 0 or greater.";
@@ -185,8 +254,8 @@ export function scalingProblems(scaling, { planCap = PLAN_MAX_REPLICAS.team } = 
     problems.maxReplicas = "Max replicas must be at least 1.";
   } else if (Number.isInteger(minR) && maxR < minR) {
     problems.maxReplicas = "Max replicas must be at least min replicas.";
-  } else if (planCap && maxR > planCap) {
-    problems.maxReplicas = `Exceeds plan cap of ${planCap} replicas.`;
+  } else if (numericCap !== null && maxR > numericCap) {
+    problems.maxReplicas = `Exceeds plan cap of ${numericCap} replicas.`;
   }
   if (!Number.isInteger(conc) || conc < 1 || conc > 100) {
     problems.concurrencyPerReplica = "Concurrency must be between 1 and 100.";

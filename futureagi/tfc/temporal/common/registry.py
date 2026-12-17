@@ -48,6 +48,7 @@ TEMPORAL_ACTIVITY_MODULES = [
     "model_hub.tasks.develop_dataset",
     "model_hub.tasks.annotation_automation",
     "model_hub.tasks.skills_hub_v11",
+    "model_hub.services.dataset_imports",
     "model_hub.tasks.sdk_evaluation_reconciler",
     # model_hub views
     "model_hub.views.run_prompt",
@@ -105,6 +106,9 @@ TEMPORAL_ACTIVITY_MODULES = [
     "tfc.temporal.schedules.agentcc_managed",
     # agentcc gateway API key secret rotation: grace period expiry
     "tfc.temporal.schedules.agentcc_key_rotation",
+    # org retention enforcement (gateway logs, eval results, simulation recordings)
+    "tfc.temporal.schedules.agentcc_retention",
+    "tfc.temporal.schedules.data_retention",
     # Self-hosted deployment registration and usage heartbeat
     "tfc.temporal.schedules.deployment_telemetry",
     # Agent Hub durable outbox, lease reaper, retention and rules notices

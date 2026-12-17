@@ -12,6 +12,7 @@ export default function PageHeader({
   info,
   actions,
   back,
+  titleProps,
   sx,
 }) {
   return (
@@ -38,6 +39,7 @@ export default function PageHeader({
           >
             <Typography
               component="h1"
+              {...titleProps}
               sx={{
                 ...dsTypography.title_md,
                 fontSize: 15,
@@ -45,6 +47,7 @@ export default function PageHeader({
                 fontWeight: 600,
                 color: "text.primary",
                 overflowWrap: "anywhere",
+                ...(titleProps?.sx || {}),
               }}
             >
               {title}
@@ -101,5 +104,6 @@ PageHeader.propTypes = {
   info: PropTypes.node,
   actions: PropTypes.node,
   back: PropTypes.node,
+  titleProps: PropTypes.object,
   sx: PropTypes.object,
 };

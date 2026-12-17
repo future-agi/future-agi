@@ -1,3 +1,4 @@
+import inspect
 import json
 import re
 import uuid
@@ -3097,6 +3098,21 @@ class EvaluationRunner:
         )
         return input_token_count
 
+    def _managed_judge_billing(self):
+        """Opt in to single-meter managed judge billing only without legacy billing."""
+        if log_and_deduct_cost_for_api_request is not None:
+            return None
+        try:
+            from evaluations.engine.instance import MANAGED_JUDGE_SINGLE_METER
+        except ImportError:
+            try:
+                from model_hub._compat.ext_symbols import (
+                    MANAGED_JUDGE_SINGLE_METER,
+                )
+            except ImportError:
+                MANAGED_JUDGE_SINGLE_METER = "managed_judge_single_meter"
+        return MANAGED_JUDGE_SINGLE_METER
+
     def _create_eval_instance(
         self,
         config,
@@ -3104,6 +3120,7 @@ class EvaluationRunner:
         model=ModelChoices.TURING_LARGE.value,
         kb_id=None,
         runtime_config=None,
+        managed_judge_billing=None,
         organization_id=None,
         workspace_id=None,
         actor_user_id=None,
@@ -3160,6 +3177,7 @@ class EvaluationRunner:
             ),
             "version_number": self.version_number,
             "is_futureagi": self.futureagi_eval,
+            "managed_judge_billing": managed_judge_billing,
             "use_working_copy": getattr(self, "use_working_copy", False),
         }
         if (
@@ -3169,6 +3187,14 @@ class EvaluationRunner:
         ):
             create_kwargs["resolved_version"] = self._resolved_version
 
+        sig = inspect.signature(create_eval_instance)
+        if not any(
+            param.kind == inspect.Parameter.VAR_KEYWORD
+            for param in sig.parameters.values()
+        ):
+            create_kwargs = {
+                k: v for k, v in create_kwargs.items() if k in sig.parameters
+            }
         instance, criteria = create_eval_instance(**create_kwargs)
 
         # Preserve side effects that dataset path reads via self
