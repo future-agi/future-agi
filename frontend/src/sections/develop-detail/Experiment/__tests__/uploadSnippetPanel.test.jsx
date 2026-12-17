@@ -19,11 +19,11 @@ vi.mock("src/sections/common/Runs/useRunActions", () => ({
   default: useRunActions,
 }));
 
-// The retired slot accepts and ignores these legacy props; keep testing them.
-/** @type {{ default: React.ComponentType<{ experimentId: string, runId: string, runLabel: string, exampleIds?: string[], onSimulateUpload?: () => void }> }} */
-const { default: ExternalRunSnippet } = await import("../ExternalRunSnippet");
 const { default: WaitingForResultsPanel } = await import(
   "../WaitingForResultsPanel"
+);
+const { default: UploadResultsPopover } = await import(
+  "../../ExperimentTab/UploadResultsPopover"
 );
 
 beforeEach(() => {
@@ -73,31 +73,33 @@ describe.each([false, true])("upload controls (prototype=%s)", (prototype) => {
     state.prototype = prototype;
   });
 
-  it("renders no upload command, simulation control or simulated tag", () => {
-    const onSimulateUpload = vi.fn();
+  it("renders UploadResultsPopover progress without upload command or simulation control", () => {
+    const anchor = document.createElement("button");
+    document.body.appendChild(anchor);
+    const onClose = vi.fn();
     wrap(
-      <ExternalRunSnippet
-        experimentId="e1"
-        runId="r1"
-        runLabel="#6A"
-        exampleIds={["row-1", "row-2"]}
-        onSimulateUpload={onSimulateUpload}
+      <UploadResultsPopover
+        run={{
+          experiment_id: "e1",
+          run_id: "r1",
+          label: "#6A",
+          status: "WaitingForResults",
+          counts: { total: 4, completed: 1, failed: 0, running: 0, queued: 0 },
+        }}
+        anchorEl={anchor}
+        onClose={onClose}
       />,
     );
-    expect(screen.queryAllByRole("tab")).toHaveLength(0);
+    expect(screen.getByText("Upload results for #6A")).toBeTruthy();
+    expect(screen.getByText(/rows uploaded/i)).toBeTruthy();
     expect(screen.queryByTestId("upload-snippet")).toBeNull();
     expect(screen.queryByTestId("download-sample-results")).toBeNull();
     expect(document.body.textContent).not.toMatch(
       /curl|pip install|python|npx|futureagi|FI_API_KEY/i,
     );
     expectNoSimulation();
-    expect(onSimulateUpload).not.toHaveBeenCalled();
-  });
-
-  it("renders no control without an upload callback", () => {
-    wrap(<ExternalRunSnippet experimentId="e1" runId="r1" runLabel="#6A" />);
-    expectNoSimulation();
-    expect(screen.queryByRole("button")).toBeNull();
+    expect(useRunActions).not.toHaveBeenCalled();
+    anchor.remove();
   });
 
   it("keeps the waiting state and navigation without creating upload actions", () => {
