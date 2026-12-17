@@ -8,7 +8,7 @@ import time
 import traceback
 import uuid
 from collections.abc import Mapping
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import dataclass
 from datetime import timedelta
 from decimal import Decimal
@@ -7488,7 +7488,9 @@ def _reset_for_hosted_rerun(test_execution, call_execution) -> None:
     allocation takes first, then the call's: no batch sees the call reset and
     claimable before it is the hosted runner's. The execution's other calls,
     and who records them, are left as they are. A call allocated from a
-    manifest keeps its manifest identity, so /batch adopts that same call."""
+    manifest keeps its manifest identity, so /batch adopts that same call. A
+    reconciled template call restores its detached row_id so the rerun builds
+    and adopts that template slot."""
     from simulate.services.alk_simulate_ingestion import (
         HOSTED_RUNNER_RESULT_SINK,
         MANIFEST_CALL_METADATA_KEYS,
@@ -7497,14 +7499,39 @@ def _reset_for_hosted_rerun(test_execution, call_execution) -> None:
 
     with transaction.atomic():
         TestExecution.no_workspace_objects.select_for_update().get(id=test_execution.id)
+        locked_call = (
+            CallExecution.objects.select_for_update()
+            .only("row_id", "call_metadata")
+            .get(pk=call_execution.pk)
+        )
+        restored_row_id: uuid.UUID | None = None
+        if locked_call.row_id is None and isinstance(locked_call.call_metadata, dict):
+            replaced_row_id = locked_call.call_metadata.get("template_row_id_replaced")
+            if replaced_row_id is not None and not isinstance(
+                replaced_row_id, (bool, dict, list, tuple, set)
+            ):
+                with suppress(ValueError, AttributeError, TypeError):
+                    restored_row_id = uuid.UUID(str(replaced_row_id).strip())
         clear_call_for_rerun(
             call_execution, keep_metadata_keys=MANIFEST_CALL_METADATA_KEYS
         )
+        update_fields = ["call_metadata", "status", "updated_at"]
+        if restored_row_id is not None:
+            call_execution.row_id = restored_row_id
+            call_execution.call_metadata = {
+                **(
+                    call_execution.call_metadata
+                    if isinstance(call_execution.call_metadata, dict)
+                    else {}
+                ),
+                "row_id": str(restored_row_id),
+            }
+            update_fields.append("row_id")
         call_execution.call_metadata = with_result_sink(
             call_execution.call_metadata, HOSTED_RUNNER_RESULT_SINK
         )
         call_execution.status = CallExecution.CallStatus.PENDING
-        call_execution.save(update_fields=["call_metadata", "status", "updated_at"])
+        call_execution.save(update_fields=update_fields)
 
 
 def _create_rerun_call_execution(call_execution):

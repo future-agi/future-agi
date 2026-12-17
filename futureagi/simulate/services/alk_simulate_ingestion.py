@@ -2250,16 +2250,16 @@ def _call_execution_key(call_execution: CallExecution) -> tuple[str, ...]:
     execution_key = call_metadata.get("harness_execution_key")
     if execution_key:
         return ("harness", str(execution_key))
-    row_id = call_execution.row_id
-    if not row_id:
+    row_key = str(call_execution.row_id) if call_execution.row_id else ""
+    if not row_key:
         replaced_row_id = call_metadata.get("template_row_id_replaced")
         if replaced_row_id is not None and not isinstance(
             replaced_row_id, (bool, dict, list, tuple, set)
         ):
-            row_id = str(replaced_row_id).strip() or None
+            row_key = str(replaced_row_id).strip()
     return (
         str(call_execution.scenario_id),
-        str(row_id) if row_id else "",
+        row_key,
     )
 
 

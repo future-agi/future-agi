@@ -644,3 +644,235 @@ def test_paged_batch_advances_after_template_reconcile(
             ).count()
             == 2
         )
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("mode", ["mapped", "unknown"])
+def test_hosted_rerun_restores_slot_for_reconciled_template_call(
+    user, organization, workspace, mode
+):
+    """Hosted rerun of a reconciled template call must restore its detached row_id
+    so build_start_runner_job maps 1 of 1 runner case and internal /batch adopts the
+    same call without creating duplicates."""
+    import uuid
+
+    from django.test import override_settings
+    from rest_framework.test import APIClient
+
+    from accounts.models import OrgApiKey
+    from model_hub.models.choices import DatasetSourceChoices, SourceChoices, StatusType
+    from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
+    from simulate.models import (
+        AgentDefinition,
+        RunTest,
+        Scenarios,
+        SimulatorAgent,
+    )
+    from simulate.models.test_execution import CallExecution, TestExecution
+    from simulate.services.alk_simulate_ingestion import (
+        HOSTED_RUNNER_RESULT_SINK,
+        create_alk_sim_call_execution_batch,
+    )
+    from simulate.services.hosted_runner import build_start_runner_job
+    from simulate.views.run_test import _reset_for_hosted_rerun
+    from tfc.middleware.workspace_context import clear_workspace_context
+
+    agent_def = AgentDefinition.objects.create(
+        agent_name=f"Template Rerun Agent {mode}",
+        agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+        inbound=True,
+        description="Agent for reconciled hosted rerun regression test",
+        organization=organization,
+        workspace=workspace,
+        languages=["en"],
+    )
+    sim_agent = SimulatorAgent.objects.create(
+        name=f"Template Rerun Simulator {mode}",
+        prompt="You are a customer.",
+        voice_provider="livekit",
+        voice_name="alk-simulator",
+        model="gpt-4o",
+        initial_message="Hi!",
+        organization=organization,
+        workspace=workspace,
+    )
+    dataset = Dataset.no_workspace_objects.create(
+        name=f"template-rerun-{mode}-{uuid.uuid4().hex[:8]}",
+        organization=organization,
+        workspace=workspace,
+        source=DatasetSourceChoices.SCENARIO.value,
+    )
+    columns = {
+        name: Column.objects.create(
+            dataset=dataset,
+            name=name,
+            data_type="persona" if name == "persona" else "text",
+            source=SourceChoices.OTHERS.value,
+        )
+        for name in ("persona", "situation", "outcome")
+    }
+    rows = []
+    for idx, (person, card) in enumerate(
+        (("Marie Dubois", "CARD118"), ("Clara Moreau", "CARD204"))
+    ):
+        row = Row.objects.create(dataset=dataset, order=idx)
+        for col_name, val in (
+            ("persona", str({"name": person})),
+            ("situation", f"Dispute charge on {card}"),
+            ("outcome", f"Passes when agent verifies {person} and {card}"),
+        ):
+            Cell.objects.create(
+                dataset=dataset,
+                column=columns[col_name],
+                row=row,
+                value=val,
+            )
+        rows.append(row)
+
+    scenario = Scenarios.objects.create(
+        name="R37 Banking Rerun",
+        description="Template dataset scenario",
+        source="test",
+        scenario_type=Scenarios.ScenarioTypes.DATASET,
+        organization=organization,
+        workspace=workspace,
+        agent_definition=agent_def,
+        simulator_agent=sim_agent,
+        dataset=dataset,
+        metadata={"origin": "template"},
+        status=StatusType.COMPLETED.value,
+    )
+    run_test = RunTest.objects.create(
+        name=f"Template Rerun {mode}",
+        description="Template run test",
+        agent_definition=agent_def,
+        simulator_agent=sim_agent,
+        organization=organization,
+        workspace=workspace,
+    )
+    run_test.scenarios.add(scenario)
+
+    api_key = OrgApiKey.no_workspace_objects.create(
+        name=f"alk-rerun-key-{mode}",
+        organization=organization,
+        workspace=workspace,
+        user=user,
+        type="user",
+    )
+    client = APIClient()
+    client.defaults.update(
+        HTTP_X_API_KEY=api_key.api_key,
+        HTTP_X_SECRET_KEY=api_key.secret_key,
+    )
+    clear_workspace_context()
+
+    alk_base = "/simulate/api/alk-simulate"
+    with (
+        patch("simulate.services.alk_simulate_ingestion.notify_simulation_update"),
+        patch(
+            "simulate.services.test_executor._run_simulate_evaluations_task.apply_async"
+        ),
+        patch("simulate.tasks.chat_sim.monitor_test_execution_for_chat.apply_async"),
+        patch("simulate.tasks.alk_sim.calculate_alk_voice_csat_score.apply_async"),
+        patch("simulate.services.test_executor.TestExecutor._deduct_call_cost"),
+        patch("simulate.utils.chat_simulation._aggregate_chat_metrics"),
+    ):
+        start = client.post(
+            f"{alk_base}/run-tests/{run_test.id}/test-executions/",
+            {},
+            format="json",
+        )
+        assert start.status_code == 200, start.content
+        execution_id = start.json()["result"]["test_execution_id"]
+        execution = TestExecution.no_workspace_objects.get(id=execution_id)
+
+        def _result_payload(case_num: int) -> dict[str, object]:
+            payload: dict[str, object] = {
+                "status": "completed",
+                "transcript": [
+                    {
+                        "speaker_role": "user",
+                        "content": f"Question {case_num}",
+                        "start_time_ms": 0,
+                        "end_time_ms": 2000,
+                    },
+                    {
+                        "speaker_role": "assistant",
+                        "content": f"Answer {case_num}",
+                        "start_time_ms": 2500,
+                        "end_time_ms": 4500,
+                    },
+                ],
+            }
+            if mode == "mapped":
+                payload.update(
+                    {
+                        "persona": {"name": f"Zoltan Rerun {case_num}"},
+                        "scenario": f"Hotel refund rerun {case_num}",
+                        "ideal_outcome": f"Confirm hotel refund rerun {case_num}",
+                    }
+                )
+            else:
+                payload["allow_positional_mapping"] = True
+            return payload
+
+        calls = []
+        for idx in range(2):
+            page = client.post(
+                f"{alk_base}/test-executions/{execution_id}/batch/",
+                {"count": 1},
+                format="json",
+            )
+            assert page.status_code == 200, page.content
+            (call_id,) = page.json()["result"]["call_execution_ids"]
+            call = CallExecution.objects.get(id=call_id)
+            patch_res = client.patch(
+                f"{alk_base}/call-executions/{call.id}/result/",
+                _result_payload(idx + 1),
+                format="json",
+            )
+            assert patch_res.status_code == 200, patch_res.content
+            call.refresh_from_db()
+            assert call.row_id is None
+            assert call.call_metadata["persona_attribution"] == mode
+            assert call.call_metadata["template_row_id_replaced"] == str(rows[idx].id)
+            calls.append(call)
+
+        call_1, call_2 = calls
+
+        _reset_for_hosted_rerun(execution, call_1)
+        call_1.refresh_from_db()
+        call_2.refresh_from_db()
+
+        assert call_1.status == CallExecution.CallStatus.PENDING
+        assert call_1.row_id == rows[0].id
+        assert call_1.call_metadata["row_id"] == str(rows[0].id)
+        assert call_1.call_metadata["result_sink"] == HOSTED_RUNNER_RESULT_SINK
+        assert "template_row_id_replaced" not in call_1.call_metadata
+        assert "persona_attribution" not in call_1.call_metadata
+        assert call_2.row_id is None
+        assert call_2.call_metadata["template_row_id_replaced"] == str(rows[1].id)
+
+        with override_settings(
+            ALK_RUNNER_DEFAULT_CHAT_TARGET="my_module:reply",
+            ALK_RUNNER_API_URL="http://localhost:8000",
+        ):
+            job = build_start_runner_job(
+                test_execution_id=str(execution.id),
+                run_test_id=str(run_test.id),
+                scenario_ids=[str(scenario.id)],
+                mode="chat",
+                call_execution_ids=[str(call_1.id)],
+            )
+        cases = job["spec"]["scenario"]["dataset"]
+        assert len(cases) == 1
+        assert cases[0]["persona"]["name"] == "Marie Dubois"
+
+        batch = create_alk_sim_call_execution_batch(execution)
+        assert batch.call_execution_ids == [str(call_1.id)]
+        assert (
+            CallExecution.objects.filter(
+                test_execution_id=execution.id, deleted=False
+            ).count()
+            == 2
+        )
