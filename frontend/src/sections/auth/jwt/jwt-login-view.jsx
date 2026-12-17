@@ -612,21 +612,28 @@ export default function JwtLoginView() {
   const nextStep = marketplaceRefusal ? null : shownDenial;
 
   const noAccount = errorMsg === NO_ACCOUNT;
-  const showPasskey = showSocial && browserSupportsWebAuthn();
+  const showPasskey = browserSupportsWebAuthn();
+  const showSso = showSocial;
   const showGoogle = showSocialSignIn && oauthProviders.google;
   const showGithub = showSocialSignIn && oauthProviders.github;
   // Google and GitHub go when unconfigured or a Marketplace refusal is held;
-  // the remaining providers fill the row.
+  // the remaining providers fill the row. On OSS/self-hosted installs where
+  // social sign-in is off, passkey sign-in still stays available whenever the
+  // browser supports WebAuthn.
   const providerCount =
-    (showGoogle ? 1 : 0) + (showGithub ? 1 : 0) + 1 + (showPasskey ? 1 : 0);
+    (showGoogle ? 1 : 0) +
+    (showGithub ? 1 : 0) +
+    (showSso ? 1 : 0) +
+    (showPasskey ? 1 : 0);
+  const activeProviderCount = providerCount;
   const providerGrid =
-    providerCount === 3
+    activeProviderCount === 3
       ? "sg-grid3"
-      : providerCount > 1
+      : activeProviderCount > 1
         ? "sg-grid2"
         : undefined;
 
-  const renderProviders = showSocial && (
+  const renderProviders = (showSocial || showPasskey) && (
     <>
       <div className={providerGrid}>
         {showGoogle && (
@@ -651,14 +658,16 @@ export default function JwtLoginView() {
             onClick={() => handleServiceProvider("github")}
           />
         )}
-        <Provider
-          icon={Ic.sso(16)}
-          label="SSO"
-          ariaLabel="Continue with SSO/SAML"
-          last={lastUsed === "sso"}
-          disabled={!!socialLoading || passkeyLoading}
-          onClick={handleSsoLogin}
-        />
+        {showSso && (
+          <Provider
+            icon={Ic.sso(16)}
+            label="SSO"
+            ariaLabel="Continue with SSO/SAML"
+            last={lastUsed === "sso"}
+            disabled={!!socialLoading || passkeyLoading}
+            onClick={handleSsoLogin}
+          />
+        )}
         {showPasskey && (
           <Provider
             icon={Ic.key(16)}

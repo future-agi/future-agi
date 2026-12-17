@@ -47,6 +47,17 @@ def _recorded_url(request: "HttpRequest", path: str) -> str:
     return redact_token_path(raw_url) if isinstance(raw_url, str) else path
 
 
+def _scrub_library_url(span: "Span", request: "HttpRequest") -> None:
+    from .middleware import is_skill_library_path
+
+    # Match the collection before parsing the query or validating the Host.
+    # CORS and readiness can finish the request before context enrichment.
+    if is_skill_library_path(request.path_info) and request.META.get("QUERY_STRING"):
+        for attribute in ("http.target", "http.url", "url.full"):
+            span.set_attribute(attribute, request.path)
+        span.set_attribute("url.query", "[REDACTED]")
+
+
 def _exported_text(text: str) -> str:
     """text with a checkout session or share bearer redacted.
 
@@ -64,10 +75,12 @@ _URL_ATTRIBUTES = ("http.url", "url.full", "url.path")
 
 
 def _redact_url_attributes(span: "Span") -> None:
-    """Redact the share bearer in the instrumentor's raw URL attributes.
+    """Redact share bearers and clear raw ``url.query`` on span URL attributes.
 
     A request answered before OTelContextMiddleware (a CORS preflight, the
     origin check, schema readiness) keeps these as the instrumentor set them.
+    Under OTel HTTP stable semconv, ``DjangoInstrumentor`` can also emit a raw
+    ``url.query`` attribute containing callback query parameters.
     """
     from tfc.logging.share_paths import redact_share_path
 
@@ -80,6 +93,8 @@ def _redact_url_attributes(span: "Span") -> None:
         if safe is not value:
             # A share link keeps redact_token_path's "[token]" placeholder.
             span.set_attribute(key, redact_token_path(safe))
+    if "url.query" in attributes:
+        span.set_attribute("url.query", "")
 
 
 def django_request_hook(span: "Span", request: "HttpRequest") -> None:
@@ -113,6 +128,8 @@ def django_request_hook(span: "Span", request: "HttpRequest") -> None:
         # the logging middleware resets its scope and these URLs are scrubbed.
         capture_span_values(span, request)
 
+        _scrub_library_url(span, request)
+
         # Add query string if present (masked)
         if request.GET:
             # Just indicate query params exist, don't log values here
@@ -140,6 +157,8 @@ def django_response_hook(
         return
 
     try:
+        # Also protect the final span if instrumentation reapplies HTTP attributes.
+        _scrub_library_url(span, request)
         # Get the resolved view name
         view_name = _get_view_name(request)
 
@@ -167,6 +186,11 @@ def django_response_hook(
         # Add user info if authenticated (after auth middleware)
         if hasattr(request, "user") and request.user.is_authenticated:
             span.set_attribute("enduser.id", str(request.user.id))
+
+        _redact_url_attributes(span)
+        # A library query keeps the "[REDACTED]" marker OTelContextMiddleware
+        # records, not the empty url.query left by the redaction above.
+        _scrub_library_url(span, request)
 
     except Exception:
         pass  # Don't fail the request if hook fails

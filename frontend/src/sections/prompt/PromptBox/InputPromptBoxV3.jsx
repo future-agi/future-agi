@@ -2,7 +2,6 @@ import {
   Box,
   Button,
   debounce,
-  Drawer,
   IconButton,
   useTheme,
 } from "@mui/material";
@@ -33,7 +32,7 @@ import GeneratePrompt from "../PromptDrawer/GeneratePrompt";
 import UploadedImageViewer from "./UploadedImageViewer";
 import GeneratePromptBolt from "./GeneratePromptBolt";
 import CustomImageBlot from "./CustomImageBlot";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
+import SideDrawer from "src/components/side-drawer";
 
 const Delta = Quill.import("delta");
 
@@ -444,7 +443,6 @@ const InputPromptBoxV3 = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [quillRef]);
 
-  const covered = useDrawerCovered(generatePromptOpen);
   return (
     <Box
       sx={{
@@ -569,10 +567,9 @@ const InputPromptBoxV3 = ({
         removeImageBlot={removeImageBlot}
         replaceImageBlot={replaceImageBlot}
       />
-      <Drawer
-        anchor="right"
+      <SideDrawer
+        size="lg"
         open={generatePromptOpen}
-        sx={coveredDrawerSx(covered)}
         onClose={() => setGeneratePromptOpen(false)}
         PaperProps={{
           sx: {
@@ -580,8 +577,6 @@ const InputPromptBoxV3 = ({
             width: "calc(100% - 450px)",
             position: "fixed",
             zIndex: 1,
-            borderRadius: "8px",
-            backgroundColor: "background.paper",
           },
         }}
         ModalProps={{
@@ -622,7 +617,7 @@ const InputPromptBoxV3 = ({
           title="Confirm Action"
           message="Are you sure you want to proceed? Your data will be lost"
         />
-      </Drawer>
+      </SideDrawer>
     </Box>
   );
 };
