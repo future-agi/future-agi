@@ -9,19 +9,19 @@ import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 
 const FRAMEWORKS = [
-  { id: "omega", label: "Omega", runtime: "Node 22", badge: "OM", protocols: ["/studio/v1", "/mcp", "/a2a"] },
-  { id: "langgraph-py", label: "LangGraph (Python)", runtime: "Python 3.12", badge: "LG", protocols: ["/studio/v1", "/mcp", "/a2a"] },
-  { id: "langgraph-js", label: "LangGraph (JS/TS)", runtime: "Node 22", badge: "LG", protocols: ["/studio/v1", "/mcp", "/a2a"] },
-  { id: "crewai", label: "CrewAI", runtime: "Python 3.12", badge: "CR", protocols: ["/studio/v1", "/mcp", "/a2a"] },
-  { id: "openai-agents", label: "OpenAI Agents SDK", runtime: "Python / TS", badge: "OA", protocols: ["/studio/v1", "/mcp", "/a2a"] },
-  { id: "claude-agent-sdk", label: "Anthropic Agent SDK", runtime: "Python / TS", badge: "AN", protocols: ["/studio/v1", "/mcp", "/a2a"] },
-  { id: "mastra", label: "Mastra", runtime: "Node 22", badge: "MS", protocols: ["/studio/v1", "/mcp", "/a2a"] },
-  { id: "pydantic-ai", label: "PydanticAI", runtime: "Python 3.12", badge: "PA", protocols: ["/studio/v1", "/mcp", "/a2a"] },
-  { id: "google-adk", label: "Google ADK", runtime: "Python 3.12", badge: "AD", protocols: ["/studio/v1", "/mcp", "/a2a"] },
-  { id: "autogen-agentchat", label: "AutoGen", runtime: "Python 3.12", badge: "AG", protocols: ["/studio/v1", "/mcp", "/a2a"] },
-  { id: "strands-agents", label: "Strands Agents", runtime: "Python 3.12", badge: "ST", protocols: ["/studio/v1", "/mcp", "/a2a"] },
-  { id: "mcp-server", label: "MCP Server", runtime: "Node / Python", badge: "MC", protocols: ["/mcp", "/health"] },
-  { id: "custom-http", label: "Custom HTTP / Docker", runtime: "OCI Container", badge: "DK", protocols: ["/studio/v1", "/mcp", "/a2a"] },
+  { id: "omega", label: "Omega", runtime: "Node 22", badge: "OM", protocols: ["/studio/v1", "/mcp", "/a2a"], verified: true },
+  { id: "langgraph-py", label: "LangGraph (Python)", runtime: "Python 3.12", badge: "LG", protocols: ["/studio/v1", "/mcp", "/a2a"], verified: false },
+  { id: "langgraph-js", label: "LangGraph (JS/TS)", runtime: "Node 22", badge: "LG", protocols: ["/studio/v1", "/mcp", "/a2a"], verified: true },
+  { id: "crewai", label: "CrewAI", runtime: "Python 3.12", badge: "CR", protocols: ["/studio/v1", "/mcp", "/a2a"], verified: true },
+  { id: "openai-agents", label: "OpenAI Agents SDK", runtime: "Python / TS", badge: "OA", protocols: ["/studio/v1", "/mcp", "/a2a"], verified: false },
+  { id: "claude-agent-sdk", label: "Anthropic Agent SDK", runtime: "Python / TS", badge: "AN", protocols: ["/studio/v1", "/mcp", "/a2a"], verified: false },
+  { id: "mastra", label: "Mastra", runtime: "Node 22", badge: "MS", protocols: ["/studio/v1", "/mcp", "/a2a"], verified: true },
+  { id: "pydantic-ai", label: "PydanticAI", runtime: "Python 3.12", badge: "PA", protocols: ["/studio/v1", "/mcp", "/a2a"], verified: false },
+  { id: "google-adk", label: "Google ADK", runtime: "Python 3.12", badge: "AD", protocols: ["/studio/v1", "/mcp", "/a2a"], verified: false },
+  { id: "autogen-agentchat", label: "AutoGen", runtime: "Python 3.12", badge: "AG", protocols: ["/studio/v1", "/mcp", "/a2a"], verified: false },
+  { id: "strands-agents", label: "Strands Agents", runtime: "Python 3.12", badge: "ST", protocols: ["/studio/v1", "/mcp", "/a2a"], verified: false },
+  { id: "mcp-server", label: "MCP Server", runtime: "Node / Python", badge: "MC", protocols: ["/mcp", "/health"], verified: true },
+  { id: "custom-http", label: "Custom HTTP / Docker", runtime: "OCI Container", badge: "DK", protocols: ["/studio/v1", "/mcp", "/a2a"], verified: true },
 ];
 
 export const TIER_ROWS = [
@@ -316,9 +316,27 @@ export default function AnyAgentFrameworkPanel({
                     {fw.runtime}
                   </Typography>
                 </Box>
-                <Typography typography="s2" fontWeight={isSelected ? 600 : 500} noWrap>
-                  {fw.label}
-                </Typography>
+                <Box
+                  sx={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: 0.5,
+                  }}
+                >
+                  <Typography typography="s2" fontWeight={isSelected ? 600 : 500} noWrap>
+                    {fw.label}
+                  </Typography>
+                  {!fw.verified && (
+                    <Chip
+                      size="small"
+                      variant="outlined"
+                      label="Preview"
+                      data-testid={`framework-preview-badge-${fw.id}`}
+                      sx={{ flexShrink: 0 }}
+                    />
+                  )}
+                </Box>
                 <Typography
                   typography="s3"
                   color="text.secondary"
