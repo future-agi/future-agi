@@ -175,7 +175,10 @@ def _send_email_alerts(org, logs):
     The cooldown starts here, when the alert fires: a conditional update claims
     it, so two ingests cannot both send, and a provider that keeps failing is
     not retried on every batch. The send runs as a background activity, so
-    ingestion never waits on a mail provider.
+    ingestion never waits on a mail provider. If that activity cannot be
+    started (no Temporal), the claim is handed back so the cooldown is not
+    spent on an email that was never sent, and the failure is kept on the
+    alert as its last delivery error.
 
     The events that need a threshold (error.rate_spike, latency.spike,
     cost.threshold) are not sent: an alert has no threshold to compare with.
@@ -183,7 +186,11 @@ def _send_email_alerts(org, logs):
     from django.db.models import Q
 
     from agentcc.models import AgentccEmailAlert
-    from agentcc.services.email_sender import send_alert_email_activity
+    from agentcc.services.email_sender import (
+        dispatch_error_message,
+        record_delivery_error,
+        send_alert_email_activity,
+    )
 
     now = datetime.now(UTC)
     alerts = AgentccEmailAlert.no_workspace_objects.filter(
@@ -230,12 +237,18 @@ def _send_email_alerts(org, logs):
                 ),
                 dispatch_timeout_seconds=5,
             )
-        except Exception:
+        except Exception as exc:
             logger.exception(
                 "email_alert_dispatch_failed",
                 alert_id=str(alert.id),
                 event_type=event_type,
             )
+            # Only while the claim is still ours: a later ingest that claimed
+            # the alert again keeps its own timestamp.
+            AgentccEmailAlert.no_workspace_objects.filter(
+                id=alert.id, last_triggered_at=now
+            ).update(last_triggered_at=alert.last_triggered_at)
+            record_delivery_error(alert.id, dispatch_error_message(exc))
 
 
 MAX_BODY_SIZE = 65536  # 64KB

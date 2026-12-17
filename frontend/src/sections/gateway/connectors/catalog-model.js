@@ -482,6 +482,9 @@ export function deriveMethodReadiness({
   const appliedProof =
     applied?.state === "applied" &&
     currentProof(applied, bound, [...ASSET_SCOPE, "setupRevision"], now);
+  // Require real server-side discovery or live health proof — never treat a
+  // static stored `tools` allowlist alone as confirmation that the server is
+  // reachable and serving tools.
   const serverDiscovered =
     !serverUnreachable &&
     (live?.state === "ready" ||
@@ -489,8 +492,10 @@ export function deriveMethodReadiness({
       server?.health === "healthy" ||
       server?.status === "healthy" ||
       server?.discovered === true ||
-      (Number.isFinite(server?.tool_count) && server.tool_count > 0) ||
-      (Array.isArray(server?.tools) && server.tools.length > 0));
+      Boolean(server?.last_discovered_at) ||
+      (server?.reachable !== false &&
+        Number.isFinite(server?.tool_count) &&
+        server.tool_count > 0));
   const confirmed =
     readinessReleased &&
     eligible &&
@@ -687,7 +692,7 @@ const HELD_REASONS = {
   [UNREACHABLE_HOST_REASON]:
     "This app's upstream endpoint is currently unreachable.",
   rest_runtime_not_configured:
-    "This app requires the connectors runtime, which is not configured on this deployment (set AGENTCC_CONNECTORS_RUNTIME_URL).",
+    "This app requires the deployment's connectors runtime, which is not configured yet.",
   managed_not_configured:
     "This managed connector requires platform-managed credentials that are not configured on this deployment.",
 };
@@ -759,7 +764,10 @@ const REST_RUNTIME_FALLBACK_APPS = new Set([
   "confluence",
 ]);
 
-function isRestRuntimeUnconfigured(app) {
+export const CONNECTORS_RUNTIME_DOCS_URL =
+  "https://docs.futureagi.com/gateway/connectors#connectors-runtime";
+
+export function isRestRuntimeUnconfigured(app) {
   if (!app) return false;
   const reasons = [
     app?.unavailable_reason,
@@ -837,10 +845,18 @@ function ownHeldReason(app) {
 // and can be connected today, and who can open the app itself. Returns
 // { text, instead: [{ id, name }] } with `text` a full sentence that never
 // repeats another held app's wording, or null for an app that is not held.
+export function heldBadgeLabel(app) {
+  if (isRestRuntimeUnconfigured(app)) {
+    return "Requires connectors runtime";
+  }
+  return "Not available yet";
+}
+
 export function heldNextStep(app, apps = [], { canManage = true } = {}) {
   if (appStatus(app) !== APP_STATUS.COMING_SOON) return null;
   const known = HELD_APPS[app.id];
   const gate = HELD_GATES[app.group];
+  const restRuntimeHeld = isRestRuntimeUnconfigured(app);
   const listed = new Map((apps || []).map((item) => [item.id, item]));
   const instead = (known?.instead || [])
     .map((id) => listed.get(id))
@@ -851,12 +867,15 @@ export function heldNextStep(app, apps = [], { canManage = true } = {}) {
         (item.providers?.length || item.servers?.length),
     )
     .map((item) => ({ id: item.id, name: item.name }));
-  const opener =
-    isRestRuntimeUnconfigured(app)
-      ? "ask your deployment operator to configure the connectors runtime (AGENTCC_CONNECTORS_RUNTIME_URL)"
-      : gate
-        ? `ask whoever runs this deployment to open ${gate.account} sign-in`
-        : `ask whoever runs this deployment when ${app.name} opens`;
+  const opener = restRuntimeHeld
+    ? canManage
+      ? "configure the connectors runtime by setting AGENTCC_CONNECTORS_RUNTIME_URL"
+      : "ask whoever runs this deployment to configure the connectors runtime"
+    : gate
+      ? `ask whoever runs this deployment to open ${gate.account} sign-in`
+      : `ask whoever runs this deployment when ${app.name} opens`;
+  const docsUrl =
+    restRuntimeHeld && canManage ? CONNECTORS_RUNTIME_DOCS_URL : null;
   const job = known?.job;
   if (!instead.length) {
     return {
@@ -864,14 +883,18 @@ export function heldNextStep(app, apps = [], { canManage = true } = {}) {
         ? `To ${job} with ${app.name}, ${opener}.`
         : `To use ${app.name}, ${opener}.`,
       instead,
+      ...(docsUrl ? { docsUrl } : {}),
     };
   }
   const names = instead.map((item) => item.name).join(" or ");
   return {
     text: canManage
       ? `To ${job} now, connect ${names} instead, or ${opener}.`
-      : `To ${job} now, an Owner or Admin can connect ${names} instead.`,
+      : restRuntimeHeld
+        ? `To ${job} now, an Owner or Admin can connect ${names} instead, or ${opener}.`
+        : `To ${job} now, an Owner or Admin can connect ${names} instead.`,
     instead,
+    ...(docsUrl ? { docsUrl } : {}),
   };
 }
 
@@ -1265,8 +1288,17 @@ export function summarizeCatalogCounts(apps) {
       }
     }
   }
+  const uniqueApps = new Set(
+    list.map((app) => canonicalProductKey(app)).filter(Boolean),
+  ).size;
+  const connectionMethods = list.reduce(
+    (sum, app) => sum + (Array.isArray(app?.providers) ? app.providers.length : 0),
+    0,
+  );
   return {
     total: list.length,
+    uniqueApps,
+    connectionMethods,
     connectable,
     comingSoon,
     verified,
@@ -1673,4 +1705,79 @@ export function appCountText({ total, shown, filtered }) {
 // The Connected tab count is per app, before search or facet filtering.
 export function confirmedAppCount(apps, confirmed) {
   return (apps || []).filter(confirmed).length;
+}
+
+
+const VARIANT_SUFFIX_RE = /(_mcp|-mcp|_api|-api|_rest|-rest|_oauth|-oauth)$/i;
+
+export function canonicalProductKey(app) {
+  const id = String(app?.id || "").trim().toLowerCase();
+  if (!id) return "";
+  const stripped = id.replace(VARIANT_SUFFIX_RE, "");
+  return stripped || id;
+}
+
+/**
+ * Group sibling vendor variants (for example `linear` + `linear_mcp`) under one
+ * app entry with explicit connection methods ordered ready-first.
+ */
+export function groupCatalogVariants(apps) {
+  const list = Array.isArray(apps) ? apps : [];
+  const byKey = new Map();
+  const order = [];
+
+  const methodRank = (method) => {
+    if (method.status !== APP_STATUS.COMING_SOON && method.ready) return 0;
+    if (method.status !== APP_STATUS.COMING_SOON) return 1;
+    return 2;
+  };
+
+  for (const app of list) {
+    if (!app) continue;
+    const key = canonicalProductKey(app);
+    if (!key) continue;
+    const primary = currentProvider(app);
+    const method = {
+      id: app.id,
+      name: app.name || app.id,
+      status: app.status || APP_STATUS.AVAILABLE,
+      ready: Boolean(primary && signInServed(primary)),
+      auth: appAuthText(app),
+    };
+    if (!byKey.has(key)) {
+      byKey.set(key, {
+        ...app,
+        canonicalId: key,
+        variantIds: [app.id],
+        connectionMethods: [method],
+        providers: [...(app.providers || [])],
+      });
+      order.push(key);
+    } else {
+      const entry = byKey.get(key);
+      if (!entry.variantIds.includes(app.id)) {
+        entry.variantIds.push(app.id);
+        entry.connectionMethods.push(method);
+      }
+      const seen = new Set(entry.providers.map((p) => p?.id));
+      for (const p of app.providers || []) {
+        if (!seen.has(p?.id)) {
+          entry.providers.push(p);
+          seen.add(p?.id);
+        }
+      }
+      if (
+        entry.status === APP_STATUS.COMING_SOON &&
+        app.status !== APP_STATUS.COMING_SOON
+      ) {
+        entry.status = app.status;
+      }
+    }
+  }
+
+  return order.map((key) => {
+    const entry = byKey.get(key);
+    entry.connectionMethods.sort((a, b) => methodRank(a) - methodRank(b));
+    return entry;
+  });
 }

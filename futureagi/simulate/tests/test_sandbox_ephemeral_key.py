@@ -208,10 +208,17 @@ def test_strict_ephemeral_key_mode_refuses_on_gateway_failure(monkeypatch):
     assert exc_info.value.status_code == 503
 
 
-@pytest.mark.django_db
-def test_reading_sandbox_mints_and_revokes_ephemeral_key(monkeypatch):
-    from simulate.services import agent_reading_sandbox
+# Readings and the reviewed writer run beside customer source, so they reach models
+# through the platform's endpoint on a per-run token and never hold a gateway key, not
+# even a per-run one.
+READING_ORG = "7d1f6c1e-0000-4000-8000-000000000004"
 
+
+@pytest.mark.django_db
+def test_reading_sandbox_gets_a_run_token_and_no_gateway_key(monkeypatch, settings):
+    from simulate.services import agent_reading_sandbox, reading_model_credentials
+
+    settings.HARNESS_PUBLIC_BASE_URL = "https://platform.example.test"
     monkeypatch.setenv("AGENTCC_BASE_URL", "https://gateway.example")
     monkeypatch.setenv("AGENTCC_HARNESS_API_KEY", "sk-shared-harness-key-reading")
     monkeypatch.setenv("AGENTCC_ADMIN_TOKEN", "admin-token-reading")
@@ -251,29 +258,30 @@ def test_reading_sandbox_mints_and_revokes_ephemeral_key(monkeypatch):
             b"tarbytes",
             {"run_id": "r1"},
             {"futureagi.reading": "test"},
-            organization_id="org-reading-1",
-            user_id="user-reading-1",
+            organization_id=READING_ORG,
         ) as (_sbx, ready_env, _timeout):
-            assert ready_env["AGENTCC_API_KEY"] == "sk-reading-ephemeral-value"
-            assert (
-                ready_env["ALK_CLAUDE_GATEWAY_API_KEY"] == "sk-reading-ephemeral-value"
+            token = ready_env["AGENTCC_API_KEY"]
+            assert token.startswith(reading_model_credentials.TOKEN_PREFIX)
+            assert ready_env["ALK_CLAUDE_GATEWAY_API_KEY"] == token
+            assert reading_model_credentials.authorize(token).organization_id == (
+                READING_ORG
             )
-            assert ready_env["AGENTCC_API_KEY"] != "sk-shared-harness-key-reading"
-            fake_client.revoke_key.assert_not_called()
 
-    fake_client.revoke_key.assert_called_once_with("key-reading-ephemeral-1")
-    metadata = fake_client.create_key.call_args.kwargs["metadata"]
-    assert metadata["org_id"] == "org-reading-1"
-    assert metadata["user_id"] == "user-reading-1"
-    assert metadata["billing"] == "platform_funded"
+    handed = repr(fake_sandbox.fs.upload_file.call_args_list) + repr(ready_env)
+    assert "sk-shared-harness-key-reading" not in handed
+    assert "sk-reading-ephemeral-value" not in handed
+    fake_client.create_key.assert_not_called()
+    with pytest.raises(HostedHarnessError):
+        reading_model_credentials.authorize(token)
 
 
 @pytest.mark.django_db
-def test_harness_source_writer_mints_and_revokes_ephemeral_key(
-    monkeypatch, organization
+def test_harness_source_writer_gets_a_run_token_and_no_gateway_key(
+    monkeypatch, settings, organization
 ):
-    from simulate.services import harness_source_writer
+    from simulate.services import harness_source_writer, reading_model_credentials
 
+    settings.HARNESS_PUBLIC_BASE_URL = "https://platform.example.test"
     monkeypatch.setenv("AGENTCC_BASE_URL", "https://gateway.example")
     monkeypatch.setenv("AGENTCC_HARNESS_API_KEY", "sk-shared-harness-key-writer")
     monkeypatch.setenv("AGENTCC_ADMIN_TOKEN", "admin-token-writer")
@@ -338,14 +346,14 @@ def test_harness_source_writer_mints_and_revokes_ephemeral_key(
 
     assert result == {"added.json": b"{}"}
     exec_env = fake_sandbox.process.exec.call_args.kwargs["env"]
-    assert exec_env["AGENTCC_API_KEY"] == "sk-writer-ephemeral-value"
-    assert exec_env["ALK_CLAUDE_GATEWAY_API_KEY"] == "sk-writer-ephemeral-value"
-    fake_client.revoke_key.assert_called_once_with("key-writer-ephemeral-1")
-    # No person is recorded for a writer run: the key names its organization.
-    metadata = fake_client.create_key.call_args.kwargs["metadata"]
-    assert metadata["org_id"] == str(organization.id)
-    assert metadata["user_id"] == str(organization.id)
-    assert metadata["billing"] == "platform_funded"
+    token = exec_env["AGENTCC_API_KEY"]
+    assert token.startswith(reading_model_credentials.TOKEN_PREFIX)
+    assert exec_env["ALK_CLAUDE_GATEWAY_API_KEY"] == token
+    assert "sk-shared-harness-key-writer" not in repr(exec_env)
+    assert "sk-writer-ephemeral-value" not in repr(exec_env)
+    fake_client.create_key.assert_not_called()
+    with pytest.raises(HostedHarnessError):
+        reading_model_credentials.authorize(token)
 
 
 def test_scrub_reading_value_redacts_raw_encoded_variants_and_dict_keys():

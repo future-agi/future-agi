@@ -2554,6 +2554,7 @@ export const endpoints = {
         entry_id: entryId,
       }),
     connectorCatalog: apiPath("/agentcc/connectors/catalog/"),
+    connectorVirtualBundles: apiPath("/agentcc/connectors/virtual-bundles/"),
     connectorOAuthClients: uncontractedApiPath(
       "/agentcc/connectors/oauth-clients/",
     ),
@@ -2616,6 +2617,11 @@ export const endpoints = {
     analyticsLatency: apiPath("/agentcc/analytics/latency-stats/"),
     analyticsErrors: apiPath("/agentcc/analytics/error-breakdown/"),
     analyticsModels: apiPath("/agentcc/analytics/model-comparison/"),
+    managedCredits: uncontractedApiPath("/agentcc/managed-credits/"),
+    providerCredentialTest: (id) =>
+      uncontractedApiPath("/agentcc/provider-credentials/{id}/test/", {
+        id: id,
+      }),
     providerCredentialRotate: (id) =>
       apiPath("/agentcc/provider-credentials/{id}/rotate/", { id: id }),
     orgConfig: {

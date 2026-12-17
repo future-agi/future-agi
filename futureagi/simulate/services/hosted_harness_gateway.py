@@ -195,6 +195,12 @@ from simulate.services.hosted_sandbox.guest_files import (
     probe_reports_absence,
     read_archive_bytes,
 )
+from simulate.services.prebuild_gate import (
+    _ANALYZER_FAULT_ERRORS,
+    PREBUILD_MAX_FILE_BYTES,
+    PREBUILD_MAX_FILES,
+    evaluate_prebuild_gate,
+)
 from simulate.services.sandbox_admission import (
     ACQUIRING_LEASE_SECONDS,
     SandboxCapacityDeferred,
@@ -2416,14 +2422,21 @@ _SOURCE_SCAN_SKIP_DIRS = (
     "/dist/",
     "/build/",
     "/.next/",
+    "/.nuxt/",
     "/__pycache__/",
+    "/target/",
+    "/.tox/",
+    "/.pytest_cache/",
+    "/.mypy_cache/",
+    "/.ruff_cache/",
+    "/site-packages/",
     "/tests/",
     "/test/",
     "/__tests__/",
     "/vendor/",
 )
-_SOURCE_SCAN_MAX_FILE_BYTES = 512 * 1024
-_SOURCE_SCAN_MAX_FILES = 4000
+_SOURCE_SCAN_MAX_FILE_BYTES = PREBUILD_MAX_FILE_BYTES
+_SOURCE_SCAN_MAX_FILES = PREBUILD_MAX_FILES
 
 
 class _ConnectorSignature(NamedTuple):
@@ -2635,6 +2648,7 @@ def _source_texts(
     extra_names: AbstractSet[str] = frozenset(),
     member_observer: Callable[[str, int], None] | None = None,
     max_elapsed_seconds: float | None = None,
+    max_total_bytes: int | None = None,
     truncated_out: list[bool] | None = None,
     skip_name: Callable[[str], bool] | None = None,
 ) -> Iterator[tuple[str, str]]:
@@ -2652,6 +2666,7 @@ def _source_texts(
     folder = (subfolder or "").strip("/")
     with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as tar:
         scanned = 0
+        total_bytes = 0
         for member in tar:
             if deadline is not None and time.monotonic() >= deadline:
                 if truncated_out is not None:
@@ -2682,16 +2697,33 @@ def _source_texts(
                 continue
             if skip_name is not None and skip_name(name):
                 continue
-            if scanned >= _SOURCE_SCAN_MAX_FILES:
+            if scanned >= _SOURCE_SCAN_MAX_FILES or (
+                max_total_bytes is not None and total_bytes >= max_total_bytes
+            ):
+                if truncated_out is not None:
+                    truncated_out.append(True)
+                return
+            remaining = (
+                max_total_bytes - total_bytes if max_total_bytes is not None else None
+            )
+            if remaining is not None and member.size > remaining:
                 if truncated_out is not None:
                     truncated_out.append(True)
                 return
             handle = tar.extractfile(member)
             if handle is None:
                 continue
+            raw = handle.read()
+            if len(raw) > _SOURCE_SCAN_MAX_FILE_BYTES:
+                continue
+            if remaining is not None and len(raw) > remaining:
+                if truncated_out is not None:
+                    truncated_out.append(True)
+                return
+            total_bytes += len(raw)
             scanned += 1
             label = rel_path if relative else name
-            yield label, handle.read().decode("utf-8", "ignore")
+            yield label, raw.decode("utf-8", "ignore")
 
 
 def detect_source_credentials(
@@ -3847,6 +3879,137 @@ def detect_source_connectors(archive: bytes) -> tuple[list[str], int]:
     """
     connectors, _required_files, scanned = detect_source_credentials(archive)
     return connectors, scanned
+
+
+def _prebuild_gate_fault_result(
+    *, subfolder: str = "", fault_name: str = ""
+) -> dict[str, Any]:
+    warning = {
+        "code": "static_analyzer_fault",
+        "message": "In-process static pre-build check encountered a fault; full analysis will run in the sandbox.",
+        "fix_suggestion": "Continue to run full agent discovery in the hosted sandbox.",
+        "evidence": [fault_name] if fault_name else [],
+    }
+    return {
+        "verdict": "warn",
+        "should_start_sandbox": True,
+        "archive_inspected": False,
+        "agent_found": False,
+        "picked_entry_exists": False,
+        "entrypoints": [],
+        "framework": "unknown",
+        "framework_version": None,
+        "secondary_frameworks": [],
+        "tools": [],
+        "tool_names": [],
+        "prompt": {
+            "has_prompt": False,
+            "text": "",
+            "prompt_text": "",
+            "files": [],
+            "prompt_files": [],
+            "prompt_source": "",
+            "evidence": [],
+            "confidence": "low",
+        },
+        "env_vars": {
+            "required": [],
+            "optional": [],
+            "either_or_groups": [],
+            "all_names": [],
+            "evidence": {},
+            "confidence": "low",
+        },
+        "run_mode": "",
+        "install_command": "",
+        "install_family": "none",
+        "start_command": "",
+        "run_mode_details": {
+            "mode": "",
+            "install_command": "",
+            "install_family": "none",
+            "start_command": "",
+            "language": "unknown",
+            "runtime_version": None,
+            "port": None,
+            "has_dockerfile": False,
+            "has_compose": False,
+            "runtime_supported": True,
+            "runtime_warnings": [warning],
+            "runtime_blocks": [],
+            "confidence": "low",
+        },
+        "warnings": [warning],
+        "blocks": [],
+        "info_notes": [],
+        "missing_env_prompt": {
+            "required": [],
+            "either_or_groups": [],
+            "optional": [],
+            "all_required": [],
+            "all_optional": [],
+            "missing_required": [],
+            "unsatisfied_groups": [],
+        },
+        "confidence": {"overall": "low"},
+        "evidence": [],
+        "agents": [],
+        "suggested_subfolders": [],
+        "truncated": False,
+        "source_stats": {
+            "total_files": 0,
+            "total_bytes": 0,
+            "code_or_config_files": 0,
+            "skipped_oversized_files": 0,
+            "subfolder": subfolder,
+        },
+        "estimated_compute_saved": {
+            "sandbox_skipped": False,
+            "sandbox_seconds": 0.0,
+            "estimated_credits": 0.0,
+        },
+        "elapsed_ms": 0.0,
+        "llm_usage": None,
+    }
+
+
+def detect_source_prebuild_gate(
+    archive: bytes,
+    *,
+    subfolder: str | None = None,
+    entry: str | None = None,
+    use_llm_fallback: bool = False,
+    llm_model: str | None = None,
+    probe_results: Iterable[Mapping[str, Any]] = (),
+    browser_disabled: bool = False,
+    provided_env_names: Iterable[str] = (),
+    overrides: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    clean_subfolder = str(subfolder or "")
+    try:
+        return dict(
+            evaluate_prebuild_gate(
+                archive,
+                subfolder=clean_subfolder,
+                entry=entry,
+                use_llm_fallback=use_llm_fallback,
+                llm_model=llm_model,
+                probe_results=list(probe_results),
+                browser_disabled=browser_disabled,
+                provided_env_names=provided_env_names,
+                overrides=overrides,
+            )
+        )
+    except (*_ANALYZER_FAULT_ERRORS, tarfile.TarError, zlib.error) as exc:
+        fault_name = type(exc).__name__
+        logger.warning(
+            "detect_source_prebuild_gate_fault error=%s",
+            fault_name,
+            exc_info=True,
+        )
+        return _prebuild_gate_fault_result(
+            subfolder=clean_subfolder, fault_name=fault_name
+        )
 
 
 # How much of the guest's entrypoint log a failure keeps, from its end.

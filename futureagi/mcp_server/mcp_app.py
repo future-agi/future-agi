@@ -19,7 +19,14 @@ from django.db.models import Q
 from mcp.server import Server
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from mcp.server.transport_security import TransportSecuritySettings
-from mcp.types import CallToolResult, TextContent
+from mcp.shared.exceptions import McpError
+from mcp.types import (
+    INTERNAL_ERROR,
+    INVALID_REQUEST,
+    CallToolResult,
+    ErrorData,
+    TextContent,
+)
 from starlette.applications import Starlette
 from starlette.responses import JSONResponse
 from starlette.routing import Route
@@ -62,8 +69,8 @@ mcp = Server(
     "Future AGI",
     instructions=(
         "You are connected to the Future AGI platform. "
-        "Use the available tools to explore evaluations, datasets, traces, "
-        "and other resources in your workspace."
+        "Use the available tools, resources, and prompts to explore "
+        "evaluations, datasets, traces, prompt templates, and workspace context."
     ),
 )
 
@@ -236,6 +243,7 @@ def _authenticate_via_oauth(token: str) -> MCPRequestContext | None:
     """Authenticate via OAuth Bearer token and set per-request context."""
     from accounts.models.organization import Organization
     from accounts.models.user import User
+    from mcp_server.models.oauth_revocation import MCPOAuthAccessRevocation
     from mcp_server.oauth_provider import (
         access_token_is_active_in_cache,
         access_token_is_revoked,
@@ -245,8 +253,14 @@ def _authenticate_via_oauth(token: str) -> MCPRequestContext | None:
         connection_is_usable,
         resolve_accessible_workspace,
     )
-    from mcp_server.oauth_utils import decrypt_oauth_token, session_hash_matches
+    from mcp_server.oauth_utils import (
+        decrypt_oauth_token,
+        is_canonical_oauth_token,
+        session_hash_matches,
+    )
 
+    if not is_canonical_oauth_token(token):
+        return None
     payload = decrypt_oauth_token(token)
     if not payload or payload.get("type") != "mcp_oauth":
         return None
@@ -261,6 +275,9 @@ def _authenticate_via_oauth(token: str) -> MCPRequestContext | None:
         logger.warning(
             "mcp_oauth_token_not_active_in_cache", user_id=payload.get("user_id")
         )
+        return None
+    if MCPOAuthAccessRevocation.is_revoked(token):
+        logger.warning("mcp_oauth_token_revoked_db", user_id=payload.get("user_id"))
         return None
 
     try:
@@ -561,6 +578,245 @@ async def call_generated_tool(name: str, arguments: dict):
     except Exception:
         logger.exception("usage_recording_failed", tool=name)
     return result
+
+
+async def _authorize_group_session(
+    required_group: str,
+    *,
+    operation_name: str,
+    usage_tool_name: str,
+    usage_params: dict,
+):
+    """Validate auth, OAuth scopes, connection config, revoked session, and rate limits."""
+    from mcp_server.exceptions import RateLimitExceededError, SessionRevokedError
+    from mcp_server.rate_limiter import check_rate_limit, get_rate_limit_tier
+    from mcp_server.resources_and_prompts import allowed_groups_for_context
+    from mcp_server.usage_helpers import (
+        get_or_create_session,
+        is_session_revoked,
+        record_usage,
+    )
+
+    context = _current_context()
+    if context is None:
+        raise McpError(ErrorData(code=INVALID_REQUEST, message="Not authenticated"))
+
+    if context.oauth_scopes is not None and required_group not in context.oauth_scopes:
+        raise McpError(
+            ErrorData(
+                code=INVALID_REQUEST,
+                message=f"{operation_name} is outside the token's granted scopes.",
+                data={"code": "FORBIDDEN", "required_scope": required_group},
+            )
+        )
+
+    connection, allowed_groups = await sync_to_async(allowed_groups_for_context)(
+        context
+    )
+    if required_group not in allowed_groups:
+        raise McpError(
+            ErrorData(
+                code=INVALID_REQUEST,
+                message=f"Group '{required_group}' is disabled for this MCP connection.",
+                data={"code": "FORBIDDEN", "required_scope": required_group},
+            )
+        )
+
+    request_session_id = _request_session_id.get()
+    if await sync_to_async(is_session_revoked)(
+        connection,
+        request_session_id,
+        transport="streamable_http",
+    ):
+        raise McpError(
+            ErrorData(
+                code=INVALID_REQUEST,
+                message="Session has been revoked",
+                data={"code": "SESSION_REVOKED"},
+            )
+        )
+
+    try:
+        tier = await sync_to_async(get_rate_limit_tier)(context.organization)
+        await sync_to_async(check_rate_limit)(str(context.organization.id), tier)
+    except RateLimitExceededError as exc:
+        try:
+            throttled_session = await sync_to_async(get_or_create_session)(
+                connection, transport="streamable_http"
+            )
+            await sync_to_async(record_usage)(
+                session=throttled_session,
+                tool_name=usage_tool_name,
+                tool_group=required_group,
+                params=usage_params,
+                status="rate_limited",
+                error_msg=str(exc),
+                latency_ms=0,
+            )
+        except Exception:
+            logger.warning(
+                "mcp_rate_limit_usage_record_failed",
+                tool=usage_tool_name,
+                exc_info=True,
+            )
+        raise McpError(
+            ErrorData(
+                code=INTERNAL_ERROR,
+                message=str(exc),
+                data={"code": "RATE_LIMITED"},
+            )
+        ) from exc
+
+    try:
+        session = await sync_to_async(get_or_create_session)(
+            connection,
+            session_id=request_session_id,
+            transport="streamable_http",
+        )
+    except SessionRevokedError as exc:
+        raise McpError(
+            ErrorData(
+                code=INVALID_REQUEST,
+                message="Session has been revoked",
+                data={"code": "SESSION_REVOKED"},
+            )
+        ) from exc
+
+    return context, session
+
+
+async def _record_mcp_operation_usage(
+    *,
+    session,
+    tool_name: str,
+    tool_group: str,
+    params: dict,
+    started_at: float,
+    error_message: str = "",
+) -> None:
+    from mcp_server.usage_helpers import record_usage, update_session_counters
+
+    latency_ms = int((time.time() - started_at) * 1000)
+    is_error = bool(error_message)
+    try:
+        await sync_to_async(record_usage)(
+            session=session,
+            tool_name=tool_name,
+            tool_group=tool_group,
+            params=params,
+            status="error" if is_error else "success",
+            error_msg=error_message,
+            latency_ms=latency_ms,
+        )
+        await sync_to_async(update_session_counters)(session, is_error)
+    except Exception:
+        logger.exception("usage_recording_failed", tool=tool_name)
+
+
+@mcp.list_resources()
+async def list_mcp_resources():
+    from mcp_server.resources_and_prompts import build_resource_list
+
+    context = _current_context()
+    if context is None:
+        return []
+    return await sync_to_async(build_resource_list)(context)
+
+
+@mcp.list_resource_templates()
+async def list_mcp_resource_templates():
+    from mcp_server.resources_and_prompts import build_resource_templates
+
+    context = _current_context()
+    if context is None:
+        return []
+    return await sync_to_async(build_resource_templates)(context)
+
+
+@mcp.read_resource()
+async def read_mcp_resource(uri):
+    from mcp_server.resources_and_prompts import (
+        load_resource_contents,
+        parse_resource_uri,
+    )
+
+    uri_text = str(uri)
+    required_group, target = parse_resource_uri(uri_text)
+    usage_params = {"uri": uri_text}
+    context, session = await _authorize_group_session(
+        required_group,
+        operation_name=f"Resource '{uri_text}'",
+        usage_tool_name="mcp.read_resource",
+        usage_params=usage_params,
+    )
+    started_at = time.time()
+    error_message = ""
+    try:
+        return await sync_to_async(load_resource_contents)(context, target)
+    except McpError as exc:
+        error_message = exc.error.message
+        raise
+    except Exception as exc:
+        logger.exception("mcp_read_resource_failed", uri=uri_text)
+        error_message = str(exc)
+        raise McpError(ErrorData(code=INTERNAL_ERROR, message=str(exc))) from exc
+    finally:
+        await _record_mcp_operation_usage(
+            session=session,
+            tool_name="mcp.read_resource",
+            tool_group=required_group,
+            params=usage_params,
+            started_at=started_at,
+            error_message=error_message,
+        )
+
+
+@mcp.list_prompts()
+async def list_mcp_prompts():
+    from mcp_server.resources_and_prompts import build_prompt_list
+
+    context = _current_context()
+    if context is None:
+        return []
+    return await sync_to_async(build_prompt_list)(context)
+
+
+@mcp.get_prompt()
+async def get_mcp_prompt(name: str, arguments: dict[str, str] | None = None):
+    from mcp_server.resources_and_prompts import render_prompt_result
+
+    usage_params = {
+        "name": str(name),
+        "argument_keys": sorted(arguments.keys())
+        if isinstance(arguments, dict)
+        else [],
+    }
+    context, session = await _authorize_group_session(
+        "prompts",
+        operation_name=f"Prompt '{name}'",
+        usage_tool_name="mcp.get_prompt",
+        usage_params=usage_params,
+    )
+    started_at = time.time()
+    error_message = ""
+    try:
+        return await sync_to_async(render_prompt_result)(context, name, arguments)
+    except McpError as exc:
+        error_message = exc.error.message
+        raise
+    except Exception as exc:
+        logger.exception("mcp_get_prompt_failed", prompt=name)
+        error_message = str(exc)
+        raise McpError(ErrorData(code=INTERNAL_ERROR, message=str(exc))) from exc
+    finally:
+        await _record_mcp_operation_usage(
+            session=session,
+            tool_name="mcp.get_prompt",
+            tool_group="prompts",
+            params=usage_params,
+            started_at=started_at,
+            error_message=error_message,
+        )
 
 
 _streamable_app = None

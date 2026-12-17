@@ -128,6 +128,10 @@ services:
       BASE_URL: *production-base-url
       AGENTCC_INTERNAL_API_KEY: ${AGENTCC_INTERNAL_API_KEY:?must be set for production}
       AGENTCC_ADMIN_TOKEN: ${AGENTCC_ADMIN_TOKEN:?must be set for production}
+      AGENTCC_REDIS_ADDRESS: ${AGENTCC_REDIS_ADDRESS:-redis:6379}
+      AGENTCC_REDIS_DB: ${AGENTCC_REDIS_DB:-4}
+      GATEWAY_POOL_MASTER_KEY: ${GATEWAY_POOL_MASTER_KEY:-}
+      GATEWAY_POOL_STORE_PATH: ${GATEWAY_POOL_STORE_PATH:-/tmp/account-pools.json}
     restart: always
 
   frontend:

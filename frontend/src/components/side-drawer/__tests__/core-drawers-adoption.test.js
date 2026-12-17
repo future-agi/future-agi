@@ -18,9 +18,18 @@ const MIGRATED_CORE_DRAWERS = [
   "src/sections/develop-detail/AddColumn/Retrieval/Retrieval.jsx",
   "src/sections/develop-detail/AddColumn/ExtractJsonKey/ExtractJsonKey.jsx",
   "src/sections/knowledge-base/CreateKnowledgeBase/CreateKnowledgeBaseDrawer.jsx",
+  "src/sections/common/Leaderboards/LeaderboardRunDrawer.jsx",
+  "src/sections/evals/components/EvalGroundTruthTab.jsx",
+  "src/sections/common/EvaluationDrawer/EditCustomEvals.jsx",
+  "src/sections/common/EvalsTasks/EditTaskDrawer/EditTaskDrawerV2.jsx",
+  "src/sections/common/EvalsTasks/NewTaskDrawer/NewTaskDrawerV2.jsx",
+  "src/components/run-tests/EvaluationSelectionDialog.jsx",
+  "src/components/VariableDrawer/ImportDataset/ImportDatasetDrawer.jsx",
+  "src/components/VariableDrawer/VariableDrawer.jsx",
+  "src/sections/prompt/NewPrompt/TopMenuOptions/Variables.jsx",
 ];
 
-describe("Core drawer adoption of shared SideDrawer (OME-1755)", () => {
+describe("Core drawer adoption of shared SideDrawer", () => {
   it.each(MIGRATED_CORE_DRAWERS)(
     "%s imports shared SideDrawer and renders no bare <Drawer>",
     (relPath) => {
