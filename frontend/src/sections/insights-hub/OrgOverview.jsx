@@ -24,12 +24,7 @@ import {
 import OutcomeBar, {
   OutcomeLegend,
 } from "src/sections/topics/explore/OutcomeBars";
-import {
-  compactCount,
-  liveTopicHref,
-  liveTopicPath,
-} from "src/sections/topics/explore/live/liveModel";
-import { defaultMeasureId } from "src/sections/topics/explore/measures";
+import { compactCount } from "src/sections/topics/explore/live/liveModel";
 import { DailyBars } from "src/sections/topics/explore/live/customize/customizeParts";
 import { useWorkspace } from "src/contexts/WorkspaceContext";
 import { rememberProject } from "./hubContext";
@@ -37,6 +32,7 @@ import { HUB_TABS, hubPath, projectKindLabel } from "./insightsHubLinks";
 import {
   changeText,
   measureText,
+  orgTopicPath,
   outcomeTopic,
   pointsText,
 } from "./orgOverviewModel";
@@ -96,28 +92,6 @@ Spark.propTypes = {
   values: PropTypes.arrayOf(PropTypes.number).isRequired,
   tone: PropTypes.string,
 };
-
-/**
- * The live page of a topic on this page: `part` is a shared topic's
- * project part or a mover (`{project_id, lens, topic_id}`), `range` the
- * page's window ({start, end}), read with the lens's default measure (a
- * mover's is the resolution rate, What users want's default).
- */
-export function orgTopicPath(part, range, measure) {
-  if (!range?.start || !range?.end)
-    return liveTopicHref(part.project_id, part.lens, part.topic_id);
-  return liveTopicPath(
-    {
-      project_id: part.project_id,
-      lens: part.lens,
-      measure: measure || defaultMeasureId(part.lens),
-      start: range?.start,
-      end: range?.end,
-      compare: "prev7",
-    },
-    { lens: part.lens, topic_id: part.topic_id },
-  );
-}
 
 export default function OrgOverview({ data, range }) {
   const navigate = useNavigate();

@@ -14,6 +14,7 @@ import { runTopicEdit } from "../topic/topicEdits";
 import { topicSessionsLink } from "../topicSessionsLink";
 import { liveTopicHref } from "./liveModel";
 import {
+  MAP_ID_LINK_MAX,
   MAX_EDIT_IDS,
   MOSTLY_ONE,
   mapAskSeed,
@@ -30,9 +31,6 @@ import {
 
 // Groups with no topic page of their own.
 const NO_PAGE = new Set(["behaviour", "emerging", "other"]);
-
-// The most ids an Observe list filter takes ("session_id is one of").
-export const MAP_ID_LINK_MAX = 64;
 
 /**
  * The map's hand-offs and changes for one grouping. `range` is the map's

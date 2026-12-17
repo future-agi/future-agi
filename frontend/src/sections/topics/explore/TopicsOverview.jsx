@@ -176,7 +176,7 @@ SampleLabel.propTypes = {
 
 // With no finished report there is no N or date yet; the label still says
 // the tab shows a sampled report, never all sessions.
-export const noSampleText = (latestRun) =>
+const noSampleText = (latestRun) =>
   isRunActive(latestRun?.status) && latestRun?.sample_size
     ? `From report · sample of ${formatCount(latestRun.sample_size)} · running`
     : "From report · no sample yet";

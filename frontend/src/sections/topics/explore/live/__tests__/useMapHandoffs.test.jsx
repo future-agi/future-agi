@@ -7,7 +7,8 @@ vi.mock("notistack", () => ({
 }));
 
 import { enqueueSnackbar } from "notistack";
-import { MAP_ID_LINK_MAX, useMapHandoffs } from "../useMapHandoffs";
+import { MAP_ID_LINK_MAX } from "../mapPanelModel";
+import { useMapHandoffs } from "../useMapHandoffs";
 
 // The map's Open in Sessions: a group or a selection mostly in one topic
 // opens the list filtered "Topic is <name>" (the list's server narrows it,
@@ -50,8 +51,7 @@ function handoffs(unit = "sessions") {
   return { open: result.current.sessions, onNavigate };
 }
 
-const landed = (onNavigate) =>
-  new URL(onNavigate.mock.calls[0][0], "http://x");
+const landed = (onNavigate) => new URL(onNavigate.mock.calls[0][0], "http://x");
 const toasts = () => vi.mocked(enqueueSnackbar).mock.calls.map((c) => c[0]);
 
 beforeEach(() => {
