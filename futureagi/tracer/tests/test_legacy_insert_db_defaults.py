@@ -14,6 +14,7 @@ from agentcc.models.account_pool import AgentccAccountPoolRecord
 from simulate.models.agent_setup import AgentVersionSetup
 from simulate.models.harness_image_world import HarnessImageWorldInspection
 from simulate.models.hosted_harness import HostedHarnessJob, HostedHarnessScenario
+from tracer.models.derived_metric import MetricProjectRefresh
 from tracer.models.feed_alert import ErrorFeedAlertRule
 from tracer.models.monitor import UserAlertMonitor
 
@@ -22,6 +23,7 @@ CASES = [
     (AgentVersionSetup, "origin", "build"),
     (HostedHarnessJob, "cancel_confirmed_by", ""),
     (UserAlertMonitor, "alert_when", "point"),
+    (MetricProjectRefresh, "paused_reason", ""),
     (HostedHarnessScenario, "surface_kind", ""),
 ]
 
