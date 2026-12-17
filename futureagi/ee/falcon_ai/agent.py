@@ -2091,16 +2091,14 @@ class AgentLoop:
             with authenticated_tool_scope(dispatch_context):
                 return tool.run(params, dispatch_context)
         except Exception as e:
-            logger.error(
+            logger.exception(
                 "tool_execution_error",
                 tool=tool.name,
                 error=str(e),
-                exc_info=True,
+                error_type=type(e).__name__,
             )
-            return ToolResult.error(
-                f"Tool {tool.name} failed: {e}",
-                error_code="tool_execution_error",
-            )
+            # Same masking as a database tool: never return raw exception text.
+            return AgentLoop._sanitize_tool_exception(e)
 
     @database_sync_to_async
     def _execute_db_tool(self, tool, params):
