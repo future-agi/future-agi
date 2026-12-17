@@ -367,6 +367,7 @@ def test_a_stop_during_the_check_stops_its_sandbox_when_the_turn_ends(
         "build_turn",
         "person_waiting",
         "reply_under_way",
+        "reply_under_way_with_stop",
         "question_open",
         "question_open_with_stop",
         "person_turn",
@@ -411,11 +412,15 @@ def test_the_sandbox_is_kept(
             ("turn_completed", {**ran, "outcome": "success"}),
             execute=False,
         )
-        if case == "reply_under_way":
+        if case in ("reply_under_way", "reply_under_way_with_stop"):
             expected_state = Conversation.State.RESPONDING
             Conversation.no_workspace_objects.filter(id=ctx.conversation.id).update(
                 state=expected_state
             )
+            if case == "reply_under_way_with_stop":
+                stop = enqueue_message(
+                    ctx.job, content="", client_request_id="stop-it", kind="interrupt"
+                )[1]
         else:
             expected_state = Conversation.State.WAITING_FOR_USER
             Conversation.no_workspace_objects.filter(id=ctx.conversation.id).update(

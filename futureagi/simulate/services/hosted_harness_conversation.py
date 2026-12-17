@@ -324,7 +324,8 @@ def settle_stop_only_queue(conversation: HostedHarnessConversation) -> bool:
     )
     settle_interrupted_turn(conversation)
     _close_open_question(conversation)
-    conversation.state = HostedHarnessConversation.State.COLD
+    if (conversation.blocking_input or {}).get("source") != "build":
+        conversation.state = HostedHarnessConversation.State.COLD
     conversation.save(
         update_fields=["state", "active_invocation_id", "blocking_input", "updated_at"]
     )
@@ -420,9 +421,17 @@ def _unsettled_platform_landing(
     committed = _platform_check_checkpoint(turn)
     if turn is None or committed is None:
         return None
+    env_id = job.environment_id or job.id
+    fresh = (
+        HostedHarnessJob.no_workspace_objects.filter(id=env_id)
+        .values("state", "payload")
+        .first()
+    )
+    if fresh is None or fresh["state"] != HostedHarnessJob.State.COMPLETED:
+        return None
     settled = parse_checkpoint_entry(
         (
-            ((environment.payload or {}).get("metadata") or {}).get(
+            ((fresh["payload"] or {}).get("metadata") or {}).get(
                 "conversation_checkpoints"
             )
             or {}

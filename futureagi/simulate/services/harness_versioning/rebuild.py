@@ -1398,7 +1398,16 @@ def stop_after_platform_turn(conversation_id: str) -> None:
         lease = _chat_lease(conversation, live=True, lock=True)
         if lease is None:
             return
-        if conversation.blocking_input is None:
+        if (
+            conversation.blocking_input is None
+            and not conversation.active_invocation_id
+            and conversation.state
+            in (
+                HostedHarnessConversation.State.COLD,
+                HostedHarnessConversation.State.WARM_IDLE,
+                HostedHarnessConversation.State.DEGRADED,
+            )
+        ):
             # A Stop sent after the turn's last poll has nothing left to stop.
             settle_stop_only_queue(conversation)
         if not _chat_idle(conversation):
@@ -1460,6 +1469,8 @@ def _replay_finished_well(
     its command's latest start."""
     if payload.get("outcome") == "success":
         return True
+    if "outcome" in payload or payload.get("interrupted"):
+        return False
     command_id = payload.get("command_message_id")
     if not payload.get("replayed") or not command_id:
         return False
@@ -1485,7 +1496,11 @@ def _replay_finished_well(
         earlier_payload = earlier_payload or {}
         if earlier_payload.get("outcome") == "success":
             continue
-        if earlier_payload.get("replayed") and "outcome" not in earlier_payload:
+        if (
+            earlier_payload.get("replayed")
+            and "outcome" not in earlier_payload
+            and not earlier_payload.get("interrupted")
+        ):
             continue
         return False
     return True

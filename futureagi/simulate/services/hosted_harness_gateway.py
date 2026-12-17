@@ -9499,6 +9499,7 @@ class HostedHarnessGateway:
         conversation: HostedHarnessConversation,
         endpoint_base_url: str,
         claim_again: bool = True,
+        _allow_late_give_up: bool = True,
     ) -> HostedHarnessConversationLease | None:
         """Keep one live ALK conversation process for this environment, or wait for a home.
 
@@ -9553,8 +9554,11 @@ class HostedHarnessGateway:
                     .exists()
                 )
             )
-            skipped_give_up = reuses_live
-            if not reuses_live and _unacked_commands(conversation).exists():
+            has_waiting = (
+                False if reuses_live else _unacked_commands(conversation).exists()
+            )
+            skipped_give_up = reuses_live or not has_waiting
+            if not skipped_give_up:
                 give_up_platform_landing(job=job, conversation=conversation)
             if not reuses_live and platform_landing_pending(
                 job=job, conversation=conversation
@@ -9644,8 +9648,8 @@ class HostedHarnessGateway:
                 retired_ref = _retire_stale_chat_lease(lease)
                 nothing_to_start = True
             elif skipped_give_up and _unacked_commands(conversation).exists():
-                # Live sandbox went stale before this lock; give up outside the lock
-                # to preserve environment-before-conversation lock order.
+                # Live sandbox went stale or a command arrived before this lock;
+                # give up outside the lock to preserve lock order.
                 gave_up_late = True
             else:
                 live = None
@@ -9687,13 +9691,16 @@ class HostedHarnessGateway:
                 )
         if gave_up_late:
             give_up_platform_landing(job=job, conversation=conversation)
-            if platform_landing_pending(job=job, conversation=conversation):
+            if not _allow_late_give_up or platform_landing_pending(
+                job=job, conversation=conversation
+            ):
                 return None
             return self.ensure_conversation_runtime(
                 job,
                 conversation=conversation,
                 endpoint_base_url=endpoint_base_url,
                 claim_again=False,
+                _allow_late_give_up=False,
             )
         if nothing_to_start:
             if retired_ref:

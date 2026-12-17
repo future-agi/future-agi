@@ -19,6 +19,7 @@ from django.db import close_old_connections
 from django.utils import timezone
 
 from simulate.models import (
+    HarnessNudge,
     HostedHarnessAttempt,
     HostedHarnessConversationEvent,
     HostedHarnessJob,
@@ -47,6 +48,7 @@ from simulate.services.hosted_harness_gateway import (
     store_authoring_archive,
     with_authoring_basis,
 )
+from simulate.tasks import harness_nudges as nudge_tasks
 from simulate.tasks import hosted_harness_conversation as conversation_tasks
 from simulate.tests import test_hosted_harness_check_sandbox as sandbox_tests
 from simulate.tests.test_harness_amend_archive import NAMES, _run_environment
@@ -741,8 +743,10 @@ def test_settle_stop_only_queue_preserves_open_build_question(
     assert settled is True
     stop.refresh_from_db()
     question.refresh_from_db()
+    conversation = _conversation(ctx)
     assert stop.state == Message.State.COMPLETED
-    assert _conversation(ctx).blocking_input == build_blocking
+    assert conversation.blocking_input == build_blocking
+    assert conversation.state == Conversation.State.WAITING_FOR_USER
     assert "closed_reason" not in (question.payload or {})
 
 
@@ -862,6 +866,7 @@ def _replayed_rebuild_history(ctx, *earlier):
         ((("turn_completed", {"outcome": "failed"}),), False),
         ((("turn_completed", {"outcome": "success"}),), True),
         ((("turn_completed", {"replayed": True}),), True),
+        ((("turn_completed", {"replayed": True, "interrupted": True}),), False),
         ((("turn_interrupted", {}),), False),
     ],
     ids=[
@@ -870,6 +875,7 @@ def _replayed_rebuild_history(ctx, *earlier):
         "failed_end",
         "successful_end",
         "earlier_replay",
+        "earlier_interrupted_replay",
         "interrupted",
     ],
 )
@@ -1030,3 +1036,280 @@ def test_a_live_sandbox_of_another_agent_past_the_wait_gives_up_like_a_cold_star
     promote_turn_checkpoint(str(ctx.conversation.id), turn_sequence)
     assert environment_authoring_revision(_job(ctx)) == revision == ctx.revision
     assert _published(ctx).get("digest") is None
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("extra_payload", "expected_code"),
+    [
+        ({"replayed": True, "outcome": "failed"}, "turn_failed"),
+        ({"replayed": True, "outcome": "interrupted"}, "turn_interrupted"),
+        ({"replayed": True, "interrupted": True}, "turn_interrupted"),
+    ],
+    ids=["replayed_failed", "replayed_interrupted_outcome", "replayed_interrupted"],
+)
+def test_replayed_failed_or_interrupted_rebuild_never_promotes(
+    user,
+    workspace,
+    storage,
+    inline,
+    monkeypatch,
+    django_capture_on_commit_callbacks,
+    extra_payload,
+    expected_code,
+):
+    ctx = _checked_environment(
+        user,
+        workspace,
+        django_capture_on_commit_callbacks,
+        f"check-bad-replay-{expected_code}",
+    )
+    nudge = HarnessNudge.no_workspace_objects.create(
+        job=ctx.job,
+        organization=ctx.job.organization,
+        workspace=ctx.job.workspace,
+        target=HarnessNudge.Target.ENVIRONMENT,
+        state=HarnessNudge.State.RUNNING,
+        draft_snapshot={},
+    )
+    command = enqueue_message(
+        ctx.job,
+        content="rebuild",
+        client_request_id=f"nudge-{nudge.id}",
+        server_payload={"nudge_id": str(nudge.id)},
+    )[1]
+    nudge.command_message = command
+    nudge.save(update_fields=["command_message", "updated_at"])
+
+    turn_payload = {"command_message_id": str(command.id), **extra_payload}
+    ended = _event(ctx, LATER, "turn_completed", turn_payload)
+
+    assert (
+        rebuild._replay_finished_well(str(ctx.conversation.id), LATER, turn_payload)
+        is False
+    )
+
+    finish_calls = []
+    monkeypatch.setattr(
+        nudge_tasks,
+        "schedule_finish_turn",
+        lambda conversation_id, turn_sequence: finish_calls.append(
+            (conversation_id, turn_sequence)
+        ),
+    )
+    promote_before = len(_names(inline, PROMOTE))
+
+    rebuild.end_nudge_turn(str(ctx.conversation.id), nudge.id, LATER, turn_payload)
+
+    assert _names(inline, PROMOTE)[promote_before:] == []
+    assert finish_calls == [(str(ctx.conversation.id), LATER)]
+    nudge.refresh_from_db()
+    assert nudge.state == HarnessNudge.State.RUNNING
+    assert (nudge.draft_snapshot or {}).get("turn_sequence") == LATER
+
+    HostedHarnessConversationEvent.no_workspace_objects.filter(id=ended.id).update(
+        created_at=timezone.now()
+        - rebuild.NUDGE_LANDING_RETRY_AFTER
+        - timedelta(seconds=30)
+    )
+    promote_calls = []
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_conversation.promote_turn_checkpoint",
+        lambda conversation_id, turn_sequence: promote_calls.append(
+            (conversation_id, turn_sequence)
+        ),
+    )
+
+    with django_capture_on_commit_callbacks(execute=True):
+        rebuild.check_nudges(ctx.job.id)
+
+    assert promote_calls == []
+    nudge.refresh_from_db()
+    assert nudge.state == HarnessNudge.State.FAILED
+    assert nudge.error == {"code": expected_code}
+
+
+@pytest.mark.django_db
+def test_message_arriving_before_lock_past_wait_fences_before_cold_start(
+    user,
+    workspace,
+    storage,
+    inline,
+    provider,
+    monkeypatch,
+    django_capture_on_commit_callbacks,
+):
+    from simulate.services import hosted_harness_conversation as conversation_module
+
+    ctx = _checked_environment(
+        user, workspace, django_capture_on_commit_callbacks, "check-race-before-lock"
+    )
+    ran = _check_commits_its_files(ctx)
+    numbered, _ = _post(
+        ctx, ctx.check.sequence, ("turn_completed", {**ran, "outcome": "success"})
+    )
+    turn_sequence = numbered[-1][0]
+    checkpoint_sequence = turn_sequence - 1
+    assert _lease(ctx).state == Lease.State.EXPIRED
+    HostedHarnessConversationEvent.no_workspace_objects.filter(
+        conversation=ctx.conversation, sequence=turn_sequence
+    ).update(
+        created_at=timezone.now() - timedelta(seconds=PLATFORM_LANDING_WAIT_SECONDS + 1)
+    )
+
+    real_pending = conversation_module.platform_landing_pending
+    enqueued = []
+
+    def enqueue_before_lock(*args, **kwargs):
+        pending = real_pending(*args, **kwargs)
+        if not enqueued:
+            enqueued.append(
+                enqueue_message(
+                    ctx.job, content="run them", client_request_id="p-race"
+                )[1]
+            )
+        return pending
+
+    monkeypatch.setattr(
+        conversation_module, "platform_landing_pending", enqueue_before_lock
+    )
+    observed_at_start = []
+    real_create = provider.create
+
+    def create_recording_fence(*args, **kwargs):
+        observed_at_start.append(
+            (
+                _published(ctx).get("refused_sequence"),
+                len(_lines(ctx, PLATFORM_LANDING_NOT_KEPT)),
+            )
+        )
+        return real_create(*args, **kwargs)
+
+    monkeypatch.setattr(provider, "create", create_recording_fence)
+
+    archive = _cold_start(ctx, provider)
+
+    assert len(enqueued) == 1
+    assert observed_at_start == [(checkpoint_sequence, 1)]
+    assert _one_liner(archive) == "original"
+    assert _published(ctx).get("refused_sequence") == checkpoint_sequence
+    assert len(_lines(ctx, PLATFORM_LANDING_NOT_KEPT)) == 1
+    revision = environment_authoring_revision(_job(ctx))
+    promote_turn_checkpoint(str(ctx.conversation.id), turn_sequence)
+    assert environment_authoring_revision(_job(ctx)) == revision == ctx.revision
+    assert _published(ctx).get("digest") is None
+
+
+@pytest.mark.django_db
+def test_late_give_up_reentry_is_bounded(
+    user,
+    workspace,
+    storage,
+    inline,
+    monkeypatch,
+    django_capture_on_commit_callbacks,
+):
+    from simulate.services import hosted_harness_gateway as gateway_module
+
+    ctx = _checked_environment(
+        user, workspace, django_capture_on_commit_callbacks, "check-bounded-reentry"
+    )
+    ran = _check_commits_its_files(ctx)
+    numbered, _ = _post(
+        ctx, ctx.check.sequence, ("turn_completed", {**ran, "outcome": "success"})
+    )
+    turn_sequence = numbered[-1][0]
+    checkpoint_sequence = turn_sequence - 1
+    _live_sandbox(ctx, "sandbox-flapping")
+    enqueue_message(ctx.job, content="run them", client_request_id="p-flap")
+    HostedHarnessConversationEvent.no_workspace_objects.filter(
+        conversation=ctx.conversation, sequence=turn_sequence
+    ).update(
+        created_at=timezone.now() - timedelta(seconds=PLATFORM_LANDING_WAIT_SECONDS + 1)
+    )
+
+    real_live = gateway_module.runtime_is_live
+    monkeypatch.setattr(
+        gateway_module,
+        "runtime_is_live",
+        lambda lease, *, now=None: now is None and real_live(lease, now=now),
+    )
+    entries = []
+    real_ensure = HostedHarnessGateway.ensure_conversation_runtime
+
+    def counted_ensure(self, *args, **kwargs):
+        entries.append(kwargs.get("_allow_late_give_up", True))
+        return real_ensure(self, *args, **kwargs)
+
+    monkeypatch.setattr(
+        HostedHarnessGateway, "ensure_conversation_runtime", counted_ensure
+    )
+
+    result, start, _delete = _ensure(ctx)
+
+    assert result is None
+    start.assert_not_called()
+    assert entries == [True, False]
+    assert _published(ctx).get("refused_sequence") == checkpoint_sequence
+    assert len(_lines(ctx, PLATFORM_LANDING_NOT_KEPT)) == 1
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("settlement", ["promoted", "refused", "failed_state"])
+def test_platform_landing_pending_sees_committed_settlement_with_stale_job(
+    user,
+    workspace,
+    storage,
+    inline,
+    django_capture_on_commit_callbacks,
+    settlement,
+):
+    ctx = _checked_environment(
+        user,
+        workspace,
+        django_capture_on_commit_callbacks,
+        f"check-stale-job-{settlement}",
+    )
+    ran = _check_commits_its_files(ctx)
+    numbered, _ = _post(
+        ctx, ctx.check.sequence, ("turn_completed", {**ran, "outcome": "success"})
+    )
+    turn_sequence = numbered[-1][0]
+
+    stale_job = _job(ctx)
+    conversation = _conversation(ctx)
+    assert platform_landing_pending(job=stale_job, conversation=conversation) is True
+
+    if settlement == "promoted":
+        promote_turn_checkpoint(str(ctx.conversation.id), turn_sequence)
+    elif settlement == "refused":
+        assert (
+            record_platform_landing_refused(
+                conversation_id=str(ctx.conversation.id),
+                turn_sequence=turn_sequence,
+            )
+            is True
+        )
+    else:
+        HostedHarnessJob.no_workspace_objects.filter(id=ctx.job.id).update(
+            state=HostedHarnessJob.State.FAILED
+        )
+
+    stale_checkpoints = (
+        ((stale_job.payload or {}).get("metadata") or {}).get(
+            "conversation_checkpoints"
+        )
+        or {}
+    )
+    assert stale_job.state == HostedHarnessJob.State.COMPLETED
+    assert str(ctx.conversation.id) not in stale_checkpoints
+
+    assert platform_landing_pending(job=stale_job, conversation=conversation) is False
+    assert (
+        give_up_platform_landing(
+            job=stale_job,
+            conversation=conversation,
+            now=timezone.now() + timedelta(seconds=PLATFORM_LANDING_WAIT_SECONDS + 1),
+        )
+        is False
+    )
