@@ -416,7 +416,7 @@ minio==7.2.20
     # via core-backend
 msgpack==1.2.4
     # via channels-redis
-multidict==7.2.1
+multidict==7.3.0
     # via
     #   aiohttp
     #   core-backend

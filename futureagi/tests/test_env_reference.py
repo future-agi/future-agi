@@ -481,3 +481,27 @@ def test_the_page_shows_public_rows_only() -> None:
             assert f"| {cell} |" in page, cell
         else:
             assert cell not in page, cell
+
+
+def test_collector_redaction_and_id_token_settings_are_documented() -> None:
+    rows_by_key = {
+        key: row
+        for row in env_reference.rows(reference())
+        for key in row.get("keys", ())
+    }
+    for key in ("FI_PII_SCRUB", "FI_REQUIRE_ID_TOKEN_SECRET", "ID_TOKEN_SECRET"):
+        assert key in rows_by_key, f"{key} missing from deploy/env-reference.toml"
+
+    require_text = rows_by_key["FI_REQUIRE_ID_TOKEN_SECRET"]["text"].lower()
+    assert "collector" in require_text
+    assert "refuse to start" in require_text
+    assert "id_token_secret" in require_text
+
+    scrub_text = rows_by_key["FI_PII_SCRUB"]["text"].lower()
+    assert "enforce" in scrub_text
+    assert "off" in scrub_text
+    assert "id_token_secret" in scrub_text
+
+    page = docs_site.render_reference(reference())
+    for key in ("FI_PII_SCRUB", "FI_REQUIRE_ID_TOKEN_SECRET", "ID_TOKEN_SECRET"):
+        assert f"`{key}`" in page, key

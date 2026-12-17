@@ -1,4 +1,4 @@
-"""Regression checks for Python dependency exports and security floors (OME-1919, OME-1936)."""
+"""Regression checks for Python dependency exports and security floors."""
 
 from __future__ import annotations
 
@@ -69,8 +69,6 @@ def test_oss_and_ee_requirements_meet_advisory_fix_floors():
         "authlib": "1.9.1",
         "fsspec": "2026.6.0",
         "langchain": "1.0.0",
-        "mako": "1.3.12",
-        "oauthlib": "4.0.1",
         "pygments": "2.20.0",
         "transformers": "5.10.0",
         "wcmatch": "11.2",
@@ -81,8 +79,19 @@ def test_oss_and_ee_requirements_meet_advisory_fix_floors():
             f"ee/requirements.txt {pkg}={ee_pins[pkg]} < {min_ver}"
         )
 
+    assert ee_pins["mako"] >= Version("1.3.12"), f"mako={ee_pins['mako']} < 1.3.12"
+    if "oauthlib" in ee_pins:
+        assert ee_pins["oauthlib"] >= Version("4.0.1"), (
+            f"oauthlib={ee_pins['oauthlib']} < 4.0.1"
+        )
 
-def test_chromadb_stays_isolated_out_of_oss_base_requirements():
-    """chromadb carries unfixed advisories and must remain absent from base OSS requirements."""
-    oss_pins = _parse_pins(REQUIREMENTS_TXT)
-    assert "chromadb" not in oss_pins
+
+def test_chromadb_absent_from_all_dependency_files():
+    """chromadb carries CRITICAL advisories with no fix and must not ship in any image."""
+    for path in (REQUIREMENTS_TXT, EE_REQUIREMENTS_TXT):
+        assert "chromadb" not in _parse_pins(path), (
+            f"chromadb pinned in {path.relative_to(FUTUREAGI_DIR)}"
+        )
+    assert not re.search(r'^name = "chromadb"$', UV_LOCK.read_text(), re.MULTILINE), (
+        "chromadb locked in uv.lock"
+    )

@@ -684,6 +684,7 @@ def plan(
     rollup=False,
     previous=None,
     error_feed_to_rollup=False,
+    force_full=False,
 ):
     sha(tested)
     if git("rev-parse", "HEAD").decode().strip() != tested:
@@ -835,6 +836,20 @@ def plan(
         built=built,
         python=True,
     )
+    if force_full:
+        # A caller asked for the full suite (the release gate, release-images
+        # backend_tests): no narrowing of any kind applies, whatever the event.
+        for key in SUITES:
+            flags[key] = True
+        flags.update(
+            error_feed_needed=True,
+            update_safety=True,
+            ordinary_update=True,
+            tooling=True,
+            built=True,
+        )
+        backend_left = metrics_left = error_feed_left = False
+        carried = None
     # The pin check is a pre-merge invariant, not a suite: already-released
     # pins are expected to exist. Do not demand an unpublished pin on all PRs.
     return {
@@ -849,7 +864,8 @@ def plan(
         # The merge group's landed base when its diff was read, else None.
         "update_diff_base": None if landed_paths is None else landed,
         "policy_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
-        "mode": "qualified" if active else "full",
+        "mode": "qualified" if active and not force_full else "full",
+        "forced_full": force_full,
         "proposed": proposed,
         "forced_standalone": standalone or event == "merge_group",
         "backend_left_to_queue": backend_left,
@@ -861,7 +877,9 @@ def plan(
         "error_feed_left_to_rollup": error_feed_left,
         "flags": flags,
         "reason": (
-            "full control"
+            "forced full scope"
+            if force_full
+            else "full control"
             if not candidate
             else "impact unknown"
             if paths is None
@@ -944,7 +962,20 @@ def error_feed_to_rollup(env):
     )
 
 
+def forced_scope(env):
+    """Whether the caller forced the full suite (CI_FORCE_SCOPE=full).
+
+    Empty means no request. Any other value is an error, never a narrower
+    plan: a typo in the release gate must not quietly test less.
+    """
+    value = env.get("CI_FORCE_SCOPE", "")
+    if value not in ("", "full"):
+        raise ValueError(f"CI_FORCE_SCOPE must be empty or 'full', not {value!r}")
+    return value == "full"
+
+
 def main():
+    force_full = forced_scope(os.environ)
     # Only Backend CI (alone or called by Retarget proof) reads the ci:full
     # label and says "false"; any other caller, or a failed label read,
     # keeps the backend suite.
@@ -966,6 +997,7 @@ def main():
         rollup=os.environ.get("GITHUB_HEAD_REF", "").startswith(ROLLUP_PREFIX),
         previous=carry_candidate(os.environ, backend_to_queue),
         error_feed_to_rollup=error_feed_to_rollup(os.environ),
+        force_full=force_full,
     )
     if p.get("error_feed_left_to_rollup"):
         print(
@@ -974,7 +1006,7 @@ def main():
             " the merge queue run them. To run them here, add the ci:full label"
             " and re-run all E2E CI jobs, or push a commit."
         )
-    p["e2e_in_merge_queue_only"] = merge_queue_only_e2e(
+    p["e2e_in_merge_queue_only"] = not force_full and merge_queue_only_e2e(
         p["flags"],
         os.environ["GITHUB_EVENT_NAME"],
         os.environ.get("GITHUB_BASE_REF", ""),

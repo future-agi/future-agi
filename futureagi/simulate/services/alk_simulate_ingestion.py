@@ -148,6 +148,7 @@ _RESERVED_CALL_METADATA_KEYS = frozenset(
         "harness_outcome_status",
         "chat_session_id",
         "voice_cost_charged_attempt",
+        "text_cost_charged_attempt",
     }
 )
 
@@ -252,6 +253,37 @@ class ALKSimulateExecutionNotFoundError(ALKSimulateIngestionError):
 
 class ALKSimulateRecordingsNotKeptError(ALKSimulateIngestionError):
     """The call's environment does not keep recordings."""
+
+
+class ALKSimulateIdempotencyConflictError(ALKSimulateIngestionError):
+    """Raised when an Idempotency-Key is reused with a different request payload."""
+
+
+_MAX_IDEMPOTENCY_KEY_LEN = 255
+
+
+def _normalize_idempotency_key(key: str | None) -> str | None:
+    if key is None:
+        return None
+    cleaned = str(key).strip()
+    if not cleaned:
+        return None
+    if len(cleaned) > _MAX_IDEMPOTENCY_KEY_LEN:
+        raise ALKSimulateIngestionError(
+            f"Idempotency-Key must be at most {_MAX_IDEMPOTENCY_KEY_LEN} characters"
+        )
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in cleaned):
+        raise ALKSimulateIngestionError(
+            "Idempotency-Key must not contain control characters"
+        )
+    return cleaned
+
+
+def _idempotency_fingerprint(payload: dict) -> str:
+    encoded = json.dumps(
+        payload, sort_keys=True, separators=(",", ":"), default=str
+    ).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
 
 
 FINISHED_CALL_WRITE_REFUSAL = "This call has finished and takes no further results"
@@ -435,6 +467,7 @@ def sealed_retry_outcome(call_execution: CallExecution) -> IngestionResult:
 
 _ALK_RECORDING_PREFIX = "alk-sim/recordings"
 _RECORDING_CHUNK_BYTES = 1024 * 1024
+# The audio extensions a recording's key and URL may end in.
 _CONTENT_TYPE_BY_EXT = {
     "wav": "audio/wav",
     "mp3": "audio/mpeg",
@@ -442,6 +475,8 @@ _CONTENT_TYPE_BY_EXT = {
     "opus": "audio/opus",
     "webm": "audio/webm",
     "m4a": "audio/mp4",
+    "flac": "audio/flac",
+    "aac": "audio/aac",
 }
 
 
@@ -635,11 +670,13 @@ def _emit_sim_recording_bytes(
 
 
 def _extension_from_filename(filename: str | None, *, header: bytes = b"") -> str:
+    """The audio extension of an uploaded recording's name when it is one of
+    ``_CONTENT_TYPE_BY_EXT``, falling back to Opus header detection then ``wav``."""
     if filename:
         _, sep, tail = filename.rpartition(".")
         if sep:
             tail = tail.lower().strip()
-            if tail and 1 <= len(tail) <= 5:
+            if tail in _CONTENT_TYPE_BY_EXT:
                 return tail
     if header.startswith(b"OggS") and b"OpusHead" in header[:64]:
         return "opus"
@@ -707,6 +744,7 @@ def provision_alk_sim_run_test(
     description: str = "",
     modality: str = "text",
     enable_tool_evaluation: bool = False,
+    idempotency_key: str | None = None,
 ) -> tuple[RunTest, list[Scenarios], AgentDefinition]:
     """Stand up a modality-correct RunTest for an SDK-first run, two ways.
 
@@ -736,7 +774,72 @@ def provision_alk_sim_run_test(
     """
     from django.db import transaction
 
+    norm_key = _normalize_idempotency_key(idempotency_key)
+    fingerprint = (
+        _idempotency_fingerprint(
+            {
+                "workspace_id": str(workspace.id) if workspace is not None else None,
+                "name": name,
+                "personas": personas,
+                "scenario_ids": [str(sid) for sid in scenario_ids]
+                if scenario_ids is not None
+                else None,
+                "agent_definition_id": (
+                    str(agent_definition.id)
+                    if agent_definition is not None
+                    else (
+                        str(agent_definition_id)
+                        if agent_definition_id is not None
+                        else None
+                    )
+                ),
+                "agent_name": agent_name,
+                "description": description,
+                "modality": modality,
+                "enable_tool_evaluation": bool(enable_tool_evaluation),
+            }
+        )
+        if norm_key is not None
+        else None
+    )
+
     with transaction.atomic():
+        if norm_key is not None:
+            from simulate.models.alk_idempotency import ALKSimulateIdempotency
+            from simulate.services.harness_agent_versions import advisory_xact_lock
+
+            advisory_xact_lock(f"simulate.alk_provision:{organization.id}:{norm_key}")
+            record = ALKSimulateIdempotency.objects.filter(
+                organization=organization,
+                endpoint="provision",
+                idempotency_key=norm_key,
+            ).first()
+            if record is not None:
+                if record.request_fingerprint != fingerprint:
+                    raise ALKSimulateIdempotencyConflictError(
+                        "Idempotency-Key was already used with a different provision payload"
+                    )
+                stored = record.response_payload or {}
+                stored_rt_id = stored.get("run_test_id")
+                existing = (
+                    RunTest._base_manager.filter(
+                        id=stored_rt_id, organization=organization
+                    )
+                    .select_related("agent_definition")
+                    .first()
+                    if isinstance(stored_rt_id, str) and stored_rt_id
+                    else None
+                )
+                if existing is not None and existing.agent_definition is not None:
+                    stored_ids = [
+                        str(sid) for sid in (stored.get("scenario_ids") or [])
+                    ]
+                    by_id = {str(s.id): s for s in existing.scenarios.all()}
+                    replayed_scenarios = [
+                        by_id[sid] for sid in stored_ids if sid in by_id
+                    ] or list(existing.scenarios.all())
+                    return existing, replayed_scenarios, existing.agent_definition
+
         # Resolved before the agent definition so a bad scenario id is still
         # the first thing reported (everything here is inside one
         # transaction, so the ordering buys error precedence, not less
@@ -803,6 +906,22 @@ def provision_alk_sim_run_test(
                 enable_tool_evaluation=enable_tool_evaluation,
             )
             run_test.scenarios.set(scenarios)
+            if norm_key is not None:
+                from simulate.models.alk_idempotency import ALKSimulateIdempotency
+
+                ALKSimulateIdempotency.objects.update_or_create(
+                    organization=organization,
+                    endpoint="provision",
+                    idempotency_key=norm_key,
+                    defaults={
+                        "request_fingerprint": fingerprint or "",
+                        "response_payload": {
+                            "run_test_id": str(run_test.id),
+                            "scenario_ids": [str(s.id) for s in scenarios],
+                            "agent_definition_id": str(agent_definition.id),
+                        },
+                    },
+                )
             return run_test, scenarios, agent_definition
 
         scenarios = _create_persona_scenarios(
@@ -823,6 +942,22 @@ def provision_alk_sim_run_test(
             enable_tool_evaluation=enable_tool_evaluation,
         )
         run_test.scenarios.set(scenarios)
+        if norm_key is not None:
+            from simulate.models.alk_idempotency import ALKSimulateIdempotency
+
+            ALKSimulateIdempotency.objects.update_or_create(
+                organization=organization,
+                endpoint="provision",
+                idempotency_key=norm_key,
+                defaults={
+                    "request_fingerprint": fingerprint or "",
+                    "response_payload": {
+                        "run_test_id": str(run_test.id),
+                        "scenario_ids": [str(s.id) for s in scenarios],
+                        "agent_definition_id": str(agent_definition.id),
+                    },
+                },
+            )
 
     return run_test, scenarios, agent_definition
 
@@ -1226,6 +1361,7 @@ def create_alk_sim_test_execution(
     harness_job_id: str | None = None,
     agent_version: AgentVersion | None = None,
     result_sink: str | None = None,
+    idempotency_key: str | None = None,
 ) -> TestExecution:
     """Create a TestExecution shell for an ALK-owned run.
 
@@ -1236,81 +1372,153 @@ def create_alk_sim_test_execution(
     ``result_sink`` names who records the execution's call results (see
     ``RESULT_SINK_KEY``); none is recorded when it is not given.
     """
-    active = run_test.scenarios.filter(deleted=False)
-    active_scenario_ids = list(active.values_list("id", flat=True))
-    if scenario_ids:
-        requested = {str(sid) for sid in scenario_ids}
-        allowed = {str(sid) for sid in active_scenario_ids}
-        chosen = [sid for sid in scenario_ids if str(sid) in allowed]
-        missing = requested - allowed
-        if missing:
-            raise ALKSimulateIngestionError(
-                f"Scenarios not attached to this run test: {sorted(missing)}"
+    norm_key = _normalize_idempotency_key(idempotency_key)
+    fingerprint = (
+        _idempotency_fingerprint(
+            {
+                "run_test_id": str(run_test.id),
+                "scenario_ids": [str(sid) for sid in scenario_ids]
+                if scenario_ids is not None
+                else None,
+                "scenario_selectors": scenario_selectors,
+                "simulator_agent_id": (
+                    str(simulator_agent.id) if simulator_agent is not None else None
+                ),
+                "harness_job_id": (
+                    str(harness_job_id) if harness_job_id is not None else None
+                ),
+                "agent_version_id": (
+                    str(agent_version.id) if agent_version is not None else None
+                ),
+                "result_sink": result_sink,
+            }
+        )
+        if norm_key is not None
+        else None
+    )
+
+    with transaction.atomic():
+        if norm_key is not None:
+            from simulate.models.alk_idempotency import ALKSimulateIdempotency
+            from simulate.services.harness_agent_versions import advisory_xact_lock
+
+            advisory_xact_lock(
+                f"simulate.alk_start:{run_test.organization_id}:{norm_key}"
             )
-    else:
-        chosen = [str(sid) for sid in active_scenario_ids]
-
-    selector_metadata = {}
-    attached = list(active.filter(id__in=chosen)) if scenario_selectors else []
-    if (
-        scenario_selectors
-        and len(attached) == 1
-        and (attached[0].metadata or {}).get("origin") == GROUPED_SCENARIOS_ORIGIN
-    ):
-        chosen = [str(attached[0].id)]
-        selector_metadata = _grouped_selector_metadata(
-            run_test, attached[0], scenario_selectors, with_ids=bool(scenario_ids)
-        )
-    elif scenario_selectors and not scenario_ids:
-        chosen = []
-        used: set[str] = set()
-        for selector in scenario_selectors:
-            scenario_key = str(selector.get("scenario_key") or "").strip()
-            persona_name = str(selector.get("persona_name") or "").strip()
-            exact = []
-            fallback = []
-            for scenario in attached:
-                if str(scenario.id) in used:
-                    continue
-                persona = (scenario.metadata or {}).get("persona") or {}
-                if str(persona.get("scenario_key") or "") == scenario_key:
-                    exact.append(scenario)
-                identity = persona.get("persona") or {}
-                stored_name = str(identity.get("name") or persona.get("name") or "")
-                if persona_name and stored_name == persona_name:
-                    fallback.append(scenario)
-            matches = exact or fallback
-            if len(matches) != 1:
-                label = scenario_key or persona_name or "<empty>"
-                raise ALKSimulateIngestionError(
-                    f"Scenario selector {label!r} matched {len(matches)} saved scenarios"
+            record = ALKSimulateIdempotency.objects.filter(
+                organization_id=run_test.organization_id,
+                endpoint="start",
+                idempotency_key=norm_key,
+            ).first()
+            if record is not None:
+                if record.request_fingerprint != fingerprint:
+                    raise ALKSimulateIdempotencyConflictError(
+                        "Idempotency-Key was already used with a different start payload"
+                    )
+                stored_te_id = (record.response_payload or {}).get("test_execution_id")
+                existing = (
+                    TestExecution._base_manager.filter(
+                        id=stored_te_id,
+                        run_test__organization_id=run_test.organization_id,
+                    ).first()
+                    if isinstance(stored_te_id, str) and stored_te_id
+                    else None
                 )
-            selected = matches[0]
-            chosen.append(str(selected.id))
-            used.add(str(selected.id))
+                if existing is not None:
+                    return existing
 
-    if not chosen:
-        raise ALKSimulateIngestionError(
-            "run_test has no scenarios; attach at least one before starting an ALK execution"
-        )
+        active = run_test.scenarios.filter(deleted=False)
+        active_scenario_ids = list(active.values_list("id", flat=True))
+        if scenario_ids:
+            requested = {str(sid) for sid in scenario_ids}
+            allowed = {str(sid) for sid in active_scenario_ids}
+            chosen = [sid for sid in scenario_ids if str(sid) in allowed]
+            missing = requested - allowed
+            if missing:
+                raise ALKSimulateIngestionError(
+                    f"Scenarios not attached to this run test: {sorted(missing)}"
+                )
+        else:
+            chosen = [str(sid) for sid in active_scenario_ids]
 
-    test_execution = TestExecution.objects.create(
-        run_test=run_test,
-        status=TestExecution.ExecutionStatus.PENDING,
-        started_at=timezone.now(),
-        total_scenarios=len(chosen),
-        scenario_ids=[str(sid) for sid in chosen],
-        picked_up_by_executor=True,
-        simulator_agent=simulator_agent or run_test.simulator_agent,
-        agent_definition=run_test.agent_definition,
-        agent_version=agent_version or resolved_agent_version(run_test),
-        execution_metadata={
+        selector_metadata = {}
+        attached = list(active.filter(id__in=chosen)) if scenario_selectors else []
+        if (
+            scenario_selectors
+            and len(attached) == 1
+            and (attached[0].metadata or {}).get("origin") == GROUPED_SCENARIOS_ORIGIN
+        ):
+            chosen = [str(attached[0].id)]
+            selector_metadata = _grouped_selector_metadata(
+                run_test, attached[0], scenario_selectors, with_ids=bool(scenario_ids)
+            )
+        elif scenario_selectors and not scenario_ids:
+            chosen = []
+            used: set[str] = set()
+            for selector in scenario_selectors:
+                scenario_key = str(selector.get("scenario_key") or "").strip()
+                persona_name = str(selector.get("persona_name") or "").strip()
+                exact = []
+                fallback = []
+                for scenario in attached:
+                    if str(scenario.id) in used:
+                        continue
+                    persona = (scenario.metadata or {}).get("persona") or {}
+                    if str(persona.get("scenario_key") or "") == scenario_key:
+                        exact.append(scenario)
+                    identity = persona.get("persona") or {}
+                    stored_name = str(identity.get("name") or persona.get("name") or "")
+                    if persona_name and stored_name == persona_name:
+                        fallback.append(scenario)
+                matches = exact or fallback
+                if len(matches) != 1:
+                    label = scenario_key or persona_name or "<empty>"
+                    raise ALKSimulateIngestionError(
+                        f"Scenario selector {label!r} matched {len(matches)} saved scenarios"
+                    )
+                selected = matches[0]
+                chosen.append(str(selected.id))
+                used.add(str(selected.id))
+
+        if not chosen:
+            raise ALKSimulateIngestionError(
+                "run_test has no scenarios; attach at least one before starting an ALK execution"
+            )
+
+        execution_metadata = {
             **selector_metadata,
             **({"harness_job_id": str(harness_job_id)} if harness_job_id else {}),
             **({RESULT_SINK_KEY: result_sink} if result_sink else {}),
             GRADING_SNAPSHOT_KEY: build_grading_snapshot(run_test),
-        },
-    )
+        }
+
+        test_execution = TestExecution.objects.create(
+            run_test=run_test,
+            status=TestExecution.ExecutionStatus.PENDING,
+            started_at=timezone.now(),
+            total_scenarios=len(chosen),
+            scenario_ids=[str(sid) for sid in chosen],
+            picked_up_by_executor=True,
+            simulator_agent=simulator_agent or run_test.simulator_agent,
+            agent_definition=run_test.agent_definition,
+            agent_version=agent_version or resolved_agent_version(run_test),
+            execution_metadata=execution_metadata,
+        )
+        if norm_key is not None:
+            from simulate.models.alk_idempotency import ALKSimulateIdempotency
+
+            ALKSimulateIdempotency.objects.update_or_create(
+                organization_id=run_test.organization_id,
+                endpoint="start",
+                idempotency_key=norm_key,
+                defaults={
+                    "request_fingerprint": fingerprint or "",
+                    "response_payload": {
+                        "test_execution_id": str(test_execution.id),
+                        "run_test_id": str(run_test.id),
+                    },
+                },
+            )
     # A repository rerun creates a new execution while the user may still be
     # viewing the previous one. Publish its identity immediately rather than
     # waiting for the first call result.
@@ -3192,11 +3400,16 @@ def _selected_eval_config_ids(call_execution: CallExecution) -> list[str]:
 def _dispatch_evaluations_once(
     call_execution: CallExecution, eval_config_ids: list[str] | None = None
 ) -> bool:
+    from simulate.services.harness_workers import current_reset_token
+
     now = timezone.now()
+    claimed_reset = ""
 
     def _claim(metadata: dict) -> bool:
+        nonlocal claimed_reset
         if metadata.get("eval_started"):
             return False
+        claimed_reset = current_reset_token(call_execution.id)
         metadata["eval_started"] = True
         if eval_config_ids is not None:
             stamp_eval_queued(metadata, eval_config_ids, now=now)
@@ -3211,7 +3424,8 @@ def _dispatch_evaluations_once(
     call_execution.call_metadata = call_metadata
     try:
         _run_simulate_evaluations_task.apply_async(
-            args=(str(call_execution.id), eval_config_ids)
+            args=(str(call_execution.id), eval_config_ids),
+            kwargs={"expected_reset": claimed_reset},
         )
         return True
     except Exception as dispatch_error:
@@ -3226,10 +3440,12 @@ def _dispatch_evaluations_once(
             metadata["eval_dispatch_failed"] = error_text
 
         # Locked too: a CSAT state or stamp written while the broker timed out
-        # must survive this write.
-        call_execution.call_metadata = locked_call_metadata_update(
-            call_execution.id, _release
+        # must survive this write, and a rerun reset must not be overwritten.
+        released = locked_call_metadata_update(
+            call_execution.id, _release, expected_reset=claimed_reset
         )
+        if released is not None:
+            call_execution.call_metadata = released
         return False
 
 

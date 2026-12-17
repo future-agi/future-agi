@@ -887,8 +887,14 @@
                           "maxItems": 0
                         },
                         "active_components": {
-                          "const": [
-                            "standalone"
+                          "enum": [
+                            [
+                              "standalone"
+                            ],
+                            [
+                              "code_executor",
+                              "standalone"
+                            ]
                           ]
                         }
                       }
@@ -918,8 +924,14 @@
                           "maxItems": 0
                         },
                         "active_components": {
-                          "const": [
-                            "standalone"
+                          "enum": [
+                            [
+                              "standalone"
+                            ],
+                            [
+                              "code_executor",
+                              "standalone"
+                            ]
                           ]
                         }
                       }

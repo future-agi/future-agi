@@ -6,15 +6,19 @@ environment release (the chain's tip) as an environment version, each suite rele
 a suite version keyed to the environment's scenario rows. The job's default pointers
 stay null: setting them would turn on every authored flow that tests them.
 
-One function lands a pair, from database rows only, for every live path: creating the
+One function lands a pair, in the database only, for every live path: creating the
 environment, publishing a chat's change and the backfill command. The migration that
 indexed existing ones keeps a frozen copy of it. Members are built from the scenario
-rows' columns on each path, so all of them write the same content.
+rows' columns and, for the fields no column holds, from the sealed scenario documents
+the path has read, so all of them write the same content. The suite version keeps those
+documents, so History and its diffs read them as they read an authored suite's. Every
+suite version landed without them, as the migration landed each and an older build's
+publish landed its child, takes them when the backfill runs.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from typing import Any, NamedTuple
 
@@ -24,6 +28,8 @@ from django.db.models import Q
 
 from simulate.models import (
     HarnessEnvironmentVersion,
+    HarnessNamedSuiteMember,
+    HarnessScenarioQualityReview,
     HarnessSuiteMember,
     HarnessSuiteRelease,
     HarnessSuiteVersion,
@@ -36,7 +42,16 @@ from simulate.models.harness_versioning import (
     VersionOrigin,
     VersionStatus,
 )
-from simulate.services.harness_versioning.versions import _land, release_digests
+from simulate.selectors.harness_named_suites import (
+    latest_scenario_digests,
+    scenario_content_digest,
+)
+from simulate.services.harness_versioning.versions import (
+    MEMBER_FIELDS,
+    _land,
+    release_digests,
+    suite_change,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -57,6 +72,13 @@ ROW_MEMBER_FIELDS = (
     "max_turns",
     "actors",
     "faults",
+)
+
+# The rest of an authored member's fields, read from the sealed scenario documents: a
+# row has no column for most of them. An empty one is left out, as an authored member
+# leaves it out.
+SEALED_MEMBER_FIELDS = tuple(
+    field for field in MEMBER_FIELDS if field not in ROW_MEMBER_FIELDS
 )
 
 # No archive of its own: the sealed release holds the bytes, so a read of one fails.
@@ -94,34 +116,104 @@ def _composition(job: Any) -> dict[str, Any] | None:
     return value if isinstance(value, dict) else None
 
 
+def _suite_releases(job: Any, digest: str) -> Any:
+    """The suite releases with this digest ``job`` may read: a system one or its
+    organization's."""
+    return HarnessSuiteRelease._base_manager.filter(digest=digest).filter(
+        Q(organization_id__isnull=True) | Q(organization_id=job.organization_id)
+    )
+
+
 def _suite_keys(job: Any, digest: str) -> list[str]:
     """The scenario keys the suite release lists, in its order."""
-    release = (
-        HarnessSuiteRelease._base_manager.filter(digest=digest)
-        .filter(
-            Q(organization_id__isnull=True) | Q(organization_id=job.organization_id)
-        )
-        .values_list("manifest", flat=True)
-        .first()
-    )
+    release = _suite_releases(job, digest).values_list("manifest", flat=True).first()
     if release is None:
         raise ReleasePairError(f"no suite release {digest}")
     return [str(entry["key"]) for entry in (release or {}).get("scenarios") or []]
 
 
-def _content(row: Any) -> dict[str, Any]:
+def _sealed_content(document: Mapping[str, Any]) -> dict[str, Any]:
+    """The fields of a sealed scenario document no row column holds, as an authored
+    member takes them."""
+    return {
+        field: document[field] for field in SEALED_MEMBER_FIELDS if document.get(field)
+    }
+
+
+def _content(row: Any, document: Mapping[str, Any] | None = None) -> dict[str, Any]:
     content: dict[str, Any] = {}
     for field in ROW_MEMBER_FIELDS:
         value = getattr(row, field)
         if value not in (None, "", [], {}):
             content[field] = value
-    return content
+    return {**content, **_sealed_content(document or {})}
+
+
+def _fill(
+    job: Any,
+    suite: Any,
+    sealed: Mapping[str, Mapping[str, Any]],
+    held: dict[str, Any],
+) -> None:
+    """Give a suite version landed without its sealed scenario documents what they add:
+    each member's fields no row column holds, and the documents themselves.
+
+    A scenario's quality review and its named suites' pins hold the digest of the
+    content they were taken at. One taken at a member's content as its rows alone gave
+    it moves with that content, unless the scenario's latest content still reads that
+    way: a scenario that did not change never reads as changed."""
+    members = list(HarnessSuiteMember._base_manager.filter(suite_version_id=suite.id))
+    moved: dict[str, tuple[str, str]] = {}
+    for member in members:
+        before = scenario_content_digest(member.content)
+        member.content = {
+            **(member.content or {}),
+            **_sealed_content(sealed.get(member.scenario_key) or {}),
+        }
+        after = scenario_content_digest(member.content)
+        if after != before:
+            moved[member.scenario_key] = (before, after)
+    HarnessSuiteMember._base_manager.bulk_update(members, ["content"])
+    suite.documents = {**(suite.documents or {}), **held}
+    suite.save(update_fields=["documents", "updated_at"])
+    latest = latest_scenario_digests(environment=job, scenario_keys=list(moved))
+    _carry_digests(
+        job, {key: pair for key, pair in moved.items() if latest.get(key) != pair[0]}
+    )
+
+
+def _carry_digests(job: Any, moved: Mapping[str, tuple[str, str]]) -> None:
+    """Move each quality review and named suite pin of ``job`` held at a scenario's
+    content before (the first digest) to its content now (the second)."""
+    if not moved:
+        return
+    reviews = [
+        review
+        for review in HarnessScenarioQualityReview._base_manager.filter(
+            environment=job, scenario_key__in=list(moved)
+        )
+        if review.reviewed_digest == moved[review.scenario_key][0]
+    ]
+    for review in reviews:
+        review.reviewed_digest = moved[review.scenario_key][1]
+    HarnessScenarioQualityReview._base_manager.bulk_update(reviews, ["reviewed_digest"])
+    pins = [
+        pin
+        for pin in HarnessNamedSuiteMember._base_manager.filter(
+            named_suite__environment=job, scenario_key__in=list(moved)
+        )
+        if pin.pinned_digest == moved[pin.scenario_key][0]
+    ]
+    for pin in pins:
+        pin.pinned_digest = moved[pin.scenario_key][1]
+    HarnessNamedSuiteMember._base_manager.bulk_update(pins, ["pinned_digest"])
 
 
 def land_release_pair(
     job: Any,
     *,
     parent_suite_digest: str | None = None,
+    documents: list[dict[str, Any]] | None = None,
 ) -> LandedPair:
     """The release-backed environment and suite versions of ``job``'s current
     releases: the existing ones, else new ones numbered next. A revert to an earlier
@@ -130,6 +222,13 @@ def land_release_pair(
     ``parent_suite_digest`` names the suite release a published change was sealed
     from, which becomes the new suite version's parent. The caller holds the job's row
     lock and a transaction; reads and writes are in the database only.
+
+    ``documents`` are the current suite release's scenario documents, as the scenario
+    index reads them: each member also takes its document's fields no row column holds,
+    and the suite version keeps the documents. A suite version landed without them
+    takes them now. A new child of a parent that holds its own records its change, as
+    an authored suite's version does. Without them, members take the rows' columns
+    only.
     """
     composition = _composition(job)
     if composition is None:
@@ -154,6 +253,11 @@ def land_release_pair(
         raise UnnumberedScenarios(
             f"scenario rows with no number: {', '.join(unnumbered)}"
         )
+    sealed = {
+        str(document.get("scenario_key")): document for document in documents or []
+    }
+    scenarios = [sealed[key] for key in keys if key in sealed]
+    held: dict[str, Any] = {"scenarios": scenarios} if scenarios else {}
     environment, environment_created = _land(
         HarnessEnvironmentVersion,
         job,
@@ -174,6 +278,12 @@ def land_release_pair(
         if parent_suite_digest
         else None
     )
+    change: dict[str, Any] = {}
+    if held and parent is not None and "scenarios" in (parent.documents or {}):
+        # What the published change changed, as History shows it; a parent landed
+        # without its scenarios has none to compare them with.
+        diff, summary = suite_change(parent, scenarios, "chat")
+        change = {"diff": diff, "summary": summary}
     suite, created = _land(
         HarnessSuiteVersion,
         job,
@@ -181,7 +291,8 @@ def land_release_pair(
         hash_kind=HashKind.RELEASE,
         values={
             **_NO_ARCHIVE,
-            "documents": {},
+            "documents": held,
+            **change,
             "parent_id": parent.id if parent is not None else None,
             "authored_against_id": environment.id,
             "scenario_count": len(keys),
@@ -196,21 +307,26 @@ def land_release_pair(
                     scenario_id=rows[key].id,
                     scenario_key=key,
                     number=numbers[key],
-                    content=_content(rows[key]),
+                    content=_content(rows[key], sealed.get(key)),
                 )
                 for key in keys
             ]
         )
+    if held and not created and "scenarios" not in (suite.documents or {}):
+        _fill(job, suite, sealed, held)
     return LandedPair(environment, suite, environment_created or created)
 
 
 @dataclass(frozen=True)
 class ReleaseBackfillResult:
     job_id: str
-    # "landed": a version was written; "present": both existed; "unnumbered": left
-    # unindexed on purpose (see UnnumberedScenarios); "error": failed and skipped; or,
-    # for an id named that is no live, completed copy, one of NOT_A_COPY.
+    # "landed": a version was written; "filled": a suite version took the sealed
+    # scenario documents it was landed without; "present": nothing was missing;
+    # "unnumbered": left unindexed on purpose (see UnnumberedScenarios); "error": failed
+    # and skipped; or, for an id named that is no live, completed copy, one of
+    # NOT_A_COPY.
     outcome: str
+    # Why it failed or was skipped; or, beside any other outcome, SEALED_UNREAD.
     note: str = ""
 
 
@@ -219,6 +335,9 @@ NOT_A_COPY = frozenset(
     {"not_found", "not_environment", "not_composition", "not_completed"}
 )
 FAILED_OUTCOMES = NOT_A_COPY | {"error"}
+# A suite version's sealed scenario documents couldn't be read: it keeps the rows'
+# content, and the next run reads them again.
+SEALED_UNREAD = "sealed scenarios unreadable"
 
 
 def _not_a_copy(job_id: Any) -> str:
@@ -261,8 +380,62 @@ def _heads(job_ids: list[Any] | None) -> Iterator[Any]:
         after = ids[-1]
 
 
+def _read_sealed(job: Any, digest: str) -> list[dict[str, Any]] | None:
+    """The scenario documents the suite release with this digest sealed, in its order,
+    read from its archive in object storage; None when they can't be read."""
+    from simulate.services.harness_releases import release_scenario_documents
+
+    release = _suite_releases(job, digest).first()
+    if release is None:
+        return None
+    try:
+        return release_scenario_documents(release)
+    except Exception:
+        # An archive that can't be read never stops indexing.
+        logger.warning(
+            "harness_release_versions_sealed_unreadable",
+            job_id=str(job.id),
+            digest=digest,
+            exc_info=True,
+        )
+        return None
+
+
+def _fill_sealed(job: Any) -> tuple[bool, bool]:
+    """Give each of ``job``'s release-backed suite versions landed without its sealed
+    scenario documents those documents, read from its own suite release: whether any
+    took them, and whether any couldn't be read and keeps the rows' content.
+
+    One with default pointers takes none: a locked public benchmark points at its
+    versions, which authored flows read through that pointer; it was landed from its
+    rows and keeps their content."""
+    if job.suite_version_id is not None:
+        return False, False
+    filled = unread = False
+    versions = (
+        HarnessSuiteVersion._base_manager.filter(
+            deleted=False,
+            job_id=job.id,
+            hash_kind=HashKind.RELEASE,
+            status=VersionStatus.ACTIVE,
+        )
+        .exclude(documents__has_key="scenarios")
+        .order_by("-version_number")
+    )
+    for version in versions:
+        documents = _read_sealed(job, version.hash)
+        if documents is None:
+            unread = True
+            continue
+        sealed = {str(document.get("scenario_key")): document for document in documents}
+        _fill(job, version, sealed, {"scenarios": documents})
+        filled = True
+    return filled, unread
+
+
 def _backfill_one(job_id: Any) -> ReleaseBackfillResult:
-    """Land one composition's pair in its own transaction, under its row lock."""
+    """Land one composition's pair in its own transaction, under its row lock, and give
+    its suite versions the scenario documents their suite releases sealed."""
     try:
         with transaction.atomic():
             job = (
@@ -273,6 +446,7 @@ def _backfill_one(job_id: Any) -> ReleaseBackfillResult:
             if job is None:
                 return ReleaseBackfillResult(str(job_id), "present", "deleted")
             landed = land_release_pair(job).landed
+            filled, unread = _fill_sealed(job)
     except UnnumberedScenarios as exc:
         logger.warning(
             "harness_release_versions_backfill_unnumbered",
@@ -285,7 +459,8 @@ def _backfill_one(job_id: Any) -> ReleaseBackfillResult:
         return ReleaseBackfillResult(
             str(job_id), "error", f"{type(exc).__name__}: {exc}"
         )
-    return ReleaseBackfillResult(str(job_id), "landed" if landed else "present")
+    outcome = "landed" if landed else "filled" if filled else "present"
+    return ReleaseBackfillResult(str(job_id), outcome, SEALED_UNREAD if unread else "")
 
 
 def backfill_release_versions(

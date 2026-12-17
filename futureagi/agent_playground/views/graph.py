@@ -188,12 +188,9 @@ class GraphViewSet(ModelViewSet):
     def _locked_graphs(self):
         # Serialize version creation with deletion, locking only the live parent,
         # not the nullable created_by join in the scoped queryset.
-        return (
-            self.get_queryset()
-            .using("default")
-            .filter(workspace=self.request.workspace)
-            .select_for_update(of=("self",))
-        )
+        # get_queryset() already enforces exact workspace scope when a workspace
+        # is resolved and org-wide scope only for verified org admins/owners.
+        return self.get_queryset().using("default").select_for_update(of=("self",))
 
     def get_object(self, *, for_update=False):
         queryset = self._locked_graphs() if for_update else self.get_queryset()

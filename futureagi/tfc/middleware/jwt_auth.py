@@ -63,6 +63,9 @@ BEARER_PREFIX = "bearer."
 # optional here for clients that do not send it. Sent in the offer rather than
 # the query string, which is access-logged.
 USER_ID_PREFIX = "uid."
+# Response header advertised on GET /accounts/user-info/ so browser clients know
+# this backend accepts the 3-entry [fi.auth.v1, bearer.<tok>, uid.<id>] offer.
+WS_AUTH_UID_CAPABILITY_HEADER = "X-FI-WS-Auth-Uid"
 # Routes whose browser clients send the credential in the subprotocol offer.
 # Matched exactly against the path with root_path removed; the query string is
 # not part of the ASGI path, so query parameters such as test_id and
@@ -70,7 +73,6 @@ USER_ID_PREFIX = "uid."
 AUTH_PATHS = {
     "/ws/connect/",
     "/ws/falcon-ai/",
-    "/ws/graphs/",
     "/ws/prompt-stream/",
     "/ws/simulation-updates/",
 }
