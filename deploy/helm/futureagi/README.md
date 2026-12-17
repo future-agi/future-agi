@@ -1079,6 +1079,11 @@ puts back the target revision's copy), reading them back on every upgrade:
 | `FI_API_SECRET_PEPPER` | HMAC-SHA256 pepper (>= 32 chars) shared by Django and fi-collector for `OrgApiKey` secret verification | newly created/sealed `OrgApiKey` secret hashes fail verification until the previous pepper is kept in `FI_API_SECRET_PEPPERS_RETIRED` |
 | `FI_API_SECRET_PEPPERS_RETIRED` | comma-separated retired `FI_API_SECRET_PEPPER` values accepted during pepper rotation (empty by default) | hashes written under a retired pepper stop verifying before rehash/backfill |
 
+For an admin token rotation, set `AGENTCC_ADMIN_TOKEN_PREVIOUS` only in the
+Secret named by `secrets.existingSecret`, or in `secrets.extra` when Helm
+manages the app Secret. Keep it out of all `extraEnvFrom` sources. Remove or
+empty the key and roll the backend and gateway Deployments to end the overlap.
+
 Bundled datastores get generated passwords in the same Secret. A bundled
 PostgreSQL keeps the password it was initialized with: set
 `postgres.password` before the first install if you want a specific one.
