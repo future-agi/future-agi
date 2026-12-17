@@ -39,7 +39,8 @@ installs the open-source and the Enterprise edition.
 | LLM gateway | `<release>-agentcc-gateway` Deployment | `futureagi/agentcc-gateway` |
 | Embedding model server (optional) | `<release>-serving` Deployment | `futureagi/serving` |
 | Code eval sandbox (optional, non-privileged) | `<release>-code-executor` Deployment | `futureagi/code-executor` |
-| Schema, seeds, ClickHouse schema, CDC, Temporal schedules | `<release>-bootstrap` Job (Helm hook) | `futureagi/future-agi` |
+| Schema, seeds, ClickHouse schema, CDC, Temporal schedules | `<release>-bootstrap` Job (Helm `pre-install`/`pre-upgrade` hook) | `futureagi/future-agi` |
+| Post-rollout data reconciliation (encrypts legacy monitor webhook URLs) | `<release>-post-upgrade` Job (Helm `post-upgrade` / Argo `PostSync` hook) | `futureagi/future-agi` |
 
 Every Future AGI image takes one tag, `image.tag`, which defaults to the
 chart's `appVersion`. A published chart also pins each of them to the digest
@@ -1167,13 +1168,35 @@ previous overrides over them. Helm 4 renamed `--atomic` to
 image/configuration rollback only after establishing that the exact migration
 path permits it. The documented default leaves a failed rollout for diagnosis.
 
-The bootstrap job runs first (`pre-upgrade`) with the new image:
+The bootstrap job (`<release>-bootstrap`) runs first (`pre-upgrade`) with the new image:
 migrations, seeds, ClickHouse schema, CDC and schedules, all idempotent.
 Only then are the Deployments rolled. Generated secrets are read back and
 never regenerated.
 
-A failed bootstrap stops the upgrade before any Deployment is rolled:
-`kubectl -n futureagi logs job/futureagi-bootstrap` says why. The chart's
+After the Deployments roll, the post-upgrade job (`<release>-post-upgrade`,
+for example `futureagi-post-upgrade`) runs as a Helm `post-upgrade` / Argo CD
+`PostSync` hook (sync wave `1`) executing `python manage.py reconcile_oss_upgrade_data --phase post-rollout`
+to encrypt legacy plaintext monitor delivery webhook URLs at rest (`enc:v1:`).
+`--wait` (and Argo CD / Flux health gating before `PostSync`) starts the Job
+after the updated pods are ready; old pods may still be finishing in-flight
+work for up to their termination grace period (backend 90 s, workers 105 s by
+default). When upgrading from `v1.67.0` or earlier (supported upgrade floor
+`v1.51.0`; `v1.68.0`+ reads `enc:v1:`), use `--wait`, and if that termination
+window matters, scale the old workers down before upgrading or upgrade in a
+maintenance window.
+
+A failed bootstrap (`<release>-bootstrap`) stops the upgrade before any Deployment is rolled:
+`kubectl -n futureagi logs job/futureagi-bootstrap` says why.
+By contrast, a failed `<release>-post-upgrade` Job (for example, from a database
+error or malformed `INTEGRATION_ENCRYPTION_KEY`) fails **after** updated
+Deployments become ready (when run with `--wait`): `helm upgrade` exits with
+`post-upgrade hooks failed` and marks the release `failed`. Under `--atomic`
+(Helm 3) or `--rollback-on-failure` (Helm 4), images and manifests roll back,
+**but rows from already-completed encryption batches stay encrypted**. To
+recover safely, check `kubectl -n futureagi logs job/futureagi-post-upgrade`,
+fix the key or database issue, and re-run `helm upgrade` (`before-hook-creation`
+replaces the failed Job and `reconcile_oss_upgrade_data --phase post-rollout` is
+idempotent). The chart's
 Secret is written before the job (the job reads it), so a changed password or
 key is already in place, and a pod that restarts meanwhile starts with it.
 Inspect the failure before retrying or choosing recovery. Where the schema is
@@ -1187,9 +1210,12 @@ run replaces it mid-way.
 documented `--timeout 20m`.
 
 **Rollback is image-only.** `helm rollback` never reverts the database
-schema. A rollback across a migration that the old version cannot run on
-means restoring the pre-upgrade backup, so take one before every minor
-upgrade.
+schema or encrypted data. Once `<release>-post-upgrade` encrypts legacy
+monitor webhook URLs (`enc:v1:`), rolling back to `v1.67.0` or earlier leaves
+those webhooks unreadable to the older release and monitor alerts fail silently
+(rolling back to `v1.68.0` or later keeps reading `enc:v1:`). A rollback across
+an incompatible migration or data encryption means restoring the pre-upgrade
+backup, so take one before every minor upgrade.
 
 Some bundled datastore settings cannot change after install: see
 [Install-time settings](#install-time-settings).
