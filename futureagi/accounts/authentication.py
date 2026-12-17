@@ -53,6 +53,7 @@ from accounts.services.api_key_user import INVALID_API_KEY_MESSAGE, api_key_user
 from accounts.services.auth_security_rate import admission_route, admit
 from accounts.services.client_usage import record_client_seen
 from accounts.services.default_workspace import get_or_create_default_workspace
+from accounts.services.org_api_key_secret import get_org_api_key_for_secret
 from accounts.services.scope_selection import (
     credential_organization_id,
     explicit_scope_id,
@@ -556,12 +557,12 @@ class APIKeyAuthentication(BaseAuthentication):
         if _has_nul(api_key, secret_key):
             raise AuthenticationFailed("Invalid API key")
         try:
-            org_api_key = OrgApiKey.no_workspace_objects.select_related(
-                "organization", "workspace", "minted_by"
-            ).get(
-                api_key=api_key,
-                secret_key=secret_key,
-                deleted=False,
+            org_api_key = get_org_api_key_for_secret(
+                OrgApiKey.no_workspace_objects.select_related(
+                    "organization", "workspace", "minted_by"
+                ),
+                api_key,
+                secret_key,
             )
 
             self._reject_if_expired(org_api_key)
@@ -1267,12 +1268,10 @@ class LangfuseBasicAuthentication(APIKeyAuthentication):
 
         # Look up OrgApiKey using the Langfuse credentials
         try:
-            org_api_key = OrgApiKey.objects.select_related(
-                "organization", "workspace"
-            ).get(
-                api_key=public_key,
-                secret_key=secret_key,
-                deleted=False,
+            org_api_key = get_org_api_key_for_secret(
+                OrgApiKey.objects.select_related("organization", "workspace"),
+                public_key,
+                secret_key,
             )
         except OrgApiKey.DoesNotExist as e:
             raise AuthenticationFailed("Invalid API key or secret key") from e

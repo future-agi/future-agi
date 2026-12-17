@@ -32,6 +32,7 @@ import {
   choicesInOrder,
   credentialHelpLink,
   hasStructuredAuthCapabilities,
+  heldReason,
   isManagedVendorCredential,
   isManagedVendorReady,
   isOneClickOAuthProvider,
@@ -367,6 +368,14 @@ KeyHelp.propTypes = {
   app: PropTypes.object.isRequired,
 };
 
+function restRuntimeRefusal(error) {
+  const code = error?.code || error?.response?.data?.code;
+  if (code === "connector_kind_not_served") {
+    return heldReason({ unavailable_reason: "rest_runtime_not_configured" });
+  }
+  return null;
+}
+
 function keyWriteFailure(error, appName) {
   if (turnOnRefusal(error))
     return { state: "blocked", text: "An admin must turn connectors on." };
@@ -379,7 +388,11 @@ function keyWriteFailure(error, appName) {
       text: "An Owner or Admin can change this connection.",
     };
   }
-  switch (error?.code) {
+  const runtimeRefusal = restRuntimeRefusal(error);
+  if (runtimeRefusal) {
+    return { state: "blocked", text: runtimeRefusal };
+  }
+  switch (error?.code || error?.response?.data?.code) {
     case "connector_credential_rejected":
       return { state: "refused" };
     case "connector_credential_invalid":
@@ -585,7 +598,7 @@ export default function ConnectForm({
       refusedValue.current = null;
       restoreRefusal.current = false;
     };
-  }, [scope, credentialScope, held]);
+  }, [scope, credentialScope, held, app?.id]);
 
   const takesKey = needsKey(provider?.credential);
   const keyParts = secretParts(provider);
@@ -828,6 +841,12 @@ export default function ConnectForm({
     } catch (err) {
       if (!takesKey) {
         if (isCurrent()) {
+          const runtimeRefusal = restRuntimeRefusal(err);
+          if (runtimeRefusal) {
+            setBlocked(true);
+            setError(runtimeRefusal);
+            return;
+          }
           const managedFailure =
             (isManaged || isUnreadyManaged) &&
             (err?.code === "connector_credential_rejected" ||

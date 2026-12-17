@@ -3298,6 +3298,149 @@ export interface AgentccListResultResponseApi {
   result: AgentccListResultResponseApiResultItem[];
 }
 
+export interface MCPAnalyticsSummaryApi {
+  total_calls: number;
+  success_rate: number;
+  p50_latency_ms: number;
+  p95_latency_ms: number;
+  guardrail_blocks: number;
+  errors: number;
+  error_count: number;
+  unique_users: number;
+  unique_api_keys: number;
+  active_connectors: number;
+  estimated_spend_usd: number;
+  byo_calls: number;
+  managed_oauth_calls: number;
+}
+
+export interface MCPAnalyticsBucketApi {
+  /** @minLength 1 */
+  ts: string;
+  /** @minLength 1 */
+  label: string;
+  total_calls: number;
+  success_calls: number;
+  errors: number;
+  guardrail_blocks: number;
+  p50_latency_ms: number;
+  p95_latency_ms: number;
+}
+
+export interface MCPAnalyticsAppApi {
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  scope: string;
+  calls: number;
+  success_rate: number;
+  p50_latency_ms: number;
+  p95_latency_ms: number;
+  guardrail_blocks: number;
+  errors: number;
+  top_tool: string;
+  unique_users: number;
+  unique_api_keys: number;
+}
+
+export interface MCPAnalyticsClientApi {
+  /** @minLength 1 */
+  client_id: string;
+  /** @minLength 1 */
+  name: string;
+  calls: number;
+  success_rate: number;
+  errors: number;
+  guardrail_blocks: number;
+  p50_latency_ms: number;
+  p95_latency_ms: number;
+}
+
+export interface MCPAnalyticsUserApi {
+  /** @minLength 1 */
+  user_id: string;
+  email: string;
+  display_name: string;
+  calls: number;
+  success_rate: number;
+  errors: number;
+  guardrail_blocks: number;
+  top_connector: string;
+  top_tool: string;
+  last_called_at: string;
+}
+
+export interface MCPAnalyticsApiKeyApi {
+  /** @minLength 1 */
+  api_key_id: string;
+  key_name: string;
+  key_prefix: string;
+  calls: number;
+  success_rate: number;
+  errors: number;
+  guardrail_blocks: number;
+  top_connector: string;
+  top_tool: string;
+  last_called_at: string;
+}
+
+export interface MCPAnalyticsRecentCallApi {
+  id: number;
+  created_at: string;
+  /** @minLength 1 */
+  connector_id: string;
+  /** @minLength 1 */
+  connector_name: string;
+  tool_name: string;
+  api_key_id: string;
+  api_key_name: string;
+  user_id: string;
+  user_email: string;
+  /** @minLength 1 */
+  status: string;
+  /** @minLength 1 */
+  decision: string;
+  latency_ms: number;
+  error_code: string;
+}
+
+export interface MCPAnalyticsResponseApi {
+  /** @minLength 1 */
+  source: string;
+  /** @minLength 1 */
+  range: string;
+  /** @minLength 1 */
+  scope: string;
+  gateway_id?: string;
+  summary: MCPAnalyticsSummaryApi;
+  buckets: MCPAnalyticsBucketApi[];
+  apps: MCPAnalyticsAppApi[];
+  top_apps: MCPAnalyticsAppApi[];
+  top_clients: MCPAnalyticsClientApi[];
+  by_user: MCPAnalyticsUserApi[];
+  by_api_key: MCPAnalyticsApiKeyApi[];
+  recent_calls: MCPAnalyticsRecentCallApi[];
+}
+
+export type ApiErrorObjectApiDetail = {
+  [key: string]: { [key: string]: unknown };
+};
+
+export interface ApiErrorObjectApi {
+  code?: string;
+  message?: string;
+  detail?: ApiErrorObjectApiDetail;
+}
+
+export interface MCPAnalyticsErrorResponseApi {
+  type?: string;
+  code?: string;
+  detail: string;
+  error?: ApiErrorObjectApi;
+}
+
 export interface GatewayDetailResponseApi {
   status: boolean;
   result: GatewaySummaryResultApi;
@@ -3339,9 +3482,21 @@ export interface GatewayConfigProviderApi {
   conn_pool_size: number;
 }
 
+export type GatewayStatusApiDeploymentProfile =
+  (typeof GatewayStatusApiDeploymentProfile)[keyof typeof GatewayStatusApiDeploymentProfile];
+
+export const GatewayStatusApiDeploymentProfile = {
+  hosted: "hosted",
+  "self-hosted": "self-hosted",
+} as const;
+
 export interface GatewayStatusApi {
   /** @minLength 1 */
   status: string;
+  deployment_profile?: GatewayStatusApiDeploymentProfile;
+  mcp_enabled?: boolean;
+  tools_enabled?: boolean;
+  triggers_enabled?: boolean;
 }
 
 export type GatewayConfigResultApiGuardrails = { [key: string]: unknown };
@@ -3524,6 +3679,14 @@ export interface GatewayHealthErrorResponseApi {
   details?: GatewayHealthErrorResponseApiDetails;
 }
 
+export type GatewayMCPStatusResultApiDeploymentProfile =
+  (typeof GatewayMCPStatusResultApiDeploymentProfile)[keyof typeof GatewayMCPStatusResultApiDeploymentProfile];
+
+export const GatewayMCPStatusResultApiDeploymentProfile = {
+  hosted: "hosted",
+  "self-hosted": "self-hosted",
+} as const;
+
 export type GatewayMCPStatusResultApiServersItem = { [key: string]: unknown };
 
 export interface GatewayMCPStatusResultApi {
@@ -3535,6 +3698,12 @@ export interface GatewayMCPStatusResultApi {
   prompts: number;
   /** Organization server configurations, each with an id and status. A configured server has not been connected by saving it. */
   servers: GatewayMCPStatusResultApiServersItem[];
+  /** @minLength 1 */
+  reason?: string;
+  deployment_profile?: GatewayMCPStatusResultApiDeploymentProfile;
+  gateway_mcp_enabled?: boolean;
+  gateway_tools_enabled?: boolean;
+  gateway_triggers_enabled?: boolean;
 }
 
 export interface GatewayMCPStatusResponseApi {
@@ -3567,8 +3736,13 @@ export interface GatewayProviderStatusApi {
   error_rate?: number;
 }
 
+export type GatewayProvidersResultApiGatewayModelsItem = {
+  [key: string]: unknown;
+};
+
 export interface GatewayProvidersResultApi {
   providers: GatewayProviderStatusApi[];
+  gateway_models?: GatewayProvidersResultApiGatewayModelsItem[];
 }
 
 export interface GatewayProvidersResponseApi {
@@ -14124,6 +14298,342 @@ export interface ExperimentsTableGetApi {
   name: string;
 }
 
+export type RunComparisonRequestApiMetadataEquals = {
+  [key: string]: { [key: string]: unknown };
+};
+
+export interface ReleaseGateCaseApi {
+  example_id: string;
+  /**
+   * @minimum 1
+   * @maximum 2147483647
+   */
+  trial_number: number;
+}
+
+export interface ReleaseGatePolicyApi {
+  /** @minimum 0 */
+  max_regressions?: number;
+  /** @maxItems 10000 */
+  critical_cases?: ReleaseGateCaseApi[];
+}
+
+export interface DiffCaseRequestApi {
+  example_id: string;
+  /**
+   * @minimum 1
+   * @maximum 2147483647
+   */
+  trial_number: number;
+}
+
+export interface RunComparisonRequestApi {
+  baseline_run_id: string;
+  candidate_run_id: string;
+  metric_id: string;
+  passing_score?: number;
+  higher_is_better?: boolean;
+  include_trial_stability?: boolean;
+  release_gate?: ReleaseGatePolicyApi;
+  diff_case?: DiffCaseRequestApi;
+  metadata_equals?: RunComparisonRequestApiMetadataEquals;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  split_name?: string;
+}
+
+export type RunAggregateApiStatusCounts = { [key: string]: number };
+
+export type RunAggregateApiScoreStatusCounts = { [key: string]: number };
+
+export interface RunAggregateApi {
+  /** @minimum 0 */
+  item_count: number;
+  /** @minimum 0 */
+  completed_count: number;
+  /** @minimum 0 */
+  failed_count: number;
+  /** @minimum 0 */
+  score_count: number;
+  score_average: number;
+  score_min: number;
+  score_max: number;
+  /** @minimum 0 */
+  pass_count: number;
+  pass_rate: number;
+  status_counts: RunAggregateApiStatusCounts;
+  score_status_counts: RunAggregateApiScoreStatusCounts;
+}
+
+export type RunCaseComparisonApiStatus =
+  (typeof RunCaseComparisonApiStatus)[keyof typeof RunCaseComparisonApiStatus];
+
+export const RunCaseComparisonApiStatus = {
+  improved: "improved",
+  regressed: "regressed",
+  tie: "tie",
+  missing: "missing",
+  duplicate: "duplicate",
+  invalid: "invalid",
+  error: "error",
+  unknown: "unknown",
+  unsupported: "unsupported",
+  not_assessed: "not_assessed",
+} as const;
+
+export type RunCaseComparisonApiMissingSide =
+  (typeof RunCaseComparisonApiMissingSide)[keyof typeof RunCaseComparisonApiMissingSide];
+
+export const RunCaseComparisonApiMissingSide = {
+  baseline: "baseline",
+  candidate: "candidate",
+} as const;
+
+export interface RunCaseComparisonApi {
+  example_id: string;
+  /** @minimum 1 */
+  trial_number: number;
+  status: RunCaseComparisonApiStatus;
+  /** @minLength 1 */
+  baseline_status: string;
+  /** @minLength 1 */
+  candidate_status: string;
+  baseline_score: number;
+  candidate_score: number;
+  score_delta: number;
+  missing_side: RunCaseComparisonApiMissingSide;
+}
+
+export type RunComparisonSummaryApiStatusCounts = { [key: string]: number };
+
+export interface RunComparisonSummaryApi {
+  baseline: RunAggregateApi;
+  candidate: RunAggregateApi;
+  cases: RunCaseComparisonApi[];
+  status_counts: RunComparisonSummaryApiStatusCounts;
+  /** @minimum 0 */
+  comparable_count: number;
+}
+
+export interface RunCountsApi {
+  /** @minimum 0 */
+  expected: number;
+  /** @minimum 0 */
+  recorded: number;
+  /** @minimum 0 */
+  missing: number;
+  /** @minimum 0 */
+  completed: number;
+  /** @minimum 0 */
+  failed: number;
+  /** @minimum 0 */
+  assessed: number;
+}
+
+export interface RunItemIdentityApi {
+  example_id: string;
+  /** @minimum 1 */
+  trial_number: number;
+}
+
+export interface MissingRunItemsApi {
+  baseline: RunItemIdentityApi[];
+  candidate: RunItemIdentityApi[];
+}
+
+export interface RunTraceReferenceApi {
+  run_item_id: string;
+  trace_id: string;
+  root_span_id: string;
+}
+
+export interface RunCaseTraceReferencesApi {
+  example_id: string;
+  /** @minimum 1 */
+  trial_number: number;
+  baseline: RunTraceReferenceApi;
+  candidate: RunTraceReferenceApi;
+}
+
+export type ReleaseGateReportApiVerdict =
+  (typeof ReleaseGateReportApiVerdict)[keyof typeof ReleaseGateReportApiVerdict];
+
+export const ReleaseGateReportApiVerdict = {
+  pass: "pass",
+  fail: "fail",
+} as const;
+
+export type ReleaseGateBlockerApiReason =
+  (typeof ReleaseGateBlockerApiReason)[keyof typeof ReleaseGateBlockerApiReason];
+
+export const ReleaseGateBlockerApiReason = {
+  missing: "missing",
+  duplicate: "duplicate",
+  invalid: "invalid",
+  error: "error",
+  unknown: "unknown",
+  unsupported: "unsupported",
+  not_assessed: "not_assessed",
+  critical_regression: "critical_regression",
+  critical_threshold: "critical_threshold",
+  regression_limit_exceeded: "regression_limit_exceeded",
+  empty_plan: "empty_plan",
+} as const;
+
+export interface ReleaseGateBlockerApi {
+  example_id: string;
+  /** @minimum 1 */
+  trial_number: number;
+  reason: ReleaseGateBlockerApiReason;
+}
+
+export interface ReleaseGateReportApi {
+  verdict: ReleaseGateReportApiVerdict;
+  /** @minimum 0 */
+  expected_count: number;
+  /** @minimum 0 */
+  comparable_count: number;
+  /** @minimum 0 */
+  regression_count: number;
+  policy: ReleaseGatePolicyApi;
+  passing_score: number;
+  higher_is_better: boolean;
+  blockers: ReleaseGateBlockerApi[];
+}
+
+export interface TrialAggregateApi {
+  /** @minimum 0 */
+  recorded_trial_count: number;
+  /** @minimum 0 */
+  missing_trial_count: number;
+  /** @minimum 0 */
+  assessed_trial_count: number;
+  score_average: number;
+  score_min: number;
+  score_max: number;
+  score_stddev: number;
+}
+
+export interface TrialDeltaAggregateApi {
+  /** @minimum 0 */
+  paired_trial_count: number;
+  delta_average: number;
+  delta_stddev: number;
+}
+
+export interface TrialStabilityApi {
+  example_id: string;
+  /** @minimum 1 */
+  expected_trial_count: number;
+  baseline: TrialAggregateApi;
+  candidate: TrialAggregateApi;
+  paired: TrialDeltaAggregateApi;
+}
+
+export type OutputDiffSideApiOutputState =
+  (typeof OutputDiffSideApiOutputState)[keyof typeof OutputDiffSideApiOutputState];
+
+export const OutputDiffSideApiOutputState = {
+  missing: "missing",
+  unavailable: "unavailable",
+  over_limit: "over_limit",
+  invalid: "invalid",
+  available: "available",
+} as const;
+
+/**
+ * Any valid JSON value.
+ */
+export type OutputDiffSideApiOutputPreview = { [key: string]: unknown };
+
+export interface OutputDiffSideApi {
+  item_id: string;
+  /** @minLength 1 */
+  status: string;
+  output_state: OutputDiffSideApiOutputState;
+  output_digest: string;
+  /** @minimum 0 */
+  output_bytes: number;
+  /** Any valid JSON value. */
+  output_preview: OutputDiffSideApiOutputPreview;
+  preview_omitted: boolean;
+}
+
+export type OutputDiffComparisonApiStatus =
+  (typeof OutputDiffComparisonApiStatus)[keyof typeof OutputDiffComparisonApiStatus];
+
+export const OutputDiffComparisonApiStatus = {
+  unchanged: "unchanged",
+  changed: "changed",
+  not_comparable: "not_comparable",
+} as const;
+
+export type OutputDiffComparisonApiMissingSide =
+  (typeof OutputDiffComparisonApiMissingSide)[keyof typeof OutputDiffComparisonApiMissingSide];
+
+export const OutputDiffComparisonApiMissingSide = {
+  baseline: "baseline",
+  candidate: "candidate",
+  both: "both",
+} as const;
+
+export interface OutputDiffComparisonApi {
+  status: OutputDiffComparisonApiStatus;
+  missing_side: OutputDiffComparisonApiMissingSide;
+  /** @maxItems 100 */
+  changed_paths: string[];
+  /** @minimum 0 */
+  changed_path_count: number;
+  truncated: boolean;
+}
+
+export interface CaseOutputDiffApi {
+  example_id: string;
+  /** @minimum 1 */
+  trial_number: number;
+  baseline: OutputDiffSideApi;
+  candidate: OutputDiffSideApi;
+  output_comparison: OutputDiffComparisonApi;
+}
+
+export type ComparisonSelectionApiMetadataEquals = {
+  [key: string]: { [key: string]: unknown };
+};
+
+export interface ComparisonSelectionApi {
+  /** @minimum 0 */
+  total_plan_count: number;
+  /** @minimum 0 */
+  selected_count: number;
+  metadata_equals: ComparisonSelectionApiMetadataEquals;
+  /** @minLength 1 */
+  split_name: string;
+}
+
+export interface RunComparisonResultApi {
+  baseline_run_id: string;
+  candidate_run_id: string;
+  dataset_version_id: string;
+  metric_id: string;
+  evaluator_version_id: string;
+  comparison: RunComparisonSummaryApi;
+  baseline_counts: RunCountsApi;
+  candidate_counts: RunCountsApi;
+  missing_by_side: MissingRunItemsApi;
+  trace_refs: RunCaseTraceReferencesApi[];
+  release_gate?: ReleaseGateReportApi;
+  trial_stability?: TrialStabilityApi[];
+  case_diff?: CaseOutputDiffApi;
+  selection?: ComparisonSelectionApi;
+}
+
+export interface RunComparisonResponseApi {
+  status: boolean;
+  result: RunComparisonResultApi;
+}
+
 export type ExperimentsTableApiPromptConfig = { [key: string]: unknown };
 
 export interface ExperimentsTableApi {
@@ -14917,6 +15427,67 @@ export interface ExperimentTableRowsResultApi {
 export interface ExperimentTableRowsResponseApi {
   status: boolean;
   result: ExperimentTableRowsResultApi;
+}
+
+export type ExperimentScheduleApiFrequency =
+  (typeof ExperimentScheduleApiFrequency)[keyof typeof ExperimentScheduleApiFrequency];
+
+export const ExperimentScheduleApiFrequency = {
+  off: "off",
+  daily: "daily",
+  weekly: "weekly",
+} as const;
+
+export interface ExperimentScheduleApi {
+  frequency: ExperimentScheduleApiFrequency;
+  /** @minLength 1 */
+  time: string;
+  /**
+   * @minimum 0
+   * @maximum 6
+   */
+  weekday: number;
+  /** @minLength 1 */
+  timezone: string;
+  /** @minimum 0 */
+  threshold: number;
+  notification_emails: string[];
+  /** @minLength 1 */
+  webhook_url: string;
+  next_run_at: string;
+  last_run_at: string;
+}
+
+export interface ExperimentScheduleResponseApi {
+  status: boolean;
+  result: ExperimentScheduleApi;
+}
+
+export type ExperimentScheduleWriteApiFrequency =
+  (typeof ExperimentScheduleWriteApiFrequency)[keyof typeof ExperimentScheduleWriteApiFrequency];
+
+export const ExperimentScheduleWriteApiFrequency = {
+  off: "off",
+  daily: "daily",
+  weekly: "weekly",
+} as const;
+
+export interface ExperimentScheduleWriteApi {
+  frequency: ExperimentScheduleWriteApiFrequency;
+  /** @minLength 1 */
+  time?: string;
+  /**
+   * @minimum 0
+   * @maximum 6
+   */
+  weekday?: number;
+  /** @minLength 1 */
+  timezone?: string;
+  /** @minimum 0 */
+  threshold?: number;
+  /** @maxItems 10 */
+  notification_emails?: string[];
+  webhook_url?: string;
 }
 
 export interface ExperimentStatsColumnConfigApi {
@@ -49473,7 +50044,7 @@ export interface RunTestKPIsResponseApi {
 
 export type OptimiserAnalysisResultPayloadApiResponse = {
   [key: string]: { [key: string]: unknown };
-};
+} | null;
 
 export interface OptimiserAnalysisResultPayloadApi {
   response: OptimiserAnalysisResultPayloadApiResponse;
@@ -65550,16 +66121,6 @@ export type UserAlertMonitorEntitlementResponseApiUpgradeCta = {
   [key: string]: unknown;
 };
 
-export type ApiErrorObjectApiDetail = {
-  [key: string]: { [key: string]: unknown };
-};
-
-export interface ApiErrorObjectApi {
-  code?: string;
-  message?: string;
-  detail?: ApiErrorObjectApiDetail;
-}
-
 export interface UserAlertMonitorEntitlementResponseApi {
   status?: boolean;
   type?: UserAlertMonitorEntitlementResponseApiType;
@@ -69341,6 +69902,24 @@ export type AgentccEmailAlertsList200 = {
   results: AgentccEmailAlertApi[];
 };
 
+export type AgentccGatewaysMcpAnalyticsListParams = {
+  /**
+   * Time window: one of 24h, 7d, 30d.
+   * @minLength 1
+   */
+  range?: string;
+  /**
+   * Credential scope filter: one of all, personal, workspace.
+   * @minLength 1
+   */
+  scope?: string;
+  connector_id?: string;
+  server_id?: string;
+  api_key_id?: string;
+  user_id?: string;
+  gateway_id?: string;
+};
+
 export type AgentccGuardrailConfigsPiiEntitiesParams = {
   /**
    * A page number within the paginated result set.
@@ -69427,6 +70006,24 @@ export type AgentccMcpRegistryListParams = {
    * @maximum 200
    */
   limit?: number;
+};
+
+export type AgentccMcpAnalyticsListParams = {
+  /**
+   * Time window: one of 24h, 7d, 30d.
+   * @minLength 1
+   */
+  range?: string;
+  /**
+   * Credential scope filter: one of all, personal, workspace.
+   * @minLength 1
+   */
+  scope?: string;
+  connector_id?: string;
+  server_id?: string;
+  api_key_id?: string;
+  user_id?: string;
+  gateway_id?: string;
 };
 
 export type AgentccOrgConfigsListParams = {
