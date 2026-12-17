@@ -189,21 +189,32 @@ const ActiveCacheStatusView = ({ config, gatewayId }) => {
             ? "The cache figures for the last 7 days could not be loaded."
             : servedFromCache
               ? `The gateway served ${Number(cacheHits).toLocaleString()} responses from cache in the last 7 days.`
-              : "No response was served from cache in the last 7 days. Enabled and TTL apply only where this gateway runs its cache."}
+              : "No response was served from cache in the last 7 days. Enabled, default TTL, and semantic cache settings apply only where this gateway runs its cache."}
         </Typography>
         {!canEdit && (
           <Typography typography="s2" color="text.secondary" mb={1.5}>
             Only an organization owner or admin can change the cache.
           </Typography>
         )}
-        {/* Only what the gateway applies for an org's cache: on or off and
-            the default TTL. Backend, max entries, semantic and edge
-            settings are never read for an org, so they are not shown. */}
+        {/* Only what the gateway applies for an org's cache: on or off,
+            default TTL, and the opt-in semantic cache toggle/threshold.
+            Backend, max entries, and edge settings are never read for an
+            org, so they are not shown. */}
         <Stack spacing={1}>
           <InfoLine label="Enabled" value={cache?.enabled ? "Yes" : "No"} />
           <InfoLine
             label="Default TTL"
             value={cache?.defaultTtl ?? cache?.default_ttl ?? EMPTY}
+          />
+          <InfoLine
+            label="Semantic cache"
+            value={
+              cache?.semantic?.enabled === true
+                ? cache?.semantic?.threshold != null
+                  ? `On (threshold ${cache.semantic.threshold})`
+                  : "On"
+                : "Off"
+            }
           />
           {enforcementText && (
             <InfoLine label="On this gateway" value={enforcementText} />
@@ -316,8 +327,8 @@ StatBox.propTypes = {
   value: PropTypes.node,
 };
 
-// An org's cache backend, size, semantic and edge settings are never
-// read by the gateway; only enabled and TTL are (the card's one note).
+// An org's cache backend, size, and edge settings are never read by the
+// gateway; enabled, default TTL, and semantic toggle/threshold are.
 const InfoLine = ({ label, value }) => (
   <Stack
     direction="row"
