@@ -26413,8 +26413,9 @@ export const ModelHubEvalTemplatesCompositeListResponse = zod.object({
   child_template_ids (replaces the child list),
   child_weights (map of child_id -> weight).
 
-Child pins merge per child: omitted, null, {}, or unnamed retained children
-keep live pins; null/"" clears; deleted or mismatched retained pins return 400.
+Child pins merge per child: omitting child_pinned_versions, passing null or {},
+or omitting a retained child keeps its live pin; mapping a child to null or ""
+clears its pin; deleted or mismatched retained pins return 400.
  * @summary PATCH — partial update of a composite eval.
  */
 export const ModelHubEvalTemplatesCompositePartialUpdateParams = zod.object({

@@ -1425,19 +1425,24 @@ class TestCompositePatchPinPreservation:
         EvalTemplateVersion.all_objects.filter(pk=va1.pk).update(deleted=True)
 
         links_before = self._live_child_pins(comp_id)
+        description_before = EvalTemplate.objects.get(pk=comp_id).description
         versions_before = EvalTemplateVersion.objects.filter(
             eval_template_id=comp_id, deleted=False
         ).count()
 
         refused_dead = auth_client.patch(
             _composite_url(comp_id),
-            {"child_template_ids": [str(child_a.id), str(child_b.id)]},
+            {
+                "description": "must-not-persist",
+                "child_template_ids": [str(child_a.id), str(child_b.id)],
+            },
             format="json",
         )
         assert refused_dead.status_code == 400, refused_dead.data
         assert str(va1.id) in str(refused_dead.data.get("message", ""))
         assert str(child_a.id) in str(refused_dead.data.get("message", ""))
         assert self._live_child_pins(comp_id) == links_before
+        assert EvalTemplate.objects.get(pk=comp_id).description == description_before
         assert (
             EvalTemplateVersion.objects.filter(
                 eval_template_id=comp_id, deleted=False
@@ -1552,13 +1557,19 @@ class TestCompositePatchPinPreservation:
             parent_id=comp_mismatch_id, child=child_a, deleted=False
         ).update(pinned_version=vb1)
         mismatch_links_before = self._live_child_pins(comp_mismatch_id)
+        mismatch_description_before = EvalTemplate.objects.get(
+            pk=comp_mismatch_id
+        ).description
         mismatch_versions_before = EvalTemplateVersion.objects.filter(
             eval_template_id=comp_mismatch_id, deleted=False
         ).count()
 
         refused_mismatch = auth_client.patch(
             _composite_url(comp_mismatch_id),
-            {"child_template_ids": [str(child_a.id), str(child_b.id)]},
+            {
+                "description": "must-not-persist",
+                "child_template_ids": [str(child_a.id), str(child_b.id)],
+            },
             format="json",
         )
         assert refused_mismatch.status_code == 400, refused_mismatch.data
@@ -1566,11 +1577,166 @@ class TestCompositePatchPinPreservation:
         assert str(child_a.id) in str(refused_mismatch.data.get("message", ""))
         assert self._live_child_pins(comp_mismatch_id) == mismatch_links_before
         assert (
+            EvalTemplate.objects.get(pk=comp_mismatch_id).description
+            == mismatch_description_before
+        )
+        assert (
             EvalTemplateVersion.objects.filter(
                 eval_template_id=comp_mismatch_id, deleted=False
             ).count()
             == mismatch_versions_before
         )
+
+    def test_patch_without_child_list_refuses_soft_deleted_or_mismatched_retained_pin_without_writing_and_allows_override(
+        self, auth_client, organization, workspace, user
+    ):
+        child_a, [va1, va2] = self._make_child_with_versions(
+            organization, workspace, user, "pinonly-a", version_count=2
+        )
+        child_b, [vb1, vb2] = self._make_child_with_versions(
+            organization, workspace, user, "pinonly-b", version_count=2
+        )
+
+        comp_id = self._create_composite(
+            auth_client, "pinonly-dead", [(child_a, va1), (child_b, vb1)]
+        )
+        EvalTemplateVersion.all_objects.filter(pk=va1.pk).update(deleted=True)
+
+        links_before = self._live_child_pins(comp_id)
+        weights_before = list(
+            CompositeEvalChild.objects.filter(parent_id=comp_id, deleted=False)
+            .order_by("order")
+            .values_list("child_id", "weight")
+        )
+        description_before = EvalTemplate.objects.get(pk=comp_id).description
+        versions_before = EvalTemplateVersion.objects.filter(
+            eval_template_id=comp_id, deleted=False
+        ).count()
+
+        for payload in (
+            {
+                "description": "must-not-persist",
+                "child_weights": {str(child_b.id): 3.0},
+                "child_pinned_versions": {str(child_b.id): str(vb2.id)},
+            },
+            {
+                "description": "must-not-persist",
+                "child_pinned_versions": {},
+            },
+            {
+                "description": "must-not-persist",
+            },
+        ):
+            refused = auth_client.patch(_composite_url(comp_id), payload, format="json")
+            assert refused.status_code == 400, refused.data
+            assert str(va1.id) in str(refused.data.get("message", ""))
+            assert str(child_a.id) in str(refused.data.get("message", ""))
+            assert self._live_child_pins(comp_id) == links_before
+            assert (
+                list(
+                    CompositeEvalChild.objects.filter(parent_id=comp_id, deleted=False)
+                    .order_by("order")
+                    .values_list("child_id", "weight")
+                )
+                == weights_before
+            )
+            assert (
+                EvalTemplate.objects.get(pk=comp_id).description == description_before
+            )
+            assert (
+                EvalTemplateVersion.objects.filter(
+                    eval_template_id=comp_id, deleted=False
+                ).count()
+                == versions_before
+            )
+
+        override_ok = auth_client.patch(
+            _composite_url(comp_id),
+            {"child_pinned_versions": {str(child_a.id): None}},
+            format="json",
+        )
+        assert override_ok.status_code == 200, override_ok.data
+        assert self._response_child_pins(override_ok) == [
+            (str(child_a.id), None, None, 0),
+            (str(child_b.id), str(vb1.id), vb1.version_number, 1),
+        ]
+        assert self._live_child_pins(comp_id) == [
+            (child_a.id, None, 0),
+            (child_b.id, vb1.id, 1),
+        ]
+
+        comp_mismatch_id = self._create_composite(
+            auth_client, "pinonly-mismatch", [(child_a, va2), (child_b, vb1)]
+        )
+        CompositeEvalChild.objects.filter(
+            parent_id=comp_mismatch_id, child=child_a, deleted=False
+        ).update(pinned_version=vb1)
+
+        mismatch_links_before = self._live_child_pins(comp_mismatch_id)
+        mismatch_weights_before = list(
+            CompositeEvalChild.objects.filter(parent_id=comp_mismatch_id, deleted=False)
+            .order_by("order")
+            .values_list("child_id", "weight")
+        )
+        mismatch_description_before = EvalTemplate.objects.get(
+            pk=comp_mismatch_id
+        ).description
+        mismatch_versions_before = EvalTemplateVersion.objects.filter(
+            eval_template_id=comp_mismatch_id, deleted=False
+        ).count()
+
+        for payload in (
+            {
+                "description": "must-not-persist",
+                "child_weights": {str(child_b.id): 3.0},
+                "child_pinned_versions": {str(child_b.id): str(vb2.id)},
+            },
+            {
+                "description": "must-not-persist",
+            },
+        ):
+            refused_mismatch = auth_client.patch(
+                _composite_url(comp_mismatch_id), payload, format="json"
+            )
+            assert refused_mismatch.status_code == 400, refused_mismatch.data
+            assert str(vb1.id) in str(refused_mismatch.data.get("message", ""))
+            assert str(child_a.id) in str(refused_mismatch.data.get("message", ""))
+            assert self._live_child_pins(comp_mismatch_id) == mismatch_links_before
+            assert (
+                list(
+                    CompositeEvalChild.objects.filter(
+                        parent_id=comp_mismatch_id, deleted=False
+                    )
+                    .order_by("order")
+                    .values_list("child_id", "weight")
+                )
+                == mismatch_weights_before
+            )
+            assert (
+                EvalTemplate.objects.get(pk=comp_mismatch_id).description
+                == mismatch_description_before
+            )
+            assert (
+                EvalTemplateVersion.objects.filter(
+                    eval_template_id=comp_mismatch_id, deleted=False
+                ).count()
+                == mismatch_versions_before
+            )
+
+        repair_ok = auth_client.patch(
+            _composite_url(comp_mismatch_id),
+            {"child_pinned_versions": {str(child_a.id): str(va2.id)}},
+            format="json",
+        )
+        assert repair_ok.status_code == 200, repair_ok.data
+        assert self._response_child_pins(repair_ok) == [
+            (str(child_a.id), str(va2.id), va2.version_number, 0),
+            (str(child_b.id), str(vb1.id), vb1.version_number, 1),
+        ]
+        assert self._live_child_pins(comp_mismatch_id) == [
+            (child_a.id, va2.id, 0),
+            (child_b.id, vb1.id, 1),
+        ]
 
     def test_patch_child_list_omitting_pins_reads_live_pins_after_parent_lock(
         self, auth_client, organization, workspace, user, monkeypatch
