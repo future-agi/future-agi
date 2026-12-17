@@ -10,13 +10,16 @@ import { assertObservation, OracleFailure } from '../../lib/skills-r3/oracles.mj
 import { digest, sha256 } from '../../lib/skills-r3/canonical.mjs';
 import { ActionLedger, summarizeLedger } from '../../lib/skills-r3/ledger.mjs';
 import { expectedLoadRows } from '../../benchmarks/context-hub/host-cohort.mjs';
+// Synthetic project id: the runner approves only the GCP project set in CTXHUB_GCP_PROJECT.
+const gcpProject = 'synthetic-gcp-project';
+process.env.CTXHUB_GCP_PROJECT = gcpProject;
 
 const hash = 'a'.repeat(64);
 const commit = 'b'.repeat(40);
 const decision = { packet_sha256: hash, preconditions_sha256: hash };
 const provenance = { product_base: commit, product_head: commit, product_tree: commit, sdk_commit: commit,
   fixture_hash: hash, runtime_digest: hash, package_hashes: [hash], lockfile_hashes: [hash], dirty: false,
-  environment: 'gcp', project: 'fagi-omega-staging' };
+  environment: 'gcp', project: gcpProject };
 // Synthetic host pins for jobs that measure host loads; not a supported version claim.
 const pinnedHosts = [
   { profile: 'claude-code', version: '1.0.0', runtime_sha256: 'c'.repeat(64) },
@@ -198,7 +201,13 @@ test('CI runner provenance accepts exactly the hosted and Blacksmith identities'
     assert.throws(() => validateProvenance({ ...ci, ...bad }));
   }
   // GCP and E2B are unchanged.
-  assert.equal(approvedEnvironment({ environment: 'gcp', project: 'fagi-omega-staging' }), true);
+  assert.equal(approvedEnvironment({ environment: 'gcp', project: gcpProject }), true);
   assert.equal(approvedEnvironment({ environment: 'gcp', project: 'production' }), false);
   assert.equal(approvedEnvironment({ environment: 'e2b' }), true);
+  // With no project configured, no GCP host is approved.
+  delete process.env.CTXHUB_GCP_PROJECT;
+  try {
+    assert.equal(approvedEnvironment({ environment: 'gcp', project: gcpProject }), false);
+    assert.equal(approvedEnvironment({ environment: 'gcp' }), false);
+  } finally { process.env.CTXHUB_GCP_PROJECT = gcpProject; }
 });
