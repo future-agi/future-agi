@@ -97,6 +97,10 @@ from model_hub.views.eval_summary_templates import (
     EvalSummaryTemplateDetailView,
     EvalSummaryTemplateListView,
 )
+from model_hub.views.experiment_ci_summary import (
+    ExperimentCICommentView,
+    ExperimentCISummaryView,
+)
 from model_hub.views.experiment_feedback_v2 import (
     ExperimentFeedbackCreateV2View,
     ExperimentFeedbackDetailsV2View,
@@ -1306,6 +1310,18 @@ urlpatterns = [
         "experiments/v2/<uuid:experiment_id>/runs/<uuid:run_id>/summary-scores/",
         SummaryScoresView.as_view(),
         name="experiment-summary-scores",
+    ),
+    # CI verdict of a run against the dataset's pinned baseline, and the same
+    # verdict as a Markdown comment body.
+    path(
+        "experiments/v2/<uuid:experiment_id>/ci-summary/",
+        ExperimentCISummaryView.as_view(),
+        name="experiment-ci-summary",
+    ),
+    path(
+        "experiments/v2/<uuid:experiment_id>/ci-summary/comment/",
+        ExperimentCICommentView.as_view(),
+        name="experiment-ci-comment",
     ),
     # V2 Experiment APIs
     path(

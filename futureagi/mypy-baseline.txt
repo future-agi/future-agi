@@ -3501,6 +3501,7 @@ model_hub/views/eval_runner.py:0: error: Item "None" of "Any | None" has no attr
 model_hub/views/eval_runner.py:0: error: Need type annotation for "all_examples" (hint: "all_examples: list[<type>] = ...")  [var-annotated]
 model_hub/views/eval_runner.py:0: error: Need type annotation for "ans" (hint: "ans: list[<type>] = ...")  [var-annotated]
 model_hub/views/eval_runner.py:0: error: Statement is unreachable  [unreachable]
+model_hub/views/experiment_ci_summary.py:0: error: Need type annotation for "regressions" (hint: "regressions: list[<type>] = ...")  [var-annotated]
 model_hub/views/experiment_feedback_v2.py:0: error: Incompatible type for lookup 'row_id': (got "str | None", expected "UUID | str")  [misc]
 model_hub/views/experiment_run_traces.py:0: error: Returning Any from function declared to return "Response"  [no-any-return]
 model_hub/views/experiment_run_traces.py:0: error: Returning Any from function declared to return "Response"  [no-any-return]
