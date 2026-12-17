@@ -73,9 +73,12 @@ class ManagedToolPriceCard:
         }
 
     def to_gateway_dict(self) -> dict[str, Any]:
+        usd = float(Decimal(self.upstream_usd_per_unit))
         return {
             **asdict(self),
-            "upstream_usd_per_unit": float(Decimal(self.upstream_usd_per_unit)),
+            "usd_per_unit": usd,
+            "upstream_usd_per_unit": usd,
+            "vendor_pricing_url": self.source_url,
             "upstream_micros_per_unit": self.upstream_micros_per_unit,
             "billed_micros_per_unit": self.billed_micros_per_unit,
         }
@@ -288,11 +291,14 @@ def get_managed_tool_price_card(app_id: str) -> ManagedToolPriceCard | None:
 
 def get_managed_tool_price_cards_payload() -> dict[str, Any]:
     """Return the verified catalog payload for `/agentcc/internal/mcp/tool-price-cards/`."""
+    cards = [card.to_gateway_dict() for card in VERIFIED_MANAGED_TOOL_CARDS]
     return {
+        "schema": "tool-price-card-v1",
         "schema_version": "managed-tool-price-cards/v1",
+        "count": len(cards),
         "default_markup_bps": DEFAULT_MANAGED_TOOL_MARKUP_BPS,
         "last_verified_at": LAST_VERIFIED_DATE,
-        "cards": [card.to_gateway_dict() for card in VERIFIED_MANAGED_TOOL_CARDS],
+        "cards": cards,
     }
 
 
@@ -325,7 +331,8 @@ def rate_managed_tool_call(
 
 
 def sync_managed_tool_price_cards(*, cache_backend: Any = None) -> dict[str, Any]:
-    """Validate all 26 cards and refresh the cached gateway feed (OME-1596 AC3)."""
+    """Validate all 26 verified cards for the gateway internal feed."""
+    _ = cache_backend  # kept for caller compatibility; feed is served directly
     for card in VERIFIED_MANAGED_TOOL_CARDS:
         if not card.last_verified_at:
             raise ValueError(f"card {card.app_id} missing last_verified_at")
@@ -334,26 +341,7 @@ def sync_managed_tool_price_cards(*, cache_backend: Any = None) -> dict[str, Any
         if card.markup_bps < 0 or Decimal(card.upstream_usd_per_unit) < 0:
             raise ValueError(f"card {card.app_id} has invalid negative pricing")
 
-    payload = get_managed_tool_price_cards_payload()
     synced_at = datetime.now(UTC).isoformat()
-    payload["synced_at"] = synced_at
-
-    if cache_backend is None:
-        try:
-            from django.core.cache import cache as django_cache
-
-            cache_backend = django_cache
-        except Exception as exc:  # noqa: BLE001 - best-effort cache refresh
-            logger.warning("managed_tool_pricing_cache_unavailable", error=str(exc))
-
-    if cache_backend is not None:
-        try:
-            cache_backend.set(
-                "agentcc:managed_tool_price_cards:v1", payload, timeout=86400
-            )
-        except Exception as exc:  # noqa: BLE001 - cache backend failure must not hide payload
-            logger.warning("managed_tool_pricing_cache_write_failed", error=str(exc))
-
     logger.info(
         "managed_tool_pricing_synced",
         card_count=len(VERIFIED_MANAGED_TOOL_CARDS),
