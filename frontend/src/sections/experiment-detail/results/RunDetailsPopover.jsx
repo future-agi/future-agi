@@ -184,7 +184,7 @@ const RunDetailsPopover = ({ anchorEl, onClose, run, color, metrics = [] }) => {
                       size="small"
                       variant="outlined"
                       endIcon={
-                        <Iconify icon="mdi:arrow-top-right" width={14} />
+                        <Iconify icon="solar:arrow-right-up-linear" width={14} />
                       }
                       onClick={() =>
                         navigate(promptLinkOf(t, { config: full?.config }), {
@@ -206,7 +206,7 @@ const RunDetailsPopover = ({ anchorEl, onClose, run, color, metrics = [] }) => {
                       size="small"
                       variant="outlined"
                       endIcon={
-                        <Iconify icon="mdi:arrow-top-right" width={14} />
+                        <Iconify icon="solar:arrow-right-up-linear" width={14} />
                       }
                       onClick={() =>
                         navigate(agentLinkOf(t, { config: full?.config }))
@@ -384,7 +384,7 @@ const RunDetailsPopover = ({ anchorEl, onClose, run, color, metrics = [] }) => {
                 enqueueSnackbar("Run ID copied", { variant: "success" });
               }}
             >
-              <Iconify icon="basil:copy-outline" width={16} />
+              <Iconify icon="solar:copy-linear" width={16} />
             </IconButton>
           </Stack>
         </Stack>
