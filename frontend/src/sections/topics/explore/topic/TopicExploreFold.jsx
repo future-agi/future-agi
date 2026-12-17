@@ -2,6 +2,7 @@ import React, { Suspense, lazy, useEffect, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import { Box, Button, Skeleton, Stack } from "@mui/material";
 import Iconify from "src/components/iconify";
+import { followIntoView } from "./followIntoView";
 import TopicPairGrid from "./TopicPairGrid";
 
 // "› Explore this topic": the Explore views for this topic only, folded to
@@ -28,9 +29,16 @@ export default function TopicExploreFold({
   const evals = useRef(null);
   useEffect(() => {
     if (!open || focus !== "evals") return undefined;
-    evals.current?.scrollIntoView?.({ behavior: "smooth", block: "start" });
-    const timer = setTimeout(() => setOutlined(false), OUTLINE_MS);
-    return () => clearTimeout(timer);
+    // The outline runs its time once the page has stopped moving, so it is
+    // seen where the card ends up.
+    let timer = null;
+    const stop = followIntoView(evals.current, () => {
+      timer = setTimeout(() => setOutlined(false), OUTLINE_MS);
+    });
+    return () => {
+      stop();
+      clearTimeout(timer);
+    };
   }, [open, focus]);
   const topicScope = { ...scope, topic_id: topicId };
   const view = (name) => (
