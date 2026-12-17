@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import uuid
@@ -13,6 +14,7 @@ from unittest.mock import patch
 
 import pytest
 from cryptography.fernet import Fernet
+from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.management import call_command
 from django.db.migrations.loader import MigrationLoader
@@ -84,7 +86,19 @@ def test_migration_leaves_single_and_clean_for_upgrade_safety():
         if on_disk and leaves:
             assert len(leaves) == 1, f"{app_label} has multiple leaves: {leaves}"
             assert leaves[0][1] in on_disk
-    call_command("makemigrations", "--check", "--dry-run")
+    env = os.environ.copy()
+    env["DJANGO_SETTINGS_MODULE"] = settings.SETTINGS_MODULE
+    result = subprocess.run(
+        [sys.executable, "manage.py", "makemigrations", "--check", "--dry-run"],
+        cwd=str(REPO_ROOT / "futureagi"),
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, (
+        f"makemigrations --check --dry-run failed:\n{result.stdout}\n{result.stderr}"
+    )
 
 
 @pytest.mark.django_db
