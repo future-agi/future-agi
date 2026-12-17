@@ -603,6 +603,9 @@ export const API_SURFACE_CONTRACT = Object.freeze({
         ["post"],
       "/model-hub/eval-templates/{template_id}/versions/{version_id}/set-default/":
         ["put"],
+      "/model-hub/eval-templates/{template_id}/versions/{version}/preview/": [
+        "get",
+      ],
       "/model-hub/eval-user-template/create/": ["post"],
       "/model-hub/evaluate-rows/": ["post"],
       "/model-hub/experiment-detail/": ["get"],
@@ -2711,6 +2714,9 @@ export const API_SURFACE_PATHS = Object.freeze({
   ],
   "/model-hub/eval-templates/{template_id}/versions/{version_id}/set-default/":
     ["put"],
+  "/model-hub/eval-templates/{template_id}/versions/{version}/preview/": [
+    "get",
+  ],
   "/model-hub/eval-user-template/create/": ["post"],
   "/model-hub/evaluate-rows/": ["post"],
   "/model-hub/experiment-detail/": ["get"],

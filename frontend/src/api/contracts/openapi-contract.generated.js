@@ -20340,6 +20340,68 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
         },
       },
+    "/model-hub/eval-templates/{template_id}/versions/{version}/preview/": {
+      get: {
+        operationId: "eval_template_version_preview",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          run_id: {
+            required: true,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+          metric_id: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+          sample_size: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 20,
+            },
+          },
+          run_sample: {
+            required: false,
+            schema: {
+              type: "boolean",
+              default: false,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/EvalVersionImpactResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/model-hub/eval-user-template/create/": {
       post: {
         operationId: "model-hub_eval-user-template_create_create",
@@ -95373,6 +95435,19 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    EvalVersionImpactResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/EvalVersionImpactResult",
+        },
+      },
+    },
     EvidenceCaseIds: {
       required: ["case_ids"],
       type: "object",
@@ -154790,6 +154865,174 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    EvalVersionImpactResult: {
+      required: [
+        "version_action",
+        "template_id",
+        "eval_key",
+        "eval_name",
+        "version",
+        "run_id",
+        "run_label",
+        "run_version",
+        "changes",
+        "would_flip",
+        "would_flip_rows",
+        "fail_to_pass",
+        "pass_to_fail",
+        "cells",
+        "kept",
+        "judge_calls",
+        "by_model",
+        "estimate_usd",
+        "preview_complete",
+        "definition_complete",
+        "uncomputed_cells",
+        "unassessed_cells",
+        "preview_message",
+      ],
+      type: "object",
+      properties: {
+        version_action: {
+          $ref: "#/definitions/EvalVersionAction",
+        },
+        template_id: {
+          title: "Template id",
+          type: "string",
+          format: "uuid",
+        },
+        eval_key: {
+          title: "Eval key",
+          type: "string",
+          format: "uuid",
+        },
+        eval_name: {
+          title: "Eval name",
+          type: "string",
+          minLength: 1,
+        },
+        version: {
+          title: "Version",
+          type: "string",
+          minLength: 1,
+        },
+        run_id: {
+          title: "Run id",
+          type: "string",
+          format: "uuid",
+        },
+        run_label: {
+          title: "Run label",
+          type: "string",
+          minLength: 1,
+        },
+        run_version: {
+          title: "Run version",
+          type: "string",
+          minLength: 1,
+        },
+        changes: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/EvalVersionImpactChange",
+          },
+        },
+        would_flip: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+        },
+        would_flip_rows: {
+          type: "array",
+          items: {
+            type: "integer",
+            minimum: 1,
+          },
+        },
+        fail_to_pass: {
+          title: "Fail to pass",
+          type: "integer",
+          minimum: 0,
+        },
+        pass_to_fail: {
+          title: "Pass to fail",
+          type: "integer",
+          minimum: 0,
+        },
+        cells: {
+          title: "Cells",
+          type: "integer",
+          minimum: 0,
+        },
+        kept: {
+          title: "Kept",
+          type: "integer",
+          minimum: 0,
+        },
+        judge_calls: {
+          title: "Judge calls",
+          type: "integer",
+          minimum: 0,
+          "x-nullable": true,
+        },
+        by_model: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/EvalVersionImpactModel",
+          },
+        },
+        estimate_usd: {
+          title: "Estimate usd",
+          type: "number",
+          minimum: 0,
+          "x-nullable": true,
+        },
+        preview_complete: {
+          title: "Preview complete",
+          type: "boolean",
+        },
+        definition_complete: {
+          title: "Definition complete",
+          type: "boolean",
+        },
+        uncomputed_cells: {
+          title: "Uncomputed cells",
+          type: "integer",
+          minimum: 0,
+        },
+        unassessed_cells: {
+          title: "Unassessed cells",
+          type: "integer",
+          minimum: 0,
+        },
+        preview_message: {
+          title: "Preview message",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        sampled_cells: {
+          title: "Sampled cells",
+          type: "integer",
+          maximum: 20,
+          minimum: 0,
+        },
+        sample_limit: {
+          title: "Sample limit",
+          type: "integer",
+          maximum: 20,
+          minimum: 1,
+        },
+        sampled_scores: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/EvalVersionImpactSampledScore",
+          },
+        },
+      },
+    },
     EvidenceImportCase: {
       required: [
         "id",
@@ -200696,6 +200939,143 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
       additionalProperties: true,
+    },
+    EvalVersionAction: {
+      required: ["kind", "metric_id", "experiment_id", "reason"],
+      type: "object",
+      properties: {
+        kind: {
+          title: "Kind",
+          type: "string",
+          enum: ["experiment", "external"],
+          "x-nullable": true,
+        },
+        metric_id: {
+          title: "Metric id",
+          type: "string",
+          format: "uuid",
+        },
+        experiment_id: {
+          title: "Experiment id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        reason: {
+          title: "Reason",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
+    },
+    EvalVersionImpactChange: {
+      required: ["field", "label", "from", "to"],
+      type: "object",
+      properties: {
+        field: {
+          title: "Field",
+          type: "string",
+          minLength: 1,
+        },
+        label: {
+          title: "Label",
+          type: "string",
+          minLength: 1,
+        },
+        from: {
+          title: "From",
+          type: "string",
+          "x-nullable": true,
+        },
+        to: {
+          title: "To",
+          type: "string",
+          "x-nullable": true,
+        },
+      },
+    },
+    EvalVersionImpactModel: {
+      required: ["model", "calls"],
+      type: "object",
+      properties: {
+        model: {
+          title: "Model",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        calls: {
+          title: "Calls",
+          type: "integer",
+          minimum: 0,
+        },
+      },
+    },
+    EvalVersionImpactSampledScore: {
+      required: [
+        "example_id",
+        "trial_number",
+        "row_number",
+        "old_score",
+        "old_passed",
+        "new_score",
+        "new_passed",
+        "flipped",
+        "status",
+      ],
+      type: "object",
+      properties: {
+        example_id: {
+          title: "Example id",
+          type: "string",
+          format: "uuid",
+        },
+        trial_number: {
+          title: "Trial number",
+          type: "integer",
+          minimum: 1,
+        },
+        row_number: {
+          title: "Row number",
+          type: "integer",
+          minimum: 1,
+        },
+        old_score: {
+          title: "Old score",
+          type: "number",
+          "x-nullable": true,
+        },
+        old_passed: {
+          title: "Old passed",
+          type: "boolean",
+          "x-nullable": true,
+        },
+        new_score: {
+          title: "New score",
+          type: "number",
+          "x-nullable": true,
+        },
+        new_passed: {
+          title: "New passed",
+          type: "boolean",
+          "x-nullable": true,
+        },
+        flipped: {
+          title: "Flipped",
+          type: "boolean",
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          enum: ["assessed", "not_assessed", "error"],
+        },
+        explanation: {
+          title: "Explanation",
+          type: "string",
+          "x-nullable": true,
+        },
+      },
     },
     EvidenceRedactionFinding: {
       required: [

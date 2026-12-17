@@ -14092,6 +14092,117 @@ export interface EvalTemplateVersionRestoreResponseApi {
   result: EvalTemplateVersionRestoreResponseResultApi;
 }
 
+export type EvalVersionActionApiKind =
+  (typeof EvalVersionActionApiKind)[keyof typeof EvalVersionActionApiKind];
+
+export const EvalVersionActionApiKind = {
+  experiment: "experiment",
+  external: "external",
+} as const;
+
+export interface EvalVersionActionApi {
+  kind: EvalVersionActionApiKind;
+  metric_id: string;
+  experiment_id: string;
+  /** @minLength 1 */
+  reason: string;
+}
+
+export interface EvalVersionImpactChangeApi {
+  /** @minLength 1 */
+  field: string;
+  /** @minLength 1 */
+  label: string;
+  from: string;
+  to: string;
+}
+
+export interface EvalVersionImpactModelApi {
+  /** @minLength 1 */
+  model: string;
+  /** @minimum 0 */
+  calls: number;
+}
+
+export type EvalVersionImpactSampledScoreApiStatus =
+  (typeof EvalVersionImpactSampledScoreApiStatus)[keyof typeof EvalVersionImpactSampledScoreApiStatus];
+
+export const EvalVersionImpactSampledScoreApiStatus = {
+  assessed: "assessed",
+  not_assessed: "not_assessed",
+  error: "error",
+} as const;
+
+export interface EvalVersionImpactSampledScoreApi {
+  example_id: string;
+  /** @minimum 1 */
+  trial_number: number;
+  /** @minimum 1 */
+  row_number: number;
+  old_score: number;
+  old_passed: boolean;
+  new_score: number;
+  new_passed: boolean;
+  flipped: boolean;
+  status: EvalVersionImpactSampledScoreApiStatus;
+  explanation?: string;
+}
+
+export interface EvalVersionImpactResultApi {
+  version_action: EvalVersionActionApi;
+  template_id: string;
+  eval_key: string;
+  /** @minLength 1 */
+  eval_name: string;
+  /** @minLength 1 */
+  version: string;
+  run_id: string;
+  /** @minLength 1 */
+  run_label: string;
+  /** @minLength 1 */
+  run_version: string;
+  changes: EvalVersionImpactChangeApi[];
+  would_flip: string[];
+  would_flip_rows: number[];
+  /** @minimum 0 */
+  fail_to_pass: number;
+  /** @minimum 0 */
+  pass_to_fail: number;
+  /** @minimum 0 */
+  cells: number;
+  /** @minimum 0 */
+  kept: number;
+  /** @minimum 0 */
+  judge_calls: number;
+  by_model: EvalVersionImpactModelApi[];
+  /** @minimum 0 */
+  estimate_usd: number;
+  preview_complete: boolean;
+  definition_complete: boolean;
+  /** @minimum 0 */
+  uncomputed_cells: number;
+  /** @minimum 0 */
+  unassessed_cells: number;
+  /** @minLength 1 */
+  preview_message: string;
+  /**
+   * @minimum 0
+   * @maximum 20
+   */
+  sampled_cells?: number;
+  /**
+   * @minimum 1
+   * @maximum 20
+   */
+  sample_limit?: number;
+  sampled_scores?: EvalVersionImpactSampledScoreApi[];
+}
+
+export interface EvalVersionImpactResponseApi {
+  status: boolean;
+  result: EvalVersionImpactResultApi;
+}
+
 export type EvalUserTemplateApiConfig = { [key: string]: unknown };
 
 export interface EvalUserTemplateApi {
@@ -69774,6 +69885,21 @@ export const ModelHubEvalTemplatesUsageListPeriod = {
   "180d": "180d",
   "365d": "365d",
 } as const;
+
+export type EvalTemplateVersionPreviewParams = {
+  run_id: string;
+  metric_id?: string;
+  /**
+   * Run the selected version on up to 20 stored outputs without persisting changes.
+   * @minimum 1
+   * @maximum 20
+   */
+  sample_size?: number;
+  /**
+   * When true and sample_size is omitted, evaluate up to 20 stored outputs with the selected version.
+   */
+  run_sample?: boolean;
+};
 
 export type ModelHubExperimentDetailListParams = {
   /**

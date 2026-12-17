@@ -27341,6 +27341,146 @@ export const ModelHubEvalTemplatesVersionsSetDefaultUpdateResponse = zod.object(
   },
 );
 
+/**
+ * Read-only impact against immutable stored scores, or sampled evaluation of up to 20 stored outputs when sample_size or run_sample is requested. Never mutates stored runs or pins.
+ */
+export const EvalTemplateVersionPreviewParams = zod.object({
+  template_id: zod.string(),
+  version: zod.string(),
+});
+
+export const evalTemplateVersionPreviewQuerySampleSizeMax = 20;
+
+export const evalTemplateVersionPreviewQueryRunSampleDefault = false;
+
+export const EvalTemplateVersionPreviewQueryParams = zod.object({
+  run_id: zod.guid(),
+  metric_id: zod.guid().optional(),
+  sample_size: zod
+    .number()
+    .min(1)
+    .max(evalTemplateVersionPreviewQuerySampleSizeMax)
+    .optional()
+    .describe(
+      "Run the selected version on up to 20 stored outputs without persisting changes.",
+    ),
+  run_sample: zod
+    .boolean()
+    .default(evalTemplateVersionPreviewQueryRunSampleDefault)
+    .describe(
+      "When true and sample_size is omitted, evaluate up to 20 stored outputs with the selected version.",
+    ),
+});
+
+export const evalTemplateVersionPreviewResponseResultFailToPassMin = 0;
+
+export const evalTemplateVersionPreviewResponseResultPassToFailMin = 0;
+
+export const evalTemplateVersionPreviewResponseResultCellsMin = 0;
+
+export const evalTemplateVersionPreviewResponseResultKeptMin = 0;
+
+export const evalTemplateVersionPreviewResponseResultJudgeCallsMin = 0;
+
+export const evalTemplateVersionPreviewResponseResultByModelItemCallsMin = 0;
+
+export const evalTemplateVersionPreviewResponseResultEstimateUsdMin = 0;
+
+export const evalTemplateVersionPreviewResponseResultUncomputedCellsMin = 0;
+
+export const evalTemplateVersionPreviewResponseResultUnassessedCellsMin = 0;
+
+export const evalTemplateVersionPreviewResponseResultSampledCellsMin = 0;
+export const evalTemplateVersionPreviewResponseResultSampledCellsMax = 20;
+
+export const evalTemplateVersionPreviewResponseResultSampleLimitMax = 20;
+
+export const EvalTemplateVersionPreviewResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    version_action: zod.object({
+      kind: zod.enum(["experiment", "external"]),
+      metric_id: zod.guid(),
+      experiment_id: zod.guid(),
+      reason: zod.string().min(1),
+    }),
+    template_id: zod.guid(),
+    eval_key: zod.guid(),
+    eval_name: zod.string().min(1),
+    version: zod.string().min(1),
+    run_id: zod.guid(),
+    run_label: zod.string().min(1),
+    run_version: zod.string().min(1),
+    changes: zod.array(
+      zod.object({
+        field: zod.string().min(1),
+        label: zod.string().min(1),
+        from: zod.string(),
+        to: zod.string(),
+      }),
+    ),
+    would_flip: zod.array(zod.guid()),
+    would_flip_rows: zod.array(zod.number().min(1)),
+    fail_to_pass: zod
+      .number()
+      .min(evalTemplateVersionPreviewResponseResultFailToPassMin),
+    pass_to_fail: zod
+      .number()
+      .min(evalTemplateVersionPreviewResponseResultPassToFailMin),
+    cells: zod.number().min(evalTemplateVersionPreviewResponseResultCellsMin),
+    kept: zod.number().min(evalTemplateVersionPreviewResponseResultKeptMin),
+    judge_calls: zod
+      .number()
+      .min(evalTemplateVersionPreviewResponseResultJudgeCallsMin),
+    by_model: zod.array(
+      zod.object({
+        model: zod.string().min(1),
+        calls: zod
+          .number()
+          .min(evalTemplateVersionPreviewResponseResultByModelItemCallsMin),
+      }),
+    ),
+    estimate_usd: zod
+      .number()
+      .min(evalTemplateVersionPreviewResponseResultEstimateUsdMin),
+    preview_complete: zod.boolean(),
+    definition_complete: zod.boolean(),
+    uncomputed_cells: zod
+      .number()
+      .min(evalTemplateVersionPreviewResponseResultUncomputedCellsMin),
+    unassessed_cells: zod
+      .number()
+      .min(evalTemplateVersionPreviewResponseResultUnassessedCellsMin),
+    preview_message: zod.string().min(1),
+    sampled_cells: zod
+      .number()
+      .min(evalTemplateVersionPreviewResponseResultSampledCellsMin)
+      .max(evalTemplateVersionPreviewResponseResultSampledCellsMax)
+      .optional(),
+    sample_limit: zod
+      .number()
+      .min(1)
+      .max(evalTemplateVersionPreviewResponseResultSampleLimitMax)
+      .optional(),
+    sampled_scores: zod
+      .array(
+        zod.object({
+          example_id: zod.guid(),
+          trial_number: zod.number().min(1),
+          row_number: zod.number().min(1),
+          old_score: zod.number(),
+          old_passed: zod.boolean(),
+          new_score: zod.number(),
+          new_passed: zod.boolean(),
+          flipped: zod.boolean(),
+          status: zod.enum(["assessed", "not_assessed", "error"]),
+          explanation: zod.string().optional(),
+        }),
+      )
+      .optional(),
+  }),
+});
+
 export const modelHubEvalUserTemplateCreateCreateBodyNameMax = 50;
 
 export const modelHubEvalUserTemplateCreateCreateBodyTemplateIdMax = 500;
