@@ -12367,6 +12367,138 @@
             },
             "parameters": []
         },
+        "/agentcc/console-run/authorizations/": {
+            "post": {
+                "operationId": "agentcc_console-run_authorizations_create",
+                "description": "Mint a run authorization for one Console chat.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/ConsoleRunAuthorizationsRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ConsoleRunAuthorizationsResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "413": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/agentcc/console-run/sign/": {
+            "post": {
+                "operationId": "agentcc_console-run_sign_create",
+                "description": "Mint the delegated grant and envelope for one Console run call.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/ConsoleRunSignRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ConsoleRunSignResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
         "/agentcc/custom-properties/": {
             "get": {
                 "operationId": "agentcc_custom-properties_list",
@@ -166253,6 +166385,155 @@
                 },
                 "result": {
                     "$ref": "#/definitions/_ConsoleModelsResult"
+                }
+            }
+        },
+        "ConsoleRunAuthorizationsRequest": {
+            "required": [
+                "models"
+            ],
+            "type": "object",
+            "properties": {
+                "models": {
+                    "description": "Models from the person's own Console model list.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    "maxItems": 8,
+                    "minItems": 1
+                }
+            }
+        },
+        "ConsoleRunAuthorizationsResult": {
+            "required": [
+                "run_authorization",
+                "run_id",
+                "exp"
+            ],
+            "type": "object",
+            "properties": {
+                "run_authorization": {
+                    "title": "Run authorization",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "run_id": {
+                    "title": "Run id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "exp": {
+                    "title": "Exp",
+                    "type": "integer"
+                }
+            }
+        },
+        "ConsoleRunAuthorizationsResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/ConsoleRunAuthorizationsResult"
+                }
+            }
+        },
+        "ConsoleRunSignRequest": {
+            "required": [
+                "run_authorization",
+                "route",
+                "method",
+                "body_sha256",
+                "model"
+            ],
+            "type": "object",
+            "properties": {
+                "run_authorization": {
+                    "title": "Run authorization",
+                    "description": "Run authorization issued for this agent service deployment.",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "route": {
+                    "title": "Route",
+                    "type": "string",
+                    "enum": [
+                        "/-/delegated/v1/chat/completions"
+                    ]
+                },
+                "method": {
+                    "title": "Method",
+                    "type": "string",
+                    "enum": [
+                        "POST"
+                    ]
+                },
+                "body_sha256": {
+                    "title": "Body sha256",
+                    "description": "Lowercase hexadecimal SHA-256 digest of the gateway request body.",
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$",
+                    "maxLength": 64,
+                    "minLength": 64
+                },
+                "model": {
+                    "title": "Model",
+                    "description": "A model permitted by the run authorization.",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "ConsoleRunSignResult": {
+            "required": [
+                "grant",
+                "grant_exp",
+                "envelope",
+                "envelope_exp"
+            ],
+            "type": "object",
+            "properties": {
+                "grant": {
+                    "title": "Grant",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "grant_exp": {
+                    "title": "Grant exp",
+                    "type": "integer"
+                },
+                "envelope": {
+                    "title": "Envelope",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "envelope_exp": {
+                    "title": "Envelope exp",
+                    "type": "integer"
+                }
+            }
+        },
+        "ConsoleRunSignResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/ConsoleRunSignResult"
                 }
             }
         },

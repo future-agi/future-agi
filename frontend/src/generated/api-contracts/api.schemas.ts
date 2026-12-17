@@ -3570,6 +3570,78 @@ export interface ConsoleModelsResponseApi {
   result: _ConsoleModelsResultApi;
 }
 
+export interface ConsoleRunAuthorizationsRequestApi {
+  /**
+   * Models from the person's own Console model list.
+   * @minItems 1
+   * @maxItems 8
+   */
+  models: string[];
+}
+
+export interface ConsoleRunAuthorizationsResultApi {
+  /** @minLength 1 */
+  run_authorization: string;
+  /** @minLength 1 */
+  run_id: string;
+  exp: number;
+}
+
+export interface ConsoleRunAuthorizationsResponseApi {
+  status?: boolean;
+  result: ConsoleRunAuthorizationsResultApi;
+}
+
+export type ConsoleRunSignRequestApiRoute =
+  (typeof ConsoleRunSignRequestApiRoute)[keyof typeof ConsoleRunSignRequestApiRoute];
+
+export const ConsoleRunSignRequestApiRoute = {
+  "/-/delegated/v1/chat/completions": "/-/delegated/v1/chat/completions",
+} as const;
+
+export type ConsoleRunSignRequestApiMethod =
+  (typeof ConsoleRunSignRequestApiMethod)[keyof typeof ConsoleRunSignRequestApiMethod];
+
+export const ConsoleRunSignRequestApiMethod = {
+  POST: "POST",
+} as const;
+
+export interface ConsoleRunSignRequestApi {
+  /**
+   * Run authorization issued for this agent service deployment.
+   * @minLength 1
+   */
+  run_authorization: string;
+  route: ConsoleRunSignRequestApiRoute;
+  method: ConsoleRunSignRequestApiMethod;
+  /**
+   * Lowercase hexadecimal SHA-256 digest of the gateway request body.
+   * @minLength 64
+   * @maxLength 64
+   * @pattern ^[0-9a-f]{64}$
+   */
+  body_sha256: string;
+  /**
+   * A model permitted by the run authorization.
+   * @minLength 1
+   */
+  model: string;
+}
+
+export interface ConsoleRunSignResultApi {
+  /** @minLength 1 */
+  grant: string;
+  grant_exp: number;
+  /** @minLength 1 */
+  envelope: string;
+  envelope_exp: number;
+}
+
+export interface ConsoleRunSignResponseApi {
+  status?: boolean;
+  result: ConsoleRunSignResultApi;
+}
+
 export type AgentccCustomPropertySchemaApiPropertyType =
   (typeof AgentccCustomPropertySchemaApiPropertyType)[keyof typeof AgentccCustomPropertySchemaApiPropertyType];
 
