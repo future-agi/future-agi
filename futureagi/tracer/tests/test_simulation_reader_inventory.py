@@ -3298,6 +3298,9 @@ _RUN_TRACES_CALLERS = frozenset(
         "simulate/views/run_results_v3.py",
         # The worker record reads the traces of the one call it records, at most MAX_TRACES of them.
         "simulate/services/harness_workers.py",
+        # Imports model_hub.services.experiment_run_traces.list_run_traces, a
+        # different function of the same name; the scan matches by name only.
+        "model_hub/views/experiment_run_traces.py",
     }
 )
 # A fix reads its own check runs' and its source run's model calls.

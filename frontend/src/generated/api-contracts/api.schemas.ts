@@ -29537,8 +29537,11 @@ export const FoundAgentApiConfidence = {
 } as const;
 
 export interface FoundAgentEstimatesApi {
+  /** @minimum 0 */
   readonly tools?: number;
+  /** @minimum 0 */
   readonly prompt_files?: number;
+  readonly tools_counted?: boolean;
 }
 
 export type FoundAgentApiInstrumentation =
@@ -43275,11 +43278,152 @@ export const HarnessPreflightResponseApiState = {
   failed: "failed",
 } as const;
 
+export type HarnessPreflightResponseApiVerdict =
+  (typeof HarnessPreflightResponseApiVerdict)[keyof typeof HarnessPreflightResponseApiVerdict];
+
+export const HarnessPreflightResponseApiVerdict = {
+  pass: "pass",
+  warn: "warn",
+  block: "block",
+} as const;
+
 export type HarnessPreflightResponseApiResourceProfile = {
   [key: string]: unknown;
 };
 
 export type HarnessPreflightResponseApiSnapshot = { [key: string]: unknown };
+
+/**
+ * Any valid JSON value.
+ */
+export type HarnessPreflightIssueApiEvidenceItem = { [key: string]: unknown };
+
+export interface HarnessPreflightIssueApi {
+  /** @minLength 1 */
+  code: string;
+  message: string;
+  fix_suggestion?: string;
+  evidence?: HarnessPreflightIssueApiEvidenceItem[];
+}
+
+export interface HarnessPreflightMissingEnvPromptApi {
+  required?: string[];
+  either_or_groups?: string[][];
+  optional?: string[];
+  missing_required?: string[];
+  unsatisfied_groups?: string[][];
+  all_required?: string[];
+  all_optional?: string[];
+}
+
+export type HarnessPreflightPrebuildGateApiVerdict =
+  (typeof HarnessPreflightPrebuildGateApiVerdict)[keyof typeof HarnessPreflightPrebuildGateApiVerdict];
+
+export const HarnessPreflightPrebuildGateApiVerdict = {
+  pass: "pass",
+  warn: "warn",
+  block: "block",
+} as const;
+
+/**
+ * Any valid JSON value.
+ */
+export type HarnessPreflightGatePromptApiEvidenceItem = {
+  [key: string]: unknown;
+};
+
+export interface HarnessPreflightGatePromptApi {
+  has_prompt?: boolean;
+  text?: string;
+  prompt_text?: string;
+  files?: string[];
+  prompt_files?: string[];
+  prompt_source?: string;
+  evidence?: HarnessPreflightGatePromptApiEvidenceItem[];
+  confidence?: string;
+}
+
+export type HarnessPreflightGateEnvVarsApiEvidence = {
+  [key: string]: { [key: string]: unknown };
+};
+
+export interface HarnessPreflightGateEnvVarsApi {
+  required?: string[];
+  optional?: string[];
+  either_or_groups?: string[][];
+  all_names?: string[];
+  evidence?: HarnessPreflightGateEnvVarsApiEvidence;
+  confidence?: string;
+}
+
+export interface HarnessPreflightGateConfidenceApi {
+  overall?: string;
+  framework?: string;
+  tools?: string;
+  prompt?: string;
+  env_vars?: string;
+  run_mode?: string;
+}
+
+export interface HarnessPreflightGateSourceStatsApi {
+  /** @minimum 0 */
+  total_files?: number;
+  /** @minimum 0 */
+  total_bytes?: number;
+  /** @minimum 0 */
+  code_or_config_files?: number;
+  /** @minimum 0 */
+  skipped_oversized_files?: number;
+  subfolder?: string;
+}
+
+export interface HarnessPreflightGateComputeSavedApi {
+  sandbox_skipped?: boolean;
+  /** @minimum 0 */
+  sandbox_seconds?: number;
+  /** @minimum 0 */
+  estimated_credits?: number;
+}
+
+/**
+ * Any valid JSON value.
+ */
+export type HarnessPreflightPrebuildGateApiToolsItem = {
+  [key: string]: unknown;
+};
+
+/**
+ * Any valid JSON value.
+ */
+export type HarnessPreflightPrebuildGateApiEvidence = {
+  [key: string]: unknown;
+};
+
+export interface HarnessPreflightPrebuildGateApi {
+  verdict: HarnessPreflightPrebuildGateApiVerdict;
+  should_start_sandbox?: boolean;
+  agent_found?: boolean;
+  entrypoints?: string[];
+  framework?: string;
+  framework_version?: string;
+  secondary_frameworks?: string[];
+  tools?: HarnessPreflightPrebuildGateApiToolsItem[];
+  tool_names?: string[];
+  prompt?: HarnessPreflightGatePromptApi;
+  env_vars?: HarnessPreflightGateEnvVarsApi;
+  run_mode?: string;
+  install_command?: string;
+  install_family?: string;
+  start_command?: string;
+  confidence?: HarnessPreflightGateConfidenceApi;
+  /** Any valid JSON value. */
+  evidence?: HarnessPreflightPrebuildGateApiEvidence;
+  suggested_subfolders?: string[];
+  source_stats?: HarnessPreflightGateSourceStatsApi;
+  estimated_compute_saved?: HarnessPreflightGateComputeSavedApi;
+  /** @minimum 0 */
+  elapsed_ms?: number;
+}
 
 export type HarnessPreflightCheckApiStatus =
   (typeof HarnessPreflightCheckApiStatus)[keyof typeof HarnessPreflightCheckApiStatus];
@@ -43324,6 +43468,15 @@ export interface HarnessPreflightCheckApi {
   evidence?: HarnessPreflightEvidenceApi[];
 }
 
+export type HarnessPreflightCredentialsApiVerdict =
+  (typeof HarnessPreflightCredentialsApiVerdict)[keyof typeof HarnessPreflightCredentialsApiVerdict];
+
+export const HarnessPreflightCredentialsApiVerdict = {
+  pass: "pass",
+  warn: "warn",
+  block: "block",
+} as const;
+
 export type HarnessPreflightCredentialsApiRequirementsItem = {
   [key: string]: unknown;
 };
@@ -43342,6 +43495,7 @@ export interface HarnessPreflightCredentialsApi {
   requirements: HarnessPreflightCredentialsApiRequirementsItem[];
   credential_choices: HarnessPreflightCredentialsApiCredentialChoicesItem[];
   probe: HarnessPreflightCredentialsApiProbeItem[];
+  verdict?: HarnessPreflightCredentialsApiVerdict;
 }
 
 export interface HarnessPreflightSourceApi {
@@ -43354,6 +43508,12 @@ export interface HarnessPreflightSourceApi {
 export interface HarnessPreflightResponseApi {
   ready_to_submit: boolean;
   state: HarnessPreflightResponseApiState;
+  verdict?: HarnessPreflightResponseApiVerdict;
+  warnings?: HarnessPreflightIssueApi[];
+  blocks?: HarnessPreflightIssueApi[];
+  info_notes?: HarnessPreflightIssueApi[];
+  missing_env_prompt?: HarnessPreflightMissingEnvPromptApi;
+  prebuild_gate?: HarnessPreflightPrebuildGateApi;
   checks: HarnessPreflightCheckApi[];
   credentials: HarnessPreflightCredentialsApi;
   parallelism_enabled: boolean;
