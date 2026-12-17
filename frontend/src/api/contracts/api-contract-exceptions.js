@@ -38,10 +38,6 @@ const GATEWAY_ACCOUNT_POOLS = gatewayException(
 const GATEWAY_BILLING_CREDITS = gatewayException(
   "AI Gateway managed-credits billing summary route; dev does not serve /agentcc/managed-credits/ yet (tracked in #11757).",
 );
-const GATEWAY_PROVIDER_CREDENTIAL_TEST = gatewayException(
-  "AI Gateway provider credential test route (/agentcc/provider-credentials/{id}/test/); tracked backend endpoint work in #11723.",
-);
-
 const GATEWAY_CONSOLE_MODELS = gatewayException(
   "Agent workspace Console model list and run-authorization API; backend PR pending.",
 );
@@ -128,7 +124,6 @@ export const API_CONTRACT_EXCEPTIONS = Object.freeze({
   "/agentcc/account-pools/test": GATEWAY_ACCOUNT_POOLS,
   "/agentcc/account-pools/models/refresh": GATEWAY_ACCOUNT_POOLS,
   "/agentcc/managed-credits/": GATEWAY_BILLING_CREDITS,
-  "/agentcc/provider-credentials/{id}/test/": GATEWAY_PROVIDER_CREDENTIAL_TEST,
   "/model-hub/experiments/v2/{experiment_id}/run-control/":
     MODEL_HUB_EXPERIMENTS,
   "/model-hub/experiments/v2/{experiment_id}/frozen-results/":
@@ -146,6 +141,7 @@ export const API_CONTRACT_EXCEPTIONS = Object.freeze({
   "/model-hub/datasets/{dataset_id}/trace-runs/": MODEL_HUB_DATASETS,
   "/model-hub/datasets/{dataset_id}/classification/": MODEL_HUB_DATASETS,
   "/model-hub/datasets/{dataset_id}/schema/": MODEL_HUB_DATASETS,
+  "/model-hub/datasets/{dataset_id}/rows/{row_id}/": MODEL_HUB_DATASETS,
   "/model-hub/datasets/{dataset_id}/transfer/": MODEL_HUB_DATASETS,
   "/model-hub/datasets/{dataset_id}/result-reviews/": MODEL_HUB_DATASETS,
   "/model-hub/eval-mapping-preview/": MODEL_HUB_EVALS,
