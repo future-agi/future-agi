@@ -111,21 +111,6 @@ def get_activation_url() -> str:
     )
 
 
-def cached_service_token() -> ServiceToken | None:
-    """The live cached token, or None without one or a configured license key.
-
-    Never activates or sends: the token is refreshed by get_service_token's
-    callers, as before.
-    """
-    token = _cached_token
-    if token is None or token.is_expired:
-        return None
-    license_key = _get_configured_license_key()
-    if not license_key or not license_key.strip():
-        return None
-    return token
-
-
 def licensed_organization_id() -> str | None:
     """The licensed FA organization from the live cached token, or None.
 
@@ -180,6 +165,20 @@ def get_service_token() -> ServiceToken | None:
 
         _cached_token = _activate()
         return _cached_token
+
+
+def cached_service_token() -> ServiceToken | None:
+    """The live cached token, or None without one or a configured license key.
+
+    Never activates or sends: the token is refreshed by get_service_token's
+    callers, as before. A token cached under a different activation config
+    (license key or URL) does not count.
+    """
+    license_key = _get_configured_license_key()
+    if not license_key or not license_key.strip():
+        return None
+    with _lock:
+        return _unexpired_cached_token(_activation_config())
 
 
 def _unexpired_cached_token(config: tuple[str, str]) -> ServiceToken | None:
@@ -526,6 +525,14 @@ async def dispatch_managed_stream(
                     on_unauthorized,
                     retry_after=response.headers.get("Retry-After"),
                 )
+                if response.status_code >= 400:
+                    # Keep the provider's error body readable after the
+                    # stream closes, so a refusal can show its reason. A
+                    # failed read still raises the status error below.
+                    try:
+                        await response.aread()
+                    except httpx.HTTPError:
+                        pass
                 _raise_for_unmapped_status(response)
                 yielded_chunk = False
                 async for line in response.aiter_lines():

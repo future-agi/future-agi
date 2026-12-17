@@ -391,6 +391,51 @@ class TestLive:
         assert [case["status"] for case in cases] == ["unavailable", "unavailable"]
         assert {case["reason"] for case in cases} == {ROW_UNAVAILABLE}
 
+    def test_a_dataset_moved_to_another_workspace_reads_unavailable(
+        self, client, environment, dataset, rows, columns, organization, user
+    ):
+        made = _create(client, environment, dataset, rows, columns).json()
+        other_workspace = Workspace.no_workspace_objects.create(
+            name="Other Workspace",
+            organization=organization,
+            is_default=False,
+            is_active=True,
+            created_by=user,
+        )
+        Dataset.no_workspace_objects.filter(id=dataset.id).update(
+            workspace=other_workspace
+        )
+
+        cases = _read(client, environment, made)["cases"]
+
+        assert [case["status"] for case in cases] == ["unavailable", "unavailable"]
+        assert {case["reason"] for case in cases} == {ROW_UNAVAILABLE}
+        assert all(case["source_available"] is False for case in cases)
+        assert "Refund my order" not in json.dumps(cases)
+
+    def test_a_dataset_moved_to_another_organization_reads_unavailable(
+        self, client, environment, dataset, rows, columns, user
+    ):
+        made = _create(client, environment, dataset, rows, columns).json()
+        other_org = Organization.objects.create(name="Other Evidence Org")
+        other_workspace = Workspace.no_workspace_objects.create(
+            name="Other Org Workspace",
+            organization=other_org,
+            is_default=True,
+            is_active=True,
+            created_by=user,
+        )
+        Dataset.no_workspace_objects.filter(id=dataset.id).update(
+            organization=other_org, workspace=other_workspace
+        )
+
+        cases = _read(client, environment, made)["cases"]
+
+        assert [case["status"] for case in cases] == ["unavailable", "unavailable"]
+        assert {case["reason"] for case in cases} == {ROW_UNAVAILABLE}
+        assert all(case["source_available"] is False for case in cases)
+        assert "Refund my order" not in json.dumps(cases)
+
     def test_a_row_not_in_the_dataset_is_frozen_unavailable(
         self, client, environment, dataset, rows, columns, organization, workspace
     ):

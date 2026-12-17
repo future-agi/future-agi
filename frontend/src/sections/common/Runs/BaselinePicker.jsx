@@ -181,12 +181,11 @@ const BaselinePicker = ({
           variant="outlined"
           size="small"
           onClick={() => setOpen(true)}
-          endIcon={<Iconify icon="mdi:chevron-down" width={16} />}
+          endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={16} />}
           aria-haspopup="dialog"
           aria-label={`Baseline ${triggerLabel}. Change baseline`}
           sx={{
             px: 1.25,
-            height: 32,
             gap: 0.75,
             flexShrink: 0,
             whiteSpace: "nowrap",
@@ -357,7 +356,7 @@ const BaselinePicker = ({
                 <Box sx={{ width: 16, display: "flex" }}>
                   {value === NO_BASELINE && (
                     <Iconify
-                      icon="mdi:check"
+                      icon="solar:check-linear"
                       width={16}
                       sx={{ color: "primary.main" }}
                     />
@@ -392,7 +391,7 @@ const BaselinePicker = ({
               }}
             >
               <Iconify
-                icon={canUnpin ? "mdi:pin-off-outline" : "mdi:pin-outline"}
+                icon={canUnpin ? "solar:flag-bold" : "solar:flag-linear"}
                 width={16}
                 sx={{ color: "text.secondary" }}
               />

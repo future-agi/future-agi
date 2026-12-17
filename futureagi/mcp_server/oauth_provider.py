@@ -27,7 +27,6 @@ from mcp.server.auth.provider import (
     RefreshToken,
     RegistrationError,
     TokenError,
-    construct_redirect_uri,
 )
 from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
 from pydantic import Field
@@ -1146,74 +1145,6 @@ class FutureAGIOAuthProvider:
             )
         return await self._redirect_to_consent(client, params)
 
-    async def _auto_approve(
-        self,
-        client: OAuthClientInformationFull,
-        params: AuthorizationParams,
-    ) -> str:
-        """DEBUG mode: auto-approve using first active user."""
-        from accounts.models.user import User
-        from accounts.models.workspace import Workspace
-
-        user = await sync_to_async(
-            lambda: (
-                User.objects.all()
-                .select_related("organization")
-                .order_by("created_at")
-                .first()
-            )
-        )()
-
-        if not user:
-            raise ValueError("No users found for auto-approve")
-
-        org = user.organization
-        workspace = await sync_to_async(
-            lambda: (
-                Workspace.objects.all()
-                .filter(organization=org, is_default=True, is_active=True)
-                .first()
-            )
-        )()
-
-        # Generate authorization code
-        code_value = secrets.token_urlsafe(32)
-        scopes = params.scopes or []
-
-        auth_code = FutureAGIAuthorizationCode(
-            code=code_value,
-            scopes=scopes,
-            expires_at=time.time() + CODE_TTL,
-            client_id=client.client_id or "",
-            code_challenge=params.code_challenge,
-            redirect_uri=params.redirect_uri,
-            redirect_uri_provided_explicitly=params.redirect_uri_provided_explicitly,
-            resource=params.resource,
-            user_id=str(user.id),
-            organization_id=str(org.id),
-            workspace_id=str(workspace.id) if workspace else None,
-            session_hash=user.get_session_auth_hash(),
-        )
-
-        await sync_to_async(cache.set)(
-            f"{CODE_PREFIX}{code_value}",
-            auth_code.model_dump(mode="json"),
-            CODE_TTL,
-        )
-
-        logger.info(
-            "oauth_auto_approved",
-            user_id=str(user.id),
-            client_id=client.client_id,
-        )
-
-        redirect_url = construct_redirect_uri(
-            str(params.redirect_uri),
-            code=code_value,
-            state=params.state,
-        )
-        return redirect_url
-
     async def _redirect_to_consent(
         self,
         client: OAuthClientInformationFull,
@@ -1433,6 +1364,17 @@ class FutureAGIOAuthProvider:
     # ── Access Token ─────────────────────────────────────────────────
 
     async def load_access_token(self, token: str) -> FutureAGIAccessToken | None:
+        from mcp_server.models.oauth_revocation import MCPOAuthAccessRevocation
+        from mcp_server.oauth_utils import is_canonical_oauth_token
+
+        # Cached metadata must not admit text the decrypt path would reject.
+        if not is_canonical_oauth_token(token):
+            return None
+
+        # Revocation is authoritative even when metadata survives in cache.
+        if await sync_to_async(MCPOAuthAccessRevocation.is_revoked)(token):
+            return None
+
         # No account check here: /revoke loads tokens through this method, and a
         # token that loads is a token it can delete. Requests to /mcp check the
         # account and revocation in mcp_app._authenticate_via_oauth.
@@ -1734,6 +1676,11 @@ class FutureAGIOAuthProvider:
                 await sync_to_async(_mark_grant_revoked)(
                     token.grant_id, token.expires_at
                 )
+            from mcp_server.models.oauth_revocation import MCPOAuthAccessRevocation
+
+            # Persist durable DB revocation before deleting cache entries so a
+            # cache flush or worker restart cannot re-admit this bearer.
+            await sync_to_async(MCPOAuthAccessRevocation.revoke)(token.token)
             # Mark before deleting: the token decrypts on its own, so without
             # the marker it would keep authenticating after its cached copy
             # is deleted.

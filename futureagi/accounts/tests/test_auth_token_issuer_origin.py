@@ -83,15 +83,17 @@ def test_issue_tokens_and_sos_tokens_record_family_and_origin(user):
     assert reg_access.refresh_family is not None
     assert reg_access.refresh_family == reg_refresh.refresh_family
 
+    # A support session is one access row with no refresh token: its origin,
+    # not a refresh family, is what attributes it.
+    assert "refresh" not in sos
     sos_access_id = decrypt_message(sos["access"])["id"]
-    sos_refresh_id = decrypt_message(sos["refresh"])["id"]
     sos_access = AuthToken.objects.get(id=sos_access_id)
-    sos_refresh = AuthToken.objects.get(id=sos_refresh_id)
+    assert sos_access.auth_type == AuthTokenType.ACCESS.value
     assert sos_access.auth_origin == SOS_ORIGIN
-    assert sos_refresh.auth_origin == SOS_ORIGIN
-    assert sos_access.refresh_family is not None
-    assert sos_access.refresh_family == sos_refresh.refresh_family
-    assert sos_access.refresh_family != reg_access.refresh_family
+    assert sos_access.refresh_family is None
+    assert not AuthToken.objects.filter(
+        user=user, auth_type=AuthTokenType.REFRESH.value, auth_origin=SOS_ORIGIN
+    ).exists()
 
 
 @pytest.mark.django_db

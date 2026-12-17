@@ -220,10 +220,10 @@ const TraceChip = ({
               className="trace-chip__icon"
               icon={
                 state === "error"
-                  ? "mdi:alert-circle-outline"
+                  ? "solar:danger-circle-linear"
                   : state === "infra"
-                    ? "mdi:server-off"
-                    : "mdi:transit-connection-variant"
+                    ? "solar:server-linear"
+                    : "solar:routing-2-linear"
               }
               width={12}
               sx={{ flexShrink: 0 }}
@@ -272,7 +272,7 @@ const TraceChip = ({
               sx={{ p: 0, ml: 0.25, color: "text.secondary" }}
               tabIndex={-1}
             >
-              <Iconify icon="mdi:dots-horizontal" width={14} />
+              <Iconify icon="solar:menu-dots-linear" width={14} />
             </IconButton>
           ) : null}
         </Box>

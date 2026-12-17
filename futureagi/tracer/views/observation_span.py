@@ -2467,12 +2467,43 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             workspace_id = getattr(getattr(request, "workspace", None), "id", None)
             created_span_ids = []
 
+            from collections.abc import Mapping
             from typing import Any
 
             from tracer.ee_boundary import NOT_BILLED, check_usage
+            from tracer.utils.gateway_zdr import (
+                filter_gateway_otel_spans,
+                is_gateway_log_storage_off,
+                is_gateway_otel_span,
+            )
             from tracer.utils.usage_emit import emit_span_ingestion_usage
 
             raw_spans: Any = data_arr
+            if isinstance(raw_spans, list):
+                raw_spans, dropped_zdr = filter_gateway_otel_spans(
+                    raw_spans, organization_id
+                )
+                data_arr = raw_spans
+                if dropped_zdr:
+                    logger.info(
+                        "gateway_otel_spans_dropped_zdr",
+                        org_id=str(organization_id),
+                        dropped_count=dropped_zdr,
+                    )
+                    if not raw_spans:
+                        return self._gm.success_response({"ids": []}, status=201)
+            elif (
+                isinstance(raw_spans, Mapping)
+                and is_gateway_otel_span(raw_spans)
+                and is_gateway_log_storage_off(organization_id)
+            ):
+                logger.info(
+                    "gateway_otel_spans_dropped_zdr",
+                    org_id=str(organization_id),
+                    dropped_count=1,
+                )
+                return self._gm.success_response({"ids": []}, status=201)
+
             span_count = len(raw_spans) if isinstance(raw_spans, list) else 1
             usage_check = check_usage(
                 str(organization_id),
@@ -5326,8 +5357,9 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
 
                 fields.append({"name": field.name, "type": field_type})
 
-            # Add virtual field for child spans (not a model field)
+            # Add virtual fields exposed via ClickHouse export (not model fields)
             fields.append({"name": "child_spans", "type": DataTypeChoices.JSON.value})
+            fields.append({"name": "session_id", "type": DataTypeChoices.TEXT.value})
 
             return self._gm.success_response(fields)
 
@@ -6013,8 +6045,13 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             # Auto-create queue items for default queues and auto-complete (bidirectional sync)
             if success_labels:
                 try:
+                    # Attach only this copy's scores: the span id can also have
+                    # a collector copy in another project.
                     _auto_create_queue_items_for_default_queues(
-                        "observation_span", observation_span, success_labels
+                        "observation_span",
+                        observation_span,
+                        success_labels,
+                        score_project_id=observation_span.project_id,
                     )
                 except Exception:
                     logger.exception(

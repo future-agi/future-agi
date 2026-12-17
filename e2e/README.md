@@ -391,8 +391,10 @@ test(
   fixture it uses now.
 - **The licensed page sign-in `test`** (`lib/licensed-page-sign-in.ts`) — the page sign-in `test`
   with its worker `actor` replaced by a licensed customer, whose email starts with `e2e-licensed-`,
-  so the test image allows Instant eval, Insights and the Turing models for its organization
-  (`stack/backend/settings_e2e.py`). The browser still starts signed out and the flow calls
+  so the test image allows Instant eval, Insights, the Turing models, Error Feed and Epoch
+  for its organization (`stack/backend/settings_e2e.py`); every other organization gets the
+  unlicensed answer. `lib/licensed-customer.ts` also gives `licensedScopeTest`, the
+  `lib/scope-actors.ts` test with licensed owners. The browser still starts signed out and the flow calls
   `signInThroughPage(page, actor)`. Use it for a browser flow on a licensed feature, such as the
   Insights hub; `lib/licensed-customer.ts` stays the choice for a browserless test.
   `harness/licensed-page-sign-in.spec.ts` pins it.
@@ -1333,7 +1335,8 @@ ephemeral runner, all seven in parallel:
 
 The override is for occasional, explicitly chosen runs only. If hosted runners
 stop being free or stop fitting, the next tier is the GCP test project, not
-Blacksmith. While set, the override applies to every journey of every run and
+Blacksmith. Runs there set `CTXHUB_GCP_PROJECT` to that project; while it is
+unset, the runner approves no GCP host. While set, the override applies to every journey of every run and
 nothing caps it, so clear it afterwards: total Blacksmith spend must stay within
 $10 per day. Actions expression comparison ignores case, so `Blacksmith`
 also selects it. Both runners share the same 185-minute job limit (170 minutes
