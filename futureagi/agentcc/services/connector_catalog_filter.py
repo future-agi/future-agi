@@ -289,6 +289,13 @@ def is_oauth_first_provider(provider: Mapping[str, Any] | None) -> bool:
 MANAGED_VENDOR_UNAVAILABLE_REASON = "managed_vendor_key_not_configured"
 
 
+def _is_marked_unready_managed(provider: Mapping[str, Any]) -> bool:
+    if provider.get("managed_ready") is False:
+        return True
+    credential = provider.get("credential")
+    return isinstance(credential, Mapping) and credential.get("managed_ready") is False
+
+
 def rank_providers_oauth_first(
     providers: Sequence[Mapping[str, Any]],
     *,
@@ -310,8 +317,11 @@ def rank_providers_oauth_first(
                 return 2
             return 4  # oauth_not_built sorts behind runnable providers
         if mode == "managed":
-            if managed_ready_fn is not None and not managed_ready_fn(prov):
-                return 5  # unready managed sorts behind runnable fallback providers
+            if managed_ready_fn is not None:
+                if not managed_ready_fn(prov):
+                    return 5  # unready managed sorts behind runnable fallback providers
+            elif _is_marked_unready_managed(prov):
+                return 5
             return 1
         return 3  # api_key
 
@@ -349,8 +359,13 @@ def filter_app_providers(
         result["default_provider"] = None
         result["unavailable_reason"] = ENDPOINT_UNREACHABLE_REASON
     elif ranked:
-        all_unready_managed = managed_ready_fn is not None and all(
-            classify_auth_mode(p) == "managed" and not managed_ready_fn(p)
+        all_unready_managed = all(
+            classify_auth_mode(p) == "managed"
+            and (
+                not managed_ready_fn(p)
+                if managed_ready_fn is not None
+                else _is_marked_unready_managed(p)
+            )
             for p in ranked
         )
         if all(classify_oauth_readiness(p) == "oauth_not_built" for p in ranked):
