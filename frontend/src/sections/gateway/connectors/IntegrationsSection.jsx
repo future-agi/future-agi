@@ -580,12 +580,31 @@ export default function IntegrationsSection() {
     const explicitHub = params.get("hub");
     const explicitSub = params.get("sub") || "";
     if (explicitHub && HUB_TABS.some((t) => t.id === explicitHub)) {
+      if (
+        explicitHub === "calls" &&
+        !explicitSub &&
+        (params.has("call") || params.has("server") || params.has("run"))
+      ) {
+        return { hub: explicitHub, sub: "log" };
+      }
       return { hub: explicitHub, sub: explicitSub };
     }
     const legacyTab = params.get("tab");
     if (legacyTab) {
       const mapped = mapLegacyMcpSlugToHub(legacyTab);
-      if (mapped) return mapped;
+      if (mapped) {
+        if (
+          mapped.hub === "calls" &&
+          !mapped.sub &&
+          (params.get("sub") === "log" ||
+            params.has("call") ||
+            params.has("server") ||
+            params.has("run"))
+        ) {
+          return { hub: mapped.hub, sub: "log" };
+        }
+        return mapped;
+      }
     }
     if (params.has("slack") || params.has("github")) {
       return { hub: "connectors", sub: "workspace" };
