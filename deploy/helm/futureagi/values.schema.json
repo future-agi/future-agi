@@ -3618,6 +3618,20 @@
             }
           }
         },
+        "internalToken": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "existingSecret": {
+              "type": "string",
+              "description": "[OMEGA_EE_INTERNAL_TOKEN] Existing Secret with the shared service token authenticating internal ownership verification requests with Omega EE when `omega.enabled` is true. Empty: falls back to `secrets.omegaEeInternalToken` when set."
+            },
+            "secretKey": {
+              "type": "string",
+              "description": "Key of the shared service token in `existingSecret`."
+            }
+          }
+        },
         "internalTls": {
           "type": "object",
           "additionalProperties": false,
@@ -3817,6 +3831,24 @@
                 "key": {
                   "type": "string",
                   "description": "Key of the JWKS in the ConfigMap or Secret."
+                }
+              }
+            },
+            "hostEventsKeyring": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "existingSecret": {
+                  "type": "string",
+                  "description": "Existing Secret with the JSON host-events keyring shared with Omega EE (`{\"schemaVersion\": \"omega-host-events-secrets/v1\", \"keys\": [...]}`), mounted read-only at /var/run/secrets/futureagi/omega-host-events-keyring with mode 0440 [OMEGA_HOST_EVENTS_SECRETS_FILE]. Empty: unset (no keyring volume mounted; gateway serves no Console route until configured)."
+                },
+                "secretKey": {
+                  "type": "string",
+                  "description": "Key of the JSON keyring in `existingSecret`."
+                },
+                "keyId": {
+                  "type": "string",
+                  "description": "[OMEGA_GATEWAY_HOST_EVENTS_KEY_ID] Key id inside the host-events keyring that the gateway signs route-manifest requests with (letters, digits, `.` `_` `-`, starting with a letter or digit; at most 64). Empty: uses the first key in the keyring."
                 }
               }
             },

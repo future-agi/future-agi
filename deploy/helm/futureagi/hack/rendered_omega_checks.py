@@ -23,11 +23,13 @@ KEY_DIR = "/var/run/secrets/futureagi/omega-issuer"
 HOST_EVENTS_DIR = "/var/run/secrets/futureagi/omega-host-events"
 HOST_EVENTS_CA_DIR = "/etc/futureagi/omega-host-events-ca"
 GATEWAY_CA = "/etc/omega-gateway/ca/ca.crt"
+GATEWAY_HOST_EVENTS_KEYRING_DIR = "/var/run/secrets/futureagi/omega-host-events-keyring"
 OMEGA_VOLUMES = {
     "omega-issuer",
     "omega-tls",
     "omega-host-events",
     "omega-host-events-ca",
+    "host-events-keyring",
 }
 # The gateway refuses every one of these unless it is an https URL to a
 # non-loopback host (cloud mode).
@@ -206,6 +208,17 @@ def _check_gateway(docs: list[dict]) -> list[str]:
             failed.append(f"omega: gateway {path} is not mounted read-only")
         if not (env.get(key) or "").startswith(path + "/"):
             failed.append(f"omega: gateway {key}={env.get(key)!r} is not under {path}")
+    keyring_file = env.get("OMEGA_HOST_EVENTS_SECRETS_FILE")
+    if keyring_file:
+        mount = mounts.get(GATEWAY_HOST_EVENTS_KEYRING_DIR)
+        if not mount or not mount.get("readOnly"):
+            failed.append(
+                f"omega: gateway {GATEWAY_HOST_EVENTS_KEYRING_DIR} is not mounted read-only"
+            )
+        if not keyring_file.startswith(GATEWAY_HOST_EVENTS_KEYRING_DIR + "/"):
+            failed.append(
+                f"omega: gateway OMEGA_HOST_EVENTS_SECRETS_FILE={keyring_file!r} is not under {GATEWAY_HOST_EVENTS_KEYRING_DIR}"
+            )
     security = container.get("securityContext", {})
     if not security.get("readOnlyRootFilesystem") or security.get(
         "allowPrivilegeEscalation"

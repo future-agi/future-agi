@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import copy
+import json
 import shutil
 import subprocess
 import sys
 import unittest
 from pathlib import Path
 
+import jsonschema
 import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -187,6 +190,205 @@ class TestHelmOmegaWiring(unittest.TestCase):
         )
         self.assertNotEqual(bad_label.returncode, 0)
         self.assertIn("omega.futureagi.ai/host-events-sender", bad_label.stderr)
+
+    def test_gateway_host_events_keyring_disabled_by_default_and_wired_when_set(
+        self,
+    ) -> None:
+        base_args = (
+            "-f",
+            str(CHART / "examples" / "external.yaml"),
+            "-f",
+            str(CHART / "examples" / "ingress.yaml"),
+            "-f",
+            str(CHART / "ci" / "omega.yaml"),
+        )
+        default_docs = _load_docs(_helm_template(*base_args).stdout)
+        self.assertEqual(roc.check_omega(default_docs), [])
+        default_gw = next(
+            d
+            for d in default_docs
+            if d["kind"] == "Deployment"
+            and d["metadata"]["name"] == "futureagi-omega-gateway"
+        )
+        default_container = default_gw["spec"]["template"]["spec"]["containers"][0]
+        default_env = _env_map(default_container)
+        self.assertNotIn("OMEGA_HOST_EVENTS_SECRETS_FILE", default_env)
+        self.assertNotIn("OMEGA_GATEWAY_HOST_EVENTS_KEY_ID", default_env)
+        self.assertNotIn(
+            "host-events-keyring",
+            {m["name"] for m in default_container.get("volumeMounts", [])},
+        )
+        self.assertNotIn(
+            "host-events-keyring",
+            {
+                v["name"]
+                for v in default_gw["spec"]["template"]["spec"].get("volumes", [])
+            },
+        )
+
+        # Enabled with secret + explicit keyId + custom secretKey
+        set_docs = _load_docs(
+            _helm_template(
+                *base_args,
+                "--set",
+                "omega.gateway.hostEventsKeyring.existingSecret=omega-gateway-keyring",
+                "--set",
+                "omega.gateway.hostEventsKeyring.secretKey=custom-keyring.json",
+                "--set",
+                "omega.gateway.hostEventsKeyring.keyId=gw-key-1",
+            ).stdout
+        )
+        self.assertEqual(roc.check_omega(set_docs), [])
+        gw = next(
+            d
+            for d in set_docs
+            if d["kind"] == "Deployment"
+            and d["metadata"]["name"] == "futureagi-omega-gateway"
+        )
+        container = gw["spec"]["template"]["spec"]["containers"][0]
+        env = _env_map(container)
+        self.assertEqual(
+            env["OMEGA_HOST_EVENTS_SECRETS_FILE"]["value"],
+            "/var/run/secrets/futureagi/omega-host-events-keyring/host-events-secrets.json",
+        )
+        self.assertEqual(env["OMEGA_GATEWAY_HOST_EVENTS_KEY_ID"]["value"], "gw-key-1")
+        mount = next(
+            m for m in container["volumeMounts"] if m["name"] == "host-events-keyring"
+        )
+        self.assertEqual(
+            mount["mountPath"],
+            "/var/run/secrets/futureagi/omega-host-events-keyring",
+        )
+        self.assertTrue(mount["readOnly"])
+        vol = next(
+            v
+            for v in gw["spec"]["template"]["spec"]["volumes"]
+            if v["name"] == "host-events-keyring"
+        )
+        self.assertEqual(vol["secret"]["secretName"], "omega-gateway-keyring")
+        self.assertEqual(vol["secret"]["defaultMode"], 0o440)
+        self.assertEqual(
+            vol["secret"]["items"],
+            [{"key": "custom-keyring.json", "path": "host-events-secrets.json"}],
+        )
+
+        # Enabled with existingSecret only: OMEGA_GATEWAY_HOST_EVENTS_KEY_ID omitted
+        no_kid_docs = _load_docs(
+            _helm_template(
+                *base_args,
+                "--set",
+                "omega.gateway.hostEventsKeyring.existingSecret=omega-gateway-keyring",
+            ).stdout
+        )
+        no_kid_gw = next(
+            d
+            for d in no_kid_docs
+            if d["kind"] == "Deployment"
+            and d["metadata"]["name"] == "futureagi-omega-gateway"
+        )
+        no_kid_env = _env_map(no_kid_gw["spec"]["template"]["spec"]["containers"][0])
+        self.assertEqual(
+            no_kid_env["OMEGA_HOST_EVENTS_SECRETS_FILE"]["value"],
+            "/var/run/secrets/futureagi/omega-host-events-keyring/host-events-secrets.json",
+        )
+        self.assertNotIn("OMEGA_GATEWAY_HOST_EVENTS_KEY_ID", no_kid_env)
+
+    def test_gateway_host_events_keyring_validation_rejects_invalid_config(
+        self,
+    ) -> None:
+        base_args = (
+            "-f",
+            str(CHART / "examples" / "external.yaml"),
+            "-f",
+            str(CHART / "examples" / "ingress.yaml"),
+            "-f",
+            str(CHART / "ci" / "omega.yaml"),
+        )
+        missing_secret = _helm_template(
+            *base_args,
+            "--set",
+            "omega.gateway.hostEventsKeyring.keyId=gw-key-1",
+            check=False,
+        )
+        self.assertNotEqual(missing_secret.returncode, 0)
+        self.assertIn(
+            "omega.gateway.hostEventsKeyring.keyId requires",
+            missing_secret.stderr,
+        )
+
+        bad_kid = _helm_template(
+            *base_args,
+            "--set",
+            "omega.gateway.hostEventsKeyring.existingSecret=omega-gateway-keyring",
+            "--set",
+            "omega.gateway.hostEventsKeyring.keyId=bad key!",
+            check=False,
+        )
+        self.assertNotEqual(bad_kid.returncode, 0)
+        self.assertIn("omega.gateway.hostEventsKeyring.keyId must be", bad_kid.stderr)
+
+    def test_omega_internal_token_existing_secret_renders_on_backend_and_workers(
+        self,
+    ) -> None:
+        docs = _load_docs(
+            _helm_template(
+                "-f",
+                str(CHART / "examples" / "external.yaml"),
+                "-f",
+                str(CHART / "examples" / "ingress.yaml"),
+                "-f",
+                str(CHART / "ci" / "omega.yaml"),
+                "--set",
+                "omega.internalToken.existingSecret=omega-ee-internal-secret",
+                "--set",
+                "omega.internalToken.secretKey=service-token",
+            ).stdout
+        )
+        self.assertEqual(roc.check_omega(docs), [])
+        for name, cname in (
+            ("futureagi-backend", "backend"),
+            ("futureagi-worker", "worker"),
+        ):
+            dep = next(
+                d
+                for d in docs
+                if d["kind"] == "Deployment" and d["metadata"]["name"] == name
+            )
+            env = _env_map(
+                next(
+                    c
+                    for c in dep["spec"]["template"]["spec"]["containers"]
+                    if c["name"] == cname
+                )
+            )
+            self.assertEqual(
+                env["OMEGA_EE_INTERNAL_TOKEN"]["valueFrom"]["secretKeyRef"],
+                {"name": "omega-ee-internal-secret", "key": "service-token"},
+            )
+
+
+class TestHelmOmegaValuesSchema(unittest.TestCase):
+    def test_values_schema_accepts_omega_keyring_and_internal_token(self) -> None:
+        schema = json.loads((CHART / "values.schema.json").read_text())
+        values = yaml.safe_load((CHART / "values.yaml").read_text())
+        jsonschema.Draft7Validator(schema).validate(values)
+
+        configured = copy.deepcopy(values)
+        configured["omega"]["internalToken"] = {
+            "existingSecret": "omega-ee-internal-secret",
+            "secretKey": "token",
+        }
+        configured["omega"]["gateway"]["hostEventsKeyring"] = {
+            "existingSecret": "omega-gateway-keyring",
+            "secretKey": "host-events-secrets.json",
+            "keyId": "gw-key-1",
+        }
+        jsonschema.Draft7Validator(schema).validate(configured)
+
+        bad = copy.deepcopy(values)
+        bad["omega"]["gateway"]["hostEventsKeyring"]["unexpectedField"] = "nope"
+        with self.assertRaises(jsonschema.ValidationError):
+            jsonschema.Draft7Validator(schema).validate(bad)
 
 
 if __name__ == "__main__":

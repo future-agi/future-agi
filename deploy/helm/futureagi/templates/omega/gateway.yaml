@@ -8,6 +8,8 @@ rate-limits in Redis and forwards one-use keys to Omega EE over HTTPS.
 {{- $ctx := dict "root" . "component" "omega-gateway" -}}
 {{- $jwks := $g.jwks -}}
 {{- $ca := $g.upstreamCa -}}
+{{- $keyring := $g.hostEventsKeyring | default dict -}}
+{{- $keyringSecret := $keyring.existingSecret | default "" | toString | trim -}}
 {{- if ($g.serviceAccount | default dict).create }}
 apiVersion: v1
 kind: ServiceAccount
@@ -121,6 +123,11 @@ spec:
               mountPath: /var/run/secrets/futureagi/omega-otlp
               readOnly: true
             {{- end }}
+            {{- if $keyringSecret }}
+            - name: host-events-keyring
+              mountPath: {{ include "futureagi.omega.gateway.hostEventsKeyringDir" . }}
+              readOnly: true
+            {{- end }}
             {{- include "futureagi.block" (dict "text" (include "futureagi.caBundle.volumeMount" $) "indent" 12) }}
       volumes:
         - name: route-policy
@@ -163,6 +170,15 @@ spec:
             items:
               - key: {{ $g.otlp.credentials.key }}
                 path: credentials.json
+        {{- end }}
+        {{- if $keyringSecret }}
+        - name: host-events-keyring
+          secret:
+            secretName: {{ $keyringSecret | quote }}
+            defaultMode: 0440
+            items:
+              - key: {{ $keyring.secretKey | default "host-events-secrets.json" | toString | trim | quote }}
+                path: host-events-secrets.json
         {{- end }}
         {{- include "futureagi.block" (dict "text" (include "futureagi.caBundle.volume" $) "indent" 8) }}
 ---

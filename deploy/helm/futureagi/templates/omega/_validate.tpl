@@ -72,6 +72,23 @@ under a prefix; a bare EE base URL such as omega.gateway.ee.url would deliver no
 {{- if and $g.upstreamCa.existingSecret $g.upstreamCa.existingConfigMap -}}
 {{- $errors = append $errors "omega.gateway.upstreamCa: set existingSecret or existingConfigMap, not both" -}}
 {{- end -}}
+{{- $internalToken := $o.internalToken | default dict -}}
+{{- if and ($internalToken.existingSecret | default "" | toString | trim) (not ($internalToken.secretKey | default "" | toString | trim)) -}}
+{{- $errors = append $errors "omega.internalToken.secretKey is required when omega.internalToken.existingSecret is set" -}}
+{{- end -}}
+{{- $keyring := $g.hostEventsKeyring | default dict -}}
+{{- $keyringSecret := $keyring.existingSecret | default "" | toString | trim -}}
+{{- $keyringSecretKey := $keyring.secretKey | default "" | toString | trim -}}
+{{- $keyringKeyId := $keyring.keyId | default "" | toString | trim -}}
+{{- if and $keyringSecret (not $keyringSecretKey) -}}
+{{- $errors = append $errors "omega.gateway.hostEventsKeyring.secretKey is required when omega.gateway.hostEventsKeyring.existingSecret is set" -}}
+{{- end -}}
+{{- if and $keyringKeyId (not $keyringSecret) -}}
+{{- $errors = append $errors "omega.gateway.hostEventsKeyring.keyId requires omega.gateway.hostEventsKeyring.existingSecret" -}}
+{{- end -}}
+{{- if and $keyringKeyId (not (regexMatch "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$" $keyringKeyId)) -}}
+{{- $errors = append $errors "omega.gateway.hostEventsKeyring.keyId must be letters, digits, . _ or -, starting with a letter or digit, at most 64" -}}
+{{- end -}}
 {{- $exchange := include "futureagi.omega.exchangeUrl" . -}}
 {{- if not $exchange -}}
 {{- $errors = append $errors "omega.gateway.sessionExchangeUrl is required when omega.internalTls.enabled is false: the gateway calls the session exchange over https" -}}
