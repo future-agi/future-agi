@@ -17,6 +17,7 @@ from django.core.exceptions import ValidationError
 from django.db import DatabaseError, transaction
 
 from ai_tools.base import ToolContext
+from ee.agenthub.untrusted_content import outside_content_block
 from ee.falcon_ai._compat import MemberSocketMixin, align_legacy_organization
 from ee.falcon_ai.agent import AgentLoop
 from ee.falcon_ai.snapshot_results import scrub_snapshot_result_event
@@ -69,6 +70,7 @@ MAX_IMAGE_BYTES_PER_MESSAGE = 20 * 1024 * 1024
 ATTACHMENT_READ_TIMEOUT_SECONDS = 10
 ATTACHMENT_LOAD_DEADLINE_SECONDS = 20
 _ATTACHMENT_READ_CHUNK_BYTES = 64 * 1024
+_REPLAY_WORKSPACE_RECHECK_INTERVAL_S = 1.0
 # Bounded global pool plus per-organization and per-socket concurrency caps so
 # slow reads for one socket or organization cannot exhaust the pool for others.
 ATTACHMENT_READ_MAX_WORKERS = 16
@@ -1315,6 +1317,9 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
             self._last_delivered_seq.get(conv_key, 0), max_seq
         )
 
+        if await self._close_if_workspace_unavailable():
+            return
+        last_workspace_check = time.monotonic()
         await self.send_json(
             {
                 "type": "reconnect_status",
@@ -1323,10 +1328,17 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
         )
 
         # Replay every unseen event — the frontend handlers (text_delta, tool_call_start, etc.)
-        # work identically for replayed events
+        # work identically for replayed events. Re-check live workspace access
+        # from the server on a bounded interval so mid-replay revocations stop
+        # delivery without issuing per-frame DB queries on large replays.
         for event in events:
             if self._access_refused():
                 return
+            now = time.monotonic()
+            if now - last_workspace_check >= _REPLAY_WORKSPACE_RECHECK_INTERVAL_S:
+                if await self._close_if_workspace_unavailable():
+                    return
+                last_workspace_check = now
             await self.send_json(event)
 
         logger.info(
@@ -1500,11 +1512,17 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                     skills = skills.filter(models_workspace_filter(self.workspace))
                 skill = await database_sync_to_async(skills.first)()
 
-            # If files attached, combine user message + file content for the agent
-            # (file content goes to LLM but is NOT saved in the message DB)
+            # If files attached or links fetched, enclose external content in a
+            # per-turn random nonce block (sent to the LLM, not saved in DB).
             agent_message = user_message_content
-            if file_context:
-                agent_message = f"{user_message_content}\n\n{file_context}"
+            has_outside_context = bool(file_context)
+            if has_outside_context:
+                framed_outside = outside_content_block(file_context)
+                agent_message = (
+                    f"{user_message_content}\n\n{framed_outside}"
+                    if user_message_content
+                    else framed_outside
+                )
 
             # Get conversation and history (turn access & ownership already checked).
             # Keep calling _get_conversation_and_history when a caller/test
@@ -1583,17 +1601,20 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
             # Run agent with buffered_send so events go to both WS and Redis.
             # One-time tool output (a new credential) goes to this socket only.
             try:
-                result = await agent.run(
-                    user_message=agent_message,
-                    history_messages=history,
-                    send_callback=buffered_send,
-                    context_page=context_page,
-                    context_info=context_info or {},
-                    file_images=file_images or [],
-                    skill=skill,
-                    one_time_callback=live_only_send,
-                    pending_updates=pending_updates,
-                )
+                run_kwargs: dict[str, Any] = {
+                    "user_message": agent_message,
+                    "history_messages": history,
+                    "send_callback": buffered_send,
+                    "context_page": context_page,
+                    "context_info": context_info or {},
+                    "file_images": file_images or [],
+                    "skill": skill,
+                    "one_time_callback": live_only_send,
+                    "pending_updates": pending_updates,
+                }
+                if has_outside_context:
+                    run_kwargs["initial_outside_content"] = True
+                result = await agent.run(**run_kwargs)
             except asyncio.CancelledError:
                 if (
                     run_task is not None
@@ -1618,15 +1639,11 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                 raise asyncio.CancelledError
 
             await bill_once(result)
+            await self._stop_run_unless_allowed()
             if title := pending_updates.get("title"):
                 await buffered_send(
                     {"type": "title_generated", "data": {"title": title}}
                 )
-
-            # Update conversation total_tokens for compaction tracking
-            turn_tokens = result.get("input_tokens", 0) + result.get("output_tokens", 0)
-            if turn_tokens > 0:
-                await self._update_conversation_tokens(conversation_id, turn_tokens)
 
             # Send "done" message via both channels
             done_event = {
@@ -2160,6 +2177,13 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                     pending_updates.pop("title", None)
                 if mode:
                     updates["mode"] = mode
+                turn_tokens = result.get("input_tokens", 0) + result.get(
+                    "output_tokens", 0
+                )
+                if turn_tokens > 0:
+                    from django.db.models import F
+
+                    updates["total_tokens"] = F("total_tokens") + turn_tokens
                 if updates:
                     for field, value in updates.items():
                         setattr(conversation, field, value)
