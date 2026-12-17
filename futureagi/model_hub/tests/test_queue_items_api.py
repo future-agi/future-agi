@@ -210,7 +210,8 @@ class TestAddItems:
             {"items": [{"source_type": "dataset_row", "source_id": str(uuid.uuid4())}]},
             format="json",
         )
-        assert resp.status_code == status.HTTP_200_OK
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST
+        assert resp.data.get("status") is False
         result = resp.data.get("result", resp.data)
         assert len(result["errors"]) == 1
         assert isinstance(result["errors"][0], dict)

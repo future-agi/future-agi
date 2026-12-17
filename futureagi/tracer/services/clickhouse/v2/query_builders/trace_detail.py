@@ -28,6 +28,10 @@ from tracer.services.clickhouse.query_builders.trace_detail import (
 )
 from tracer.services.clickhouse.v2.query_builders._rewrite import V2RewriteMixin
 from tracer.services.clickhouse.v2.span_reader import merge_span_attributes
+from tracer.services.clickhouse.v2.trajectory_hydration import (
+    CONTENT_UNAVAILABLE_KEY,
+    content_unavailable_sides,
+)
 from tracer.services.eval_tiles import build_eval_rollup
 from tracer.utils.helper import _normalize_eval_output_type
 from tracer.utils.semantic_conventions import AttributeAliases
@@ -201,6 +205,7 @@ def _withhold_trace_recordings(
     unserved_rows: bool = False,
     test_execution_id: UUID | None = None,
     call_execution_id: UUID | None = None,
+    header_tags: list[Any] | None = None,
 ) -> tuple[dict[str, Any] | None, bool]:
     """Serve the trace without recordings where its run keeps none.
 
@@ -247,11 +252,16 @@ def _withhold_trace_recordings(
     whether the trace is withheld, so what is attached to the trace later
     (its Error Feed annotation) is served as the trace is. The Postgres trace
     row, when there is one, is served without them, and with no URL at all,
-    as the shared trace link serves its header. A trace of a run that keeps
-    its recordings is returned as it is, not withheld. A lookup that fails or
-    runs out of time raises ``RecordingLookupUnavailable``, and an evidence
-    read or a candidate probe that fails or runs out of time raises
-    ``TraceDetailReadUnavailable``: the trace is not served either way.
+    as the shared trace link serves its header. For a trace with no Postgres
+    row, ``header_tags`` (the tags its header will show, read outside the span
+    entries) are passed through the same cleaning as the trace row, in place:
+    each tag name is cut as a span's tag is, an object keeps its colour, and an
+    item whose name is cut to empty stays, with the empty name, as it does on
+    the span. A trace of a run that keeps its recordings is returned as it is,
+    not withheld. A lookup that fails or runs out of time raises
+    ``RecordingLookupUnavailable``, and an evidence read or a candidate probe
+    that fails or runs out of time raises ``TraceDetailReadUnavailable``: the
+    trace is not served either way.
     """
     from simulate.utils.recording_visibility import (
         execution_recordings_kept,
@@ -339,7 +349,13 @@ def _withhold_trace_recordings(
         )
     if trace_data is None:
         # A trace with no Postgres row is built from the root span, which is
-        # already served without them.
+        # already served without them. Its header tags are read apart from the
+        # span entries, so they are cleaned here, as the trace row's are.
+        if header_tags is not None:
+            payload: dict[str, Any] = {"tags": list(header_tags)}
+            withhold_span_payload(payload, urls=trace_urls | recording_urls_in(payload))
+            withhold_every_url(payload)
+            header_tags[:] = payload["tags"]
         return None, True
     trace_data = dict(trace_data)
     withhold_span_payload(trace_data, urls=trace_urls | recording_urls_in(trace_data))
@@ -424,11 +440,18 @@ def retrieve_trace_detail_ch(
     from tracer.models.project import Project
     from tracer.models.trace import Trace
     from tracer.services.clickhouse.read_budget import ReadDeadline
+    from tracer.services.clickhouse.v2.saved_tags_flag import saved_tags_enabled
+    from tracer.services.clickhouse.v2.saved_tags_overlay import parse_ingested_tags
+    from tracer.services.clickhouse.v2.saved_tags_writer import (
+        ENTITY_SPAN,
+        ENTITY_TRACE,
+    )
     from tracer.services.clickhouse.v2.trace_detail_reads import (
         MAX_TRACE_DETAIL_ANNOTATION_LABELS,
         MAX_TRACE_DETAIL_EVAL_CONFIGS,
         TRACE_DETAIL_DEADLINE_MS,
         TraceDetailNotFound,
+        read_saved_tags,
         read_trace_detail,
     )
     from tracer.views.trace import _project_workspace_scope_q
@@ -575,6 +598,25 @@ def retrieve_trace_detail_ch(
         raise
     trace_data = view.get_serializer(trace).data if trace is not None else None
 
+    # Tags saved through Observe replace the ingested tags, for a trace with a
+    # Postgres row and for a collector-only one alike. An explicit empty saved
+    # list shows no tags.
+    saved_trace_tags = read_saved_tags(
+        analytics=analytics,
+        project_id=project_id,
+        entity_type=ENTITY_TRACE,
+        entity_ids=[str(trace_id)],
+    ).get(str(trace_id))
+    saved_span_tags = read_saved_tags(
+        analytics=analytics,
+        project_id=project_id,
+        entity_type=ENTITY_SPAN,
+        entity_ids=[str(row.get("id", "")) for row in span_rows],
+    )
+    if trace_data is not None and saved_trace_tags is not None:
+        trace_data["tags"] = saved_trace_tags
+    ingested_span_tags: dict[str, Any] = {}
+
     # Build span tree
     span_map = {}  # id -> span data
     root_spans = []
@@ -621,6 +663,7 @@ def retrieve_trace_detail_ch(
             if row.get("custom_eval_config_id")
             else None
         )
+        ingested_span_tags[span_id] = _parse_json(row.get("tags"), default=[])
         span_data = {
             "id": span_id,
             "project": project_id,
@@ -655,7 +698,7 @@ def retrieve_trace_detail_ch(
             ),
             "status": row.get("status"),
             "status_message": row.get("status_message"),
-            "tags": _parse_json(row.get("tags"), default=[]),
+            "tags": saved_span_tags.get(span_id, ingested_span_tags[span_id]),
             "metadata": metadata,
             "span_events": stored_events(row.get("span_events")),
             "provider": provider,
@@ -671,6 +714,11 @@ def retrieve_trace_detail_ch(
             "eval_status": None,
             "prompt_version": None,
         }
+        unavailable = content_unavailable_sides(row)
+        if unavailable:
+            # The stored preview is shown; the UI marks it as not the full
+            # content.
+            span_data[CONTENT_UNAVAILABLE_KEY] = unavailable
 
         span_map[span_id] = {
             "observation_span": span_data,
@@ -917,6 +965,18 @@ def retrieve_trace_detail_ch(
     # Run once every part of each span entry is attached (its eval scores,
     # annotations and eval rollup), so none of them serves a recording the
     # span itself is served without.
+    # With FI_SAVED_TAGS_ENABLED on, a collector-only trace shows saved trace
+    # tags, else the root span's ingested tags (never the span's saved tags).
+    # Both are read outside the span entries the step below cleans, so they go
+    # through it as ``header_tags`` and are served cleaned where the trace is
+    # withheld. With it off the header shows the root span's tags, as before.
+    header_tags: list[Any] | None = None
+    if trace_data is None and saved_tags_enabled():
+        header_tags = list(
+            saved_trace_tags
+            if saved_trace_tags is not None
+            else parse_ingested_tags(ingested_span_tags.get(root_span_id or ""))
+        )
     trace_data, trace_withheld = _withhold_trace_recordings(
         request,
         span_map,
@@ -929,6 +989,7 @@ def retrieve_trace_detail_ch(
         unserved_rows=bool(getattr(detail_read, "has_unserved_span_rows", False)),
         test_execution_id=test_execution_id,
         call_execution_id=call_execution_id,
+        header_tags=header_tags,
     )
 
     # Clean up internal fields. A stack of child iterators visits the entries
@@ -978,8 +1039,14 @@ def retrieve_trace_detail_ch(
             "error": summary["error_count"] > 0,
             "session": session_id,
             "external_id": None,
-            "tags": root_obs.get("tags") or [],
+            "tags": (
+                header_tags if header_tags is not None else (root_obs.get("tags") or [])
+            ),
         }
+        # The header copies the root's input/output: when a side is only the
+        # stored preview, the header says so too (inline roots are unchanged).
+        if root_unavailable := root_obs.get(CONTENT_UNAVAILABLE_KEY):
+            trace_data[CONTENT_UNAVAILABLE_KEY] = list(root_unavailable)
 
     result: TraceDetail = {
         "trace": trace_data,

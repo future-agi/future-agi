@@ -32,6 +32,9 @@ vi.mock("../../states", () => ({
     openExtractJsonKey: store.open,
     setOpenExtractJsonKey: () => {},
   }),
+  // The drawer offers to rerun dependent columns after an edit (#10628).
+  useRerunDependentColumnsStore: (selector) =>
+    selector({ setRerunDependentColumns: () => {} }),
 }));
 vi.mock("../../Context/DevelopDetailContext", () => ({
   useDevelopDetailContext: () => ({ refreshGrid: () => {} }),

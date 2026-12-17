@@ -1303,6 +1303,13 @@ ERROR_FEED_OMEGA_SIMULATION_CONCURRENCY = int(
         str(max(20, ERROR_FEED_OMEGA_PROJECT_CONCURRENCY)),
     )
 )
+# Reader pipeline for Omega investigations: one-call readers beside the loop and a
+# final check of every finding. Needs a worker with OMEGA_CHECK_MODEL_ID; without one
+# the worker runs the loop alone. A reported finding needs at least this check score.
+ERROR_FEED_READER_PIPELINE = os.getenv("ERROR_FEED_READER_PIPELINE", "false") == "true"
+ERROR_FEED_READER_MIN_CHECK_SCORE = min(
+    5, max(1, int(os.getenv("ERROR_FEED_READER_MIN_CHECK_SCORE", "5")))
+)
 # Group completed Omega findings once all enforced budget caps are configured.
 ERROR_FEED_GROUPING_ENABLED = os.getenv("ERROR_FEED_GROUPING_ENABLED", "true") == "true"
 ERROR_FEED_GROUPING_ALL_PROJECTS = (
@@ -2755,13 +2762,97 @@ del _runtime_numeric_settings
 # tracer/services/clickhouse/v2/schema/011_eval_logger_v2.sql + docs/CH25_MIGRATION.md.
 CH25_EVAL_LOGGER_TABLE = os.getenv("CH25_EVAL_LOGGER_TABLE", "tracer_eval_logger")
 
-# Phase 1 Trajectory Store read-side gate (040_trajectory_items.sql).
-# Default False so deploying application code BEFORE an operator applies 040
-# emits zero references to the 6 additive `spans` pointer columns or the
-# `trajectory_items` table. Enable only after 040 is applied in ClickHouse.
-FI_TRAJECTORY_STORE_READ_ENABLED = os.getenv(
-    "FI_TRAJECTORY_STORE_READ_ENABLED", ""
+# Phase 1 Trajectory Store read state (040_trajectory_items.sql). Readers
+# probe the schema (trajectory_hydration.trajectory_read_state): before 040 is
+# applied no pointer column or trajectory_items reference is emitted.
+#   unset / "" / unrecognised  false (readers off, as before the store existed);
+#   auto        READY once all six 040 spans columns and the table exist;
+#   true        same probe; refused (logged, NOT_READY) while columns are absent;
+#               READY (uncached) when no probe can run at all;
+#   false       NOT_READY unless trajectory_items is known to hold rows
+#               (re-probed every second; a count that cannot be read, or no
+#               probe at all, reads as empty: no collector release can write
+#               items while the store ships dormant); once items exist it is
+#               ignored (logged). It is not a rollback switch: it never turns
+#               a store with items back into flag-off reads.
+# Whatever the flag, pointer columns that are not exactly 040 (missing,
+# declared otherwise, or lagging on a replica) while trajectory_items holds
+# rows (or may hold them: a count that cannot be read, unless the flag is
+# false) make reads answer 503
+# (trajectory_schema_partial_with_items, answered again for 1 s with no new
+# probe), never previews as content. FI_TRAJECTORY_HYDRATION_KILL does not
+# lift that 503; fix the schema. On a complete schema, the kill switch stops
+# reading items. When system.columns/system.tables cannot be read, a
+# second-chance probe (hasColumnInTable on spans) decides without latching;
+# there any pointer column means trajectory_items exists, so a partial set
+# answers the same 503 (with a false flag: NOT_READY).
+FI_TRAJECTORY_STORE_READ_ENABLED = {
+    "1": True,
+    "true": True,
+    "yes": True,
+    "on": True,
+    "0": False,
+    "false": False,
+    "no": False,
+    "off": False,
+}.get(os.getenv("FI_TRAJECTORY_STORE_READ_ENABLED", "").strip().lower())
+# This release ships the store dormant: unset (or any unknown value) reads
+# as false, as before the store existed, and only an explicit "auto" opts in
+# to the probe described above for unset.
+if FI_TRAJECTORY_STORE_READ_ENABLED is None:
+    FI_TRAJECTORY_STORE_READ_ENABLED = (
+        None
+        if os.getenv("FI_TRAJECTORY_STORE_READ_ENABLED", "").strip().lower() == "auto"
+        else False
+    )
+# Kill switch: pointers are still projected, nothing is fetched from
+# trajectory_items, and every extracted side is reported content-unavailable.
+FI_TRAJECTORY_HYDRATION_KILL = os.getenv(
+    "FI_TRAJECTORY_HYDRATION_KILL", ""
 ).strip().lower() in ("1", "true", "yes", "on")
+# Optional: the cluster whose every replica must have the 040 columns before
+# the read state latches READY (probed with clusterAllReplicas). The collector
+# gate key is set by manage.py trajectory_store_gate --open, which refuses
+# unless the 040 schema is complete (on every replica of --cluster, default
+# this setting, when one is set), the read flag is not false, the kill switch is off, enough
+# collectors wrote the reuse contract key recently and no legacy seen-store
+# key exists.
+FI_TRAJECTORY_READ_PROBE_CLUSTER = os.getenv(
+    "FI_TRAJECTORY_READ_PROBE_CLUSTER", ""
+).strip()
+
+# Hourly trajectory store canary report (trajectory_canary_report; schedule
+# trajectory-canary-report). Empty (the default) turns the scheduled report
+# off: it then makes no ClickHouse, Redis, HTTP or Postgres call.
+#   FI_TRAJECTORY_CANARY_PROJECTS      comma-separated project UUIDs.
+#   FI_TRAJECTORY_COLLECTOR_HEALTHZ    comma-separated host:port of the
+#       collectors' admin listener; each host resolves to every pod (a
+#       headless Service), whose /healthz trajectory section is read.
+#   FI_TRAJECTORY_CANARY_ALERT_WEBHOOK Slack webhook for its alerts; empty
+#       posts to the internal alerts channel (ERROR_LOGS_WEBHOOK).
+#   FI_TRAJECTORY_COLLECTOR_MIN_PODS   fewest collector pods those hosts must
+#       resolve to (the Helm chart: replicas, or autoscaling.minReplicas);
+#       fewer alerts. Empty or 0: not checked.
+FI_TRAJECTORY_CANARY_PROJECTS = os.getenv("FI_TRAJECTORY_CANARY_PROJECTS", "").strip()
+FI_TRAJECTORY_COLLECTOR_HEALTHZ = os.getenv(
+    "FI_TRAJECTORY_COLLECTOR_HEALTHZ", ""
+).strip()
+FI_TRAJECTORY_CANARY_ALERT_WEBHOOK = os.getenv(
+    "FI_TRAJECTORY_CANARY_ALERT_WEBHOOK", ""
+).strip()
+_trajectory_min_pods = os.getenv("FI_TRAJECTORY_COLLECTOR_MIN_PODS", "").strip()
+FI_TRAJECTORY_COLLECTOR_MIN_PODS = (
+    int(_trajectory_min_pods) if _trajectory_min_pods.isdigit() else 0
+)
+# Cluster the trajectory reference audit (manage.py trajectory_audit) reads
+# every replica through. Empty means discover it from system.clusters (the
+# single-shard cluster whose replica count matches system.replicas); the audit
+# refuses if that fails. The audit issues SELECT statements only.
+FI_TRAJECTORY_CH_CLUSTER = os.getenv("FI_TRAJECTORY_CH_CLUSTER", "").strip()
+# Redis database of the collectors' trajectory seen store (FI_AUTH_REDIS_ADDR
+# uses database 0). trajectory_seen_reset uses it whatever database REDIS_URL
+# names.
+FI_TRAJECTORY_SEEN_REDIS_DB = 0
 
 # Operational SQL workbench budgets, not edition/pricing entitlements.
 from .sql_workbench import (  # noqa: E402,F401
@@ -2879,6 +2970,13 @@ SKILLS_GITHUB_ENABLED = os.getenv("SKILLS_GITHUB_ENABLED", "false").lower() in (
     "1",
     "yes",
 )
+# Publishing unchanged files as {path, sha256} references and the batch fetch of
+# files by hash. Off by default: enable per installation once clients send them.
+SKILLS_FILE_REFS_ENABLED = os.getenv("SKILLS_FILE_REFS_ENABLED", "false").lower() in (
+    "true",
+    "1",
+    "yes",
+)
 # Enable only after isolated-credential SDK/CLI conformance. Disabling this
 # never disables legacy label protection, quarantine checks or credential revoke.
 SKILLS_CONTEXT_CONSUMPTION_ENABLED = os.getenv(
@@ -2887,6 +2985,11 @@ SKILLS_CONTEXT_CONSUMPTION_ENABLED = os.getenv(
 # Campaign persistence does not qualify the repository executor or enable rollouts.
 SKILLS_CONTEXT_CAMPAIGNS_ENABLED = os.getenv(
     "SKILLS_CONTEXT_CAMPAIGNS_ENABLED", "false"
+).lower() in ("true", "1", "yes")
+# The scheduled label-consequence job reads ClickHouse every 15 minutes for each
+# watched production or protected label move. Keep it off until enabled per deploy.
+SKILLS_LABEL_CONSEQUENCES_ENABLED = os.getenv(
+    "SKILLS_LABEL_CONSEQUENCES_ENABLED", "false"
 ).lower() in ("true", "1", "yes")
 
 
@@ -2999,6 +3102,9 @@ from . import refresh_cookie as _refresh_cookie  # noqa: E402
 MIDDLEWARE = _refresh_cookie.with_refresh_cookie_middleware(MIDDLEWARE)
 # One header more than the fixed-length tuple above, hence the ignore.
 CORS_ALLOW_HEADERS = _refresh_cookie.with_token_transport_header(CORS_ALLOW_HEADERS)  # type: ignore[assignment]
+CORS_EXPOSE_HEADERS = list(
+    dict.fromkeys([*globals().get("CORS_EXPOSE_HEADERS", []), "X-FI-WS-Auth-Uid"])
+)
 (
     FI_REFRESH_COOKIE_SAMESITE,
     FI_REFRESH_COOKIE_DOMAIN,
