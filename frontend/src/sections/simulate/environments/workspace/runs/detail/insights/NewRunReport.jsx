@@ -13,10 +13,7 @@ import {
 import Iconify from "src/components/iconify";
 import { creditWords } from "src/sections/projects/LLMTracing/InstantEval/page/askFilter";
 import PreviewExamples from "src/sections/projects/Insights/PreviewExamples";
-import {
-  insightsErrorMessage,
-  isAbort,
-} from "src/sections/projects/Insights/insightsApi";
+import { insightsErrorMessage } from "src/sections/projects/Insights/insightsApi";
 import { formatCount } from "src/sections/projects/Insights/insightsFormat";
 import { useCancellable } from "src/sections/projects/Insights/insightsHooks";
 import { ErrorText } from "src/sections/projects/Insights/parts";
@@ -214,14 +211,14 @@ export default function NewRunReport({
           ).map((one) => one.id),
         );
         try {
-          created = await startRunReport(
-            { executionId, draft, configId: rerunOf },
-            signal,
-          );
+          created = await startRunReport({
+            executionId,
+            draft,
+            configId: rerunOf,
+          });
         } catch (error) {
           // No response: the outcome is unknown. A refusal has one, and made nothing.
-          if (!error?.response && !isAbort(error))
-            lost.current = lost.current || known;
+          if (!error?.response) lost.current = lost.current || known;
           else lost.current = null;
           // A dropped request (no response) may still have made the report.
           if (!error?.response) refresh();

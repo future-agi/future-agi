@@ -128,7 +128,11 @@ export default function RunInsightsTab({
       <RunReportRail
         reports={list}
         selectedId={openId}
-        onOpen={open}
+        onOpen={(id) => {
+          // Choosing a report leaves the one just started: it reads its own latest run again.
+          setStarted(null);
+          open(id);
+        }}
         onNew={build}
       />
 
