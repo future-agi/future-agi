@@ -19,10 +19,10 @@ interface PlansReply {
   has_payment_method: boolean;
 }
 
-test('SET-E2E-014: CLI and TUI billing shortcut URLs redirect to Settings Billing and Plans & Pricing', {
+test('SET-E2E-016: CLI and TUI billing shortcut URLs redirect to Settings Billing and Plans & Pricing', {
   tag: ['@flow'],
   annotation: flowAnnotation({
-    id: 'SET-E2E-014',
+    id: 'SET-E2E-016',
     area: 'settings',
     userGoal: 'A signed-in Cloud organization owner opening the /billing, /billing/credits, and /billing/subscribe shortcut URLs lands on the matching Settings Billing and Plans & Pricing views',
     steps: [
