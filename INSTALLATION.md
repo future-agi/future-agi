@@ -39,6 +39,7 @@ If you just want to try it on your laptop, jump to [Quick start](#quick-start).
 - [Services and what they do](#services-and-what-they-do)
 - [Sandboxes on Omega EE (optional)](#sandboxes-on-omega-ee-optional)
 - [Configuring LLM providers](#configuring-llm-providers)
+- [Provision the dedicated deployments engine (optional)](#provision-the-dedicated-deployments-engine-optional)
 - [Email](#email)
 - [Upgrading](#upgrading)
   - [Automatic updates (opt-in)](#automatic-updates-opt-in)
@@ -413,6 +414,22 @@ docker compose exec app cat /sys/fs/cgroup/memory.events   # also postgres, clic
 ```
 
 Thanks to @ShauryaaSharma, who proposed per-service limits in #2616.
+
+#### The app container's user
+
+Every program in the `app` container (API, Temporal, Redis, object storage,
+nginx, collector, gateway) runs as uid 10001 (`futureagi`), with no Linux
+capabilities. `docker-compose.yml` starts the container as root with a few
+capabilities only so its entrypoint can hand `/data` to that uid (an install
+upgraded from a release that ran as root); it then drops to 10001 for good,
+under `no-new-privileges`. Files you bind-mount into it must be readable by
+uid 10001: the `GOOGLE_APPLICATION_CREDENTIALS` key file and a custom
+`AGENTCC_CONFIG_PATH`. If one is not, the app stops at start with
+`[start] /etc/futureagi/secrets/... is not readable by uid 10001`; make the
+host file readable to it (`chmod 0644`, or `sudo chown 10001` with mode
+`0600`). Run maintenance commands as that user too:
+`docker compose exec --user 10001 app ...` (`docker compose run --rm app ...`
+drops to it on its own).
 
 #### Code evals and the sandbox
 
@@ -882,16 +899,21 @@ and moving on. Use the command for your deployment each time:
 
 - **Root `.env` installs:** Set both tokens in the repository-root `.env` and
   run `docker compose up -d` with the install's existing Compose file selection.
-- **Production overlay:** Set `AGENTCC_ADMIN_TOKEN` in `deploy/.env.production`.
-  Set `AGENTCC_ADMIN_TOKEN_PREVIOUS` in the protected repository-root `.env`,
-  the container environment file for both `backend` and `agentcc-gateway`.
-  The overlay passes the current token from `--env-file`, not the previous one.
-  At retirement, write `AGENTCC_ADMIN_TOKEN_PREVIOUS=` in the root `.env`;
-  do not delete the entry. Run the production command from the repository root
+- **Production overlay:** Set both `AGENTCC_ADMIN_TOKEN` and
+  `AGENTCC_ADMIN_TOKEN_PREVIOUS` in `deploy/.env.production`, the `--env-file`
+  that the production Compose helper reads. The helper passes both tokens to
+  `backend` and `agentcc-gateway`. It reads only a file its owner alone can
+  open (mode `600`, as `deploy/setup.sh` writes it): for one other users can
+  open, run `chmod 600 deploy/.env.production`.
+  At retirement, write `AGENTCC_ADMIN_TOKEN_PREVIOUS=` in that file;
+  do not delete the entry. An overlap started with the previous token in the
+  repository-root `.env` must move it into `deploy/.env.production` before
+  upgrading: the helper's backend env file overrides the root `.env` and sets
+  the previous token empty. Run the production command from the repository root
   at every step:
 
   ```bash
-  docker compose --env-file deploy/.env.production \
+  python3 -I deploy/update/production_compose.py docker compose --env-file deploy/.env.production \
     -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml \
     up -d --no-build --wait --wait-timeout 1200
   ```
@@ -1315,6 +1337,59 @@ Helm, set `agentccGateway.allowPrivateProviderURLs=true`.
 
 - **As a Compose service:** add it to `docker-compose.override.yml` and use its
   service name, for example `http://ollama:11434/v1`.
+
+---
+
+## Provision the dedicated deployments engine (optional)
+
+When Omega EE (a separate deployment, not in this repository) runs embedded in
+Future AGI (host assertions enabled), it treats itself as a hosted control plane
+and does not run project deployments on its own Docker engine. Until a dedicated
+deployment engine is configured, Deployments calls answer
+`503 deployments_unavailable`. For single-host evaluation, see the
+[self-hosting installation guide](https://docs.futureagi.com/docs/self-hosting/installation#provision-the-dedicated-deployments-engine-optional),
+which also covers the local-engine opt-in (`OMEGA_WORKSPACE_DEPLOY_ALLOW_LOCAL=1`),
+loading the serve runtime image into the engine, and admitting Deployments for
+the organization.
+
+> **Preview security boundary:** Self-hosted Deployments is a preview. Run it
+> only on a dedicated deploy-engine host you own, not shared with other
+> workloads or tenants. Until a separate control daemon ships, the Omega EE
+> server and its deploy engine are root-equivalent on that engine host. Each
+> deployment's outbound network is isolated in its own network namespace by
+> default.
+
+### Steps to provision the dedicated engine
+
+1. **Provision a dedicated Docker engine host** separate from the Future AGI
+   control-plane host and expose its Docker daemon over mutual TLS (for
+   example on TCP port `2376`) with dedicated CA, server, and client
+   certificates.
+2. **Reserve a host port range** on the dedicated engine host for deployed
+   containers and allow inbound TLS traffic only from the Omega EE server.
+3. **Configure Omega EE's environment** with:
+   - `OMEGA_WORKSPACE_DEPLOY_ENGINE_ADDRESS`: hostname or IP address of the
+     dedicated deployment engine host as reachable by Omega EE.
+   - `OMEGA_WORKSPACE_DEPLOY_PORT_RANGE`: port range allocated on the
+     dedicated engine host (matching the ports allowed through the engine
+     host's firewall).
+   - `DOCKER_HOST`: TLS endpoint of the dedicated engine daemon (for example
+     `tcp://<engine-host>:2376`).
+   - `DOCKER_TLS_VERIFY=1`: requires TLS verification against your CA.
+   - `DOCKER_CERT_PATH`: directory mounted into Omega EE containing `ca.pem`,
+     `cert.pem`, and `key.pem`.
+4. **Mount the certificate directory and restart Omega EE** so it reloads the
+   environment variables and connects to the dedicated engine over TLS.
+
+### Permissions and troubleshooting
+
+- Workspace **owners** and **admins** see a link to this guide under the
+  `deployments_unavailable` state, and the exact steps once Omega EE includes
+  `reason: dedicated_engine_required` in that answer. Other members are asked to
+  contact a workspace owner or admin.
+- Verify from the Omega EE container/host that `DOCKER_CERT_PATH` is readable
+  and `DOCKER_HOST` is reachable over TLS if `deployments_unavailable` persists
+  after restarting Omega EE.
 
 ---
 

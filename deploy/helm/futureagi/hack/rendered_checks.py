@@ -259,6 +259,12 @@ def check_python_env(where: str, values: dict) -> list[str]:
     ):
         failed.append(f"{where}: CORS_ALLOWED_ORIGINS {cors} misses the UI origin")
     hosts = (values.get("ALLOWED_HOSTS") or "").split(",")
+    # No value set opts out: without public URLs the defaults still name the
+    # hosts and the origin, never every Host or every origin.
+    if "*" in hosts or "localhost" not in hosts:
+        failed.append(f"{where}: ALLOWED_HOSTS {hosts} must list localhost, not *")
+    if not values.get("CORS_ALLOWED_ORIGINS") or "*" in cors:
+        failed.append(f"{where}: CORS_ALLOWED_ORIGINS {cors} must name origins, not every one")
     if is_public(api) and (
         "*" in hosts or urlparse(api).hostname not in hosts or "localhost" not in hosts
     ):
@@ -266,6 +272,20 @@ def check_python_env(where: str, values: dict) -> list[str]:
             f"{where}: ALLOWED_HOSTS {hosts} should list the API host and localhost, not *"
         )
     return failed
+
+
+def check_network_policies(name: str, docs: list[dict]) -> list[str]:
+    """networkPolicy.enabled is on by default, and no value set turns it off:
+    every render isolates the datastores and the internal services."""
+    names = {
+        d["metadata"]["name"].rsplit("-", 1)[-1]
+        for d in docs
+        if d["kind"] == "NetworkPolicy"
+    }
+    missing = {"public", "internal"} - names
+    if missing:
+        return [f"{name}: no {', '.join(sorted(missing))} NetworkPolicy by default"]
+    return []
 
 
 def check_gateway_redis(name: str, docs: list[dict]) -> list[str]:
@@ -2171,6 +2191,7 @@ def main() -> int:
     failed = []
     for name, docs in renders.items():
         failed += check_render(name, docs) + check_health_check_policies(name, docs)
+        failed += check_network_policies(name, docs)
         failed += check_native_tls(name, docs)
         failed += check_tls_key_mode(name, docs)
         failed += check_bootstrap_order(name, docs)
