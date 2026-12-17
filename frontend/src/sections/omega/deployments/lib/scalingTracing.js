@@ -65,6 +65,19 @@ export const DEFAULT_SCALING = Object.freeze({
   idleScaleToZeroSeconds: 300,
 });
 
+export function defaultScalingForPlan(plan) {
+  const cap = planMaxReplicasFor(plan);
+  const maxReplicas = Math.max(
+    1,
+    clampReplicaCountToCap(DEFAULT_SCALING.maxReplicas, cap),
+  );
+  return {
+    ...DEFAULT_SCALING,
+    minReplicas: Math.min(DEFAULT_SCALING.minReplicas, maxReplicas),
+    maxReplicas,
+  };
+}
+
 export const DEFAULT_TRACING = Object.freeze({
   enabled: false,
   projectId: "",

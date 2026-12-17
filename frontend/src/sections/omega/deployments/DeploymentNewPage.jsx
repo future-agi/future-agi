@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo } from "react";
+import React, { useCallback, useEffect, useMemo, useRef } from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
@@ -39,6 +39,7 @@ import { deploymentPath, deploymentsPath } from "./lib/links";
 import {
   DEFAULT_SCALING,
   DEFAULT_TRACING,
+  defaultScalingForPlan,
   normalizeScaling,
   normalizeTracing,
 } from "./lib/scalingTracing";
@@ -86,13 +87,15 @@ function useRequestKey(bundle, settings, env) {
 function Wizard({ base, initialBundle = null }) {
   const navigate = useNavigate();
   const { enqueueSnackbar } = useSnackbar();
+  const workspacePlan = useDeploymentPlan();
+  const scalingTouchedRef = useRef(false);
   const [step, setStep] = useHubDraftState("wizard.step", 0);
   const [bundle, setBundle] = useHubDraftState("wizard.bundle", initialBundle);
   const [settings, setSettings] = useHubDraftState("wizard.settings", () => {
     if (!base) {
       return {
         ...EMPTY_SETTINGS,
-        scaling: { ...DEFAULT_SCALING },
+        scaling: defaultScalingForPlan(workspacePlan),
         tracing: { ...DEFAULT_TRACING },
         name: initialBundle
           ? deploymentNameFrom(initialBundle.manifest.name)
@@ -123,10 +126,33 @@ function Wizard({ base, initialBundle = null }) {
       tracing: normalizeTracing(base.tracing, base.observe),
     };
   });
+  // When the workspace plan resolves asynchronously to a lower-cap tier
+  // (e.g. developer cap 2 < DEFAULT_SCALING.maxReplicas 5), clamp untouched
+  // initial scaling so the wizard opens valid.
+  useEffect(() => {
+    if (base || scalingTouchedRef.current) return;
+    const clamped = defaultScalingForPlan(workspacePlan);
+    setSettings((s) => {
+      const current = s.scaling || DEFAULT_SCALING;
+      if (
+        current.maxReplicas <= clamped.maxReplicas &&
+        current.minReplicas <= clamped.maxReplicas
+      ) {
+        return s;
+      }
+      return {
+        ...s,
+        scaling: {
+          ...current,
+          minReplicas: Math.min(current.minReplicas, clamped.maxReplicas),
+          maxReplicas: clamped.maxReplicas,
+        },
+      };
+    });
+  }, [base, workspacePlan, setSettings]);
   const [tracked, setTracked] = useHubDraftState("wizard.tracked", null);
   const canManage = useCanManageDeployments();
   const list = useDeploymentList();
-  const workspacePlan = useDeploymentPlan();
   const checks = useMemo(
     () => settingsProblems({ ...settings, plan: workspacePlan }),
     [settings, workspacePlan],
@@ -268,6 +294,9 @@ function Wizard({ base, initialBundle = null }) {
             nameLocked={Boolean(base)}
             existing={existing}
             onChange={(next) => {
+              if (next.scaling !== settings.scaling) {
+                scalingTouchedRef.current = true;
+              }
               setSettings(next);
               create.reset();
             }}

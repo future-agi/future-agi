@@ -18,7 +18,7 @@ import { useOmegaPart } from "src/sections/omega/shell/useOmegaPart";
 import DeployIcon from "../components/DeployIcon";
 import ObserveTracingSection from "../components/ObserveTracingSection";
 import ScalingControlsSection from "../components/ScalingControlsSection";
-import { DEFAULT_SCALING, DEFAULT_TRACING } from "../lib/scalingTracing";
+import { DEFAULT_TRACING, defaultScalingForPlan } from "../lib/scalingTracing";
 import { useDeploymentPlan } from "../lib/useDeploymentPlan";
 import SecretsField from "./SecretsField";
 
@@ -171,6 +171,7 @@ export default function SettingsStep({
   onChange,
 }) {
   const workspacePlan = useDeploymentPlan(plan);
+  const defaultScaling = defaultScalingForPlan(workspacePlan);
   const [studioNote, setStudioNote] = useState("");
   const set = (patch) => onChange({ ...value, ...patch });
   const noDowntime = useOmegaPart(OMEGA_PART.DEPLOY_NO_DOWNTIME);
@@ -190,7 +191,7 @@ export default function SettingsStep({
   };
 
   const handleStudioToggle = (checked) => {
-    const currentScaling = value.scaling || DEFAULT_SCALING;
+    const currentScaling = value.scaling || defaultScaling;
     if (checked && (currentScaling.minReplicas ?? 0) < 1) {
       setStudioNote(
         "Minimum replicas was raised to 1 because Studio is served by replica 0 and cannot run with scale-to-zero (~$28/mo for 1 warm replica).",
@@ -256,7 +257,7 @@ export default function SettingsStep({
         )}
       />
       <ScalingControlsSection
-        value={value.scaling || DEFAULT_SCALING}
+        value={value.scaling || defaultScaling}
         plan={workspacePlan}
         problems={checks.scalingProblems}
         editableReplicaPolicy={false}

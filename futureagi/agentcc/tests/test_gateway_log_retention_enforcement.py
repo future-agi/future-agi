@@ -6,6 +6,8 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from agentcc.services import retention as gw_retention
 from tfc.temporal.schedules import agentcc_retention
 
@@ -148,7 +150,7 @@ def test_purge_expired_request_logs_enforces_org_policy_even_without_org_config(
         patch(
             "agentcc.models.AgentccOrgConfig.no_workspace_objects.filter",
             return_value=cfg_qs,
-        ),
+        ) as mock_cfg_filter,
         patch(
             "ee.usage.models.retention_policy.OrganizationRetentionPolicy.objects.filter",
             return_value=policy_qs,
@@ -165,6 +167,7 @@ def test_purge_expired_request_logs_enforces_org_policy_even_without_org_config(
     ):
         result = gw_retention.purge_expired_request_logs(now=now)
 
+    mock_cfg_filter.assert_called_once_with(deleted=False, is_active=True)
     assert result == {
         "org-a": {"request_logs": 7},
         "org-b": {"request_logs": 3},
@@ -183,3 +186,71 @@ def test_agentcc_retention_activity_calls_purge_and_returns_counts():
         result = agentcc_retention.purge_expired_agentcc_request_logs_activity._original_func()
     assert result == expected
     mock_purge.assert_called_once_with()
+
+
+@pytest.mark.django_db
+def test_purge_expired_request_logs_db_active_longer_ttl_keeps_log_over_inactive_shorter_v1():
+    from accounts.models import Organization
+    from agentcc.models import AgentccOrgConfig, AgentccRequestLog
+
+    now = datetime(2026, 12, 17, 12, 0, 0, tzinfo=UTC)
+    org = Organization.objects.create(name="Retention Active Longer Org")
+    AgentccOrgConfig.no_workspace_objects.create(
+        organization=org,
+        version=1,
+        is_active=False,
+        privacy={"retention": {"request_log_days": 7}},
+    )
+    AgentccOrgConfig.no_workspace_objects.create(
+        organization=org,
+        version=2,
+        is_active=True,
+        privacy={"retention": {"request_log_days": 365}},
+    )
+    log = AgentccRequestLog.no_workspace_objects.create(
+        organization=org,
+        request_id="req-30d-keep",
+        started_at=now - timedelta(days=30),
+    )
+
+    result = gw_retention.purge_expired_request_logs(now=now)
+
+    assert result[str(org.id)] == {"request_logs": 0}
+    assert AgentccRequestLog.no_workspace_objects.filter(id=log.id).exists()
+
+
+@pytest.mark.django_db
+def test_purge_expired_request_logs_db_active_shorter_ttl_deletes_log_over_inactive_unlimited_v1():
+    from accounts.models import Organization
+    from agentcc.models import AgentccOrgConfig, AgentccRequestLog
+
+    now = datetime(2026, 12, 17, 12, 0, 0, tzinfo=UTC)
+    org = Organization.objects.create(name="Retention Active Shorter Org")
+    AgentccOrgConfig.no_workspace_objects.create(
+        organization=org,
+        version=1,
+        is_active=False,
+        privacy={},
+    )
+    AgentccOrgConfig.no_workspace_objects.create(
+        organization=org,
+        version=2,
+        is_active=True,
+        privacy={"retention": {"request_log_days": 7}},
+    )
+    expired_log = AgentccRequestLog.no_workspace_objects.create(
+        organization=org,
+        request_id="req-30d-delete",
+        started_at=now - timedelta(days=30),
+    )
+    fresh_log = AgentccRequestLog.no_workspace_objects.create(
+        organization=org,
+        request_id="req-2d-keep",
+        started_at=now - timedelta(days=2),
+    )
+
+    result = gw_retention.purge_expired_request_logs(now=now)
+
+    assert result[str(org.id)] == {"request_logs": 1}
+    assert not AgentccRequestLog.no_workspace_objects.filter(id=expired_log.id).exists()
+    assert AgentccRequestLog.no_workspace_objects.filter(id=fresh_log.id).exists()

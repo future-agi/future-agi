@@ -10,6 +10,7 @@ import {
   DEFAULT_SCALING,
   PLAN_MAX_REPLICAS,
   clampReplicaCountToCap,
+  defaultScalingForPlan,
   isUnlimitedReplicaCap,
   normalizeDeploymentPlan,
   planMaxReplicasFor,
@@ -160,5 +161,36 @@ describe("Deployment replica caps aligned with DEPLOYMENT_TIER_LIMITS", () => {
     );
     expect(screen.getByTestId("scaling-max-replicas")).toHaveAttribute("max", "50");
     expect(screen.getByText("Up to 50 replicas for this workspace")).toBeInTheDocument();
+  });
+
+  it("clamps initial default scaling maxReplicas to plan cap so developer workspaces open valid", () => {
+    for (const devAlias of ["dev", "developer", "free"]) {
+      const devDefault = defaultScalingForPlan(devAlias);
+      expect(devDefault.maxReplicas).toBe(2);
+      expect(devDefault.minReplicas).toBe(0);
+      expect(scalingProblems(devDefault, { plan: devAlias })).toEqual({});
+      expect(
+        settingsProblems({
+          name: "dev-agent",
+          rows: [],
+          secretRefs: [],
+          studio: false,
+          scaling: devDefault,
+          plan: devAlias,
+        }).ok,
+      ).toBe(true);
+    }
+
+    expect(defaultScalingForPlan("team").maxReplicas).toBe(DEFAULT_SCALING.maxReplicas);
+    expect(defaultScalingForPlan("business").maxReplicas).toBe(DEFAULT_SCALING.maxReplicas);
+    expect(defaultScalingForPlan("enterprise").maxReplicas).toBe(DEFAULT_SCALING.maxReplicas);
+
+    renderScaling({
+      value: undefined,
+      plan: "developer",
+      onChange: vi.fn(),
+    });
+    expect(screen.getByTestId("scaling-max-replicas")).toHaveValue(2);
+    expect(screen.queryByText(/Exceeds plan cap/i)).toBeNull();
   });
 });

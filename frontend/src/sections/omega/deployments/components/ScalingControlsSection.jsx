@@ -11,10 +11,10 @@ import LoadingButton from "@mui/lab/LoadingButton";
 import { alpha } from "@mui/material/styles";
 
 import {
-  DEFAULT_SCALING,
   IDLE_TIMEOUT_PRESETS,
   capacityRateSummary,
   clampReplicaCountToCap,
+  defaultScalingForPlan,
   isUnlimitedReplicaCap,
   normalizeScaling,
   planMaxReplicasFor,
@@ -42,7 +42,7 @@ export default function ScalingControlsSection({
   testId = "scaling-controls-section",
   editableReplicaPolicy = true,
 }) {
-  const scaling = normalizeScaling(value || DEFAULT_SCALING);
+  const scaling = normalizeScaling(value || defaultScalingForPlan(plan));
   const planCap = planMaxReplicasFor(plan);
   const unlimitedCap = isUnlimitedReplicaCap(planCap);
   const problems =

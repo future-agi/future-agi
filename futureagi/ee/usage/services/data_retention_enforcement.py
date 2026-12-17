@@ -139,9 +139,12 @@ def storage_target_from_recording_url(
     if not upload_bucket:
         return None
 
-    parsed = urlparse(url.strip())
+    cleaned = url.strip()
+    parsed = urlparse(cleaned)
     scheme = (parsed.scheme or "").lower()
     if scheme in {"s3", "gs"}:
+        if parsed.username is not None or parsed.password is not None:
+            return None
         bucket = parsed.netloc
         key = parsed.path.lstrip("/")
         if bucket == upload_bucket and key:
@@ -149,14 +152,11 @@ def storage_target_from_recording_url(
         return None
 
     if scheme in {"http", "https"}:
-        path = parsed.path.lstrip("/")
-        prefix = f"{upload_bucket}/"
-        if path.startswith(prefix):
-            key = path[len(prefix) :]
-            if key:
-                return upload_bucket, key
-        if parsed.netloc.startswith(f"{upload_bucket}.") and path:
-            return upload_bucket, path
+        from tfc.utils.storage_client import extract_object_key
+
+        key = extract_object_key(cleaned, upload_bucket)
+        if key:
+            return upload_bucket, key
     return None
 
 

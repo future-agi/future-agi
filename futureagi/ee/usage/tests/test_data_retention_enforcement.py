@@ -24,13 +24,49 @@ def test_storage_target_from_recording_url_matches_only_managed_bucket():
         upload_bucket="fi-uploads",
     ) == ("fi-uploads", "sim/org-1/call.wav")
     assert dre.storage_target_from_recording_url(
+        "https://fi-uploads.s3.amazonaws.com/sim/org-1/call.wav",
+        upload_bucket="fi-uploads",
+    ) == ("fi-uploads", "sim/org-1/call.wav")
+    assert dre.storage_target_from_recording_url(
+        "https://fi-uploads.s3.us-east-1.amazonaws.com/sim/org-1/call.wav",
+        upload_bucket="fi-uploads",
+    ) == ("fi-uploads", "sim/org-1/call.wav")
+    assert dre.storage_target_from_recording_url(
         "http://localhost:9005/fi-uploads/sim/org-1/call.wav",
         upload_bucket="fi-uploads",
     ) == ("fi-uploads", "sim/org-1/call.wav")
-    # External URLs or different buckets are never touched.
+    # External URLs, mismatched hosts, or different buckets are never touched.
     assert (
         dre.storage_target_from_recording_url(
             "https://other-provider.example/recordings/r1.wav",
+            upload_bucket="fi-uploads",
+        )
+        is None
+    )
+    assert (
+        dre.storage_target_from_recording_url(
+            "https://attacker.example/fi-uploads/sim/org-1/call.wav",
+            upload_bucket="fi-uploads",
+        )
+        is None
+    )
+    assert (
+        dre.storage_target_from_recording_url(
+            "https://fi-uploads.attacker.example/sim/org-1/call.wav",
+            upload_bucket="fi-uploads",
+        )
+        is None
+    )
+    assert (
+        dre.storage_target_from_recording_url(
+            "https://storage.googleapis.com.attacker.example/fi-uploads/sim/org-1/call.wav",
+            upload_bucket="fi-uploads",
+        )
+        is None
+    )
+    assert (
+        dre.storage_target_from_recording_url(
+            "http://attacker.example:9005/fi-uploads/sim/org-1/call.wav",
             upload_bucket="fi-uploads",
         )
         is None

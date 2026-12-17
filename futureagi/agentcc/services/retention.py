@@ -168,7 +168,9 @@ def purge_expired_request_logs(
         or AgentccOrgConfig.objects
     )
     privacy_by_org: dict[str, Any] = {}
-    for cfg in config_manager.filter(deleted=False).only("organization_id", "privacy"):
+    for cfg in config_manager.filter(deleted=False, is_active=True).only(
+        "organization_id", "privacy"
+    ):
         privacy_by_org[str(cfg.organization_id)] = cfg.privacy
 
     policy_by_org: dict[str, Any] = {}
