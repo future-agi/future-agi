@@ -74,7 +74,7 @@ def _bearer_client(access_token: str) -> APIClient:
     return client
 
 
-def test_existing_user_invite_email_contains_accept_link_and_explicit_accept_joins_org():
+def test_existing_user_invite_email_keeps_login_url_and_explicit_accept_joins_org():
     org_a, ws_a = _make_org_with_workspace("home")
     org_b, ws_b = _make_org_with_workspace("second")
     alice = _make_active_user(org_a, ws_a, prefix="alice")
@@ -103,10 +103,8 @@ def test_existing_user_invite_email_contains_accept_link_and_explicit_accept_joi
     _, template, context, recipients = mock_mail.call_args.args
     assert template == "existing_user_invite.html"
     assert recipients == [alice.email]
-    assert "invite_link" in context
-    invite_link = context["invite_link"]
-    assert "/auth/jwt/invitation/accept-existing/" in invite_link
-    token = invite_link.rsplit("/auth/jwt/invitation/accept-existing/", 1)[1]
+    assert "invite_link" not in context
+    token = make_existing_user_invite_token(alice, invite)
 
     # Sign-in via issue_tokens (default accept_invites=False) must NOT auto-accept.
     tokens = issue_tokens(alice)
