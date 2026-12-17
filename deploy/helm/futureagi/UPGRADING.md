@@ -145,6 +145,36 @@ The bootstrap Job has its own deadline. A Helm timeout is not evidence that the
 Job stopped: inspect its terminal state before another upgrade, rollback or
 restore. Keep failed Job diagnostics; do not repeatedly replace a running Job.
 
+### Post-rollout credential backfill
+
+During rolling upgrades, the `pre-upgrade` bootstrap Job runs upgrade data
+reconciliation in `expand` mode so running previous-version pods are not
+disrupted. After the new Deployments roll out, the chart's `post-upgrade` hook
+Job (`<release>-post-upgrade`, annotated `argocd.argoproj.io/hook: PostSync` for
+Argo CD) automatically runs:
+
+```sh
+python manage.py reconcile_oss_upgrade_data --phase post-rollout
+```
+
+with `FI_UPGRADE_RECONCILE_PHASE=post-rollout` (`SERVICE_TYPE=bootstrap`,
+`STARTUP_DB_MUTATION_MODE=operator`, `NO_STARTUP_DB_MUTATIONS=false`),
+encrypting any legacy plaintext monitor delivery credentials once all pods
+can read encrypted rows.
+
+If Helm hooks were skipped (`--no-hooks`) or you manage jobs manually, inspect
+or run the post-rollout backfill explicitly after rollout succeeds:
+
+```sh
+kubectl --context CONTEXT -n futureagi logs job/futureagi-post-upgrade
+kubectl --context CONTEXT -n futureagi exec deploy/futureagi-backend -c backend -- \
+  env SERVICE_TYPE=bootstrap STARTUP_DB_MUTATION_MODE=operator NO_STARTUP_DB_MUTATIONS=false FI_UPGRADE_RECONCILE_PHASE=post-rollout \
+  python manage.py reconcile_oss_upgrade_data --phase post-rollout
+```
+
+(`python manage.py encrypt_monitor_webhooks` under the same operator environment
+performs the monitor delivery credential backfill alone.)
+
 ## Argo CD
 
 Use an Argo CD version with native OCI application-source support. The example
@@ -172,6 +202,8 @@ The chart's bootstrap is PreSync when every datastore is external. With bundled
 stores it is a Sync hook in wave -1, after the stores in wave -2 and before the
 application in wave 0. Existing old pods are not automatically quiesced by those
 waves. Use the migration review/maintenance plan above for active writers.
+After wave 0 workloads roll out, the `post-upgrade` reconciliation Job runs in
+`PostSync` with `FI_UPGRADE_RECONCILE_PHASE=post-rollout`.
 
 Inspect the Application's desired revision, observed sync revision, health and
 operation state, then the actual Job and workload rollouts:
@@ -180,6 +212,7 @@ operation state, then the actual Job and workload rollouts:
 kubectl --context CONTEXT -n argocd get application futureagi -o yaml
 kubectl --context CONTEXT -n futureagi get jobs,deployments,statefulsets,pvc
 kubectl --context CONTEXT -n futureagi logs job/futureagi-bootstrap
+kubectl --context CONTEXT -n futureagi logs job/futureagi-post-upgrade
 ```
 
 Treat the Application YAML as operator-only output: inline values may contain
