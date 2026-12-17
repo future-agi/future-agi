@@ -66,7 +66,14 @@ const TopicsExplore = lazy(() => import("./TopicsExplore"));
 // changes the router location.
 // Find belongs to one project. A link from when its text was kept as ?q=
 // still opens with it, and drops ?q=.
-// ?state=loading|error|empty previews those states.
+// ?state=loading|error|empty previews those states, and ?state=running and
+// ?state=failed a lens whose report is running or whose last one failed.
+
+// The report a ?state= preview shows the lens with.
+const PREVIEW_RUNS = {
+  running: { status: "running", sample_size: 1000 },
+  failed: { status: "failed" },
+};
 
 // Topic, sessions, bar and share; then the resolution rate when the lens
 // records outcomes, and the trend when the report has daily counts.
@@ -290,6 +297,9 @@ function ProjectTopics({ observeId }) {
   const explore = useTopicsExploreEnabled();
   const liveOn = useTopicsLiveEnabled();
   const preview = searchParams.get("state");
+  const previewSource = PREVIEW_RUNS[preview]
+    ? { config: { latest_run: PREVIEW_RUNS[preview] } }
+    : null;
   const { sources } = useTopicSources(observeId);
   const lens =
     topicLens(searchParams.get("lens")) ??
@@ -429,7 +439,7 @@ function ProjectTopics({ observeId }) {
       <NoTopics
         projectId={observeId}
         lens={lens}
-        source={preview ? null : query.source}
+        source={preview ? previewSource : query.source}
       />
     );
   } else {
@@ -561,7 +571,11 @@ function ProjectTopics({ observeId }) {
   } else {
     label = (
       <NoSampleLabel
-        latestRun={preview ? null : query.source?.config.latest_run}
+        latestRun={
+          preview
+            ? previewSource?.config.latest_run ?? null
+            : query.source?.config.latest_run
+        }
       />
     );
   }
