@@ -231,5 +231,6 @@ class CodeEvalUserScriptError(ValueError):
 class CodeEvalResultError(ValueError):
     """Raised when a code eval returned no usable result (None, the wrong
     type, or a dict without result/score) and it is not a confirmed user
-    script fault (CodeEvalUserScriptError covers that). Its message is always
-    one of the backend's own fixed texts, so callers may show it to users."""
+    script fault (CodeEvalUserScriptError covers that). It is not confirmed
+    as the user's fault, so it stays behind the generic error boundary: the
+    run is recorded and logged as an ERROR and the user sees the generic text."""

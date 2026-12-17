@@ -2614,9 +2614,9 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 except Exception as e:
                     if _is_expected_row_failure(e):
                         # Handled: stored as the row's output and sent to the UI.
-                        logger.warning(f"Error for index {i}: {e}")
+                        logger.warning("Error for index", index=i, error=str(e))
                     else:
-                        logger.exception(f"Error for index {i}: {e}")
+                        logger.exception("Error for index", index=i)
                     from model_hub.utils.run_prompt_errors import (
                         safe_prompt_run_error,
                     )

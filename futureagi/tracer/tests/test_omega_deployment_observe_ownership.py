@@ -172,12 +172,10 @@ def test_helm_backend_deployment_includes_omega_issuer_env_and_internal_token():
     backend_tpl = (
         repo_root / "deploy/helm/futureagi/templates/backend/deployment.yaml"
     ).read_text()
-    env_tpl = (
-        repo_root / "deploy/helm/futureagi/templates/_env.tpl"
-    ).read_text()
+    env_tpl = (repo_root / "deploy/helm/futureagi/templates/_env.tpl").read_text()
     omega_tpl = (
         repo_root / "deploy/helm/futureagi/templates/omega/_omega.tpl"
     ).read_text()
     assert 'include "futureagi.omega.issuer.env"' in backend_tpl
-    assert 'OMEGA_EE_INTERNAL_URL' in omega_tpl
-    assert 'OMEGA_EE_INTERNAL_TOKEN' in env_tpl
+    assert "OMEGA_EE_INTERNAL_URL" in omega_tpl
+    assert "OMEGA_EE_INTERNAL_TOKEN" in env_tpl

@@ -4,6 +4,7 @@ import random
 import time
 import traceback
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from typing import Any
 
 import numpy as np
 import structlog
@@ -48,8 +49,8 @@ from model_hub.serializers.develop_dataset import ColumnSerializer
 from model_hub.utils.kb_helpers import is_kb_deleted_or_cancelled
 from model_hub.utils.kb_indexer import KB_TABLE_NAME, KBIndexer
 from model_hub.utils.synthetic_task_manager import SyntheticTaskManager
-from tfc.temporal import temporal_activity
 from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
+from tfc.temporal import temporal_activity
 
 try:
     from ee.usage.utils.usage_entries import (
@@ -948,7 +949,7 @@ def ingest_dataset_rows_to_kb(dataset_id, column_ids, kb_id, org):
         return None
 
     if is_kb_deleted_or_cancelled(kb_id):
-        logger.info(f"KB {kb_id} was deleted/cancelled, skipping dataset ingestion")
+        logger.info("kb_dataset_ingest_skipped_kb_deleted", kb_id=str(kb_id))
         return None
 
     try:
@@ -973,7 +974,7 @@ def ingest_dataset_rows_to_kb(dataset_id, column_ids, kb_id, org):
             for start in range(0, len(row_ids), DATASET_KB_ROW_BATCH):
                 # Only one batch of cell text is held in memory at a time.
                 batch = row_ids[start : start + DATASET_KB_ROW_BATCH]
-                cells_by_row = {}
+                cells_by_row: dict[Any, dict[str, Any]] = {}
                 for row_id, column_id, value in (
                     Cell.objects.filter(
                         row_id__in=batch, column_id__in=column_ids, deleted=False
@@ -987,7 +988,7 @@ def ingest_dataset_rows_to_kb(dataset_id, column_ids, kb_id, org):
                 for row_id in batch:
                     if is_kb_deleted_or_cancelled(kb_id):
                         logger.info(
-                            f"KB {kb_id} was deleted/cancelled during dataset ingestion, stopping"
+                            "kb_dataset_ingest_stopped_kb_deleted", kb_id=str(kb_id)
                         )
                         return None
 
@@ -1010,8 +1011,12 @@ def ingest_dataset_rows_to_kb(dataset_id, column_ids, kb_id, org):
                         )
                         indexed_count += 1
                     except Exception as e:
-                        logger.error(
-                            f"Error indexing row {row_id} into KB {kb_id}: {e}"
+                        # Embedding/vector-store boundary: one row's failure is
+                        # recorded on the KB and ingestion continues.
+                        logger.exception(
+                            "kb_dataset_row_index_failed",
+                            row_id=str(row_id),
+                            kb_id=str(kb_id),
                         )
                         error_count += 1
                         latest_error = str(e)
@@ -1020,7 +1025,9 @@ def ingest_dataset_rows_to_kb(dataset_id, column_ids, kb_id, org):
                 indexer.chunks.clear()
 
         if is_kb_deleted_or_cancelled(kb_id):
-            logger.info(f"KB {kb_id} was deleted/cancelled, skipping status update")
+            logger.info(
+                "kb_dataset_ingest_status_update_skipped_kb_deleted", kb_id=str(kb_id)
+            )
             return None
 
         kb_file.refresh_from_db()
@@ -1043,14 +1050,18 @@ def ingest_dataset_rows_to_kb(dataset_id, column_ids, kb_id, org):
         return {"indexed": indexed_count, "errors": error_count}
 
     except Exception as e:
-        logger.exception(f"Error ingesting dataset {dataset_id} into KB {kb_id}: {e}")
+        logger.exception(
+            "kb_dataset_ingest_failed", dataset_id=str(dataset_id), kb_id=str(kb_id)
+        )
         try:
             kb_file = KnowledgeBaseFile.objects.get(id=kb_id)
             kb_file.status = StatusType.FAILED.value
             kb_file.last_error = str(e)
             kb_file.save()
-        except Exception as inner_e:
-            logger.error(f"Error updating KB status: {inner_e}")
+        except Exception:
+            # Activity boundary: the failure is already logged above; a status
+            # write that also fails is logged and the activity still returns.
+            logger.exception("kb_dataset_ingest_status_update_failed", kb_id=str(kb_id))
         return None
 
 

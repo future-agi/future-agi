@@ -1,5 +1,7 @@
 from django.db import migrations, models
 
+UPDATE_SCOPE = ("postgres:model_hub_row",)
+
 
 class Migration(migrations.Migration):
     dependencies = [

@@ -783,9 +783,12 @@ def test_numeric_similarity_exponent_beyond_decimal_range():
         "score": 1.0,
         "reason": "Numeric Similarity: 1.000",
     }
-    assert evaluate(None, "1e-9999999999999999999", "1e-99999999999999999999", None)[
-        "score"
-    ] == 1.0
+    assert (
+        evaluate(None, "1e-9999999999999999999", "1e-99999999999999999999", None)[
+            "score"
+        ]
+        == 1.0
+    )
 
 
 @pytest.mark.parametrize(

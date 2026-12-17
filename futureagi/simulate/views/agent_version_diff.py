@@ -105,7 +105,9 @@ class AgentVersionDiffView(APIView):
 
             # Resolve base and target version IDs from path kwargs or query params
             base_id = version_id or request.query_params.get("base_version_id")
-            target_id = target_version_id or request.query_params.get("target_version_id")
+            target_id = target_version_id or request.query_params.get(
+                "target_version_id"
+            )
 
             if not base_id or not target_id:
                 return self._gm.bad_request(
@@ -135,7 +137,9 @@ class AgentVersionDiffView(APIView):
                     deleted=False,
                 )
             except AgentVersion.DoesNotExist:
-                return self._gm.not_found(f"Target agent version '{target_id}' not found.")
+                return self._gm.not_found(
+                    f"Target agent version '{target_id}' not found."
+                )
 
             diff_result = compare_agent_versions(base_version, target_version)
             return self._gm.success_response(diff_result)

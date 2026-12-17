@@ -32,7 +32,6 @@ from agentic_eval.core.embeddings.serving_client import (
     serving_available,
 )
 from agentic_eval.core_evals.fi_utils.exceptions import (
-    CodeEvalResultError,
     CodeEvalSetupError,
     CodeEvalUserScriptError,
 )
@@ -8433,14 +8432,6 @@ def _execute_playground_eval(
         # The runner recorded the failed call and logged this confirmed
         # user script fault once at WARNING; return only the narrow text.
         return gm.bad_request(exc.public_message)
-    except CodeEvalResultError as exc:
-        # The code eval returned no usable result; the backend's fixed text
-        # says why, which no retry can fix.
-        logger.warning(
-            "eval_playground_code_eval_result_error",
-            error_type=type(exc).__name__,
-        )
-        return gm.bad_request(str(exc))
     except MissingProviderKeyError as exc:
         from model_hub.utils.jev_templates import jev_error_response
 
@@ -9932,12 +9923,6 @@ class TestEvaluationTemplateAPIView(APIView):
             # The runner recorded the failed call and logged this confirmed
             # user script fault once at WARNING; return only the narrow text.
             return self._gm.bad_request(exc.public_message)
-        except CodeEvalResultError as exc:
-            logger.warning(
-                "evaluation_template_test_code_eval_result_error",
-                error_type=type(exc).__name__,
-            )
-            return self._gm.bad_request(str(exc))
         except MissingProviderKeyError as exc:
             from model_hub.utils.jev_templates import jev_error_response
 

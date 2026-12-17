@@ -11,9 +11,9 @@ from functools import wraps
 from io import BytesIO
 
 import numpy as np
+import structlog
 from django.db import close_old_connections
 from PIL import Image
-from tfc.telemetry import wrap_for_thread
 
 from agentic_eval.core.database.ch_vector import ClickHouseVectorDB
 from agentic_eval.core.embeddings.serving_client import (
@@ -21,7 +21,7 @@ from agentic_eval.core.embeddings.serving_client import (
     serving_available,
 )
 from agentic_eval.core.utils.functions import detect_input_type
-import structlog
+from tfc.telemetry import wrap_for_thread
 
 logger = structlog.get_logger(__name__)
 
@@ -1505,9 +1505,7 @@ class EmbeddingManager:
         """
         table_exists = self.db_client.client.execute(f"EXISTS TABLE {table_name}")[0][0]
         if not table_exists:
-            logger.warning(
-                f"Table {table_name} does not exist. Skipping delete operation."
-            )
+            logger.warning("kb_chunks_delete_skipped_no_table", table_name=table_name)
             return
 
         self.db_client.client.execute(

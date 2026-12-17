@@ -206,7 +206,6 @@ const CreateKnowledgeBaseDrawerChild = ({
     formData.append("name", data?.name);
     formData.append("dataset_id", dataset.value);
     columnIds.forEach((columnId) => formData.append("column_ids", columnId));
-    //@ts-ignore
     createKnowledgeBase(formData);
   };
 

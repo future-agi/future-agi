@@ -47,6 +47,8 @@ vi.mock("src/api/integrations", () => ({
   useGitHubConnection: () => ({ data: null, isLoading: false, isError: false }),
   useSourceRepositories: () => ({ data: [], isFetching: false }),
   useSourceBranches: () => ({ data: [], isFetching: false }),
+  // Dev's connect flow also reads a pending install request.
+  useGitHubInstallRequest: () => ({ data: undefined }),
 }));
 
 vi.mock("src/api/agents/agentConnect", async (importOriginal) => ({

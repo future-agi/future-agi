@@ -1,19 +1,8 @@
 import React, { useEffect, useState } from "react";
 import PropTypes from "prop-types";
-import {
-  Box,
-  Button,
-  Checkbox,
-  Dialog,
-  DialogActions,
-  DialogContent,
-  DialogTitle,
-  FormControlLabel,
-  IconButton,
-  Typography,
-} from "@mui/material";
+import { Box, Checkbox, FormControlLabel, Typography } from "@mui/material";
 import { useParams } from "react-router";
-import Iconify from "src/components/iconify";
+import ModalWrapper from "src/components/ModalWrapper/ModalWrapper";
 import { enqueueSnackbar } from "src/components/snackbar";
 import { getDatasetQueryOptions } from "src/api/develop/develop-detail";
 import axios, { endpoints } from "src/utils/axios";
@@ -108,30 +97,16 @@ const RerunDependentColumns = ({ dataset: datasetId }) => {
   };
 
   return (
-    <Dialog
+    <ModalWrapper
       open={Boolean(rerunDependentColumns)}
       onClose={onClose}
-      aria-labelledby="rerun-dependent-columns-title"
-      maxWidth="sm"
-      fullWidth
+      title="Rerun dependent columns?"
+      onSubmit={onConfirm}
+      isValid={selectedIds.length > 0}
+      actionBtnTitle="Rerun selected"
+      cancelBtnTitle="Skip"
     >
-      <DialogTitle
-        id="rerun-dependent-columns-title"
-        sx={{
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          padding: 2,
-        }}
-      >
-        <Typography component="span" variant="h6">
-          Rerun dependent columns?
-        </Typography>
-        <IconButton aria-label="Close" onClick={onClose}>
-          <Iconify icon="mdi:close" />
-        </IconButton>
-      </DialogTitle>
-      <DialogContent sx={{ padding: 2 }}>
+      <Box>
         <Typography color="text.secondary" sx={{ mb: 2 }}>
           These columns depend on{" "}
           <Box component="span" sx={{ fontWeight: 600 }}>
@@ -153,21 +128,8 @@ const RerunDependentColumns = ({ dataset: datasetId }) => {
             />
           ))}
         </Box>
-      </DialogContent>
-      <DialogActions sx={{ padding: 2 }}>
-        <Button onClick={onClose} variant="outlined" size="small">
-          Skip
-        </Button>
-        <Button
-          onClick={onConfirm}
-          variant="contained"
-          size="small"
-          disabled={!selectedIds.length}
-        >
-          Rerun selected
-        </Button>
-      </DialogActions>
-    </Dialog>
+      </Box>
+    </ModalWrapper>
   );
 };
 

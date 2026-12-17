@@ -18,11 +18,17 @@ class PromptChunkSerializer(serializers.Serializer):
 class PromptDiffSerializer(serializers.Serializer):
     """Prompt difference representation."""
 
-    has_changes = serializers.BooleanField(help_text="True if any prompt differences exist")
+    has_changes = serializers.BooleanField(
+        help_text="True if any prompt differences exist"
+    )
     added_lines = serializers.IntegerField(help_text="Total lines added")
     removed_lines = serializers.IntegerField(help_text="Total lines removed")
-    unified_diff = serializers.CharField(help_text="Standard unified diff representation")
-    chunks = PromptChunkSerializer(many=True, help_text="Structured line-by-line diff chunks")
+    unified_diff = serializers.CharField(
+        help_text="Standard unified diff representation"
+    )
+    chunks = PromptChunkSerializer(
+        many=True, help_text="Structured line-by-line diff chunks"
+    )
 
 
 class ParameterDiffSerializer(serializers.Serializer):
@@ -45,8 +51,12 @@ class MetricDeltaItemSerializer(serializers.Serializer):
     """Single metric delta comparison."""
 
     base = serializers.FloatField(allow_null=True, help_text="Value in base version")
-    target = serializers.FloatField(allow_null=True, help_text="Value in target version")
-    delta = serializers.FloatField(allow_null=True, help_text="Difference (target - base)")
+    target = serializers.FloatField(
+        allow_null=True, help_text="Value in target version"
+    )
+    delta = serializers.FloatField(
+        allow_null=True, help_text="Difference (target - base)"
+    )
 
 
 class TemplateDeltaSerializer(serializers.Serializer):
@@ -54,8 +64,12 @@ class TemplateDeltaSerializer(serializers.Serializer):
 
     template_id = serializers.CharField(help_text="Evaluation template ID")
     template_name = serializers.CharField(help_text="Evaluation template name")
-    base_average_score = serializers.FloatField(allow_null=True, help_text="Base average score")
-    target_average_score = serializers.FloatField(allow_null=True, help_text="Target average score")
+    base_average_score = serializers.FloatField(
+        allow_null=True, help_text="Base average score"
+    )
+    target_average_score = serializers.FloatField(
+        allow_null=True, help_text="Target average score"
+    )
     score_delta = serializers.FloatField(allow_null=True, help_text="Score delta")
 
 
@@ -78,7 +92,9 @@ class VersionMetaSerializer(serializers.Serializer):
     version_name = serializers.CharField(help_text="Display version name")
     status = serializers.CharField(help_text="Version status (active, draft, etc.)")
     score = serializers.FloatField(allow_null=True, help_text="Overall score")
-    pass_rate = serializers.FloatField(allow_null=True, help_text="Pass rate percentage")
+    pass_rate = serializers.FloatField(
+        allow_null=True, help_text="Pass rate percentage"
+    )
     test_count = serializers.IntegerField(help_text="Number of tests run")
     commit_message = serializers.CharField(allow_null=True, help_text="Commit message")
     created_at = serializers.CharField(allow_null=True, help_text="ISO timestamp")
@@ -93,7 +109,9 @@ class AgentVersionDiffResponseSerializer(serializers.Serializer):
     parameter_diffs = ParameterDiffSerializer(
         many=True, help_text="Configuration parameter changes"
     )
-    performance_delta = PerformanceDeltaSerializer(help_text="Performance metric deltas")
+    performance_delta = PerformanceDeltaSerializer(
+        help_text="Performance metric deltas"
+    )
     summary = serializers.ListField(
         child=serializers.CharField(),
         help_text="High-level human-readable change bullet points",

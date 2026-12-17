@@ -1372,7 +1372,9 @@ class TestProcessSpansChunkTask:
         assert "Output 0" in values[str(dataset_columns[1].id)]
 
 
-@pytest.mark.django_db
+# transaction=True like TestProcessSpansChunkTask: the task calls
+# close_old_connections(), which closes a connection held in a test atomic block.
+@pytest.mark.django_db(transaction=True)
 def test_process_spans_chunk_task_records_trace_span_lineage(
     monkeypatch, organization, workspace, user, dataset, dataset_columns, observe_spans
 ):

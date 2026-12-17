@@ -1997,8 +1997,7 @@ POST_DDL_ALTERS: list[str] = [
     # Add trace/span lineage columns to model_hub_row for existing
     # deployments (CREATE TABLE IF NOT EXISTS is a no-op on already-created
     # tables, so only fresh installs see the columns without these ALTERs).
-    "ALTER TABLE model_hub_row ADD COLUMN IF NOT EXISTS "
-    "source_trace_id Nullable(UUID)",
+    "ALTER TABLE model_hub_row ADD COLUMN IF NOT EXISTS source_trace_id Nullable(UUID)",
     "ALTER TABLE model_hub_row ADD COLUMN IF NOT EXISTS "
     "source_span_id Nullable(String)",
 ]

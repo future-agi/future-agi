@@ -104,9 +104,7 @@ def test_missing_provider_key_rows_are_not_logged_as_errors(
 
 
 @pytest.mark.django_db
-def test_provider_rate_limit_row_is_not_logged_as_error(
-    organization, workspace, user
-):
+def test_provider_rate_limit_row_is_not_logged_as_error(organization, workspace, user):
     ApiKey.objects.create(provider="openai", organization=organization, key="sk-test")
     template, version = _make_version(organization, workspace, user, ["Ada"])
 
@@ -134,7 +132,8 @@ def test_provider_rate_limit_row_is_not_logged_as_error(
 
     version.refresh_from_db()
     assert len(version.output) == 1
-    assert "Rate limit reached for gpt-4o" in version.output[0]
+    # The row stores dev's sanitized provider message, not the raw provider text.
+    assert "rate limit or quota was exceeded" in version.output[0]
     assert _row_errors(logs) == []
 
 

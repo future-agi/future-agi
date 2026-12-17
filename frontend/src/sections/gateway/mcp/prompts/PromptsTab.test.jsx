@@ -12,6 +12,14 @@ vi.mock("ag-grid-react", async () => {
 const { query } = vi.hoisted(() => ({ query: { current: {} } }));
 vi.mock("../hooks/useMCPConfig", () => ({
   useMCPPrompts: () => query.current,
+  // The render action (#9912): idle here.
+  useGetMCPPrompt: () => ({
+    mutate: () => {},
+    reset: () => {},
+    isPending: false,
+    isError: false,
+    data: undefined,
+  }),
 }));
 
 describe("PromptsTab", () => {

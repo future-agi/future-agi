@@ -17816,6 +17816,7 @@ class CreateKnowledgeBaseView(APIView):
                     workspace=dataset.workspace if dataset else None,
                 )
 
+                created_files: dict[str, Any]
                 if dataset:
                     created_files = {"files": [], "file_metadata": {}}
                     # Schedule dataset-row ingestion after transaction commits

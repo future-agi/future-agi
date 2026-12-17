@@ -311,6 +311,7 @@ const PromptsTab = ({ gatewayId, runtimeOff = false }) => {
             <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
               <Button
                 variant="contained"
+                color="primary"
                 size="small"
                 disabled={runtimeOff || getPrompt.isPending || !gatewayId}
                 onClick={handleRenderPrompt}

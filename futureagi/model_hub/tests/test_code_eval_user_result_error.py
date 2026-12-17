@@ -1,14 +1,11 @@
 """A code eval whose own code returns no usable result says so.
 
-custom_code_eval raises ValueError when the user's evaluate() returns None
-or a value that is not a bool, number or {"result"/"score": ...} dict. The
-eval playground and "Test Evaluation" caught that in their catch-all, logged
-it with logger.exception (the backend error alert, logger
-model_hub.views.separate_evals, ValueError in custom_code_eval) and told the
-user "could not be completed. Please retry", which no retry can fix.
-
-These messages are the backend's own fixed texts, so they are safe to show,
-unlike sandbox errors, which stay generic (see test_code_eval_setup_error).
+When the code-executor confirms that the user's evaluate() returned None or
+a value that is not a bool, number or {"result"/"score": ...} dict, the eval
+playground and "Test Evaluation" answer with the narrow user-script text,
+never "could not be completed. Please retry", and log no backend error. An
+answer the executor does not confirm stays generic and at ERROR (see
+test_custom_code_fault_category).
 
 CodeExecution.execute is replaced with the code-executor's answer.
 """
@@ -19,12 +16,24 @@ import pytest
 from rest_framework import status
 from structlog.testing import capture_logs
 
+from agentic_eval.core_evals.fi_utils.exceptions import (
+    CODE_EVAL_USER_SCRIPT_RETURN_PUBLIC_MESSAGE,
+    CODE_EVAL_USER_SCRIPT_SKIP_PUBLIC_MESSAGE,
+)
+from agentic_eval.core_evals.fi_utils.sandbox import (
+    FAULT_CATEGORY_NONE,
+    FAULT_CATEGORY_SCRIPT,
+    SandboxResponse,
+)
 from model_hub.models.choices import OwnerChoices
 from model_hub.models.evals_metric import EvalTemplate
 
 PY_CODE = "def evaluate(output, expected, **kwargs):\n    pass\n"
 
-VIEW_ERROR_EVENTS = {"eval_playground_execution_failed", "evaluation_template_test_failed"}
+VIEW_ERROR_EVENTS = {
+    "eval_playground_execution_failed",
+    "evaluation_template_test_failed",
+}
 
 
 @pytest.fixture
@@ -35,8 +44,10 @@ def executor_answers():
     )
     execute = patcher.start()
 
-    def answer(result: dict):
-        execute.return_value = result
+    def answer(result: dict, fault_category: str | None = None):
+        execute.return_value = SandboxResponse(
+            result, fault_category=fault_category, actual_language="python"
+        )
 
     yield answer
     patcher.stop()
@@ -107,30 +118,40 @@ def _view_errors(logs):
 @pytest.mark.django_db
 @pytest.mark.parametrize("call", [_playground, _test_evaluation])
 @pytest.mark.parametrize(
-    "result, message",
+    "result, fault_category, message",
     [
         # evaluate() fell off the end: the sandbox reports a skip.
         (
             {"status": "skip", "data": None},
-            "Code eval function returned None (no result produced)",
+            FAULT_CATEGORY_SCRIPT,
+            CODE_EVAL_USER_SCRIPT_SKIP_PUBLIC_MESSAGE,
         ),
         # evaluate() returned a string instead of a bool, number or dict.
         (
             {"status": "success", "data": "yes"},
-            "Code eval must return a boolean, number, or dict result",
+            FAULT_CATEGORY_NONE,
+            CODE_EVAL_USER_SCRIPT_RETURN_PUBLIC_MESSAGE,
         ),
         # evaluate() returned a dict without "result" or "score".
         (
             {"status": "success", "data": {"passed": True}},
-            "Code eval dict return must include a 'result' or 'score' key",
+            FAULT_CATEGORY_NONE,
+            CODE_EVAL_USER_SCRIPT_RETURN_PUBLIC_MESSAGE,
         ),
     ],
     ids=["returned-none", "returned-string", "dict-without-result"],
 )
 def test_code_eval_without_a_usable_result_says_why(
-    call, result, message, auth_client, user, workspace, executor_answers
+    call,
+    result,
+    fault_category,
+    message,
+    auth_client,
+    user,
+    workspace,
+    executor_answers,
 ):
-    executor_answers({**result, "execution_time": 0})
+    executor_answers({**result, "execution_time": 0}, fault_category)
 
     with capture_logs() as logs:
         response = call(auth_client, _py_code_eval(user, workspace))

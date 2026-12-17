@@ -436,6 +436,8 @@ def test_runs_through_the_local_code_eval_sandbox(monkeypatch):
     """
     monkeypatch.setattr(sandbox, "_call_executor_service", lambda *args, **kwargs: None)
     monkeypatch.setattr(settings, "CODE_EXECUTOR_LOCAL_FALLBACK", True)
+    # Dev keeps the in-worker fallback off; open it for this test only.
+    monkeypatch.setattr(sandbox, "_local_fallback_allowed", lambda _lang: True)
     monkeypatch.setattr(settings, "CLOUD_DEPLOYMENT", "")
     code = yaml.safe_load(YAML_PATH.read_text(encoding="utf-8"))["config"]["code"]
     history = [

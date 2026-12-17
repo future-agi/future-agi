@@ -154,7 +154,9 @@ def limiter(monkeypatch):
 
     def log_api_call(*args, **kwargs):
         status = recorded.statuses.pop(0) if recorded.statuses else recorded.status
-        log = MagicMock(status=status)
+        # A real API call row stores its config as a JSON string, which a
+        # scored row reads back and extends.
+        log = MagicMock(status=status, config=json.dumps({}))
         recorded.logs.append(log)
         return log
 
@@ -491,15 +493,17 @@ def test_a_rerun_of_rows_all_declined_ends_failed(eval_run, limiter, pre_check_a
 
 
 @pytest.mark.django_db(transaction=True)
-def test_a_rerun_with_a_row_refused_for_another_reason_ends_failed(
+def test_a_rerun_with_a_row_refused_for_another_reason_completes(
     eval_run, limiter, pre_check_allows
 ):
     limiter.statuses = [DECLINED, NO_CREDITS]
 
     rerun_rows(eval_run)
 
-    # Every eval cell failed, so the run does not end COMPLETED (OME-2648).
-    assert status_of(eval_run.metric) == StatusType.FAILED.value
+    # The row rerun task (run_evaluation_task) keeps dev's rule: it fails a
+    # metric only on a row exception or when every row was declined. The
+    # every-cell-failed rule (OME-2648) covers full and batch runs only.
+    assert status_of(eval_run.metric) == StatusType.COMPLETED.value
     cells = Cell.objects.filter(column=eval_run.eval_column, deleted=False)
     assert sorted(cell.status for cell in cells) == [CellStatus.ERROR.value] * 2
     declined = [
