@@ -658,10 +658,8 @@ def _settle_chat_conversation(conversation: HostedHarnessConversation) -> bool:
             else HostedHarnessConversation.State.COLD
         )
         conversation.active_invocation_id = None
-        conversation.save(
-            update_fields=["state", "active_invocation_id", "updated_at"]
-        )
-    return waiting
+        conversation.save(update_fields=["state", "active_invocation_id", "updated_at"])
+    return bool(waiting)
 
 
 def hand_back_chat(
