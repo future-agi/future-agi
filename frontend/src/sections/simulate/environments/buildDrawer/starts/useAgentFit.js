@@ -55,8 +55,7 @@ export function useAdaptedVersion(agentId) {
     enabled: Boolean(agentId),
     matches: (event) =>
       event.resource === ENVIRONMENT_UPDATE_RESOURCE.VERSIONING &&
-      (!event.agent_definition_id ||
-        event.agent_definition_id === String(agentId)),
+      event.agent_definition_id === String(agentId),
     onInvalidate: () => {
       queryClient?.invalidateQueries({
         queryKey: ["agent-definition-versions", agentId],

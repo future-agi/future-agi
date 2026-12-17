@@ -501,8 +501,8 @@ export default function ScenariosStep({
     pageSize: 1,
   });
   const suiteTotal = suiteQuery.data?.total ?? selected.length;
-  // The list polls every 15s. A failed first load takes the whole tab; a failed
-  // background refetch keeps the rows already on screen and says so inline.
+  // A failed first load takes the whole tab. Later failures keep the rows
+  // on screen and show an inline retry.
   const loadFailed = pageData.isError || suiteQuery.isError;
   // The open drawer reads the row from the current list, so a Validate or archive shows there too; a row the list
   // no longer shows keeps the copy it was opened with.
@@ -1950,7 +1950,7 @@ export default function ScenariosStep({
                   hasStates ? handleFilterNotProved : undefined
                 }
                 mustPassDisabled={amend.isPending}
-                page={page}
+                page={pageData.displayedPage}
                 onPageChange={setPage}
                 query={query}
                 filters={listFilters}

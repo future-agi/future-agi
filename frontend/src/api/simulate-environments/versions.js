@@ -1308,6 +1308,8 @@ export const unsavedScenarioCount = (drafts, saved) => {
   return draft != null && saved != null ? Math.max(0, draft - saved) : 0;
 };
 
+// Polled only while a validation runs: the edits that change it (a chat turn, a
+// Scenarios-tab edit, a save or discard) ask for it again.
 export function useDrafts(envId, { enabled = true } = {}) {
   const queryClient = useQueryClient();
   const isEnabled = Boolean(envId) && enabled;

@@ -92,6 +92,7 @@ export interface UseEpochSocketOptions {
 
 export interface UseEpochSocketResult {
   connected: boolean;
+  workspaceConnected: boolean;
 }
 
 type AuthUserLike =
@@ -462,5 +463,8 @@ export function useEpochSocket({
     };
   }, [enabled, fallbackToken, orgId, resolvedWorkspaceId]);
 
-  return { connected };
+  return {
+    connected,
+    workspaceConnected: connected && Boolean(resolvedWorkspaceId),
+  };
 }

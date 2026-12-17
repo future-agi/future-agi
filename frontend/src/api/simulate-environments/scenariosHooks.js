@@ -34,7 +34,7 @@ import {
  * the UI, 1-indexed on the wire, `select: toPage`, and keepPreviousData so a
  * page/filter change holds the current rows on screen instead of flashing empty.
  *
- * The list is safe to poll (§6), so it refetches on a 15s tick; filters, page
+ * Disconnected sockets fall back to polling from 15s. Filters, page
  * and grouping all live in the key, so a poll never resets what the user chose.
  * The `["harness-scenarios", jobId]` prefix lets Phase 2 invalidate the suite
  * after an amend without knowing the current page.
@@ -89,7 +89,7 @@ export function useHarnessScenarios({
 } = {}) {
   const queryClient = useQueryClient();
   const isEnabled = Boolean(jobId);
-  useEnvironmentStatusSocket({
+  const { fallbackRefetchInterval } = useEnvironmentStatusSocket({
     enabled: isEnabled,
     matches: (event) =>
       (event.resource === ENVIRONMENT_UPDATE_RESOURCE.HARNESS_JOB ||
@@ -129,7 +129,8 @@ export function useHarnessScenarios({
     staleTime: ENVIRONMENT_LIST_STALE_TIME_MS,
     refetchOnWindowFocus: false,
     refetchIntervalInBackground: false,
-    refetchInterval: false,
+    refetchInterval: (q) =>
+      fallbackRefetchInterval(q, { active: true, baseMs: 15_000 }),
     enabled: isEnabled,
   });
 }

@@ -169,8 +169,7 @@ export function useHarnessReleaseFit({ suiteId, agentVersionId, pairing }) {
       enabled: fitEnabled,
       matches: (event) =>
         event.resource === ENVIRONMENT_UPDATE_RESOURCE.VERSIONING &&
-        (!event.agent_version_id ||
-          event.agent_version_id === String(agentVersionId)),
+        event.agent_version_id === String(agentVersionId),
       onInvalidate: () => {
         queryClient.invalidateQueries({ queryKey: fitQueryKey });
       },

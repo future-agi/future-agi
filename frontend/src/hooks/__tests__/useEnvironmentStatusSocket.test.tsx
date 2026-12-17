@@ -180,6 +180,16 @@ describe("useEnvironmentStatusSocket", () => {
     sessionStorage.clear();
   });
 
+  it("keeps polling when only the organization socket opens", () => {
+    sessionStorage.removeItem("workspaceId");
+    const { result } = renderHook(() => useEnvironmentStatusSocket());
+    act(() => FakeWebSocket.instances[0].open());
+    expect(result.current.connected).toBe(false);
+    expect(
+      result.current.fallbackRefetchInterval(undefined, { active: true }),
+    ).toBe(MIN_FALLBACK_POLL_MS);
+  });
+
   it("stops fallback polling when socket is connected and invalidates only matching events", () => {
     const onInvalidate = vi.fn();
     const { result } = renderHook(() =>

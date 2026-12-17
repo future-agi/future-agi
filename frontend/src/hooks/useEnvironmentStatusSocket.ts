@@ -162,7 +162,7 @@ export function useEnvironmentStatusSocket({
 
   useEffect(() => () => clearDebounce(), [clearDebounce]);
 
-  const { connected } = useEpochSocket({
+  const { workspaceConnected: connected } = useEpochSocket({
     enabled: Boolean(enabled && pageVisible),
     workspaceId,
     onEvent: (event: EpochSocketEvent) => {

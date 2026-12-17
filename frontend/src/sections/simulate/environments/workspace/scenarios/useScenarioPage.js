@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 
 import { useHarnessScenarios } from "src/api/simulate-environments/scenariosHooks";
 import { selectableRowIds } from "./scenarios.constants";
@@ -45,7 +45,22 @@ export default function useScenarioPage({
     ordering,
     filters,
   });
-  const data = query.data;
+  // keepPreviousData expires on error. Keep the last page visible while Retry
+  // targets the failed request. A missing page still needs the deletion clamp.
+  const lastPage = useRef(null);
+  useEffect(() => {
+    if (query.data && !query.isPlaceholderData) {
+      lastPage.current = { jobId, page, data: query.data };
+    }
+  }, [jobId, page, query.data, query.isPlaceholderData]);
+  const previous =
+    query.isError &&
+    !query.data &&
+    query.error?.response?.status !== 404 &&
+    lastPage.current?.jobId === jobId
+      ? lastPage.current
+      : null;
+  const data = previous?.data ?? query.data;
 
   const rows = useMemo(() => data?.rows ?? [], [data]);
   const groups = useMemo(() => data?.groups ?? [], [data]);
@@ -111,6 +126,7 @@ export default function useScenarioPage({
     rows,
     total,
     pageCount,
+    displayedPage: previous?.page ?? page,
     limit: pageSize,
     loading: query.isPending,
     isError: query.isError,

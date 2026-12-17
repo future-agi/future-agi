@@ -383,11 +383,14 @@ describe("ScenariosStep — background refetch failure", () => {
       await screen.findByText(/Couldn't refresh the scenarios/),
     ).toBeInTheDocument();
     expect(screen.queryByText(/Couldn't load scenarios/)).toBeNull();
+    expect(screen.getByText(/Showing 1–25 of 60/)).toBeInTheDocument();
+    expect(tableCheckboxes()).toHaveLength(PAGE_SIZE + 1);
 
     listScenarios.mockImplementation((jobId, params) =>
       queryScenarioFixture(params, PAGING_ROWS),
     );
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText(/Showing 26–50 of 60/)).toBeInTheDocument();
     await waitFor(() =>
       expect(screen.queryByText(/Couldn't refresh the scenarios/)).toBeNull(),
     );
