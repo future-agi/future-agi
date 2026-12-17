@@ -469,18 +469,31 @@ def _one_pass(store, assign, embed, project, config, lens, requested, version, n
             model,
             total,
             now,
+            with_centroid,
         )
     except Exception:
         # A pass that fails after marking its topics sorting must not leave
-        # them sorting for good: they read as finished with an error, and a
-        # retry or a later change sorts them again.
+        # them sorting for good: they (and a split source waiting on them)
+        # read as finished with an error, and a retry or a later change sorts
+        # them again.
         failed = _now().isoformat()
-        for topic in sorting:
+        sorting_ids = {str(topic.id) for topic in sorting}
+        waiting = [
+            topic
+            for topic in topics
+            if _sorting(topic)
+            and any(str(part) in sorting_ids for part in _split_parts(topic))
+        ]
+        for topic in [*sorting, *waiting]:
             _set_progress(
                 topic,
                 {**topic.sort_progress, "error": "failed", "finished_at": failed},
             )
         raise
+
+
+def _split_parts(topic) -> list:
+    return [str(part) for part in _ref(topic).get("split_into") or []]
 
 
 def _assign_pass(
@@ -498,11 +511,18 @@ def _assign_pass(
     model,
     total,
     now,
+    with_centroid,
 ):
     """Writes the centroids and assigns the window's units to them; returns
-    how many units moved to another topic. A unit in a kept topic with no
-    centroid to compare stays there unless a topic being sorted claims it,
-    so a lens whose topics have no centroids never loses its sessions."""
+    how many units moved to another topic.
+
+    A unit in a topic that has never had a centroid can't be compared with
+    it, so it stays there unless a topic being sorted claims it: a lens
+    sorted before centroids were kept never loses its sessions. The parts of
+    such a topic split into others claim only that topic's units, and keep
+    their sub-topic, so undoing the split gives back exactly what it took;
+    the units no part claims stay with the split topic, which reads as Other
+    once it is hidden."""
     from tracer.models.topics import Topic, TopicCentroid
 
     unit = getattr(config, "unit", None) or "sessions"
@@ -537,15 +557,33 @@ def _assign_pass(
     thresholds = getattr(embed, "ASSIGN_MIN_SIM", None) or {}
     sim = float(thresholds.get(model, thresholds.get("*", DEFAULT_MIN_SIM)))
     facts = _lens_facts(store, project, unit, lens, model, window) if rows else []
-    # Kept topics with no centroid here: their units can't be compared with
+    # Topics that never had a centroid: their units can't be compared with
     # them, so only a topic being sorted may take them.
     blind = {
         str(topic.id)
         for topic in topics
-        if not _excluded(topic) and str(topic.id) not in vectors
+        if str(topic.id) not in vectors and str(topic.id) not in with_centroid
+    }
+    # The parts of a split topic that never had a centroid: they take only
+    # that topic's units.
+    source_of = {
+        part: str(topic.id)
+        for topic in topics
+        if str(topic.id) in blind
+        for part in _split_parts(topic)
     }
     sorting_ids = {str(topic.id) for topic in sorting}
-    claim_rows = [row for row in rows if str(row.topic_id) in sorting_ids]
+    open_rows = [row for row in rows if str(row.topic_id) not in source_of]
+    free_claims = [
+        row
+        for row in rows
+        if str(row.topic_id) in sorting_ids and str(row.topic_id) not in source_of
+    ]
+    parts_of: dict[str, list] = {}
+    for row in rows:
+        source = source_of.get(str(row.topic_id))
+        if source is not None:
+            parts_of.setdefault(source, []).append(row)
     moved = 0
     members: Counter = Counter()
     done = 0
@@ -554,10 +592,9 @@ def _assign_pass(
         matrix = np.asarray([_fact_vector(fact, lens) for fact in batch], dtype=float)
         norms = np.linalg.norm(matrix, axis=1, keepdims=True)
         matrix = matrix / np.where(norms == 0, 1, norms)
-        nearest = assign.nearest(matrix, rows, sim)
-        claims = (
-            assign.nearest(matrix, claim_rows, sim)
-            if blind and claim_rows
+        nearest = (
+            assign.nearest(matrix, open_rows, sim)
+            if open_rows
             else [(None, None)] * len(batch)
         )
         existing = {
@@ -566,18 +603,35 @@ def _assign_pass(
                 project, lens, unit_ids={str(fact.unit_id) for fact in batch}
             )
         }
-        for fact, (topic_id, distance), (claim, claimed_at) in zip(
-            batch, nearest, claims, strict=True
+        held_by = []
+        for fact in batch:
+            current = existing.get(str(fact.unit_id))
+            held = getattr(current, "topic_id", None)
+            held_by.append(str(held) if held else None)
+        # What may claim a unit of a blind topic: the free sorting topics,
+        # and that topic's own parts.
+        claims: dict[int, tuple] = {}
+        for held in {h for h in held_by if h in blind}:
+            claimers = free_claims + parts_of.get(held, [])
+            if not claimers:
+                continue
+            index = [i for i, h in enumerate(held_by) if h == held]
+            for i, found in zip(
+                index, assign.nearest(matrix[index], claimers, sim), strict=True
+            ):
+                claims[i] = found
+        for i, (fact, (topic_id, distance)) in enumerate(
+            zip(batch, nearest, strict=True)
         ):
             topic_id = str(topic_id) if topic_id else None
             current = existing.get(str(fact.unit_id))
-            held = getattr(current, "topic_id", None)
-            held = str(held) if held else None
+            held = held_by[i]
             # A person's own placement stays; the store refuses it anyway.
             if getattr(current, "assigned_by", "") == "human":
                 members[held] += 1
                 continue
             if held in blind:
+                claim, claimed_at = claims.get(i, (None, None))
                 topic_id, distance = (
                     (str(claim), claimed_at)
                     if claim
@@ -589,6 +643,9 @@ def _assign_pass(
             stale = current is None or written < version
             if unchanged and not stale:
                 continue
+            # A unit keeps its sub-topic where it stays, and when a part of
+            # its split topic takes it (so an undo puts it back as it was).
+            keeps_sub = unchanged or source_of.get(topic_id or "") == held
             store.assign(
                 project,
                 lens,
@@ -596,7 +653,7 @@ def _assign_pass(
                 topic_id,
                 sub_topic_id=(
                     str(current.sub_topic_id)
-                    if unchanged
+                    if keeps_sub
                     and current is not None
                     and getattr(current, "sub_topic_id", None)
                     else None
@@ -634,22 +691,28 @@ def _assign_pass(
 
 def _finish_splits(topics, finished: str) -> None:
     """A split topic stays on the list, sorting, until every part it was split
-    into has finished sorting; then it is hidden. Its sessions already went
-    to the parts."""
+    into has finished sorting; then it is hidden (a retry after a failed pass
+    hides it too). Parts that failed or could not be seeded leave it shown."""
     from tracer.models.topics import Topic
 
     by_id = {str(topic.id): topic for topic in topics}
     for topic in topics:
-        parts = _ref(topic).get("split_into") or []
-        if not parts or not _sorting(topic):
+        parts = [by_id.get(part) for part in _split_parts(topic)]
+        if not parts or topic.status not in OPEN_STATUSES:
             continue
-        found = [by_id.get(str(part)) for part in parts]
-        if any(part is None or _sorting(part) for part in found):
+        if any(
+            part is None
+            or _sorting(part)
+            or (part.sort_progress or {}).get("error")
+            for part in parts
+        ):
             continue
-        _set_progress(topic, {**topic.sort_progress, "finished_at": finished})
-        if topic.status in OPEN_STATUSES:
-            topic.status = "hidden"
-            Topic.no_workspace_objects.filter(id=topic.id).update(status="hidden")
+        progress = topic.sort_progress if isinstance(topic.sort_progress, dict) else {}
+        progress = {**progress, "finished_at": finished}
+        progress.pop("error", None)
+        _set_progress(topic, progress)
+        topic.status = "hidden"
+        Topic.no_workspace_objects.filter(id=topic.id).update(status="hidden")
 
 
 def run_resort(project_id, lens: str, *, topic_ids, edit_id=None, now=None) -> dict:

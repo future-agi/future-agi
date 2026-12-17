@@ -336,8 +336,9 @@ def test_a_split_moves_only_its_own_sessions_and_hides_the_source_when_done(
 ):
     """A lens whose topics have no centroids (sorted before centroids were
     kept): a split moves the source's sessions into its parts, leaves every
-    other topic's sessions where they are and never marks those topics
-    sorting, then hides the source once both parts finish."""
+    other topic's sessions where they are (even ones right next to a part)
+    and never marks those topics sorting, keeps a source session near no
+    part with the source, then hides the source once both parts finish."""
     from tracer.services.topics import add_preview
 
     monkeypatch.setattr(
@@ -366,20 +367,22 @@ def test_a_split_moves_only_its_own_sessions_and_hides_the_source_when_done(
     source.origin_ref = {"split_into": [str(late.id), str(lost.id)]}
     source.save(update_fields=["origin_ref"])
     world.fact("o1", X, topic_id=orders.id)
-    world.fact("o2", X, topic_id=orders.id)
+    world.fact("o2", Y, topic_id=orders.id)
     world.fact("r1", Y, topic_id=source.id)
     world.fact("r2", Z, topic_id=source.id)
     world.fact("r3", X, topic_id=source.id)
 
     result = run(observe_project, [late.id, lost.id, source.id])
 
-    assert result == {"moved": 3}
+    assert result == {"moved": 2}
     assert world.current["o1"]["topic_id"] == str(orders.id)
+    # Right next to Late, but another topic's: a part takes only its own.
     assert world.current["o2"]["topic_id"] == str(orders.id)
     assert world.current["r1"]["topic_id"] == str(late.id)
     assert world.current["r2"]["topic_id"] == str(lost.id)
-    # Near no part: Other, never a topic it does not belong to.
-    assert world.current["r3"]["topic_id"] is None
+    # Near no part: it stays with the source (Other once it is hidden), so
+    # an undo finds it there.
+    assert world.current["r3"]["topic_id"] == str(source.id)
     orders.refresh_from_db()
     assert orders.sort_progress == {}
     for part in (late, lost):

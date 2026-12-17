@@ -807,8 +807,9 @@ class _Change:
         return applied, removed
 
     def _return_to(self, source, part_ids) -> int:
-        """Puts every session the split's parts hold back in ``source``,
-        keeping a person's own placements as theirs. Returns how many."""
+        """Puts every session the split's parts hold back in ``source``, with
+        the sub-topic it had there (a part keeps it), and a person's own
+        placements as theirs. Returns how many."""
         from tracer.models.topics import TopicAssignment
 
         rows = TopicAssignment.no_workspace_objects.filter(
@@ -816,7 +817,6 @@ class _Change:
         )
         return rows.update(
             topic_id=source.id,
-            sub_topic_id=None,
             taxonomy_version=self.current_version(),
             updated_at=self.now,
         )
