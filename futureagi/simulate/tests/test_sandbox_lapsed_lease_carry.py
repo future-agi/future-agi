@@ -219,9 +219,7 @@ def test_the_lookup_has_an_index_it_can_use():
     names = {index.name for index in SandboxSlot._meta.indexes}
     assert "idx_sbx_slot_rel_owner" in names
     index = next(
-        i
-        for i in SandboxSlot._meta.indexes
-        if i.name == "idx_sbx_slot_rel_owner"
+        i for i in SandboxSlot._meta.indexes if i.name == "idx_sbx_slot_rel_owner"
     )
     assert list(index.fields) == ["kind", "owner_id", "-released_at"]
     assert "released" in str(index.condition)
