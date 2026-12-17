@@ -11,6 +11,11 @@ from simulate.services.agent_definition import (
     has_vapi_public_key,
     resolve_api_key_for_version,
 )
+from simulate.services.agent_reading import (
+    GATEWAY_DENIED,
+    PROVIDER_BUSY,
+    PROVIDER_REFUSED,
+)
 from simulate.services.agent_setup import agent_summary
 from tfc.permissions.utils import cached_is_read_only_user
 from tracer.services.observability_switch import snapshot_as_shown
@@ -47,7 +52,7 @@ class AgentVersionCheckFailureSerializer(serializers.Serializer):
     calls = serializers.IntegerField(required=False)
     limit = serializers.IntegerField(required=False)
     provider_failure = serializers.ChoiceField(
-        choices=("provider_busy", "provider_refused"), required=False
+        choices=(PROVIDER_BUSY, PROVIDER_REFUSED, GATEWAY_DENIED), required=False
     )
 
 
