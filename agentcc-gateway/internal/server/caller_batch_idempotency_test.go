@@ -205,8 +205,9 @@ func TestCallerBatchIdempotencyKeyReplicated(t *testing.T) {
 	if code, id := callerIdemSubmit(t, srv, rawA1, callerIdemBody, "caller-idem-redis-1"); code != http.StatusAccepted || id != first {
 		t.Fatalf("retry: %d %q, want 202 and %q", code, id, first)
 	}
-	if code, id := callerIdemSubmit(t, srv, rawA2, callerIdemBody, "caller-idem-redis-1"); code != http.StatusAccepted || id == first {
-		t.Fatalf("same org, other key: %d %q, want 202 and its own batch", code, id)
+	code, otherID := callerIdemSubmit(t, srv, rawA2, callerIdemBody, "caller-idem-redis-1")
+	if code != http.StatusAccepted || otherID == "" || otherID == first {
+		t.Fatalf("same org, other key: %d %q, want 202 and its own batch", code, otherID)
 	}
 	if code, _ := callerIdemStatus(t, srv, rawA2, first); code != http.StatusNotFound {
 		t.Fatalf("other key reads the batch: %d, want 404", code)
@@ -222,9 +223,52 @@ func TestCallerBatchIdempotencyKeyReplicated(t *testing.T) {
 	}
 	callerIdemAwait(t, srv, rawA1, first, func(s string) bool { return s == "cancelled" })
 	releaseOnce.Do(func() { close(release) })
-	mu.Lock()
-	defer mu.Unlock()
-	if calls > 4 {
-		t.Fatalf("upstream got %d item calls for two batches of two items", calls)
+	callsNow := func() int {
+		mu.Lock()
+		defer mu.Unlock()
+		return calls
+	}
+	if n := callsNow(); n > 4 {
+		t.Fatalf("upstream got %d item calls for two batches of two items", n)
+	}
+
+	// A keyed caller batch in the replicated store runs its items as the
+	// submitter and completes; a retry answers it and runs nothing again.
+	// Wait for the other key's batch first, so the call count settles.
+	callerIdemAwait(t, srv, rawA2, otherID, func(s string) bool { return s != "processing" })
+	runBody := map[string]any{"requests": []map[string]any{
+		{"model": "gpt-4o", "messages": []map[string]string{{"role": "user", "content": "run-one"}}},
+		{"model": "gpt-4o", "messages": []map[string]string{{"role": "user", "content": "run-two"}}},
+	}}
+	before := callsNow()
+	code, runID := callerIdemSubmit(t, srv, rawA1, runBody, "caller-idem-redis-run")
+	if code != http.StatusAccepted || runID == "" {
+		t.Fatalf("keyed submit to run: %d %q", code, runID)
+	}
+	callerIdemAwait(t, srv, rawA1, runID, func(s string) bool { return s != "processing" })
+	w := callerAPIReq(t, srv, http.MethodGet, "/v1/batches/"+runID, rawA1, nil)
+	var got struct {
+		Status  string `json:"status"`
+		Results []struct {
+			Status string `json:"status"`
+			Error  any    `json:"error"`
+		} `json:"results"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || got.Status != "completed" || len(got.Results) != 2 {
+		t.Fatalf("keyed batch read: %s", w.Body.String())
+	}
+	for i, r := range got.Results {
+		if r.Status != "success" {
+			t.Fatalf("item %d: %q %v, want success", i, r.Status, r.Error)
+		}
+	}
+	if n := callsNow() - before; n != 2 {
+		t.Fatalf("the keyed batch made %d upstream calls for 2 items", n)
+	}
+	if code, id := callerIdemSubmit(t, srv, rawA1, runBody, "caller-idem-redis-run"); code != http.StatusAccepted || id != runID {
+		t.Fatalf("retry of the completed batch: %d %q, want 202 and %q", code, id, runID)
+	}
+	if n := callsNow() - before; n != 2 {
+		t.Fatalf("the retry ran %d more upstream calls, want none", n-2)
 	}
 }
