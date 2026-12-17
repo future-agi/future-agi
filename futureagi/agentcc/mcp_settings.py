@@ -155,7 +155,7 @@ def mcp_server_with_saved_credentials(server_id: str, sent: Any, saved: Any) -> 
 
     cred = result.get("credential") if isinstance(result, Mapping) else None
     secret = cred.get("secret") if isinstance(cred, Mapping) else None
-    if isinstance(secret, Mapping):
+    if isinstance(cred, Mapping) and isinstance(secret, Mapping):
         saved_cred = saved.get("credential") if isinstance(saved, Mapping) else None
         saved_secret = (
             saved_cred.get("secret") if isinstance(saved_cred, Mapping) else None
@@ -175,12 +175,10 @@ def mcp_server_with_saved_credentials(server_id: str, sent: Any, saved: Any) -> 
             changed = True
         parts = secret.get("parts")
         if isinstance(parts, list):
-            saved_parts = (
-                saved_secret.get("parts")
-                if isinstance(saved_secret, Mapping)
-                and isinstance(saved_secret.get("parts"), list)
-                else []
+            saved_parts_raw = (
+                saved_secret.get("parts") if isinstance(saved_secret, Mapping) else None
             )
+            saved_parts = saved_parts_raw if isinstance(saved_parts_raw, list) else []
             saved_by_key = {
                 (p.get("in"), p.get("name")): p.get("value")
                 for p in saved_parts

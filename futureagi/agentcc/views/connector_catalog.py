@@ -14,6 +14,7 @@ import json
 import os
 import re
 import threading
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -656,7 +657,7 @@ _SERVER_ID_CLEAN_RE = re.compile(r"[^a-z0-9_-]+")
 
 
 def _apply_effective_managed_readiness(
-    app: dict[str, Any],
+    app: Mapping[str, Any],
     *,
     rest_runtime_configured: bool | None = None,
 ) -> dict[str, Any]:

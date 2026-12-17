@@ -309,11 +309,8 @@ def app_auth_capabilities(
                 supports_platform_oauth = True
             supports_custom_oauth = True
         elif kind == "oauth2":
-            oauth2 = (
-                auth.get("oauth2")
-                if isinstance(auth, Mapping) and isinstance(auth.get("oauth2"), Mapping)
-                else {}
-            )
+            oauth2_raw = auth.get("oauth2") if isinstance(auth, Mapping) else None
+            oauth2 = oauth2_raw if isinstance(oauth2_raw, Mapping) else {}
             client_sources = oauth2.get("clientSources") or []
             registration = oauth2.get("registration") or []
             if one_click_oauth_ready is not False and (
